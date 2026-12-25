@@ -20,7 +20,7 @@ import {
 } from "./atomic-tool-execution";
 import { captureAgentPromise, rethrowAgentPanic, type OpaqueAgentValue } from "./failure-adapters";
 import type { AgentToolCall } from "./tool-call";
-import { cloneMessage, canonicalToolName } from "./agent-runtime-support";
+import { canonicalToolName, cloneMessage, resultOutcome } from "./agent-runtime-support";
 import { commitMessage } from "./message-clone";
 
 type AssistantContentParts = Extract<AssistantContent, unknown[]>;
@@ -58,15 +58,6 @@ function signalExternalToolCallHost(
 ): never {
   throw error.cause;
 }
-function resultOutcome<T, E>(
-  result: ResultType<T, E>,
-): { ok: true; value: T } | { ok: false; error: E } {
-  return result.match<{ ok: true; value: T } | { ok: false; error: E }>({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 export interface AgentToolHostOptions<TOOLS extends ToolSet> {
   readState(): { tools: TOOLS; messages: ModelMessage[]; pendingToolCalls: Set<string> };
   readContext(): OpaqueAgentValue;
@@ -166,12 +157,11 @@ export class AgentToolHost<TOOLS extends ToolSet> {
       aggregateOutputBudgetExempt: this.aggregateOutputBudgetExemptTools.has(toolName),
       onEvent: (event) => this.host.emit(event),
     });
-    const executedOutcome = resultOutcome(executed);
-    if (!executedOutcome.ok) {
+    if (executed.isErr()) {
       if (abortSignal?.aborted) this.alreadyNormalizedExternalToolCallIds.clear();
-      return signalExternalToolCallHost(executedOutcome.error);
+      return signalExternalToolCallHost(executed.error);
     }
-    const outcome = executedOutcome.value;
+    const outcome = executed.value;
 
     this.markExternalToolCallNormalized(input.toolCallId);
     return outcome;
@@ -333,8 +323,8 @@ export class AgentToolHost<TOOLS extends ToolSet> {
         group.map(({ call, index }) =>
           captureAgentPromise(async () => {
             if (isAborted()) return;
-            const outcome = resultOutcome(await executeOne(call));
-            if (!outcome.ok) {
+            const outcome = await executeOne(call);
+            if (outcome.isErr()) {
               executionError ??= outcome.error;
               return;
             }

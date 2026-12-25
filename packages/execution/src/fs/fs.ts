@@ -54,7 +54,6 @@ import {
   RESOURCE_MODEL_INLINE_MAX_BYTES,
   type ResourceDescriptor,
 } from "@stanley2058/lilac-transcript/resource/contracts";
-import type { ResourceAccessError } from "@stanley2058/lilac-transcript/resource/errors";
 import {
   inlineMediaType,
   isResourceTextMediaType,
@@ -619,20 +618,6 @@ async function captureResourceFsOperation<T>(
   });
 }
 
-function resourceResultOutcome<T>(
-  result: ResultType<T, ResourceAccessError>,
-):
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: ResourceAccessError } {
-  return result.match<
-    | { readonly ok: true; readonly value: T }
-    | { readonly ok: false; readonly error: ResourceAccessError }
-  >({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 function readResourceFailure(
   uri: string,
   code: (typeof READ_ERROR_CODES)[number],
@@ -739,8 +724,8 @@ async function consumeVerifiedResource<T>(params: {
   if (completion.kind === "panic") return adaptToolResultToHost(Result.err(completion.panic));
   if (completion.kind === "defect") return adaptToolResultToHost(Result.err(completion.error));
 
-  const terminal = resourceResultOutcome(completion.value);
-  if (!terminal.ok) return { ok: false, error: terminal.error };
+  const terminal = completion.value;
+  if (terminal.isErr()) return { ok: false, error: terminal.error };
   if (consumed.kind === "defect") return { ok: false, error: consumed.error };
   return { ok: true, value: consumed.value };
 }
@@ -1112,8 +1097,8 @@ export function fsTool(
       };
     }
 
-    const described = resourceResultOutcome(opts.resourceAccess.describe(uri));
-    if (!described.ok) {
+    const described = opts.resourceAccess.describe(uri);
+    if (described.isErr()) {
       return readResourceFailure(
         uri,
         described.error._tag === "ResourceNotFound" ? "NOT_FOUND" : "UNKNOWN",
@@ -1125,14 +1110,12 @@ export function fsTool(
     const inlineMaxBytes = Math.min(RESOURCE_MODEL_INLINE_MAX_BYTES, maxInlineMediaBytesPerPart);
     const boundedToInline = mediaHint !== "text";
     const operationMaxBytes = boundedToInline ? inlineMaxBytes : RESOURCE_MAX_BYTES;
-    const opened = resourceResultOutcome(
-      await opts.resourceAccess.open(uri, {
-        maxBytes: operationMaxBytes,
-        expected: resourceExpectedClassification(mediaHint),
-        signal: options.abortSignal,
-      }),
-    );
-    if (!opened.ok) {
+    const opened = await opts.resourceAccess.open(uri, {
+      maxBytes: operationMaxBytes,
+      expected: resourceExpectedClassification(mediaHint),
+      signal: options.abortSignal,
+    });
+    if (opened.isErr()) {
       if (opened.error._tag === "ResourceTooLarge" && boundedToInline) {
         const mediaType = resourceGuidanceMediaType(descriptor, mediaHint);
         return {
@@ -1370,14 +1353,12 @@ export function fsTool(
       return boundGrepOutput(grepFailure(mode, "Resource access is unavailable"), maxOutputBytes);
     }
 
-    const opened = resourceResultOutcome(
-      await opts.resourceAccess.open(uri, {
-        maxBytes: RESOURCE_MAX_BYTES,
-        expected: "text",
-        signal: options.abortSignal,
-      }),
-    );
-    if (!opened.ok) {
+    const opened = await opts.resourceAccess.open(uri, {
+      maxBytes: RESOURCE_MAX_BYTES,
+      expected: "text",
+      signal: options.abortSignal,
+    });
+    if (opened.isErr()) {
       return boundGrepOutput(grepFailure(mode, opened.error.message), maxOutputBytes);
     }
     const read = opened.value;

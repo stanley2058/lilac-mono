@@ -1,7 +1,7 @@
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
-import { capturePromiseResult, captureResultOutcome, isPanic } from "./runtime-utils";
+import { settlePromiseResult, isPanic } from "./runtime-utils";
 
 export const SERVER_COMPACTION_REQUEST_HEADER = "x-lilac-server-compaction-request";
 export const SERVER_COMPACTION_REQUEST_MARKER = "true";
@@ -111,19 +111,18 @@ export async function prepareServerCompactionRequestResult(
     );
   }
 
-  const bodyRead = await capturePromiseResult(() => requestBody(input, init));
-  const readOutcome = captureResultOutcome(bodyRead);
-  if (!readOutcome.ok && isPanic(readOutcome.error)) throw readOutcome.error;
-  if (!readOutcome.ok) {
+  const bodyRead = await settlePromiseResult(() => requestBody(input, init));
+  if (bodyRead.kind === "panic") throw bodyRead.panic;
+  if (bodyRead.kind === "failure") {
     return Result.err(
       new ServerCompactionRequestInvalid({
         issue: "unreadable-body",
-        cause: readOutcome.error,
+        cause: bodyRead.restoreCause(),
         message: "Marked server compaction request must have a readable JSON body",
       }),
     );
   }
-  const encoded = readOutcome.value;
+  const encoded = bodyRead.value;
   if (encoded === undefined) {
     return Result.err(
       new ServerCompactionRequestInvalid({
@@ -136,22 +135,22 @@ export async function prepareServerCompactionRequestResult(
     try: () => JSON.parse(encoded) as unknown,
     catch: (cause) => ({ cause }),
   });
-  const decodeOutcome = captureResultOutcome(bodyDecoded);
-  if (!decodeOutcome.ok && isPanic(decodeOutcome.error.cause)) throw decodeOutcome.error.cause;
-  if (!decodeOutcome.ok) {
+  if (bodyDecoded.isErr()) {
+    if (isPanic(bodyDecoded.error.cause)) {
+      throw bodyDecoded.error.cause;
+    }
     return Result.err(
       new ServerCompactionRequestInvalid({
         issue: "malformed-json",
-        cause: decodeOutcome.error.cause,
+        cause: bodyDecoded.error.cause,
         message: "Marked server compaction request must have a valid JSON body",
       }),
     );
   }
-  const decoded = decodeOutcome.value;
+  const decoded = bodyDecoded.value;
   const parsed = decodeServerCompactionPayload(decoded);
-  const parsedOutcome = captureResultOutcome(parsed);
-  if (!parsedOutcome.ok) return Result.err(parsedOutcome.error);
-  const body = encodeServerCompactionPayload(parsedOutcome.value);
+  if (parsed.isErr()) return Result.err(parsed.error);
+  const body = encodeServerCompactionPayload(parsed.value);
   mergeRemoteCompactionFeature(headers);
   return Result.ok({ input, init: { ...strippedInit, body } });
 }

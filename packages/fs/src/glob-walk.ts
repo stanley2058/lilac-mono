@@ -13,15 +13,6 @@ import type {
 } from "./filesystem-host";
 import { escapeGlobLiteral, matchesGlobWithDotfiles } from "./glob-match";
 
-function resultOutcome<T, E>(
-  result: ResultType<T, E>,
-): { ok: true; value: T } | { ok: false; error: E } {
-  return result.match<{ ok: true; value: T } | { ok: false; error: E }>({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 export function isSkippableTraversalError(error: FileSystemOperationFailed): boolean {
   const code = error.code;
   return code === "EACCES" || code === "EPERM" || code === "ENOENT" || code === "ENOTDIR";
@@ -141,10 +132,8 @@ export async function collectLocalGlobMatches(
       return Result.ok(undefined);
     }
 
-    const stats = resultOutcome(
-      await captureFilesystemOperation("stat glob match", () => fs.stat(abs)),
-    );
-    if (!stats.ok) {
+    const stats = await captureFilesystemOperation("stat glob match", () => fs.stat(abs));
+    if (stats.isErr()) {
       return isSkippableTraversalError(stats.error)
         ? Result.ok(undefined)
         : Result.err(stats.error);
@@ -166,51 +155,49 @@ export async function collectLocalGlobMatches(
     }
     if (relDir && matchesAnyGlob(relDir, params.excludes)) return Result.ok(undefined);
     if (relDir && matchesAnyGlob(relDir, params.includes)) {
-      const added = resultOutcome(await addMatch(relDir, absDir));
-      if (!added.ok) return Result.err(added.error);
+      const added = await addMatch(relDir, absDir);
+      if (added.isErr()) return Result.err(added.error);
       if (truncated) return Result.ok(undefined);
     }
 
-    const opened = resultOutcome(
-      await captureFilesystemOperation("open glob directory", () => fs.opendir(absDir)),
+    const opened = await captureFilesystemOperation("open glob directory", () =>
+      fs.opendir(absDir),
     );
-    if (!opened.ok) {
+    if (opened.isErr()) {
       return isSkippableTraversalError(opened.error)
         ? Result.ok(undefined)
         : Result.err(opened.error);
     }
 
     let iterationError: FileSystemOperationFailed | undefined;
-    const iterated = resultOutcome(
-      await captureFilesystemOperation("iterate glob directory", async () => {
-        for await (const dirent of opened.value) {
-          if (truncated) break;
+    const iterated = await captureFilesystemOperation("iterate glob directory", async () => {
+      for await (const dirent of opened.value) {
+        if (truncated) break;
 
-          const relPath = relDir ? `${relDir}/${dirent.name}` : dirent.name;
-          const abs = join(params.resolvedBaseDir, relPath);
+        const relPath = relDir ? `${relDir}/${dirent.name}` : dirent.name;
+        const abs = join(params.resolvedBaseDir, relPath);
 
-          if (!params.dangerouslyAllow && isDeniedPathIn(abs, params.denyPaths)) continue;
-          if (matchesAnyGlob(relPath, params.excludes)) continue;
+        if (!params.dangerouslyAllow && isDeniedPathIn(abs, params.denyPaths)) continue;
+        if (matchesAnyGlob(relPath, params.excludes)) continue;
 
-          if (matchesAnyGlob(relPath, params.includes)) {
-            const added = resultOutcome(await addMatch(relPath, abs));
-            if (!added.ok) {
-              iterationError = added.error;
-              break;
-            }
-          }
-
-          if (dirent.isDirectory()) {
-            const walked = resultOutcome(await walk(relPath));
-            if (!walked.ok) {
-              iterationError = walked.error;
-              break;
-            }
+        if (matchesAnyGlob(relPath, params.includes)) {
+          const added = await addMatch(relPath, abs);
+          if (added.isErr()) {
+            iterationError = added.error;
+            break;
           }
         }
-      }),
-    );
-    if (!iterated.ok) {
+
+        if (dirent.isDirectory()) {
+          const walked = await walk(relPath);
+          if (walked.isErr()) {
+            iterationError = walked.error;
+            break;
+          }
+        }
+      }
+    });
+    if (iterated.isErr()) {
       return isSkippableTraversalError(iterated.error)
         ? Result.ok(undefined)
         : Result.err(iterated.error);
@@ -220,8 +207,8 @@ export async function collectLocalGlobMatches(
   };
 
   for (const root of getGlobSearchRoots(params.includes)) {
-    const walked = resultOutcome(await walk(root));
-    if (!walked.ok) return Result.err(walked.error);
+    const walked = await walk(root);
+    if (walked.isErr()) return Result.err(walked.error);
   }
 
   return Result.ok({ paths, entries, truncated });

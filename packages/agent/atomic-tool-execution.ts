@@ -151,15 +151,6 @@ export type ExecuteAtomicToolCallOptions = {
 
 type JsonToolOutputValue = Extract<ToolResultOutput, { type: "json" }>["value"];
 
-function resultOutcome<T, E>(
-  result: ResultType<T, E>,
-): { ok: true; value: T } | { ok: false; error: E } {
-  return result.match<{ ok: true; value: T } | { ok: false; error: E }>({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
   return (
     !!value &&
@@ -192,7 +183,7 @@ function isJsonToolOutputValueInner(
       return true;
     case "number":
       return Number.isFinite(value);
-    case "object":
+    case "object": {
       if (activeObjects.has(value)) return false;
       activeObjects.add(value);
       const inspected = captureAgentOperation(() => {
@@ -200,10 +191,12 @@ function isJsonToolOutputValueInner(
         return values.every((item) => isJsonToolOutputValueInner(item, activeObjects));
       });
       activeObjects.delete(value);
-      const inspection = resultOutcome(inspected);
-      if (inspection.ok) return inspection.value;
-      rethrowAgentPanic(inspection.error);
-      return false;
+      if (inspected.isErr()) {
+        rethrowAgentPanic(inspected.error);
+        return false;
+      }
+      return inspected.value;
+    }
     default:
       return false;
   }
@@ -217,22 +210,20 @@ function toJsonToolOutputValue(value: unknown): JsonToolOutputValue {
     const parsed: unknown = JSON.parse(JSON.stringify(value));
     return isJsonToolOutputValue(parsed) ? parsed : undefined;
   });
-  const serialization = resultOutcome(serialized);
-  if (serialization.ok && serialization.value !== undefined) return serialization.value;
-  if (!serialization.ok) {
-    rethrowAgentPanic(serialization.error);
+  if (serialized.isErr()) {
+    rethrowAgentPanic(serialized.error);
+    return String(value);
   }
-
-  return String(value);
+  return serialized.value === undefined ? String(value) : serialized.value;
 }
 
 function stringifyToolInput(value: OpaqueAgentValue): string {
-  const serialized = resultOutcome(
-    captureAgentOperation(() => JSON.stringify(value) ?? errorMessage(value)),
-  );
-  if (serialized.ok) return serialized.value;
-  rethrowAgentPanic(serialized.error);
-  return errorMessage(value);
+  const serialized = captureAgentOperation(() => JSON.stringify(value) ?? errorMessage(value));
+  if (serialized.isErr()) {
+    rethrowAgentPanic(serialized.error);
+    return errorMessage(value);
+  }
+  return serialized.value;
 }
 
 function capturedToolError(cause: OpaqueAgentValue, message: string): Error {
@@ -257,8 +248,8 @@ export async function consumeAtomicToolResultStream(
   let streamPanic: Panic | undefined;
 
   while (!completed && streamError === undefined && streamPanic === undefined) {
-    const attemptedNext = resultOutcome(await captureAgentPromise(() => iterator.next()));
-    if (!attemptedNext.ok) {
+    const attemptedNext = await captureAgentPromise(() => iterator.next());
+    if (attemptedNext.isErr()) {
       if (isAgentPanic(attemptedNext.error)) streamPanic = attemptedNext.error;
       else {
         streamError = new AtomicToolStreamFailed({
@@ -275,8 +266,8 @@ export async function consumeAtomicToolResultStream(
       break;
     }
     last = next.value;
-    const attemptedUpdate = resultOutcome(captureAgentOperation(() => onUpdate(next.value)));
-    if (!attemptedUpdate.ok) {
+    const attemptedUpdate = captureAgentOperation(() => onUpdate(next.value));
+    if (attemptedUpdate.isErr()) {
       if (isAgentPanic(attemptedUpdate.error)) streamPanic = attemptedUpdate.error;
       else {
         streamError = new AtomicToolStreamFailed({
@@ -289,8 +280,8 @@ export async function consumeAtomicToolResultStream(
 
   let cleanupError: AtomicToolStreamCleanupFailed | undefined;
   if (!completed && iterator.return) {
-    const attemptedReturn = resultOutcome(await captureAgentPromise(() => iterator.return!()));
-    if (!attemptedReturn.ok) {
+    const attemptedReturn = await captureAgentPromise(() => iterator.return!());
+    if (attemptedReturn.isErr()) {
       if (isAgentPanic(attemptedReturn.error)) {
         if (streamPanic === undefined) rethrowAgentPanic(attemptedReturn.error);
       } else {
@@ -325,10 +316,10 @@ async function validateInput(
   const schema = asSchema(tool.inputSchema);
   if (!schema.validate) return Result.ok(options.call.input);
 
-  const attemptedValidation = resultOutcome(
-    await captureAgentPromise(async () => await schema.validate!(options.call.input)),
+  const attemptedValidation = await captureAgentPromise(
+    async () => await schema.validate!(options.call.input),
   );
-  if (!attemptedValidation.ok) {
+  if (attemptedValidation.isErr()) {
     rethrowAgentPanic(attemptedValidation.error);
     return Result.err(
       new InvalidToolInputError({
@@ -358,10 +349,8 @@ export async function normalizeToolResultOutput(
 ): Promise<ToolResultOutput> {
   if (!normalize) return output;
 
-  const attempted = resultOutcome(
-    await captureAgentPromise(async () => await normalize(output, context)),
-  );
-  if (!attempted.ok) {
+  const attempted = await captureAgentPromise(async () => await normalize(output, context));
+  if (attempted.isErr()) {
     rethrowAgentPanic(attempted.error);
     logger.warn("tool result normalization failed", {
       toolCallId: context.toolCallId,
@@ -390,121 +379,119 @@ async function settleAtomicToolCallImpl(
   });
   assertNotAborted();
 
-  const attempted = resultOutcome(
-    await captureAgentPromise(async () => {
-      let result: unknown;
-      let isError = false;
-      let toolOutput: ToolResultOutput;
-      let outcome: AtomicToolExecutionOutcomeKind = "success";
+  const attempted = await captureAgentPromise(async () => {
+    let result: unknown;
+    let isError = false;
+    let toolOutput: ToolResultOutput;
+    let outcome: AtomicToolExecutionOutcomeKind = "success";
 
-      if (options.executionRejection) {
-        isError = true;
-        outcome = "error";
-        result = options.executionRejection;
-        toolOutput = { type: "error-text", value: options.executionRejection };
-      } else if (options.inputValidation.type === "invalid") {
+    if (options.executionRejection) {
+      isError = true;
+      outcome = "error";
+      result = options.executionRejection;
+      toolOutput = { type: "error-text", value: options.executionRejection };
+    } else if (options.inputValidation.type === "invalid") {
+      isError = true;
+      outcome = "invalid-input";
+      const message = invalidInputMessage(options.inputValidation.error);
+      result = message;
+      toolOutput = { type: "error-text", value: message };
+    } else if (!tool) {
+      const message = `Tool not found: ${call.toolName}`;
+      isError = true;
+      outcome = "error";
+      result = message;
+      toolOutput = { type: "error-text", value: message };
+    } else {
+      assertNotAborted();
+      const validatedInput = await validateInput(options, tool);
+      if (validatedInput.isErr()) {
         isError = true;
         outcome = "invalid-input";
-        const message = invalidInputMessage(options.inputValidation.error);
-        result = message;
-        toolOutput = { type: "error-text", value: message };
-      } else if (!tool) {
-        const message = `Tool not found: ${call.toolName}`;
-        isError = true;
-        outcome = "error";
-        result = message;
-        toolOutput = { type: "error-text", value: message };
+        result = validatedInput.error.message;
+        toolOutput = { type: "error-text", value: validatedInput.error.message };
       } else {
+        const input = validatedInput.value;
         assertNotAborted();
-        const validatedInput = await validateInput(options, tool);
-        if (validatedInput.isErr()) {
+
+        if (!tool.execute) {
+          const message = `Tool has no execute(): ${call.toolName}`;
           isError = true;
-          outcome = "invalid-input";
-          result = validatedInput.error.message;
-          toolOutput = { type: "error-text", value: validatedInput.error.message };
+          outcome = "error";
+          result = message;
+          toolOutput = { type: "error-text", value: message };
         } else {
-          const input = validatedInput.value;
+          const raw = tool.execute(input, {
+            toolCallId: call.toolCallId,
+            messages: options.messages,
+            abortSignal: options.abortSignal,
+            context: options.context,
+          });
+
+          let rawResult: unknown;
+          let streamFailure: AtomicToolStreamError | undefined;
+          if (isAsyncIterable(raw)) {
+            const streamed = await consumeAtomicToolResultStream(raw, (partialResult) => {
+              assertNotAborted();
+              options.onEvent?.({
+                type: "tool_execution_update",
+                toolCallId: call.toolCallId,
+                toolName: call.toolName,
+                args: call.input,
+                partialResult,
+              });
+              assertNotAborted();
+            });
+            streamed.match({
+              err: (error) => {
+                streamFailure = error;
+              },
+              ok: (value) => {
+                rawResult = value;
+              },
+            });
+          } else {
+            rawResult = await raw;
+          }
           assertNotAborted();
 
-          if (!tool.execute) {
-            const message = `Tool has no execute(): ${call.toolName}`;
+          if (streamFailure) {
             isError = true;
             outcome = "error";
-            result = message;
-            toolOutput = { type: "error-text", value: message };
+            result = streamFailure.message;
+            toolOutput = { type: "error-text", value: streamFailure.message };
           } else {
-            const raw = tool.execute(input, {
-              toolCallId: call.toolCallId,
-              messages: options.messages,
-              abortSignal: options.abortSignal,
-              context: options.context,
-            });
-
-            let rawResult: unknown;
-            let streamFailure: AtomicToolStreamError | undefined;
-            if (isAsyncIterable(raw)) {
-              const streamed = await consumeAtomicToolResultStream(raw, (partialResult) => {
-                assertNotAborted();
-                options.onEvent?.({
-                  type: "tool_execution_update",
+            result = rawResult;
+            toolOutput = tool.toModelOutput
+              ? await tool.toModelOutput({
                   toolCallId: call.toolCallId,
-                  toolName: call.toolName,
-                  args: call.input,
-                  partialResult,
-                });
-                assertNotAborted();
-              });
-              streamed.match({
-                err: (error) => {
-                  streamFailure = error;
-                },
-                ok: (value) => {
-                  rawResult = value;
-                },
-              });
-            } else {
-              rawResult = await raw;
-            }
+                  input,
+                  output: result,
+                })
+              : { type: "json", value: toJsonToolOutputValue(result) };
             assertNotAborted();
-
-            if (streamFailure) {
-              isError = true;
-              outcome = "error";
-              result = streamFailure.message;
-              toolOutput = { type: "error-text", value: streamFailure.message };
-            } else {
-              result = rawResult;
-              toolOutput = tool.toModelOutput
-                ? await tool.toModelOutput({
-                    toolCallId: call.toolCallId,
-                    input,
-                    output: result,
-                  })
-                : { type: "json", value: toJsonToolOutputValue(result) };
-              assertNotAborted();
-            }
           }
         }
       }
+    }
 
-      assertNotAborted();
-      if (
-        outcome === "success" &&
-        (toolOutput.type === "error-text" || toolOutput.type === "error-json")
-      ) {
-        isError = true;
-        outcome = "error";
-      }
+    assertNotAborted();
+    if (
+      outcome === "success" &&
+      (toolOutput.type === "error-text" || toolOutput.type === "error-json")
+    ) {
+      isError = true;
+      outcome = "error";
+    }
 
-      return {
-        result,
-        isError,
-        toolOutput,
-        outcome,
-      };
-    }),
-  );
-  if (!attempted.ok) {
+    return {
+      result,
+      isError,
+      toolOutput,
+      outcome,
+    };
+  });
+  if (attempted.isErr()) {
     rethrowAgentPanic(attempted.error);
     assertNotAborted();
     const message = errorMessage(attempted.error);
@@ -529,27 +516,27 @@ function cleanupFailedAtomicToolCall(
   if (!options.pendingToolCalls.delete(options.call.toolCallId)) return Result.ok(undefined);
 
   const message = errorMessage(error);
-  const attempted = resultOutcome(
-    captureAgentOperation(() => {
-      options.onEvent?.({
-        type: "tool_execution_end",
-        toolCallId: options.call.toolCallId,
-        toolName: options.call.toolName,
-        args: options.call.input,
-        result: message,
-        isError: true,
-        output: { type: "error-text", value: message },
-        outcome: "error",
-      });
-    }),
-  );
-  if (attempted.ok) return Result.ok(undefined);
-  return Result.err(
-    new AtomicToolTerminalCleanupFailed({
-      cause: attempted.error,
-      message: `Atomic tool terminal event failed: ${errorMessage(attempted.error)}`,
-    }),
-  );
+  const attempted = captureAgentOperation(() => {
+    options.onEvent?.({
+      type: "tool_execution_end",
+      toolCallId: options.call.toolCallId,
+      toolName: options.call.toolName,
+      args: options.call.input,
+      result: message,
+      isError: true,
+      output: { type: "error-text", value: message },
+      outcome: "error",
+    });
+  });
+  if (attempted.isErr()) {
+    return Result.err(
+      new AtomicToolTerminalCleanupFailed({
+        cause: attempted.error,
+        message: `Atomic tool terminal event failed: ${errorMessage(attempted.error)}`,
+      }),
+    );
+  }
+  return Result.ok(undefined);
 }
 
 type AtomicToolFailureAfterCleanup =
@@ -578,39 +565,30 @@ function resolveAtomicToolFailureAfterCleanup(
 export async function settleAtomicToolCallResult(
   options: ExecuteAtomicToolCallOptions,
 ): Promise<ResultType<AtomicToolExecutionOutcome, AtomicToolExecutionFailed>> {
-  const attempted = resultOutcome(
-    await captureAgentPromise(() => settleAtomicToolCallImpl(options)),
-  );
-  if (attempted.ok) return Result.ok(attempted.value);
-  const failure = resolveAtomicToolFailureAfterCleanup(options, attempted.error);
-  if (failure.type === "panic") rethrowAgentPanic(failure.panic);
-  return Result.err(
-    new AtomicToolExecutionFailed({
-      cause: failure.error,
-      message: errorMessage(failure.error),
-    }),
-  );
+  const attempted = await captureAgentPromise(() => settleAtomicToolCallImpl(options));
+  if (attempted.isErr()) {
+    const failure = resolveAtomicToolFailureAfterCleanup(options, attempted.error);
+    if (failure.type === "panic") rethrowAgentPanic(failure.panic);
+    return Result.err(
+      new AtomicToolExecutionFailed({
+        cause: failure.error,
+        message: errorMessage(failure.error),
+      }),
+    );
+  }
+  return Result.ok(attempted.value);
 }
 
 function signalAtomicToolExecutionHost(error: AtomicToolExecutionFailed): never {
   throw error.cause;
 }
 
-function atomicToolResultOutcome<T, E>(
-  result: ResultType<T, E>,
-): { ok: true; value: T } | { ok: false; error: E } {
-  return result.match<{ ok: true; value: T } | { ok: false; error: E }>({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 /** Compatibility adapter for callers bound to the AI SDK's rejecting tool contract. */
 export async function settleAtomicToolCall(
   options: ExecuteAtomicToolCallOptions,
 ): Promise<AtomicToolExecutionOutcome> {
-  const result = atomicToolResultOutcome(await settleAtomicToolCallResult(options));
-  if (!result.ok) return signalAtomicToolExecutionHost(result.error);
+  const result = await settleAtomicToolCallResult(options);
+  if (result.isErr()) return signalAtomicToolExecutionHost(result.error);
   return result.value;
 }
 
@@ -637,32 +615,27 @@ export function finalizeSettledAtomicToolCall(
 export async function executeAtomicToolCallResult(
   options: ExecuteAtomicToolCallOptions,
 ): Promise<ResultType<AtomicToolExecutionOutcome, AtomicToolExecutionFailed>> {
-  const attempted = resultOutcome(
-    await captureAgentPromise(async () => {
-      const settled = atomicToolResultOutcome(await settleAtomicToolCallResult(options));
-      if (!settled.ok) return settled;
-      const toolOutput = await normalizeToolResultOutput(
-        settled.value.toolOutput,
-        {
-          toolCallId: options.call.toolCallId,
-          toolName: options.call.toolName,
-          ...(options.bypassGenericOutputNormalizer === undefined
-            ? {}
-            : { bypassGenericOutputNormalizer: options.bypassGenericOutputNormalizer }),
-          ...(options.aggregateOutputBudgetExempt === undefined
-            ? {}
-            : { aggregateOutputBudgetExempt: options.aggregateOutputBudgetExempt }),
-        },
-        options.normalizeToolResultOutput,
-      );
-      (options.assertNotAborted ?? (() => options.abortSignal?.throwIfAborted()))();
-      return {
-        ok: true as const,
-        value: finalizeSettledAtomicToolCall(options, settled.value, toolOutput),
-      };
-    }),
-  );
-  if (!attempted.ok) {
+  const attempted = await captureAgentPromise(async () => {
+    const settled = await settleAtomicToolCallResult(options);
+    if (settled.isErr()) return settled;
+    const toolOutput = await normalizeToolResultOutput(
+      settled.value.toolOutput,
+      {
+        toolCallId: options.call.toolCallId,
+        toolName: options.call.toolName,
+        ...(options.bypassGenericOutputNormalizer === undefined
+          ? {}
+          : { bypassGenericOutputNormalizer: options.bypassGenericOutputNormalizer }),
+        ...(options.aggregateOutputBudgetExempt === undefined
+          ? {}
+          : { aggregateOutputBudgetExempt: options.aggregateOutputBudgetExempt }),
+      },
+      options.normalizeToolResultOutput,
+    );
+    (options.assertNotAborted ?? (() => options.abortSignal?.throwIfAborted()))();
+    return Result.ok(finalizeSettledAtomicToolCall(options, settled.value, toolOutput));
+  });
+  if (attempted.isErr()) {
     const failure = resolveAtomicToolFailureAfterCleanup(options, attempted.error);
     if (failure.type === "panic") rethrowAgentPanic(failure.panic);
     return Result.err(
@@ -672,13 +645,13 @@ export async function executeAtomicToolCallResult(
       }),
     );
   }
-  return attempted.value.ok ? Result.ok(attempted.value.value) : Result.err(attempted.value.error);
+  return attempted.value;
 }
 
 export async function executeAtomicToolCall(
   options: ExecuteAtomicToolCallOptions,
 ): Promise<AtomicToolExecutionOutcome> {
-  const result = atomicToolResultOutcome(await executeAtomicToolCallResult(options));
-  if (!result.ok) return signalAtomicToolExecutionHost(result.error);
+  const result = await executeAtomicToolCallResult(options);
+  if (result.isErr()) return signalAtomicToolExecutionHost(result.error);
   return result.value;
 }

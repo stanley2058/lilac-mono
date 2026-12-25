@@ -6,7 +6,6 @@ import {
 import type { OpenAIResponsesConnectionOptions } from "@stanley2058/lilac-utils/openai-responses-connection";
 import { AgentAdapterFailure } from "../../agent-adapter";
 import { captureAgentPromise, rethrowAgentPanic } from "../../failure-adapters";
-import { resultOutcome } from "../../agent-runtime-support";
 
 export function createCodexConnectionOptions(
   options: CodexOAuthAuthorizationOptions & {
@@ -17,8 +16,8 @@ export function createCodexConnectionOptions(
 ) => Promise<ResultType<OpenAIResponsesConnectionOptions, AgentAdapterFailure>> {
   const authorize = createCodexOAuthAuthorization(options);
   return async (signal) => {
-    const authorization = resultOutcome(await captureAgentPromise(() => authorize(signal)));
-    if (!authorization.ok) {
+    const authorization = await captureAgentPromise(() => authorize(signal));
+    if (authorization.isErr()) {
       rethrowAgentPanic(authorization.error);
       return Result.err(
         new AgentAdapterFailure({

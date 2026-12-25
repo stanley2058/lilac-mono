@@ -69,8 +69,8 @@ export function createOpenAIResponsesConnectionPool(options?: {
       connection.diagnostics.record("connection.retired", { reason });
       connection.healthy = false;
       releaseConsumer(connection);
-      const closed = resultOutcome(captureAgentOperation(() => connection.socket.close()));
-      if (!closed.ok) rethrowAgentPanic(closed.error);
+      const closed = captureAgentOperation(() => connection.socket.close());
+      if (closed.isErr()) rethrowAgentPanic(closed.error);
       connection.diagnostics.settle();
     },
   });
@@ -106,8 +106,7 @@ export function createOpenAIResponsesConnectionPool(options?: {
       send(payload) {
         if (consumer.released || !connection.healthy) return Result.err(unavailable());
         const sent = connection.socket.send(payload);
-        const outcome = resultOutcome(sent);
-        if (!outcome.ok) connection.healthy = false;
+        if (sent.isErr()) connection.healthy = false;
         return sent;
       },
       isOpen: () => !consumer.released && isOpen(connection),
@@ -122,12 +121,10 @@ export function createOpenAIResponsesConnectionPool(options?: {
     observer: Connection["diagnostics"],
   ): Promise<ResultType<Connection, AgentAdapterFailure>> {
     const started = performance.now();
-    const captured = resultOutcome(
-      await captureAgentPromise(() =>
-        (options?.connect ?? createOpenAIResponsesConnect)(settings)(signal, observer.observer),
-      ),
+    const captured = await captureAgentPromise(() =>
+      (options?.connect ?? createOpenAIResponsesConnect)(settings)(signal, observer.observer),
     );
-    if (!captured.ok) {
+    if (captured.isErr()) {
       rethrowAgentPanic(captured.error);
       observer.record(
         "connection.acquire_failed",
@@ -143,8 +140,8 @@ export function createOpenAIResponsesConnectionPool(options?: {
       observer.settle();
       return Result.err(unavailable("safe", captured.error));
     }
-    const opened = resultOutcome(captured.value);
-    if (!opened.ok) {
+    const opened = captured.value;
+    if (opened.isErr()) {
       observer.record(
         "connection.acquire_failed",
         { elapsedMs: performance.now() - started, ...formatTaggedErrorForLog(opened.error) },
@@ -167,19 +164,17 @@ export function createOpenAIResponsesConnectionPool(options?: {
       rethrowAgentPanic(reason);
       return Result.err(unavailable("safe"));
     }
-    const acquired = resultOutcome(
-      await pool.acquire({
-        key: connectionKey(settings),
-        signal,
-        async open(openSignal, { connectionId, pooled }) {
-          const observer = connectionDiagnostics(connectionId, diagnostics);
-          observer.record("connection.create", { dedicated: !pooled });
-          observer.settle();
-          return await open(settings, openSignal, observer);
-        },
-      }),
-    );
-    if (!acquired.ok) {
+    const acquired = await pool.acquire({
+      key: connectionKey(settings),
+      signal,
+      async open(openSignal, { connectionId, pooled }) {
+        const observer = connectionDiagnostics(connectionId, diagnostics);
+        observer.record("connection.create", { dedicated: !pooled });
+        observer.settle();
+        return await open(settings, openSignal, observer);
+      },
+    });
+    if (acquired.isErr()) {
       const reason: OpaqueAgentValue = signal.reason;
       rethrowAgentPanic(reason);
       return Result.err(acquired.error);
@@ -240,19 +235,17 @@ function publish(connection: Connection, read: Read) {
 }
 
 async function pump(connection: Connection) {
-  const created = resultOutcome(
-    captureAgentOperation(() => connection.socket.events[Symbol.asyncIterator]()),
-  );
-  if (!created.ok) {
+  const created = captureAgentOperation(() => connection.socket.events[Symbol.asyncIterator]());
+  if (created.isErr()) {
     connection.healthy = false;
     publish(connection, { kind: "failure", cause: created.error });
     return;
   }
   const iterator = created.value;
   while (connection.healthy) {
-    const received = resultOutcome(await captureAgentPromise(() => iterator.next()));
+    const received = await captureAgentPromise(() => iterator.next());
     if (!connection.healthy) return;
-    if (!received.ok) {
+    if (received.isErr()) {
       connection.healthy = false;
       publish(connection, { kind: "failure", cause: received.error });
       return;
@@ -263,8 +256,7 @@ async function pump(connection: Connection) {
       return;
     }
     const event = received.value.value;
-    const outcome = resultOutcome(event);
-    if (!outcome.ok) connection.healthy = false;
+    if (event.isErr()) connection.healthy = false;
     publish(connection, { kind: "event", event });
   }
 }
@@ -322,8 +314,12 @@ function connectionDiagnostics(connectionId: number, initial?: ResponsesDiagnost
   return {
     observer,
     record(event: string, fields?: ResponsesDiagnosticFields, level?: "debug" | "warn") {
-      const logged = resultOutcome(captureAgentOperation(() => observer.log(event, fields, level)));
-      if (!logged.ok && isAgentPanic(logged.error)) failure ??= logged.error;
+      const logged = captureAgentOperation(() => observer.log(event, fields, level));
+      if (logged.isErr()) {
+        if (isAgentPanic(logged.error)) {
+          failure ??= logged.error;
+        }
+      }
     },
     hasFailure: () => failure !== undefined,
     settle() {

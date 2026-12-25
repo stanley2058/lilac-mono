@@ -104,15 +104,6 @@ export type ClaudeCodeToolBridgeCreateError =
   | ClaudeCodeBuiltInToolUnsupported
   | ClaudeCodeToolBridgeConfigurationFailed;
 
-function resultOutcome<T, E>(
-  result: ResultType<T, E>,
-): { ok: true; value: T } | { ok: false; error: E } {
-  return result.match<{ ok: true; value: T } | { ok: false; error: E }>({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 type OpaqueClaudeToolValue = {} | null | undefined;
 
 function capturedClaudeToolError(cause: OpaqueClaudeToolValue, message: string): Error {
@@ -175,18 +166,18 @@ function toolError(message: string): CallToolResult {
 }
 
 function stringifyJson(value: unknown): ResultType<string, ClaudeCodeToolOutputMappingFailed> {
-  const serialized = resultOutcome(
-    captureClaudeToolOperation(() => JSON.stringify(value) ?? "null"),
-  );
-  if (serialized.ok) return Result.ok(serialized.value);
-  if (Panic.is(serialized.error)) throw serialized.error;
-  return Result.err(
-    new ClaudeCodeToolOutputMappingFailed({
-      outputType: "json",
-      cause: serialized.error,
-      message: `Tool output is not JSON-serializable: ${opaqueErrorMessage(serialized.error, "opaque serialization failure")}`,
-    }),
-  );
+  const serialized = captureClaudeToolOperation(() => JSON.stringify(value) ?? "null");
+  if (serialized.isErr()) {
+    if (Panic.is(serialized.error)) throw serialized.error;
+    return Result.err(
+      new ClaudeCodeToolOutputMappingFailed({
+        outputType: "json",
+        cause: serialized.error,
+        message: `Tool output is not JSON-serializable: ${opaqueErrorMessage(serialized.error, "opaque serialization failure")}`,
+      }),
+    );
+  }
+  return Result.ok(serialized.value);
 }
 
 function resourceName(url: string, fallback: string): string {
@@ -405,10 +396,8 @@ export async function createClaudeCodeToolBridgeResult(options: {
     ([name, definition]) => name !== "find_tools" && definition.isProviderExecuted !== true,
   );
   const exposedNames = new Set(exposedEntries.map(([name]) => name));
-  const validatedBuiltIns = resultOutcome(
-    validateClaudeCodeBuiltInToolsResult(options.builtInTools),
-  );
-  if (!validatedBuiltIns.ok) return Result.err(validatedBuiltIns.error);
+  const validatedBuiltIns = validateClaudeCodeBuiltInToolsResult(options.builtInTools);
+  if (validatedBuiltIns.isErr()) return Result.err(validatedBuiltIns.error);
   const allowedBuiltIns = new Set<string>(validatedBuiltIns.value);
   const validators = new Map<string, NonNullable<ReturnType<typeof asSchema>["validate"]>>();
   const declarations: McpTool[] = [];
@@ -425,22 +414,19 @@ export async function createClaudeCodeToolBridgeResult(options: {
     const schema = asSchema(definition.inputSchema);
     if (schema.validate) validators.set(toolName, schema.validate);
     const catalogMetadata = options.catalogMetadata?.[toolName];
-    const declared = resultOutcome(
-      await captureClaudeToolPromise(async () =>
-        ToolSchema.parse({
-          name: toolName,
-          ...(typeof definition.description === "string"
-            ? { description: definition.description }
-            : {}),
-          inputSchema: await schema.jsonSchema,
-          _meta: catalogMetadata
-            ? { "anthropic/searchHint": catalogSearchHint(catalogMetadata) }
-            : { "anthropic/alwaysLoad": true },
-        }),
-      ),
+    const declared = await captureClaudeToolPromise(async () =>
+      ToolSchema.parse({
+        name: toolName,
+        ...(typeof definition.description === "string"
+          ? { description: definition.description }
+          : {}),
+        inputSchema: await schema.jsonSchema,
+        _meta: catalogMetadata
+          ? { "anthropic/searchHint": catalogSearchHint(catalogMetadata) }
+          : { "anthropic/alwaysLoad": true },
+      }),
     );
-    if (declared.ok) declarations.push(declared.value);
-    else {
+    if (declared.isErr()) {
       if (Panic.is(declared.error)) throw declared.error;
       return Result.err(
         new ClaudeCodeToolBridgeConfigurationFailed({
@@ -450,6 +436,7 @@ export async function createClaudeCodeToolBridgeResult(options: {
         }),
       );
     }
+    declarations.push(declared.value);
   }
 
   const now = options.now ?? Date.now;
@@ -496,47 +483,45 @@ export async function createClaudeCodeToolBridgeResult(options: {
         return toolError(validation.error.message);
       }
 
-      const executed = resultOutcome(
-        await captureClaudeToolPromise(() =>
-          options.execute({
-            toolCallId: correlation.toolUseId,
-            toolName,
-            input: validation.value,
-            abortSignal: extra.signal,
-            inputValidation: "prevalidated",
-          }),
-        ),
+      const executed = await captureClaudeToolPromise(() =>
+        options.execute({
+          toolCallId: correlation.toolUseId,
+          toolName,
+          input: validation.value,
+          abortSignal: extra.signal,
+          inputValidation: "prevalidated",
+        }),
       );
-      if (executed.ok) {
-        const outcome = executed.value;
-        const mapped = mapToolResultOutputToMcpResult(outcome.toolOutput, outcome.isError);
-        return mapped.match({ ok: (value) => value, err: (error) => toolError(error.message) });
+      if (executed.isErr()) {
+        if (Panic.is(executed.error)) throw executed.error;
+        const error = extra.signal.aborted
+          ? new ClaudeCodeToolExecutionCancelled({
+              toolName,
+              cause: capturedClaudeToolError(
+                executed.error,
+                `Lilac tool '${toolName}' was cancelled`,
+              ),
+              message: opaqueErrorMessage(
+                executed.error,
+                `Lilac tool '${toolName}' execution was cancelled`,
+              ),
+            })
+          : new ClaudeCodeToolExecutionFailed({
+              toolName,
+              cause: capturedClaudeToolError(
+                executed.error,
+                `Lilac tool '${toolName}' execution failed`,
+              ),
+              message: opaqueErrorMessage(
+                executed.error,
+                `Lilac tool '${toolName}' execution failed`,
+              ),
+            });
+        return toolError(error.message);
       }
-      if (Panic.is(executed.error)) throw executed.error;
-      const error = extra.signal.aborted
-        ? new ClaudeCodeToolExecutionCancelled({
-            toolName,
-            cause: capturedClaudeToolError(
-              executed.error,
-              `Lilac tool '${toolName}' was cancelled`,
-            ),
-            message: opaqueErrorMessage(
-              executed.error,
-              `Lilac tool '${toolName}' execution was cancelled`,
-            ),
-          })
-        : new ClaudeCodeToolExecutionFailed({
-            toolName,
-            cause: capturedClaudeToolError(
-              executed.error,
-              `Lilac tool '${toolName}' execution failed`,
-            ),
-            message: opaqueErrorMessage(
-              executed.error,
-              `Lilac tool '${toolName}' execution failed`,
-            ),
-          });
-      return toolError(error.message);
+      const outcome = executed.value;
+      const mapped = mapToolResultOutputToMcpResult(outcome.toolOutput, outcome.isError);
+      return mapped.match({ ok: (value) => value, err: (error) => toolError(error.message) });
     });
   });
 
@@ -571,15 +556,17 @@ export async function createClaudeCodeToolBridgeResult(options: {
 
   const closeResult = async (): Promise<ResultType<void, ClaudeCodeToolBridgeCleanupFailed>> => {
     pending.clear();
-    const closed = resultOutcome(await captureClaudeToolPromise(() => server.close()));
-    if (closed.ok) return Result.ok();
-    if (Panic.is(closed.error)) throw closed.error;
-    return Result.err(
-      new ClaudeCodeToolBridgeCleanupFailed({
-        cause: capturedClaudeToolError(closed.error, "Claude MCP bridge cleanup failed"),
-        message: "Claude MCP bridge cleanup failed",
-      }),
-    );
+    const closed = await captureClaudeToolPromise(() => server.close());
+    if (closed.isErr()) {
+      if (Panic.is(closed.error)) throw closed.error;
+      return Result.err(
+        new ClaudeCodeToolBridgeCleanupFailed({
+          cause: capturedClaudeToolError(closed.error, "Claude MCP bridge cleanup failed"),
+          message: "Claude MCP bridge cleanup failed",
+        }),
+      );
+    }
+    return Result.ok();
   };
   return Result.ok({
     mcpServers: {

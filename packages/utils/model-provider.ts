@@ -23,7 +23,7 @@ import {
 import { withOpenAIImageEditFilenamesFetch } from "./openai-image-edit-fetch";
 import { createOpenAIResponsesWebSocketFetch } from "./openai-responses-websocket-fetch";
 import { withLlmWireDebugFetch } from "./llm-wire-debug";
-import { captureResultOutcome, isPanic, isRecord } from "./runtime-utils";
+import { isPanic, isRecord } from "./runtime-utils";
 import { withServerCompactionRequestFetch } from "./server-compaction-request";
 import type { OpenAICompatibleServerConfig } from "./core-config/types";
 import {
@@ -145,10 +145,11 @@ export function decodeCodexResponsesRequestBody(body: string): Record<string, un
     try: () => JSON.parse(body) as unknown,
     catch: (cause) => ({ cause }),
   });
-  const outcome = captureResultOutcome(captured);
-  if (!outcome.ok && isPanic(outcome.error.cause)) throw outcome.error.cause;
-  const decoded = outcome.ok ? outcome.value : undefined;
-  const parsed = codexResponsesRequestRecordSchema.safeParse(decoded);
+  if (captured.isErr()) {
+    if (isPanic(captured.error.cause)) throw captured.error.cause;
+    return undefined;
+  }
+  const parsed = codexResponsesRequestRecordSchema.safeParse(captured.value);
   return parsed.success ? parsed.data : undefined;
 }
 

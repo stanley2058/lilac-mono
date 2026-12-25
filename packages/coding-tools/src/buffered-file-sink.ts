@@ -48,20 +48,6 @@ function settleBufferedSinkCapture<T>(
   return result.mapError((settle) => settle());
 }
 
-function bufferedSinkOutcome<T>(
-  result: ReturnType<typeof Result.try<T, CapturedBufferedSinkFailure>>,
-):
-  | { readonly kind: "ok"; readonly value: T }
-  | { readonly kind: "error"; readonly error: CapturedBufferedSinkFailure } {
-  return result.match<
-    | { readonly kind: "ok"; readonly value: T }
-    | { readonly kind: "error"; readonly error: CapturedBufferedSinkFailure }
-  >({
-    ok: (value) => ({ kind: "ok", value }),
-    err: (error) => ({ kind: "error", error }),
-  });
-}
-
 function bufferedSinkError(failure: CapturedBufferedSinkFailure): Error {
   return failure.kind === "panic" ? failure.panic : failure.error;
 }
@@ -102,12 +88,11 @@ export class BufferedFileSink {
         catch: captureBufferedSinkFailure,
       }),
     );
-    const outcome = bufferedSinkOutcome(opened);
-    if (outcome.kind === "error") {
+    if (opened.isErr()) {
       await continueBufferedSinkQueue(handle.close());
-      throw outcome.error.kind === "panic" ? outcome.error.panic : outcome.error.error;
+      throw bufferedSinkError(opened.error);
     }
-    return outcome.value;
+    return opened.value;
   }
 
   async write(chunk: Uint8Array | string): Promise<void> {

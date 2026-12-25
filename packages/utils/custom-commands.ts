@@ -7,7 +7,6 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
 import {
-  captureResultOutcome,
   errorCode,
   opaqueErrorCause,
   opaqueErrorMessage,
@@ -309,22 +308,21 @@ export async function discoverCustomCommands(params: {
       defPath,
       readText: dependencies.readText,
     });
-    const definitionOutcome = captureResultOutcome(definition);
-    if (definitionOutcome.ok) {
-      out.push({
-        type: "command",
-        command: { def: definitionOutcome.value, dir, defPath, entrypointPath },
-      });
-    } else {
+    if (definition.isErr()) {
       out.push({
         type: "invalid",
         invalid: {
           dir,
           defPath,
-          reason: `invalid def.json: ${formatTaggedErrorForLog(definitionOutcome.error).errorMessage}`,
+          reason: `invalid def.json: ${formatTaggedErrorForLog(definition.error).errorMessage}`,
         },
       });
+      continue;
     }
+    out.push({
+      type: "command",
+      command: { def: definition.value, dir, defPath, entrypointPath },
+    });
   }
 
   return Result.ok(out);

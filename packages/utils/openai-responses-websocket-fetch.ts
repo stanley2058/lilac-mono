@@ -14,7 +14,7 @@ import {
   ResponsesTurn,
   type ResponsesContinuationReason,
 } from "./openai-responses-continuation";
-import { captureResultOutcome, isPanic, isRecord, settleSyncResult } from "./runtime-utils";
+import { isPanic, isRecord, settleSyncResult } from "./runtime-utils";
 
 const WEBSOCKET_OPEN_STATE = 1;
 const RESPONSES_WEBSOCKET_TIMEOUT_MS = 30_000;
@@ -66,17 +66,18 @@ export function decodeResponsesRequestBody(
     try: () => JSON.parse(text) as unknown,
     catch: (cause) => ({ cause }),
   });
-  const outcome = captureResultOutcome(captured);
-  if (!outcome.ok && isPanic(outcome.error.cause)) throw outcome.error.cause;
-  if (!outcome.ok) {
+  if (captured.isErr()) {
+    if (isPanic(captured.error.cause)) {
+      throw captured.error.cause;
+    }
     return Result.err(
       new ResponsesRequestBodyInvalid({
-        cause: outcome.error.cause,
+        cause: captured.error.cause,
         message: "Responses request body is not valid JSON",
       }),
     );
   }
-  const decoded = outcome.value;
+  const decoded = captured.value;
   const parsed = responsesRequestBodySchema.safeParse(decoded);
   return parsed.success
     ? Result.ok(parsed.data)

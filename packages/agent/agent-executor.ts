@@ -55,7 +55,6 @@ import {
   type PrepareFullBudgetView,
   type CanonicalModelCallPreflight,
   type DecorateRequestPayload,
-  type TurnErrorHandlerDecision,
   type IdleRecoveryDecisionHandler,
   type IdleRecoveryResult,
   type TurnRetrySafety,
@@ -590,8 +589,8 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   }
 
   async interrupt(message: string | ModelMessage): Promise<void> {
-    const result = resultOutcome(await this.interruptResult(message));
-    if (!result.ok) signalAgentStateHost(result.error);
+    const result = await this.interruptResult(message);
+    if (result.isErr()) signalAgentStateHost(result.error);
   }
 
   /** The decision runs only after the model and tools have cooperatively settled. */
@@ -638,8 +637,8 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   }
 
   async prompt(input: string | ModelMessage | ModelMessage[]) {
-    const valid = resultOutcome(this.validateRunStart("prompt"));
-    if (!valid.ok) signalAgentStateHost(valid.error);
+    const valid = this.validateRunStart("prompt");
+    if (valid.isErr()) signalAgentStateHost(valid.error);
 
     let newMessages: ModelMessage[];
     if (Array.isArray(input)) newMessages = input;
@@ -651,8 +650,8 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
 
   /** The last message must not be an assistant message. */
   async continue() {
-    const valid = resultOutcome(this.validateRunStart("continue"));
-    if (!valid.ok) signalAgentStateHost(valid.error);
+    const valid = this.validateRunStart("continue");
+    if (valid.isErr()) signalAgentStateHost(valid.error);
 
     await this.runLoop({ newMessages: undefined });
   }
@@ -809,20 +808,15 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     this.resetMessagesAfterAbort("recovery");
     const abortSignal = this.beginFreshPostInterruptPhase();
 
-    let decision: TurnErrorHandlerDecision = "fail";
-    const decided = resultOutcome(
-      await captureAgentPromise(
-        async () =>
-          await request.decideRetry(request.error, {
-            abortSignal,
-          }),
-      ),
+    const decided = await captureAgentPromise(
+      async () =>
+        await request.decideRetry(request.error, {
+          abortSignal,
+        }),
     );
-    if (decided.ok) decision = decided.value;
-    else {
-      rethrowAgentPanic(decided.error);
-      // A failed retry decision refuses recovery; the original idle error remains authoritative.
-    }
+    if (decided.isErr()) rethrowAgentPanic(decided.error);
+    // A failed retry decision refuses recovery; the original idle error remains authoritative.
+    const decision = decided.unwrapOr("fail");
 
     const supersedingReason = this.idleRecoverySupersedingReason();
     if (supersedingReason) {
@@ -1312,19 +1306,15 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       } else {
         retrySafety = { canRetry: true };
       }
-      const handled = resultOutcome(
-        await captureAgentPromise(
-          async () =>
-            await this.turnErrorHandler!(err, {
-              abortSignal: this.abortController?.signal,
-              retrySafety,
-              phase: context.phase,
-            }),
-        ),
+      const handled = await captureAgentPromise(
+        async () =>
+          await this.turnErrorHandler!(err, {
+            abortSignal: this.abortController?.signal,
+            retrySafety,
+            phase: context.phase,
+          }),
       );
-      let decision: TurnErrorHandlerDecision | undefined;
-      if (handled.ok) decision = handled.value;
-      else {
+      if (handled.isErr()) {
         rethrowAgentPanic(handled.error);
         if (
           !this.cancelResetPending &&
@@ -1339,6 +1329,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
           );
         }
       }
+      const decision = handled.unwrapOr(undefined);
       if (this.cancelResetPending) {
         this.emit({
           type: "turn_abort",
@@ -1383,69 +1374,64 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
 
       this.runTotalUsage = undefined;
 
-      const runAttempt = resultOutcome(
-        await captureAgentPromise(async () => {
-          if (options.newMessages) {
-            for (const msg of options.newMessages) {
-              this.appendMessage(msg);
-            }
+      const runAttempt = await captureAgentPromise(async () => {
+        if (options.newMessages) {
+          for (const msg of options.newMessages) {
+            this.appendMessage(msg);
           }
+        }
 
-          await this.runAdapterExecution();
-          await this.persistRecoveryCheckpoint();
-          this.emit({
-            type: "agent_end",
-            messages: this.getRecoverableMessages().map(cloneMessage),
-            totalUsage: this.runTotalUsage,
-          });
-        }),
-      );
+        await this.runAdapterExecution();
+        await this.persistRecoveryCheckpoint();
+        this.emit({
+          type: "agent_end",
+          messages: this.getRecoverableMessages().map(cloneMessage),
+          totalUsage: this.runTotalUsage,
+        });
+      });
       let runError: OpaqueAgentValue;
-      if (!runAttempt.ok) {
+      if (runAttempt.isErr()) {
         const err = runAttempt.error;
         if (err instanceof Panic) {
           runError = err;
         } else {
-          const handled = resultOutcome(
-            captureAgentOperation(() => {
-              this.state.error = err instanceof Error ? err.message : String(err);
-              this.emit({
-                type: "agent_end",
-                messages: this.getRecoverableMessages().map(cloneMessage),
-                totalUsage: this.runTotalUsage,
-              });
-            }),
-          );
-          runError = handled.ok ? err : handled.error;
+          const handled = captureAgentOperation(() => {
+            this.state.error = err instanceof Error ? err.message : String(err);
+            this.emit({
+              type: "agent_end",
+              messages: this.getRecoverableMessages().map(cloneMessage),
+              totalUsage: this.runTotalUsage,
+            });
+          });
+          runError = err;
+          if (handled.isErr()) runError = handled.error;
         }
       }
-      const cleanupAttempt = resultOutcome(
-        captureAgentOperation(() => {
-          const awaitedInterrupt = this.awaitedSteeringInterrupt;
-          if (awaitedInterrupt) {
-            this.settleAwaitedSteeringInterrupt(awaitedInterrupt, { status: "inactive" });
-          }
-          const idleRecoveryRequest = this.idleRecoveryRequest;
-          if (idleRecoveryRequest) {
-            this.settleIdleRecovery(idleRecoveryRequest, { status: "inactive" });
-          }
-          this.state.isStreaming = false;
-          this.state.streamMessage = null;
-          this.state.pendingToolCalls = new Set();
-          this.abortController = undefined;
-          this.abortRequestedReason = null;
-          this.pendingInterrupt = null;
-          this.canonicalInputIdsSinceCheckpoint.length = 0;
-          this.toolHost.clearNormalizedCalls();
-          if (this.cancelResetPending) {
-            this.steeringQueue.length = 0;
-            this.followUpQueue.length = 0;
-          }
-          this.cancelResetPending = false;
-        }),
-      );
-      if (!cleanupAttempt.ok) throw cleanupAttempt.error;
-      if (!runAttempt.ok) throw runError;
+      const cleanupAttempt = captureAgentOperation(() => {
+        const awaitedInterrupt = this.awaitedSteeringInterrupt;
+        if (awaitedInterrupt) {
+          this.settleAwaitedSteeringInterrupt(awaitedInterrupt, { status: "inactive" });
+        }
+        const idleRecoveryRequest = this.idleRecoveryRequest;
+        if (idleRecoveryRequest) {
+          this.settleIdleRecovery(idleRecoveryRequest, { status: "inactive" });
+        }
+        this.state.isStreaming = false;
+        this.state.streamMessage = null;
+        this.state.pendingToolCalls = new Set();
+        this.abortController = undefined;
+        this.abortRequestedReason = null;
+        this.pendingInterrupt = null;
+        this.canonicalInputIdsSinceCheckpoint.length = 0;
+        this.toolHost.clearNormalizedCalls();
+        if (this.cancelResetPending) {
+          this.steeringQueue.length = 0;
+          this.followUpQueue.length = 0;
+        }
+        this.cancelResetPending = false;
+      });
+      if (cleanupAttempt.isErr()) throw cleanupAttempt.error;
+      if (runAttempt.isErr()) throw runError;
     })();
 
     await this.running;
@@ -1482,9 +1468,8 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   ): void {
     if (this.nativeDeliveryWork !== work) return;
     this.nativeDeliveryWork = undefined;
-    const outcome = resultOutcome(result);
-    if (!outcome.ok) {
-      this.nativeDeliveryFailure = outcome.error;
+    if (result.isErr()) {
+      this.nativeDeliveryFailure = result.error;
       this.abortController?.abort();
       const execution = this.execution;
       if (execution) this.controlWork = execution.cancel();
@@ -1508,15 +1493,18 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       first.id,
       entries.map((entry) => entry.id),
     );
-    const submitted = resultOutcome(
-      execution.submitInput({ id: first.id, intent: "steer", messages: batch.canonicalMessages }),
-    );
-    if (submitted.ok) return;
-    if (submitted.error.replaySafety !== "safe") return this.failAdapter(submitted.error);
-    this.nativeInputGroups.delete(first.id);
-    const returned = resultOutcome(attempt.returnPrepared(entries.map((entry) => entry.id)));
-    if (!returned.ok) this.failAdapter(returned.error);
-    for (const entry of entries) this.boundaryReturnedInputIds.add(entry.id);
+    const submitted = execution.submitInput({
+      id: first.id,
+      intent: "steer",
+      messages: batch.canonicalMessages,
+    });
+    if (submitted.isErr()) {
+      if (submitted.error.replaySafety !== "safe") return this.failAdapter(submitted.error);
+      this.nativeInputGroups.delete(first.id);
+      const returned = attempt.returnPrepared(entries.map((entry) => entry.id));
+      if (returned.isErr()) this.failAdapter(returned.error);
+      for (const entry of entries) this.boundaryReturnedInputIds.add(entry.id);
+    }
   }
   private adapterSequence = 0;
   private acceptedAdapterSequence = -1;
@@ -1583,8 +1571,8 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
           replaySafety: "reconcile",
         }),
       );
-    const accepted = resultOutcome(attempt.accept(event));
-    if (!accepted.ok) return this.failAdapter(accepted.error);
+    const accepted = attempt.accept(event);
+    if (accepted.isErr()) return this.failAdapter(accepted.error);
   }
   private synchronizeCanonicalHistory(): void {
     const attempt = this.attempt;
@@ -1596,8 +1584,8 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
         message === canonical[index] || isDeepStrictEqual(message, canonical[index]),
     );
     if (!prefixMatches) {
-      const rebased = resultOutcome(attempt.rebase(canonical));
-      if (!rebased.ok) this.failAdapter(rebased.error);
+      const rebased = attempt.rebase(canonical);
+      if (rebased.isErr()) this.failAdapter(rebased.error);
       return;
     }
     const added = canonical.slice(previous.length);
@@ -1622,35 +1610,35 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (!attempt || entries.length === 0) return;
     for (const entry of entries) {
       if (attempt.inputState(entry.id) !== undefined) continue;
-      const registered = resultOutcome(
-        attempt.register({
-          id: entry.id,
-          intent: entry.id.startsWith("follow-up-") ? "follow-up" : "steer",
-          messages: [entry.message],
-        }),
-      );
-      if (!registered.ok) this.failAdapter(registered.error);
+      const registered = attempt.register({
+        id: entry.id,
+        intent: entry.id.startsWith("follow-up-") ? "follow-up" : "steer",
+        messages: [entry.message],
+      });
+      if (registered.isErr()) this.failAdapter(registered.error);
     }
     const ids = entries.map((entry) => entry.id);
-    const reserved = resultOutcome(attempt.reserve(ids));
-    if (!reserved.ok) this.failAdapter(reserved.error);
-    const prepared = resultOutcome(attempt.preparedBatch(ids, messages));
-    if (!prepared.ok) this.failAdapter(prepared.error);
+    const reserved = attempt.reserve(ids);
+    if (reserved.isErr()) this.failAdapter(reserved.error);
+    const prepared = attempt.preparedBatch(ids, messages);
+    if (prepared.isErr()) this.failAdapter(prepared.error);
   }
   private async hostResult<T>(
     operation: () => Promise<T>,
   ): Promise<ResultType<T, AgentAdapterFailure>> {
-    const result = resultOutcome(await captureAgentPromise(operation));
-    if (result.ok) return Result.ok(result.value);
-    rethrowAgentPanic(result.error);
-    return Result.err(
-      new AgentAdapterFailure({
-        reason: "unavailable",
-        message: errorMessage(result.error),
-        replaySafety: "reconcile",
-        cause: result.error,
-      }),
-    );
+    const result = await captureAgentPromise(operation);
+    if (result.isErr()) {
+      rethrowAgentPanic(result.error);
+      return Result.err(
+        new AgentAdapterFailure({
+          reason: "unavailable",
+          message: errorMessage(result.error),
+          replaySafety: "reconcile",
+          cause: result.error,
+        }),
+      );
+    }
+    return Result.ok(result.value);
   }
   private snapshotSystemPrompt(system: SystemPrompt): SystemPrompt {
     if (typeof system === "string") return system;
@@ -1833,10 +1821,8 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
           }
         : {}),
     };
-    const seeded = resultOutcome(
-      projectToolContext ? projectToolContext(context) : Result.ok(context),
-    );
-    if (!seeded.ok) this.failAdapter(seeded.error);
+    const seeded = projectToolContext ? projectToolContext(context) : Result.ok(context);
+    if (seeded.isErr()) this.failAdapter(seeded.error);
     if (!inherited) this.state.messages = seeded.value.canonicalMessages.map(commitMessage);
     this.synchronizeCanonicalHistory();
     this.activeExecutionFailurePhase = "model-call";
@@ -1943,8 +1929,11 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
           );
         const result = await this.toolHost.executeToolCalls(calls, snapshot, projectResult);
         active();
-        const outcome = resultOutcome(result);
-        if (outcome.ok) this.recoveryCheckpoint = null;
+        if (result.isErr()) {
+          this.synchronizeCanonicalHistory();
+          return result;
+        }
+        this.recoveryCheckpoint = null;
         this.synchronizeCanonicalHistory();
         return result;
       },
@@ -2216,12 +2205,10 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
         : { canRetry: false, reason: "invalid-transcript-boundary" };
       const abortSignal = this.beginFreshPostInterruptPhase();
       await this.persistRecoveryCheckpoint();
-      const handled = resultOutcome(
-        await captureAgentPromise(
-          async () => await handler(failure, { abortSignal, retrySafety, phase: retired.phase }),
-        ),
+      const handled = await captureAgentPromise(
+        async () => await handler(failure, { abortSignal, retrySafety, phase: retired.phase }),
       );
-      if (!handled.ok) rethrowAgentPanic(handled.error);
+      if (handled.isErr()) rethrowAgentPanic(handled.error);
       if (this.cancelResetPending) {
         this.finishCancellation();
         return;
@@ -2230,8 +2217,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
         setup = "controls";
         continue;
       }
-      if (!handled.ok) {
-        rethrowAgentPanic(handled.error);
+      if (handled.isErr()) {
         return signalExternalToolCallHost(
           new AgentExternalHostFailed({
             cause: handled.error,
@@ -2265,22 +2251,20 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     this.lastExecutionTransport = undefined;
     this.latestModelView = null;
     this.activeExecutionFailurePhase = "before-step";
-    const constructed = resultOutcome(
-      await captureAgentPromise(async () => {
-        if (setup === "controls") {
-          const ready = await this.prepareControlReplacement();
-          if (!ready) return undefined;
-          await this.persistRecoveryCheckpoint();
-        }
-        if (setup === "inputs") await this.prepareReplacementInputs();
-        return this.adapter.createExecution({
-          attemptId,
-          messages: this.state.messages.map(cloneMessage),
-          host: this.createExecutionHost(attemptId),
-        });
-      }),
-    );
-    if (!constructed.ok) {
+    const constructed = await captureAgentPromise(async () => {
+      if (setup === "controls") {
+        const ready = await this.prepareControlReplacement();
+        if (!ready) return undefined;
+        await this.persistRecoveryCheckpoint();
+      }
+      if (setup === "inputs") await this.prepareReplacementInputs();
+      return this.adapter.createExecution({
+        attemptId,
+        messages: this.state.messages.map(cloneMessage),
+        host: this.createExecutionHost(attemptId),
+      });
+    });
+    if (constructed.isErr()) {
       this.attempt.retire();
       this.attempt = undefined;
       return signalExternalToolCallHost(
@@ -2298,53 +2282,51 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     }
     this.execution = execution;
     let completedInputIds: Set<string> | undefined;
-    const outcome = resultOutcome(
-      await captureAgentPromise(async () => {
-        this.activeExecutionFailurePhase = "model-call";
-        const started = resultOutcome(execution.start());
-        if (!started.ok) this.failAdapter(started.error);
-        for await (const received of execution.events) {
-          const event = this.commitEventMessages(this.expandNativeInputIds(received));
-          this.requireActiveAttempt(attemptId);
-          if (event.sequence !== this.adapterSequence)
-            this.failAdapter(
-              new AgentAdapterFailure({
-                reason: "protocol",
-                message: "Adapter event is out of order",
-                replaySafety: "reconcile",
-              }),
-            );
-          this.adapterSequence += 1;
-          if (event.type === "terminal") this.executionTerminated = true;
-          this.acceptAttemptEvent(event);
-          if (event.type === "terminal") {
-            if (event.outcome.status === "completed") {
-              completedInputIds =
-                this.completedBoundaryInputIds ??
-                new Set([...this.steeringQueue, ...this.followUpQueue].map((entry) => entry.id));
-            }
-            this.settleAdapterEvent(event.sequence);
-            if (event.outcome.status === "failed") this.failAdapter(event.outcome.error);
-            if (this.cancelResetPending) this.finishCancellation();
-            return;
+    const outcome = await captureAgentPromise(async () => {
+      this.activeExecutionFailurePhase = "model-call";
+      const started = execution.start();
+      if (started.isErr()) this.failAdapter(started.error);
+      for await (const received of execution.events) {
+        const event = this.commitEventMessages(this.expandNativeInputIds(received));
+        this.requireActiveAttempt(attemptId);
+        if (event.sequence !== this.adapterSequence)
+          this.failAdapter(
+            new AgentAdapterFailure({
+              reason: "protocol",
+              message: "Adapter event is out of order",
+              replaySafety: "reconcile",
+            }),
+          );
+        this.adapterSequence += 1;
+        if (event.type === "terminal") this.executionTerminated = true;
+        this.acceptAttemptEvent(event);
+        if (event.type === "terminal") {
+          if (event.outcome.status === "completed") {
+            completedInputIds =
+              this.completedBoundaryInputIds ??
+              new Set([...this.steeringQueue, ...this.followUpQueue].map((entry) => entry.id));
           }
-          await this.projectExecutionEvent(event);
           this.settleAdapterEvent(event.sequence);
+          if (event.outcome.status === "failed") this.failAdapter(event.outcome.error);
+          if (this.cancelResetPending) this.finishCancellation();
+          return;
         }
-        this.failAdapter(
-          new AgentAdapterFailure({
-            reason: "protocol",
-            message: "Adapter ended without a terminal event",
-            replaySafety: "reconcile",
-          }),
-        );
-      }),
-    );
+        await this.projectExecutionEvent(event);
+        this.settleAdapterEvent(event.sequence);
+      }
+      this.failAdapter(
+        new AgentAdapterFailure({
+          reason: "protocol",
+          message: "Adapter ended without a terminal event",
+          replaySafety: "reconcile",
+        }),
+      );
+    });
     this.rejectEventWaiters();
     const nativeWork = this.nativeDeliveryWork;
     if (nativeWork) {
-      const delivered = resultOutcome(await nativeWork);
-      if (!delivered.ok) this.nativeDeliveryFailure = delivered.error;
+      const delivered = await nativeWork;
+      if (delivered.isErr()) this.nativeDeliveryFailure = delivered.error;
     }
     const controlled = resultOutcome(
       await captureAgentPromise(async () =>
@@ -2380,13 +2362,13 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     this.nativeInputGroups.clear();
     this.boundaryReturnedInputIds.clear();
     const controlResult = controlled.ok ? resultOutcome(controlled.value) : undefined;
-    if (!outcome.ok) this.rethrowExecutionPanic(outcome.error);
+    if (outcome.isErr()) this.rethrowExecutionPanic(outcome.error);
     this.rethrowExecutionPanic(this.nativeDeliveryFailure);
     if (!controlled.ok) this.rethrowExecutionPanic(controlled.error);
     if (controlResult && !controlResult.ok) this.rethrowExecutionPanic(controlResult.error);
     if (!disposed.ok) this.rethrowExecutionPanic(disposed.error);
     if (disposeOutcome && !disposeOutcome.ok) this.rethrowExecutionPanic(disposeOutcome.error);
-    if (!outcome.ok)
+    if (outcome.isErr())
       return signalExternalToolCallHost(
         new AgentExternalHostFailed({ cause: outcome.error, message: errorMessage(outcome.error) }),
       );

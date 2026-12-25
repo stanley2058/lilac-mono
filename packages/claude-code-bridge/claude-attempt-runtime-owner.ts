@@ -99,15 +99,6 @@ type ValidatedCandidate = ClaudeAttemptRuntimeCandidate & {
   readonly attemptIdentity: string;
 };
 
-function resultOutcome<T, E>(
-  result: ResultType<T, E>,
-): { ok: true; value: T } | { ok: false; error: E } {
-  return result.match<{ ok: true; value: T } | { ok: false; error: E }>({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 type OpaqueCandidateValue = {} | null | undefined;
 
 function captureCandidatePromise<T>(
@@ -127,22 +118,24 @@ function candidateError(message: string): ClaudeAttemptRuntimeCandidateFailed {
 async function captureCandidateFactory(
   create: () => Promise<ClaudeAttemptRuntimeCandidate>,
 ): Promise<ResultType<ClaudeAttemptRuntimeCandidate, ClaudeAttemptRuntimeCandidateFailed>> {
-  const captured = resultOutcome(await captureCandidatePromise(create));
-  if (captured.ok) return Result.ok(captured.value);
-  if (Panic.is(captured.error)) throw captured.error;
-  return Result.err(
-    new ClaudeAttemptRuntimeCandidateFailed({
-      cause: captured.error,
-      message: "Claude candidate factory failed",
-    }),
-  );
+  const captured = await captureCandidatePromise(create);
+  if (captured.isErr()) {
+    if (Panic.is(captured.error)) throw captured.error;
+    return Result.err(
+      new ClaudeAttemptRuntimeCandidateFailed({
+        cause: captured.error,
+        message: "Claude candidate factory failed",
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 async function disposeRun(
   run: MaterializedClaudeCodeRun,
 ): Promise<ResultType<void, ClaudeAttemptRuntimeCleanupFailed>> {
-  const disposed = resultOutcome(await run.disposeResult());
-  if (!disposed.ok) {
+  const disposed = await run.disposeResult();
+  if (disposed.isErr()) {
     return Result.err(
       new ClaudeAttemptRuntimeCleanupFailed({
         cause: disposed.error,
@@ -163,21 +156,22 @@ async function rejectCandidate(
   >
 > {
   const cleanup = await disposeRun(run);
-  const cleanupOutcome = resultOutcome(cleanup);
-  if (cleanupOutcome.ok) return Result.err(error);
-  return Result.err(
-    new ClaudeAttemptRuntimeOperationAndCleanupFailed({
-      operationError: error,
-      cleanupError: cleanupOutcome.error,
-      message: `${error.message}; cleanup also failed`,
-    }),
-  );
+  if (cleanup.isErr()) {
+    return Result.err(
+      new ClaudeAttemptRuntimeOperationAndCleanupFailed({
+        operationError: error,
+        cleanupError: cleanup.error,
+        message: `${error.message}; cleanup also failed`,
+      }),
+    );
+  }
+  return Result.err(error);
 }
 
 export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   readonly prepare: PrepareModelCall = async (context) => {
-    const prepared = resultOutcome(await this.prepareResult(context));
-    if (!prepared.ok) throw prepared.error;
+    const prepared = await this.prepareResult(context);
+    if (prepared.isErr()) throw prepared.error;
     return prepared.value;
   };
 
@@ -270,8 +264,8 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   }
 
   getNativeInputEstimateFloor(input: ClaudeAttemptRuntimeInputEstimate): number | null {
-    const estimate = resultOutcome(this.getNativeInputEstimateFloorResult(input));
-    if (!estimate.ok) throw estimate.error;
+    const estimate = this.getNativeInputEstimateFloorResult(input);
+    if (estimate.isErr()) throw estimate.error;
     return estimate.value;
   }
 
@@ -340,10 +334,10 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
         candidate,
         "terminal native context usage is missing",
       );
-      const unusableOutcome = resultOutcome(unusable);
-      return !unusableOutcome.ok && unusableOutcome.error._tag === "ClaudeAttemptRuntimeStateFailed"
-        ? Result.ok()
-        : unusable;
+      if (unusable.isErr()) {
+        if (unusable.error._tag === "ClaudeAttemptRuntimeStateFailed") return Result.ok();
+      }
+      return unusable;
     }
     this.cursor = {
       canonicalMessageCount: parsedCount,
@@ -356,13 +350,13 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   }
 
   async recordSuccessfulModelCall(canonicalMessages: readonly ModelMessage[]): Promise<void> {
-    const recorded = resultOutcome(await this.recordSuccessfulModelCallResult(canonicalMessages));
-    if (!recorded.ok) throw recorded.error;
+    const recorded = await this.recordSuccessfulModelCallResult(canonicalMessages);
+    if (recorded.isErr()) throw recorded.error;
   }
 
   async retireForRetryResult(): Promise<ResultType<void, ClaudeAttemptRuntimeError>> {
-    const active = resultOutcome(this.notEnded("retry"));
-    if (!active.ok) return Result.err(active.error);
+    const active = this.notEnded("retry");
+    if (active.isErr()) return Result.err(active.error);
     if (!this.attemptConsumed) return Result.ok();
     const retired = await this.retireCandidateResult();
     this.attemptIndex += 1;
@@ -372,15 +366,15 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   }
 
   async retireForRetry(): Promise<void> {
-    const retired = resultOutcome(await this.retireForRetryResult());
-    if (!retired.ok) throw retired.error;
+    const retired = await this.retireForRetryResult();
+    if (retired.isErr()) throw retired.error;
   }
 
   async retireForCanonicalReplacementResult(): Promise<
     ResultType<void, ClaudeAttemptRuntimeError>
   > {
-    const active = resultOutcome(this.notEnded("canonical replacement"));
-    if (!active.ok) return Result.err(active.error);
+    const active = this.notEnded("canonical replacement");
+    if (active.isErr()) return Result.err(active.error);
     const consumed = this.attemptConsumed;
     const retired = await this.retireCandidateResult();
     if (consumed) this.attemptIndex += 1;
@@ -390,8 +384,8 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   }
 
   async retireForCanonicalReplacement(): Promise<void> {
-    const retired = resultOutcome(await this.retireForCanonicalReplacementResult());
-    if (!retired.ok) throw retired.error;
+    const retired = await this.retireForCanonicalReplacementResult();
+    if (retired.isErr()) throw retired.error;
   }
 
   retireAtRunEndResult(): Promise<ResultType<void, ClaudeAttemptRuntimeError>> {
@@ -410,15 +404,15 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   async prepareResult(
     context: PrepareModelCallContext,
   ): Promise<ResultType<PreparedModelCall, ClaudeAttemptRuntimeError>> {
-    const active = resultOutcome(this.notEnded("prepare"));
-    if (!active.ok) return Result.err(active.error);
+    const active = this.notEnded("prepare");
+    if (active.isErr()) return Result.err(active.error);
     if (this.unusableReason) {
       return Result.err(stateError(`Claude candidate is unusable: ${this.unusableReason}`));
     }
 
     this.stablePrepareContext ??= context;
-    let materialized = resultOutcome(await this.materializeCandidateResult());
-    if (!materialized.ok) return Result.err(materialized.error);
+    const materialized = await this.materializeCandidateResult();
+    if (materialized.isErr()) return Result.err(materialized.error);
     let candidate = materialized.value;
     let payload: CanonicalPayloadSelection = this.hasSuccessfulCall
       ? { mode: "suffix", startIndex: this.cursor?.canonicalMessageCount ?? 0 }
@@ -429,12 +423,12 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
         context.canonicalMessages.slice(0, payload.startIndex),
       ).hash;
       if (currentPrefixHash !== this.cursor.canonicalPrefixHash) {
-        const replaced = resultOutcome(await this.replaceForCanonicalMismatchResult());
-        if (!replaced.ok) return Result.err(replaced.error);
+        const replaced = await this.replaceForCanonicalMismatchResult();
+        if (replaced.isErr()) return Result.err(replaced.error);
         this.stablePrepareContext = context;
-        materialized = resultOutcome(await this.materializeCandidateResult());
-        if (!materialized.ok) return Result.err(materialized.error);
-        candidate = materialized.value;
+        const rematerialized = await this.materializeCandidateResult();
+        if (rematerialized.isErr()) return Result.err(rematerialized.error);
+        candidate = rematerialized.value;
         payload = candidate.initialPayload;
       }
     }
@@ -483,16 +477,14 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   private async createAndValidateCandidate(
     prepareContext: PrepareModelCallContext,
   ): Promise<ResultType<ValidatedCandidate, ClaudeAttemptRuntimeError>> {
-    const created = resultOutcome(
-      await captureCandidateFactory(() =>
-        this.createCandidate({
-          attemptIndex: this.attemptIndex,
-          inputs: this.factoryInputs,
-          prepareContext,
-        }),
-      ),
+    const created = await captureCandidateFactory(() =>
+      this.createCandidate({
+        attemptIndex: this.attemptIndex,
+        inputs: this.factoryInputs,
+        prepareContext,
+      }),
     );
-    if (!created.ok) {
+    if (created.isErr()) {
       this.unusableReason = created.error.message;
       return Result.err(created.error);
     }
@@ -580,12 +572,11 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
     this.candidate = null;
     const operationError = stateError(`Claude candidate is unusable: ${reason}`);
     const cleanup = await disposeRun(candidate.run);
-    const cleanupOutcome = resultOutcome(cleanup);
-    if (!cleanupOutcome.ok) {
+    if (cleanup.isErr()) {
       return Result.err(
         new ClaudeAttemptRuntimeOperationAndCleanupFailed({
           operationError,
-          cleanupError: cleanupOutcome.error,
+          cleanupError: cleanup.error,
           message: `${operationError.message}; cleanup also failed`,
         }),
       );
@@ -623,8 +614,8 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   }
 
   private async adaptRunEndRetirementToHost(): Promise<void> {
-    const retired = resultOutcome(await this.retireAtRunEndResult());
-    if (!retired.ok) throw retired.error;
+    const retired = await this.retireAtRunEndResult();
+    if (retired.isErr()) throw retired.error;
   }
 
   private resetAttemptState(options: { readonly preservePrepareContext: boolean }): void {

@@ -13,7 +13,7 @@ import type {
   TransformMessagesContext,
   TurnErrorHandler,
 } from "./ai-sdk-pi-agent";
-import { AiSdkPiAgent } from "./ai-sdk-pi-agent";
+import { AiSdkPiAgent, resultOutcome } from "./ai-sdk-pi-agent";
 import { isLikelyContextOverflowError } from "./context-overflow";
 import {
   captureAgentOperation,
@@ -35,10 +35,12 @@ function getString(value: unknown): string | undefined {
 
 function stringifyUnknown(value: unknown): string {
   if (typeof value === "string") return value;
-  const serialized = resultOutcome(captureAgentOperation(() => JSON.stringify(value, null, 2)));
-  if (serialized.ok) return serialized.value;
-  rethrowAgentPanic(serialized.error);
-  return String(value);
+  const serialized = captureAgentOperation(() => JSON.stringify(value, null, 2));
+  if (serialized.isErr()) {
+    rethrowAgentPanic(serialized.error);
+    return String(value);
+  }
+  return serialized.value;
 }
 
 const ASCII_CHARS_PER_TOKEN = 4;
@@ -100,15 +102,6 @@ function autoCompactionFailure(cause: OpaqueAgentValue, message = stringifyUnkno
 
 function signalAutoCompactionHost(error: AutoCompactionFailed): never {
   throw error.cause;
-}
-
-function resultOutcome<T, E>(
-  result: ResultType<T, E>,
-): { ok: true; value: T } | { ok: false; error: E } {
-  return result.match<{ ok: true; value: T } | { ok: false; error: E }>({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
 }
 
 function cloneMessages(messages: readonly ModelMessage[]): ModelMessage[] {
@@ -219,51 +212,51 @@ function withoutInlineMediaPayload(value: unknown): unknown {
 
 /** Serializes a value with a placeholder for each inline media payload. */
 export function stringifyTextOnly(value: unknown, space?: number): string {
-  const attempted = resultOutcome(
-    captureAgentOperation(() => {
-      const serialized = JSON.stringify(
-        value,
-        (_key, item: unknown) => {
-          if (item instanceof ArrayBuffer || ArrayBuffer.isView(item) || isDataUrl(item)) {
-            return INLINE_MEDIA_TEXT_PLACEHOLDER;
-          }
-          if (!item || typeof item !== "object" || Array.isArray(item)) return item;
-          const record = item as Record<string, unknown>;
-          const type = record["type"];
-          if (type === "Buffer") return INLINE_MEDIA_TEXT_PLACEHOLDER;
-          if (type === "file-data" || type === "image-data") {
-            return { ...record, data: INLINE_MEDIA_TEXT_PLACEHOLDER };
-          }
-          if (type === "file" || type === "reasoning-file") {
-            return { ...record, data: withoutInlineMediaPayload(record["data"]) };
-          }
-          if (type === "image") {
-            return {
-              ...record,
-              ...(record["data"] === undefined
-                ? {}
-                : { data: withoutInlineMediaPayload(record["data"]) }),
-              ...(record["image"] === undefined
-                ? {}
-                : { image: withoutInlineMediaPayload(record["image"]) }),
-            };
-          }
-          if (type === "file-url" || type === "image-url") {
-            return {
-              ...record,
-              url: isDataUrl(String(record["url"])) ? INLINE_MEDIA_TEXT_PLACEHOLDER : record["url"],
-            };
-          }
-          return item;
-        },
-        space,
-      );
-      return serialized ?? String(value);
-    }),
-  );
-  if (attempted.ok) return attempted.value;
-  rethrowAgentPanic(attempted.error);
-  return "[unserializable text content omitted]";
+  const attempted = captureAgentOperation(() => {
+    const serialized = JSON.stringify(
+      value,
+      (_key, item: unknown) => {
+        if (item instanceof ArrayBuffer || ArrayBuffer.isView(item) || isDataUrl(item)) {
+          return INLINE_MEDIA_TEXT_PLACEHOLDER;
+        }
+        if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+        const record = item as Record<string, unknown>;
+        const type = record["type"];
+        if (type === "Buffer") return INLINE_MEDIA_TEXT_PLACEHOLDER;
+        if (type === "file-data" || type === "image-data") {
+          return { ...record, data: INLINE_MEDIA_TEXT_PLACEHOLDER };
+        }
+        if (type === "file" || type === "reasoning-file") {
+          return { ...record, data: withoutInlineMediaPayload(record["data"]) };
+        }
+        if (type === "image") {
+          return {
+            ...record,
+            ...(record["data"] === undefined
+              ? {}
+              : { data: withoutInlineMediaPayload(record["data"]) }),
+            ...(record["image"] === undefined
+              ? {}
+              : { image: withoutInlineMediaPayload(record["image"]) }),
+          };
+        }
+        if (type === "file-url" || type === "image-url") {
+          return {
+            ...record,
+            url: isDataUrl(String(record["url"])) ? INLINE_MEDIA_TEXT_PLACEHOLDER : record["url"],
+          };
+        }
+        return item;
+      },
+      space,
+    );
+    return serialized ?? String(value);
+  });
+  if (attempted.isErr()) {
+    rethrowAgentPanic(attempted.error);
+    return "[unserializable text content omitted]";
+  }
+  return attempted.value;
 }
 
 /** Remembers a size of each committed message. Other messages can still change. */
@@ -352,15 +345,13 @@ async function estimateToolTokens(name: string, tool: ToolSet[string]): Promise<
   const nameTokens = estimateTokensFromText(name);
   const cached = toolDefinitionTokens.get(tool.inputSchema);
   if (cached && cached.description === tool.description) return nameTokens + cached.tokens;
-  const serialized = resultOutcome(
-    await captureAgentPromise(async () =>
-      JSON.stringify({
-        description: tool.description,
-        inputSchema: await asSchema(tool.inputSchema).jsonSchema,
-      }),
-    ),
+  const serialized = await captureAgentPromise(async () =>
+    JSON.stringify({
+      description: tool.description,
+      inputSchema: await asSchema(tool.inputSchema).jsonSchema,
+    }),
   );
-  if (!serialized.ok) {
+  if (serialized.isErr()) {
     rethrowAgentPanic(serialized.error);
     return nameTokens;
   }
@@ -830,8 +821,8 @@ async function summarizeMessagesHierarchicalResult(
 async function summarizeMessagesHierarchical(
   options: SummarizeMessagesHierarchicalOptions,
 ): Promise<string> {
-  const result = resultOutcome(await summarizeMessagesHierarchicalResult(options));
-  if (!result.ok) return signalAutoCompactionHost(result.error);
+  const result = await summarizeMessagesHierarchicalResult(options);
+  if (result.isErr()) return signalAutoCompactionHost(result.error);
   return result.value;
 }
 
@@ -1313,17 +1304,15 @@ async function compactRepairedMessages(
       const prompt = previousSummary
         ? buildSummaryUpdatePrompt(previousSummary, transcriptText)
         : buildSummaryPrompt(transcriptText);
-      const summarized = resultOutcome(
-        await summarizePrompt({
-          model: options.resolveModel(),
-          system: SUMMARY_SYSTEM,
-          prompt,
-          providerOptions: options.providerOptions,
-          abortSignal,
-          onActivity: options.onActivity,
-        }),
-      );
-      if (!summarized.ok) return signalAutoCompactionHost(summarized.error);
+      const summarized = await summarizePrompt({
+        model: options.resolveModel(),
+        system: SUMMARY_SYSTEM,
+        prompt,
+        providerOptions: options.providerOptions,
+        abortSignal,
+        onActivity: options.onActivity,
+      });
+      if (summarized.isErr()) return signalAutoCompactionHost(summarized.error);
       return summarized.value;
     },
     onActivity: options.onActivity,
@@ -1339,42 +1328,41 @@ async function compactRepairedMessages(
     );
   }
 
-  const shrunk = resultOutcome(
-    shrinkSummaryToBudget(truncateText(finalSummary, summaryMaxWeight), options.budget.inputBudget),
+  const shrunk = shrinkSummaryToBudget(
+    truncateText(finalSummary, summaryMaxWeight),
+    options.budget.inputBudget,
   );
-  if (!shrunk.ok) return Result.err(shrunk.error);
+  if (shrunk.isErr()) return Result.err(shrunk.error);
   const summary = shrunk.value;
 
   if (!options.serverCompaction || options.serverCompactionEnabled?.() === false) {
     return Result.ok({ summary });
   }
 
-  const serverCompacted = resultOutcome(
-    await captureAgentPromise(() =>
-      options.serverCompaction!({
-        messages: historyMessages,
-        portableSummary: summary,
-        context: options.serverCompactionContext,
-        abortSignal: options.abortSignal,
-      }),
-    ),
+  const serverCompacted = await captureAgentPromise(() =>
+    options.serverCompaction!({
+      messages: historyMessages,
+      portableSummary: summary,
+      context: options.serverCompactionContext,
+      abortSignal: options.abortSignal,
+    }),
   );
-  if (serverCompacted.ok) {
-    const artifact = serverCompacted.value;
-    const serverMessages: ModelMessage[] = [{ role: "assistant", content: [artifact.part] }];
-    return Result.ok(
-      estimateMessagesTokens(serverMessages) <= options.budget.inputBudget
-        ? { summary, serverMessages }
-        : { summary },
-    );
+  if (serverCompacted.isErr()) {
+    const error = serverCompacted.error;
+    rethrowAgentPanic(error);
+    if (options.abortSignal?.aborted === true) {
+      return Result.err(autoCompactionFailure(error));
+    }
+    options.onServerCompactionError?.(error);
+    return Result.ok({ summary });
   }
-  const error = serverCompacted.error;
-  rethrowAgentPanic(error);
-  if (options.abortSignal?.aborted === true) {
-    return Result.err(autoCompactionFailure(error));
-  }
-  options.onServerCompactionError?.(error);
-  return Result.ok({ summary });
+  const artifact = serverCompacted.value;
+  const serverMessages: ModelMessage[] = [{ role: "assistant", content: [artifact.part] }];
+  return Result.ok(
+    estimateMessagesTokens(serverMessages) <= options.budget.inputBudget
+      ? { summary, serverMessages }
+      : { summary },
+  );
 }
 
 /**
@@ -1434,24 +1422,21 @@ async function resolveContextLimit(params: {
     };
   }
 
-  const resolvedModel = resultOutcome(
-    await captureAgentPromise(() => params.options.modelCapability.resolve(spec)),
+  const resolvedModel = await captureAgentPromise(() =>
+    params.options.modelCapability.resolve(spec),
   );
-  if (!resolvedModel.ok) rethrowAgentPanic(resolvedModel.error);
-  const modelInfo = resolvedModel.ok ? resolvedModel.value : undefined;
-  const modelResolveError = resolvedModel.ok ? undefined : resolvedModel.error;
-  const outputLimit = modelInfo?.limit.output ?? 0;
-
-  if (!modelInfo) {
+  if (resolvedModel.isErr()) {
+    rethrowAgentPanic(resolvedModel.error);
     return {
       known: false,
       spec,
       reason: "capability_unresolved",
-      error: modelResolveError,
+      error: resolvedModel.error,
     };
   }
+  const { limit } = resolvedModel.value;
 
-  if (!(typeof modelInfo.limit.context === "number") || modelInfo.limit.context <= 0) {
+  if (!(typeof limit.context === "number") || limit.context <= 0) {
     return {
       known: false,
       spec,
@@ -1462,8 +1447,8 @@ async function resolveContextLimit(params: {
   return {
     known: true,
     spec,
-    contextLimit: modelInfo.limit.context,
-    outputLimit,
+    contextLimit: limit.context,
+    outputLimit: limit.output ?? 0,
   };
 }
 
@@ -1718,22 +1703,20 @@ async function compactCanonicalMessages(options: {
       ...options.budget,
       inputBudget: options.budget.inputBudget - keptTokens,
     };
-    const compactedPrefixOutcome = resultOutcome(
-      await compactRepairedMessages({
-        messages: transformedPrefix,
-        budget: prefixBudget,
-        summaryContextLimit: options.summaryContextLimit,
-        resolveModel: options.resolveModel,
-        providerOptions: options.providerOptions,
-        serverCompaction: options.serverCompaction,
-        serverCompactionEnabled: options.serverCompactionEnabled,
-        serverCompactionContext: options.context,
-        onServerCompactionError: options.onServerCompactionError,
-        abortSignal: options.abortSignal,
-        onActivity: options.onActivity,
-      }),
-    );
-    if (!compactedPrefixOutcome.ok) return Result.err(compactedPrefixOutcome.error);
+    const compactedPrefixOutcome = await compactRepairedMessages({
+      messages: transformedPrefix,
+      budget: prefixBudget,
+      summaryContextLimit: options.summaryContextLimit,
+      resolveModel: options.resolveModel,
+      providerOptions: options.providerOptions,
+      serverCompaction: options.serverCompaction,
+      serverCompactionEnabled: options.serverCompactionEnabled,
+      serverCompactionContext: options.context,
+      onServerCompactionError: options.onServerCompactionError,
+      abortSignal: options.abortSignal,
+      onActivity: options.onActivity,
+    });
+    if (compactedPrefixOutcome.isErr()) return Result.err(compactedPrefixOutcome.error);
     const compactedPrefix = compactedPrefixOutcome.value;
     if (!compactedPrefix) return Result.ok(null);
 
@@ -2081,13 +2064,11 @@ export async function attachAutoCompaction(
     const canonicalSeparated = splitThresholdContinueTrailer(messages);
     const canonicalMessages = [...canonicalSeparated.messages, ...canonicalSeparated.trailer];
     if (canonicalMessages.length !== messages.length) {
-      const replaced = resultOutcome(
-        agent.replaceMessages(canonicalMessages, {
-          reason: "replace",
-          preserveRecoveryCheckpoint: true,
-        }),
-      );
-      if (!replaced.ok) return signalAutoCompactionHost(autoCompactionFailure(replaced.error));
+      const replaced = agent.replaceMessages(canonicalMessages, {
+        reason: "replace",
+        preserveRecoveryCheckpoint: true,
+      });
+      if (replaced.isErr()) return signalAutoCompactionHost(autoCompactionFailure(replaced.error));
     }
 
     const canonicalReference = agent.state.messages;
@@ -2103,9 +2084,8 @@ export async function attachAutoCompaction(
       preparedFullView: maybeTransformed,
       context,
     });
-    const inputEstimateOutcome = resultOutcome(inputEstimateResult);
-    if (!inputEstimateOutcome.ok) return signalAutoCompactionHost(inputEstimateOutcome.error);
-    const inputEstimate = inputEstimateOutcome.value;
+    if (inputEstimateResult.isErr()) return signalAutoCompactionHost(inputEstimateResult.error);
+    const inputEstimate = inputEstimateResult.value;
     const modelInputEstimate = inputEstimate.effective;
     lastModelInputEstimate = modelInputEstimate;
     // The usage describes the last request, so what came after its answer is not in it.
@@ -2262,110 +2242,106 @@ export async function attachAutoCompaction(
     };
 
     inCompaction = true;
-    const compactedAttempt = resultOutcome(
-      await captureAgentPromise(async () => {
-        options.onCompactionStart?.(compactionEventBase);
+    const compactedAttempt = await captureAgentPromise(async () => {
+      options.onCompactionStart?.(compactionEventBase);
 
-        const trailerTokens = estimateMessagesTokens(preparedTrailer);
-        if (trailerTokens >= budget.inputBudget) {
-          return signalAutoCompactionHost(
-            autoCompactionFailure(
-              new Error("Compaction continuation trailer exceeds the input budget."),
-            ),
-          );
-        }
-        const contentBudget = {
-          ...budget,
-          inputBudget: budget.inputBudget - trailerTokens,
-        };
+      const trailerTokens = estimateMessagesTokens(preparedTrailer);
+      if (trailerTokens >= budget.inputBudget) {
+        return signalAutoCompactionHost(
+          autoCompactionFailure(
+            new Error("Compaction continuation trailer exceeds the input budget."),
+          ),
+        );
+      }
+      const contentBudget = {
+        ...budget,
+        inputBudget: budget.inputBudget - trailerTokens,
+      };
 
-        const summaryContextLimit = latestCapability.known
-          ? Math.max(1, Math.floor(latestCapability.contextLimit))
-          : Math.max(2_048, Math.floor(budget.inputBudget * 1.5));
-        const compactionResult = await compactCanonicalMessages({
-          canonicalMessages: compactableMessages,
-          prepareFullModelView: prepareBudgetBase,
-          context,
-          budget: contentBudget,
-          summaryContextLimit,
-          resolveModel: () => resolveSummaryModel(summaryModel, agent.state.model),
-          providerOptions: buildSummaryProviderOptions(agent.state.providerOptions),
-          serverCompaction: options.serverCompaction,
-          serverCompactionEnabled: options.serverCompactionEnabled,
-          onServerCompactionError: options.onServerCompactionError,
-          keepRecentTurns: turnsToKeep,
-          keepRecentTokens,
-          verbatimInput: newestInput,
-          forceCompaction: pendingReason !== "threshold",
-          onActivity: options.onActivity,
-          abortSignal: context.abortSignal,
-        });
-        const compactionResultOutcome = resultOutcome(compactionResult);
-        if (!compactionResultOutcome.ok) {
-          return signalAutoCompactionHost(compactionResultOutcome.error);
-        }
-        const compactionOutcome = compactionResultOutcome.value;
+      const summaryContextLimit = latestCapability.known
+        ? Math.max(1, Math.floor(latestCapability.contextLimit))
+        : Math.max(2_048, Math.floor(budget.inputBudget * 1.5));
+      const compactionResult = await compactCanonicalMessages({
+        canonicalMessages: compactableMessages,
+        prepareFullModelView: prepareBudgetBase,
+        context,
+        budget: contentBudget,
+        summaryContextLimit,
+        resolveModel: () => resolveSummaryModel(summaryModel, agent.state.model),
+        providerOptions: buildSummaryProviderOptions(agent.state.providerOptions),
+        serverCompaction: options.serverCompaction,
+        serverCompactionEnabled: options.serverCompactionEnabled,
+        onServerCompactionError: options.onServerCompactionError,
+        keepRecentTurns: turnsToKeep,
+        keepRecentTokens,
+        verbatimInput: newestInput,
+        forceCompaction: pendingReason !== "threshold",
+        onActivity: options.onActivity,
+        abortSignal: context.abortSignal,
+      });
+      if (compactionResult.isErr()) {
+        return signalAutoCompactionHost(compactionResult.error);
+      }
+      const compactionOutcome = compactionResult.value;
 
-        if (!compactionOutcome)
-          return signalAutoCompactionHost(
-            autoCompactionFailure(
-              new Error("Compaction could not select transcript content for summarization."),
-            ),
-          );
-        const compacted = [...compactionOutcome.canonicalMessages, ...separated.trailer];
-        const preparedCompacted = [...compactionOutcome.preparedMessages, ...preparedTrailer];
-        nativeCompactionView = compactionOutcome.usesServerCompaction
-          ? {
-              canonicalPrefix: cloneMessages(compacted),
-              fingerprints: compacted.map(fingerprint),
-              preparedPrefix: cloneMessages(preparedCompacted),
-            }
-          : undefined;
+      if (!compactionOutcome)
+        return signalAutoCompactionHost(
+          autoCompactionFailure(
+            new Error("Compaction could not select transcript content for summarization."),
+          ),
+        );
+      const compacted = [...compactionOutcome.canonicalMessages, ...separated.trailer];
+      const preparedCompacted = [...compactionOutcome.preparedMessages, ...preparedTrailer];
+      nativeCompactionView = compactionOutcome.usesServerCompaction
+        ? {
+            canonicalPrefix: cloneMessages(compacted),
+            fingerprints: compacted.map(fingerprint),
+            preparedPrefix: cloneMessages(preparedCompacted),
+          }
+        : undefined;
 
-        const replaced = resultOutcome(agent.replaceMessages(compacted, { reason: "compaction" }));
-        if (!replaced.ok) return signalAutoCompactionHost(autoCompactionFailure(replaced.error));
-        lastTurnInputTokens = null;
+      const replaced = agent.replaceMessages(compacted, { reason: "compaction" });
+      if (replaced.isErr()) return signalAutoCompactionHost(autoCompactionFailure(replaced.error));
+      lastTurnInputTokens = null;
 
-        const refreshedInputEstimateResult = await resolveInputEstimate({
-          canonicalMessages: compacted,
-          preparedFullView: preparedCompacted,
-          context,
-        });
-        const refreshedInputEstimateOutcome = resultOutcome(refreshedInputEstimateResult);
-        if (!refreshedInputEstimateOutcome.ok) {
-          return signalAutoCompactionHost(refreshedInputEstimateOutcome.error);
-        }
-        const refreshedInputEstimate = refreshedInputEstimateOutcome.value;
-        lastModelInputEstimate = refreshedInputEstimate.effective;
-        if (latestCapability.known) {
-          pendingCompactionReason =
-            refreshedInputEstimate.effective > budget.inputBudget ? "threshold" : null;
-        } else {
-          pendingCompactionReason = null;
-        }
+      const refreshedInputEstimateResult = await resolveInputEstimate({
+        canonicalMessages: compacted,
+        preparedFullView: preparedCompacted,
+        context,
+      });
+      if (refreshedInputEstimateResult.isErr()) {
+        return signalAutoCompactionHost(refreshedInputEstimateResult.error);
+      }
+      const refreshedInputEstimate = refreshedInputEstimateResult.value;
+      lastModelInputEstimate = refreshedInputEstimate.effective;
+      if (latestCapability.known) {
+        pendingCompactionReason =
+          refreshedInputEstimate.effective > budget.inputBudget ? "threshold" : null;
+      } else {
+        pendingCompactionReason = null;
+      }
 
-        const refreshedMessageEstimate = estimateMessagesTokens(preparedCompacted);
-        const refreshedEventEstimate =
-          refreshedInputEstimate.floor === null
-            ? refreshedMessageEstimate
-            : refreshedInputEstimate.effective;
-        options.onCompactionEnd?.({
-          ...compactionEventBase,
-          durationMs: Math.max(0, Date.now() - compactionStart),
-          messageCountAfter: compacted.length,
-          estimatedInputTokensAfter: refreshedEventEstimate,
-          status: "completed",
-          summary: compactionOutcome.summary,
-          canonicalReplacement: {
-            originalSuffixStart: compactionOutcome.originalCanonicalSuffixStart,
-            replacementMessageCount: compacted.length,
-            replacementSuffixStart: compactionOutcome.replacementSuffixStart,
-          },
-        });
-      }),
-    );
+      const refreshedMessageEstimate = estimateMessagesTokens(preparedCompacted);
+      const refreshedEventEstimate =
+        refreshedInputEstimate.floor === null
+          ? refreshedMessageEstimate
+          : refreshedInputEstimate.effective;
+      options.onCompactionEnd?.({
+        ...compactionEventBase,
+        durationMs: Math.max(0, Date.now() - compactionStart),
+        messageCountAfter: compacted.length,
+        estimatedInputTokensAfter: refreshedEventEstimate,
+        status: "completed",
+        summary: compactionOutcome.summary,
+        canonicalReplacement: {
+          originalSuffixStart: compactionOutcome.originalCanonicalSuffixStart,
+          replacementMessageCount: compacted.length,
+          replacementSuffixStart: compactionOutcome.replacementSuffixStart,
+        },
+      });
+    });
     inCompaction = false;
-    if (!compactedAttempt.ok) {
+    if (compactedAttempt.isErr()) {
       const error = compactedAttempt.error;
       rethrowAgentPanic(error);
       // An aborted turn is a deliberate stop, not a compaction defect; reporting

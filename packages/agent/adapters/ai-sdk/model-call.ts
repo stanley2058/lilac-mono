@@ -24,7 +24,6 @@ import {
 } from "./support";
 import {
   cloneMessage,
-  resultOutcome,
   upsertTextPart,
   recoveryToolOutput,
   type AgentAssistantMessageEvent,
@@ -408,16 +407,14 @@ export async function executeAiSdkModelCall(
     input.host.abortModel(reason);
   }
 
-  const responseAttempt = resultOutcome(
-    await captureAgentPromise(async () => ({
-      response: (await result.finalStep).response,
-      finishReason: await result.finishReason,
-      usage: await result.usage,
-      totalUsage: await result.usage,
-      warnings: await result.warnings,
-    })),
-  );
-  if (!responseAttempt.ok) {
+  const responseAttempt = await captureAgentPromise(async () => ({
+    response: (await result.finalStep).response,
+    finishReason: await result.finishReason,
+    usage: await result.usage,
+    totalUsage: await result.usage,
+    warnings: await result.warnings,
+  }));
+  if (responseAttempt.isErr()) {
     const e = responseAttempt.error;
     rethrowAgentPanic(e);
     if (input.abortSignal?.aborted) {

@@ -190,15 +190,6 @@ function signalCanonicalJsonInvalid(error: CanonicalJsonInvalid | OpaqueAgentVal
   throw error;
 }
 
-function resultOutcome<T, E>(
-  result: ResultType<T, E>,
-): { ok: true; value: T } | { ok: false; error: E } {
-  return result.match<{ ok: true; value: T } | { ok: false; error: E }>({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 function parseStrictJsonValue(
   value: unknown,
   ancestors = new WeakSet<object>(),
@@ -224,8 +215,8 @@ function parseStrictJsonValue(
     if (Array.isArray(value)) {
       const result: StrictJsonValue[] = [];
       for (const item of value) {
-        const parsed = resultOutcome(parseStrictJsonValue(item, ancestors));
-        if (!parsed.ok) return Result.err(parsed.error);
+        const parsed = parseStrictJsonValue(item, ancestors);
+        if (parsed.isErr()) return Result.err(parsed.error);
         result.push(parsed.value);
       }
       return Result.ok(result);
@@ -243,24 +234,23 @@ function parseStrictJsonValue(
     }
     const entries: Array<[string, StrictJsonValue]> = [];
     for (const key of Object.keys(value)) {
-      const parsed = resultOutcome(parseStrictJsonValue(value[key], ancestors));
-      if (!parsed.ok) return Result.err(parsed.error);
+      const parsed = parseStrictJsonValue(value[key], ancestors);
+      if (parsed.isErr()) return Result.err(parsed.error);
       entries.push([key, parsed.value]);
     }
     return Result.ok(Object.fromEntries(entries));
   });
   ancestors.delete(value);
-  const parsedOutcome = resultOutcome(parsedValue);
-  if (!parsedOutcome.ok) {
-    rethrowAgentPanic(parsedOutcome.error);
-    return signalCanonicalJsonInvalid(parsedOutcome.error);
+  if (parsedValue.isErr()) {
+    rethrowAgentPanic(parsedValue.error);
+    return signalCanonicalJsonInvalid(parsedValue.error);
   }
-  return parsedOutcome.value;
+  return parsedValue.value;
 }
 
 function requireStrictJsonValue(value: OpaqueAgentValue): StrictJsonValue {
-  const parsed = resultOutcome(parseStrictJsonValue(value));
-  if (!parsed.ok) return signalCanonicalJsonInvalid(parsed.error);
+  const parsed = parseStrictJsonValue(value);
+  if (parsed.isErr()) return signalCanonicalJsonInvalid(parsed.error);
   return parsed.value;
 }
 
@@ -355,10 +345,12 @@ function fileStringContentDigest(value: string): string {
   if (dataUrl) {
     const payload = dataUrl[1] ?? "";
     if (/^data:[^,]*;base64,/i.test(value)) return sha256(Buffer.from(payload, "base64"));
-    const decoded = resultOutcome(captureAgentOperation(() => decodeURIComponent(payload)));
-    if (decoded.ok) return sha256(decoded.value);
-    rethrowAgentPanic(decoded.error);
-    return sha256(payload);
+    const decoded = captureAgentOperation(() => decodeURIComponent(payload));
+    if (decoded.isErr()) {
+      rethrowAgentPanic(decoded.error);
+      return sha256(payload);
+    }
+    return sha256(decoded.value);
   }
   return sha256(Buffer.from(value, "base64"));
 }

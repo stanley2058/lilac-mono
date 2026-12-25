@@ -709,10 +709,13 @@ export class McpRegistry implements McpRegistryApi {
       try: () => this.recoverServer(serverId, entry, signal),
       catch: captureError,
     });
-    const failure = result.match({ ok: () => null, err: ({ cause }) => cause });
     if (this.recoveries.get(serverId)?.controller.signal === signal)
       this.recoveries.delete(serverId);
-    if (failure && Panic.is(failure)) this.reportCleanupPanic(failure);
+    if (result.isErr()) {
+      if (Panic.is(result.error.cause)) {
+        this.reportCleanupPanic(result.error.cause);
+      }
+    }
   }
 
   private async recoverServer(
@@ -1738,8 +1741,11 @@ export class McpRegistry implements McpRegistryApi {
       try: close,
       catch: captureError,
     });
-    const failure = closed.match({ ok: () => null, err: ({ cause }) => cause });
-    if (failure && Panic.is(failure)) this.reportCleanupPanic(failure);
+    if (closed.isErr()) {
+      if (Panic.is(closed.error.cause)) {
+        this.reportCleanupPanic(closed.error.cause);
+      }
+    }
   }
 
   private publishTool(tool: McpCatalogTool): McpCatalogTool {

@@ -1,31 +1,4 @@
-import { Panic, Result, type Result as ResultType } from "better-result";
-
-export type CapturedOutcome<T, E = unknown> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: E };
-
-export function captureResultOutcome<T, E>(
-  result: ResultType<T, E> | CapturedOutcome<T, E>,
-): CapturedOutcome<T, E> {
-  if ("ok" in result) return result;
-  return result.match<CapturedOutcome<T, E>>({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
-export async function capturePromiseResult<T>(
-  effect: () => Promise<T>,
-): Promise<CapturedOutcome<T>> {
-  const captured = await Result.tryPromise({
-    try: effect,
-    catch: (cause) => ({ restoreCause: () => cause }),
-  });
-  return captured.match<CapturedOutcome<T>>({
-    ok: (value) => ({ ok: true, value }),
-    err: ({ restoreCause }) => ({ ok: false, error: restoreCause() }),
-  });
-}
+import { Panic, Result } from "better-result";
 
 export type CapturedSettlement<T> =
   | { readonly kind: "value"; readonly value: T }

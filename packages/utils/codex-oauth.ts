@@ -14,8 +14,6 @@ import {
 import { env } from "./env";
 import type { DecodedPersistedValue } from "./persistence";
 import {
-  capturePromiseResult,
-  captureResultOutcome,
   isPanic,
   opaqueErrorMessage,
   settlePromiseResult,
@@ -644,7 +642,7 @@ export async function exchangeCodeForTokensResult(options: {
 }): Promise<
   ResultType<AuthorizationCodeTokenResponse, CodexOAuthRequestFailed | CodexOAuthResponseInvalid>
 > {
-  const requested = await capturePromiseResult(() =>
+  const requested = await settlePromiseResult(() =>
     (options.fetch ?? fetch)(`${CODEX_OAUTH_ISSUER}/oauth/token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -658,19 +656,18 @@ export async function exchangeCodeForTokensResult(options: {
       signal: options.signal,
     }),
   );
-  const requestOutcome = captureResultOutcome(requested);
-  if (!requestOutcome.ok && isPanic(requestOutcome.error)) throw requestOutcome.error;
-  if (!requestOutcome.ok) {
+  if (requested.kind === "panic") throw requested.panic;
+  if (requested.kind === "failure") {
     logOAuthFailure({ provider: "codex" }, "authorization");
     return Result.err(
       new CodexOAuthRequestFailed({
         operation: "exchange",
-        cause: requestOutcome.error,
+        cause: requested.restoreCause(),
         message: "Token exchange request failed",
       }),
     );
   }
-  const response = requestOutcome.value;
+  const response = requested.value;
   if (!response.ok) {
     logOAuthFailure({ provider: "codex" }, "authorization", response.status);
     return Result.err(
@@ -682,19 +679,18 @@ export async function exchangeCodeForTokensResult(options: {
     );
   }
 
-  const decoded = await capturePromiseResult(() => response.json() as Promise<unknown>);
-  const decodedOutcome = captureResultOutcome(decoded);
-  if (!decodedOutcome.ok && isPanic(decodedOutcome.error)) throw decodedOutcome.error;
-  if (!decodedOutcome.ok) {
+  const decoded = await settlePromiseResult(() => response.json() as Promise<unknown>);
+  if (decoded.kind === "panic") throw decoded.panic;
+  if (decoded.kind === "failure") {
     return Result.err(
       new CodexOAuthResponseInvalid({
         operation: "exchange",
-        cause: decodedOutcome.error,
+        cause: decoded.restoreCause(),
         message: "Token exchange response was not valid JSON",
       }),
     );
   }
-  const payload = decodedOutcome.value;
+  const payload = decoded.value;
   const parsed = authorizationCodeTokenResponseSchema.safeParse(payload);
   return parsed.success
     ? Result.ok(parsed.data)

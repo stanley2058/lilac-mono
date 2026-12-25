@@ -69,17 +69,6 @@ export class SearchBackendUnavailable extends TaggedError("SearchBackendUnavaila
   readonly message: string;
 }> {}
 
-function resultOutcome<T, E>(
-  result: ResultType<T, E>,
-): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E } {
-  return result.match<
-    { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E }
-  >({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 async function captureFffOperation<T>(
   effect: () => Promise<T>,
 ): Promise<ResultType<T, SearchBackendUnavailable>> {
@@ -177,11 +166,12 @@ async function resolveFffStoragePaths(
   const frecencyCreated = await captureFilesystemOperation("create FFF frecency directory", () =>
     fs.mkdir(frecencyDbPath, { recursive: true }),
   );
-  if (!resultOutcome(frecencyCreated).ok) return {};
+  if (frecencyCreated.isErr()) return {};
   const historyCreated = await captureFilesystemOperation("create FFF history directory", () =>
     fs.mkdir(historyDbPath, { recursive: true }),
   );
-  return resultOutcome(historyCreated).ok ? { frecencyDbPath, historyDbPath } : {};
+  if (historyCreated.isErr()) return {};
+  return { frecencyDbPath, historyDbPath };
 }
 
 function shouldFallbackForDenyPaths(params: {
@@ -327,9 +317,9 @@ export async function fuzzyFileSearch(params: {
   const searched = captureFffSyncOperation(() =>
     finder.fileSearch(params.query, { pageSize: limit + 1 }),
   );
-  const searchedOutcome = resultOutcome(searched);
-  if (!searchedOutcome.ok || !searchedOutcome.value.ok) return null;
-  const result = searchedOutcome.value.value;
+  if (searched.isErr()) return null;
+  if (!searched.value.ok) return null;
+  const result = searched.value.value;
   const items = result.items.slice(0, limit);
   return {
     results: items.map((item, index) => {
@@ -709,14 +699,13 @@ async function fdGlob(options: {
       matchesGlobContract(literalRoot, [pattern]) &&
       !isExcludedByGlobContract(literalRoot, excludes)
     ) {
-      const stats = resultOutcome(
-        await captureFilesystemOperation("inspect fd glob search root", () =>
-          fs.lstat(absoluteRoot),
-        ),
+      const stats = await captureFilesystemOperation("inspect fd glob search root", () =>
+        fs.lstat(absoluteRoot),
       );
-      if (!stats.ok && !isSkippableTraversalError(stats.error)) return null;
-      if (stats.ok && stats.value.isSymbolicLink()) return null;
-      if (stats.ok) {
+      if (stats.isErr()) {
+        if (!isSkippableTraversalError(stats.error)) return null;
+      } else {
+        if (stats.value.isSymbolicLink()) return null;
         seen.add(literalRoot);
         paths.push(literalRoot);
         if (paths.length > limit) break;

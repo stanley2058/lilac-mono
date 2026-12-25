@@ -17,7 +17,6 @@ import { AiSdkAgentAdapter } from "@stanley2058/lilac-agent/adapters/ai-sdk/adap
 import { executeClaudeSdkCall } from "./claude-sdk-call";
 import { createAgentEventChannel } from "@stanley2058/lilac-agent/agent-execution-events";
 import type { AgentExecutionHost } from "@stanley2058/lilac-agent/agent-execution-host";
-import { resultOutcome } from "@stanley2058/lilac-agent/agent-runtime-support";
 import type { MaterializedClaudeCodeRun } from "./claude-code-run";
 
 export type ClaudeCodeAgentLifecycle = {
@@ -141,8 +140,8 @@ export class ClaudeCodeAgentAdapter<TOOLS extends ToolSet = ToolSet> implements 
       },
       commitTurn: async (turn) => {
         closeDeliveryWindow();
-        const committed = resultOutcome(await flushDelivered());
-        if (!committed.ok) return signalClaudeAdapterHost(committed.error);
+        const committed = await flushDelivered();
+        if (committed.isErr()) return signalClaudeAdapterHost(committed.error);
         await context.host.commitTurn(turn);
       },
       finishBoundary: async (input) => {
@@ -163,8 +162,8 @@ export class ClaudeCodeAgentAdapter<TOOLS extends ToolSet = ToolSet> implements 
       settleFailure: async (error, failureContext) => {
         closeDeliveryWindow();
         rethrowAgentPanic(error);
-        const committed = resultOutcome(await flushDelivered());
-        if (!committed.ok) return signalClaudeAdapterHost(committed.error);
+        const committed = await flushDelivered();
+        if (committed.isErr()) return signalClaudeAdapterHost(committed.error);
         if (unresolvedInputs().length > 0) {
           retryOwner = "host";
           return "break";
@@ -189,7 +188,7 @@ export class ClaudeCodeAgentAdapter<TOOLS extends ToolSet = ToolSet> implements 
           continue;
         }
         closeDeliveryWindow();
-        const committed = resultOutcome(await flushDelivered());
+        const committed = await flushDelivered();
         const unresolved = unresolvedInputs();
         for (const entry of unresolved)
           emit({ type: "delivery", inputIds: [entry.input.id], status: "unresolved" });
@@ -198,7 +197,7 @@ export class ClaudeCodeAgentAdapter<TOOLS extends ToolSet = ToolSet> implements 
           emit(event);
           break;
         }
-        if (!committed.ok) {
+        if (committed.isErr()) {
           emit({ type: "terminal", outcome: { status: "failed", error: committed.error } });
           break;
         }
@@ -221,8 +220,8 @@ export class ClaudeCodeAgentAdapter<TOOLS extends ToolSet = ToolSet> implements 
       channel.close();
     };
     const pump = async (): Promise<void> => {
-      const drained = resultOutcome(await captureAgentPromise(drain));
-      if (!drained.ok) {
+      const drained = await captureAgentPromise(drain);
+      if (drained.isErr()) {
         retired = true;
         if (unresolvedInputs().length > 0 || uncertainSubmission) retryOwner = "host";
         emit({
@@ -244,10 +243,8 @@ export class ClaudeCodeAgentAdapter<TOOLS extends ToolSet = ToolSet> implements 
       if (retired) return Result.ok(undefined);
       const run = this.lifecycle.currentRun();
       if (!run) return Result.ok(undefined);
-      const captured = resultOutcome(
-        await captureAgentPromise(() => run.control.interruptResult()),
-      );
-      if (!captured.ok) {
+      const captured = await captureAgentPromise(() => run.control.interruptResult());
+      if (captured.isErr()) {
         rethrowAgentPanic(captured.error);
         return Result.err(
           new AgentAdapterFailure({
@@ -301,12 +298,10 @@ export class ClaudeCodeAgentAdapter<TOOLS extends ToolSet = ToolSet> implements 
         if (text === undefined)
           return returnAtBoundary("Claude native injection requires user text");
         const entry: Injection = { input, state: "submitting" };
-        const submitted = resultOutcome(
-          captureAgentOperation(() =>
-            run.control.inject(text, (delivered) => settleInjection(entry, delivered)),
-          ),
+        const submitted = captureAgentOperation(() =>
+          run.control.inject(text, (delivered) => settleInjection(entry, delivered)),
         );
-        if (!submitted.ok) {
+        if (submitted.isErr()) {
           retryOwner = "host";
           uncertainSubmission = true;
           rethrowAgentPanic(submitted.error);
@@ -328,11 +323,11 @@ export class ClaudeCodeAgentAdapter<TOOLS extends ToolSet = ToolSet> implements 
       },
       interrupt,
       cancel: async () => {
-        const interrupted = resultOutcome(await captureAgentPromise(interrupt));
-        const cancelled = resultOutcome(await captureAgentPromise(() => sdk.cancel()));
-        if (!interrupted.ok) rethrowAgentPanic(interrupted.error);
-        if (!cancelled.ok) rethrowAgentPanic(cancelled.error);
-        if (!interrupted.ok)
+        const interrupted = await captureAgentPromise(interrupt);
+        const cancelled = await captureAgentPromise(() => sdk.cancel());
+        if (interrupted.isErr()) rethrowAgentPanic(interrupted.error);
+        if (cancelled.isErr()) rethrowAgentPanic(cancelled.error);
+        if (interrupted.isErr())
           return Result.err(
             new AgentAdapterFailure({
               reason: "unavailable",
@@ -341,7 +336,7 @@ export class ClaudeCodeAgentAdapter<TOOLS extends ToolSet = ToolSet> implements 
               cause: interrupted.error,
             }),
           );
-        if (!cancelled.ok)
+        if (cancelled.isErr())
           return Result.err(
             new AgentAdapterFailure({
               reason: "unavailable",
