@@ -1078,58 +1078,55 @@ describe("workflow subagent convergence", () => {
       store.close();
     },
   );
-  it.each([false, true])(
-    "recovers and acknowledges pending completions in terminal order (heartbeat=%s)",
-    async (heartbeat) => {
-      const setupResult = await createRun("parent:1", heartbeat);
-      const { run } = setupResult;
-      setupResult.store.close();
-      const store = new DurableWorkflowStore(migratedWorkflowDb(setupResult.dbPath));
-      expect(workflowStoreValue(store.getRun(run.runId))?.origin).toEqual(run.origin);
-      store.transitionRun({ runId: run.runId, from: "queued", to: "running", now: 10 });
-      store.transitionRun({
-        runId: run.runId,
-        from: "running",
-        to: "succeeded",
-        now: 20,
-        result: "done",
-      });
-      const bus = createLilacBus(createInMemoryRawBus());
-      const bridge = new WorkflowLiveParentBridge({
-        bus,
-        blobStore,
-        store,
-        subscriptionId: "test-live-parent",
-      });
-      const parent = bridge.registerParent({ parentRequestId: "parent:1" });
-      await parent.ready;
-      expect(parent.snapshot()).toMatchObject({
-        hasPendingCompletions: true,
-        hasOutstandingRuns: false,
-      });
-      expect(store.getLiveParentDeliverySnapshot("parent:1")).toEqual({
-        pendingCompletionCount: 1,
-        outstandingRunCount: 0,
-      });
-      const pending = parent.listPending();
-      expect(pending).toHaveLength(1);
-      expect(pending[0]).toMatchObject({
-        runId: run.runId,
-        status: "resolved",
-        finalText: "done",
-      });
-      void parent.acknowledge([run.runId]);
-      expect(parent.snapshot().hasPendingCompletions).toBe(false);
-      expect(store.getLiveParentDeliverySnapshot("parent:1")).toEqual({
-        pendingCompletionCount: 0,
-        outstandingRunCount: 0,
-      });
-      await parent.close();
-      await bridge.stop();
-      await bus.close();
-      store.close();
-    },
-  );
+  it("recovers and acknowledges pending completions", async () => {
+    const setupResult = await createRun();
+    const { run } = setupResult;
+    setupResult.store.close();
+    const store = new DurableWorkflowStore(migratedWorkflowDb(setupResult.dbPath));
+    expect(workflowStoreValue(store.getRun(run.runId))?.origin).toEqual(run.origin);
+    store.transitionRun({ runId: run.runId, from: "queued", to: "running", now: 10 });
+    store.transitionRun({
+      runId: run.runId,
+      from: "running",
+      to: "succeeded",
+      now: 20,
+      result: "done",
+    });
+    const bus = createLilacBus(createInMemoryRawBus());
+    const bridge = new WorkflowLiveParentBridge({
+      bus,
+      blobStore,
+      store,
+      subscriptionId: "test-live-parent",
+    });
+    const parent = bridge.registerParent({ parentRequestId: "parent:1" });
+    await parent.ready;
+    expect(parent.snapshot()).toMatchObject({
+      hasPendingCompletions: true,
+      hasOutstandingRuns: false,
+    });
+    expect(store.getLiveParentDeliverySnapshot("parent:1")).toEqual({
+      pendingCompletionCount: 1,
+      outstandingRunCount: 0,
+    });
+    const pending = parent.listPending();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({
+      runId: run.runId,
+      status: "resolved",
+      finalText: "done",
+    });
+    void parent.acknowledge([run.runId]);
+    expect(parent.snapshot().hasPendingCompletions).toBe(false);
+    expect(store.getLiveParentDeliverySnapshot("parent:1")).toEqual({
+      pendingCompletionCount: 0,
+      outstandingRunCount: 0,
+    });
+    await parent.close();
+    await bridge.stop();
+    await bus.close();
+    store.close();
+  });
   it("keeps artifact-backed completion pending when artifact loading fails", async () => {
     const { store, run } = await createRun();
     store.transitionRun({ runId: run.runId, from: "queued", to: "running", now: 10 });
@@ -1280,31 +1277,6 @@ describe("workflow subagent convergence", () => {
     await bus.close();
     setupResult.store.close();
   });
-  it.each([false, true])(
-    "cascades parent cancellation to active generated runs (heartbeat=%s)",
-    async (heartbeat) => {
-      const { store, run } = await createRun("parent:1", heartbeat);
-      const bus = createLilacBus(createInMemoryRawBus());
-      const bridge = new WorkflowLiveParentBridge({
-        bus,
-        blobStore,
-        store,
-        subscriptionId: "test-live-parent-cancel",
-      });
-      const parent = bridge.registerParent({ parentRequestId: "parent:1" });
-      await parent.ready;
-      await parent.cancelAll("parent request cancelled");
-      expect(workflowStoreValue(store.getRun(run.runId))?.state).toBe("cancelled");
-      expect(parent.snapshot()).toMatchObject({
-        hasPendingCompletions: false,
-        hasOutstandingRuns: false,
-      });
-      await parent.close();
-      await bridge.stop();
-      await bus.close();
-      store.close();
-    },
-  );
   it("cancels an active orphan before the workflow engine can claim it", async () => {
     const { store, run, dataDir } = await createRun("parent:lost");
     const raw = createInMemoryRawBus();
@@ -1683,6 +1655,7 @@ it("publishes parent cancellation transitions through Redis", async () => {
       lilacEventTypes.EvtWorkflowRunChanged,
       lilacEventTypes.EvtWorkflowResultReady,
     ]);
+    expect(workflowStoreValue(store.getRun(run.runId))?.state).toBe("cancelled");
     expect(parent.snapshot()).toMatchObject({
       hasPendingCompletions: false,
       hasOutstandingRuns: false,
