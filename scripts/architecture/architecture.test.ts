@@ -144,7 +144,6 @@ async function analyze(
         packageName: adapter.package ?? packageName,
         identity: adapter,
       })),
-      scanAllProductionModules: false,
     },
     signalHosts: [],
     ...analysis,
@@ -1972,7 +1971,6 @@ describe.concurrent("Stage 6 persistence and SQLite architecture", () => {
               identity: { module: "missing-transaction.ts", exportName: "transaction" },
             },
           ],
-          scanAllProductionModules: true,
         },
       },
     });

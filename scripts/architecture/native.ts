@@ -29,7 +29,6 @@ interface PackageIdentity {
 export interface ActivePersistenceInfrastructure {
   readonly persistedCodecs: readonly PackageIdentity[];
   readonly sqliteTransactionAdapters: readonly PackageIdentity[];
-  readonly scanAllProductionModules: boolean;
 }
 
 export interface WorkspaceAnalysis {

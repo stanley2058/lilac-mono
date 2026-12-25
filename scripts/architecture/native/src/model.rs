@@ -328,8 +328,6 @@ pub struct PackageIdentity {
 pub struct ActivePersistenceInfrastructure {
     pub persisted_codecs: Vec<PackageIdentity>,
     pub sqlite_transaction_adapters: Vec<PackageIdentity>,
-    #[serde(default)]
-    pub scan_all_production_modules: bool,
 }
 
 #[derive(Deserialize)]

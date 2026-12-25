@@ -42,7 +42,6 @@ export function planWorkspaceAnalyses(
       sqliteTransactionAdapters: workspaces.flatMap(({ packageName, sqliteTransactionAdapters }) =>
         sqliteTransactionAdapters.map(({ identity }) => ({ packageName, identity })),
       ),
-      scanAllProductionModules: true,
     },
     signalHosts: workspaces.flatMap(({ packageName, exceptionAdapters }) =>
       exceptionAdapters

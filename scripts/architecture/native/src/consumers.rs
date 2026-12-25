@@ -10,17 +10,9 @@ impl Cx<'_> {
         if self.rule_applies("architecture/persisted-codec-fixture-catalog", &module) {
             self.assert_fixture_catalogs_registered(file, &module)?;
         }
-        let workspace = self.ws;
         let active = &self.shared.analysis.persistence;
-        let every_module = active.scan_all_production_modules;
-        let scans_codecs = !active.persisted_codecs.is_empty()
-            && (every_module || uses_codecs(workspace, &module));
-        let scans_transactions = !active.sqlite_transaction_adapters.is_empty()
-            && (every_module
-                || workspace
-                    .sqlite_transaction_consumers
-                    .iter()
-                    .any(|consumer| consumer.identity.module == module));
+        let scans_codecs = !active.persisted_codecs.is_empty();
+        let scans_transactions = !active.sqlite_transaction_adapters.is_empty();
         if !scans_codecs && !scans_transactions {
             return Ok(());
         }
@@ -204,25 +196,6 @@ impl Cx<'_> {
         }
         Ok(())
     }
-}
-
-fn uses_codecs(workspace: &Workspace, module: &str) -> bool {
-    let consumers = workspace
-        .persisted_store_consumers
-        .iter()
-        .map(|consumer| &consumer.identity);
-    let decoders = workspace
-        .boundary_decoders
-        .iter()
-        .map(|decoder| &decoder.identity);
-    let codecs = workspace
-        .persisted_codecs
-        .iter()
-        .map(|codec| &codec.identity);
-    consumers
-        .chain(decoders)
-        .chain(codecs)
-        .any(|identity| identity.module == module)
 }
 
 pub fn is_target(
