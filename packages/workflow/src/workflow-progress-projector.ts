@@ -65,27 +65,19 @@ class WorkflowProgressProjectionFailed extends TaggedError("WorkflowProgressProj
   readonly message: string;
 }> {}
 
-type WorkflowProgressSurfaceCallFailureFields =
-  | { readonly failureKind: "created"; readonly createdRef: MsgRef; readonly message: string }
-  | { readonly failureKind: "not-found"; readonly createdRef: null; readonly message: string }
-  | {
-      readonly failureKind: "failed";
-      readonly createdRef: null;
-      readonly failure: WorkflowProgressOperationFailed;
-      readonly message: string;
-    };
+class WorkflowProgressSurfaceCreated extends TaggedError("WorkflowProgressSurfaceCreated")<{
+  readonly createdRef: MsgRef;
+  readonly message: string;
+}> {}
 
-class WorkflowProgressSurfaceCreated extends TaggedError("WorkflowProgressSurfaceCreated")<
-  Extract<WorkflowProgressSurfaceCallFailureFields, { failureKind: "created" }>
-> {}
+class WorkflowProgressSurfaceNotFound extends TaggedError("WorkflowProgressSurfaceNotFound")<{
+  readonly message: string;
+}> {}
 
-class WorkflowProgressSurfaceNotFound extends TaggedError("WorkflowProgressSurfaceNotFound")<
-  Extract<WorkflowProgressSurfaceCallFailureFields, { failureKind: "not-found" }>
-> {}
-
-class WorkflowProgressSurfaceCallFailed extends TaggedError("WorkflowProgressSurfaceCallFailed")<
-  Extract<WorkflowProgressSurfaceCallFailureFields, { failureKind: "failed" }>
-> {}
+class WorkflowProgressSurfaceCallFailed extends TaggedError("WorkflowProgressSurfaceCallFailed")<{
+  readonly failure: WorkflowProgressOperationFailed;
+  readonly message: string;
+}> {}
 
 type WorkflowProgressSurfaceFailure =
   | WorkflowProgressSurfaceCreated
@@ -102,17 +94,50 @@ function workflowProgressProjectionFailure(message: string): WorkflowProgressPro
   return new WorkflowProgressProjectionFailed({ message });
 }
 
-function workflowProgressSurfaceCallFailure(
-  input: WorkflowProgressSurfaceCallFailureFields,
-): WorkflowProgressSurfaceFailure {
-  switch (input.failureKind) {
-    case "created":
-      return new WorkflowProgressSurfaceCreated(input);
-    case "not-found":
-      return new WorkflowProgressSurfaceNotFound(input);
-    case "failed":
-      return new WorkflowProgressSurfaceCallFailed(input);
+function progressSurfaceCallFailed(
+  failure: WorkflowProgressOperationFailed,
+): WorkflowProgressSurfaceCallFailed {
+  return new WorkflowProgressSurfaceCallFailed({ failure, message: failure.message });
+}
+
+async function writeProgressMessage(
+  port: RegisteredSurfaceWorkflowProgressRegistration["port"],
+  messageRef: MsgRef | null,
+  target: WorkflowProgressTarget,
+  content: WorkflowProgressContent,
+): Promise<ResultType<MsgRef, WorkflowProgressSurfaceFailure>> {
+  if (messageRef) {
+    const edited = await port.edit(
+      { channelId: messageRef.channelId, messageId: messageRef.messageId },
+      content,
+    );
+    return edited
+      .map(() => messageRef)
+      .mapError((error) =>
+        error.kind === "failed"
+          ? progressSurfaceCallFailed(error.error)
+          : new WorkflowProgressSurfaceNotFound({
+              message: "Workflow progress message was not found",
+            }),
+      );
   }
+  const sent: ResultType<
+    MsgRef,
+    WorkflowProgressSendFailure<RegisteredSurfacePlatform>
+  > = await port.send({
+    channelId: target.channelId,
+    content,
+    ...(target.replyToMessageId ? { replyToMessageId: target.replyToMessageId } : {}),
+    silent: true,
+  });
+  return sent.mapError((error) =>
+    error.kind === "failed"
+      ? progressSurfaceCallFailed(error.error)
+      : new WorkflowProgressSurfaceCreated({
+          createdRef: error.ref,
+          message: "Workflow progress message was created but could not be fully rendered",
+        }),
+  );
 }
 
 export function findWorkflowProgressPort(
@@ -575,15 +600,14 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
   private retryDue(): void {
     const now = this.input.now?.() ?? Date.now();
     const bindings = this.input.store.listSurfaceBindings({ dueBefore: now, limit: 1_000 });
-    const dueBindings = bindings.match({
-      ok: (value) => value,
-      err: (error) => {
-        this.logger.warn("Workflow projection retry read failed", formatTaggedErrorForLog(error));
-        return null;
-      },
-    });
-    if (!dueBindings) return;
-    for (const binding of dueBindings) {
+    if (bindings.isErr()) {
+      this.logger.warn(
+        "Workflow projection retry read failed",
+        formatTaggedErrorForLog(bindings.error),
+      );
+      return;
+    }
+    for (const binding of bindings.value) {
       this.requestProjection(binding.runId);
     }
   }
@@ -599,28 +623,20 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
 
   private async drainPendingActionOutboxProjections(): Promise<void> {
     const entries = this.input.store.listPendingActionOutboxProjections();
-    const pendingEntries = entries.match({
-      ok: (value) => value,
-      err: (error) => {
-        this.logger.warn(
-          "Workflow action outbox projection read failed",
-          formatTaggedErrorForLog(error),
-        );
-        return null;
-      },
-    });
-    if (!pendingEntries) return;
-    for (const entry of pendingEntries) {
+    if (entries.isErr()) {
+      this.logger.warn(
+        "Workflow action outbox projection read failed",
+        formatTaggedErrorForLog(entries.error),
+      );
+      return;
+    }
+    for (const entry of entries.value) {
       const projected = await this.project(entry.runId);
-      const projectionError = projected.match({
-        ok: () => null,
-        err: (error) => error,
-      });
-      if (projectionError) {
+      if (projected.isErr()) {
         this.logger.warn("Workflow action outbox projection failed", {
           outboxId: entry.outboxId,
           runId: entry.runId,
-          ...formatTaggedErrorForLog(projectionError),
+          ...formatTaggedErrorForLog(projected.error),
         });
         continue;
       }
@@ -778,15 +794,9 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
     verifyExisting: boolean,
   ): Promise<WorkflowProgressProjectionResult<MsgRef | null>> {
     const runResult = this.input.store.getRun(runId);
-    const runOutcome = runResult.match<
-      | { readonly kind: "ok"; readonly run: WorkflowRun | null }
-      | { readonly kind: "error"; readonly error: WorkflowProgressProjectionFailed }
-    >({
-      ok: (run) => ({ kind: "ok", run }),
-      err: (error) => ({ kind: "error", error: workflowProgressProjectionFailure(error.message) }),
-    });
-    if (runOutcome.kind === "error") return Result.err(runOutcome.error);
-    const run = runOutcome.run;
+    if (runResult.isErr())
+      return Result.err(workflowProgressProjectionFailure(runResult.error.message));
+    const run = runResult.value;
     if (run?.progressTarget === null) {
       if (requireMessage) {
         return Result.err(
@@ -804,15 +814,9 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
       runId,
       now,
     });
-    const viewOutcome = viewResult.match<
-      | { readonly kind: "ok"; readonly view: WorkflowProgressView }
-      | { readonly kind: "error"; readonly error: WorkflowProgressProjectionFailed }
-    >({
-      ok: (view) => ({ kind: "ok", view }),
-      err: (error) => ({ kind: "error", error: workflowProgressProjectionFailure(error.message) }),
-    });
-    if (viewOutcome.kind === "error") return Result.err(viewOutcome.error);
-    const view = viewOutcome.view;
+    if (viewResult.isErr())
+      return Result.err(workflowProgressProjectionFailure(viewResult.error.message));
+    const view = viewResult.value;
     const target = view.run.progressTarget;
     if (!target) {
       return Result.err(
@@ -823,15 +827,9 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
     }
     const registration = findWorkflowProgressPort(this.input.ports, target.platform);
     const existingResult = this.input.store.getSurfaceBinding(runId);
-    const existingOutcome = existingResult.match<
-      | { readonly kind: "ok"; readonly binding: WorkflowSurfaceBinding | null }
-      | { readonly kind: "error"; readonly error: WorkflowProgressProjectionFailed }
-    >({
-      ok: (binding) => ({ kind: "ok", binding }),
-      err: (error) => ({ kind: "error", error: workflowProgressProjectionFailure(error.message) }),
-    });
-    if (existingOutcome.kind === "error") return Result.err(existingOutcome.error);
-    let existing = existingOutcome.binding;
+    if (existingResult.isErr())
+      return Result.err(workflowProgressProjectionFailure(existingResult.error.message));
+    let existing = existingResult.value;
     let messageRef: MsgRef | null = null;
     if (existing && !sameWorkflowProgressTarget(existing.target, target)) {
       existing = {
@@ -942,23 +940,8 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
         channelId: messageRef.channelId,
         messageId: messageRef.messageId,
       });
-      const checkOutcome = checked.match<
-        | { readonly kind: "ok"; readonly found: boolean }
-        | { readonly kind: "error"; readonly error: WorkflowProgressSurfaceCallFailed }
-      >({
-        ok: (value) => ({ kind: "ok", found: value === "found" }),
-        err: (failure) => ({
-          kind: "error",
-          error: new WorkflowProgressSurfaceCallFailed({
-            failureKind: "failed",
-            createdRef: null,
-            failure: failure.error,
-            message: failure.error.message,
-          }),
-        }),
-      });
-      if (checkOutcome.kind === "error") {
-        const { error } = checkOutcome;
+      if (checked.isErr()) {
+        const error = progressSurfaceCallFailed(checked.error.error);
         switch (error.failure.disposition) {
           case "retryable":
             this.writeRetryableFailure(existing, error.message, now, error.failure.retryAfterMs);
@@ -980,7 +963,7 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
         }
         return Result.err(error);
       }
-      const { found } = checkOutcome;
+      const found = checked.value === "found";
       existing = {
         ...existing,
         messageRef: found ? existing.messageRef : null,
@@ -1009,148 +992,77 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
       return Result.ok(messageRef);
     }
 
-    let projected: ResultType<MsgRef, WorkflowProgressSurfaceFailure>;
-    if (messageRef) {
-      const edited = await port.edit(
-        { channelId: messageRef.channelId, messageId: messageRef.messageId },
-        content,
-      );
-      projected = edited.match<ResultType<MsgRef, WorkflowProgressSurfaceFailure>>({
-        ok: () => Result.ok(messageRef),
-        err: (error) => {
-          switch (error.kind) {
-            case "not-found":
-              return Result.err(
-                workflowProgressSurfaceCallFailure({
-                  failureKind: "not-found",
-                  createdRef: null,
-                  message: "Workflow progress message was not found",
-                }),
-              );
-            case "failed":
-              return Result.err(
-                workflowProgressSurfaceCallFailure({
-                  failureKind: "failed",
-                  createdRef: null,
-                  failure: error.error,
-                  message: error.error.message,
-                }),
-              );
-          }
-        },
-      });
-    } else {
-      const sent: ResultType<
-        MsgRef,
-        WorkflowProgressSendFailure<RegisteredSurfacePlatform>
-      > = await port.send({
-        channelId: target.channelId,
-        content,
-        ...(target.replyToMessageId ? { replyToMessageId: target.replyToMessageId } : {}),
-        silent: true,
-      });
-      projected = sent.match<ResultType<MsgRef, WorkflowProgressSurfaceFailure>>({
-        ok: (ref) => Result.ok(ref),
-        err: (error) => {
-          switch (error.kind) {
-            case "created":
-              return Result.err(
-                workflowProgressSurfaceCallFailure({
-                  failureKind: "created",
-                  createdRef: error.ref,
-                  message: "Workflow progress message was created but could not be fully rendered",
-                }),
-              );
-            case "failed":
-              return Result.err(
-                workflowProgressSurfaceCallFailure({
-                  failureKind: "failed",
-                  createdRef: null,
-                  failure: error.error,
-                  message: error.error.message,
-                }),
-              );
-          }
-        },
-      });
-    }
-    const projectionOutcome = projected.match<
-      | { readonly kind: "ok"; readonly ref: MsgRef }
-      | { readonly kind: "error"; readonly error: WorkflowProgressSurfaceFailure }
-    >({
-      ok: (ref) => ({ kind: "ok", ref }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (projectionOutcome.kind === "ok") {
-      const projectedRef = projectionOutcome.ref;
-      this.input.store.commitSurfaceProjection({
-        binding: {
-          ...existing,
-          target,
-          messageRef: projectedRef,
-          lastRenderedSha256: renderedSha256,
-          lastError: null,
-          retryCount: 0,
-          nextAttemptAt: null,
-          permanentFailure: null,
-          updatedAt: now,
-        },
-        actionIds: issued.recordIds,
-      });
-      this.lastEditAt.set(runId, now);
-      this.scheduleActionRotation(runId, issued, now);
-      return Result.ok(projectedRef);
-    }
-    const { error } = projectionOutcome;
-    switch (error._tag) {
-      case "WorkflowProgressSurfaceCreated":
-        this.writeRetryableFailure(existing, error.message, now, undefined, {
-          messageRef: error.createdRef,
-          lastRenderedSha256: existing.lastRenderedSha256,
-        });
-        if (requireMessage) return Result.ok(error.createdRef);
-        return Result.err(error);
-      case "WorkflowProgressSurfaceNotFound":
-        this.writeRetryableFailure(existing, error.message, now, undefined, {
-          messageRef: null,
-          lastRenderedSha256: null,
-        });
-        break;
-      case "WorkflowProgressSurfaceCallFailed":
-        switch (error.failure.disposition) {
-          case "retryable":
-            this.writeRetryableFailure(existing, error.message, now, error.failure.retryAfterMs, {
-              messageRef,
-              lastRenderedSha256: existing.lastRenderedSha256,
-            });
-            break;
-          case "permanent":
-            this.writePermanentFailure(
-              existing,
-              {
-                operation: error.failure.operation,
-                reason: error.failure.reason,
-                configurationRevision: port.configurationRevision,
-                message: error.message,
-                failedAt: now,
-              },
-              now,
-              {
+    const projected = await writeProgressMessage(port, messageRef, target, content);
+    if (projected.isErr()) {
+      const { error } = projected;
+      switch (error._tag) {
+        case "WorkflowProgressSurfaceCreated":
+          this.writeRetryableFailure(existing, error.message, now, undefined, {
+            messageRef: error.createdRef,
+            lastRenderedSha256: existing.lastRenderedSha256,
+          });
+          if (requireMessage) return Result.ok(error.createdRef);
+          return Result.err(error);
+        case "WorkflowProgressSurfaceNotFound":
+          this.writeRetryableFailure(existing, error.message, now, undefined, {
+            messageRef: null,
+            lastRenderedSha256: null,
+          });
+          break;
+        case "WorkflowProgressSurfaceCallFailed":
+          switch (error.failure.disposition) {
+            case "retryable":
+              this.writeRetryableFailure(existing, error.message, now, error.failure.retryAfterMs, {
                 messageRef,
                 lastRenderedSha256: existing.lastRenderedSha256,
-              },
-            );
-            if (!requireMessage) return Result.ok(messageRef);
-            break;
-        }
-        break;
+              });
+              break;
+            case "permanent":
+              this.writePermanentFailure(
+                existing,
+                {
+                  operation: error.failure.operation,
+                  reason: error.failure.reason,
+                  configurationRevision: port.configurationRevision,
+                  message: error.message,
+                  failedAt: now,
+                },
+                now,
+                {
+                  messageRef,
+                  lastRenderedSha256: existing.lastRenderedSha256,
+                },
+              );
+              if (!requireMessage) return Result.ok(messageRef);
+              break;
+          }
+          break;
+      }
+      if (requireMessage)
+        return Result.err(
+          workflowProgressProjectionFailure(
+            `Workflow run ${runId} was persisted, but its initial progress card could not be created: ${error.message}`,
+          ),
+        );
+      return Result.err(error);
     }
-    if (requireMessage)
-      return Result.err(
-        workflowProgressProjectionFailure(
-          `Workflow run ${runId} was persisted, but its initial progress card could not be created: ${error.message}`,
-        ),
-      );
-    return Result.err(error);
+    const projectedRef = projected.value;
+    this.input.store.commitSurfaceProjection({
+      binding: {
+        ...existing,
+        target,
+        messageRef: projectedRef,
+        lastRenderedSha256: renderedSha256,
+        lastError: null,
+        retryCount: 0,
+        nextAttemptAt: null,
+        permanentFailure: null,
+        updatedAt: now,
+      },
+      actionIds: issued.recordIds,
+    });
+    this.lastEditAt.set(runId, now);
+    this.scheduleActionRotation(runId, issued, now);
+    return Result.ok(projectedRef);
   }
 }

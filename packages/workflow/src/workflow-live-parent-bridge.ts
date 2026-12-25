@@ -464,15 +464,11 @@ export class WorkflowLiveParentBridge {
           [...runsById.values()].map(async (run) => {
             if (isTerminalRun(run)) {
               const reconciled = await this.reconcileTerminalChildActivity(run, signal);
-              const reconciliationError = reconciled.match({
-                ok: () => null,
-                err: (error) => error,
-              });
-              if (reconciliationError) {
+              if (reconciled.isErr()) {
                 adaptToolResultToHost(
                   Result.err(
                     new WorkflowLiveParentRunEventFailed({
-                      cause: reconciliationError,
+                      cause: reconciled.error,
                       message: "Live-parent terminal child activity reconciliation failed",
                     }),
                   ),
@@ -678,11 +674,7 @@ export class WorkflowLiveParentBridge {
     if (signal) {
       if (isTerminalRun(run)) {
         const reconciled = await this.reconcileTerminalChildActivity(run, signal);
-        const reconciliationError = reconciled.match({
-          ok: () => null,
-          err: (error) => error,
-        });
-        if (reconciliationError) return Result.err(reconciliationError);
+        if (reconciled.isErr()) return Result.err(reconciled.error);
         this.notify(signal);
         return Result.ok(undefined);
       }
@@ -723,15 +715,15 @@ export class WorkflowLiveParentBridge {
         try: () => this.ensureChildActivityForwarding(active, signal),
         catch: captureError,
       });
-      const failure = attempt.match({ ok: () => null, err: ({ cause }) => ({ cause }) });
-      if (!failure) return;
-      if (!EventDeliveryStartFailed.is(failure.cause)) {
-        return adaptToolResultToHost(Result.err(failure.cause));
+      const cause = attempt.match({ ok: () => null, err: (failure) => failure.cause });
+      if (!cause) return;
+      if (!EventDeliveryStartFailed.is(cause)) {
+        return adaptToolResultToHost(Result.err(cause));
       }
       if (!waiting) {
         this.logger.warn("live parent waits for a connection", {
           runId: run.runId,
-          ...formatTaggedErrorForLog(failure.cause),
+          ...formatTaggedErrorForLog(cause),
         });
       }
       waiting = true;
@@ -1063,16 +1055,9 @@ export class WorkflowLiveParentBridge {
       for (const childRequestId of this.resolveChildRequestIds(run, target)) {
         const topic = outReqTopic(childRequestId);
         const watermarkResult = await this.input.bus.getTopicWatermark(topic);
-        const watermarkOutcome = watermarkResult.match<
-          | { readonly kind: "ok"; readonly watermark: string | null }
-          | { readonly kind: "error"; readonly error: WorkflowLiveParentTopicError }
-        >({
-          ok: (watermark) => ({ kind: "ok", watermark }),
-          err: (error) => ({ kind: "error", error }),
-        });
-        if (watermarkOutcome.kind === "error")
-          return { status: "return", value: Result.err(watermarkOutcome.error) } as const;
-        const { watermark } = watermarkOutcome;
+        if (watermarkResult.isErr())
+          return { status: "return", value: Result.err(watermarkResult.error) } as const;
+        const watermark = watermarkResult.value;
         if (!watermark) continue;
         await this.replayChildToolCalls(forwarding, childRequestId, topic, watermark);
       }

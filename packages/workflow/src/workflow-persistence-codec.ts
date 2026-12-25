@@ -415,14 +415,12 @@ type WorkflowPersistenceDecodeError = PersistedDataError | Panic;
 function adaptWorkflowPersistenceDecodeResult<T>(
   result: ResultType<T, WorkflowPersistenceDecodeError>,
 ): ResultType<T, PersistedDataError> {
-  const adapt = result.match<() => ResultType<T, PersistedDataError>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => {
-      if (Panic.is(error)) return adaptToolResultToHost(Result.err(error));
-      return Result.err(error);
-    },
-  });
-  return adapt();
+  if (result.isErr()) {
+    const { error } = result;
+    if (Panic.is(error)) return adaptToolResultToHost(Result.err(error));
+    return Result.err(error);
+  }
+  return Result.ok(result.value);
 }
 
 function decodeWorkflowRevisionRow(input: {

@@ -389,23 +389,12 @@ export class WorkflowDefinitionStore {
     }
     const scopes: readonly WorkflowScope[] =
       params.scope === "auto" ? ["project", "personal"] : [parsedScope.data!];
-    const resolveScope = async (
-      index: number,
-    ): Promise<ResultType<ResolvedWorkflowDefinition, WorkflowDefinitionStoreFailed>> => {
-      const scope = scopes[index];
-      if (!scope) {
-        return Result.err(
-          storeFailure(
-            "get",
-            `Workflow definition not found: ${params.name} (scope=${params.scope})`,
-          ),
-        );
-      }
+    for (const scope of scopes) {
       const locationResult = await this.definitionPath(scope, params.name, false, "get");
       if (locationResult.isErr()) return Result.err(locationResult.error);
       const location = locationResult.value;
       const rootStats = await lstatOrNull(location.root);
-      if (!rootStats) return resolveScope(index + 1);
+      if (!rootStats) continue;
       if (rootStats.isSymbolicLink() || !rootStats.isDirectory()) {
         return Result.err(
           storeFailure("get", `Workflow scope root must be a real directory: ${location.root}`),
@@ -413,40 +402,28 @@ export class WorkflowDefinitionStore {
       }
       const root = await fs.realpath(location.root);
       const fileStats = await lstatOrNull(location.candidate);
-      if (!fileStats) return resolveScope(index + 1);
+      if (!fileStats) continue;
       const fileResult = await readBoundedRegularFile(location.candidate, "get");
-      const continueWithFile = fileResult.match<
-        () => Promise<ResultType<ResolvedWorkflowDefinition, WorkflowDefinitionStoreFailed>>
-      >({
-        err: (error) => async () => Result.err(error),
-        ok:
-          ({ source, canonicalPath }) =>
-          async () => {
-            if (!isContained(root, canonicalPath) || path.dirname(canonicalPath) !== root) {
-              return Result.err(
-                storeFailure(
-                  "get",
-                  `Workflow definition escapes canonical scope root: ${canonicalPath}`,
-                ),
-              );
-            }
-            const validationResult = await this.validateSource(
-              { name: location.name, source },
-              "get",
-            );
-            return validationResult.map((validation) => ({
-              scope,
-              name: location.name,
-              normalizedPath: `${location.name}.js`,
-              canonicalPath,
-              source,
-              validation,
-            }));
-          },
-      });
-      return continueWithFile();
-    };
-    return resolveScope(0);
+      if (fileResult.isErr()) return Result.err(fileResult.error);
+      const { source, canonicalPath } = fileResult.value;
+      if (!isContained(root, canonicalPath) || path.dirname(canonicalPath) !== root) {
+        return Result.err(
+          storeFailure("get", `Workflow definition escapes canonical scope root: ${canonicalPath}`),
+        );
+      }
+      const validationResult = await this.validateSource({ name: location.name, source }, "get");
+      return validationResult.map((validation) => ({
+        scope,
+        name: location.name,
+        normalizedPath: `${location.name}.js`,
+        canonicalPath,
+        source,
+        validation,
+      }));
+    }
+    return Result.err(
+      storeFailure("get", `Workflow definition not found: ${params.name} (scope=${params.scope})`),
+    );
   }
 
   async getResult(params: {
@@ -536,15 +513,8 @@ export class WorkflowDefinitionStore {
     > = [];
     for (const scope of scopes) {
       const rootResult = await this.scopeRoot(scope, false, "list");
-      const rootOutcome = rootResult.match<
-        | { readonly kind: "ok"; readonly root: string }
-        | { readonly kind: "error"; readonly error: WorkflowDefinitionStoreFailed }
-      >({
-        ok: (root) => ({ kind: "ok", root }),
-        err: (error) => ({ kind: "error", error }),
-      });
-      if (rootOutcome.kind === "error") return Result.err(rootOutcome.error);
-      const rootCandidate = rootOutcome.root;
+      if (rootResult.isErr()) return Result.err(rootResult.error);
+      const rootCandidate = rootResult.value;
       const rootStats = await lstatOrNull(rootCandidate);
       if (!rootStats) continue;
       if (rootStats.isSymbolicLink() || !rootStats.isDirectory()) {

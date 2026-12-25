@@ -288,15 +288,8 @@ export function startWorkflowSandbox(input: {
       callSites: [...input.callSites],
       args: input.args,
     });
-    const startOutcome = startLine.match<
-      | { readonly kind: "ok"; readonly line: string }
-      | { readonly kind: "error"; readonly error: WorkflowSandboxFailed }
-    >({
-      ok: (line) => ({ kind: "ok", line }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (startOutcome.kind === "error") return Result.err(startOutcome.error);
-    subprocess.stdin.write(startOutcome.line);
+    if (startLine.isErr()) return Result.err(startLine.error);
+    subprocess.stdin.write(startLine.value);
 
     const decoder = new TextDecoder();
     let buffered = "";
@@ -321,18 +314,11 @@ export function startWorkflowSandbox(input: {
         buffered = buffered.slice(newline + 1);
         if (!line) continue;
         const decoded = await decodeWorkflowSandboxOutputLine(line);
-        const decodedOutcome = decoded.match<
-          | { readonly kind: "ok"; readonly message: z.output<typeof sandboxOutputSchema> }
-          | { readonly kind: "error"; readonly error: WorkflowSandboxFailed }
-        >({
-          ok: (message) => ({ kind: "ok", message }),
-          err: (error) => ({ kind: "error", error }),
-        });
-        if (decodedOutcome.kind === "error") {
-          await terminate(decodedOutcome.error);
-          return Result.err(decodedOutcome.error);
+        if (decoded.isErr()) {
+          await terminate(decoded.error);
+          return Result.err(decoded.error);
         }
-        const message = decodedOutcome.message;
+        const message = decoded.value;
         if (message.type === "call") {
           if (allowedCallSites.get(message.callSiteId) !== message.kind) {
             const failure = new WorkflowSandboxFailed({
@@ -365,15 +351,8 @@ export function startWorkflowSandbox(input: {
     }
     const exit = await launcherExited;
     const stderrResult = await stderrPromise;
-    const stderrOutcome = stderrResult.match<
-      | { readonly kind: "ok"; readonly stderr: string }
-      | { readonly kind: "error"; readonly error: WorkflowSandboxFailed }
-    >({
-      ok: (stderr) => ({ kind: "ok", stderr: stderr.trim() }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (stderrOutcome.kind === "error") return Result.err(stderrOutcome.error);
-    const stderr = stderrOutcome.stderr;
+    if (stderrResult.isErr()) return Result.err(stderrResult.error);
+    const stderr = stderrResult.value.trim();
     if (terminationError) return Result.err(sandboxFailure(terminationError));
     if (exit.type === "error") {
       return Result.err(

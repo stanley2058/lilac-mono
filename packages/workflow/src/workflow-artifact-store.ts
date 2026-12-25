@@ -6,7 +6,6 @@ import {
   type BlobDeleteError,
   type BlobReadError,
   type BlobReadTerminalError,
-  type BlobRefV1,
   type BlobStore,
   type BlobUploadStartError,
   type BlobWriteError,
@@ -284,19 +283,12 @@ async function reconcilePublication(
       version: 1,
       objectId: reference.blobRef.objectId,
     });
-    const adoption = adopted.match<
-      | { readonly kind: "adopted"; readonly blobRef: BlobRefV1 }
-      | { readonly kind: "error"; readonly error: BlobResolveError }
-    >({
-      ok: (blobRef) => ({ kind: "adopted" as const, blobRef }),
-      err: (error) => ({ kind: "error" as const, error }),
-    });
-    if (adoption.kind === "error") {
+    if (adopted.isErr()) {
       if (
-        !(adoption.error instanceof BlobObjectAbsent) &&
-        !(adoption.error instanceof BlobObjectExpired)
+        !(adopted.error instanceof BlobObjectAbsent) &&
+        !(adopted.error instanceof BlobObjectExpired)
       ) {
-        return Result.err(ioFailure(reference.artifactId, "adopt-upload", adoption.error));
+        return Result.err(ioFailure(reference.artifactId, "adopt-upload", adopted.error));
       }
       const canonical = yield* input.workflowStore
         .getWorkflowArtifact(reference.artifactId)
@@ -305,7 +297,7 @@ async function reconcilePublication(
       yield* Result.await(discardPublication(input, reference));
       return Result.ok(null);
     }
-    const adoptedReference = { artifactId: reference.artifactId, blobRef: adoption.blobRef };
+    const adoptedReference = { artifactId: reference.artifactId, blobRef: adopted.value };
     if (!sameArtifactReference(reference, adoptedReference)) {
       return Result.err(
         new WorkflowArtifactIoFailed({
@@ -390,12 +382,11 @@ async function publishArtifact(
       reference,
       input.createdAt,
     );
-    const recordFailure = recorded.match({ ok: () => null, err: (error) => error });
-    if (recordFailure !== null) {
+    if (recorded.isErr()) {
       return await deleteUploadedAfterFailure({
         blobStore: input.blobStore,
         reference,
-        primary: ioFailure(input.artifactId, "record-publication", recordFailure),
+        primary: ioFailure(input.artifactId, "record-publication", recorded.error),
       });
     }
     const canonical = yield* Result.await(reconcilePublication(input, reference));

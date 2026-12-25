@@ -21,7 +21,6 @@ import {
   preserveToolPanic,
 } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { DurableWorkflowStore, type DurableWorkflowReadError } from "./durable-workflow-store";
-import type { WorkflowWait } from "./workflow-domain";
 import { matchWorkflowReplyWait, workflowReplyMatchKey } from "./workflow-waits";
 
 const WORKFLOW_WAIT_RESOLVER_LEASE_HEARTBEAT_MS = 1_000;
@@ -127,11 +126,7 @@ export class WorkflowWaitResolver {
     ResultType<void, WorkflowWaitResolverStartFailed>
   > {
     const activated = await this.activateSubscriptionResult();
-    const activationError = activated.match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (activationError) return Result.err(activationError);
+    if (activated.isErr()) return Result.err(activated.error);
     this.startTimer();
     await this.reconcileTimers();
     return Result.ok(undefined);
@@ -187,11 +182,7 @@ export class WorkflowWaitResolver {
           }
           if (message.type === lilacEventTypes.EvtAdapterMessageCreated) {
             const resolved = await this.resolveAdapterEvent(message.data, context.cursor);
-            const resolutionError = resolved.match({
-              ok: () => null,
-              err: (error) => error,
-            });
-            if (resolutionError) return Result.err(resolutionError);
+            if (resolved.isErr()) return Result.err(resolved.error);
           } else if (message.type === lilacEventTypes.EvtWorkflowWaitResolverBarrier) {
             this.input.store.markWaitExpiryBarrierProcessed(
               message.data.barrierId,
@@ -333,30 +324,19 @@ export class WorkflowWaitResolver {
     ResultType<void, WorkflowWaitResolverStartFailed>
   > {
     const lease = await this.acquireLeaseResult();
-    const leaseError = lease.match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (leaseError) return Result.err(leaseError);
+    if (lease.isErr()) return Result.err(lease.error);
     const checkpoint = this.input.store.getWorkflowWaitResolverCheckpoint("evt.adapter");
     const started = await this.startWorkflowWaitSubscriptionResult(checkpoint);
-    const startOutcome = started.match<
-      | { readonly kind: "ok"; readonly subscription: WorkflowWaitResolverSubscription }
-      | { readonly kind: "error"; readonly error: EventDeliveryStartFailed }
-    >({
-      ok: (subscription) => ({ kind: "ok", subscription }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (startOutcome.kind === "error") {
+    if (started.isErr()) {
       this.releaseLease();
       return Result.err(
         new WorkflowWaitResolverStartFailed({
-          cause: startOutcome.error,
+          cause: started.error,
           message: "Workflow wait resolver subscription failed to start",
         }),
       );
     }
-    const { subscription } = startOutcome;
+    const subscription = started.value;
     if (!this.ensureLeaseOwnership(this.now())) {
       return this.failWorkflowWaitResolverActivation(
         subscription,
@@ -366,12 +346,8 @@ export class WorkflowWaitResolver {
       );
     }
     const retired = await this.captureWorkflowWaitResolverConsumerGroupRetirement(subscription);
-    const retirementError = retired.match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (retirementError)
-      return this.failWorkflowWaitResolverActivation(subscription, retirementError);
+    if (retired.isErr())
+      return this.failWorkflowWaitResolverActivation(subscription, retired.error);
     if (this.stopping) {
       return this.failWorkflowWaitResolverActivation(
         subscription,
@@ -439,22 +415,18 @@ export class WorkflowWaitResolver {
     while (!this.stopping) {
       attempt += 1;
       const activated = await this.activateSubscriptionResult();
-      const activationError = activated.match({
-        ok: () => null,
-        err: (error) => error,
-      });
-      if (!activationError) {
-        if (this.stopping) return Result.ok(undefined);
-        this.startTimer();
-        await this.reconcileTimers();
-        return Result.ok(undefined);
-      }
       if (this.stopping) return Result.ok(undefined);
-      this.logger.warn("Workflow wait resolver subscription recovery failed", {
-        attempt,
-        ...formatTaggedErrorForLog(activationError),
-      });
-      await Bun.sleep(Math.min(retryMs * 2 ** Math.min(attempt - 1, 10), 30_000));
+      if (activated.isErr()) {
+        this.logger.warn("Workflow wait resolver subscription recovery failed", {
+          attempt,
+          ...formatTaggedErrorForLog(activated.error),
+        });
+        await Bun.sleep(Math.min(retryMs * 2 ** Math.min(attempt - 1, 10), 30_000));
+        continue;
+      }
+      this.startTimer();
+      await this.reconcileTimers();
+      return Result.ok(undefined);
     }
     return Result.ok(undefined);
   }
@@ -480,11 +452,7 @@ export class WorkflowWaitResolver {
     this.subscription = null;
     if (subscription) {
       const stopped = await this.stopWorkflowWaitSubscriptionResult(subscription);
-      const stopError = stopped.match({
-        ok: () => null,
-        err: (error) => error,
-      });
-      if (stopError) return Result.err(stopError);
+      if (stopped.isErr()) return Result.err(stopped.error);
       const done = await subscription.done;
       done.match({
         ok: () => undefined,
@@ -538,15 +506,8 @@ export class WorkflowWaitResolver {
   ): Promise<ResultType<void, DurableWorkflowReadError>> {
     const key = workflowReplyMatchKey(event.platform, event.channelId);
     const candidates = this.input.store.listActiveWaitsByMatchKey("reply", key);
-    const activeWaits = candidates.match<
-      | { readonly kind: "ok"; readonly waits: WorkflowWait[] }
-      | { readonly kind: "error"; readonly error: DurableWorkflowReadError }
-    >({
-      ok: (waits) => ({ kind: "ok", waits }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (activeWaits.kind === "error") return Result.err(activeWaits.error);
-    for (const candidate of activeWaits.waits) {
+    if (candidates.isErr()) return Result.err(candidates.error);
+    for (const candidate of candidates.value) {
       const result = matchWorkflowReplyWait(candidate, event);
       if (result === null) continue;
       const now = this.now();
@@ -607,16 +568,9 @@ export class WorkflowWaitResolver {
       if (!this.ensureLeaseOwnership(now))
         return { status: "return", value: Result.ok(undefined) } as const;
       const candidates = this.input.store.listDueWaits(now);
-      const dueWaits = candidates.match<
-        | { readonly kind: "ok"; readonly waits: WorkflowWait[] }
-        | { readonly kind: "error"; readonly error: DurableWorkflowReadError }
-      >({
-        ok: (waits) => ({ kind: "ok", waits }),
-        err: (error) => ({ kind: "error", error }),
-      });
-      if (dueWaits.kind === "error")
-        return { status: "return", value: Result.err(dueWaits.error) } as const;
-      for (const candidate of dueWaits.waits) {
+      if (candidates.isErr())
+        return { status: "return", value: Result.err(candidates.error) } as const;
+      for (const candidate of candidates.value) {
         if (candidate.match.kind === "reply") {
           if (!this.ensureLeaseOwnership(this.now()))
             return { status: "return", value: Result.ok(undefined) } as const;
@@ -635,39 +589,22 @@ export class WorkflowWaitResolver {
               barrier.barrierId,
               now,
             );
-            const publication = published.match<
-              | { readonly kind: "ok"; readonly cursor: string }
-              | {
-                  readonly kind: "error";
-                  readonly error: WorkflowWaitResolverBarrierPublishFailed;
-                }
-            >({
-              ok: ({ cursor }) => ({ kind: "ok", cursor }),
-              err: (error) => ({ kind: "error", error }),
-            });
-            if (publication.kind === "error")
-              return { status: "return", value: Result.err(publication.error) } as const;
+            if (published.isErr())
+              return { status: "return", value: Result.err(published.error) } as const;
             if (!this.ensureLeaseOwnership(this.now()))
               return { status: "return", value: Result.ok(undefined) } as const;
             this.input.store.recordWaitExpiryBarrierCursor(
               barrier.barrierId,
-              publication.cursor,
+              published.value.cursor,
               this.now(),
             );
           }
           if (!barrier.processed) continue;
         }
         const runResult = this.input.store.getRun(candidate.runId);
-        const runOutcome = runResult.match<
-          | { readonly kind: "ok"; readonly ownerId: string | null | undefined }
-          | { readonly kind: "error"; readonly error: DurableWorkflowReadError }
-        >({
-          ok: (run) => ({ kind: "ok", ownerId: run?.claimedBy }),
-          err: (error) => ({ kind: "error", error }),
-        });
-        if (runOutcome.kind === "error")
-          return { status: "return", value: Result.err(runOutcome.error) } as const;
-        const runOwnerId = runOutcome.ownerId;
+        if (runResult.isErr())
+          return { status: "return", value: Result.err(runResult.error) } as const;
+        const runOwnerId = runResult.value?.claimedBy;
         if (!runOwnerId) continue;
         if (!this.ensureLeaseOwnership(this.now()))
           return { status: "return", value: Result.ok(undefined) } as const;
