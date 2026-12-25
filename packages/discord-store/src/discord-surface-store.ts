@@ -1,6 +1,5 @@
 import { Database } from "bun:sqlite";
 
-import { dropLegacyDiscordMessageCacheTables } from "./migrations/drop-legacy-discord-message-cache-tables";
 import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
 
 export type DbDiscordSession = {
@@ -107,9 +106,6 @@ export class DiscordSurfaceStore {
         raw_json TEXT
       );
     `);
-
-    // Surface reads are live-fetched now; drop legacy caches to avoid stale context.
-    dropLegacyDiscordMessageCacheTables(this.db);
 
     this.db.run(`
       CREATE TABLE IF NOT EXISTS discord_read_state (
