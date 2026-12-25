@@ -405,11 +405,6 @@ async function persistProviderMessage(input: {
   const decoded = decodeProviderMessageForPersistence(input.message);
   if (decoded.isErr()) return Result.err(decoded.error);
   const providerMessage = decoded.value;
-  if (providerMessage === null) {
-    return Result.err(
-      new StoredMessageProjectionError({ message: "Provider message decoding returned no value" }),
-    );
-  }
   if (typeof providerMessage.content === "string") {
     return projectStoredMessagesV1([providerMessage]).map((messages) => messages[0]!);
   }
@@ -609,9 +604,6 @@ async function materializeBlobPart(input: {
     return Result.err(materializationFailure("open", opened.error.message));
   }
   const read = opened.value;
-  if (read === null) {
-    return Result.err(materializationFailure("open", "Blob storage returned no readable object"));
-  }
   return (await materializeBlobRead(read)).mapError((error) =>
     materializationFailure("read", error.message),
   );
@@ -1119,13 +1111,6 @@ export async function materializeStoredMessagesV1(input: {
   const projected = projectStoredMessagesV1(input.messages);
   if (projected.isErr()) return Result.err(projected.error);
   const messages = projected.value;
-  if (messages === null) {
-    return Result.err(
-      new StoredMessageProjectionError({
-        message: "Stored messages could not be projected",
-      }),
-    );
-  }
 
   const output: ModelMessage[] = [];
   const cache = new Map<

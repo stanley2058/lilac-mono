@@ -1443,11 +1443,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     });
     if (preparedMessages.isErr()) return Result.err(preparedMessages.error);
     const preparation = preparedMessages.value;
-    if (preparation === null) {
-      return Result.err(
-        new StoredMessageValidationError({ message: "Stored messages could not be prepared" }),
-      );
-    }
     const normalizedMessages = preparation.messages;
     const transcriptDigest = preparation.digest.hash;
     const resourceIds = preparation.resourceIds;
@@ -2336,9 +2331,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       const decoded = decodeCoreOwnedBlobRow(row);
       if (decoded.isErr()) return Result.err(decoded.error);
       const ownedBlob = decoded.value;
-      if (ownedBlob === null) {
-        return Result.err(new CoreOwnedBlobIntegrityError("Owned blob decoding returned no value"));
-      }
       const claim = this.db.run(
         `UPDATE core_owned_blobs
          SET deletion_claim_ts = ?
