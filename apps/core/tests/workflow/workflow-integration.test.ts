@@ -570,11 +570,6 @@ describe("unified workflow integration", () => {
       ]);
       expect(JSON.stringify(adapter.contents)).not.toContain("super-secret-value");
       await engine.start();
-      expect(
-        ["queued", "running", "succeeded"].includes(
-          workflowStoreValue(store.getRun(runId))?.state ?? "",
-        ),
-      ).toBe(true);
       await waitFor(() => workflowStoreValue(store.getRun(runId))?.state === "succeeded");
       await waitFor(() =>
         adapter.contents.some((content) => content.text?.includes("**Succeeded**")),

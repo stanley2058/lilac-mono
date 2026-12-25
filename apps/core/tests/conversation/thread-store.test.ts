@@ -618,7 +618,6 @@ describe("conversation thread store", () => {
     ]);
     threadStore.refreshInferredThreads();
     const before = threadStore.getThread(threadId);
-    expect(before).not.toBeNull();
     threadStore.upsertSummary(
       threadId,
       before!.summary_input_hash!,
