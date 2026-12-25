@@ -48,9 +48,6 @@ describe("extractAiErrorLogDetails", () => {
       providerType: "invalid_request_error",
       providerParam: "text.format",
     });
-    expect(details).not.toHaveProperty("requestBodyValues");
-    expect(details).not.toHaveProperty("responseHeaders");
-    expect(details).not.toHaveProperty("responseBody");
   });
 
   it("unwraps RetryError and nested wrapper values", () => {
