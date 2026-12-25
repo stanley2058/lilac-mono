@@ -13,6 +13,7 @@ import {
   unconsumedControlDisposition,
 } from "../../../src/surface/bridge/bus-agent-runner";
 import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
+import type { AgentRunRecoveryHead } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { ResourceNotFound } from "@stanley2058/lilac-transcript/resource/errors";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
 import {
@@ -1200,17 +1201,37 @@ describe("controls that a restart recovers", () => {
   }) {
     const terminalized: TerminalizedDelivery[] = [];
     const prompts: string[] = [];
+    const promptsAtCheckpoints: number[] = [];
     let agentsCreated = 0;
+    const advance = (handle: AgentRunRecoveryHead["handle"]) =>
+      Result.ok({ ...handle, sequence: handle.sequence + 1 });
     await using harness = await startScriptedRunner({
       startPaused: true,
       requestDelivery: recordingDelivery(terminalized),
+      agentRunJournal: {
+        openRun: (owner) => Result.ok({ ...owner, runId: owner.requestDeliveryId, sequence: 1 }),
+        writeCheckpoint: (handle) => {
+          promptsAtCheckpoints.push(prompts.length);
+          return advance(handle);
+        },
+        markTerminal: advance,
+        resetRun: () => Result.ok(undefined),
+        removeReconciled: () => Result.ok(undefined),
+      },
       createAgent: (options) => {
         agentsCreated += 1;
         if (input.failFirstRun && agentsCreated === 1) throw new Error("the agent did not start");
         return scriptedAgent("recovered-controls", async ({ prompt }) => {
           prompts.push(JSON.stringify(prompt.filter(({ role }) => role === "user")));
           return level1TextStep("done");
-        })(options);
+        })({
+          ...options,
+          recoveryCheckpointHandler: async (...checkpoint) => {
+            await options.recoveryCheckpointHandler?.(...checkpoint);
+            // Lets the background write finish before the agent goes on to the model.
+            for (let turn = 0; turn < 5; turn += 1) await new Promise(setImmediate);
+          },
+        });
       },
     });
     const first = acceptedRunnerDelivery({
@@ -1258,6 +1279,7 @@ describe("controls that a restart recovers", () => {
     await harness.runner.waitForIdle();
     return {
       prompts,
+      promptsAtCheckpoints,
       states: lifecycle.states,
       outcomes: Object.fromEntries(
         terminalized.map(({ requestDeliveryId, kind, code }) => [
@@ -1309,6 +1331,44 @@ describe("controls that a restart recovers", () => {
       first: "cancelled",
       "control-0": "completed active-cancel-applied",
     });
+  });
+
+  it("runs a recovered steer and follow-up next when their run fails before the model reads them", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      failFirstRun: true,
+      controls: [
+        { queue: "steer", text: "recovered steer", raw: { requiresActive: true } },
+        { queue: "followUp", text: "recovered follow-up" },
+        { queue: "prompt", requestId: "github:recovered-controls:next", text: "next request" },
+      ],
+    });
+    expect(recovered.states).toEqual(["running", "failed", "running", "resolved"]);
+    expect(recovered.prompts).toHaveLength(2);
+    expect(recovered.prompts[0]).toContain("recovered steer");
+    expect(recovered.prompts[0]).toContain("recovered follow-up");
+    expect(recovered.prompts[1]).toContain("next request");
+    expect(recovered.outcomes).toEqual({
+      first: "failed",
+      "control-0": "completed",
+      "control-1": "completed coalesced-into-active-run",
+      "control-2": "completed",
+    });
+  });
+
+  it("does not checkpoint a recovered steer before the model reads it", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      controls: [{ queue: "steer", text: "recovered steer" }],
+    });
+    expect(recovered.prompts).toHaveLength(1);
+    expect(recovered.prompts[0]).toContain("recovered steer");
+    expect(recovered.outcomes).toEqual({
+      first: "completed",
+      "control-0": "completed active-control-projection-recovered",
+    });
+    expect(recovered.promptsAtCheckpoints.length).toBeGreaterThan(0);
+    expect(recovered.promptsAtCheckpoints).not.toContain(0);
   });
 
   it("drops a recovered cancel whose target has ended, and runs the next request", async () => {

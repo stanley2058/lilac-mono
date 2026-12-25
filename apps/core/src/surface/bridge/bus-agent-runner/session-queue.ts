@@ -294,6 +294,8 @@ export type SessionQueue = {
     retainedRequestDeliveryByInputId: Map<AgentInputQueueId, string>;
     /** Rerun as the next prompt if the run never takes them. */
     queuedControlEntries: Map<AgentInputQueueId, Enqueued>;
+    /** Merged into a restarted run, which has not asked the model since. */
+    unreadRecoveredControls: readonly Enqueued[];
     /** Moved to the session queue while this run finalized. */
     transferredControls: readonly Enqueued[];
     journalHandle: AgentRunJournalHandle | null;

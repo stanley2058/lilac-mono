@@ -3126,19 +3126,21 @@ export async function startBusAgentRunner(params: {
    */
   function takeUnconsumedControls(state: SessionQueue): Enqueued[] {
     const run = state.activeRun;
-    if (!run || !state.agent || run.queuedControlEntries.size === 0) return [];
+    if (!run) return [];
     const unconsumedInputIds = new Set<AgentInputQueueId>([
-      ...state.agent.getQueuedSteeringIds(),
-      ...state.agent.getQueuedFollowUpIds(),
+      ...(state.agent?.getQueuedSteeringIds() ?? []),
+      ...(state.agent?.getQueuedFollowUpIds() ?? []),
     ]);
     // The map keeps arrival order across steers and follow-ups.
-    return [...run.queuedControlEntries].flatMap(([inputId, entry]) => {
-      if (!unconsumedInputIds.has(inputId)) return [];
+    const queued = [...run.queuedControlEntries].flatMap(([inputId, entry]) =>
+      unconsumedInputIds.has(inputId) ? [entry] : [],
+    );
+    return [...run.unreadRecoveredControls, ...queued].map((entry) => {
       const owner = requestMessageCache.acquireOwner(entry.requestId).match({
         ok: (identityOwner) => identityOwner,
         err: () => null,
       });
-      return [{ ...entry, ...(owner ? { identityOwner: owner } : {}) }];
+      return { ...entry, ...(owner ? { identityOwner: owner } : {}) };
     });
   }
 
@@ -3167,7 +3169,7 @@ export async function startBusAgentRunner(params: {
     const dispatcher = params.workflowSubagentDispatcher;
     const sender = parseRequestControlFromRaw(entry.raw).autoFollowUp;
     if (!store || !dispatcher || !sender) return "skipped";
-    const task = entry.messages
+    const task = entry.storedMessages
       .flatMap((message) => {
         if (typeof message.content === "string") return [message.content];
         return message.content.flatMap((part) => (part.type === "text" ? [part.text] : []));
@@ -3340,6 +3342,7 @@ export async function startBusAgentRunner(params: {
     }
     const mcpImages = new McpImageCheckpointRegistry();
     let recoveredQueuedControlStoredMessages: StoredMessageV1[] = [];
+    let unreadRecoveredControls: readonly Enqueued[] = [];
     const admittedDiscordMessageIds = new Set<string>();
 
     if (next.recovery && next.storedRecoveryCheckpoint) {
@@ -3427,9 +3430,10 @@ export async function startBusAgentRunner(params: {
         requestDeliveryId,
         outcome,
       }));
-      for (const discarded of mergedControls.discarded) {
-        if (discarded.identityOwner) requestMessageCache.releaseOwner(discarded.identityOwner);
-      }
+      releaseControlOwners(mergedControls.discarded);
+      unreadRecoveredControls = mergedControls.reapplied.map(
+        ({ identityOwner: _released, ...entry }) => entry,
+      );
     }
 
     if (next.requestClient === "native") {
@@ -3944,6 +3948,7 @@ export async function startBusAgentRunner(params: {
       ),
       retainedRequestDeliveryByInputId: new Map(),
       queuedControlEntries: new Map(),
+      unreadRecoveredControls,
       transferredControls: [],
       journalHandle: null,
       nativeOutput,
@@ -6196,7 +6201,11 @@ export async function startBusAgentRunner(params: {
               currentTurnToolCallIds.clear();
             }
 
-            if (event.type === "model_request_sent") runSpeed.requestSent();
+            if (event.type === "model_request_sent") {
+              runSpeed.requestSent();
+              if (state.activeRun?.requestId === next.requestId)
+                state.activeRun.unreadRecoveredControls = [];
+            }
             if (
               event.type === "message_update" ||
               ((event.type === "message_start" || event.type === "message_end") &&

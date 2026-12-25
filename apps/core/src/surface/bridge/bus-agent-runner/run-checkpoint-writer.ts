@@ -267,7 +267,8 @@ export function createRunCheckpointWriter(context: {
     ) {
       return;
     }
-    if (run.nativeOutput?.hasPendingText()) {
+    // Until the model reads them, a checkpoint would record these controls as applied.
+    if (run.unreadRecoveredControls.length > 0 || run.nativeOutput?.hasPendingText()) {
       for (const inputId of canonicalInputIds) run.checkpointWriter.retryInputIds.add(inputId);
       return;
     }
