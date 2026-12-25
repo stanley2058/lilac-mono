@@ -254,22 +254,9 @@ pub struct EventCodecRegistryRegistration {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ToolCodecRegistryRegistration {
-    pub identity: SymbolIdentity,
-    pub aliases: Vec<SymbolIdentity>,
-    pub canonical_tools: PackageSymbolIdentity,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ResultDecoderRegistration {
     pub identity: SymbolIdentity,
     pub input_parameter: usize,
-}
-
-#[derive(Deserialize)]
-pub struct UnknownFreeModuleRegistration {
-    pub module: String,
 }
 
 #[derive(Deserialize)]
@@ -369,9 +356,7 @@ pub struct Workspace {
     pub tagged_error_formatters: Vec<CompatibilitySink>,
     pub operational_result_apis: Vec<SymbolIdentity>,
     pub event_codec_registries: Vec<EventCodecRegistryRegistration>,
-    pub tool_codec_registries: Vec<ToolCodecRegistryRegistration>,
     pub result_decoders: Vec<ResultDecoderRegistration>,
-    pub unknown_free_modules: Vec<UnknownFreeModuleRegistration>,
     pub persisted_codecs: Vec<PersistedCodecRegistration>,
     pub persisted_store_consumers: Vec<PersistedStoreConsumerRegistration>,
     pub sqlite_transaction_adapters: Vec<SqliteTransactionAdapterRegistration>,

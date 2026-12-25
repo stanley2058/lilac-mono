@@ -118,31 +118,11 @@ fn add_infrastructure_checks(ws: &'static Workspace, checks: &mut Checks) {
         },
     );
     checks.add(
-        &ws.tool_codec_registries,
-        |registry| &registry.identity.module,
-        |cx, registry| {
-            cx.where_rule_covers(
-                "complete-tool-codec-registry",
-                &registry.identity.module,
-                |cx| cx.analyze_tool_codec_registry(registry),
-            )
-        },
-    );
-    checks.add(
         &ws.result_decoders,
         |decoder| &decoder.identity.module,
         |cx, decoder| {
             cx.where_rule_covers("result-decoder-contract", &decoder.identity.module, |cx| {
                 cx.analyze_result_decoder(decoder)
-            })
-        },
-    );
-    checks.add(
-        &ws.unknown_free_modules,
-        |registration| &registration.module,
-        |cx, registration| {
-            cx.where_rule_covers("unknown-free-module", &registration.module, |cx| {
-                cx.analyze_unknown_free_module(registration)
             })
         },
     );

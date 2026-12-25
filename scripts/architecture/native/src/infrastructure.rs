@@ -1,5 +1,5 @@
 use crate::cx::{Cx, Fallible};
-use crate::model::{ResultDecoderRegistration, UnknownFreeModuleRegistration};
+use crate::model::ResultDecoderRegistration;
 use crate::registry::is_callable_implementation;
 use crate::symbols::property_name_text;
 use crate::ts::*;
@@ -138,59 +138,6 @@ impl Cx<'_> {
         let input_type = self.written_or_inferred_type(input);
         self.type_contains_unknown(input_type, input)
     }
-
-    pub fn analyze_unknown_free_module(
-        &mut self,
-        registration: &'static UnknownFreeModuleRegistration,
-    ) -> Fallible {
-        let module = &registration.module;
-        let Some(file) = self.production_module(module) else {
-            return Err(format!(
-                "Unknown-free module {}/{module} must resolve to exactly one source module; found 0.",
-                self.ws.name,
-            ));
-        };
-        let mut reported: Set<u32> = Set::default();
-        each_node(file.node(), &mut |node| {
-            let Some(declared) = self.unknown_free_declaration_type(node) else {
-                return;
-            };
-            if !self.type_contains_unknown(declared, node) || !reported.insert(node.start()) {
-                return;
-            }
-            self.report(
-                "architecture/unknown-free-module",
-                node,
-                format!(
-                    "Unknown-free module {module} exposes unknown through {}.",
-                    unknown_free_declaration_description(node),
-                ),
-                "Project boundary data before rendering; parameters, returns, aliases, properties, generics, maps, unions, and locals must be recursively unknown-free.",
-            );
-        });
-        Ok(())
-    }
-
-    fn unknown_free_declaration_type(&mut self, node: Node) -> Option<Type> {
-        if is_type_alias_declaration(node) {
-            return node
-                .written_type()
-                .map(|aliased| self.type_from_type_node(aliased));
-        }
-        if is_parameter(node)
-            || is_variable_declaration(node)
-            || is_property_declaration(node)
-            || is_property_signature_declaration(node)
-        {
-            return Some(self.written_or_inferred_type(node));
-        }
-        if !is_function_like(node) || is_constructor_declaration(node) {
-            return None;
-        }
-        let signature = self.declared_signature(node);
-        signature.declaration()?;
-        Some(self.return_type(signature))
-    }
 }
 
 pub fn string_literal_text(node_type: Type) -> Option<String> {
@@ -198,16 +145,4 @@ pub fn string_literal_text(node_type: Type) -> Option<String> {
         return None;
     }
     node_type.literal_text()
-}
-
-fn unknown_free_declaration_description(node: Node) -> String {
-    let description = match node.kind() {
-        Kind::Parameter => "parameter",
-        Kind::VariableDeclaration => "local",
-        Kind::PropertyDeclaration | Kind::PropertySignature => "property",
-        Kind::TypeAliasDeclaration => "type alias",
-        _ => return "return type".to_owned(),
-    };
-    let name = node.name().map_or("", NodeExt::source_text);
-    format!("{description} {name}")
 }

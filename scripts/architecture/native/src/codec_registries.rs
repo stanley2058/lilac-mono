@@ -1,6 +1,6 @@
 use crate::cx::{Cx, Fallible};
-use crate::infrastructure::{is_initialized_variable, missing_values, object_literal_initializer};
-use crate::model::{EventCodecRegistryRegistration, ToolCodecRegistryRegistration};
+use crate::infrastructure::is_initialized_variable;
+use crate::model::EventCodecRegistryRegistration;
 use crate::ts::*;
 
 fn is_implemented_function(node: Node) -> bool {
@@ -19,11 +19,6 @@ fn called_initializer(declaration: Node) -> Option<Node> {
         .initializer()
         .map(unwrap_expression)
         .filter(|initializer| is_call_expression(*initializer))
-}
-
-fn repeats(values: &[String]) -> bool {
-    let unique: Set<&str> = values.iter().map(String::as_str).collect();
-    unique.len() != values.len()
 }
 
 #[derive(Default)]
@@ -225,157 +220,6 @@ impl Cx<'_> {
                 details.join("; "),
             ),
             "Define every event with literal type and family metadata in defineLilacEvents({ ... }), then derive the registry with createLilacEventCodecRegistry(catalog).",
-        );
-        Ok(())
-    }
-
-    fn canonical_tool_values(
-        &mut self,
-        expression: Node,
-        seen: &mut Set<Symbol>,
-    ) -> Option<Vec<String>> {
-        let initializer = unwrap_expression(expression);
-        if !is_array_literal_expression(initializer) {
-            return self.named_tool_values(initializer, seen);
-        }
-        let mut values: Vec<String> = Vec::new();
-        for &element in initializer.elements() {
-            if is_spread_element(element) {
-                values.extend(self.canonical_tool_values(element.inner(), seen)?);
-                continue;
-            }
-            let value = unwrap_expression(element);
-            if !is_string_literal_like(value) {
-                return None;
-            }
-            values.push(value.txt().to_owned());
-        }
-        Some(values)
-    }
-
-    fn named_tool_values(&mut self, name: Node, seen: &mut Set<Symbol>) -> Option<Vec<String>> {
-        let symbol = self.canonical_symbol_at(name)?;
-        if !seen.insert(symbol) {
-            return None;
-        }
-        let declarations = symbol.declarations().iter().copied();
-        let values = declarations
-            .filter(|declaration| is_variable_declaration(*declaration))
-            .find_map(|declaration| declaration.initializer())
-            .and_then(|initializer| self.canonical_tool_values(initializer, seen));
-        seen.remove(&symbol);
-        values
-    }
-
-    fn codec_registry_values(&mut self, declaration: Node) -> Option<Vec<String>> {
-        let object = object_literal_initializer(declaration)?;
-        object
-            .properties()
-            .iter()
-            .map(|property| self.property_string_value(*property))
-            .collect()
-    }
-
-    fn invalid_registry_aliases(
-        &mut self,
-        registration: &'static ToolCodecRegistryRegistration,
-        registry: Node,
-    ) -> Fallible<Vec<&'static str>> {
-        let registered = registry.name().and_then(|name| self.symbol_at(name));
-        let mut invalid: Vec<&'static str> = Vec::new();
-        for identity in &registration.aliases {
-            let alias = self.require_registered_node(
-                "Tool codec registry alias",
-                None,
-                identity,
-                is_initialized_variable,
-            )?;
-            let target = alias
-                .initializer()
-                .and_then(|initializer| self.canonical_symbol_at(unwrap_expression(initializer)));
-            if registered.is_none() || target != registered {
-                invalid.push(&identity.export_name);
-            }
-        }
-        Ok(invalid)
-    }
-
-    fn tool_registry_problems(&mut self, registry: Node, canonical: Node) -> Vec<String> {
-        let catalog_values = canonical
-            .initializer()
-            .and_then(|initializer| self.canonical_tool_values(initializer, &mut Set::default()));
-        let catalog_type = self.type_at(canonical.name().unwrap_or(canonical));
-        let broad_catalog = !self.is_tuple(catalog_type);
-        let registry_values = self.codec_registry_values(registry);
-        let registry_type = self.type_at(registry.name().unwrap_or(registry));
-        let broad_registry = self.string_index_type(registry_type).is_some()
-            || self.number_index_type(registry_type).is_some();
-
-        let mut details: Vec<String> = Vec::new();
-        if catalog_values.is_none() || registry_values.is_none() {
-            details.push("catalog must be an explicit or const-tuple-composed string tuple and registry must be an explicit object literal with statically named members".into());
-        }
-        let catalog_values = catalog_values.unwrap_or_default();
-        let registry_values = registry_values.unwrap_or_default();
-        let missing = missing_values(&catalog_values, &registry_values);
-        if !missing.is_empty() {
-            details.push(format!("codecs missing {}", missing.join(", ")));
-        }
-        let extra = missing_values(&registry_values, &catalog_values);
-        if !extra.is_empty() {
-            details.push(format!("codecs contain noncanonical {}", extra.join(", ")));
-        }
-        if repeats(&catalog_values) {
-            details.push("canonical tool catalog contains duplicates".into());
-        }
-        if repeats(&registry_values) {
-            details.push("tool codec registry contains duplicate canonical keys".into());
-        }
-        if broad_catalog {
-            details.push("canonical tool catalog is not a literal tuple".into());
-        }
-        if broad_registry {
-            details.push("tool codec registry has a broad index signature".into());
-        }
-        details
-    }
-
-    pub fn analyze_tool_codec_registry(
-        &mut self,
-        registration: &'static ToolCodecRegistryRegistration,
-    ) -> Fallible {
-        let registry = self.require_registered_node(
-            "Tool codec registry",
-            None,
-            &registration.identity,
-            is_initialized_variable,
-        )?;
-        let invalid_aliases = self.invalid_registry_aliases(registration, registry)?;
-        let tools = &registration.canonical_tools;
-        let canonical = self.require_registered_node(
-            "Canonical tool catalog",
-            tools.package.as_deref(),
-            &tools.identity,
-            is_initialized_variable,
-        )?;
-        let mut details = self.tool_registry_problems(registry, canonical);
-        if !invalid_aliases.is_empty() {
-            details.push(format!(
-                "registry aliases do not reference the registered value: {}",
-                invalid_aliases.join(", "),
-            ));
-        }
-        if details.is_empty() {
-            return Ok(());
-        }
-        self.report(
-            "architecture/complete-tool-codec-registry",
-            registry,
-            format!(
-                "Registered tool codec registry is incomplete: {}.",
-                details.join("; "),
-            ),
-            "Keep the shared executable-plus-transcript tool catalog and codec registry as exhaustive one-to-one declarations without broad keys or manifest member copies.",
         );
         Ok(())
     }

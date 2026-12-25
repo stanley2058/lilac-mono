@@ -44,7 +44,7 @@ registrations, and manifest integrity rejects missing, stale, wildcard, or extra
 
 - boundary decoders, opaque values, and exact capability predicates;
 - open-protocol adapters and their explicit local fallback variants;
-- event, tool, Result-decoder, persistence, and SQLite contracts;
+- event, Result-decoder, persistence, and SQLite contracts;
 - event delivery APIs and cross-workspace consumers;
 - operational Result APIs, compatibility outputs, and Panic sites; and
 - host-signal adapters and defect supervisors.
@@ -71,8 +71,8 @@ changes the approved digest. The other registrations name modules relative to th
 
 References inside a registration follow the file they name:
 
-- `codecs`, `adapter`, and `canonicalTools` may point to another workspace. The router then adds the `package`
-  that the analyzer resolves them by.
+- `codecs` and `adapter` may point to another workspace. The router then adds the `package` that the analyzer
+  resolves them by.
 - Every other reference, such as `fixtureCatalog` or `rollbackSentinel`, must stay in the workspace of the
   registration. The router fails and names both modules.
 - A sink, such as a TaggedError formatter, is `local` in its own workspace. Every other workspace gets it as
@@ -121,17 +121,16 @@ than throw, reject, or signal a host;
 exported and operational Result error contracts cannot contain `Panic` or `unknown`. Function-form capture
 remains invalid because it exposes `UnhandledException`.
 
-The syntax rules (`lilac/*`) reject every production `TryStatement`, which no registration can exempt, as well as
-unregistered host exception flow, inline async Result callbacks, presentation decoder imports,
-store-owned inline decoding, direct SQLite transactions, `else` branches after terminal statements,
-ordered disjunctive `if`/`else if` chains that should use `switch (true)`, redundant branches (a chain arm
-that repeats an earlier arm's body, or an `if` that repeats the previous `if`'s condition when the first
-body writes nothing the condition reads), record guards declared outside their canonical modules, and
-violations of the unified managed-blob seam. `lilac/no-fixed-test-wait` rejects fixed waits in test files.
-Oxlint also applies the permanent package-wide nested-ternary, `max-depth` (4), `max-nested-callbacks` (4;
-immediately invoked functions count), `no-lone-blocks`, and `no-dupe-else-if` rules to production code.
-Syntax registrations use the same exact manifest identities as semantic analysis; there is no
-separate syntax exception catalog.
+The syntax rules (`lilac/*`) reject every production `TryStatement`, which no registration can exempt, as well
+as unregistered host exception flow, inline async Result callbacks, store-owned inline decoding, direct SQLite
+transactions, `else` branches after terminal statements, ordered disjunctive `if`/`else if` chains that should
+use `switch (true)`, redundant branches (a chain arm that repeats an earlier arm's body, or an `if` that
+repeats the previous `if`'s condition when the first body writes nothing the condition reads), record guards
+declared outside their canonical modules, and violations of the unified managed-blob seam.
+`lilac/no-fixed-test-wait` rejects fixed waits in test files. Oxlint also applies the permanent package-wide
+nested-ternary, `max-depth` (4), `max-nested-callbacks` (4; immediately invoked functions count),
+`no-lone-blocks`, and `no-dupe-else-if` rules to production code. Syntax registrations use the same exact
+manifest identities as semantic analysis; there is no separate syntax exception catalog.
 
 `no-unused-private-class-members` is off because Oxlint does not follow `this` into a bound
 `Result.gen(async function* (this: Owner) { ... }, this)` callback and reports members used only there.

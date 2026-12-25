@@ -61,70 +61,6 @@ async function scanFor(
   return findings.filter((finding) => finding.rule === rule);
 }
 
-function manifestWithUnknownFreeModule(): Registrations {
-  const manifest = manifestWithAdapters([]);
-  const workspace = manifest.workspaces[0];
-  if (!workspace) throw new Error("fixture workspace missing");
-  return {
-    ...manifest,
-    workspaces: [
-      {
-        ...workspace,
-        unknownFreeModules: [{ module: "src/render.ts" }],
-      },
-    ],
-  };
-}
-
-function manifestWithPresentationBoundaries(): Registrations {
-  const manifest = manifestWithUnknownFreeModule();
-  const workspace = manifest.workspaces[0];
-  if (!workspace) throw new Error("fixture workspace missing");
-  return {
-    ...manifest,
-    workspaces: [
-      {
-        ...workspace,
-        boundaryDecoders: [
-          {
-            identity: { module: "src/projection.ts", exportName: "projectToolObservation" },
-            category: "projection",
-          },
-        ],
-        resultDecoders: [
-          {
-            identity: { module: "src/projection.ts", exportName: "decodeKnownObservation" },
-            category: "projection",
-            inputParameter: 0,
-          },
-        ],
-        openProtocolAdapters: [
-          {
-            identity: { module: "src/projection.ts", exportName: "projectOpenChunk" },
-            externalProtocol: { package: "open-sdk", exportName: "Chunk" },
-            protocolParameter: 0,
-            fallbackVariant: { discriminant: "kind", value: "unsupported" },
-            reason: "Synthetic presentation projection boundary.",
-          },
-        ],
-        toolCodecRegistries: [
-          {
-            identity: {
-              module: "src/projection.ts",
-              exportName: "toolObservationCodecRegistry",
-            },
-            aliases: [{ module: "src/projection.ts", exportName: "knownToolCodecRegistry" }],
-            canonicalTools: {
-              module: "src/protocol.ts",
-              exportName: "TOOL_NAMES",
-            },
-          },
-        ],
-      },
-    ],
-  };
-}
-
 function manifestWithAdapters(adapters: readonly ExceptionAdapter[]): Registrations {
   return {
     workspaces: [
@@ -145,9 +81,7 @@ function manifestWithAdapters(adapters: readonly ExceptionAdapter[]): Registrati
         taggedErrorFormatters: [],
         operationalResultApis: [],
         eventCodecRegistries: [],
-        toolCodecRegistries: [],
         resultDecoders: [],
-        unknownFreeModules: [],
         persistedCodecs: [],
         persistedStoreConsumers: [],
         sqliteTransactionAdapters: [],
@@ -1043,123 +977,6 @@ describe("production exception syntax", () => {
     expect(
       await scanFor("lilac/no-exception-flow", code, "packages/execution/src/ssh/ssh-exec.ts"),
     ).toHaveLength(1);
-  });
-});
-
-describe("Stage 5 presentation syntax", () => {
-  it("forbids runtime Zod imports in an exact unknown-free module", async () => {
-    const source = `
-      import { z } from "zod";
-      import type { ZodType } from "zod";
-      export function render(value: string) { return z.string().parse(value); }
-    `;
-    expect(
-      (
-        await scanFor(
-          "lilac/no-presentation-decoder-import",
-          source,
-          "apps/example/src/render.ts",
-          manifestWithUnknownFreeModule(),
-        )
-      ).map((finding) => finding.kind),
-    ).toEqual(["presentation-decoder-import"]);
-    expect(
-      await scanFor(
-        "lilac/no-presentation-decoder-import",
-        source,
-        "apps/example/src/other.ts",
-        manifestWithUnknownFreeModule(),
-      ),
-    ).toEqual([]);
-  });
-
-  it.each(['import type { ZodType } from "zod";', 'import {} from "zod";'])(
-    "allows %s in an enforced unknown-free module",
-    async (source) => {
-      expect(
-        await scanFor(
-          "lilac/no-presentation-decoder-import",
-          source,
-          "apps/example/src/render.ts",
-          manifestWithUnknownFreeModule(),
-        ),
-      ).toEqual([]);
-    },
-  );
-
-  it("forbids registered projection and decoder value imports and calls but allows projection types", async () => {
-    const findings = await scanFor(
-      "lilac/no-presentation-decoder-import",
-      `
-        import {
-          type ToolProjection,
-          projectToolObservation as project,
-          decodeKnownObservation as decode,
-          projectOpenChunk,
-        } from "./projection";
-        import type { AnotherProjection } from "./projection";
-        import * as projection from "./projection";
-
-        declare const value: ToolProjection | AnotherProjection;
-        project(value);
-        decode(value);
-        projectOpenChunk(value);
-        projection.projectToolObservation(value);
-      `,
-      "apps/example/src/render.ts",
-      manifestWithPresentationBoundaries(),
-    );
-
-    expect(findings).toHaveLength(8);
-    expect(findings.map(({ message }) => message)).toEqual([
-      expect.stringContaining("projectToolObservation"),
-      expect.stringContaining("decodeKnownObservation"),
-      expect.stringContaining("projectOpenChunk"),
-      expect.stringContaining("value-import"),
-      expect.stringContaining("cannot invoke"),
-      expect.stringContaining("cannot invoke"),
-      expect.stringContaining("cannot invoke"),
-      expect.stringContaining("cannot invoke"),
-    ]);
-  });
-
-  it("tracks tool codec registries through direct, renamed, namespace, and local aliases", async () => {
-    const findings = await scanFor(
-      "lilac/no-presentation-decoder-import",
-      `
-        import {
-          type ToolProjection,
-          toolObservationCodecRegistry,
-          knownToolCodecRegistry as knownCodecs,
-        } from "./projection";
-        import * as projection from "./projection";
-
-        declare const raw: ToolProjection;
-        toolObservationCodecRegistry.bash.decode(raw);
-        const renamedCodecs = knownCodecs;
-        const selectedDecoder = renamedCodecs.bash.decode;
-        const indirectDecoder = selectedDecoder;
-        indirectDecoder(raw);
-        projection.knownToolCodecRegistry.bash.decode(raw);
-      `,
-      "apps/example/src/render.ts",
-      manifestWithPresentationBoundaries(),
-    );
-
-    expect(findings).toHaveLength(6);
-    expect(findings.filter(({ message }) => message.includes("value-import"))).toHaveLength(3);
-    expect(findings.filter(({ message }) => message.includes("cannot invoke"))).toHaveLength(3);
-  });
-
-  it("allows type-only ToolProjection imports from a registered boundary module", async () => {
-    expect(
-      await scanFor(
-        "lilac/no-presentation-decoder-import",
-        'import type { ToolProjection } from "./projection";',
-        "apps/example/src/render.ts",
-        manifestWithPresentationBoundaries(),
-      ),
-    ).toEqual([]);
   });
 });
 

@@ -3,7 +3,6 @@
 mod blob_storage;
 mod branches;
 mod exception_flow;
-mod presentation;
 mod record_guards;
 mod result_callbacks;
 mod stores;
@@ -255,7 +254,6 @@ fn check_production(
         branches::check_else_after_terminal(tree),
         exception_flow::check(tree, &adapters),
         result_callbacks::check(tree),
-        presentation::check(tree, &source, workspace, workspaces),
         branches::check_redundancy(tree),
         stores::check_decoding(tree, &source, workspace),
         stores::check_transactions(tree, &source, workspace),

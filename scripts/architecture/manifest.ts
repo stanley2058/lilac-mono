@@ -139,20 +139,10 @@ export interface EventCodecRegistryRegistration {
   readonly registryHelper: SymbolIdentity;
 }
 
-export interface ToolCodecRegistryRegistration {
-  readonly identity: SymbolIdentity;
-  readonly aliases: readonly SymbolIdentity[];
-  readonly canonicalTools: PackageSymbolIdentity;
-}
-
 export interface ResultDecoderRegistration {
   readonly identity: SymbolIdentity;
   readonly category: BoundaryCategory;
   readonly inputParameter: number;
-}
-
-export interface UnknownFreeModuleRegistration {
-  readonly module: string;
 }
 
 export const PERSISTED_CODEC_FIXTURE_CASES = [
@@ -236,9 +226,7 @@ export interface WorkspaceArchitecture {
   readonly taggedErrorFormatters: readonly CompatibilitySink[];
   readonly operationalResultApis: readonly SymbolIdentity[];
   readonly eventCodecRegistries: readonly EventCodecRegistryRegistration[];
-  readonly toolCodecRegistries: readonly ToolCodecRegistryRegistration[];
   readonly resultDecoders: readonly ResultDecoderRegistration[];
-  readonly unknownFreeModules: readonly UnknownFreeModuleRegistration[];
   readonly persistedCodecs: readonly PersistedCodecRegistration[];
   readonly persistedStoreConsumers: readonly PersistedStoreConsumerRegistration[];
   readonly sqliteTransactionAdapters: readonly SqliteTransactionAdapterRegistration[];
@@ -257,9 +245,7 @@ export const EXACT_REGISTRATION_ARCHITECTURE_RULES = new Set<ArchitectureRule>([
   "architecture/open-protocol-normalization",
   "architecture/raw-event-message-boundary",
   "architecture/complete-event-codec-registry",
-  "architecture/complete-tool-codec-registry",
   "architecture/result-decoder-contract",
-  "architecture/unknown-free-module",
   "architecture/persisted-codec-contract",
   "architecture/persisted-codec-fixture-catalog",
   "architecture/sqlite-transaction-adapter-contract",
@@ -311,9 +297,7 @@ const EMPTY_POLICY = {
   taggedErrorFormatters: [],
   operationalResultApis: [],
   eventCodecRegistries: [],
-  toolCodecRegistries: [],
   resultDecoders: [],
-  unknownFreeModules: [],
   persistedCodecs: [],
   persistedStoreConsumers: [],
   sqliteTransactionAdapters: [],
@@ -1451,9 +1435,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
   const registrations = {
     ...EMPTY_POLICY,
     eventCodecRegistries: root === "packages/event-bus" ? [EVENT_BUS_CODEC_REGISTRY] : [],
-    toolCodecRegistries: [],
     resultDecoders: registrationsOf(WAVE_2_RESULT_DECODERS, root),
-    unknownFreeModules: [],
     persistedCodecs: [
       ...(root === "packages/utils" ? [UTILS_CODEX_TOKENS_PERSISTED_CODEC] : []),
       ...routeRegistrations<PersistedCodecRegistration>(root, [
@@ -1803,16 +1785,8 @@ function requiredExactRuleModules(
   for (const { identity } of workspace.eventCodecRegistries) {
     add("architecture/complete-event-codec-registry", identity.module);
   }
-  for (const { identity, aliases } of workspace.toolCodecRegistries) {
-    for (const registered of [identity, ...aliases]) {
-      add("architecture/complete-tool-codec-registry", registered.module);
-    }
-  }
   for (const { identity } of workspace.resultDecoders) {
     add("architecture/result-decoder-contract", identity.module);
-  }
-  for (const { module } of workspace.unknownFreeModules) {
-    add("architecture/unknown-free-module", module);
   }
   for (const { identity } of workspace.persistedCodecs) {
     add("architecture/persisted-codec-contract", identity.module);
@@ -1921,16 +1895,6 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
         );
       }
     }
-    const unknownFreeModules = new Map<string, UnknownFreeModuleRegistration>();
-    for (const registration of workspace.unknownFreeModules) {
-      requireExactModule(registration.module, "unknown-free registration");
-      if (unknownFreeModules.has(registration.module)) {
-        throw new Error(
-          `Duplicate unknown-free module registration in ${workspace.name}: ${registration.module}.`,
-        );
-      }
-      unknownFreeModules.set(registration.module, registration);
-    }
     const decoderIdentities = new Set<string>();
     for (const decoder of workspace.boundaryDecoders) {
       requireExactIdentity(decoder.identity, "boundary decoder");
@@ -1939,11 +1903,6 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
         throw new Error(`Duplicate boundary decoder registration in ${workspace.name}: ${key}.`);
       }
       decoderIdentities.add(key);
-      if (unknownFreeModules.has(decoder.identity.module)) {
-        throw new Error(
-          `Unknown-free module ${decoder.identity.module} cannot own boundary decoder ${key}.`,
-        );
-      }
     }
     const resultDecoderIdentities = new Set<string>();
     for (const decoder of workspace.resultDecoders) {
@@ -1954,11 +1913,6 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
         throw new Error(`Duplicate Result decoder registration in ${workspace.name}: ${key}.`);
       }
       resultDecoderIdentities.add(key);
-      if (unknownFreeModules.has(decoder.identity.module)) {
-        throw new Error(
-          `Unknown-free module ${decoder.identity.module} cannot own Result decoder ${key}.`,
-        );
-      }
     }
     const persistedCodecIdentities = new Set<string>();
     for (const codec of workspace.persistedCodecs) {
@@ -2093,58 +2047,12 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
       requireExactIdentity(registry.catalogHelper, "event catalog helper");
       requireExactIdentity(registry.registryHelper, "event codec registry helper");
       const key = identityKey(registry.identity);
-      if (unknownFreeModules.has(registry.identity.module)) {
-        throw new Error(
-          `Unknown-free module ${registry.identity.module} cannot own event codec registry ${key}.`,
-        );
-      }
       if (codecRegistries.has(key)) {
         throw new Error(
           `Duplicate event codec registry registration in ${workspace.name}: ${key}.`,
         );
       }
       codecRegistries.add(key);
-    }
-    const toolCodecRegistries = new Set<string>();
-    for (const registry of workspace.toolCodecRegistries) {
-      requireExactIdentity(registry.identity, "tool codec registry");
-      requireExactIdentity(registry.canonicalTools, "canonical tool catalog");
-      if (
-        registry.canonicalTools.package !== undefined &&
-        !manifest.workspaces.some(
-          (candidate) => candidate.packageName === registry.canonicalTools.package,
-        )
-      ) {
-        throw new Error(
-          `Canonical tool catalog package ${registry.canonicalTools.package} is not an active workspace package.`,
-        );
-      }
-      const key = identityKey(registry.identity);
-      if (unknownFreeModules.has(registry.identity.module)) {
-        throw new Error(
-          `Unknown-free module ${registry.identity.module} cannot own tool codec registry ${key}.`,
-        );
-      }
-      if (toolCodecRegistries.has(key)) {
-        throw new Error(`Duplicate tool codec registry registration in ${workspace.name}: ${key}.`);
-      }
-      toolCodecRegistries.add(key);
-      const aliases = new Set<string>();
-      for (const alias of registry.aliases) {
-        requireExactIdentity(alias, "tool codec registry alias");
-        const aliasKey = identityKey(alias);
-        if (aliasKey === key || aliases.has(aliasKey)) {
-          throw new Error(
-            `Duplicate tool codec registry value registration in ${workspace.name}: ${aliasKey}.`,
-          );
-        }
-        aliases.add(aliasKey);
-        if (unknownFreeModules.has(alias.module)) {
-          throw new Error(
-            `Unknown-free module ${alias.module} cannot own tool codec registry alias ${aliasKey}.`,
-          );
-        }
-      }
     }
     const rawBoundaryIdentities = new Set<string>();
     for (const boundary of workspace.rawEventMessageBoundaries) {

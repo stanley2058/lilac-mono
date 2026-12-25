@@ -24,7 +24,6 @@ import type {
   ResultDecoderRegistration,
   SqliteTransactionAdapterRegistration,
   SqliteTransactionConsumerRegistration,
-  ToolCodecRegistryRegistration,
   WorkspaceArchitecture,
 } from "./manifest.ts";
 import {
@@ -73,9 +72,7 @@ const BASE_WORKSPACE = {
   taggedErrorFormatters: [],
   operationalResultApis: [],
   eventCodecRegistries: [],
-  toolCodecRegistries: [],
   resultDecoders: [],
-  unknownFreeModules: [],
   persistedCodecs: [],
   persistedStoreConsumers: [],
   sqliteTransactionAdapters: [],
@@ -437,23 +434,6 @@ function fixtureDeliveryApi(exportName: string, deliveryPolicy: string) {
     deliveryPolicy: { module: "stage4-events.ts", exportName: deliveryPolicy },
     deliveryErrorParameter: 0,
   };
-}
-
-function fixtureToolCodecRegistry(exportName: string): ToolCodecRegistryRegistration {
-  return {
-    identity: { module: "stage5-tools.ts", exportName },
-    aliases: [],
-    canonicalTools: { module: "stage5-tools.ts", exportName: "canonicalTuiToolNames" },
-  };
-}
-
-function toolRegistryFindings(
-  exportName: string,
-  overrides: Partial<ToolCodecRegistryRegistration> = {},
-) {
-  return findingsFor("architecture/complete-tool-codec-registry", "stage5-tools.ts", {
-    toolCodecRegistries: [{ ...fixtureToolCodecRegistry(exportName), ...overrides }],
-  });
 }
 
 function fixtureResultDecoder(exportName: string): ResultDecoderRegistration {
@@ -1507,146 +1487,13 @@ describe.concurrent("Stage 4 event architecture rules", () => {
 });
 
 describe.concurrent("Stage 5 presentation architecture rules", () => {
-  test("requires an explicit exhaustive tool codec registry without spread, broad, missing, or extra keys", async () => {
-    const [
-      complete,
-      validAlias,
-      invalidAlias,
-      incomplete,
-      extra,
-      broadTyped,
-      duplicateCatalog,
-      broadCatalog,
-    ] = await Promise.all([
-      toolRegistryFindings("completeToolCodecs"),
-      toolRegistryFindings("completeToolCodecs", {
-        aliases: [{ module: "stage5-tools.ts", exportName: "completeToolCodecsAlias" }],
-      }),
-      toolRegistryFindings("completeToolCodecs", {
-        aliases: [{ module: "stage5-tools.ts", exportName: "invalidToolCodecsAlias" }],
-      }),
-      toolRegistryFindings("incompleteToolCodecs"),
-      toolRegistryFindings("extraToolCodecs"),
-      toolRegistryFindings("broadTypedToolCodecs"),
-      toolRegistryFindings("completeToolCodecs", {
-        canonicalTools: { module: "stage5-tools.ts", exportName: "duplicateCanonicalTuiToolNames" },
-      }),
-      toolRegistryFindings("completeToolCodecs", {
-        canonicalTools: { module: "stage5-tools.ts", exportName: "broadCanonicalTuiToolNames" },
-      }),
-    ]);
-    expect(complete).toEqual([]);
-    expect(validAlias).toEqual([]);
-    expectOnlyFinding(invalidAlias, "aliases do not reference");
-
-    await Promise.all(
-      [
-        "spreadToolCodecs",
-        "broadToolCodecs",
-        "broadTypedToolCodecs",
-        "incompleteToolCodecs",
-        "extraToolCodecs",
-      ].map(async (exportName) => {
-        const findings = await toolRegistryFindings(exportName);
-        expect(findings).toHaveLength(1);
-      }),
-    );
-    expect(incomplete[0]?.message).toContain("codecs missing");
-    expect(extra[0]?.message).toContain("future_tool");
-    expect(broadTyped[0]?.message).toContain("broad index signature");
-    expectOnlyFinding(duplicateCatalog, "catalog contains duplicates");
-    expectOnlyFinding(broadCatalog, "not a literal tuple");
-  });
-
-  test("resolves a shared cross-workspace tool catalog and reports protocol drift", async () => {
-    const registration = {
-      ...fixtureToolCodecRegistry("completeToolCodecs"),
-      canonicalTools: {
-        package: "fixture-shared-protocol",
-        module: "tool-catalog.ts",
-        exportName: "SHARED_TOOL_NAMES",
-      },
-    } satisfies ToolCodecRegistryRegistration;
-    const workspace = {
-      ...BASE_WORKSPACE,
-      ruleZones: {
-        "architecture/complete-tool-codec-registry": [{ include: "stage5-tools.ts" }],
-      },
-      toolCodecRegistries: [registration],
-    } satisfies WorkspaceArchitecture;
-    const packageRoots = [
-      { packageName: workspace.packageName, root: FIXTURE_ROOT },
-      {
-        packageName: "fixture-shared-protocol",
-        root: path.join(FIXTURE_ROOT, "shared-protocol"),
-      },
-    ];
-
-    expect(await analyze(workspace, { analysis: { packageRoots } })).toEqual([]);
-    const drifted = {
-      ...workspace,
-      toolCodecRegistries: [
-        {
-          ...registration,
-          canonicalTools: {
-            ...registration.canonicalTools,
-            exportName: "DRIFTED_SHARED_TOOL_NAMES",
-          },
-        },
-      ],
-    } satisfies WorkspaceArchitecture;
-    const findings = await analyze(drifted, { analysis: { packageRoots } });
-    expectOnlyFinding(findings, "future_tool");
-  });
-
-  test("rejects duplicate values, unresolved packages, and non-exact tool registry declarations in manifest integrity", () => {
-    const registry = fixtureToolCodecRegistry("completeToolCodecs");
-    const valid = {
-      ...BASE_WORKSPACE,
-      ruleZones: {
-        ...PERMANENT_RULE_ZONES,
-        "architecture/complete-tool-codec-registry": [{ include: "stage5-tools.ts" }],
-      },
-      toolCodecRegistries: [registry],
-    } satisfies WorkspaceArchitecture;
-    expectValidManifest(valid);
-    expectManifestError("Duplicate tool codec registry registration", {
-      ...valid,
-      toolCodecRegistries: [registry, registry],
-    });
-    expectManifestError("Duplicate tool codec registry value registration", {
-      ...valid,
-      toolCodecRegistries: [{ ...registry, aliases: [registry.identity] }],
-    });
-    expectManifestError("is not an active workspace package", {
-      ...valid,
-      toolCodecRegistries: [
-        {
-          ...registry,
-          canonicalTools: {
-            package: "@fixture/missing-protocol",
-            module: "tool-catalog.ts",
-            exportName: "TOOL_NAMES",
-          },
-        },
-      ],
-    });
-    expectManifestError("must name an exact symbol", {
-      ...valid,
-      ruleZones: {
-        ...valid.ruleZones,
-        "architecture/complete-tool-codec-registry": [{ include: "stage5-*.ts" }],
-      },
-      toolCodecRegistries: [
-        { ...registry, identity: { module: "stage5-*.ts", exportName: "completeToolCodecs" } },
-      ],
-    });
-  });
-
   test("requires exact non-generic Result decoders with unknown boundary input and decoded outputs", async () => {
     expect(
       await findingsFor("architecture/result-decoder-contract", "stage5-tools.ts", {
-        resultDecoders: [fixtureResultDecoder("decodeKnownToolObservation")],
+        resultDecoders: [
+          fixtureResultDecoder("decodeKnownToolObservation"),
+          fixtureResultDecoder("recursiveToolDecoder"),
+        ],
       }),
     ).toEqual([]);
     await Promise.all(
@@ -1658,6 +1505,8 @@ describe.concurrent("Stage 5 presentation architecture rules", () => {
         "nestedUnknownErrorToolDecoder",
         "nestedAnyErrorToolDecoder",
         "nestedNeverErrorToolDecoder",
+        "nestedMethodToolDecoder",
+        "overBudgetToolDecoder",
         "typedInputToolDecoder",
       ].map(async (exportName) => {
         const findings = await findingsFor(
@@ -1706,71 +1555,6 @@ describe.concurrent("Stage 5 presentation architecture rules", () => {
       resultDecoders: [decoder],
     });
     expect(findings).toHaveLength(1);
-  });
-
-  test("recursively rejects unknown in parameters, returns, aliases, properties, generics, maps, unions, and locals", async () => {
-    const findings = await findingsFor("architecture/unknown-free-module", "stage5-render-bad.ts", {
-      unknownFreeModules: [{ module: "stage5-render-bad.ts" }],
-    });
-    expectMentions(findings, "message", {
-      present: [
-        "type alias DirectUnknownAlias",
-        "type alias NestedUnknownAlias",
-        "property payload",
-        "parameter value",
-        "return type",
-        "local local",
-        "parameter contract",
-      ],
-    });
-    expectMentions(findings, "identity", {
-      present: [
-        "importedMethodOnly",
-        "importedCallOnly",
-        "importedNestedMethod",
-        "importedOverBudget",
-      ],
-      absent: ["importedRecursive"],
-    });
-
-    expect(
-      await findingsFor("architecture/unknown-free-module", "stage5-render-good.ts", {
-        unknownFreeModules: [{ module: "stage5-render-good.ts" }],
-      }),
-    ).toEqual([]);
-  });
-
-  test("forbids every decoder registration inside an unknown-free render module", () => {
-    const identity = { module: "stage5-render-good.ts", exportName: "renderToolProjection" };
-    const workspace = {
-      ...BASE_WORKSPACE,
-      ruleZones: {
-        ...PERMANENT_RULE_ZONES,
-        "architecture/unknown-free-module": [{ include: "stage5-render-good.ts" }],
-      },
-      unknownFreeModules: [{ module: "stage5-render-good.ts" }],
-    } satisfies WorkspaceArchitecture;
-    expectManifestError("cannot own boundary decoder", {
-      ...workspace,
-      boundaryDecoders: [{ identity, category: "projection" }],
-    });
-    expectManifestError("cannot own Result decoder", {
-      ...workspace,
-      ruleZones: {
-        ...workspace.ruleZones,
-        "architecture/result-decoder-contract": [{ include: "stage5-render-good.ts" }],
-      },
-      resultDecoders: [{ ...fixtureResultDecoder("renderToolProjection"), identity }],
-      operationalResultApis: [identity],
-    });
-    expectManifestError("cannot own tool codec registry", {
-      ...workspace,
-      ruleZones: {
-        ...workspace.ruleZones,
-        "architecture/complete-tool-codec-registry": [{ include: "stage5-render-good.ts" }],
-      },
-      toolCodecRegistries: [{ ...fixtureToolCodecRegistry("renderToolProjection"), identity }],
-    });
   });
 
   test("keeps ToolProjection switches closed and exhaustive", async () => {
@@ -2731,17 +2515,6 @@ describe.concurrent("architecture Program construction", () => {
         } satisfies WorkspaceArchitecture;
         await expect(analyze(nonProductionOperationalApi, { repositoryRoot })).rejects.toThrow(
           "must resolve to exactly one callable implementation; found 0",
-        );
-
-        const nonProductionUnknownFreeModule = {
-          ...workspace,
-          ruleZones: {
-            "architecture/unknown-free-module": [{ include: "tests/support.ts" }],
-          },
-          unknownFreeModules: [{ module: "tests/support.ts" }],
-        } satisfies WorkspaceArchitecture;
-        await expect(analyze(nonProductionUnknownFreeModule, { repositoryRoot })).rejects.toThrow(
-          "must resolve to exactly one source module; found 0",
         );
       },
     );

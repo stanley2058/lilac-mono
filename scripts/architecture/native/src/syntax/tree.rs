@@ -192,10 +192,6 @@ impl Import {
         self.clause?.as_import_clause().named_bindings()
     }
 
-    pub fn default_name(&self) -> Option<&'static str> {
-        self.clause?.name().map(NodeExt::txt)
-    }
-
     pub fn namespace(&self) -> Option<&'static str> {
         self.bindings()
             .filter(|bindings| is_namespace_import(*bindings))
