@@ -62,7 +62,9 @@ already run. Data that this release or a later one has opened needs no action. F
 2. Start that release once with the data and wait until it is healthy. It upgrades every store in the table.
 3. If an older Core left its workflow reply consumer group in Redis, that release does not start, and logs
    that the consumer-group retirement failed. Stop every older Core, then start that release with
-   `LILAC_CONFIRM_SINGLE_VERSION_WORKFLOW_WAIT_RESOLVER=1`. Current Core ignores this variable.
+   `LILAC_CONFIRM_SINGLE_VERSION_WORKFLOW_WAIT_RESOLVER=1`. With that release's Compose file, run
+   `docker compose run --rm --service-ports -e LILAC_CONFIRM_SINGLE_VERSION_WORKFLOW_WAIT_RESOLVER=1 lilac`
+   and wait for Core to become healthy. Current Core ignores this variable.
 4. Stop it, then start current Core.
 
 | Store | Oldest supported version | If the data is older |
@@ -115,6 +117,17 @@ A stored run checkpoint can now end in a tool call without a result, so that a r
 model that the call had started. An older build sends such a call to the provider as it is, and the provider
 refuses it. Before a rollback, let active runs finish.
 
+### Delivery keys in tool calls
+
+`orchestrate` no longer takes `commandId`, and `workflow.run.trigger` and `workflow.trigger.create` no longer
+take `idempotencyKey`. Calls that still send them fail, so remove `--idempotency-key` and the JSON field from
+saved scripts. Core now treats only an identical trigger from the same tool call as a repeat. A script that
+relied on a fixed key starts another run or schedule each time, so check `workflow.run.list` or
+`workflow.trigger.list` before you run it again.
+
+Core no longer uses the `discord_relay_results` table in the Discord database. It leaves an existing table in
+place, and an older build creates a missing one.
+
 ### Finished answers
 
 A stored run checkpoint can now have `finishedReply`, the text of a complete reply and the index of its
@@ -141,6 +154,36 @@ The browser now keeps drafts whose model or command ID has characters such as `/
 `openai/gpt-5.1` or `custom:review`, or up to 512 characters. It also keeps up to 512 drafts of each user,
 and no longer 24. After a rollback, the older web bundle shows a draft with such an ID as empty, and replaces
 it when the user writes another one there. It also trims the drafts that it can read to the newest 24.
+
+### Unconfirmed messages in the browser
+
+The browser now stores each message until Core confirms it, in the same store as the drafts, so that a reload
+does not lose it. The database version does not change. An older web bundle, in an open tab or after a rollback,
+does not show these messages, leaves them in the browser, and deletes them at a sign-out. A browser without
+IndexedDB or Web Locks keeps these messages in memory only, so a reload loses them there.
+
+### Cached threads in the browser
+
+The browser stores its cached threads in a new format, so each browser loads every thread from Core once more.
+Messages and drafts stay. After a rollback, or in an open tab with the older web bundle, a sign-out deletes only
+the threads that the older bundle stored. The newer copies stay in the browser until a sign-out with the newer
+bundle.
+
+### Workflow agents across an upgrade
+
+A workflow now sends the prompt of an agent under the same delivery ID when Core sends it again, and its cancel
+names the attempt that it stops. The database schema does not change. If an older Core sent an agent's prompt just
+before the upgrade, the agent can get it once more. A cancel that the older Core sent and that is still on its way
+can also stop an agent that was resumed since. Both are possible after a rollback too. To avoid them, let active
+workflow agents finish before an upgrade or a rollback.
+
+### Replies that a workflow waits for
+
+The workflow database now records for each incoming message whether a workflow wait took it or the router got
+it, and keeps that record for 7 days in `workflow_adapter_event_suppressions`. The schema version stays 29.
+Empty run and operation IDs mean that the router got the message. An older Core reads each record as "a
+workflow took it", so after a rollback it ignores such a message if the bus delivers it again. To avoid that,
+restore the databases from before the upgrade.
 
 ### Tool server, login and review hardening
 
@@ -169,14 +212,6 @@ it when the user writes another one there. It also trims the drafts that it can 
   `--silent=true`, and `--silent=false` work as before.
 - `onboarding.git_identity` with `mode=test` no longer returns `repoDir`, because it now deletes the test
   repository after the commit.
-
-### Container paths in `compose.yaml`
-
-`compose.yaml` no longer reads these variables from the shell or the root `.env`: `REDIS_URL`, `DATA_DIR`,
-`LILAC_WORKSPACE_DIR`, `GIT_CONFIG_GLOBAL`, `GNUPGHOME`, `BUN_INSTALL_GLOBAL_DIR`, `BUN_INSTALL_BIN`,
-`BUN_INSTALL_CACHE_DIR`, and `NPM_CONFIG_PREFIX`. The container always gets the values in that file. If you set
-one of them for the container, move it to `services.lilac.environment` in `compose.override.yaml` before the
-upgrade. `LILAC_XDG_CONFIG_HOME` still sets the container's `XDG_CONFIG_HOME`.
 
 ### Installed web themes
 

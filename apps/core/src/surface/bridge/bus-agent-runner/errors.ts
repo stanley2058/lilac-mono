@@ -6,7 +6,11 @@ import {
   isRecord,
   opaqueErrorMessage,
 } from "@stanley2058/lilac-utils";
-import { type DeliveryDisposition } from "@stanley2058/lilac-event-bus";
+import {
+  EventPublishTransportFailed,
+  isEventBusUnavailable,
+  type DeliveryDisposition,
+} from "@stanley2058/lilac-event-bus";
 import { AgentIdleTimeoutError } from "@stanley2058/lilac-agent";
 import {
   type RequestIdentityAliasTargetOccupied,
@@ -15,6 +19,7 @@ import {
 } from "../../../tool-server/request-message-cache";
 import { AuthenticatedRequestProjectionInvalid } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { formatUnknownErrorForDisplay } from "./error-display";
+import { AgentOutputPublishFailed } from "./output-publisher";
 
 export function rethrowBusAgentRunnerPanic(
   cause: unknown,
@@ -59,7 +64,12 @@ export class BusAgentRunnerAuthenticationProjectionInvalid extends TaggedError(
 
 export class BusAgentRunnerOperationFailed extends TaggedError("BusAgentRunnerOperationFailed")<{
   readonly cause: unknown;
-  readonly failureKind: "idle-timeout" | "pre-agent-cancelled" | "shutdown-draining" | "other";
+  readonly failureKind:
+    | "idle-timeout"
+    | "pre-agent-cancelled"
+    | "shutdown-draining"
+    | "event-bus-unavailable"
+    | "other";
   readonly displayMessage: string;
   readonly details?: ReturnType<typeof extractAiErrorLogDetails>;
   readonly causeTag?: string;
@@ -89,6 +99,10 @@ export async function captureBusAgentRunnerOperation<T>(
     if (cause instanceof AgentIdleTimeoutError) failureKind = "idle-timeout";
     if (cause instanceof PreAgentRunCancelledError) failureKind = "pre-agent-cancelled";
     if (cause instanceof ShutdownDrainingAbort) failureKind = "shutdown-draining";
+    if (cause instanceof AgentOutputPublishFailed && cause.unavailable)
+      failureKind = "event-bus-unavailable";
+    if (cause instanceof EventPublishTransportFailed && isEventBusUnavailable(cause))
+      failureKind = "event-bus-unavailable";
     return Result.err(
       new BusAgentRunnerOperationFailed({
         cause,

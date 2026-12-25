@@ -104,7 +104,7 @@ export function describeBashBackground(
   return [
     restricted
       ? "Run restricted Bash (foreground: no streaming, 3m wall-clock cap; background captures output only on exit)."
-      : `Run Bash locally or over SSH. Foreground commands still running after ${JOB_LIMITS.detachAfterMs / 1000}s detach into an await job (exitCode: null, job, output so far); SSH or at-limit foreground calls time out after 3m without output.`,
+      : `Run Bash locally or over SSH. Local commands become await jobs after ${JOB_LIMITS.detachAfterMs / 1000}s or when a child keeps output open after the shell exits (exitCode: null, job, output so far). SSH or at-limit foreground calls time out after 3m without output.`,
     "Set background for an immediate job (manage with job; completion arrives as job_event; stops at deadline or Core restart; unavailable on SSH):",
     ...modes.map((mode) => modeGuidance(mode, isPrimary)),
     ...subagentGuidance,
@@ -174,21 +174,17 @@ export function createBashDetachment(input: {
           });
         })
         .match<ReturnType<BashDetachment["adopt"]>>({
-          ok: (job) => ({ report: () => reportDetached(options.service, job, afterMs) }),
+          ok: (job) => ({ report: () => reportDetached(options.service, job) }),
           err: () => null,
         });
     },
   };
 }
 
-async function reportDetached(
-  service: JobService,
-  job: JobRecord,
-  afterMs: number,
-): Promise<BashToolOutput> {
+async function reportDetached(service: JobService, job: JobRecord): Promise<BashToolOutput> {
   const read = (await service.read(job.sessionId, job.jobId, {})).unwrapOr(null);
   const notices = [
-    `Still running after ${Math.round(afterMs / 1000)} s, so it moved to the background as job ${job.jobId} (${job.mode}). stdout has the output of both streams so far, but the newest part can be missing while it is checked for secrets. A job_event reports when the command ends.`,
+    `The command or its output is still active. It moved to the background as job ${job.jobId} (${job.mode}). stdout has the output of both streams so far, but the newest part can be missing while it is checked for secrets. A job_event reports when the command ends.`,
     ...(read && read.output.returnedFromByte > 0
       ? [
           `stdout starts at byte ${read.output.returnedFromByte}. Use job read with fromByte for what came before.`,

@@ -1,7 +1,7 @@
 import type { ReplayCheckpoint, TurnSlot } from "@stanley2058/lilac-client-protocol";
 
 // The shared decoder owns the effective projection version. Callers keep their existing scope shape.
-export const CACHE_PROJECTION_VERSION = 3;
+export const CACHE_PROJECTION_VERSION = 4;
 
 export type CacheScope = {
   installationId: string;
@@ -60,6 +60,10 @@ export class MemoryNativeCache implements NativeCache {
     string,
     Map<string, { checkpoint: ReplayCheckpoint; slots: Map<string, CachedSlot> }>
   >();
+
+  has(scope: CacheScope, threadId: string): boolean {
+    return this.scopes.get(cacheProjectionKey(scope))?.has(threadId) ?? false;
+  }
 
   async read(scope: CacheScope, threadId: string): Promise<ThreadCheckpoint | undefined> {
     const value = this.scopes.get(cacheProjectionKey(scope))?.get(threadId);

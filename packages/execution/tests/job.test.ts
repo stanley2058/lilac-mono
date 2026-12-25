@@ -291,17 +291,38 @@ describe("bash background and the job tool", () => {
       );
     });
 
-    it("says that output may be missing when a daemon keeps the output open", async () => {
-      const slow = await bash(
+    it("hands over a child that keeps writing after the shell exits", async () => {
+      const moved = await bash({
+        command: `( ${waitForGate}; echo late >&2 ) & echo early; exit 3`,
+      });
+      expect(moved).toMatchObject({ exitCode: null, job: { mode: "await", status: "running" } });
+      const { jobId } = moved["job"];
+      openGate();
+      expect(await untilEnded(jobId)).toMatchObject({
+        exitCode: 3,
+        outputTruncated: false,
+        delivery: "pending",
+      });
+      expect(jobLog(jobId)).toBe("early\nlate\n");
+    });
+
+    it("stops a handed-off command even when a separate session holds the pipes", async () => {
+      const moved = await bash(
         {
-          command: `setsid sh -c 'touch ready; sleep 5' & until [ -e ready ]; do sleep 0.02; done; ${waitForGate}`,
+          command: `setsid sh -c 'echo $$ > daemon; exec sleep 60' & until [ -s daemon ]; do sleep 0.02; done; echo ready; ${waitForGate}`,
         },
         { detachAfterMs: 20 },
       );
+      const { jobId } = moved["job"];
       openGate();
-      const { jobId } = slow["job"];
-      expect(await untilEnded(jobId)).toMatchObject({ exitCode: 0, outputTruncated: true });
-      expect(jobLog(jobId)).toContain("output may be missing");
+      await untilLogContains(jobId, "ready");
+      try {
+        await job({ action: "stop", jobId });
+        expect(await untilEnded(jobId)).toMatchObject({ status: "stopped", outputTruncated: true });
+        expect(jobLog(jobId)).toContain("output may be missing");
+      } finally {
+        process.kill(Number(readFileSync(path.join(workspace, "daemon"), "utf8")), "SIGKILL");
+      }
     });
 
     it("keeps one owner when the store fails during the move", async () => {

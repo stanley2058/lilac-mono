@@ -5,6 +5,7 @@ import {
   type NativeOutputFrontier,
   type NativeOutputPayload,
 } from "@stanley2058/lilac-event-bus";
+import { nativeOutputEventId } from "@stanley2058/lilac-native-store/identity";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 export type NativeTextPhase = "commentary" | "final_answer" | "unspecified";
@@ -88,7 +89,7 @@ export function createNativeOutputPublisher(options: {
       attemptId,
       sequence,
       ordinal,
-      eventId: JSON.stringify([options.requestId, attemptId, sequence]),
+      eventId: nativeOutputEventId(options.requestId, attemptId, sequence),
       occurredAt: (options.now ?? Date.now)(),
       payload,
     };

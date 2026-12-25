@@ -32,8 +32,10 @@ import {
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { LineageToolAuthority } from "./lineage-tool-authority";
 import {
+  controlsDispatchOf,
   parseBufferedForActiveRequestIdFromRaw,
   parseRequestControlFromRaw,
+  requestRawReferencesMessage,
   type AgentRunProfile,
   type AgentRunnerRaw,
 } from "./raw";
@@ -46,7 +48,7 @@ import type {
   NativeOutputPublisher,
   NativeOutputPublication,
 } from "@stanley2058/lilac-surface-native/output";
-import { degradeCorePrimaryLineageForMutation } from "./lineage";
+import { joinCorePrimaryLineages } from "./lineage";
 
 export type AgentRunnerRetainedRequestDelivery = {
   readonly requestDeliveryId: string;
@@ -289,6 +291,8 @@ export type SessionQueue = {
     retainedRequestDeliveryByInputId: Map<AgentInputQueueId, string>;
     /** Rerun as the next prompt if the run never takes them. */
     queuedControlEntries: Map<AgentInputQueueId, Enqueued>;
+    /** Merged into a restarted run, which has not asked the model since. */
+    unreadRecoveredControls: readonly Enqueued[];
     /** Moved to the session queue while this run finalized. */
     transferredControls: readonly Enqueued[];
     journalHandle: AgentRunJournalHandle | null;
@@ -317,6 +321,37 @@ export type SessionQueue = {
   } | null;
   compactedToolCallIds: Set<string>;
 };
+
+/**
+ * Finds the cancel that a restart left behind the run it stops, with the input that the run would
+ * have taken before it. Later input stays queued, as it would after a live cancel.
+ */
+export function takeRecoveredCancel(
+  first: Enqueued,
+  queue: Enqueued[],
+  reservedQueueEntries: ReadonlySet<Enqueued>,
+): { readonly cancel: Enqueued; readonly cancelledInput: readonly Enqueued[] } | null {
+  const cancelIndex = queue.findIndex((entry) => {
+    const control = parseRequestControlFromRaw(entry.raw);
+    if (!control.cancel || reservedQueueEntries.has(entry)) return false;
+    if (entry.requestId === first.requestId) return controlsDispatchOf(control, first.raw);
+    return (
+      control.cancelQueued &&
+      control.targetMessageId !== null &&
+      requestRawReferencesMessage(first.raw, control.targetMessageId)
+    );
+  });
+  const cancel = queue[cancelIndex];
+  if (!cancel) return null;
+  const cancelControl = parseRequestControlFromRaw(cancel.raw);
+  const cancelledInput = queue.slice(0, cancelIndex).filter((entry) => {
+    if (reservedQueueEntries.has(entry)) return false;
+    if (entry.requestId === first.requestId) return controlsDispatchOf(cancelControl, entry.raw);
+    return entry.queue !== "prompt" && parseRequestControlFromRaw(entry.raw).requiresActive;
+  });
+  removeQueuedEntriesByReference(queue, [cancel, ...cancelledInput]);
+  return { cancel, cancelledInput };
+}
 
 export function mergeQueuedControlsForRecovery(
   first: Enqueued,
@@ -357,13 +392,6 @@ export function mergeQueuedControlsForRecovery(
     queue.splice(index, 1);
   }
 
-  if (reapplied.length > 0) {
-    first.corePrimaryLineage = degradeCorePrimaryLineageForMutation(
-      "queued-request-coalesced",
-      first.corePrimaryLineage?.currentCanonicalStart,
-    );
-  }
-
   return { storedMessages, reapplied, discarded };
 }
 
@@ -396,9 +424,9 @@ export function mergeQueuedForSameRequest(
   }
 
   if (discarded.length > 0) {
-    first.corePrimaryLineage = degradeCorePrimaryLineageForMutation(
-      "queued-request-coalesced",
-      first.corePrimaryLineage?.currentCanonicalStart,
+    first.corePrimaryLineage = joinCorePrimaryLineages(
+      first.corePrimaryLineage,
+      discarded.map(({ corePrimaryLineage }) => corePrimaryLineage),
     );
   }
 

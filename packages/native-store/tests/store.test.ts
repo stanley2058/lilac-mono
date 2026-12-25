@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { nativeThreadSchema } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
@@ -278,6 +278,27 @@ describe("native store replay durability", () => {
     expect(store.prepareInput(accept(broken, "later")).unwrap()).toBeNull();
     expect(store.prepareInput(accept(create("third"), "free")).unwrap()).not.toBeNull();
     expect(store.deliverSurfaceSends().unwrap().requestIds).toEqual(["delivered"]);
+  });
+  test("a prompt sent right after a run ends waits behind the steer that run never got", () => {
+    const { store } = fixture();
+    const thread = store.createThread("alice", { commandId: "new" }).unwrap();
+    const first = store.acceptInput("alice", prompt(thread.id, "first")).unwrap();
+    const { requestId } = store.prepareInput(first.inputId).unwrap()!;
+    store.settleInput(first.inputId, "admitted").unwrap();
+    store.setActiveRun(thread.id, 0, requestId).unwrap();
+    const steer = store
+      .acceptInput("alice", { ...prompt(thread.id, "steer"), mode: "steer" })
+      .unwrap();
+    store.markInputCompleted(first.inputId).unwrap();
+    store.setActiveRun(thread.id, 0, undefined).unwrap();
+
+    const later = store.acceptInput("alice", prompt(thread.id, "later")).unwrap();
+    expect(later.turnId).toBeUndefined();
+    expect(store.prepareInput(later.inputId).unwrap()).toBeNull();
+    expect(store.prepareInput(steer.inputId).unwrap()).toMatchObject({
+      mode: "followup",
+      state: "queued",
+    });
   });
   test("an admitted input that fails releases its run in the same step", () => {
     const { store } = fixture();
@@ -633,6 +654,95 @@ describe("deferred surface sends", () => {
     f.store.settleSurfaceSends("B").unwrap();
     expect(f.store.deliverSurfaceSends().unwrap().notifications).toEqual([other.id]);
     expect(f.texts()).toEqual([]);
+    f.db.close();
+  });
+
+  function withFile(f: ReturnType<typeof setup>, threadId = f.thread.id) {
+    const file = { threadId, filename: "a.txt", mediaType: "text/plain", size: 1 };
+    const upload = f.store.reserveUpload("owner", file).unwrap();
+    const { attempt, historyGeneration } = f.store.claimUpload("owner", upload.id).unwrap();
+    f.store
+      .settleUpload(upload.id, {
+        attempt,
+        historyGeneration,
+        state: "ready",
+        resourceUri: "resource://a",
+      })
+      .unwrap();
+    const data = { resourceId: upload.id, name: "a.txt", mediaType: "text/plain", size: 1 };
+    return {
+      id: `with-${upload.id}`,
+      role: "assistant" as const,
+      parts: [
+        { type: "text" as const, text: "with file" },
+        {
+          type: "data-resource" as const,
+          id: upload.id,
+          data: { ...data, state: "ready" as const },
+        },
+      ],
+    };
+  }
+
+  function rewindFirstTurn(f: ReturnType<typeof setup>) {
+    const { turnId } = f.store.acceptInput("owner", prompt(f.thread.id, "turn")).unwrap();
+    const { historyGeneration, revision } = f.store.getThreadRecord(f.thread.id).unwrap();
+    const target = { threadId: f.thread.id, turnId: turnId!, historyGeneration, revision };
+    f.store.beginRewind("owner", { ...target, commandId: "rewind" }).unwrap();
+    f.store.finishMutation(f.thread.id, historyGeneration + 1).unwrap();
+  }
+
+  test("a stored group that the store refuses is dropped whole and holds up no other send", () => {
+    const f = setup();
+    f.store.queueSurfaceSend("owner", f.thread.id, "A", withFile(f), false).unwrap();
+    f.send("A", "A-2");
+    rewindFirstTurn(f);
+    f.db.run(
+      "UPDATE native_records SET data_json=json_set(data_json,'$.value.historyGeneration',1) WHERE kind='send-group'",
+    );
+    f.send("B", "B-1");
+    for (const request of ["A", "B"]) f.store.settleSurfaceSends(request).unwrap();
+
+    expect(f.store.deliverSurfaceSends().unwrap().requestIds).toEqual(["B"]);
+    expect(f.texts()).toEqual(["B-1"]);
+    expect(f.store.listProjectedMessageLinks("A").unwrap()).toEqual([]);
+    f.db.close();
+  });
+
+  test("a group stays queued when SQLite fails during its delivery", () => {
+    const f = setup();
+    f.send("A", "A-1");
+    f.store.settleSurfaceSends("A").unwrap();
+    const post = spyOn(f.store, "postMessage").mockReturnValueOnce(
+      Result.err(nativeFailure("sqlite", "Disk is full")),
+    );
+    expect(f.store.deliverSurfaceSends().isErr()).toBe(true);
+    expect(f.store.deliverSurfaceSends().unwrap().requestIds).toEqual(["A"]);
+    expect(f.texts()).toEqual(["A-1"]);
+    post.mockRestore();
+    f.db.close();
+  });
+
+  test("a file from before a rewind cannot be queued after it", () => {
+    const f = setup();
+    const message = withFile(f);
+    rewindFirstTurn(f);
+    const queued = f.store.queueSurfaceSend("owner", f.thread.id, "A", message, false);
+    expect(queued.match({ ok: () => undefined, err: (error) => error.message })).toBe(
+      "Upload belongs to discarded history",
+    );
+    expect(f.db.query("SELECT id FROM native_records WHERE kind='send-group'").all()).toEqual([]);
+    f.db.close();
+  });
+
+  test("a rewind drops the earlier sends of a request and keeps its later ones", () => {
+    const f = setup();
+    f.send("A", "before");
+    rewindFirstTurn(f);
+    f.send("A", "after");
+    f.store.settleSurfaceSends("A").unwrap();
+    expect(f.store.deliverSurfaceSends().unwrap().requestIds).toEqual(["A"]);
+    expect(f.texts()).toEqual(["after"]);
     f.db.close();
   });
 });

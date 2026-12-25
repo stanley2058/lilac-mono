@@ -404,6 +404,59 @@ describe("durable request delivery", () => {
     await close(store, blobs);
   });
 
+  test("tells a producer that a request is still pending, and publishes it once", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const delivery = coordinator({ store, blobStore: blobs, now: () => 100 });
+    let claims = 0;
+    let publishedCount = 0;
+    const raw = {
+      async acquireRequestPublicationClaim(requestDeliveryId: string) {
+        claims += 1;
+        if (claims === 1) return { status: "contended" };
+        return {
+          status: "acquired",
+          claim: { requestDeliveryId, token: crypto.randomUUID() },
+        };
+      },
+      async publishClaimedRequest() {
+        publishedCount += 1;
+        return { status: "published", receipt: { id: "100-0", cursor: "100-0" } };
+      },
+      async confirmRequestPublication() {
+        return "confirmed";
+      },
+    } as Partial<RawBus> as RawBus;
+    const transportBus = createLilacBus(raw);
+    const durableBus = createDurableCoreRequestBus({
+      transportBus,
+      coordinator: delivery,
+      publisher: createLilacBusRequestDeliveryPublisher(transportBus),
+    });
+    const { data } = envelope({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId: "request-pending",
+    });
+    const publish = () =>
+      durableBus.publish(lilacEventTypes.CmdRequestMessage, data, {
+        headers: {
+          request_id: "request-pending",
+          session_id: "session-1",
+          request_client: "discord",
+        },
+      });
+
+    const first = await publish();
+    expect(first.match({ ok: () => null, err: (error) => error })).toMatchObject({
+      _tag: "EventPublishTransportFailed",
+      pending: true,
+    });
+    expect((await publish()).unwrap()).toMatchObject({ id: "100-0" });
+    expect(publishedCount).toBe(1);
+    store.close();
+    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+  });
+
   test("publishes active cancel, steer, interrupt, and workflow controls with one request ID", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();
@@ -922,6 +975,86 @@ describe("durable request delivery", () => {
     await close(store, blobs);
   });
 
+  test("accepts a request once when deliveries overlap", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const requestDeliveryId = crypto.randomUUID();
+    store
+      .prepare({
+        requestDeliveryId,
+        requestId: "request-overlap",
+        envelope: envelope({ requestDeliveryId, requestId: "request-overlap" }),
+        inputHandles: [],
+        createdAt: 1,
+      })
+      .unwrap();
+    const delivery = coordinator({ store, blobStore: blobs });
+
+    const outcomes = await Promise.all([
+      delivery.handleDelivery(requestDeliveryId),
+      delivery.handleDelivery(requestDeliveryId),
+    ]);
+
+    expect(outcomes.map((outcome) => outcome.disposition).sort()).toEqual(["accepted", "commit"]);
+    store.close();
+    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+  });
+
+  test("keeps an accepted request when an overlapping delivery cannot read its input", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const upload = await resultValue(
+      blobs.startUpload({
+        source: new TextEncoder().encode("durable input"),
+        retention: { kind: "durable" },
+      }),
+    );
+    await resultValue(upload.completion);
+    const requestDeliveryId = crypto.randomUUID();
+    const preparedEnvelope = envelope({
+      requestDeliveryId,
+      requestId: "request-overlap",
+      handle: upload.handle,
+    });
+    store
+      .prepare({
+        requestDeliveryId,
+        requestId: "request-overlap",
+        envelope: preparedEnvelope,
+        inputHandles: collectCoreRequestInputHandles(preparedEnvelope),
+        createdAt: 1,
+      })
+      .unwrap();
+    const failFirst = Promise.withResolvers<void>();
+    let resolveCalls = 0;
+    const delivery = coordinator({
+      store,
+      blobStore: {
+        async resolve(handle, options) {
+          resolveCalls += 1;
+          if (resolveCalls > 1) return blobs.resolve(handle, options);
+          await failFirst.promise;
+          return Result.err(
+            new BlobResolveTimeout({
+              message: "controlled timeout",
+            }),
+          );
+        },
+        open: (blob) => blobs.open(blob),
+        delete: (target) => blobs.delete(target),
+      },
+    });
+
+    const first = delivery.handleDelivery(requestDeliveryId);
+    expect((await delivery.handleDelivery(requestDeliveryId)).disposition).toBe("accepted");
+    failFirst.resolve();
+
+    expect(await first).toEqual({ disposition: "commit", reason: "already-accepted" });
+    expect(store.state(requestDeliveryId).unwrap()).toEqual({ state: "accepted" });
+    store.close();
+    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+  });
+
   test("terminalizes instead of accepting when a resolved blob fails its verified read", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();
@@ -1182,6 +1315,73 @@ describe("durable request delivery", () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
+  test("ends a request that is sent again after its record was deleted", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const delivery = coordinator({ store, blobStore: blobs });
+    const requestDeliveryId = crypto.randomUUID();
+    const requestId = "request-sent-again";
+    const request = {
+      requestDeliveryId,
+      requestId,
+      envelope: envelope({ requestDeliveryId, requestId }),
+      inputHandles: [],
+    };
+    const publisher: RequestDeliveryPublisher<CorePreparedRequestEnvelope> = {
+      ...publicationClaimMethods(),
+      publish: async () => Result.ok({ streamId: "1-0" }),
+      classifyFailure: () => ({ certainty: "ambiguous", code: "transport" }),
+    };
+    (await delivery.prepareAndPublish(request, publisher)).unwrap();
+    await delivery.handleDelivery(requestDeliveryId);
+    (
+      await delivery.terminalize({
+        requestDeliveryId,
+        outcome: { kind: "completed" },
+        transportCommitRequired: false,
+      })
+    ).unwrap();
+    expect((await delivery.maintain()).unwrap().tombstonesDeleted).toBe(1);
+
+    const again = (await delivery.prepareAndPublish(request, publisher)).unwrap();
+    expect(again.status).toBe("already-published");
+    expect(again.record.publication?.streamId).toBe("1-0");
+    expect(store.state(requestDeliveryId).unwrap().state).toBe("terminal");
+    expect((await delivery.maintain()).unwrap().tombstonesDeleted).toBe(1);
+    const maintainDuring: RequestDeliveryPublisher<CorePreparedRequestEnvelope> = {
+      ...publisher,
+      acquire: async (input) => {
+        expect((await delivery.maintain()).unwrap().tombstonesDeleted).toBe(0);
+        return publisher.acquire(input);
+      },
+      publish: async (input) => {
+        expect((await delivery.maintain()).unwrap().tombstonesDeleted).toBe(0);
+        return publisher.publish(input);
+      },
+    };
+    // The first call publishes, and the second finds the publication.
+    for (let call = 0; call < 2; call += 1) {
+      expect((await delivery.prepareAndPublish(request, maintainDuring)).unwrap()).toMatchObject({
+        status: "already-published",
+        record: { state: "terminal", publication: { streamId: "1-0" } },
+      });
+    }
+    expect((await delivery.maintain()).unwrap().tombstonesDeleted).toBe(1);
+    const [, overlapping] = await Promise.all([
+      delivery.prepareAndPublish(request, publisher).then(() => delivery.maintain()),
+      delivery.prepareAndPublish(request, publisher),
+    ]);
+    expect(overlapping.unwrap().status).toBe("already-published");
+    expect((await delivery.maintain()).unwrap().tombstonesDeleted).toBe(1);
+    // The second entry can arrive after that.
+    expect(await delivery.handleDelivery(requestDeliveryId)).toEqual({
+      disposition: "commit",
+      reason: "already-terminal",
+    });
+    store.close();
+    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+  });
+
   test("records a receipt when a request is accepted before its publication is recorded", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();
@@ -1428,7 +1628,6 @@ describe("durable request delivery", () => {
     const prepared: string[] = [];
     for (let index = 0; index < 5; index += 1)
       prepared.push(await prepare(`prepared-${index}`, false));
-    prepared.sort();
     const ended = [await prepare("ended-0", true), await prepare("ended-1", true)];
     for (const requestDeliveryId of ended) {
       await delivery.handleDelivery(requestDeliveryId);

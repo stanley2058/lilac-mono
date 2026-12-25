@@ -69,18 +69,10 @@ const SEND_DISPOSITIONS = {
   steer: "steered",
 } as const satisfies Record<string, ThreadSendResult["disposition"]>;
 
-/**
- * Commands are scoped to the user, so a stable key per user makes retries idempotent. An `auto`
- * send carries the prefix that lets the store turn a steer that missed its run into a follow-up.
- */
-function commandIdentity(commandId: string | undefined, mode: ThreadSendMode): string {
+/** The `auto` prefix lets the store turn a steer that missed its run into a follow-up. */
+function newSendCommandId(mode: ThreadSendMode): string {
   const prefix = mode === "auto" ? NATIVE_AUTO_STEER_COMMAND_PREFIX : "agent-send-";
-  if (!commandId) return `${prefix}${randomUUID()}`;
-  return `${prefix}${digest(commandId)}`;
-}
-
-function digest(value: string): string {
-  return new Bun.CryptoHasher("sha256").update(value).digest("hex").slice(0, 40);
+  return `${prefix}${randomUUID()}`;
 }
 
 export function createNativeThreadControl(
@@ -294,10 +286,7 @@ export function createNativeThreadControl(
           .authorizeThread(caller.userId, id, true)
           .mapError((error) => nativeSurfaceError("send-message", error));
         const message: DisplayMessage = {
-          // A retried post with the same key lands on the same message, which the store keeps once.
-          id: input.commandId
-            ? `agent-post-${digest(`${caller.userId}:${id}:${input.commandId}`)}`
-            : randomUUID(),
+          id: randomUUID(),
           role: "assistant",
           metadata: {
             phase: "final",
@@ -318,7 +307,7 @@ export function createNativeThreadControl(
           .mapError((error) => invalid("send-message", "model", error.message));
         const nativeInput = {
           threadId: id,
-          commandId: commandIdentity(input.commandId, input.mode),
+          commandId: newSendCommandId(input.mode),
           historyGeneration: thread.historyGeneration,
           text: input.text,
           attachmentIds: [],
@@ -326,14 +315,9 @@ export function createNativeThreadControl(
           // The store admits steer or queue as a new prompt when the thread is idle.
           mode: input.mode === "queue" ? ("followup" as const) : ("steer" as const),
         };
-        const replayed = yield* store
-          .lookupInputReceipt(caller.userId, nativeInput)
+        const receipt = yield* store
+          .acceptSurfaceInput(caller.userId, nativeInput, serviceUserId, message, model)
           .mapError((error) => nativeSurfaceError("send-message", error));
-        const receipt =
-          replayed ??
-          (yield* store
-            .acceptSurfaceInput(caller.userId, nativeInput, serviceUserId, message, model)
-            .mapError((error) => nativeSurfaceError("send-message", error)));
         dependencies.kick(id);
         const accepted = yield* store
           .getInput(receipt.inputId)
@@ -381,9 +365,7 @@ export function createNativeThreadControl(
           );
         const thread = yield* store
           .createThread(caller.userId, {
-            commandId: input.commandId
-              ? `agent-create-${digest(`${nativeThreadId(caller.sourceThreadId)}:${input.commandId}`)}`
-              : randomUUID(),
+            commandId: randomUUID(),
             ...(input.title ? { title: input.title } : {}),
           })
           .mapError((error) => nativeSurfaceError("send-message", error));

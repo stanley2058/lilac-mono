@@ -93,6 +93,7 @@ export function createDurableCoreRequestBus(input: {
                   outcome.status === "ambiguous"
                     ? "Durable cmd.request publication outcome is ambiguous"
                     : "Durable cmd.request publication terminalized",
+                ...(outcome.status === "ambiguous" ? { pending: true as const } : {}),
               }),
             );
           }

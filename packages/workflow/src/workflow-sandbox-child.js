@@ -24,6 +24,7 @@ const setAdd = Function.call.bind(Set.prototype.add);
 const setDelete = Function.call.bind(Set.prototype.delete);
 const setHas = Function.call.bind(Set.prototype.has);
 const promiseAll = Promise.all.bind(Promise);
+const promiseCatch = Function.call.bind(Promise.prototype.catch);
 const promiseFinally = Function.call.bind(Promise.prototype.finally);
 const stringIndexOf = Function.call.bind(String.prototype.indexOf);
 const stringSlice = Function.call.bind(String.prototype.slice);
@@ -151,8 +152,11 @@ function createHostApis(allowedCallSites) {
     await hostCall("agent", callSiteId, { prompt, options }, allowedCallSites);
   const parallel = async (callSiteId, promises) => {
     const identity = operationIdentity(callSiteId);
+    const joined = promiseAll(promises);
+    // A call can fail before the host answers. An unhandled rejection would end the process.
+    void promiseCatch(joined, () => undefined);
     await hostCall("parallel", callSiteId, { count: promises.length }, allowedCallSites, identity);
-    return await promiseAll(promises);
+    return await joined;
   };
   const pipeline = async (callSiteId, items, callback, options = {}) => {
     const identity = operationIdentity(callSiteId);

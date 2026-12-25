@@ -1,3 +1,4 @@
+import type { ModelScript } from "./bus-agent-runner-test-support";
 import { executeAiSdkModelCall } from "@stanley2058/lilac-agent/adapters/ai-sdk/model-call";
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
@@ -1467,6 +1468,371 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
         })
         .unwrap(),
     ).toBeNull();
+  });
+});
+
+describe("Core-primary lineage that loses its checkpoint during the run", () => {
+  it.each([
+    { outcome: "resolved" as const, finalText: "The finished answer" },
+    { outcome: "failed" as const, finalText: "Error: provider unavailable" },
+  ])("saves the transcript of a run that $outcome", async ({ outcome, finalText }) => {
+    await using transcripts = await temporaryTranscriptStore();
+    const { store } = transcripts;
+    const sessionId = "deleted-checkpoint-channel";
+    const seed = [{ role: "user", content: "seed" }] satisfies ModelMessage[];
+    store
+      .saveRequestTranscript({
+        requestId: "discord:seed",
+        sessionId,
+        requestClient: "discord",
+        messages: [...seed, { role: "assistant", content: "seed response" }],
+        providerState: { lastFamily: "ai-sdk", containsCrossFamilyTurns: false },
+        contextMeta: { type: "compaction", formatVersion: 1 },
+        corePrimaryLineage: buildCoreLineageManifestV2([
+          admitPrimarySurface(store, sessionId, "seed-input", seed),
+        ]).unwrap(),
+      })
+      .unwrap();
+    const reply = { platform: "discord", channelId: sessionId, messageId: "seed-output" } as const;
+    store.linkSurfaceMessagesToRequest({
+      requestId: "discord:seed",
+      created: [reply],
+      last: reply,
+    });
+    const checkpoint = store.getRequestTranscript({ requestId: "discord:seed" }).unwrap();
+    if (!checkpoint?.transcriptDigest) throw new Error("compaction checkpoint missing");
+    const lineage = buildCoreLineageManifestV2([
+      {
+        atoms: [
+          {
+            kind: "checkpoint",
+            requestId: "discord:seed",
+            transcriptDigest: checkpoint.transcriptDigest,
+          },
+        ],
+        canonicalMessages: checkpoint.messages,
+      },
+      admitPrimarySurface(store, sessionId, "next-input", [{ role: "user", content: "continue" }]),
+    ]).unwrap();
+
+    const bus = createLilacBus(createInMemoryRawBus());
+    await using harness = await startScriptedRunner({
+      bus,
+      transcriptStore: store,
+      doStream: async () => {
+        store.unlinkSurfaceMessage(reply).unwrap();
+        if (outcome === "failed") throw new Error("provider unavailable");
+        return level1TextStep(finalText);
+      },
+    });
+    const lifecycle = await harness.observe("discord:next");
+    await harness.publish({
+      requestId: "discord:next",
+      sessionId,
+      requestClient: "discord",
+      text: "continue",
+      messages: lineage.segments.flatMap((segment) => segment.canonicalMessages),
+      corePrimaryLineage: lineage,
+    });
+
+    expect(await lifecycle.terminal).toBe(outcome);
+    expect(store.getRequestTranscript({ requestId: "discord:seed" }).unwrap()).toBeNull();
+    expect(store.getRequestTranscript({ requestId: "discord:next" }).unwrap()?.finalText).toBe(
+      finalText,
+    );
+  });
+});
+
+describe("Core-primary input that arrives during a run", () => {
+  const LONG_REQUEST = `Compare the two designs. ${"requirement ".repeat(60)}end-of-request`;
+  const LONG_RESULT = `${"finding ".repeat(60)}end-of-result`;
+  const MIDRUN_INPUT = "also check the price";
+
+  /** A runner whose first model call waits for `releaseFirstCall` and then calls a tool. */
+  async function startGatedRun(
+    store: SqliteTranscriptStore,
+    sessionId: string,
+    params: { claude?: boolean; jobs?: Parameters<typeof startScriptedRunner>[0]["jobs"] } = {},
+  ) {
+    const pluginManager = corePrimaryTestPluginManager();
+    pluginManager.buildLevel1ToolsetResult = async () =>
+      Result.ok(level1TestToolset({ builtinExecute: () => LONG_RESULT }));
+    const firstCallStarted = Promise.withResolvers<void>();
+    const releaseFirstCall = Promise.withResolvers<void>();
+    const prompts: string[] = [];
+    const doStream: ModelScript = async ({ prompt }) => {
+      prompts.push(JSON.stringify(prompt));
+      if (prompts.length > 1) return level1TextStep(`answer ${prompts.length}`);
+      firstCallStarted.resolve(undefined);
+      await releaseFirstCall.promise;
+      return level1ToolCallStep([{ toolCallId: "lookup", toolName: "builtin" }]);
+    };
+    const claudeStarts: Exclude<ClaudeNativeSessionStart, { mode: "ephemeral" }>[] = [];
+    const config = parseCoreConfigV2ToUniversal({});
+    if (params.claude) {
+      config.models.main = { model: "claude-code/sonnet", fallback: [] };
+      config.agent.retry = { enabled: false, maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 };
+    }
+    const harness = await startScriptedRunner({
+      config,
+      pluginManager,
+      transcriptStore: store,
+      ...(params.jobs ? { jobs: params.jobs } : {}),
+      ...(params.claude
+        ? {
+            materializeClaudeCodeRun: async (options) => {
+              const start = options.nativeSession;
+              if (!start || start.mode === "ephemeral") {
+                throw new Error("expected persistent Claude start");
+              }
+              claudeStarts.push(start);
+              return claudeRun({
+                options,
+                start,
+                runIndex: claudeStarts.length - 1,
+                contextTokens: () => 100,
+                doStream,
+              });
+            },
+          }
+        : { doStream }),
+    });
+    const input = (messageId: string, text: string) =>
+      admitPrimarySurface(store, sessionId, messageId, [{ role: "user", content: text }]);
+    const manifest = buildCoreLineageManifestV2([input("input-first", LONG_REQUEST)]).unwrap();
+    const requestId = `discord:${sessionId}:first`;
+    const lifecycle = await harness.observe(requestId);
+    const publish = (
+      queue: "prompt" | "steer" | "followUp",
+      text: string,
+      lineage: CoreLineageManifestV2,
+    ) =>
+      harness.publish({
+        requestId,
+        sessionId,
+        requestClient: "discord",
+        queue,
+        text,
+        corePrimaryLineage: lineage,
+      });
+    return {
+      harness,
+      claudeStarts,
+      prompts,
+      firstCallStarted: firstCallStarted.promise,
+      start: () => publish("prompt", LONG_REQUEST, manifest),
+      sendMidRun: (queue: "steer" | "followUp") =>
+        publish(
+          queue,
+          MIDRUN_INPUT,
+          buildCoreLineageManifestV2([input("input-midrun", MIDRUN_INPUT)]).unwrap(),
+        ),
+      finish: async () => {
+        releaseFirstCall.resolve(undefined);
+        await expect(lifecycle.terminal).resolves.toBe("resolved");
+      },
+      askNext: async () => {
+        await completeLineageRequest(harness, {
+          requestId: `discord:${sessionId}:next`,
+          sessionId,
+          text: "next request",
+          corePrimaryLineage: extendPrimaryManifest({
+            store,
+            sessionId,
+            previous: manifest,
+            completedRequestId: requestId,
+            outputMessageId: "output-first",
+            currentMessageId: "input-next",
+            currentMessages: [{ role: "user", content: "next request" }],
+          }),
+        });
+        return prompts.at(-1)!;
+      },
+      [Symbol.asyncDispose]: async () => {
+        releaseFirstCall.resolve(undefined);
+        await harness.close();
+      },
+    };
+  }
+
+  function expectFullHistory(prompt: string) {
+    expect(prompt).toContain(LONG_REQUEST);
+    expect(prompt).toContain(LONG_RESULT);
+  }
+
+  it.each(["steer", "followUp"] as const)(
+    "keeps the run's full history after a %s, and hands it to the next request",
+    async (queue) => {
+      await using transcripts = await temporaryTranscriptStore();
+      await using run = await startGatedRun(transcripts.store, `midrun-${queue}`);
+      await run.start();
+      await run.firstCallStarted;
+      await run.sendMidRun(queue);
+      await run.finish();
+
+      expect(run.prompts.at(-1)).toContain(MIDRUN_INPUT);
+      expectFullHistory(run.prompts.at(-1)!);
+
+      const nextPrompt = await run.askNext();
+      expect(nextPrompt).toContain("next request");
+      expect(nextPrompt).toContain(MIDRUN_INPUT);
+      expectFullHistory(nextPrompt);
+    },
+  );
+
+  it.each(["steer", "followUp"] as const)(
+    "keeps the Claude session after a %s, and continues it in the next request",
+    async (queue) => {
+      await using transcripts = await temporaryTranscriptStore();
+      await using run = await startGatedRun(transcripts.store, `midrun-claude-${queue}`, {
+        claude: true,
+      });
+      await run.start();
+      await run.firstCallStarted;
+      await run.sendMidRun(queue);
+      await run.finish();
+
+      expect(run.claudeStarts).toMatchObject([{ mode: "fresh" }]);
+      const sent = run.prompts.join("\n");
+      // Claude Code keeps its own tool results, so only the text crosses to it.
+      expect(sent).toContain(LONG_REQUEST);
+      expect(sent).toContain(MIDRUN_INPUT);
+      expect(sent).not.toContain("[Conversation handoff]");
+
+      const nextPrompt = await run.askNext();
+      expect(run.claudeStarts[1]).toMatchObject({
+        mode: "fork",
+        baseSessionId: run.claudeStarts[0]!.sessionId,
+      });
+      expect(nextPrompt).toContain("next request");
+      expect(nextPrompt).not.toContain("[Conversation handoff]");
+    },
+  );
+
+  it("keeps the earlier conversation when queued messages of one request run together", async () => {
+    await using transcripts = await temporaryTranscriptStore();
+    const { store } = transcripts;
+    const sessionId = "midrun-coalesced";
+    await using run = await startGatedRun(store, sessionId);
+    await run.start();
+    await run.firstCallStarted;
+    const input = (messageId: string, text: string) =>
+      admitPrimarySurface(store, sessionId, messageId, [{ role: "user", content: text }]);
+    const earlier = `An earlier message. ${"detail ".repeat(60)}end-of-earlier`;
+    const requestId = `discord:${sessionId}:queued`;
+    const queued = [
+      buildCoreLineageManifestV2([input("earlier", earlier), input("queued-1", "one")]).unwrap(),
+      buildCoreLineageManifestV2([input("queued-2", "two")]).unwrap(),
+    ];
+    for (const corePrimaryLineage of queued) {
+      await run.harness.publish({
+        requestId,
+        sessionId,
+        requestClient: "discord",
+        text: "queued",
+        messages: corePrimaryLineage.segments.flatMap((segment) => segment.canonicalMessages),
+        corePrimaryLineage,
+      });
+    }
+    await run.finish();
+    await run.harness.runner.waitForIdle();
+
+    expect(run.prompts).toHaveLength(3);
+    expect(run.prompts[2]).toContain(earlier);
+    expect(run.prompts[2]).toContain("two");
+    expect(store.getCorePrimaryLineageManifest({ requestId }).unwrap()).toMatchObject({
+      currentCanonicalStart: 1,
+      segments: [
+        { atoms: [{ messageId: "earlier" }] },
+        { atoms: [{ messageId: "queued-1" }] },
+        { atoms: [{ messageId: "queued-2" }] },
+      ],
+    });
+  });
+
+  it.each(["before the first turn", "during the run"])(
+    "keeps the full history when a job ends %s",
+    async (moment) => {
+      await using transcripts = await temporaryTranscriptStore();
+      let pending = moment === "before the first turn";
+      const jobs = {
+        subscribe: () => () => undefined,
+        noteUserInput: () => undefined,
+        hasPendingEvents: () => pending,
+        pendingEvents: async () => [{ job: { jobId: "job-1", status: "exited", exitCode: 0 } }],
+        acknowledgeEvents: (jobIds: readonly string[]) => {
+          if (jobIds.length > 0) pending = false;
+        },
+        hasActiveAwait: () => false,
+        stopAwaitJobs: async () => undefined,
+        onRunSettled: async () => undefined,
+      } as unknown as NonNullable<Parameters<typeof startScriptedRunner>[0]["jobs"]>;
+      await using run = await startGatedRun(transcripts.store, "midrun-job", { jobs });
+      await run.start();
+      await run.firstCallStarted;
+      if (moment === "during the run") pending = true;
+      await run.finish();
+
+      expect(run.prompts.at(-1)).toContain("job-1");
+      expectFullHistory(run.prompts.at(-1)!);
+      const nextPrompt = await run.askNext();
+      expect(nextPrompt).toContain("job-1");
+      expectFullHistory(nextPrompt);
+    },
+  );
+});
+
+describe("Core-primary runs that share a request ID", () => {
+  it("posts both answers when a mention runs before the batch that it joins", async () => {
+    await using transcripts = await temporaryTranscriptStore();
+    const { store } = transcripts;
+    const adapter = new ProductionPathDiscordAdapter();
+    let modelCalls = 0;
+    await using harness = await startScriptedRunner({
+      config: parseCoreConfigV2ToUniversal({}),
+      transcriptStore: store,
+      doStream: async () => level1TextStep(`answer ${++modelCalls}`),
+    });
+    const relay = await bridgeBusToAdapter({
+      adapter,
+      blobStore: await getTestBlobStore(),
+      bus: harness.bus,
+      platform: "discord",
+      policy: createDiscordRelayPolicy(adapter),
+      subscriptionId: "shared-request-relay",
+      reportFatalError: (error) => {
+        throw error;
+      },
+      transcriptStore: store,
+    });
+    const sessionId = "shared-request";
+    const requestId = `discord:${sessionId}:batch`;
+    const publish = (queue: "prompt" | "steer", messageId: string, text: string) =>
+      harness.publish({
+        requestId,
+        sessionId,
+        requestClient: "discord",
+        queue,
+        text,
+        corePrimaryLineage: buildCoreLineageManifestV2([
+          admitPrimarySurface(store, sessionId, messageId, [{ role: "user", content: text }]),
+        ]).unwrap(),
+      });
+    try {
+      const lifecycle = await harness.observe(requestId);
+      await publish("steer", "mention", "a mention");
+      await harness.runner.waitForIdle();
+      await publish("prompt", "batch", "a batched message");
+      await harness.runner.waitForIdle();
+      await Promise.all(adapter.outputs.map(({ finished }) => finished));
+
+      expect(lifecycle.states).toEqual(["running", "resolved", "running", "resolved"]);
+      expect(
+        ["output-1", "output-2"].map((messageId) => adapter.messages.get(messageId)?.text),
+      ).toEqual(["answer 1", "answer 2"]);
+    } finally {
+      await relay.stop();
+    }
   });
 });
 

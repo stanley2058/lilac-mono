@@ -39,7 +39,7 @@ function messagePosition(
 function end(slot: TurnSlot): number {
   return slot.kind === "ready" ? slot.position + 1 : slot.endPosition;
 }
-function older(a: ReplayCheckpoint, b: ReplayCheckpoint): boolean {
+export function older(a: ReplayCheckpoint, b: ReplayCheckpoint): boolean {
   return (
     a.historyGeneration < b.historyGeneration ||
     (a.historyGeneration === b.historyGeneration && a.projectionRevision < b.projectionRevision)

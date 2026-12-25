@@ -5,7 +5,9 @@ import {
   type RunCorePrimaryLineage,
 } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { type ModelMessage } from "ai";
+import { isDeepStrictEqual } from "node:util";
 import {
+  buildCoreLineageManifestV2,
   corePrimaryLineageV2Schema,
   decodeCorePrimaryLineageV2,
   extendCoreLineagePrefixDigestV2,
@@ -52,12 +54,30 @@ export function validateCorePrimaryLineageAtRunnerIntake(input: {
   if (!input.sessionId) {
     return createFreshOnlyLineage("missing-lineage-scope", lineage.currentCanonicalStart);
   }
+  return verifyCorePrimaryLineageReferences({
+    lineage,
+    sessionId: input.sessionId,
+    transcriptStore: input.transcriptStore,
+  });
+}
+
+/**
+ * A message deletion or transcript retention can remove a referenced row while the run works, and the
+ * store refuses a transcript whose lineage points at a missing row.
+ */
+export function verifyCorePrimaryLineageReferences(input: {
+  lineage: RunCorePrimaryLineage | undefined;
+  sessionId: string;
+  transcriptStore?: TranscriptStore;
+}): RunCorePrimaryLineage | undefined {
+  const { lineage } = input;
+  if (lineage?.state !== "complete") return lineage;
   if (!input.transcriptStore?.validateCorePrimaryLineageReferences) {
     return createFreshOnlyLineage("lineage-store-unavailable", lineage.currentCanonicalStart);
   }
   const invalidReason = input.transcriptStore.validateCorePrimaryLineageReferences({
     manifest: lineage,
-    requestClient: input.requestClient,
+    requestClient: "discord",
     sessionId: input.sessionId,
     surfaceId: `discord:${input.sessionId}`,
   });
@@ -67,10 +87,10 @@ export function validateCorePrimaryLineageAtRunnerIntake(input: {
   if (!invalidReason.value) return lineage;
   const freshOnly = createFreshOnlyLineage(invalidReason.value, lineage.currentCanonicalStart);
   if (invalidReason.value !== REGROUPED_SURFACE_LINEAGE) return freshOnly;
-  return { ...freshOnly, verifiedHistory: verifyRegroupedHistory(lineage, input.transcriptStore) };
+  return { ...freshOnly, verifiedHistory: verifyCompleteHistory(lineage, input.transcriptStore) };
 }
 
-function verifyRegroupedHistory(lineage: CoreLineageManifestV2, transcriptStore: TranscriptStore) {
+function verifyCompleteHistory(lineage: CoreLineageManifestV2, transcriptStore: TranscriptStore) {
   // A deferred batch can hold replies after the current start, and the saved provider state
   // describes those too.
   const historicalEnd = lineage.segments.at(-1)?.canonicalEnd ?? 0;
@@ -85,6 +105,69 @@ function verifyRegroupedHistory(lineage: CoreLineageManifestV2, transcriptStore:
         }),
     ),
     loadedCatalogIds: resolveCorePrimaryLoadedCatalogIds({ lineage, transcriptStore }),
+  };
+}
+
+/**
+ * The end of the run's input in its transcript. The manifest and the saved response slice must
+ * together hold every canonical message, so the slice has to start there.
+ */
+export function corePrimaryLineageInputEnd(lineage: RunCorePrimaryLineage | undefined) {
+  return lineage?.state === "complete" ? lineage.segments.at(-1)?.canonicalEnd : undefined;
+}
+
+/** A restarted run keeps its lineage while its checkpoint still begins with the lineage's input. */
+export function recoverCorePrimaryLineage(input: {
+  lineage: RunCorePrimaryLineage | undefined;
+  checkpoint: readonly StoredMessageV1[];
+}): RunCorePrimaryLineage {
+  const degraded = degradeCorePrimaryLineageForMutation("restart-recovery-checkpoint");
+  const inputEnd = corePrimaryLineageInputEnd(input.lineage);
+  if (inputEnd === undefined) return degraded;
+  return decodeCorePrimaryLineageV2(input.lineage, input.checkpoint.slice(0, inputEnd)).unwrapOr(
+    degraded,
+  );
+}
+
+/** Joins the lineages of entries whose messages were joined in the same order. */
+export function joinCorePrimaryLineages(
+  first: RunCorePrimaryLineage | undefined,
+  rest: readonly (RunCorePrimaryLineage | undefined)[],
+): RunCorePrimaryLineage {
+  const degraded = () =>
+    degradeCorePrimaryLineageForMutation("queued-request-coalesced", first?.currentCanonicalStart);
+  if (first?.state !== "complete") return degraded();
+  const segments: CoreLineageManifestV2["segments"] = [...first.segments];
+  for (const lineage of rest) {
+    if (lineage?.state !== "complete") return degraded();
+    segments.push(...lineage.segments);
+  }
+  return buildCoreLineageManifestV2(segments, {
+    currentSegmentIndex: first.segments.findIndex(
+      ({ canonicalStart }) => canonicalStart === first.currentCanonicalStart,
+    ),
+  }).unwrapOr(degraded());
+}
+
+/**
+ * Several runs can share a request ID, but the store keeps the first lineage of a request and
+ * refuses another one. A later run saves without its own.
+ */
+export function resolveTerminalCorePrimaryLineage(input: {
+  lineage: RunCorePrimaryLineage | undefined;
+  requestId: string;
+  sessionId: string;
+  transcriptStore: TranscriptStore;
+}): RunCorePrimaryLineage | undefined {
+  const lineage = verifyCorePrimaryLineageReferences(input);
+  if (lineage?.state !== "complete") return lineage;
+  const stored = input.transcriptStore
+    .getCorePrimaryLineageManifest?.({ requestId: input.requestId })
+    .unwrapOr(null);
+  if (!stored || isDeepStrictEqual(stored, lineage)) return lineage;
+  return {
+    ...createFreshOnlyLineage("request-lineage-already-saved", lineage.currentCanonicalStart),
+    verifiedHistory: verifyCompleteHistory(lineage, input.transcriptStore),
   };
 }
 

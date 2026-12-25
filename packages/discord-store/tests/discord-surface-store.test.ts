@@ -101,6 +101,31 @@ describe("discord surface store message relations", () => {
 
     store.close();
   });
+
+  it("keeps a deleted relation deleted when an older read of the message is stored", () => {
+    const store = new DiscordSurfaceStore(":memory:");
+    const relation = (messageId: string, authorId: string, ts: number) => ({
+      channelId: "c1",
+      messageId,
+      authorId,
+      ts,
+      isChat: true,
+      updatedTs: ts,
+    });
+    store.upsertMessageRelation(relation("100", "u1", 100));
+    store.upsertMessageRelation(relation("200", "u2", 200));
+    store.upsertMessageRelation(relation("300", "u1", 300));
+
+    store.markMessageRelationDeleted({ channelId: "c1", messageId: "200", updatedTs: 400 });
+    store.upsertMessageRelation(relation("200", "u2", 200));
+
+    expect(
+      store
+        .listMessageRelationsBeforeOrAt({ channelId: "c1", messageId: "300", limit: 10 })
+        .map((row) => row.message_id),
+    ).toEqual(["100", "300"]);
+    store.close();
+  });
 });
 
 describe("discord surface store relays", () => {
@@ -115,14 +140,15 @@ describe("discord surface store relays", () => {
     createdTs: 1,
   };
 
-  it("keeps the first relay row for a retried nonce and binds its message once", () => {
+  it("binds a relay to its message once", () => {
     const store = new DiscordSurfaceStore(":memory:");
 
-    expect(store.insertRelayMessage(relay)).toMatchObject({ message_id: null });
+    store.insertRelayMessage(relay);
+    expect(store.getRelayMessageByNonce("nonce-1")).toMatchObject({ message_id: null });
     store.bindRelayMessage({ nonce: "nonce-1", channelId: "c1", messageId: "m1", ts: 2 });
     store.bindRelayMessage({ nonce: "nonce-1", channelId: "c1", messageId: "m2", ts: 3 });
 
-    expect(store.insertRelayMessage({ ...relay, sourceThreadId: "other" })).toMatchObject({
+    expect(store.getRelayMessageByNonce("nonce-1")).toMatchObject({
       message_id: "m1",
       source_thread_id: "web",
     });
@@ -148,20 +174,6 @@ describe("discord surface store relays", () => {
       { source_platform: "native", source_thread_id: "web", source_user_id: "owner" },
     ]);
     expect(store.listRelaySourcesForChannel("c2")).toEqual([]);
-    store.close();
-  });
-
-  it("keeps the first reported result for a nonce", () => {
-    const store = new DiscordSurfaceStore(":memory:");
-    store.insertRelayResult({ nonce: "n", disposition: "steered", messageId: "m1", runId: "r1" });
-    store.insertRelayResult({ nonce: "n", disposition: "started", messageId: "m2" });
-
-    expect(store.getRelayResult("n")).toEqual({
-      nonce: "n",
-      disposition: "steered",
-      message_id: "m1",
-      run_id: "r1",
-    });
     store.close();
   });
 });

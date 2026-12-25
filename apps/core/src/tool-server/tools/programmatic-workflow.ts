@@ -214,7 +214,6 @@ const runTriggerInputSchema = z.strictObject({
   name: workflowNameParamSchema,
   args: z.record(z.string(), z.unknown()).describe("JSON args matching inputSchema."),
   progress: progressInputSchema.optional(),
-  idempotencyKey: z.string().min(1).max(200).optional().describe("Deduplication key."),
 });
 const scheduledTriggerDefinitionSchema = z
   .discriminatedUnion("kind", [
@@ -247,7 +246,6 @@ const scheduledTriggerCreateInputSchema = z.strictObject({
   args: z.record(z.string(), z.unknown()).describe("JSON args matching inputSchema."),
   schedule: scheduledTriggerDefinitionSchema,
   progress: progressInputSchema.optional(),
-  idempotencyKey: z.string().min(1).max(200).optional().describe("Deduplication key."),
 });
 const scheduledTriggerGetInputSchema = z.strictObject({
   triggerId: workflowTriggerIdParamSchema,
@@ -282,6 +280,16 @@ type WorkflowCallOptions = {
   readonly context?: RequestContext;
   readonly messages?: readonly unknown[];
 };
+
+/**
+ * One bash call can run several workflow commands under the same tool call ID, so the fingerprint
+ * keeps different triggers apart. An identical trigger from the same call counts as a repeat.
+ * Without both IDs a repeat cannot be told from a new call, so each call is new.
+ */
+function toolIdempotencyKey(context: RequestContext, fingerprint: string): string {
+  if (!context.requestId || !context.toolCallId) return `tool:${crypto.randomUUID()}`;
+  return `tool:${context.requestId}:${context.toolCallId}:${fingerprint}`;
+}
 
 function requestSessionsMatch(context: RequestContext): boolean {
   if (!context.sessionId || !context.requestInitiatorSessionId || !context.requestClient)
@@ -889,9 +897,6 @@ export class ProgrammaticWorkflow extends DefinedServerTool {
           workflowFailure("internal", "Scheduled workflow revision identity collision"),
         );
       }
-      const idempotencyKey =
-        input.idempotencyKey ??
-        `tool:${context.requestId ?? "missing"}:${context.toolCallId ?? canonicalJsonSha256(args)}`;
       const triggerFingerprint = canonicalJsonSha256(
         yield* projectWorkflowJsonObject({
           revisionId,
@@ -900,6 +905,7 @@ export class ProgrammaticWorkflow extends DefinedServerTool {
           progress: input.progress ?? null,
         }),
       );
+      const idempotencyKey = toolIdempotencyKey(context, triggerFingerprint);
       const triggerId = `wftrigger:${canonicalJsonSha256(
         yield* projectWorkflowJsonObject({ idempotencyKey, triggerFingerprint }),
       )}`;
@@ -1155,9 +1161,6 @@ export class ProgrammaticWorkflow extends DefinedServerTool {
         limits: definition.validation.limits,
         createdAt: now,
       };
-      const idempotencyKey =
-        input.idempotencyKey ??
-        `tool:${context.requestId ?? "missing"}:${context.toolCallId ?? canonicalJsonSha256(args)}`;
       const invocationFingerprint = canonicalJsonSha256(
         yield* projectWorkflowJsonObject({
           revisionId,
@@ -1165,6 +1168,7 @@ export class ProgrammaticWorkflow extends DefinedServerTool {
           progress: input.progress ?? null,
         }),
       );
+      const idempotencyKey = toolIdempotencyKey(context, invocationFingerprint);
       const runId = `wfrun:${canonicalJsonSha256(
         yield* projectWorkflowJsonObject({ idempotencyKey, invocationFingerprint }),
       )}`;
@@ -1224,7 +1228,7 @@ export class ProgrammaticWorkflow extends DefinedServerTool {
           serverToolFailure({
             kind: "unavailable",
             code: "workflow_capacity_exceeded",
-            message: `Global workflow capacity is full (${invocation.activeRuns}/${invocation.limit} active runs). Wait for a workflow to finish or cancel one, then retry with the same idempotency key.`,
+            message: `Global workflow capacity is full (${invocation.activeRuns}/${invocation.limit} active runs). Wait for a workflow to finish or cancel one, then retry.`,
             retryable: true,
             details: { activeRuns: invocation.activeRuns, limit: invocation.limit },
           }),

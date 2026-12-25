@@ -1,5 +1,6 @@
 import type { ModelReasoning } from "@stanley2058/lilac-client-protocol";
 import type { WebNativeCache } from "./cache";
+import type { SendCache } from "./stored-send";
 import type { ReactNode } from "react";
 import type { NativeClient, CacheScope } from "@stanley2058/lilac-client";
 import type {
@@ -25,7 +26,8 @@ export type AppProps = {
   /** Clerk deployments add people by their Clerk user ID; local sign-in has no such ID. */
   authProvider?: "local" | "clerk";
   draftCache?: Pick<WebNativeCache, "readDraft" | "saveDraft" | "listLocalDrafts" | "deleteDraft"> &
-    Partial<Pick<WebNativeCache, "flushDrafts" | "listDraftedThreads">>;
+    Partial<Pick<WebNativeCache, "flushDrafts" | "listDraftedThreads">> &
+    SendCache;
 };
 export type UploadReference = {
   key: string;

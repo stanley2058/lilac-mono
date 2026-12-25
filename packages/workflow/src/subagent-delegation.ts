@@ -51,11 +51,9 @@ export function buildSubagentDelegationRegistration(input: {
   readonly modelOverride?: string;
   readonly reasoningOverride?: ModelReasoningEffort;
   readonly providerOptionsOverride?: JSONObject;
-  /** A stable child request ID for a keyed follow-up; otherwise each assignment gets a new one. */
-  readonly childRequestId?: string;
 }): SubagentDelegationRegistration {
   const { ctx, toolCallId, profile, sessionName } = input;
-  const childRequestId = input.childRequestId ?? `sub:${ctx.requestId}:${crypto.randomUUID()}`;
+  const childRequestId = `sub:${ctx.requestId}:${crypto.randomUUID()}`;
   const childSessionId = `sub:${ctx.sessionId}:named:${sessionName}`;
   return {
     mode: input.mode,

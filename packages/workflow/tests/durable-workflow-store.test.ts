@@ -784,6 +784,73 @@ describe("durable workflow store minimal dispatch schema", () => {
       rmSync(file, { force: true });
     }
   });
+  it("expires only the dispatch that the caller owns", () => {
+    const file = dbPath("expire-dispatch-epoch");
+    const store = new DurableWorkflowStore(file);
+    const owner = { requestId: "agent-request", ownerId: "runner-1" };
+    const oldEpoch = "a".repeat(32);
+    const liveEpoch = "b".repeat(32);
+    try {
+      store.createInvocation({ revision: revision(), run: run() });
+      store.tryClaimRun({ runId: "run-1", claimerId: "worker-1", now: 20 });
+      store.createOperation(operation("run-1", "operation-1"), "worker-1");
+      const dispatch = (dispatchEpoch: string) =>
+        store.authorizeAgentDispatch({
+          requestId: "agent-request",
+          runId: "run-1",
+          operationId: "operation-1",
+          runOwnerId: "worker-1",
+          sessionId: "workflow:run-1:operation-1",
+          platform: "unknown",
+          policy: {
+            runId: "run-1",
+            operationId: "operation-1",
+            dispatchEpoch,
+            profile: "general",
+            model: null,
+            reasoning: null,
+            resolvedModelRequest: {
+              spec: "provider/model-a",
+              provider: "provider",
+              modelId: "model-a",
+              reasoningDisplay: "simple",
+            },
+            cwd: "/workspace",
+            originSession: {
+              requestId: "request-1",
+              sessionId: "session-1",
+              client: "discord",
+              userId: "user-1",
+            },
+          },
+          now: 21,
+          staleOwnerBefore: 21,
+        });
+      expect(dispatch(oldEpoch)).not.toBeNull();
+      expect(dispatch(liveEpoch)).not.toBeNull();
+      expect(store.claimWorkflowRequest({ ...owner, dispatchEpoch: liveEpoch, now: 22 })).toBe(
+        true,
+      );
+
+      expect(
+        store.expireWorkflowRequest("agent-request", 23, {
+          ownerId: "runner-1",
+          dispatchEpoch: oldEpoch,
+        }),
+      ).toBe(false);
+      expect(store.getActiveWorkflowRequestDispatchEpoch("agent-request")).toBe(liveEpoch);
+      expect(
+        store.expireWorkflowRequest("agent-request", 24, {
+          ownerId: "runner-1",
+          dispatchEpoch: liveEpoch,
+        }),
+      ).toBe(true);
+      expect(store.getActiveWorkflowRequestDispatchEpoch("agent-request")).toBeNull();
+    } finally {
+      store.close();
+      rmSync(file, { force: true });
+    }
+  });
   it("ignores fallbacks but pins every head field across dispatch epochs", () => {
     const file = dbPath("resolved-model-pinning");
     const store = new DurableWorkflowStore(file);

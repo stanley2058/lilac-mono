@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { Result } from "better-result";
 import { lilacEventTypes, type CmdRequestMessageData } from "@stanley2058/lilac-event-bus";
 import { parseCoreConfigV3ToUniversal } from "@stanley2058/lilac-utils";
@@ -103,6 +103,37 @@ describe("heartbeat through the production Redis bus", () => {
       await stopService();
       (await subscription.stop()).unwrap();
       await fixture.close();
+    }
+  });
+
+  it("waits for a request that Core publishes later instead of sending another", async () => {
+    const fixture = await createRealCoreBusFixture();
+    cleanups.push(() => fixture.close());
+    const publish = spyOn(fixture.raw, "publishClaimedRequest").mockRejectedValueOnce(
+      new Error("Synthetic transport interruption"),
+    );
+    const service = (
+      await startHeartbeatServiceResult({
+        bus: fixture.bus,
+        subscriptionId: "heartbeat",
+        config: parseCoreConfigV3ToUniversal({
+          configVersion: 3,
+          surface: { heartbeat: { enabled: true, quietAfterActivityMs: 1 } },
+        }),
+        reportFatalError: (error) => {
+          throw error;
+        },
+      })
+    ).unwrap();
+    try {
+      await service.tick("interval");
+      await service.tick("interval");
+      expect(publish).toHaveBeenCalledTimes(1);
+    } finally {
+      publish.mockRestore();
+      const stopped = await service.stopOutcome();
+      if (stopped.kind === "panic") throw stopped.panic;
+      stopped.result.unwrap();
     }
   });
 });

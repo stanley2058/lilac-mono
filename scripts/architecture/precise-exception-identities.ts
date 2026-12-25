@@ -22,6 +22,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["apps/core/src/plugins/manager.ts", "createCoreToolPluginManager.adaptPluginResultToHost"],
   ["apps/core/src/runtime/config-schemas.ts", "publishConfigSchemas"],
   ["apps/core/src/runtime/core-config-watch.ts", "captureCoreConfigWatchRead"],
+  ["apps/core/src/runtime/core-event-bus.ts", "adaptCoreDeadLetterSettlementToHost.err.<callback>"],
   ["apps/core/src/runtime/core-event-bus.ts", "adaptCoreEventBusCleanupResultToHost"],
   ["apps/core/src/runtime/core-event-bus.ts", "captureCoreEventBusCleanup"],
   ["apps/core/src/runtime/core-event-bus.ts", "captureCoreLilacBusConstruction"],
@@ -161,7 +162,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ],
   ["packages/web-tools/src/web-search/shared.ts", "withAbortSignal.<callback>.onAbort"],
   ["packages/web-tools/src/web/provider-page-extraction.ts", "withAbortSignal.<callback>.onAbort"],
-  ["packages/workflow/src/workflow-engine.ts", "WorkflowEngine.claimAndLaunch.catch.<callback@1>"],
+  ["packages/workflow/src/workflow-engine.ts", "WorkflowEngine.superviseRun.catch.<callback@1>"],
   ["packages/workflow/src/workflow-engine.ts", "WorkflowEngine.waitForAgentRequest"],
   [
     "packages/workflow/src/workflow-live-parent-bridge.ts",

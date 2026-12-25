@@ -1,6 +1,6 @@
 import { decodeWorkflowCallInput, type DecodedWorkflowCallInput } from "./workflow-call-input";
 import { Semaphore } from "./workflow-semaphore";
-import { normalizeRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
+import { deriveRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import path from "node:path";
 
@@ -13,10 +13,15 @@ import {
   type EventDeliveryDoneError,
   type EventDeliveryStartFailed,
   type EventDeliveryStopFailed,
+  type EventPublishContractInvalid,
+  type EventPublishTransportFailed,
   type EventFetchContractInvalid,
   type EventFetchTransportFailed,
+  type FetchOptions,
   type EventTopicOperationFailed,
   type EventTopicOperationUnsupported,
+  type EventBusFailure,
+  isEventBusUnavailable,
   lilacEventTypes,
   outReqTopic,
   type LilacBus,
@@ -77,6 +82,7 @@ import {
 } from "./workflow-request-authority";
 import { type ResolvedWorkflowAgentInput } from "./workflow-operation-policy";
 import { formatWorkflowErrorForLog } from "./workflow-error-log";
+import { sendPendingCancellations } from "./workflow-run-cancel";
 import { workflowConsumerId } from "./workflow-consumer-id";
 
 const WORKFLOW_LEASE_STALE_MS = 60_000;
@@ -145,6 +151,7 @@ type DurableAgentFallback = NonNullable<DurableResolvedModelRequest["fallbacks"]
 
 const TERMINAL_RECEIPT_WAIT_MS = 250;
 const IDLE_CANCEL_QUIESCENCE_WAIT_MS = 10_000;
+const UNAVAILABLE_RETRY_MS = 1_000;
 
 type ActiveRun = {
   controller: AbortController;
@@ -170,7 +177,9 @@ export class WorkflowOutputDeliveryFailed extends TaggedError("WorkflowOutputDel
 
 export type WorkflowEventDeliveryError = WorkflowWakeDeliveryFailed | WorkflowOutputDeliveryFailed;
 
-function applyWorkflowEventDeliveryPolicy(error: WorkflowEventDeliveryError): DeliveryDisposition {
+export function applyWorkflowEventDeliveryPolicy(
+  error: WorkflowEventDeliveryError,
+): DeliveryDisposition {
   switch (error._tag) {
     case "WorkflowWakeDeliveryFailed":
     case "WorkflowOutputDeliveryFailed":
@@ -179,6 +188,9 @@ function applyWorkflowEventDeliveryPolicy(error: WorkflowEventDeliveryError): De
 }
 
 class WorkflowReconciliationFetchFailed extends TaggedError("WorkflowReconciliationFetchFailed")<{
+  readonly kind: "transport" | "contract";
+  readonly topic: string;
+  readonly cursor?: string;
   readonly message: string;
 }> {}
 
@@ -188,6 +200,7 @@ export class WorkflowTimerTickFailed extends TaggedError("WorkflowTimerTickFaile
 }> {}
 
 class WorkflowTerminalReceiptMissing extends TaggedError("WorkflowTerminalReceiptMissing")<{
+  readonly requestId: string;
   readonly message: string;
 }> {}
 
@@ -207,7 +220,7 @@ class WorkflowTerminalReceiptReconciliationFailed extends TaggedError(
 class WorkflowIdleCancellationPublishFailed extends TaggedError(
   "WorkflowIdleCancellationPublishFailed",
 )<{
-  readonly cause: unknown;
+  readonly cause: EventPublishContractInvalid | EventPublishTransportFailed;
   readonly message: string;
 }> {}
 
@@ -217,10 +230,15 @@ function toWorkflowReconciliationFetchFailed(
   switch (error._tag) {
     case "EventFetchTransportFailed":
       return new WorkflowReconciliationFetchFailed({
+        kind: "transport",
+        topic: error.topic,
         message: `Workflow reconciliation could not fetch ${error.topic}`,
       });
     case "EventFetchContractInvalid":
       return new WorkflowReconciliationFetchFailed({
+        kind: "contract",
+        topic: error.topic,
+        cursor: error.cursor,
         message: `Workflow reconciliation rejected an invalid ${error.topic} event at ${error.cursor}`,
       });
   }
@@ -302,6 +320,7 @@ function fetchWorkflowTerminalReceipt(
       ? Result.ok(receipt)
       : Result.err(
           new WorkflowTerminalReceiptMissing({
+            requestId,
             message: "Workflow prompt publication was rejected without a terminal receipt",
           }),
         ),
@@ -336,23 +355,27 @@ export async function captureWorkflowIdleCancellationPublication(
   input: {
     readonly requestId: string;
     readonly sessionId: string;
-    readonly dispatchEpoch?: string;
+    readonly dispatchEpoch: string;
   },
 ): Promise<ResultType<void, WorkflowIdleCancellationPublishFailed>> {
   const published = await bus.publish(
     lilacEventTypes.CmdRequestMessage,
     {
-      requestDeliveryId: crypto.randomUUID(),
+      requestDeliveryId: deriveRequestDeliveryId(
+        "workflow-idle-cancel",
+        input.requestId,
+        input.dispatchEpoch,
+      ),
       queue: "interrupt",
       messages: [],
-      raw: { cancel: true, cancelQueued: true },
+      raw: { cancel: true, cancelQueued: true, workflowDispatchEpoch: input.dispatchEpoch },
     },
     {
       headers: {
         request_id: input.requestId,
         session_id: input.sessionId,
         request_client: "unknown",
-        ...(input.dispatchEpoch ? { workflow_dispatch_epoch: input.dispatchEpoch } : {}),
+        workflow_dispatch_epoch: input.dispatchEpoch,
       },
     },
   );
@@ -375,12 +398,16 @@ async function stopWorkflowEventSubscription(
   const stopped = await subscription.stop();
   stopped.match({
     ok: () => undefined,
-    err: (error) => failures.push(`${label} stop failed: ${error.message}`),
+    err: (error) => {
+      if (!isEventBusUnavailable(error)) failures.push(`${label} stop failed: ${error.message}`);
+    },
   });
   const done = await subscription.done;
   done.match({
     ok: () => undefined,
-    err: (error) => failures.push(eventDeliveryDoneDetail(label, error)),
+    err: (error) => {
+      if (!isEventBusUnavailable(error)) failures.push(eventDeliveryDoneDetail(label, error));
+    },
   });
   return failures;
 }
@@ -413,8 +440,12 @@ export class WorkflowEngine {
   private readonly logger = createLogger({ module: "workflow-engine" });
   private readonly workerId = `workflow-engine:${process.pid}:${crypto.randomUUID()}`;
   private readonly active = new Map<string, ActiveRun>();
+  /** Runs that failed before their sandbox started and still have to be announced. */
+  private readonly finishing = new Set<Promise<void>>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private stopping = false;
+  private shutdown = new AbortController();
+  private readonly waiters = new Set<() => void>();
   private leaseTimer: ReturnType<typeof setInterval> | null = null;
   private readonly ownedClaims = new Map<string, AbortController>();
   private wakeSubscription: WorkflowEventSubscription | null = null;
@@ -439,6 +470,7 @@ export class WorkflowEngine {
       pollMs?: number;
       runClaimHeartbeatMs?: number;
       receiptPollMs?: number;
+      unavailableRetryMs?: number;
       loadSnapshot?: (revision: WorkflowRevision) => Promise<string>;
       compileSource?: (source: string, sourceSha256: string) => CompiledWorkflowSource;
       beforePromptPublication?: (input: {
@@ -483,15 +515,15 @@ export class WorkflowEngine {
 
   async start(): Promise<void> {
     this.stopping = false;
+    this.shutdown = new AbortController();
     this.lifecycleSubscription = requireWorkflowEngineSubscriptionStart(
       await this.startLifecycleSubscription(),
     );
     this.wakeSubscription = requireWorkflowEngineSubscriptionStart(
       await this.startWakeSubscription(),
     );
-    const blocked = adaptToolResultToHost(
-      this.input.store.listRuns({ state: "blocked", limit: 1_000 }),
-    );
+    const blockedRuns = this.input.store.listRuns({ state: "blocked", limit: 1_000 });
+    const blocked = adaptToolResultToHost(blockedRuns);
     for (const run of blocked) {
       if (this.input.store.getManualReconciliationDetail(run.runId)) continue;
       this.input.store.transitionRun({
@@ -586,6 +618,7 @@ export class WorkflowEngine {
             }),
           );
         }
+        for (const notify of this.waiters) notify();
         await this.requestTick();
         return Result.ok(undefined);
       },
@@ -595,6 +628,7 @@ export class WorkflowEngine {
 
   async stop(): Promise<void> {
     this.stopping = true;
+    this.shutdown.abort();
     if (this.leaseTimer) clearInterval(this.leaseTimer);
     this.leaseTimer = null;
     for (const controller of this.ownedClaims.values()) controller.abort("shutdown");
@@ -628,7 +662,7 @@ export class WorkflowEngine {
     for (const cancellation of cancellations) {
       if (cancellation.status === "rejected") failures.push(cancellation.reason);
     }
-    await Promise.allSettled(active.map((run) => run.promise));
+    await Promise.allSettled([...active.map((run) => run.promise), ...this.finishing]);
     this.active.clear();
     await stopSubscription("workflow lifecycle", this.lifecycleSubscription);
     this.lifecycleSubscription = null;
@@ -647,6 +681,7 @@ export class WorkflowEngine {
     return new Promise((resolve) => {
       const finish = () => {
         clearTimeout(timer);
+        this.waiters.delete(finish);
         unsubscribe();
         signal.removeEventListener("abort", finish);
         resolve();
@@ -654,6 +689,7 @@ export class WorkflowEngine {
       const unsubscribe = this.input.store.subscribeChanges(finish);
       const timer = setTimeout(finish, 5_000);
       timer.unref?.();
+      this.waiters.add(finish);
       signal.addEventListener("abort", finish, { once: true });
       if (signal.aborted) finish();
     });
@@ -661,6 +697,51 @@ export class WorkflowEngine {
 
   private now(): number {
     return this.input.now?.() ?? Date.now();
+  }
+
+  /** Returns the last failure only when it is final, the engine stops, or `ended` holds. */
+  private async repeatWhileUnavailable<T, E extends EventBusFailure>(
+    operation: () => Promise<ResultType<T, E>>,
+    ended: () => boolean = () => false,
+  ): Promise<ResultType<T, E>> {
+    for (;;) {
+      const attempted = await operation();
+      const unavailable = attempted.match({ ok: () => false, err: isEventBusUnavailable });
+      if (!unavailable || this.stopping || ended()) return attempted;
+      await this.waitToRepeat();
+      if (this.stopping || ended()) return attempted;
+    }
+  }
+
+  /** Announces what the store already holds. */
+  private readonly publish: LilacBus["publish"] = (type, data, options) =>
+    this.repeatWhileUnavailable(() => this.input.bus.publish(type, data, options));
+
+  /** Skips what Redis cannot take once the run is paused, cancelled or lost, so that the run can end. */
+  private async announceWhileActive(
+    signal: AbortSignal | undefined,
+    send: () => Promise<
+      ResultType<unknown, EventPublishContractInvalid | EventPublishTransportFailed>
+    >,
+  ): Promise<void> {
+    const ended = (): boolean => signal?.aborted === true;
+    const sent = await this.repeatWhileUnavailable(send, ended);
+    const skipped = ended() && sent.match({ ok: () => false, err: isEventBusUnavailable });
+    if (!skipped) adaptToolResultToHost(sent);
+  }
+
+  private waitToRepeat(): Promise<void> {
+    const { signal } = this.shutdown;
+    return new Promise((resolve) => {
+      const finish = (): void => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, this.input.unavailableRetryMs ?? UNAVAILABLE_RETRY_MS);
+      signal.addEventListener("abort", finish, { once: true });
+      if (signal.aborted) finish();
+    });
   }
 
   private requestTick(): Promise<void> {
@@ -671,31 +752,8 @@ export class WorkflowEngine {
   }
 
   private async drainCancellations(): Promise<void> {
-    for (const intent of this.input.store.pendingCancellations()) {
-      const published = await this.input.bus.publish(
-        lilacEventTypes.CmdRequestMessage,
-        {
-          requestDeliveryId: normalizeRequestDeliveryId("workflow-cancel", intent.deliveryId),
-          queue: "interrupt",
-          messages: [],
-          raw: { cancel: true, cancelQueued: true },
-        },
-        {
-          headers: {
-            request_id: intent.requestId,
-            session_id: intent.sessionId,
-            request_client: "unknown",
-          },
-        },
-      );
-      published.match({
-        ok: () => this.input.store.completeCancellation(intent.deliveryId),
-        err: (error) =>
-          this.logger.error(
-            "Workflow cancellation publication failed",
-            formatTaggedErrorForLog(error),
-          ),
-      });
+    for (const error of await sendPendingCancellations(this.input.store, this.input.bus)) {
+      this.logger.error("Workflow cancellation publication failed", formatTaggedErrorForLog(error));
     }
   }
 
@@ -704,14 +762,12 @@ export class WorkflowEngine {
     await this.drainCancellations();
     const cancellations: Promise<void>[] = [];
     for (const [runId, active] of this.active) {
-      const run = adaptToolResultToHost(this.input.store.getRun(runId));
+      const runResult = this.input.store.getRun(runId);
+      const run = adaptToolResultToHost(runResult);
       if (!run || run.state === "cancelled" || run.state === "paused") {
         active.controller.abort(run?.state ?? "run_missing");
         cancellations.push(
           Promise.resolve().then(() => cancelWorkflowSandboxForEngineHost(active.sandbox)),
-          Promise.resolve().then(async () =>
-            signalWorkflowExecutionFailureToHost(await this.stopAgentRequests(runId)),
-          ),
         );
       } else if (run.state !== "running" || run.claimedBy !== this.workerId) {
         active.controller.abort("workflow lease lost");
@@ -746,18 +802,16 @@ export class WorkflowEngine {
         formatWorkflowErrorForLog(error),
       );
     }
-    const running = adaptToolResultToHost(
-      this.input.store.listRunsWithExpiredClaims({
-        staleBefore: this.now() - WORKFLOW_LEASE_STALE_MS,
-        limit: 1_000,
-      }),
-    );
+    const runningRuns = this.input.store.listRunsWithExpiredClaims({
+      staleBefore: this.now() - WORKFLOW_LEASE_STALE_MS,
+      limit: 1_000,
+    });
+    const running = adaptToolResultToHost(runningRuns);
     for (const run of running) {
       await this.claimAndLaunch(run, WORKFLOW_LEASE_STALE_MS);
     }
-    const queued = adaptToolResultToHost(
-      this.input.store.listRuns({ state: "queued", limit: 1_000 }),
-    );
+    const queuedRuns = this.input.store.listRuns({ state: "queued", limit: 1_000 });
+    const queued = adaptToolResultToHost(queuedRuns);
     for (const run of queued) {
       await this.claimAndLaunch(run);
     }
@@ -776,37 +830,55 @@ export class WorkflowEngine {
     const controller = new AbortController();
     this.ownedClaims.set(claimed.runId, controller);
     const sandboxResult = await this.createSandbox(claimed, controller.signal);
-    if (sandboxResult.isErr()) {
-      this.ownedClaims.delete(claimed.runId);
-      signalWorkflowExecutionFailureToHost(
-        await this.finishRun(claimed, "failed", null, sandboxResult.error.message),
-      );
-      return;
+    const sandboxOutcome = sandboxResult.match<
+      | { readonly kind: "ok"; readonly sandbox: WorkflowSandboxRun }
+      | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
+    >({
+      ok: (sandbox) => ({ kind: "ok", sandbox }),
+      err: (error) => ({ kind: "error", error }),
+    });
+    if (sandboxOutcome.kind === "error") {
+      return this.failUnstartedRun(claimed, sandboxOutcome.error.message);
     }
-    const sandbox = sandboxResult.value;
-    const promise = this.runSandbox(claimed, sandbox, controller.signal)
-      .catch((error: Error) => {
-        if (Panic.is(error)) {
-          this.input.reportFatalError?.(error);
-          return;
-        }
-        const failure =
-          error instanceof Error ? error : new Error("Opaque workflow sandbox run failure");
-        this.logger.error("Workflow sandbox run failed", {
-          runId: claimed.runId,
-          ...formatWorkflowErrorForLog(failure),
-        });
-      })
-      .finally(() => {
-        this.active.delete(claimed.runId);
-        this.ownedClaims.delete(claimed.runId);
-        this.usagePublications.delete(claimed.runId);
-      });
+    const { sandbox } = sandboxOutcome;
+    const promise = this.superviseRun(
+      claimed.runId,
+      this.runSandbox(claimed, sandbox, controller.signal),
+    ).finally(() => {
+      this.active.delete(claimed.runId);
+      this.ownedClaims.delete(claimed.runId);
+      this.usagePublications.delete(claimed.runId);
+    });
     this.active.set(claimed.runId, {
       controller,
       sandbox,
       promise,
       nextHeartbeatAt: claimedAt + (this.input.runClaimHeartbeatMs ?? WORKFLOW_LEASE_HEARTBEAT_MS),
+    });
+  }
+
+  /** The announcement can wait for Redis, and the other runs must not wait with it. */
+  private failUnstartedRun(run: WorkflowRun, detail: string): void {
+    this.ownedClaims.delete(run.runId);
+    const finished = this.superviseRun(
+      run.runId,
+      this.finishRun(run, "failed", null, detail).then(signalWorkflowExecutionFailureToHost),
+    ).finally(() => this.finishing.delete(finished));
+    this.finishing.add(finished);
+  }
+
+  private superviseRun(runId: string, work: Promise<void>): Promise<void> {
+    return work.catch((error: Error) => {
+      if (Panic.is(error)) {
+        this.input.reportFatalError?.(error);
+        return;
+      }
+      const failure =
+        error instanceof Error ? error : new Error("Opaque workflow sandbox run failure");
+      this.logger.error("Workflow sandbox run failed", {
+        runId,
+        ...formatWorkflowErrorForLog(failure),
+      });
     });
   }
 
@@ -909,9 +981,16 @@ export class WorkflowEngine {
       args: run.args,
       maxInputBytes: revision.limits.maxInputBytes,
     });
-    if (args.isErr()) return Result.err(workflowExecutionFailure(args.error.message));
+    const validatedArgs = args.match<
+      | { readonly kind: "ok"; readonly value: JsonValue }
+      | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
+    >({
+      ok: (value) => ({ kind: "ok", value }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+    });
+    if (validatedArgs.kind === "error") return Result.err(validatedArgs.error);
     if (
-      canonicalJsonSha256(args.value) !== run.argsSha256 ||
+      canonicalJsonSha256(validatedArgs.value) !== run.argsSha256 ||
       canonicalJsonSha256(run.inputSchemaSnapshot) !== revision.inputSchemaSha256
     ) {
       return Result.err(workflowExecutionFailure("Persisted workflow invocation hash mismatch"));
@@ -936,26 +1015,45 @@ export class WorkflowEngine {
   ): Promise<void> {
     const fail = async (detail: string): Promise<void> => {
       if (this.stopping) return;
-      const current = adaptToolResultToHost(this.input.store.getRun(run.runId));
+      const currentResult = this.input.store.getRun(run.runId);
+      const current = adaptToolResultToHost(currentResult);
       if (!current || current.state === "cancelled" || current.state === "paused") return;
       signalWorkflowExecutionFailureToHost(await this.finishRun(run, "failed", null, detail));
     };
-    const started = await captureWorkflowExternal(() => this.publishRun(run, "running", "queued"));
-    if (started.isErr()) return await fail(started.error.message);
+    const started = await captureWorkflowExternal(() =>
+      this.publishRun(run, "running", "queued", signal),
+    );
+    const startError = started.match({ ok: () => null, err: (error) => error });
+    if (startError) return await fail(startError.message);
     const sandboxResult = await sandbox.result;
-    if (sandboxResult.isErr()) return await fail(sandboxResult.error.message);
+    const sandboxOutcome = sandboxResult.match<
+      | { readonly kind: "ok"; readonly value: JsonValue }
+      | { readonly kind: "error"; readonly message: string }
+    >({
+      ok: (value) => ({ kind: "ok", value }),
+      err: (error) => ({ kind: "error", message: error.message }),
+    });
+    if (sandboxOutcome.kind === "error") return await fail(sandboxOutcome.message);
     if (signal.aborted || this.stopping) return;
     const revisionResult = this.input.store.getRevision(run.revisionId);
-    if (revisionResult.isErr()) return await fail(revisionResult.error.message);
-    const revision = revisionResult.value;
+    const revisionOutcome = revisionResult.match<
+      | { readonly kind: "ok"; readonly revision: WorkflowRevision | null }
+      | { readonly kind: "error"; readonly message: string }
+    >({
+      ok: (revision) => ({ kind: "ok", revision }),
+      err: (error) => ({ kind: "error", message: error.message }),
+    });
+    if (revisionOutcome.kind === "error") return await fail(revisionOutcome.message);
+    const { revision } = revisionOutcome;
     if (!revision) return await fail("Workflow revision disappeared");
     if (
-      Buffer.byteLength(canonicalJson(sandboxResult.value), "utf8") > revision.limits.maxResultBytes
+      Buffer.byteLength(canonicalJson(sandboxOutcome.value), "utf8") >
+      revision.limits.maxResultBytes
     ) {
       return await fail(`Workflow result exceeds ${revision.limits.maxResultBytes} bytes`);
     }
     signalWorkflowExecutionFailureToHost(
-      await this.finishRun(run, "succeeded", sandboxResult.value, "Workflow completed"),
+      await this.finishRun(run, "succeeded", sandboxOutcome.value, "Workflow completed"),
     );
   }
 
@@ -967,8 +1065,15 @@ export class WorkflowEngine {
     signal: AbortSignal,
   ): Promise<WorkflowExecutionResult<JsonValue>> {
     const runResult = this.input.store.getRun(runId);
-    if (runResult.isErr()) return Result.err(workflowExecutionFailure(runResult.error.message));
-    const run = runResult.value;
+    const runOutcome = runResult.match<
+      | { readonly kind: "ok"; readonly run: WorkflowRun | null }
+      | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
+    >({
+      ok: (run) => ({ kind: "ok", run }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+    });
+    if (runOutcome.kind === "error") return Result.err(runOutcome.error);
+    const { run } = runOutcome;
     if (!run || run.state !== "running" || run.claimedBy !== this.workerId || signal.aborted)
       return Result.err(workflowExecutionFailure("Workflow is not running"));
     if (call.depth > revision.resources.maxNestingDepth) {
@@ -982,17 +1087,29 @@ export class WorkflowEngine {
       call,
       canonicalWorkspaceRoot: revision.canonicalWorkspaceRoot,
     });
-    if (decodedCallResult.isErr())
-      return Result.err(workflowExecutionFailure(decodedCallResult.error.message));
-    const decodedCall = decodedCallResult.value;
+    const decodedCallOutcome = decodedCallResult.match<
+      | { readonly kind: "ok"; readonly call: DecodedWorkflowCallInput }
+      | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
+    >({
+      ok: (call) => ({ kind: "ok", call }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+    });
+    if (decodedCallOutcome.kind === "error") return Result.err(decodedCallOutcome.error);
+    const decodedCall = decodedCallOutcome.call;
     const input = decodedCall.input;
     const inputSha256 = canonicalJsonSha256(input);
     const persistedKind =
       call.kind === "waitForReply" || call.kind === "sleep" ? "wait" : call.kind;
     const existingResult = this.input.store.getOperation(runId, id);
-    if (existingResult.isErr())
-      return Result.err(workflowExecutionFailure(existingResult.error.message));
-    const existing = existingResult.value;
+    const existingOutcome = existingResult.match<
+      | { readonly kind: "ok"; readonly operation: WorkflowOperation | null }
+      | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
+    >({
+      ok: (operation) => ({ kind: "ok", operation }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+    });
+    if (existingOutcome.kind === "error") return Result.err(existingOutcome.error);
+    const existing = existingOutcome.operation;
     if (existing) {
       if (
         existing.callSiteId !== call.callSiteId ||
@@ -1043,7 +1160,8 @@ export class WorkflowEngine {
             }),
           ),
         );
-        if (validated.isErr()) return Result.err(validated.error);
+        const validationError = validated.match({ ok: () => null, err: (error) => error });
+        if (validationError) return Result.err(validationError);
       }
     }
     let parsedLabel: string | null;
@@ -1106,7 +1224,8 @@ export class WorkflowEngine {
     const published = await captureWorkflowExternal(() =>
       this.publishOperation(revision, operation, "queued"),
     );
-    if (published.isErr()) return Result.err(published.error);
+    const publicationError = published.match({ ok: () => null, err: (error) => error });
+    if (publicationError) return Result.err(publicationError);
     if (decodedCall.kind === "agent") {
       return await semaphore.use(() =>
         this.dispatchAgentSafely(run, revision, operation, decodedCall.input, signal, false),
@@ -1131,8 +1250,15 @@ export class WorkflowEngine {
     const now = this.now();
     const operationCreatedAt = operation.createdAt;
     const initialWait = this.input.store.getWait(run.runId, operation.operationId);
-    if (initialWait.isErr()) return Result.err(workflowExecutionFailure(initialWait.error.message));
-    let wait = initialWait.value;
+    const initialWaitOutcome = initialWait.match<
+      | { readonly kind: "ok"; readonly wait: WorkflowWait | null }
+      | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
+    >({
+      ok: (wait) => ({ kind: "ok", wait }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+    });
+    if (initialWaitOutcome.kind === "error") return Result.err(initialWaitOutcome.error);
+    let wait = initialWaitOutcome.wait;
     if (!wait) {
       if (call.kind === "waitForReply") {
         const options = call.input;
@@ -1219,10 +1345,17 @@ export class WorkflowEngine {
           run.runId,
           operation.operationId,
         );
-        if (concurrentlyCreatedResult.isErr()) {
-          return Result.err(workflowExecutionFailure(concurrentlyCreatedResult.error.message));
+        const concurrentlyCreatedOutcome = concurrentlyCreatedResult.match<
+          | { readonly kind: "ok"; readonly wait: WorkflowWait | null }
+          | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
+        >({
+          ok: (wait) => ({ kind: "ok", wait }),
+          err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+        });
+        if (concurrentlyCreatedOutcome.kind === "error") {
+          return Result.err(concurrentlyCreatedOutcome.error);
         }
-        const concurrentlyCreated = concurrentlyCreatedResult.value;
+        const concurrentlyCreated = concurrentlyCreatedOutcome.wait;
         if (!concurrentlyCreated) {
           return Result.err(
             workflowExecutionFailure(`Failed to journal workflow wait ${operation.operationId}`),
@@ -1240,9 +1373,15 @@ export class WorkflowEngine {
     }
 
     const initialOperation = this.input.store.getOperation(run.runId, operation.operationId);
-    if (initialOperation.isErr())
-      return Result.err(workflowExecutionFailure(initialOperation.error.message));
-    let current = initialOperation.value ?? operation;
+    const initialOperationOutcome = initialOperation.match<
+      | { readonly kind: "ok"; readonly operation: WorkflowOperation | null }
+      | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
+    >({
+      ok: (value) => ({ kind: "ok", operation: value }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+    });
+    if (initialOperationOutcome.kind === "error") return Result.err(initialOperationOutcome.error);
+    let current = initialOperationOutcome.operation ?? operation;
     for (const next of ["dispatched", "running", "blocked"] as const) {
       if (
         (next === "dispatched" && current.state !== "queued") ||
@@ -1262,16 +1401,30 @@ export class WorkflowEngine {
       const published = await captureWorkflowExternal(() =>
         this.publishOperation(revision, operation, next, current.state),
       );
-      if (published.isErr()) return Result.err(published.error);
+      const publicationError = published.match({ ok: () => null, err: (error) => error });
+      if (publicationError) return Result.err(publicationError);
       const transitionedOperation = this.input.store.getOperation(run.runId, operation.operationId);
-      if (transitionedOperation.isErr())
-        return Result.err(workflowExecutionFailure(transitionedOperation.error.message));
-      current = transitionedOperation.value ?? current;
+      const transitionOutcome = transitionedOperation.match<
+        | { readonly kind: "ok"; readonly operation: WorkflowOperation | null }
+        | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
+      >({
+        ok: (value) => ({ kind: "ok", operation: value }),
+        err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+      });
+      if (transitionOutcome.kind === "error") return Result.err(transitionOutcome.error);
+      current = transitionOutcome.operation ?? current;
     }
     while (!signal.aborted) {
       const waitResult = this.input.store.getWait(run.runId, operation.operationId);
-      if (waitResult.isErr()) return Result.err(workflowExecutionFailure(waitResult.error.message));
-      wait = waitResult.value;
+      const waitOutcome = waitResult.match<
+        | { readonly kind: "ok"; readonly wait: WorkflowWait | null }
+        | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
+      >({
+        ok: (value) => ({ kind: "ok", wait: value }),
+        err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+      });
+      if (waitOutcome.kind === "error") return Result.err(waitOutcome.error);
+      wait = waitOutcome.wait;
       if (!wait) return Result.err(workflowExecutionFailure("Durable workflow wait disappeared"));
       if (wait.state === "resolved" || wait.state === "expired" || wait.state === "cancelled") {
         return await this.settleTerminalWait(run, revision, operation, wait);
@@ -1373,10 +1526,18 @@ export class WorkflowEngine {
       const published = await captureWorkflowExternal(() =>
         this.publishOperation(revision, operation, to, current.state),
       );
-      if (published.isErr()) return Result.err(published.error);
+      const publicationError = published.match({ ok: () => null, err: (error) => error });
+      if (publicationError) return Result.err(publicationError);
       const updated = this.input.store.getOperation(run.runId, operation.operationId);
-      if (updated.isErr()) return Result.err(workflowExecutionFailure(updated.error.message));
-      current = updated.value ?? current;
+      const updateOutcome = updated.match<
+        | { readonly kind: "ok"; readonly operation: WorkflowOperation | null }
+        | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
+      >({
+        ok: (value) => ({ kind: "ok", operation: value }),
+        err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+      });
+      if (updateOutcome.kind === "error") return Result.err(updateOutcome.error);
+      current = updateOutcome.operation ?? current;
     }
     return Result.ok(null);
   }
@@ -1447,6 +1608,7 @@ export class WorkflowEngine {
       } else {
         const agentCwd = input.options.cwd;
         const liveOwner = reconcile && handoff.status === "live";
+        const requestSent = reconcile && handoff.status === "sent";
         const selectionInput = {
           profile,
           ...(model ? { model } : {}),
@@ -1486,6 +1648,7 @@ export class WorkflowEngine {
         let concreteSelection: ResolvedAgentSelection;
         switch (handoff.status) {
           case "live":
+          case "sent":
             concreteSelection = {
               model: handoff.policy.resolvedModelRequest.spec,
               reasoning: handoff.policy.resolvedModelRequest.reasoning ?? null,
@@ -1506,7 +1669,8 @@ export class WorkflowEngine {
             concreteSelection = currentConcreteSelection;
             break;
         }
-        const dispatchEpoch = liveOwner
+        const keepsDispatch = liveOwner || requestSent;
+        const dispatchEpoch = keepsDispatch
           ? handoff.dispatchEpoch
           : (this.input.createDispatchEpoch?.() ?? crypto.randomUUID());
         const newlyResolvedPolicy = {
@@ -1538,6 +1702,7 @@ export class WorkflowEngine {
         let policy: WorkflowRequestPolicy;
         switch (handoff.status) {
           case "live":
+          case "sent":
             policy = { ...handoff.policy, dispatchEpoch };
             break;
           case "stale":
@@ -1552,7 +1717,7 @@ export class WorkflowEngine {
             break;
         }
         if (
-          handoff.status === "live" &&
+          (handoff.status === "live" || handoff.status === "sent") &&
           canonicalJson(workflowRequestPolicyIdentityProjection(policy)) !==
             canonicalJson(workflowRequestPolicyIdentityProjection(handoff.policy))
         ) {
@@ -1563,7 +1728,7 @@ export class WorkflowEngine {
           );
         }
         let racedReceipt: WorkflowRequestTerminalReceipt | null = null;
-        if (!liveOwner) {
+        if (!keepsDispatch) {
           const dispatched = this.input.store.authorizeAgentDispatch({
             requestId: reqId,
             runId: run.runId,
@@ -1616,6 +1781,7 @@ export class WorkflowEngine {
             dispatchEpoch,
             sessionId,
             publishRequest: !liveOwner,
+            requestSent,
           };
           result = yield* Result.await(
             captureWorkflowExternal(() =>
@@ -1825,13 +1991,26 @@ export class WorkflowEngine {
     const dispatchError = dispatched.match({ ok: () => null, err: (error) => error });
     if (!dispatchError || this.stopping) return dispatched;
     const currentRunResult = this.input.store.getRun(run.runId);
-    if (currentRunResult.isErr()) return dispatched;
-    const currentRun = currentRunResult.value;
+    const currentRunOutcome = currentRunResult.match<
+      { readonly kind: "ok"; readonly run: WorkflowRun | null } | { readonly kind: "error" }
+    >({
+      ok: (run) => ({ kind: "ok", run }),
+      err: () => ({ kind: "error" }),
+    });
+    if (currentRunOutcome.kind === "error") return dispatched;
+    const { run: currentRun } = currentRunOutcome;
     if (currentRun?.claimedBy !== this.workerId) return dispatched;
     if (signal.aborted && currentRun?.state === "paused") return dispatched;
     const currentResult = this.input.store.getOperation(run.runId, operation.operationId);
-    if (currentResult.isErr()) return dispatched;
-    const current = currentResult.value;
+    const currentOutcome = currentResult.match<
+      | { readonly kind: "ok"; readonly operation: WorkflowOperation | null }
+      | { readonly kind: "error" }
+    >({
+      ok: (value) => ({ kind: "ok", operation: value }),
+      err: () => ({ kind: "error" }),
+    });
+    if (currentOutcome.kind === "error") return dispatched;
+    const current = currentOutcome.operation;
     if (current && !isTerminalOperation(current.state)) {
       const state = signal.aborted ? "cancelled" : "failed";
       if (current.state === "queued" && state === "failed") {
@@ -1845,8 +2024,15 @@ export class WorkflowEngine {
         });
       }
       const latestOperation = this.input.store.getOperation(run.runId, operation.operationId);
-      if (latestOperation.isErr()) return dispatched;
-      const from = latestOperation.value?.state ?? current.state;
+      const latestOutcome = latestOperation.match<
+        | { readonly kind: "ok"; readonly operation: WorkflowOperation | null }
+        | { readonly kind: "error" }
+      >({
+        ok: (value) => ({ kind: "ok", operation: value }),
+        err: () => ({ kind: "error" }),
+      });
+      if (latestOutcome.kind === "error") return dispatched;
+      const from = latestOutcome.operation?.state ?? current.state;
       this.input.store.transitionOperation({
         runOwnerId: this.workerId,
         runId: run.runId,
@@ -1859,7 +2045,8 @@ export class WorkflowEngine {
       const published = await captureWorkflowExternal(() =>
         this.publishOperation(revision, operation, state, from),
       );
-      if (published.isErr()) return Result.err(published.error);
+      const publicationError = published.match({ ok: () => null, err: (error) => error });
+      if (publicationError) return Result.err(publicationError);
     }
     return dispatched;
   }
@@ -1880,10 +2067,17 @@ export class WorkflowEngine {
     dispatchEpoch: string;
     sessionId: string;
     publishRequest: boolean;
+    requestSent: boolean;
   }): Promise<AgentRequestResult> {
+    let output = "";
     let usage: WorkflowUsage | null = null;
     let detail: string | null = null;
     let settled = false;
+    // A child counts as idle only once it has started. Until then it may wait for its session.
+    let started = input.operation.state === "running";
+    // Without either, the engine cannot tell whether the agent is idle.
+    let promptSent = !input.publishRequest;
+    let hearsOutput = true;
     let idleTimedOut = false;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     let idleCancellationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1964,12 +2158,22 @@ export class WorkflowEngine {
       readingReceipt = true;
       const outcome = await (async () => {
         const receipt = readExactReceipt();
-        if (receipt.isErr()) {
-          finishReceiptFailure("failed", receipt.error);
+        const receiptOutcome = receipt.match<
+          | { readonly kind: "ok"; readonly receipt: WorkflowRequestTerminalReceipt | null }
+          | {
+              readonly kind: "error";
+              readonly error: WorkflowTerminalReceiptReconciliationFailed;
+            }
+        >({
+          ok: (value) => ({ kind: "ok", receipt: value }),
+          err: (error) => ({ kind: "error", error }),
+        });
+        if (receiptOutcome.kind === "error") {
+          finishReceiptFailure("failed", receiptOutcome.error);
           return { status: "return", value: undefined } as const;
         }
-        if (!receipt.value) return { status: "return", value: undefined } as const;
-        const adopted = await adoptReceipt(receipt.value, "receipt");
+        if (!receiptOutcome.receipt) return { status: "return", value: undefined } as const;
+        const adopted = await adoptReceipt(receiptOutcome.receipt, "receipt");
         adopted.match({
           ok: () => undefined,
           err: (error) => finishReceiptFailure("failed", error),
@@ -2005,6 +2209,11 @@ export class WorkflowEngine {
       }
       return await new Promise<AgentRequestResult>(() => {});
     };
+    const awaitIdleCancellation = (): void => {
+      if (settled || idleCancellationTimer) return;
+      idleCancellationTimer = setTimeout(expireIdleCancellation, IDLE_CANCEL_QUIESCENCE_WAIT_MS);
+      idleCancellationTimer.unref?.();
+    };
     const publishIdleCancellation = async (): Promise<void> => {
       while (!settled && idleTimedOut && !this.stopping && !input.signal.aborted) {
         const published = await captureWorkflowIdleCancellationPublication(this.input.bus, {
@@ -2012,8 +2221,13 @@ export class WorkflowEngine {
           sessionId: input.sessionId,
           dispatchEpoch: input.dispatchEpoch,
         });
-        const publicationFailed = published.match({ ok: () => false, err: () => true });
-        if (!publicationFailed) return;
+        const failure = published.match({ ok: () => null, err: ({ cause }) => cause });
+        if (failure && isEventBusUnavailable(failure)) {
+          await this.waitToRepeat();
+          continue;
+        }
+        awaitIdleCancellation();
+        if (!failure) return;
         await Bun.sleep(100);
       }
     };
@@ -2021,27 +2235,54 @@ export class WorkflowEngine {
     const idleCancellationDefect = idleCancellationStart.promise
       .then(() => publishIdleCancellation())
       .then(() => new Promise<AgentRequestResult>(() => {}));
+    const isQueuedInSession = (): boolean =>
+      !started && this.input.store.isWorkflowRequestQueuedInSession(input.requestId);
+    const expireIdleCancellation = (): void => {
+      const neverStarted =
+        !started &&
+        this.input.store.revokeIdleWorkflowRequest({
+          requestId: input.requestId,
+          dispatchEpoch: input.dispatchEpoch,
+          now: this.now(),
+          staleOwnerBefore: this.now() - WORKFLOW_REQUEST_LEASE_STALE_MS,
+        });
+      if (neverStarted) {
+        return finishResult({
+          state: "timed_out",
+          output: "",
+          detail: "Agent operation did not start within the idle timeout",
+          usage,
+        });
+      }
+      finishResult({
+        state: "timed_out",
+        output: "",
+        detail:
+          "Agent operation idle cancellation did not reach an exact terminal receipt after process-tree quiescence wait",
+        usage,
+        source: "terminal_without_receipt",
+      });
+    };
+    const expireIdle = (queuedWhenArmed: boolean): void => {
+      if (settled || idleTimedOut) return;
+      if (!promptSent || !hearsOutput) return armIdle();
+      // The earlier child may have ended a moment ago, so this one still gets a full period.
+      if (!started && (queuedWhenArmed || isQueuedInSession())) return armIdle();
+      idleTimedOut = true;
+      idleCancellationStart.resolve();
+    };
     const armIdle = (): void => {
       if (idleTimer) clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => {
-        if (settled || idleTimedOut) return;
-        idleTimedOut = true;
-        idleCancellationTimer = setTimeout(() => {
-          finishResult({
-            state: "timed_out",
-            output: "",
-            detail:
-              "Agent operation idle cancellation did not reach an exact terminal receipt after process-tree quiescence wait",
-            usage,
-            source: "terminal_without_receipt",
-          });
-        }, IDLE_CANCEL_QUIESCENCE_WAIT_MS);
-        idleCancellationTimer.unref?.();
-        idleCancellationStart.resolve();
-      }, input.revision.resources.operationIdleTimeoutMs);
+      if (settled || input.signal.aborted) return;
+      const queuedWhenArmed = isQueuedInSession();
+      idleTimer = setTimeout(
+        () => expireIdle(queuedWhenArmed),
+        input.revision.resources.operationIdleTimeoutMs,
+      );
       idleTimer.unref?.();
     };
-    const resetIdle = (): void => {
+    const recordActivity = (): void => {
+      started = true;
       if (!idleTimedOut) armIdle();
     };
     const handleOutputMessage = async (
@@ -2053,8 +2294,11 @@ export class WorkflowEngine {
       ) {
         return;
       }
-      resetIdle();
+      recordActivity();
+      if (message.type === lilacEventTypes.EvtAgentOutputDeltaText) output += message.data.delta;
+      if (message.type === lilacEventTypes.EvtAgentOutputTextReset) output = message.data.text;
       if (message.type === lilacEventTypes.EvtAgentOutputResponseText) {
+        output = message.data.finalText;
         usage = message.data.usage ?? null;
       }
     };
@@ -2080,15 +2324,24 @@ export class WorkflowEngine {
       ) {
         return Result.ok(undefined);
       }
-      resetIdle();
+      recordActivity();
       detail = message.data.detail ?? null;
       const currentResult = this.input.store.getOperation(
         input.run.runId,
         input.operation.operationId,
       );
-      if (currentResult.isErr())
-        return Result.err(toWorkflowTerminalReceiptReconciliationFailed(currentResult.error));
-      const current = currentResult.value;
+      const currentOutcome = currentResult.match<
+        | { readonly kind: "ok"; readonly operation: WorkflowOperation | null }
+        | { readonly kind: "error"; readonly error: WorkflowTerminalReceiptReconciliationFailed }
+      >({
+        ok: (operation) => ({ kind: "ok", operation }),
+        err: (error) => ({
+          kind: "error",
+          error: toWorkflowTerminalReceiptReconciliationFailed(error),
+        }),
+      });
+      if (currentOutcome.kind === "error") return Result.err(currentOutcome.error);
+      const current = currentOutcome.operation;
       if (message.data.state === "running" && current?.state === "dispatched") {
         await startOperation();
       }
@@ -2106,22 +2359,33 @@ export class WorkflowEngine {
         const deadline = Date.now() + TERMINAL_RECEIPT_WAIT_MS;
         while (!settled && !this.stopping) {
           const receipt = readExactReceipt();
-          if (receipt.isErr()) {
-            finishReceiptFailure(terminalState, receipt.error);
-            return { status: "return", value: Result.err(receipt.error) } as const;
+          const receiptOutcome = receipt.match<
+            | { readonly kind: "ok"; readonly receipt: WorkflowRequestTerminalReceipt | null }
+            | {
+                readonly kind: "error";
+                readonly error: WorkflowTerminalReceiptReconciliationFailed;
+              }
+          >({
+            ok: (value) => ({ kind: "ok", receipt: value }),
+            err: (error) => ({ kind: "error", error }),
+          });
+          if (receiptOutcome.kind === "error") {
+            finishReceiptFailure(terminalState, receiptOutcome.error);
+            return { status: "return", value: Result.err(receiptOutcome.error) } as const;
           }
-          if (receipt.value) {
-            if (receipt.value.state !== terminalState) {
+          if (receiptOutcome.receipt) {
+            if (receiptOutcome.receipt.state !== terminalState) {
               const mismatch = new WorkflowTerminalReceiptReconciliationFailed({
-                message: `Terminal lifecycle state ${terminalState} does not match durable receipt state ${receipt.value.state}`,
+                message: `Terminal lifecycle state ${terminalState} does not match durable receipt state ${receiptOutcome.receipt.state}`,
               });
               finishReceiptFailure(terminalState, mismatch);
               return { status: "return", value: Result.err(mismatch) } as const;
             }
-            const adopted = await adoptReceipt(receipt.value, "terminal_receipt");
-            if (adopted.isErr()) {
-              finishReceiptFailure(terminalState, adopted.error);
-              return { status: "return", value: Result.err(adopted.error) } as const;
+            const adopted = await adoptReceipt(receiptOutcome.receipt, "terminal_receipt");
+            const adoptionError = adopted.match({ ok: () => null, err: (error) => error });
+            if (adoptionError) {
+              finishReceiptFailure(terminalState, adoptionError);
+              return { status: "return", value: Result.err(adoptionError) } as const;
             }
             return { status: "return", value: Result.ok(undefined) } as const;
           }
@@ -2143,28 +2407,79 @@ export class WorkflowEngine {
       if (outcome.status === "return") return outcome.value;
       return Result.ok(undefined);
     };
-    const outSubscription = await this.input.bus.subscribeTopic(
-      outReqTopic(input.requestId),
-      { mode: "tail", offset: { type: "begin" }, batch: { maxWaitMs: 100 } },
-      async (message): Promise<ResultType<void, WorkflowOutputDeliveryFailed>> => {
-        if (this.stopping) {
-          return Result.err(
-            new WorkflowOutputDeliveryFailed({
-              message: "Workflow engine is stopping before request output can be handled",
-            }),
-          );
-        }
-        await handleOutputMessage(message);
-        return Result.ok(undefined);
-      },
-      applyWorkflowEventDeliveryPolicy,
-    );
-    if (outSubscription.isErr()) {
+    let closed = false;
+    const ended = (): boolean => settled || closed || input.signal.aborted;
+    const subscribeOutput = (): Promise<
+      ResultType<WorkflowEventSubscription, EventDeliveryStartFailed>
+    > =>
+      this.repeatWhileUnavailable(
+        () =>
+          this.input.bus.subscribeTopic(
+            outReqTopic(input.requestId),
+            { mode: "tail", offset: { type: "begin" }, batch: { maxWaitMs: 100 } },
+            async (message): Promise<ResultType<void, WorkflowOutputDeliveryFailed>> => {
+              if (this.stopping) {
+                return Result.err(
+                  new WorkflowOutputDeliveryFailed({
+                    message: "Workflow engine is stopping before request output can be handled",
+                  }),
+                );
+              }
+              await handleOutputMessage(message);
+              return Result.ok(undefined);
+            },
+            applyWorkflowEventDeliveryPolicy,
+          ),
+        ended,
+      );
+    const outSubscriptionOutcome = (await subscribeOutput()).match<
+      | { readonly kind: "ok"; readonly subscription: WorkflowEventSubscription }
+      | { readonly kind: "error"; readonly error: EventDeliveryStartFailed }
+    >({
+      ok: (subscription) => ({ kind: "ok", subscription }),
+      err: (error) => ({ kind: "error", error }),
+    });
+    if (outSubscriptionOutcome.kind === "error") {
       return failedAgentRequest(
-        `Workflow output subscription failed: ${outSubscription.error.message}`,
+        `Workflow output subscription failed: ${outSubscriptionOutcome.error.message}`,
       );
     }
-    const outSub = outSubscription.value;
+    let outSub = outSubscriptionOutcome.subscription;
+    /** Settles only when the output can no longer be followed. */
+    const followOutput = async (): Promise<AgentRequestResult> => {
+      const unsettled = new Promise<AgentRequestResult>(() => {});
+      for (;;) {
+        const done = await outSub.done;
+        const failure = done.match({ ok: () => null, err: (error) => error });
+        if (ended() || this.stopping) return await unsettled;
+        if (!failure) {
+          return failedAgentRequest("Workflow output delivery ended before request completion");
+        }
+        if (!isEventBusUnavailable(failure)) {
+          return failedAgentRequest(eventDeliveryDoneDetail("Workflow output", failure));
+        }
+        hearsOutput = false;
+        await this.waitToRepeat();
+        if (ended() || this.stopping) return await unsettled;
+        const restarted = await subscribeOutput();
+        const startFailure = restarted.match({
+          ok: (subscription) => {
+            outSub = subscription;
+            return null;
+          },
+          err: (error) => error,
+        });
+        if (ended() || this.stopping) {
+          if (!startFailure) await stopWorkflowEventSubscription("workflow output", outSub);
+          return await unsettled;
+        }
+        if (startFailure) {
+          return failedAgentRequest(`Workflow output subscription failed: ${startFailure.message}`);
+        }
+        hearsOutput = true;
+        if (!idleTimedOut) armIdle();
+      }
+    };
     // The reader of all agents must not wait for the work of this one.
     let lifecycleHandled = Promise.resolve();
     const onLifecycleEvent = (event: RequestEvent): void => {
@@ -2178,159 +2493,206 @@ export class WorkflowEngine {
     };
     this.lifecycleListeners.set(input.requestId, onLifecycleEvent);
     const abortStart = Promise.withResolvers<void>();
-    let abortStarted = false;
-    const abortCancellation = abortStart.promise.then(async (): Promise<AgentRequestResult> => {
-      if (input.signal.reason !== "workflow lease lost" && input.signal.reason !== "shutdown") {
-        const published = await captureWorkflowIdleCancellationPublication(this.input.bus, {
-          requestId: input.requestId,
-          sessionId: input.sessionId,
-        });
-        if (published.isErr()) return failedAgentRequest(published.error.message);
-      }
-      return { state: "cancelled", output: "", detail: "Agent request cancelled", usage };
-    });
-    const abort = (): void => {
-      if (abortStarted) return;
-      abortStarted = true;
-      abortStart.resolve();
-    };
+    const aborted = abortStart.promise.then((): AgentRequestResult => ({
+      state: "cancelled",
+      output: "",
+      detail: "Agent request cancelled",
+      usage,
+    }));
+    const abort = (): void => abortStart.resolve();
     input.signal.addEventListener("abort", abort, { once: true });
     if (input.signal.aborted) abort();
     let terminal: AgentRequestResult | null = null;
     let cleanupFailures: readonly string[] = [];
-    let abortOutcome: PromiseSettledResult<AgentRequestResult> | null = null;
-    await (async () => {
-      receiptUnsubscribe = this.input.store.subscribeChanges(() => {
-        receiptDirty = true;
-        wakeReceiptPoll?.();
+    {
+      const attempt = await Result.tryPromise({
+        try: async () => {
+          receiptUnsubscribe = this.input.store.subscribeChanges(() => {
+            receiptDirty = true;
+            wakeReceiptPoll?.();
+          });
+          armIdle();
+          const outputLost = followOutput();
+          await pollReceipt();
+          // A live owner can have published its start before the engine listened for it.
+          if (
+            !settled &&
+            !input.publishRequest &&
+            input.operation.state === "dispatched" &&
+            !isQueuedInSession()
+          ) {
+            started = true;
+            await startOperation();
+          }
+          const receiptPollingDefect = pollReceipts();
+          if (input.reconcile || input.publishRequest) {
+            let outputCursor: string | undefined;
+            do {
+              const offset: FetchOptions["offset"] = outputCursor
+                ? { type: "cursor", cursor: outputCursor }
+                : { type: "begin" };
+              const fetched = await this.repeatWhileUnavailable(
+                () =>
+                  this.input.bus.fetchTopic(outReqTopic(input.requestId), {
+                    offset,
+                    limit: 1_000,
+                  }),
+                ended,
+              );
+              if (ended()) break;
+              const fetchOutcome = fetched.match<
+                | {
+                    readonly kind: "ok";
+                    readonly messages: Array<{
+                      readonly msg: DecodedLilacMessageForTopic<ReturnType<typeof outReqTopic>>;
+                      readonly cursor: string;
+                    }>;
+                    readonly next?: string;
+                  }
+                | { readonly kind: "error"; readonly error: WorkflowReconciliationFetchFailed }
+              >({
+                ok: ({ messages, next }) => ({ kind: "ok", messages, next }),
+                err: (error) => ({
+                  kind: "error",
+                  error: toWorkflowReconciliationFetchFailed(error),
+                }),
+              });
+              if (fetchOutcome.kind === "error") {
+                const fetchFailure = fetchOutcome.error;
+                terminal = failedAgentRequest(fetchFailure.message);
+                finishResult(terminal);
+                break;
+              }
+              for (const entry of fetchOutcome.messages) await handleOutputMessage(entry.msg);
+              const previous = outputCursor;
+              outputCursor = fetchOutcome.next;
+              if (
+                fetchOutcome.messages.length < 1_000 ||
+                !outputCursor ||
+                outputCursor === previous
+              ) {
+                break;
+              }
+            } while (!settled);
+          }
+          if (input.publishRequest && !ended()) {
+            await this.input.beforePromptPublication?.({
+              requestId: input.requestId,
+              runId: input.run.runId,
+              operationId: input.operation.operationId,
+              dispatchEpoch: input.dispatchEpoch,
+              runOwnerId: this.workerId,
+            });
+            const publicationClaimed =
+              input.requestSent ||
+              this.input.store.claimWorkflowRequestPromptPublication({
+                requestId: input.requestId,
+                runId: input.run.runId,
+                operationId: input.operation.operationId,
+                runOwnerId: this.workerId,
+                now: this.now(),
+              });
+            if (!publicationClaimed) {
+              const fetchedReceipt = fetchWorkflowTerminalReceipt(
+                this.input.store,
+                input.requestId,
+              );
+              terminal = await fetchedReceipt.match<Promise<AgentRequestResult>>({
+                ok: (receipt) => this.adoptTerminalReceipt(receipt, input.revision),
+                err: (error) => {
+                  const failed = failedAgentRequest(error.message);
+                  finishResult(failed);
+                  return Promise.resolve(failed);
+                },
+              });
+            } else {
+              const liveParent =
+                input.run.completionTarget.kind === "live_parent"
+                  ? input.run.completionTarget
+                  : null;
+              const sent = await this.repeatWhileUnavailable(
+                () =>
+                  this.input.bus.publish(
+                    lilacEventTypes.CmdRequestMessage,
+                    {
+                      // Sent again after a crash, the request must stay the same delivery.
+                      requestDeliveryId: deriveRequestDeliveryId(
+                        "workflow-prompt",
+                        input.requestId,
+                        input.dispatchEpoch,
+                      ),
+                      queue: "prompt",
+                      messages: [{ role: "user", content: input.prompt }],
+                      ...(input.model ? { modelOverride: input.model } : {}),
+                      raw: {
+                        workflow: {
+                          runId: input.run.runId,
+                          operationId: input.operation.operationId,
+                          dispatchEpoch: input.dispatchEpoch,
+                        },
+                        subagent: {
+                          profile: input.profile,
+                          depth: liveParent?.depth ?? 1,
+                          ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+                          ...(liveParent
+                            ? {
+                                parentRequestId: liveParent.parentRequestId,
+                                parentToolCallId: liveParent.parentToolCallId,
+                              }
+                            : {}),
+                        },
+                      },
+                    },
+                    {
+                      headers: {
+                        request_id: input.requestId,
+                        session_id: input.sessionId,
+                        request_client: "unknown",
+                        workflow_run_id: input.run.runId,
+                        workflow_operation_id: input.operation.operationId,
+                        workflow_dispatch_epoch: input.dispatchEpoch,
+                      },
+                    },
+                  ),
+                ended,
+              );
+              if (!ended()) adaptToolResultToHost(sent);
+              promptSent = true;
+              if (!idleTimedOut) armIdle();
+            }
+          }
+          terminal ??= await Promise.race([
+            result,
+            aborted,
+            receiptPollingDefect,
+            idleCancellationDefect,
+            outputLost,
+          ]);
+
+          return { status: "continue" } as const;
+        },
+        catch: captureError,
       });
-      armIdle();
-      await pollReceipt();
-      // A live owner can have published its start before the engine listened for it.
-      if (!settled && !input.publishRequest && input.operation.state === "dispatched") {
-        await startOperation();
-      }
-      const receiptPollingDefect = pollReceipts();
-      if (input.reconcile || input.publishRequest) {
-        let outputCursor: string | undefined;
-        do {
-          const fetched = await this.input.bus.fetchTopic(outReqTopic(input.requestId), {
-            offset: outputCursor ? { type: "cursor", cursor: outputCursor } : { type: "begin" },
-            limit: 1_000,
-          });
-          if (fetched.isErr()) {
-            const fetchFailure = toWorkflowReconciliationFetchFailed(fetched.error);
-            terminal = failedAgentRequest(fetchFailure.message);
-            finishResult(terminal);
-            break;
+      const cleanupAttempt = await Result.tryPromise({
+        try: async () => {
+          closed = true;
+          receiptUnsubscribe?.();
+          receiptUnsubscribe = null;
+          if (receiptTimer) clearTimeout(receiptTimer);
+          input.signal.removeEventListener("abort", abort);
+          // The run may have started this request again already.
+          if (this.lifecycleListeners.get(input.requestId) === onLifecycleEvent) {
+            this.lifecycleListeners.delete(input.requestId);
           }
-          for (const entry of fetched.value.messages) await handleOutputMessage(entry.msg);
-          const previous = outputCursor;
-          outputCursor = fetched.value.next;
-          if (fetched.value.messages.length < 1_000 || !outputCursor || outputCursor === previous) {
-            break;
-          }
-        } while (!settled);
-      }
-      if (input.publishRequest && !settled) {
-        await this.input.beforePromptPublication?.({
-          requestId: input.requestId,
-          runId: input.run.runId,
-          operationId: input.operation.operationId,
-          dispatchEpoch: input.dispatchEpoch,
-          runOwnerId: this.workerId,
-        });
-        const publicationClaimed = this.input.store.claimWorkflowRequestPromptPublication({
-          requestId: input.requestId,
-          runId: input.run.runId,
-          operationId: input.operation.operationId,
-          runOwnerId: this.workerId,
-          now: this.now(),
-        });
-        if (!publicationClaimed) {
-          const fetchedReceipt = fetchWorkflowTerminalReceipt(this.input.store, input.requestId);
-          terminal = await fetchedReceipt.match<Promise<AgentRequestResult>>({
-            ok: (receipt) => this.adoptTerminalReceipt(receipt, input.revision),
-            err: (error) => {
-              const failed = failedAgentRequest(error.message);
-              finishResult(failed);
-              return Promise.resolve(failed);
-            },
-          });
-        } else {
-          const liveParent =
-            input.run.completionTarget.kind === "live_parent" ? input.run.completionTarget : null;
-          adaptToolResultToHost(
-            await this.input.bus.publish(
-              lilacEventTypes.CmdRequestMessage,
-              {
-                requestDeliveryId: crypto.randomUUID(),
-                queue: "prompt",
-                messages: [{ role: "user", content: input.prompt }],
-                ...(input.model ? { modelOverride: input.model } : {}),
-                raw: {
-                  workflow: {
-                    runId: input.run.runId,
-                    operationId: input.operation.operationId,
-                    dispatchEpoch: input.dispatchEpoch,
-                  },
-                  subagent: {
-                    profile: input.profile,
-                    depth: liveParent?.depth ?? 1,
-                    ...(input.reasoning ? { reasoning: input.reasoning } : {}),
-                    ...(liveParent
-                      ? {
-                          parentRequestId: liveParent.parentRequestId,
-                          parentToolCallId: liveParent.parentToolCallId,
-                        }
-                      : {}),
-                  },
-                },
-              },
-              {
-                headers: {
-                  request_id: input.requestId,
-                  session_id: input.sessionId,
-                  request_client: "unknown",
-                  workflow_run_id: input.run.runId,
-                  workflow_operation_id: input.operation.operationId,
-                  workflow_dispatch_epoch: input.dispatchEpoch,
-                },
-              },
-            ),
-          );
-        }
-      }
-      terminal ??= await Promise.race([
-        result,
-        abortCancellation,
-        receiptPollingDefect,
-        idleCancellationDefect,
-        outSub.done.then((done) =>
-          done.match({
-            ok: () =>
-              failedAgentRequest("Workflow output delivery ended before request completion"),
-            err: (error) => failedAgentRequest(eventDeliveryDoneDetail("Workflow output", error)),
-          }),
-        ),
-      ]);
-    })().finally(async () => {
-      receiptUnsubscribe?.();
-      receiptUnsubscribe = null;
-      if (receiptTimer) clearTimeout(receiptTimer);
-      input.signal.removeEventListener("abort", abort);
-      if (abortStarted) [abortOutcome] = await Promise.allSettled([abortCancellation]);
-      // The run may have started this request again already.
-      if (this.lifecycleListeners.get(input.requestId) === onLifecycleEvent) {
-        this.lifecycleListeners.delete(input.requestId);
-      }
-      cleanupFailures = await stopWorkflowEventSubscription("workflow output", outSub);
-      await lifecycleHandled;
-    });
-    const completedAbort = abortOutcome as PromiseSettledResult<AgentRequestResult> | null;
-    if (completedAbort?.status === "rejected") throw completedAbort.reason;
-    if (completedAbort?.status === "fulfilled" && completedAbort.value.state === "failed") {
-      terminal = completedAbort.value;
+          cleanupFailures = await stopWorkflowEventSubscription("workflow output", outSub);
+          await lifecycleHandled;
+          if (idleTimer) clearTimeout(idleTimer);
+          if (idleCancellationTimer) clearTimeout(idleCancellationTimer);
+        },
+        catch: captureError,
+      });
+      if (cleanupAttempt.isErr()) throw cleanupAttempt.error.cause;
+      if (attempt.isErr()) throw attempt.error.cause;
     }
     if (cleanupFailures.length > 0) {
       if (terminal!.state === "resolved") return failedAgentRequest(cleanupFailures.join("; "));
@@ -2365,74 +2727,6 @@ export class WorkflowEngine {
       usage: receipt.usage,
       source: "receipt",
     };
-  }
-
-  private async stopAgentRequests(runId: string): Promise<WorkflowExecutionResult<void>> {
-    const loaded = Result.gen(function* (this: WorkflowEngine) {
-      const run = yield* this.input.store
-        .getRun(runId)
-        .mapError((error) => workflowExecutionFailure(error.message));
-      const operations = yield* this.input.store
-        .listOperations(runId, { limit: 1_000 })
-        .mapError((error) => workflowExecutionFailure(error.message));
-      return Result.ok({ target: run?.completionTarget, operations });
-    }, this);
-    if (loaded.isErr()) return Result.err(loaded.error);
-    const target = loaded.value.target;
-    const operations = loaded.value.operations.filter(
-      (operation) => operation.kind === "agent" && operation.requestId !== null,
-    );
-    const cancellations = await Promise.allSettled(
-      operations.flatMap((operation) => {
-        const requestId = operation.requestId;
-        if (!requestId) return [];
-        return [
-          this.input.bus.publish(
-            lilacEventTypes.CmdRequestMessage,
-            {
-              requestDeliveryId: crypto.randomUUID(),
-              queue: "interrupt",
-              messages: [],
-              raw: { cancel: true, cancelQueued: true, requiresActive: false },
-            },
-            {
-              headers: {
-                request_id: requestId,
-                session_id:
-                  target?.kind === "live_parent"
-                    ? target.childSessionId
-                    : `workflow:${runId}:${operation.operationId}`,
-                request_client: "unknown",
-              },
-            },
-          ),
-        ];
-      }),
-    );
-    const failures: string[] = [];
-    for (const cancellation of cancellations) {
-      if (cancellation.status === "rejected") {
-        if (isPanic(cancellation.reason)) preserveToolPanic(cancellation.reason);
-        const cause =
-          cancellation.reason instanceof Error
-            ? cancellation.reason
-            : new Error("Opaque workflow cancellation failure");
-        failures.push(boundedError(cause));
-      } else {
-        cancellation.value.match({
-          ok: () => undefined,
-          err: (error) => failures.push(error.message),
-        });
-      }
-    }
-    if (failures.length > 0) {
-      return Result.err(
-        workflowExecutionFailure(
-          `Failed to cancel agent requests for workflow ${runId}: ${failures.join("; ")}`,
-        ),
-      );
-    }
-    return Result.ok(undefined);
   }
 
   private async finishRun(
@@ -2507,7 +2801,7 @@ export class WorkflowEngine {
       yield* Result.await(
         captureWorkflowExternal(() => this.publishRun(updated, finalState, "running")),
       );
-      const ready = await this.input.bus.publish(lilacEventTypes.EvtWorkflowResultReady, {
+      const ready = await this.publish(lilacEventTypes.EvtWorkflowResultReady, {
         runId: updated.runId,
         revisionId: updated.revisionId,
         state: finalState,
@@ -2527,9 +2821,10 @@ export class WorkflowEngine {
     run: WorkflowRun,
     state: WorkflowRun["state"],
     previousState?: WorkflowRun["state"],
+    signal?: AbortSignal,
   ): Promise<void> {
-    adaptToolResultToHost(
-      await this.input.bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
+    await this.announceWhileActive(signal, () =>
+      this.input.bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
         runId: run.runId,
         revisionId: run.revisionId,
         state,
@@ -2545,8 +2840,9 @@ export class WorkflowEngine {
     state: WorkflowOperationState,
     previousState?: WorkflowOperationState,
   ): Promise<void> {
-    adaptToolResultToHost(
-      await this.input.bus.publish(lilacEventTypes.EvtWorkflowOperationChanged, {
+    const signal = this.ownedClaims.get(operation.runId)?.signal;
+    await this.announceWhileActive(signal, () =>
+      this.input.bus.publish(lilacEventTypes.EvtWorkflowOperationChanged, {
         runId: operation.runId,
         revisionId: revision.revisionId,
         operationId: operation.operationId,
@@ -2558,8 +2854,8 @@ export class WorkflowEngine {
         ts: this.now(),
       }),
     );
-    adaptToolResultToHost(
-      await this.input.bus.publish(lilacEventTypes.EvtWorkflowProgressRequested, {
+    await this.announceWhileActive(signal, () =>
+      this.input.bus.publish(lilacEventTypes.EvtWorkflowProgressRequested, {
         runId: operation.runId,
         revisionId: revision.revisionId,
         reason: "operation_changed",
@@ -2590,7 +2886,7 @@ export class WorkflowEngine {
   ): Promise<void> {
     const aggregate = this.input.store.aggregateUsage(run.runId);
     adaptToolResultToHost(
-      await this.input.bus.publish(lilacEventTypes.EvtWorkflowUsageChanged, {
+      await this.publish(lilacEventTypes.EvtWorkflowUsageChanged, {
         runId: run.runId,
         revisionId: revision.revisionId,
         operationId: operationIdValue,

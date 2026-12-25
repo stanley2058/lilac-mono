@@ -1,30 +1,24 @@
-import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { EvtAdapterMessageCreatedData } from "@stanley2058/lilac-event-bus";
 
-import { DurableWorkflowStore } from "./durable-workflow-store";
-import { matchWorkflowReplyWait, workflowReplyMatchKey } from "./workflow-waits";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
+import type { DurableWorkflowStore } from "./durable-workflow-store";
 
+/** Resolves the waits that the message answers when the wait resolver has not seen it yet. */
 export function shouldSuppressRouterForWorkflowReply(input: {
   store: DurableWorkflowStore;
   event: EvtAdapterMessageCreatedData;
   now?: number;
 }): { suppress: boolean; reason?: string } {
-  const consumed = input.store.getAdapterEventSuppression({
-    platform: input.event.platform,
-    channelId: input.event.channelId,
-    messageId: input.event.messageId,
-    now: input.now ?? Date.now(),
-  });
-  if (consumed) {
-    return {
-      suppress: true,
-      reason: `workflow:${consumed.runId}:${consumed.operationId}:consumed`,
-    };
-  }
-  const matchKey = workflowReplyMatchKey(input.event.platform, input.event.channelId);
-  const waits = adaptToolResultToHost(input.store.listActiveWaitsByMatchKey("reply", matchKey));
-  const wait = waits.find((candidate) => matchWorkflowReplyWait(candidate, input.event) !== null);
-  return wait
-    ? { suppress: true, reason: `workflow:${wait.runId}:${wait.operationId}:pending` }
-    : { suppress: false };
+  const { consumedBy } = adaptToolResultToHost(
+    input.store.decideAdapterReply({
+      event: input.event,
+      cursor: null,
+      now: input.now ?? Date.now(),
+    }),
+  );
+  if (!consumedBy) return { suppress: false };
+  return {
+    suppress: true,
+    reason: `workflow:${consumedBy.runId}:${consumedBy.operationId}:consumed`,
+  };
 }

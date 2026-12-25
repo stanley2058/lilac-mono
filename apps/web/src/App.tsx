@@ -76,11 +76,19 @@ import type {
   SearchHit,
   SkillChoice,
 } from "@stanley2058/lilac-client-protocol";
+import type { WebDraft } from "./cache";
 import type { AppProps, ComposerSubmission } from "./types";
 import { resolveAttachmentIds } from "./uploads";
 import { readyUploadReference, referencedAttachment } from "./attachment-reference";
 import { Chat, type Draft, type PendingInput } from "./components/Chat";
-import { patchPendingInputs } from "./pending-input";
+import { patchPendingInputs, UNCERTAIN_SEND_ERROR } from "./pending-input";
+import {
+  restoredCreation,
+  restoredInput,
+  storedSend,
+  storePendingChange,
+  type ThreadSend,
+} from "./stored-send";
 import { isNarrowWorkspace, useNarrowWorkspace } from "./workspace-breakpoint";
 import { useModalSidebar } from "./modal-sidebar";
 import { Settings } from "./components/Settings";
@@ -367,6 +375,11 @@ function Workspace(props: AppProps) {
     return pool.subscribeReady((threadId, attachment, originalKey) => {
       const reference = readyUploadReference(attachment);
       if (!reference) return;
+      const waiting = pending.current
+        .get(threadId)
+        ?.find((entry) => entry.submission.attachments.some((item) => item.key === reference.key));
+      if (waiting && waiting.state !== "accepted")
+        void cache.updateSend?.(props.scope, threadId, storedSend(waiting, pool.get(threadId)));
       const original = queries.getQueryData<Draft>(["composer-draft", originalKey]);
       // A closed question can move its draft into the main composer before the upload finishes.
       const key = original?.attachments.includes(reference.key) ? originalKey : threadId;
@@ -388,7 +401,7 @@ function Workspace(props: AppProps) {
   const [pendingInputs, setPendingInputs] = useState(new Map<string, PendingInput[]>());
   const pending = useRef(pendingInputs);
   pending.current = pendingInputs;
-  const patchPending = useCallback(
+  const showPending = useCallback(
     (id: string, update: (entries: PendingInput[]) => PendingInput[]) => {
       const changed = patchPendingInputs(pending.current, id, update);
       pending.current = changed;
@@ -396,6 +409,35 @@ function Workspace(props: AppProps) {
     },
     [],
   );
+  const patchPending = useCallback(
+    (id: string, update: (entries: PendingInput[]) => PendingInput[]) => {
+      const before = pending.current.get(id) ?? [];
+      showPending(id, update);
+      const cache = props.draftCache;
+      if (!cache) return;
+      const after = pending.current.get(id) ?? [];
+      storePendingChange(cache, props.scope, id, before, after, pool.get(id));
+    },
+    [showPending, props.draftCache, props.scope, pool],
+  );
+  const showRestoredSends = useEventCallback((sends: ThreadSend[]) => {
+    for (const { threadId, send } of sends) {
+      const creation = restoredCreation(send);
+      if (creation) {
+        const localDrafts = new Map(draftStore.getState().localDrafts);
+        const draft = localDrafts.get(threadId) ?? { ...newDraftThread(), id: threadId };
+        if (draft.creation) continue;
+        localDrafts.set(threadId, { ...draft, creation });
+        setLocalDrafts(localDrafts);
+        continue;
+      }
+      showPending(threadId, (entries) =>
+        entries.some((entry) => entry.commandId === send.commandId)
+          ? entries
+          : [...entries, restoredInput(send)].sort((a, b) => a.createdAt - b.createdAt),
+      );
+    }
+  });
   // Metadata comes from the shared store, so a conversation found only in a sidebar page still has it.
   const selected = useStore(threadMetadata, (state) =>
     selectedId ? state.threads.get(selectedId) : undefined,
@@ -423,6 +465,24 @@ function Workspace(props: AppProps) {
     }),
     [catalog?.agent, viewer],
   );
+  function showSavedDrafts(saved: readonly { threadId: string; draft: WebDraft }[]) {
+    const changed = new Map(draftStore.getState().localDrafts);
+    for (const { threadId, draft } of saved) {
+      if (changed.has(threadId) || removedDrafts.current.has(threadId)) continue;
+      changed.set(threadId, {
+        id: threadId,
+        draft: {
+          ...draft,
+          attachments: draft.attachmentReferences?.map((item) => item.key) ?? [],
+        },
+        attachments: draft.attachmentReferences?.map(referencedAttachment) ?? [],
+        title: draft.title,
+        modelId: draft.modelId,
+        fileEdits: hasFileEdits(fileEditors.getState().dirty, threadId),
+      });
+    }
+    setLocalDrafts(changed);
+  }
   const [draftsHydrated, setDraftsHydrated] = useState(!props.draftCache);
   const routeDraftExists = useStore(
     draftStore,
@@ -432,26 +492,11 @@ function Workspace(props: AppProps) {
     const cache = props.draftCache;
     if (!cache) return;
     let canceled = false;
-    void attempt(() => cache.listLocalDrafts(props.scope), setError).then((saved) => {
+    void attempt(() => cache.listLocalDrafts(props.scope), setError).then(async (saved) => {
       if (canceled) return;
-      setDraftsHydrated(true);
-      if (!saved) return;
-      const changed = new Map(draftStore.getState().localDrafts);
-      for (const { threadId, draft } of saved) {
-        if (changed.has(threadId) || removedDrafts.current.has(threadId)) continue;
-        changed.set(threadId, {
-          id: threadId,
-          draft: {
-            ...draft,
-            attachments: draft.attachmentReferences?.map((item) => item.key) ?? [],
-          },
-          attachments: draft.attachmentReferences?.map(referencedAttachment) ?? [],
-          title: draft.title,
-          modelId: draft.modelId,
-          fileEdits: hasFileEdits(fileEditors.getState().dirty, threadId),
-        });
-      }
-      setLocalDrafts(changed);
+      if (saved) showSavedDrafts(saved);
+      await cache.restoreSends?.(props.scope, showRestoredSends);
+      if (!canceled) setDraftsHydrated(true);
     });
     return () => {
       canceled = true;
@@ -711,6 +756,12 @@ function Workspace(props: AppProps) {
         ? {}
         : { attachments: [], draft: { text: "", skillIds: [], attachments: [] } }),
     }));
+    if (!current.creation)
+      void props.draftCache?.createSend?.(
+        props.scope,
+        id,
+        storedSend(creation.entry, [], creation),
+      );
     const initialThread = await attempt(
       () =>
         rpc.threads.create({
@@ -747,6 +798,8 @@ function Workspace(props: AppProps) {
     const files = moveAttachments(creation.entry.submission.attachments);
     const entry: PendingInput = {
       ...creation.entry,
+      state: "preparing",
+      error: undefined,
       optimisticSlotIds: [],
       submission: {
         ...creation.entry.submission,
@@ -764,7 +817,13 @@ function Workspace(props: AppProps) {
         attachments: files,
       },
     };
-    patchPending(created.id, (entries) => [...entries, entry]);
+    void props.draftCache?.updateSend?.(
+      props.scope,
+      created.id,
+      storedSend(entry, pool.get(created.id)),
+      id,
+    );
+    showPending(created.id, (entries) => [...entries, entry]);
     if (latest) {
       const unsent = moveAttachments(latest.attachments);
       const transferredDraft = {
@@ -846,9 +905,18 @@ function Workspace(props: AppProps) {
     }
     patch(
       outcome.kind === "uncertain"
-        ? { state: "uncertain", error: "Send not confirmed. Retry safely when connected." }
+        ? { state: "uncertain", error: UNCERTAIN_SEND_ERROR }
         : { state: "rejected", error: outcome.error.message },
     );
+  }
+
+  function discardCreation(id: string) {
+    const current = draftStore.getState().localDrafts.get(id);
+    if (!current?.creation || current.sending) return;
+    const { entry } = current.creation;
+    releaseDraftAttachments(entry.submission.attachments);
+    void props.draftCache?.deleteSend?.(props.scope, id, entry.commandId);
+    changeLocalDraft(id, (draft) => ({ ...draft, creation: undefined, error: undefined }));
   }
 
   const listedArchived = useRef(false);
@@ -1409,6 +1477,7 @@ function Workspace(props: AppProps) {
                                   onLocalSubmit={(id, submission) =>
                                     void submitDraft(id, submission)
                                   }
+                                  onDiscardCreation={discardCreation}
                                   onRetryLoad={() => {
                                     void selectedMetadata.refetch();
                                     void client.selectThread(selectedId);

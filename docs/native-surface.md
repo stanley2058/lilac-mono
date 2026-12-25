@@ -190,6 +190,10 @@ offers a Reload button; drafts remain on the device until sent or cleared.
 
 New conversation opens a local draft. Typing or attaching files adds it to the sidebar; the server
 thread is created on the first Send. Draft text survives reloads, while unsent files must be reattached.
+A message without Core's confirmation also survives a reload, in the tab that sent it, and waits for Retry or
+Remove. A browser without IndexedDB or Web Locks keeps it in memory only. Retry cannot send it twice. If its
+file was not fully uploaded and Core never got the message, only Remove is available, and the text can be
+copied from it.
 The composer supports basic Markdown formatting through Plate. Enter sends; Shift+Enter continues
 writing. Attachments appear as inline file chips. Drafts restored after reload require missing files
 to be reattached or removed before sending. Sidebar rows show the starter and activity time; rename,
@@ -206,8 +210,9 @@ belong to the user; reasoning belongs to the thread and resets to the new model'
 change. Favorites do not restrict models available to delegated agents. Subagent rows show the task,
 permission profile, and executing model, including changes after fallback.
 Sending while a run is active steers by default; follow-up mode queues a full turn. A steer that
-arrives after the run stopped reading input becomes a follow-up, so it is still answered. Cancel drops
-queued follow-ups. Users can remove queued entries but cannot reorder or edit them.
+arrives after the run stopped reading input, or whose files are still uploading when the run ends,
+becomes a follow-up, so it is still answered. Cancel drops queued follow-ups and undelivered steers.
+Users can remove queued entries but cannot reorder or edit them.
 Custom commands sent during an active run automatically queue as follow-ups, including when the
 composer was set to steering. They use the selected next-run model and execute at the start of that
 new full turn.
@@ -358,6 +363,10 @@ For deferred delivery, call `surface.messages.list` with the same target and sav
 `meta.session.channelId` returned by Core. Heartbeat messages are visible assistant posts and do not
 start another agent run in the destination thread. Cross-thread agent messages trigger a run only with explicit
 `triggerRun: true` and the deployment setting enabled. Native is optional for heartbeat; see [heartbeat](heartbeat.md).
+
+A deferred send belongs to the history it was sent to. When the destination is rewound before delivery,
+Core drops the send and logs a warning. When the rewind happens while the send's files are being stored,
+the tool call fails and that message is not queued.
 
 ## Background notifications
 

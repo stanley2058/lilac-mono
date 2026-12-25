@@ -517,7 +517,7 @@ describe("WorkflowWaitResolver", () => {
     expect(store.getWorkflowWaitResolverCheckpoint("evt.adapter")).toBeNull();
     expect(actions).toEqual(["stop"]);
   });
-  it("replays an offline reply, persists its cursor, and expires router suppression after consumption", async () => {
+  it("replays an offline reply, persists its cursor, and suppresses the router for a week", async () => {
     await using harness = openWorkflowHarness({ raw: new IdleRawBus() });
     const { store } = harness;
     const event = {
@@ -534,7 +534,6 @@ describe("WorkflowWaitResolver", () => {
       operationId: "wait-1",
       wait: pendingWait({ match: replyMatch({ messageId: "anchor-1" }), deadlineAt: 1000 }),
     });
-    expect(shouldSuppressRouterForWorkflowReply({ store, event, now: 10 }).suppress).toBe(true);
     const resolver = harness.resolver({
       now: () => 20,
       pollMs: 10,
@@ -560,7 +559,12 @@ describe("WorkflowWaitResolver", () => {
     expect(shouldSuppressRouterForWorkflowReply({ store, event, now: 21 }).suppress).toBe(true);
     expect(shouldSuppressRouterForWorkflowReply({ store, event, now: 22 }).suppress).toBe(true);
     expect(
-      shouldSuppressRouterForWorkflowReply({ store, event, now: 20 + 5 * 60000 }).suppress,
+      shouldSuppressRouterForWorkflowReply({ store, event, now: 19 + 7 * 24 * 60 * 60_000 })
+        .suppress,
+    ).toBe(true);
+    expect(
+      shouldSuppressRouterForWorkflowReply({ store, event, now: 20 + 7 * 24 * 60 * 60_000 })
+        .suppress,
     ).toBe(false);
   });
 

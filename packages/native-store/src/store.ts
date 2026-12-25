@@ -64,7 +64,7 @@ import {
   type NativeUploadRecord,
   type NativeUser,
 } from "./codec";
-import { nativeUserDisplay } from "./identity";
+import { nativeOutputEventId, nativeUserDisplay } from "./identity";
 import { TURN_CREATED_AT, turnCompletedAtSql } from "./turn-timing";
 import { nativeFailure, type NativeStoreFailure } from "./errors";
 import { NATIVE_UPLOAD_STAGING_MS } from "./upload-staging";
@@ -83,11 +83,20 @@ const WINDOW_TURN_MESSAGES = 127;
 const encoder = new TextEncoder();
 const sidebarActivity = `COALESCE((SELECT MAX(a.updated_at) FROM native_records a WHERE a.thread_id=r.id AND a.kind IN ('turn','input')),json_extract(r.data_json,'$.value.createdAt'))`;
 
+type OutputAttempt = {
+  requestId: string;
+  attemptId: string;
+  /** The attempt that a reset replaces. */
+  previousAttemptId?: string;
+};
 type OutputConversation = NativeThreadRecord | NativeAgentStreamRecord;
 type ReplayConversation = Pick<
   OutputConversation,
   "id" | "historyGeneration" | "revision" | "updatedAt"
 >;
+
+type SendGroupOutcome = "dropped" | "waiting" | "delivered";
+const SEND_REWOUND = "The destination was rewound after the send";
 
 type StoredRow = NativePersistedRow & { id: string; position: number };
 
@@ -2124,11 +2133,14 @@ export class NativeStore {
     );
   }
 
-  /** Reads no record, so that an input that does not decode still holds its place. */
-  private pendingInputOrder(threadId: string): { position: number; mode: string | null }[] {
+  /**
+   * Reads no record, so that an input that does not decode still holds its place. A steer that was
+   * never admitted opens its own turn once its run has ended, before the inputs that came after it.
+   */
+  private pendingInputOrder(threadId: string): { position: number; opensTurn: number }[] {
     return this.db
-      .query<{ position: number; mode: string | null }, [string]>(
-        "SELECT position,json_extract(data_json,'$.value.mode') AS mode FROM native_records INDEXED BY native_pending_inputs WHERE kind='input' AND thread_id=? AND json_extract(data_json,'$.value.state') IN ('uploading','queued','admitted') AND json_extract(data_json,'$.value.completedAt') IS NULL",
+      .query<{ position: number; opensTurn: number }, [string]>(
+        "SELECT position,(json_extract(data_json,'$.value.mode') IS NOT 'steer' OR json_extract(data_json,'$.value.state')!='admitted') AS opensTurn FROM native_records INDEXED BY native_pending_inputs WHERE kind='input' AND thread_id=? AND json_extract(data_json,'$.value.state') IN ('uploading','queued','admitted') AND json_extract(data_json,'$.value.completedAt') IS NULL",
       )
       .all(threadId);
   }
@@ -2294,11 +2306,7 @@ export class NativeStore {
         });
         thread = yield* this.getThreadRecord(thread.id);
       }
-      const earlierFull = this.db
-        .query(
-          "SELECT 1 FROM native_records INDEXED BY native_pending_inputs WHERE kind='input' AND thread_id=? AND json_extract(data_json,'$.value.mode')!='steer' AND json_extract(data_json,'$.value.state') IN ('uploading','queued','admitted') AND json_extract(data_json,'$.value.completedAt') IS NULL LIMIT 1",
-        )
-        .get(thread.id);
+      const earlierFull = this.pendingInputOrder(thread.id).some((item) => item.opensTurn);
       if (effectiveMode === "prompt" && !earlierFull)
         accepted = this.createInputTurn(thread, accepted, uploads);
       if (effectiveMode === "steer") {
@@ -2413,8 +2421,8 @@ export class NativeStore {
           return Result.ok(null);
         if (input.mode === "steer" && input.runId !== thread.activeRunId) {
           // A converted follow-up is admitted from fresh input and thread records.
-          // Whether the runner read a person's steer is unknown here, so only automatic steers move.
-          if (yield* this.requeueMissedSteer(input.id, "automatic"))
+          // The runner may have read an admitted steer from a person, so that one does not move.
+          if (yield* this.requeueMissedSteer(input.id, "unread"))
             return this.prepareInput(input.id);
           yield* this.settleInput(input.id, "target-ended");
           return Result.ok(null);
@@ -2426,7 +2434,7 @@ export class NativeStore {
         const pending = this.pendingInputOrder(thread.id);
         if (
           input.mode !== "steer" &&
-          pending.some((item) => item.mode !== "steer" && item.position < input.position)
+          pending.some((item) => item.opensTurn && item.position < input.position)
         )
           return Result.ok(null);
         if (input.mode !== "steer" && thread.activeRunId) return Result.ok(null);
@@ -2462,12 +2470,12 @@ export class NativeStore {
    * Turns a steer whose run ended before reading it into a queued follow-up, so the input is
    * answered instead of dropped. The steer's message leaves the ended turn; the follow-up gets its
    * own turn when it is admitted. Callers pass `"any"` only when the runner certainly never read
-   * the steer; otherwise only the agent's automatic steers move, as a consumed person's steer must
-   * not run twice.
+   * the steer. With `"unread"`, a steer that was already admitted moves only when an agent sent it
+   * automatically, as a consumed person's steer must not run twice.
    */
   requeueMissedSteer(
     inputId: string,
-    scope: "any" | "automatic",
+    scope: "any" | "unread",
   ): NativeStoreResult<NativeInputRecord | null> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
@@ -2475,9 +2483,10 @@ export class NativeStore {
         const thread = yield* this.getThreadRecord(input.threadId);
         if (
           input.mode !== "steer" ||
-          (scope === "automatic" &&
+          (scope === "unread" &&
+            input.state === "admitted" &&
             !input.commandId.startsWith(NATIVE_AUTO_STEER_COMMAND_PREFIX)) ||
-          (input.state !== "queued" && input.state !== "admitted") ||
+          (input.state !== "uploading" && input.state !== "queued" && input.state !== "admitted") ||
           input.completedAt !== undefined ||
           input.historyGeneration !== thread.historyGeneration ||
           thread.deleted ||
@@ -2499,7 +2508,7 @@ export class NativeStore {
           mode: "followup",
           runId: undefined,
           turnId: undefined,
-          state: "queued",
+          state: input.state === "uploading" ? "uploading" : "queued",
           // The steer's delivery already ended, so the follow-up needs its own.
           deliveryId: randomUUID(),
         };
@@ -3480,6 +3489,7 @@ export class NativeStore {
       projection?: NativeOutputProjectionState;
       model?: { spec: string; reasoning?: ModelReasoning };
     }>,
+    output?: OutputAttempt,
   ): NativeStoreResult<{ relink: boolean }> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
@@ -3492,6 +3502,8 @@ export class NativeStore {
           return Result.err(nativeFailure("stale", "Output belongs to discarded history"));
         if (this.db.query("SELECT 1 FROM native_projection_receipts WHERE event_id=?").get(eventId))
           return Result.ok({ relink: true });
+        if (output && (yield* this.isSupersededOutput(thread, output)))
+          return Result.ok({ relink: false });
         const record = yield* this.readRecord("turn", turnId);
         if (record?.kind !== "turn")
           return Result.err(nativeFailure("not-found", "Output turn is unavailable"));
@@ -3567,6 +3579,39 @@ export class NativeStore {
     );
   }
 
+  /**
+   * A crashed Core can leave output on its way to the bus, which then arrives after that of its
+   * successor. The first receipts of two attempts show which one was projected first.
+   */
+  private isSupersededOutput(
+    conversation: OutputConversation,
+    output: OutputAttempt,
+  ): NativeStoreResult<boolean> {
+    return Result.gen(function* () {
+      const current =
+        "parentThreadId" in conversation
+          ? conversation
+          : yield* this.getInputByRequestId(output.requestId);
+      if (!current?.attemptId || current.requestId !== output.requestId) return Result.ok(false);
+      if (current.attemptId === output.attemptId) return Result.ok(false);
+      const newest =
+        this.outputStartedAt(output.requestId, current.attemptId) ??
+        this.outputStartedAt(output.requestId, current.previousAttemptId);
+      if (newest === undefined) return Result.ok(false);
+      const origin = output.previousAttemptId ?? output.attemptId;
+      return Result.ok((this.outputStartedAt(output.requestId, origin) ?? 0) < newest);
+    }, this);
+  }
+
+  private outputStartedAt(requestId: string, attemptId: string | undefined): number | undefined {
+    if (!attemptId) return undefined;
+    return this.db
+      .query<{ rowid: number }, [string]>(
+        "SELECT rowid FROM native_projection_receipts WHERE event_id=?",
+      )
+      .get(nativeOutputEventId(requestId, attemptId, 1))?.rowid;
+  }
+
   queueSurfaceSend(
     actorId: string,
     threadId: string,
@@ -3581,12 +3626,19 @@ export class NativeStore {
         if (thread.mutationPending)
           return Result.err(nativeFailure("stale", "Thread history is changing"));
         const id = fingerprint({ kind: "send-group", threadId, requestId });
-        const existing = yield* this.readRecord("send-group", id);
-        if (existing?.kind === "send-group" && existing.value.settled)
+        const stored = yield* this.readRecord("send-group", id);
+        const existing = stored?.kind === "send-group" ? stored.value : undefined;
+        if (existing?.settled)
           return Result.err(nativeFailure("conflict", "Originating request has already settled"));
+        // A rewind while a file uploads leaves it in the discarded history.
+        for (const part of message.parts)
+          if (part.type === "data-resource")
+            yield* this.publishableUpload(actorId, part.data.resourceId);
+        const rewound = existing && existing.historyGeneration !== thread.historyGeneration;
+        if (rewound) this.dropSendGroup(existing, SEND_REWOUND);
         const value: NativeSendGroup =
-          existing?.kind === "send-group"
-            ? existing.value
+          existing && !rewound
+            ? existing
             : {
                 id,
                 requestId,
@@ -3687,10 +3739,11 @@ export class NativeStore {
           if (record.kind !== "send-group") continue;
           const group = record.value;
           if (blocked.has(group.threadId)) continue;
-          const delivered = nativeStoreTransaction(this.db, () => this.deliverSendGroup(group));
+          const attempted = nativeStoreTransaction(this.db, () => this.deliverSendGroup(group));
+          const delivered = this.dropRefusedSendGroup(group, attempted);
           const outcome = yield* this.skipUnreadable(group.id, delivered);
-          if (outcome === "dropped") continue;
-          if (outcome !== "delivered") {
+          if (outcome === undefined || outcome === "dropped") continue;
+          if (outcome === "waiting") {
             blocked.add(group.threadId);
             continue;
           }
@@ -3702,15 +3755,39 @@ export class NativeStore {
     );
   }
 
-  private deliverSendGroup(
+  /** Messages leave with their group, so a dropped send is only visible in the log. */
+  private dropSendGroup(group: NativeSendGroup, reason: string): void {
+    this.db.query("DELETE FROM native_records WHERE kind='send-group' AND id=?").run(group.id);
+    logger.warn("native deferred send dropped", {
+      threadId: group.threadId,
+      requestId: group.requestId,
+      messageIds: group.messages.map((entry) => entry.message.id),
+      reason,
+    });
+  }
+
+  /**
+   * The store refuses the same group on every later attempt too, and it would hold up all other
+   * sends. A SQLite failure can pass, and an unreadable row can be repaired, so those stay errors.
+   */
+  private dropRefusedSendGroup(
     group: NativeSendGroup,
-  ): NativeStoreResult<"dropped" | "waiting" | "delivered"> {
+    attempted: NativeStoreResult<SendGroupOutcome>,
+  ): NativeStoreResult<SendGroupOutcome> {
+    return attempted.tryRecover((error) => {
+      if (error._tag !== "NativeStoreFailure" || error.code === "sqlite") return Result.err(error);
+      this.dropSendGroup(group, error.message);
+      return Result.ok("dropped" as const);
+    });
+  }
+
+  private deliverSendGroup(group: NativeSendGroup): NativeStoreResult<SendGroupOutcome> {
     return Result.gen(function* () {
       const thread = yield* nullableAuthority(
         this.authorizeThread(group.actorId, group.threadId, true),
       );
       if (!thread || thread.historyGeneration !== group.historyGeneration) {
-        this.db.query("DELETE FROM native_records WHERE kind='send-group' AND id=?").run(group.id);
+        this.dropSendGroup(group, thread ? SEND_REWOUND : "The sender cannot edit the destination");
         return Result.ok("dropped" as const);
       }
       const pending = this.pendingInputOrder(thread.id);
@@ -4365,19 +4442,27 @@ export class NativeStore {
     }, this);
   }
 
+  private publishableUpload(actorId: string, id: string): NativeStoreResult<NativeUploadRecord> {
+    return Result.gen(function* () {
+      const upload = yield* this.getUpload(id);
+      const thread = yield* this.authorizeThread(actorId, upload.threadId, !upload.published);
+      if (upload.published && upload.state === "ready") return Result.ok(upload);
+      const user = yield* this.getUser(actorId);
+      if (upload.ownerId !== actorId && user.role !== "owner")
+        return Result.err(nativeFailure("forbidden", "Upload belongs to another user"));
+      if (thread.historyGeneration !== upload.historyGeneration || thread.mutationPending)
+        return Result.err(nativeFailure("stale", "Upload belongs to discarded history"));
+      if (upload.state !== "ready")
+        return Result.err(nativeFailure("invalid", "Only completed resources can be published"));
+      return Result.ok(upload);
+    }, this);
+  }
+
   publishUpload(actorId: string, id: string): NativeStoreResult<void> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
-        const upload = yield* this.getUpload(id);
-        const thread = yield* this.authorizeThread(actorId, upload.threadId, !upload.published);
-        if (upload.published && upload.state === "ready") return Result.ok(undefined);
-        const user = yield* this.getUser(actorId);
-        if (upload.ownerId !== actorId && user.role !== "owner")
-          return Result.err(nativeFailure("forbidden", "Upload belongs to another user"));
-        if (thread.historyGeneration !== upload.historyGeneration || thread.mutationPending)
-          return Result.err(nativeFailure("stale", "Upload belongs to discarded history"));
-        if (upload.state !== "ready")
-          return Result.err(nativeFailure("invalid", "Only completed resources can be published"));
+        const upload = yield* this.publishableUpload(actorId, id);
+        if (upload.published) return Result.ok(undefined);
         this.writeRecord(
           id,
           { kind: "upload", value: { ...upload, published: true } },

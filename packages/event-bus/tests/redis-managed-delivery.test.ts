@@ -423,6 +423,101 @@ describe("RedisManagedDelivery Lua transitions", () => {
     }
   });
 
+  for (const released of ["retry", "parked"] as const) {
+    it(`answers stale to commands that are repeated or late after the entry is ${released}`, async () => {
+      const fixture = await createFixture(`released-${released}`);
+      const failure = { kind: "handler-error", errorTag: "Late", errorMessage: "again" } as const;
+      try {
+        const id = await makePending(fixture);
+        const claimed = await fixture.delivery.beginFresh(id);
+        if (claimed.status !== "claimed") throw new Error("Fresh delivery was not claimed");
+        const begun = await fixture.delivery.beginInvocation(id, claimed.claim);
+        if (begun.status !== "invoke") throw new Error("Fresh delivery was not invoked");
+        const { delivery } = fixture;
+        const { lease } = begun;
+        if (released === "retry") {
+          expect((await delivery.scheduleRetry(id, lease, failure)).status).toBe("scheduled");
+        } else {
+          expect(await delivery.park(id, lease)).toEqual({ status: "parked" });
+        }
+        const keys = managedKeys(delivery, id);
+        const before = await fixture.redis.hgetall(keys.state);
+
+        const stale = { status: "stale" } as const;
+        expect(await delivery.beginFresh(id)).toEqual(stale);
+        expect(await delivery.beginInvocation(id, claimed.claim)).toEqual(stale);
+        expect(await delivery.heartbeat(id, lease)).toEqual(stale);
+        expect(await delivery.commit(id, lease)).toEqual(stale);
+        expect(await delivery.scheduleRetry(id, lease, failure)).toEqual(stale);
+        expect(await delivery.park(id, lease)).toEqual(stale);
+        expect(await delivery.beginTerminal(id, lease, failure)).toEqual(stale);
+        const material = terminalMaterial(fixture, "late");
+        expect(await delivery.stageTerminal(id, lease, material)).toEqual(stale);
+        expect(await delivery.finalizeTerminal(id, lease)).toEqual(stale);
+        expect(await fixture.redis.hgetall(keys.state)).toEqual(before);
+        expect(await pendingCount(fixture)).toBe(1);
+      } finally {
+        await cleanupFixture(fixture);
+      }
+    });
+  }
+
+  it("fails closed when a held or released entry lost a part of its state", async () => {
+    const fixture = await createFixture("damaged-state");
+    try {
+      const id = await makePending(fixture);
+      const lease = await beginFreshInvocation(fixture, id);
+      const { state } = managedKeys(fixture.delivery, id);
+      await fixture.redis.hdel(state, "lease_deadline");
+      await expect(fixture.delivery.heartbeat(id, lease)).rejects.toBeInstanceOf(Panic);
+      await expect(fixture.delivery.commit(id, lease)).rejects.toBeInstanceOf(Panic);
+      await expect(fixture.delivery.park(id, lease)).rejects.toBeInstanceOf(Panic);
+
+      await fixture.redis.hset(state, "state", "parked-manual", "version", "1");
+      await expect(fixture.delivery.park(id, lease)).rejects.toBeInstanceOf(Panic);
+    } finally {
+      await cleanupFixture(fixture);
+    }
+  });
+
+  for (const source of ["kept", "trimmed"] as const) {
+    it(`answers stale to a claim of an entry that another consumer settled, with its source ${source}`, async () => {
+      const fixture = await createFixture(`late-claim-${source}`);
+      try {
+        const id = await makePending(fixture);
+        const other = new RedisManagedDelivery(
+          fixture.redis,
+          fixture.streamKey,
+          fixture.physicalGroup,
+          randomId("late-claim:other-consumer"),
+          randomId("late-claim:other-owner"),
+        );
+        const recovered = await other.claimRecoverable();
+        if (recovered.status !== "claimed") throw new Error("Pending entry was not recovered");
+        const begun = await other.beginInvocation(id, recovered.claim);
+        if (begun.status !== "invoke") throw new Error("Recovered entry was not invoked");
+        expect(await other.commit(id, begun.lease)).toEqual({ status: "committed" });
+        if (source === "trimmed") await fixture.redis.xtrim(fixture.streamKey, "MAXLEN", 0);
+
+        expect(await fixture.delivery.beginFresh(id)).toEqual({ status: "stale" });
+        expect(await fixture.redis.exists(managedKeys(fixture.delivery, id).state)).toBe(0);
+      } finally {
+        await cleanupFixture(fixture);
+      }
+    });
+  }
+
+  it("fails closed when a pending entry has no source", async () => {
+    const fixture = await createFixture("claim-without-source");
+    try {
+      const id = await makePending(fixture);
+      await fixture.redis.xdel(fixture.streamKey, id);
+      await expect(fixture.delivery.beginFresh(id)).rejects.toBeInstanceOf(Panic);
+    } finally {
+      await cleanupFixture(fixture);
+    }
+  });
+
   it("fences terminal finalization with a stale token", async () => {
     const fixture = await createFixture("stale-terminal-finalize");
     try {

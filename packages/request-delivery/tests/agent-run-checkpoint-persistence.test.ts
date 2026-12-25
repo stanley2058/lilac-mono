@@ -259,6 +259,86 @@ describe("blob-backed agent run checkpoints", () => {
     (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
+  it("stores and restores the frames and audio of a video read, but no file of another tool with its call ID", async () => {
+    const { blobStore, transcriptStore, owner, journal, identityProjection } =
+      await checkpointFixture();
+    const handle = journal.openRun(owner).unwrap();
+    const media = [
+      { mediaType: "image/jpeg", bytes: Uint8Array.from([0xff, 0xd8, 1]) },
+      { mediaType: "image/jpeg", bytes: Uint8Array.from([0xff, 0xd8, 2]) },
+      { mediaType: "audio/wav", bytes: Uint8Array.from([0x52, 0x49, 3]) },
+    ];
+    const toolCall = { toolCallId: "read-video", toolName: "read_video" };
+    const messages: ModelMessage[] = [
+      {
+        role: "assistant",
+        content: [{ type: "tool-call", ...toolCall, input: { path: "/tmp/clip.mp4" } }],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            ...toolCall,
+            output: {
+              type: "content",
+              value: [
+                { type: "text", text: JSON.stringify({ frameCount: 2 }) },
+                ...media.map(({ mediaType, bytes }) => ({
+                  type: "file" as const,
+                  mediaType,
+                  data: { type: "data" as const, data: Buffer.from(bytes).toString("base64") },
+                })),
+              ],
+            },
+          },
+        ],
+      },
+    ];
+
+    const persisted = (
+      await persistBlobBackedAgentRunCheckpoint({
+        handle,
+        journal,
+        messages,
+        identityProjection,
+        blobStore,
+        transcriptStore,
+        retainedRequestDeliveries: [],
+      })
+    ).unwrap();
+
+    expect(storedBlobs(persisted.messages)).toHaveLength(3);
+    const checkpoint = journal.loadRecoveryHeads().unwrap().heads[0]?.checkpoint;
+    const restored = (
+      await materializeStoredMessagesV1({ messages: checkpoint!.messages, blobStore })
+    ).unwrap();
+    expect(restored).toMatchObject(messages);
+
+    const otherTool = localImageRead({
+      toolCallId: "read-video",
+      toolName: "download",
+      path: "/tmp/download.png",
+      filename: "download.png",
+      bytes: Uint8Array.from([4]),
+    });
+    const refused = await persistBlobBackedAgentRunCheckpoint({
+      handle: persisted.handle,
+      journal,
+      messages: [...messages, ...otherTool],
+      identityProjection,
+      blobStore,
+      transcriptStore,
+      retainedRequestDeliveries: [],
+    });
+    expect(refused.match({ ok: () => null, err: (error) => error.message })).toBe(
+      "Agent run checkpoint cannot store an inline file from the tool download",
+    );
+    journal.close();
+    transcriptStore.close();
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
+  });
+
   it("uploads local reads and keeps every blob reachable from the cumulative checkpoint", async () => {
     const { transcriptDbPath, blobStore, transcriptStore, owner, journal, identityProjection } =
       await checkpointFixture();
@@ -423,9 +503,10 @@ describe("blob-backed agent run checkpoints", () => {
       transcriptStore,
       retainedRequestDeliveries: [],
     });
-    expect(rejectedProjection.match({ ok: () => null, err: (error) => error._tag })).toBe(
-      "AgentRunCheckpointPreparationFailed",
-    );
+    expect(rejectedProjection.match({ ok: () => null, err: (error) => error })).toMatchObject({
+      _tag: "AgentRunCheckpointPreparationFailed",
+      message: "Agent run checkpoint cannot store an inline file from the tool download",
+    });
     expect(journal.loadRecoveryHeads().unwrap().heads[0]?.checkpoint?.messages).toEqual([
       ...first.messages,
     ]);

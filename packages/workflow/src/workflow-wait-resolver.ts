@@ -20,7 +20,6 @@ import {
   preserveToolPanic,
 } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { DurableWorkflowStore, type DurableWorkflowReadError } from "./durable-workflow-store";
-import { matchWorkflowReplyWait, workflowReplyMatchKey } from "./workflow-waits";
 
 const WORKFLOW_WAIT_RESOLVER_LEASE_HEARTBEAT_MS = 1_000;
 
@@ -449,27 +448,10 @@ export class WorkflowWaitResolver {
     event: EvtAdapterMessageCreatedData,
     cursor: string,
   ): Promise<ResultType<void, DurableWorkflowReadError>> {
-    const key = workflowReplyMatchKey(event.platform, event.channelId);
-    const candidates = this.input.store.listActiveWaitsByMatchKey("reply", key);
-    if (candidates.isErr()) return Result.err(candidates.error);
-    for (const candidate of candidates.value) {
-      const result = matchWorkflowReplyWait(candidate, event);
-      if (result === null) continue;
-      const now = this.now();
-      if (!this.ensureLeaseOwnership(now)) return Result.ok(undefined);
-      this.input.store.resolveReplyWaitAndSuppress({
-        runId: candidate.runId,
-        operationId: candidate.operationId,
-        platform: event.platform,
-        channelId: event.channelId,
-        messageId: event.messageId,
-        eventTs: event.ts,
-        cursor,
-        result,
-        now,
-      });
-    }
-    return Result.ok(undefined);
+    const now = this.now();
+    if (!this.ensureLeaseOwnership(now)) return Result.ok(undefined);
+    const decided = this.input.store.decideAdapterReply({ event, cursor, now });
+    return decided.map(() => undefined);
   }
 
   async reconcileTimers(): Promise<void> {

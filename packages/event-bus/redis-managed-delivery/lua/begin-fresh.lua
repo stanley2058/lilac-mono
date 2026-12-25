@@ -5,13 +5,18 @@ if not type_is(KEYS[3], "zset", true) or not type_is(KEYS[4], "zset", true) or n
 end
 -- A refused entry stays pending without state, and recovery hands it out in its turn.
 if ARGV[8] == "1" and oldest_open(KEYS[1], ARGV[2], ARGV[9]) ~= ARGV[1] then return {"stale"} end
-if not source_exists(KEYS[1], ARGV[1]) then return {"panic", "source-missing"} end
+local has_state = redis.call("EXISTS", KEYS[2]) ~= 0
+if not has_state and (redis.call("ZSCORE", KEYS[3], ARGV[1]) or redis.call("ZSCORE", KEYS[4], ARGV[1])
+  or redis.call("ZSCORE", KEYS[5], ARGV[1])) then return {"panic", "index-orphan"} end
 local owner = pending_owner(KEYS[1], ARGV[2], ARGV[1])
-if owner == nil then return {"panic", "pending-missing"} end
+if owner == nil then
+  -- Another consumer can settle the entry before this command arrives. A trim then removes its source.
+  if not has_state and was_delivered(KEYS[1], ARGV[2], ARGV[1]) then return {"stale"} end
+  return {"panic", "pending-missing"}
+end
 if owner == false then return {"panic", "pending-malformed"} end
-if owner ~= ARGV[3] or redis.call("EXISTS", KEYS[2]) ~= 0 then return {"stale"} end
-if redis.call("ZSCORE", KEYS[3], ARGV[1]) or redis.call("ZSCORE", KEYS[4], ARGV[1])
-  or redis.call("ZSCORE", KEYS[5], ARGV[1]) then return {"panic", "index-orphan"} end
+if not source_exists(KEYS[1], ARGV[1]) then return {"panic", "source-missing"} end
+if owner ~= ARGV[3] or has_state then return {"stale"} end
 local deadline = now_ms() + tonumber(ARGV[7])
 redis.call("HSET", KEYS[2],
   "version", "2", "id", ARGV[1], "delivery_id", ARGV[4], "state", "claimed",

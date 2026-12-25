@@ -3,7 +3,6 @@ import { Result } from "better-result";
 import { type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { AiSdkPiAgent, type AgentInputQueueId } from "@stanley2058/lilac-agent";
 import { parseRequestControlFromRaw } from "./raw";
-import { degradeCorePrimaryLineageForMutation } from "./lineage";
 import { type Enqueued, type SessionQueue } from "./session-queue";
 
 /** Checked again after each await before the agent is used. */
@@ -87,14 +86,6 @@ export async function applyToRunningAgent(
 
   if (!cancel) {
     activeRun?.setCurrentTurnContext(entry.currentTurnUserId, entry.currentTurnMessageRef);
-  }
-  if (!cancel && activeRun?.runProfile === "primary" && activeRun.requestClient === "discord") {
-    activeRun.corePrimaryLineage = degradeCorePrimaryLineageForMutation(
-      entry.queue === "steer" || entry.queue === "interrupt"
-        ? "steering-transform"
-        : "follow-up-transform",
-      agent.state.messages.length,
-    );
   }
 
   const hasBufferedCompletions =

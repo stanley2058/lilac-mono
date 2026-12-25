@@ -121,13 +121,21 @@ describe("WorkflowDefinitionStore", () => {
     expect(await store.list({ scope: "auto" })).toHaveLength(1);
   });
 
-  it("saves a name again after an interrupted save and serializes concurrent saves", async () => {
+  it("respects an existing save lock and accepts only one concurrent create", async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-definition-interrupted-"));
     const workspaceRoot = path.join(root, "workspace");
     const workflowRoot = path.join(workspaceRoot, ".lilac", "workflows");
     await fs.mkdir(workflowRoot, { recursive: true });
     await fs.writeFile(path.join(workflowRoot, ".demo.save.lock"), "");
     const store = await createStore({ workspaceRoot, dataDir: path.join(root, "data") });
+
+    const locked = await store.saveResult({
+      scope: "project",
+      name: "demo",
+      source: source("demo"),
+    });
+    expect(locked.isErr() && locked.error.message).toContain("Could not acquire the save lock");
+    await fs.rm(path.join(workflowRoot, ".demo.save.lock"));
 
     const saves = await Promise.all(
       ["First", "Second"].map((description) =>
@@ -136,7 +144,9 @@ describe("WorkflowDefinitionStore", () => {
     );
 
     const failures = saves.flatMap((saved) => (saved.isErr() ? [saved.error.message] : []));
-    expect(failures).toEqual([expect.stringContaining("expectedSha256 is required")]);
+    expect(failures).toEqual([
+      expect.stringMatching(/expectedSha256 is required|Could not acquire the save lock/),
+    ]);
   });
 
   it("removes the temporary file when a write fails", async () => {

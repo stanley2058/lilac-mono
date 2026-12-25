@@ -9,10 +9,13 @@ import {
   createRedisStreamsBus,
   RedisEventDeadLetter,
   type CreateLilacBusOptions,
+  type EventDeadLetterRecord,
   type EventDeliveryFatalReporter,
   type EventDeliveryLogContext,
   type EventDeliveryLogger,
   type LilacBus,
+  type PreparedRedisEventDeadLetter,
+  type RedisEventDeadLetterOptions,
 } from "@stanley2058/lilac-event-bus";
 import { loadOrCreateCoreDeadLetterKey, type CoreDeadLetterKeyError } from "./core-dead-letter-key";
 import {
@@ -94,6 +97,35 @@ export function createCoreEventBusFatalReporter(
   };
 }
 
+/** Settles what a dead letter ends. An error keeps the entry in the stream. */
+export type CoreDeadLetterSettlement = (
+  record: EventDeadLetterRecord,
+) => Promise<ResultType<void, Error>>;
+
+class CoreEventDeadLetter extends RedisEventDeadLetter {
+  readonly #settle: CoreDeadLetterSettlement;
+
+  constructor(options: RedisEventDeadLetterOptions, settle: CoreDeadLetterSettlement) {
+    super(options);
+    this.#settle = settle;
+  }
+
+  /** The bus prepares a dead letter again when Core ends before it is stored. */
+  override async prepare(record: EventDeadLetterRecord): Promise<PreparedRedisEventDeadLetter> {
+    adaptCoreDeadLetterSettlementToHost(await this.#settle(record));
+    return super.prepare(record);
+  }
+}
+
+function adaptCoreDeadLetterSettlementToHost(settled: ResultType<void, Error>): void {
+  settled.match({
+    ok: () => () => undefined,
+    err: (error) => () => {
+      throw error;
+    },
+  })();
+}
+
 export function createCoreEventBusDeliveryOptions(params: {
   readonly redis: Redis;
   readonly deadLetterEncryptionKey: Uint8Array;
@@ -101,13 +133,17 @@ export function createCoreEventBusDeliveryOptions(params: {
   readonly logger: CoreEventBusLogSink;
   readonly reportFatalError: (error: Error) => void;
   readonly postCommitObserver?: CreateLilacBusOptions["postCommitObserver"];
+  readonly settleDeadLetter?: CoreDeadLetterSettlement;
 }): CreateLilacBusOptions {
   return {
-    deadLetter: new RedisEventDeadLetter({
-      redis: params.redis,
-      encryptionKey: params.deadLetterEncryptionKey,
-      evidenceBlobStore: params.evidenceBlobStore,
-    }),
+    deadLetter: new CoreEventDeadLetter(
+      {
+        redis: params.redis,
+        encryptionKey: params.deadLetterEncryptionKey,
+        evidenceBlobStore: params.evidenceBlobStore,
+      },
+      params.settleDeadLetter ?? (async () => Result.ok(undefined)),
+    ),
     logger: createCoreEventBusLogger(params.logger),
     reportFatal: createCoreEventBusFatalReporter(params.reportFatalError),
     ...(params.postCommitObserver ? { postCommitObserver: params.postCommitObserver } : {}),
@@ -280,6 +316,7 @@ function captureCoreLilacBusConstruction(params: {
   readonly logger: CoreEventBusLogSink;
   readonly reportFatalError: (error: Error) => void;
   readonly postCommitObserver?: CreateLilacBusOptions["postCommitObserver"];
+  readonly settleDeadLetter?: CoreDeadLetterSettlement;
 }): ResultType<LilacBus, CoreEventBusSetupFailed> {
   const captured = Result.try({
     try: () => {
@@ -293,6 +330,7 @@ function captureCoreLilacBusConstruction(params: {
             logger: params.logger,
             reportFatalError: params.reportFatalError,
             ...(params.postCommitObserver ? { postCommitObserver: params.postCommitObserver } : {}),
+            ...(params.settleDeadLetter ? { settleDeadLetter: params.settleDeadLetter } : {}),
           }),
         ),
       );
@@ -377,6 +415,7 @@ export async function setupCoreEventBusResources(params: {
   readonly logger: CoreEventBusLogSink;
   readonly reportFatalError: (error: Error) => void;
   readonly postCommitObserver?: CreateLilacBusOptions["postCommitObserver"];
+  readonly settleDeadLetter?: CoreDeadLetterSettlement;
   readonly dependencies?: {
     readonly captureRedisConstruction?: typeof captureCoreRedisConstruction;
     readonly loadDeadLetterKey?: (options: {
@@ -452,6 +491,7 @@ export async function setupCoreEventBusResources(params: {
           logger: params.logger,
           reportFatalError: params.reportFatalError,
           ...(params.postCommitObserver ? { postCommitObserver: params.postCommitObserver } : {}),
+          ...(params.settleDeadLetter ? { settleDeadLetter: params.settleDeadLetter } : {}),
         });
         const busResult = await setupWithCleanup(busCreated, ownedRedis);
         if (busResult.isErr()) return Result.err(busResult.error);

@@ -1032,14 +1032,6 @@ function describeCapture(capture: BashCapture): JobCaptureOutcome {
   return { kind: reasons.length > 0 || wasStopped ? "incomplete" : "complete" };
 }
 
-async function isPendingAfter(settled: Promise<unknown>, waitMs: number): Promise<boolean> {
-  const reached = Promise.withResolvers<boolean>();
-  const timer = setTimeout(() => reached.resolve(true), waitMs);
-  const isPending = await Promise.race([settled.then(() => false), reached.promise]);
-  clearTimeout(timer);
-  return isPending;
-}
-
 export async function executeBash(
   { command, cwd, timeoutMs, stdinMode, dangerouslyAllow }: BashToolInput,
   {
@@ -1217,11 +1209,9 @@ export async function executeBash(
     hardKillTimer.unref?.();
   };
 
-  // A background process that the command started can keep the output open. No signal is sent to it,
-  // but its next write fails once the pipe is closed.
   const OUTPUT_DRAIN_AFTER_EXIT_MS = 2000;
   const outputStop = new AbortController();
-  let childExited = false;
+  const outputStillOpen = Promise.withResolvers<void>();
   let isDetached = false;
   let outputStopTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -1296,8 +1286,7 @@ export async function executeBash(
       clearTimeout(hardKillTimer);
       hardKillTimer = null;
     }
-    // A job still needs it, because its command can exit before this call has returned.
-    if (outputStopTimer && !isDetached) {
+    if (outputStopTimer) {
       clearTimeout(outputStopTimer);
       outputStopTimer = null;
     }
@@ -1312,11 +1301,25 @@ export async function executeBash(
   ) => {
     if (!detachment) return null;
     const spawnedAt = Date.now();
-    if (!(await isPendingAfter(captured, detachment.afterMs))) return null;
-    if (!(await detachment.candidate.prepare())) return null;
-    if (termination || childExited) return null;
-    const outputEnded = captured.then(describeCapture);
-    const adopted = detachment.adopt({ pid, exited, outputEnded }, spawnedAt);
+    let complete = false;
+    void captured.then(() => {
+      complete = true;
+    });
+    const slow = Promise.withResolvers<void>();
+    const timer = setTimeout(() => slow.resolve(), detachment.afterMs);
+    await Promise.race([captured, outputStillOpen.promise, slow.promise]);
+    clearTimeout(timer);
+    if (complete || termination || !(await detachment.candidate.prepare())) return null;
+    if (complete || termination) return null;
+    const adopted = detachment.adopt(
+      {
+        pid,
+        exited,
+        outputEnded: captured.then(describeCapture),
+        stopCapture: () => outputStop.abort(),
+      },
+      spawnedAt,
+    );
     if (!adopted) return null;
     isDetached = true;
     stopWatchingExecution();
@@ -1578,13 +1581,16 @@ export async function executeBash(
         handoff: handoffFor("stderr"),
       }),
       child.exited.finally(() => {
-        childExited = true;
-        outputStopTimer = setTimeout(() => outputStop.abort(), OUTPUT_DRAIN_AFTER_EXIT_MS);
+        if (isDetached) return;
+        outputStopTimer = setTimeout(() => {
+          outputStillOpen.resolve();
+        }, OUTPUT_DRAIN_AFTER_EXIT_MS);
         outputStopTimer.unref?.();
       }),
     ]);
     const detached = await detachWhenSlow(child.pid, child.exited, captured);
     if (detached) return await detached.report();
+    void outputStillOpen.promise.then(() => outputStop.abort());
     const [stdoutResult, stderrResult, exitResult] = await captured;
     stopWatchingExecution();
     if (stdoutResult.status === "rejected" && isPanic(stdoutResult.reason)) {
@@ -1711,7 +1717,16 @@ export async function executeBash(
     });
     if (!stdoutResult.value.wasStopped && !stderrResult.value.wasStopped) return completed;
     const separator = completed.stderr && !completed.stderr.endsWith("\n") ? "\n" : "";
-    return { ...completed, stderr: completed.stderr + separator + OUTPUT_STILL_OPEN_NOTE };
+    const withNote = completed.stderr + separator + OUTPUT_STILL_OPEN_NOTE;
+    if (
+      output.limitOptions.truncated ||
+      Buffer.byteLength(completed.stdout) + Buffer.byteLength(withNote) >
+        outputConfig.maxPreviewBytes
+    ) {
+      logBashWarn(OUTPUT_STILL_OPEN_NOTE, { requestId: context?.requestId, toolCallId });
+      return completed;
+    }
+    return { ...completed, stderr: withNote };
   };
   const executed = await settleBashExecution(runExecution);
   const cleanup = await cleanupBashSpills(

@@ -409,6 +409,23 @@ rmdir "$media_dir"`,
       expect(result.stderr).toContain("A background process still held the output");
     });
 
+    it("keeps the preview within budget when the output stays open", async () => {
+      const result = await executeBash(
+        { command: "printf 12345678; while echo tick; do sleep 0.01; done &" },
+        {
+          outputConfig: {
+            maxPreviewBytes: 4,
+            artifactTtlMs: 1000,
+            artifactMaxBytesPerSession: 1024,
+          },
+        },
+      );
+      expect(Buffer.byteLength(result.stdout + result.stderr)).toBeLessThanOrEqual(4);
+      expect(result.truncation?.previewBytes).toBe(
+        Buffer.byteLength(result.stdout + result.stderr),
+      );
+    });
+
     it("says that the later output of a printing background process is lost", async () => {
       const result = await executeBash({
         command: "while echo tick; do sleep 0.01; done & echo $! >&2",

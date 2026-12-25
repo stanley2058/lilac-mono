@@ -218,6 +218,7 @@ describe("workflow cancellation durable delivery", () => {
           requestId: "request-a",
           sessionId: "session",
           deliveryId: "workflow-cancel:request-a:epoch",
+          dispatchEpoch: "epoch",
         },
       ]);
       await f.drain();
@@ -228,7 +229,7 @@ describe("workflow cancellation durable delivery", () => {
         requestDeliveryId: envelope.data.requestDeliveryId,
         queue: "interrupt",
         messages: [],
-        raw: { cancel: true, cancelQueued: true },
+        raw: { cancel: true, cancelQueued: true, workflowDispatchEpoch: "epoch" },
       });
       expect(envelope.headers).toEqual({
         request_id: "request-a",
@@ -255,6 +256,7 @@ describe("workflow cancellation durable delivery", () => {
           requestId: "request-b",
           sessionId: "session",
           deliveryId: "workflow-cancel:request-b:epoch",
+          dispatchEpoch: "epoch",
         },
       ]);
     } finally {
@@ -375,10 +377,13 @@ it.concurrent("delivers persisted cancellation intents through Redis and dedupli
     expect(first.data).toMatchObject({
       queue: "interrupt",
       messages: [],
-      raw: { cancel: true, cancelQueued: true },
+      raw: { cancel: true, cancelQueued: true, workflowDispatchEpoch: "epoch" },
     });
     expect(z.uuid().safeParse(first.data.requestDeliveryId).success).toBe(true);
-    expect(second.data.requestDeliveryId).toBe(existingId);
+    expect(second.data).toMatchObject({
+      requestDeliveryId: existingId,
+      raw: { cancel: true, cancelQueued: true },
+    });
     expect(first.headers).toMatchObject({ session_id: "session", request_client: "unknown" });
     expect(f.store.load(first.data.requestDeliveryId).unwrap().publication?.streamId).toBe(
       first.id,
@@ -511,6 +516,7 @@ for (const historicalVersion of [26, 27]) {
           requestId: "retained-request",
           sessionId: "retained-session",
           deliveryId: "workflow-cancel:retained-request:retained-epoch",
+          dispatchEpoch: "retained-epoch",
         },
       ]);
       engine = new WorkflowEngine({

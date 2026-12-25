@@ -8,6 +8,8 @@
     "better-result": "3.0.1"
   },
   "scripts": {
+    "build:info": "bun scripts/write-build-info.ts",
+    "build:model-catalog": "bun run codegen:model-catalog",
     "build:web": "bun --cwd=apps/web run build",
     "dev:web": "bun --env-file=apps/web/.env.local apps/core/tests/surface/native/web-dev.ts",
     "test:web": "bun run --filter=@stanley2058/lilac-web test",

@@ -93,6 +93,7 @@ class RecordingAdapter extends SurfaceAdapterStub {
   readonly messages = new Map<string, SurfaceMessage>();
   readonly parts: SurfaceOutputPart[] = [];
   readonly starts: Array<{ session: SessionRef; options?: StartOutputOpts }> = [];
+  beforeOutputStart: (() => Promise<void>) | null = null;
   readonly finished = Promise.withResolvers<void>();
   readonly aborted = Promise.withResolvers<string | undefined>();
   readonly outputStarted = Promise.withResolvers<void>();
@@ -110,6 +111,7 @@ class RecordingAdapter extends SurfaceAdapterStub {
     };
   }
   override async startOutput(session: SessionRef, options?: StartOutputOpts) {
+    await this.beforeOutputStart?.();
     this.starts.push({ session, options });
     const ref: MsgRef = { platform: "discord", channelId: session.channelId, messageId: "output" };
     let created = false;
@@ -372,7 +374,15 @@ describe("surface production contracts over Redis", () => {
       request_client: "discord",
     } as const;
     const outputs = await observe(f, "evt.surface", 1);
+    const attaching = Promise.withResolvers<void>();
+    const outputPublished = Promise.withResolvers<void>();
+    adapter.beforeOutputStart = () => {
+      attaching.resolve();
+      return outputPublished.promise;
+    };
     await relay(f, adapter);
+    (await f.bus.publish(lilacEventTypes.EvtRequestReply, {}, { headers })).unwrap();
+    await deadline(attaching.promise, "relay start");
     const upload = (
       await f.blobs.startUpload({
         source: new TextEncoder().encode("verified output"),
@@ -415,7 +425,7 @@ describe("surface production contracts over Redis", () => {
         { headers },
       )
     ).unwrap();
-    (await f.bus.publish(lilacEventTypes.EvtRequestReply, {}, { headers })).unwrap();
+    outputPublished.resolve();
     await deadline(adapter.finished.promise, "relay completion");
     await outputs.received();
     expect(adapter.parts).toContainEqual(
@@ -438,6 +448,32 @@ describe("surface production contracts over Redis", () => {
       data: { msgRef: { platform: "discord", channelId: "channel", messageId: "output" } },
     });
     await deadline(adapter.typingStopped.promise, "typing cleanup");
+  });
+
+  it("posts each answer once when several runs share a request ID", async () => {
+    const f = await fixture();
+    const adapter = new RecordingAdapter();
+    const headers = {
+      request_id: "discord:channel:message",
+      session_id: "channel",
+      request_client: "discord",
+    } as const;
+    const outputs = await observe(f, "evt.surface", 2);
+    await relay(f, adapter);
+    for (const finalText of ["Answer one.", "Answer two."]) {
+      const reply = (
+        await f.bus.publish(lilacEventTypes.EvtRequestReply, {}, { headers })
+      ).unwrap();
+      (
+        await f.bus.publish(lilacEventTypes.EvtAgentOutputResponseText, { finalText }, { headers })
+      ).unwrap();
+      await f.waitForCommit(reply.cursor, "evt.request");
+    }
+    await outputs.received();
+    expect(adapter.parts).toEqual([
+      expect.objectContaining({ type: "text.set", text: "Answer one." }),
+      expect.objectContaining({ type: "text.set", text: "Answer two." }),
+    ]);
   });
 
   it("reanchors through cmd.surface and handles terminal lifecycle before final output", async () => {

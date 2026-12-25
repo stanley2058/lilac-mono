@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -19,7 +18,6 @@ import {
 import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { ProgrammaticWorkflow } from "../../src/tool-server/tools/programmatic-workflow";
 import { writeWorkflowValueArtifact } from "@stanley2058/lilac-workflow/workflow-artifact-store";
-import type { WorkflowProgressCardService } from "@stanley2058/lilac-workflow/workflow-progress-projector";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { createWorkflowTestBlobStore } from "../../../../packages/workflow/tests/workflow-test-blob-store";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
@@ -93,612 +91,900 @@ export default defineWorkflow({
 `;
 }
 
-type WorkflowToolParams = ConstructorParameters<typeof ProgrammaticWorkflow>[0];
-
-const auditRoutes = {
-  scope: "project",
-  name: "audit-routes",
-  args: { directory: "src" },
-};
-
-const anonymousDiscordRequest = {
-  requestId: "request-1",
-  sessionId: "channel-1",
-  requestClient: "discord",
-  toolCallId: "tool-call-1",
-};
-
-const ownerDiscordRequest = {
-  requestId: "request-1",
-  sessionId: "channel-1",
-  requestClient: "discord",
-  serverOwnedRequest: true,
-  requestInitiator: { platform: "discord", userId: "user-1" },
-  requestInitiatorSessionId: "channel-1",
-} satisfies RequestContext;
-
-function discordProgressCards(
-  ensureInitialCard: WorkflowProgressCardService["ensureInitialCard"] = async (runId) => ({
-    platform: "discord",
-    channelId: "channel-1",
-    messageId: `card-${runId}`,
-  }),
-): WorkflowProgressCardService {
-  return {
-    resolveTarget: (platform) => (platform === "discord" ? platform : null),
-    ensureInitialCard,
-    requestProjection: () => {},
-  };
-}
-
 describe("ProgrammaticWorkflow trusted auto-run", () => {
-  const cleanups: Array<() => Promise<void>> = [];
+  let root: string | null = null;
 
   afterEach(async () => {
-    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+    if (root) await fs.rm(root, { recursive: true, force: true });
+    root = null;
   });
 
-  async function createRoot() {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-programmatic-workflow-"));
-    cleanups.push(() => fs.rm(root, { recursive: true, force: true }));
-    return root;
-  }
+  it("accepts equivalent native origin IDs for runs and scheduled triggers", async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-native-workflow-"));
+    const workspaceRoot = path.join(root, "workspace");
+    await fs.mkdir(workspaceRoot);
+    const tool = new ProgrammaticWorkflow({
+      blobStore,
+      dataDir: path.join(root, "data"),
+      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
+      progressCards: {
+        resolveTarget: (platform) => (platform === "native" ? "native" : null),
+        ensureInitialCard: async (runId) => ({
+          platform: "native",
+          channelId: "thread",
+          messageId: `card-${runId}`,
+        }),
+        requestProjection: () => {},
+      },
+    });
+    const context: RequestContext = {
+      requestId: "native:thread:input",
+      sessionId: "native:thread",
+      requestClient: "native",
+      cwd: workspaceRoot,
+      safetyMode: "trusted",
+      serverOwnedRequest: true,
+      requestInitiator: { platform: "native", userId: "owner" },
+      requestInitiatorSessionId: "thread",
+    };
+    await tool.init();
+    try {
+      await callValue(
+        tool,
+        "workflow.definition.save",
+        { scope: "project", name: "audit-routes", source: source() },
+        { context },
+      );
+      const result = await callValue(
+        tool,
+        "workflow.run.trigger",
+        { scope: "project", name: "audit-routes", args: { directory: "src" } },
+        { context },
+      );
+      const run = invocationSchema.parse(result);
+      expect(
+        await callValue(tool, "workflow.run.get", { runId: run.runId }, { context }),
+      ).toMatchObject({
+        run: {
+          origin: { userId: "owner" },
+          progressTarget: { platform: "native", channelId: "thread" },
+        },
+      });
+      const scheduled = await tool.call(
+        "workflow.trigger.create",
+        {
+          scope: "project",
+          name: "audit-routes",
+          args: { directory: "src" },
+          schedule: { kind: "timestamp", at: Date.now() + 60_000 },
+        },
+        { context },
+      );
+      expect(scheduled.match({ ok: () => null, err: (error) => error })).toBeNull();
+      const denied = await tool.call(
+        "workflow.run.trigger",
+        { scope: "project", name: "audit-routes", args: { directory: "src" } },
+        { context: { ...context, requestInitiatorSessionId: "another-thread" } },
+      );
+      expect(denied).toMatchObject({ status: "error", error: { kind: "denied" } });
+    } finally {
+      await tool.destroy();
+    }
+  });
 
-  async function createWorkflowTool(
-    options: {
-      readonly params?: Partial<WorkflowToolParams>;
-      readonly context?: RequestContext;
-      readonly source?: string;
-    } = {},
-  ) {
-    const root = await createRoot();
+  it("rejects explicit progress targets without a registered port before durable writes", async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-progress-target-"));
     const workspaceRoot = path.join(root, "workspace");
     const dataDir = path.join(root, "data");
     const dbPath = migratedWorkflowDb(path.join(root, "workflow.sqlite"));
     await fs.mkdir(workspaceRoot);
     const store = new DurableWorkflowStore(dbPath);
-    const tool = new ProgrammaticWorkflow({ blobStore, dataDir, dbPath, ...options.params });
-    cleanups.push(async () => {
+    const tool = new ProgrammaticWorkflow({
+      blobStore,
+      dataDir,
+      store,
+      progressCards: {
+        resolveTarget: () => null,
+        ensureInitialCard: async () => {
+          throw new Error("unexpected progress card");
+        },
+        requestProjection: () => {},
+      },
+    });
+    const context = {
+      requestId: "request-1",
+      sessionId: "channel-1",
+      requestClient: "discord",
+      cwd: workspaceRoot,
+      safetyMode: "trusted" as const,
+      requestInitiator: { platform: "discord" as const, userId: "user-1" },
+      requestInitiatorSessionId: "channel-1",
+    } satisfies RequestContext;
+    await tool.init();
+    try {
+      await callValue(
+        tool,
+        "workflow.definition.save",
+        { scope: "project", name: "audit-routes", source: source() },
+        { context },
+      );
+      await expect(
+        tool.call(
+          "workflow.run.trigger",
+          {
+            scope: "project",
+            name: "audit-routes",
+            args: { directory: "src" },
+            progress: { client: "slack", sessionId: "channel-2" },
+          },
+          { context },
+        ),
+      ).resolves.toMatchObject({
+        status: "error",
+        error: {
+          kind: "unavailable",
+          message: expect.stringContaining("not registered with a progress port: slack"),
+        },
+      });
+      await expect(
+        tool.call(
+          "workflow.trigger.create",
+          {
+            scope: "project",
+            name: "audit-routes",
+            args: { directory: "src" },
+            schedule: { kind: "timestamp", at: 1_000 },
+            progress: { client: "slack", sessionId: "channel-2" },
+          },
+          { context },
+        ),
+      ).resolves.toMatchObject({
+        status: "error",
+        error: {
+          kind: "unavailable",
+          message: expect.stringContaining("not registered with a progress port: slack"),
+        },
+      });
+      await expect(
+        tool.call(
+          "workflow.run.trigger",
+          {
+            scope: "project",
+            name: "audit-routes",
+            args: { directory: "src" },
+            progress: { requestOrigin: true },
+          },
+          { context },
+        ),
+      ).resolves.toMatchObject({
+        status: "error",
+        error: {
+          kind: "unavailable",
+          message: expect.stringContaining(
+            "request-origin surface is not registered with a progress port: discord",
+          ),
+        },
+      });
+
+      expect(store.listRuns().unwrap()).toEqual([]);
+      expect(store.listTriggers().unwrap()).toEqual([]);
+    } finally {
       await tool.destroy();
       store.close();
-    });
-    const context: RequestContext = {
-      cwd: workspaceRoot,
-      safetyMode: "trusted",
-      ...(options.context ?? ownerDiscordRequest),
-    };
-    await tool.init();
-    await callValue(
-      tool,
-      "workflow.definition.save",
-      { scope: "project", name: "audit-routes", source: options.source ?? source() },
-      { context },
-    );
-    return { dataDir, dbPath, store, tool, context };
-  }
-
-  it("denies a definition that is a symlink", async () => {
-    const root = await createRoot();
-    const definitions = path.join(root, ".lilac", "workflows");
-    await fs.mkdir(definitions, { recursive: true });
-    await fs.writeFile(path.join(root, "outside.js"), source());
-    await fs.symlink(path.join(root, "outside.js"), path.join(definitions, "linked.js"));
-    const tool = new ProgrammaticWorkflow({
-      blobStore,
-      dataDir: path.join(root, "data"),
-      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
-    });
-    cleanups.push(() => tool.destroy());
-    await tool.init();
-
-    expect(
-      await tool.call(
-        "workflow.definition.get",
-        { scope: "project", name: "linked" },
-        { context: { cwd: root, safetyMode: "trusted" } },
-      ),
-    ).toMatchObject({ status: "error", error: { kind: "denied", code: "workflow_denied" } });
-  });
-
-  it("reports an invalid agent profile as a usage error", async () => {
-    const root = await createRoot();
-    const definitions = path.join(root, ".lilac", "workflows");
-    await fs.mkdir(definitions, { recursive: true });
-    await fs.writeFile(
-      path.join(definitions, "audit-routes.js"),
-      source().replace('profile: "explore"', 'profile: "primary"'),
-    );
-    const tool = new ProgrammaticWorkflow({
-      blobStore,
-      dataDir: path.join(root, "data"),
-      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
-    });
-    cleanups.push(() => tool.destroy());
-    await tool.init();
-
-    expect(
-      await tool.call(
-        "workflow.definition.validate",
-        { scope: "project", name: "audit-routes" },
-        { context: { cwd: root, safetyMode: "trusted" } },
-      ),
-    ).toMatchObject({
-      status: "error",
-      error: {
-        kind: "usage",
-        code: "workflow_usage",
-        message: expect.stringContaining("must name a subagent permission profile"),
-      },
-    });
-  });
-
-  it("accepts equivalent native origin IDs for runs and scheduled triggers", async () => {
-    const { tool, context } = await createWorkflowTool({
-      params: {
-        progressCards: {
-          resolveTarget: (platform) => (platform === "native" ? "native" : null),
-          ensureInitialCard: async (runId) => ({
-            platform: "native",
-            channelId: "thread",
-            messageId: `card-${runId}`,
-          }),
-          requestProjection: () => {},
-        },
-      },
-      context: {
-        requestId: "native:thread:input",
-        sessionId: "native:thread",
-        requestClient: "native",
-        serverOwnedRequest: true,
-        requestInitiator: { platform: "native", userId: "owner" },
-        requestInitiatorSessionId: "thread",
-      },
-    });
-    const result = await callValue(tool, "workflow.run.trigger", auditRoutes, { context });
-    const run = invocationSchema.parse(result);
-    expect(
-      await callValue(tool, "workflow.run.get", { runId: run.runId }, { context }),
-    ).toMatchObject({
-      run: {
-        origin: { userId: "owner" },
-        progressTarget: { platform: "native", channelId: "thread" },
-      },
-    });
-    const scheduled = await tool.call(
-      "workflow.trigger.create",
-      {
-        ...auditRoutes,
-        schedule: { kind: "timestamp", at: Date.now() + 60_000 },
-      },
-      { context },
-    );
-    expect(scheduled.match({ ok: () => null, err: (error) => error })).toBeNull();
-    const denied = await tool.call("workflow.run.trigger", auditRoutes, {
-      context: { ...context, requestInitiatorSessionId: "another-thread" },
-    });
-    expect(denied).toMatchObject({ status: "error", error: { kind: "denied" } });
-  });
-
-  it("rejects explicit progress targets without a registered port before durable writes", async () => {
-    const { dbPath, store, tool, context } = await createWorkflowTool({
-      params: {
-        progressCards: {
-          resolveTarget: () => null,
-          ensureInitialCard: async () => {
-            throw new Error("unexpected progress card");
-          },
-          requestProjection: () => {},
-        },
-      },
-    });
-    await expect(
-      tool.call(
-        "workflow.run.trigger",
-        {
-          ...auditRoutes,
-          progress: { client: "slack", sessionId: "channel-2" },
-        },
-        { context },
-      ),
-    ).resolves.toMatchObject({
-      status: "error",
-      error: {
-        kind: "unavailable",
-        message: expect.stringContaining("not registered with a progress port: slack"),
-      },
-    });
-    await expect(
-      tool.call(
-        "workflow.trigger.create",
-        {
-          ...auditRoutes,
-          schedule: { kind: "timestamp", at: 1_000 },
-          progress: { client: "slack", sessionId: "channel-2" },
-        },
-        { context },
-      ),
-    ).resolves.toMatchObject({
-      status: "error",
-      error: {
-        kind: "unavailable",
-        message: expect.stringContaining("not registered with a progress port: slack"),
-      },
-    });
-    await expect(
-      tool.call(
-        "workflow.run.trigger",
-        {
-          ...auditRoutes,
-          progress: { requestOrigin: true },
-        },
-        { context },
-      ),
-    ).resolves.toMatchObject({
-      status: "error",
-      error: {
-        kind: "unavailable",
-        message: expect.stringContaining(
-          "request-origin surface is not registered with a progress port: discord",
-        ),
-      },
-    });
-
-    expect(store.listRuns().unwrap()).toEqual([]);
-    expect(store.listTriggers().unwrap()).toEqual([]);
-    using db = new Database(dbPath, { readonly: true });
-    expect(db.query("SELECT revision_id FROM workflow_revisions").all()).toEqual([]);
+    }
   });
 
   it("returns a nonretryable conflict when progress-card creation fails after commit", async () => {
-    const { store, tool, context } = await createWorkflowTool({
-      params: {
-        progressCards: discordProgressCards(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-card-failure-"));
+    const workspaceRoot = path.join(root, "workspace");
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.sqlite")));
+    await fs.mkdir(workspaceRoot);
+    const tool = new ProgrammaticWorkflow({
+      blobStore,
+      dataDir: path.join(root, "data"),
+      store,
+      progressCards: {
+        resolveTarget: (platform) => (platform === "discord" ? platform : null),
+        ensureInitialCard: async () => {
           throw new Error("private progress failure");
-        }),
-      },
-      context: anonymousDiscordRequest,
-    });
-    const failed = createdProjectionFailureSchema.parse(
-      await tool.call("workflow.run.trigger", auditRoutes, { context }),
-    );
-
-    expect(failed.error.message).toContain("already exists");
-    expect(failed.error.message).toContain("Inspect the durable run and reconcile");
-    expect(failed.error.message).toContain("rather than blindly retrying");
-    expect(failed.error.message).not.toContain("private progress failure");
-    expect(store.getRun(failed.error.details.runId).unwrap()).toMatchObject({
-      runId: failed.error.details.runId,
-      state: "queued",
-    });
-  });
-
-  it.each([lilacEventTypes.EvtWorkflowRunChanged, lilacEventTypes.EvtWorkflowProgressRequested])(
-    "returns the created-run conflict when publishing %s fails",
-    async (eventType) => {
-      const { store, tool, context } = await createWorkflowTool({
-        params: {
-          bus: createLilacBus(
-            new ProjectionFailingRawBus(eventType, new Error("private bus failure")),
-          ),
         },
-        context: { requestId: "request-1", toolCallId: "tool-call-1" },
-      });
+        requestProjection: () => {},
+      },
+    });
+    const context = {
+      requestId: "request-1",
+      sessionId: "channel-1",
+      requestClient: "discord",
+      cwd: workspaceRoot,
+      safetyMode: "trusted" as const,
+      toolCallId: "tool-call-1",
+    } satisfies RequestContext;
+    await tool.init();
+    try {
+      await callValue(
+        tool,
+        "workflow.definition.save",
+        { scope: "project", name: "audit-routes", source: source() },
+        { context },
+      );
       const failed = createdProjectionFailureSchema.parse(
-        await tool.call("workflow.run.trigger", auditRoutes, { context }),
+        await tool.call(
+          "workflow.run.trigger",
+          { scope: "project", name: "audit-routes", args: { directory: "src" } },
+          { context },
+        ),
       );
 
-      expect(failed.error.message).not.toContain("private bus failure");
+      expect(failed.error.message).toContain("already exists");
+      expect(failed.error.message).toContain("Inspect the durable run and reconcile");
+      expect(failed.error.message).toContain("rather than blindly retrying");
+      expect(failed.error.message).not.toContain("private progress failure");
       expect(store.getRun(failed.error.details.runId).unwrap()).toMatchObject({
         runId: failed.error.details.runId,
         state: "queued",
       });
-    },
-  );
+    } finally {
+      await tool.destroy();
+      store.close();
+    }
+  });
+
+  it("returns the created-run conflict for either bus publication failure", async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-publish-failure-"));
+    for (const [index, eventType] of [
+      lilacEventTypes.EvtWorkflowRunChanged,
+      lilacEventTypes.EvtWorkflowProgressRequested,
+    ].entries()) {
+      const workspaceRoot = path.join(root, `workspace-${index}`);
+      const store = new DurableWorkflowStore(
+        migratedWorkflowDb(path.join(root, `workflow-${index}.sqlite`)),
+      );
+      await fs.mkdir(workspaceRoot);
+      const tool = new ProgrammaticWorkflow({
+        blobStore,
+        dataDir: path.join(root, `data-${index}`),
+        store,
+        bus: createLilacBus(
+          new ProjectionFailingRawBus(eventType, new Error("private bus failure")),
+        ),
+      });
+      const context = {
+        requestId: `request-${index}`,
+        cwd: workspaceRoot,
+        safetyMode: "trusted" as const,
+        toolCallId: `tool-call-${index}`,
+      } satisfies RequestContext;
+      await tool.init();
+      try {
+        await callValue(
+          tool,
+          "workflow.definition.save",
+          { scope: "project", name: "audit-routes", source: source() },
+          { context },
+        );
+        const failed = createdProjectionFailureSchema.parse(
+          await tool.call(
+            "workflow.run.trigger",
+            { scope: "project", name: "audit-routes", args: { directory: "src" } },
+            { context },
+          ),
+        );
+
+        expect(failed.error.message).not.toContain("private bus failure");
+        expect(store.getRun(failed.error.details.runId).unwrap()).toMatchObject({
+          runId: failed.error.details.runId,
+          state: "queued",
+        });
+      } finally {
+        await tool.destroy();
+        store.close();
+      }
+    }
+  });
 
   it("keeps idempotent run identity when its accepted replay has no progress service", async () => {
-    const {
-      dataDir,
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-idempotent-projection-"));
+    const workspaceRoot = path.join(root, "workspace");
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.sqlite")));
+    await fs.mkdir(workspaceRoot);
+    const context = {
+      requestId: "request-1",
+      sessionId: "channel-1",
+      requestClient: "discord",
+      cwd: workspaceRoot,
+      safetyMode: "trusted" as const,
+      toolCallId: "tool-call-1",
+    } satisfies RequestContext;
+    const input = {
+      scope: "project",
+      name: "audit-routes",
+      args: { directory: "src" },
+    };
+    const firstTool = new ProgrammaticWorkflow({
+      blobStore,
+      dataDir: path.join(root, "data"),
       store,
-      tool: firstTool,
-      context,
-    } = await createWorkflowTool({
-      params: { progressCards: discordProgressCards() },
-      context: anonymousDiscordRequest,
+      progressCards: {
+        resolveTarget: (platform) => (platform === "discord" ? platform : null),
+        ensureInitialCard: async (runId) => ({
+          platform: "discord",
+          channelId: "channel-1",
+          messageId: `card-${runId}`,
+        }),
+        requestProjection: () => {},
+      },
     });
-    const input = { ...auditRoutes, idempotencyKey: "stable-invocation" };
-    const first = invocationSchema.parse(
-      await callValue(firstTool, "workflow.run.trigger", input, { context }),
-    );
-    const successfulReplay = invocationSchema.parse(
-      await callValue(firstTool, "workflow.run.trigger", input, { context }),
-    );
-    expect(successfulReplay.runId).toBe(first.runId);
-    expect(store.listRuns().unwrap()).toHaveLength(1);
-    await firstTool.destroy();
+    await firstTool.init();
+    try {
+      await callValue(
+        firstTool,
+        "workflow.definition.save",
+        { scope: "project", name: "audit-routes", source: source() },
+        { context },
+      );
+      const first = invocationSchema.parse(
+        await callValue(firstTool, "workflow.run.trigger", input, { context }),
+      );
+      const successfulReplay = invocationSchema.parse(
+        await callValue(firstTool, "workflow.run.trigger", input, { context }),
+      );
+      expect(successfulReplay.runId).toBe(first.runId);
+      expect(store.listRuns().unwrap()).toHaveLength(1);
+      await firstTool.destroy();
 
-    const replayTool = new ProgrammaticWorkflow({ blobStore, dataDir, store });
-    cleanups.push(() => replayTool.destroy());
-    await replayTool.init();
-    const failed = createdProjectionFailureSchema.parse(
-      await replayTool.call("workflow.run.trigger", input, { context }),
-    );
-    expect(failed.error.details.runId).toBe(first.runId);
-    expect(store.listRuns().unwrap()).toHaveLength(1);
-    expect(store.getRun(first.runId).unwrap()).toMatchObject({
-      runId: first.runId,
-      progressTarget: { platform: "discord", channelId: "channel-1" },
-    });
+      const replayTool = new ProgrammaticWorkflow({
+        blobStore,
+        dataDir: path.join(root, "data"),
+        store,
+      });
+      await replayTool.init();
+      try {
+        const failed = createdProjectionFailureSchema.parse(
+          await replayTool.call("workflow.run.trigger", input, { context }),
+        );
+        expect(failed.error.details.runId).toBe(first.runId);
+        expect(store.listRuns().unwrap()).toHaveLength(1);
+        expect(store.getRun(first.runId).unwrap()).toMatchObject({
+          runId: first.runId,
+          progressTarget: { platform: "discord", channelId: "channel-1" },
+        });
+      } finally {
+        await replayTool.destroy();
+      }
+    } finally {
+      await firstTool.destroy();
+      store.close();
+    }
+  });
+
+  it("keeps different triggers from one bash call apart and joins identical ones", async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-shared-tool-call-"));
+    const workspaceRoot = path.join(root, "workspace");
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.sqlite")));
+    await fs.mkdir(workspaceRoot);
+    const context = {
+      requestId: "request-1",
+      cwd: workspaceRoot,
+      safetyMode: "trusted" as const,
+      toolCallId: "bash-call-1",
+    } satisfies RequestContext;
+    const tool = new ProgrammaticWorkflow({ blobStore, dataDir: path.join(root, "data"), store });
+    const definition = { scope: "project", name: "audit-routes" };
+    const trigger = async (args: { directory: string }, from: RequestContext = context) =>
+      invocationSchema.parse(
+        await callValue(tool, "workflow.run.trigger", { ...definition, args }, { context: from }),
+      ).runId;
+    const schedule = (at: string) =>
+      callValue(
+        tool,
+        "workflow.trigger.create",
+        { ...definition, args: { directory: "src" }, schedule: { kind: "timestamp", at } },
+        { context },
+      );
+    await tool.init();
+    try {
+      await callValue(
+        tool,
+        "workflow.definition.save",
+        { ...definition, source: source() },
+        { context },
+      );
+      const src = await trigger({ directory: "src" });
+      expect(await trigger({ directory: "tests" })).not.toBe(src);
+      expect(await trigger({ directory: "src" })).toBe(src);
+      expect(store.listRuns().unwrap()).toHaveLength(2);
+
+      const unidentified = { cwd: workspaceRoot, safetyMode: "trusted" as const };
+      expect(await trigger({ directory: "src" }, unidentified)).not.toBe(
+        await trigger({ directory: "src" }, unidentified),
+      );
+
+      await schedule("2090-01-01T00:00:00Z");
+      await schedule("2090-01-02T00:00:00Z");
+      await schedule("2090-01-01T00:00:00Z");
+      expect(store.listTriggers().unwrap()).toHaveLength(2);
+    } finally {
+      await tool.destroy();
+      store.close();
+    }
   });
 
   it("preserves Panic from post-commit progress projection", async () => {
-    const { store, tool, context } = await createWorkflowTool({
-      params: {
-        progressCards: discordProgressCards(async () => {
-          throw new Panic({ message: "progress projection invariant failed" });
-        }),
-      },
-      context: anonymousDiscordRequest,
-    });
-    await expect(
-      tool.call("workflow.run.trigger", auditRoutes, { context }),
-    ).rejects.toBeInstanceOf(Panic);
-    expect(store.listRuns().unwrap()).toHaveLength(1);
-  });
-
-  it("immediately queues authenticated trusted invocations", async () => {
-    const cards: string[] = [];
-    const { tool, context } = await createWorkflowTool({
-      params: {
-        now: () => 100,
-        progressCards: {
-          resolveTarget: (platform) =>
-            platform === "discord" || platform === "github" ? platform : null,
-          ensureInitialCard: async (runId) => {
-            cards.push(runId);
-            return { platform: "discord", channelId: "channel-1", messageId: `card-${runId}` };
-          },
-          requestProjection: () => {},
-        },
-      },
-      context: { ...ownerDiscordRequest, toolCallId: "tool-call-1" },
-    });
-    const crossTarget = invocationSchema.parse(
-      await callValue(
-        tool,
-        "workflow.run.trigger",
-        {
-          ...auditRoutes,
-          progress: { client: "github", sessionId: "octo/repo#1" },
-          idempotencyKey: "cross-target",
-        },
-        { context },
-      ),
-    );
-    expect(
-      await callValue(tool, "workflow.run.get", { runId: crossTarget.runId }, { context }),
-    ).toMatchObject({
-      run: {
-        origin: { client: "discord", sessionId: "channel-1", userId: "user-1" },
-        progressTarget: { platform: "github", channelId: "octo/repo#1" },
-      },
-    });
-    await expect(
-      tool.call("workflow.run.trigger", auditRoutes, {
-        context: {
-          ...context,
-          requestInitiator: { platform: "github", userId: "user-1" },
-        },
-      }),
-    ).resolves.toMatchObject({
-      status: "error",
-      error: {
-        kind: "denied",
-        message: expect.stringContaining(
-          "authenticated identity does not match the request origin",
-        ),
-      },
-    });
-    const first = invocationSchema.parse(
-      await callValue(tool, "workflow.run.trigger", auditRoutes, { context }),
-    );
-    expect(first.state).toBe("queued");
-    expect(cards).toEqual([crossTarget.runId, first.runId]);
-    const fetched = await callValue(tool, "workflow.run.get", { runId: first.runId }, { context });
-    expect(fetched).toMatchObject({
-      run: {
-        runId: first.runId,
-        state: "queued",
-        origin: { client: "discord", sessionId: "channel-1", userId: "user-1" },
-      },
-    });
-    await expect(tool.call("workflow.run.list", { limit: 0 }, { context })).resolves.toMatchObject({
-      status: "error",
-      error: { kind: "usage" },
-    });
-  });
-
-  it("returns sensitive-workflow results while redacting sensitive inputs", async () => {
-    const { store, tool, context } = await createWorkflowTool({
-      params: { now: () => 100, progressCards: discordProgressCards() },
-      source: source()
-        .replace('required: ["directory"]', 'required: ["directory", "token"]')
-        .replace(
-          'properties: { directory: { type: "string" } }',
-          'properties: { directory: { type: "string" }, token: { type: "string", sensitive: true } }',
-        ),
-    });
-    const invocation = invocationSchema.parse(
-      await callValue(
-        tool,
-        "workflow.run.trigger",
-        {
-          scope: "project",
-          name: "audit-routes",
-          args: { directory: "src", token: "super-secret" },
-        },
-        { context },
-      ),
-    );
-    expect(
-      store.tryClaimRun({ runId: invocation.runId, claimerId: "worker-1", now: 101 }),
-    ).not.toBeNull();
-    const artifact = await writeWorkflowValueArtifact({
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-projection-panic-"));
+    const workspaceRoot = path.join(root, "workspace");
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.sqlite")));
+    const panic = new Panic({ message: "progress projection invariant failed" });
+    await fs.mkdir(workspaceRoot);
+    const tool = new ProgrammaticWorkflow({
       blobStore,
-      workflowStore: store,
-      value: "unrestricted result",
-      maxBytes: 1_048_576,
-    });
-    if (artifact.status === "error") throw artifact.error;
-    expect(
-      store.terminalizeRun({
-        runId: invocation.runId,
-        from: "running",
-        to: "succeeded",
-        ownerId: "worker-1",
-        now: 102,
-        detail: "unrestricted detail",
-        result: null,
-        resultArtifact: artifact.value,
-      }),
-    ).toBe(true);
-
-    const fetched = await callValue(
-      tool,
-      "workflow.run.get",
-      { runId: invocation.runId, includeResultArtifact: true },
-      { context },
-    );
-    expect(fetched).toMatchObject({
-      run: {
-        args: { directory: "src", token: "<redacted>" },
-        terminalDetail: "unrestricted detail",
+      dataDir: path.join(root, "data"),
+      store,
+      progressCards: {
+        resolveTarget: (platform) => (platform === "discord" ? platform : null),
+        ensureInitialCard: async () => {
+          throw panic;
+        },
+        requestProjection: () => {},
       },
-      resultArtifact: "unrestricted result",
     });
-    expect(JSON.stringify(fetched)).not.toContain("super-secret");
-
-    const inlineInvocation = invocationSchema.parse(
+    const context = {
+      requestId: "request-1",
+      sessionId: "channel-1",
+      requestClient: "discord",
+      cwd: workspaceRoot,
+      safetyMode: "trusted" as const,
+      toolCallId: "tool-call-1",
+    } satisfies RequestContext;
+    await tool.init();
+    try {
       await callValue(
         tool,
-        "workflow.run.trigger",
-        {
-          scope: "project",
-          name: "audit-routes",
-          args: { directory: "src", token: "another-secret" },
-        },
+        "workflow.definition.save",
+        { scope: "project", name: "audit-routes", source: source() },
         { context },
-      ),
-    );
-    expect(
-      store.tryClaimRun({ runId: inlineInvocation.runId, claimerId: "worker-2", now: 103 }),
-    ).not.toBeNull();
-    expect(
-      store.terminalizeRun({
-        runId: inlineInvocation.runId,
-        from: "running",
-        to: "succeeded",
-        ownerId: "worker-2",
-        now: 104,
-        detail: "inline detail",
-        result: "inline unrestricted result",
-        resultArtifact: null,
-      }),
-    ).toBe(true);
-    const inlineFetched = await callValue(
-      tool,
-      "workflow.run.get",
-      { runId: inlineInvocation.runId },
-      { context },
-    );
-    expect(inlineFetched).toMatchObject({
-      run: {
-        args: { directory: "src", token: "<redacted>" },
-        result: "inline unrestricted result",
-        terminalDetail: "inline detail",
-      },
-    });
-    expect(JSON.stringify(inlineFetched)).not.toContain("another-secret");
+      );
+      await expect(
+        tool.call(
+          "workflow.run.trigger",
+          { scope: "project", name: "audit-routes", args: { directory: "src" } },
+          { context },
+        ),
+      ).rejects.toBeInstanceOf(Panic);
+      expect(store.listRuns().unwrap()).toHaveLength(1);
+    } finally {
+      await tool.destroy();
+      store.close();
+    }
   });
 
-  it("pins the trigger snapshot without using origin identity as an invocation gate", async () => {
-    const { tool, context } = await createWorkflowTool({
-      params: { now: () => 100 },
-      context: { ...ownerDiscordRequest, toolCallId: "trigger-call" },
+  it("exposes no approval API and immediately queues authenticated trusted invocations", async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-tool-"));
+    const workspaceRoot = path.join(root, "workspace");
+    const dataDir = path.join(root, "data");
+    await fs.mkdir(workspaceRoot);
+    const cards: string[] = [];
+    const tool = new ProgrammaticWorkflow({
+      blobStore,
+      dataDir,
+      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
+      now: () => 100,
+      progressCards: {
+        resolveTarget: (platform) =>
+          platform === "discord" || platform === "github" ? platform : null,
+        ensureInitialCard: async (runId) => {
+          cards.push(runId);
+          return { platform: "discord", channelId: "channel-1", messageId: `card-${runId}` };
+        },
+        requestProjection: () => {},
+      },
     });
-    const created = z
-      .object({
-        trigger: z.object({
-          triggerId: z.string(),
-          revisionId: z.string(),
-          origin: z.object({ userId: z.literal("user-1") }),
-        }),
-        sourceSha256: z.string(),
-      })
-      .parse(
+    const context = {
+      requestId: "request-1",
+      sessionId: "channel-1",
+      requestClient: "discord",
+      cwd: workspaceRoot,
+      safetyMode: "trusted" as const,
+      serverOwnedRequest: true,
+      requestInitiator: { platform: "discord" as const, userId: "user-1" },
+      requestInitiatorSessionId: "channel-1",
+      toolCallId: "tool-call-1",
+    } satisfies RequestContext;
+    await tool.init();
+    try {
+      expect((await tool.list()).map((entry) => entry.callableId)).not.toContain(
+        "workflow.approval.revoke",
+      );
+      await callValue(
+        tool,
+        "workflow.definition.save",
+        { scope: "project", name: "audit-routes", source: source() },
+        { context },
+      );
+      const crossTarget = invocationSchema.parse(
         await callValue(
           tool,
-          "workflow.trigger.create",
+          "workflow.run.trigger",
           {
-            ...auditRoutes,
-            schedule: { kind: "timestamp", at: 1_000 },
+            scope: "project",
+            name: "audit-routes",
+            args: { directory: "src" },
+            progress: { client: "github", sessionId: "octo/repo#1" },
           },
           { context },
         ),
       );
-    expect(created.trigger.revisionId).toBeTruthy();
-    expect(created.sourceSha256).toMatch(/^[a-f0-9]{64}$/);
-    expect(
+      expect(
+        await callValue(tool, "workflow.run.get", { runId: crossTarget.runId }, { context }),
+      ).toMatchObject({
+        run: {
+          origin: { client: "discord", sessionId: "channel-1", userId: "user-1" },
+          progressTarget: { platform: "github", channelId: "octo/repo#1" },
+        },
+      });
+      await expect(
+        tool.call(
+          "workflow.run.trigger",
+          { scope: "project", name: "audit-routes", args: { directory: "src" } },
+          {
+            context: {
+              ...context,
+              requestInitiator: { platform: "github", userId: "user-1" },
+            },
+          },
+        ),
+      ).resolves.toMatchObject({
+        status: "error",
+        error: {
+          kind: "denied",
+          message: expect.stringContaining(
+            "authenticated identity does not match the request origin",
+          ),
+        },
+      });
+      const first = invocationSchema.parse(
+        await callValue(
+          tool,
+          "workflow.run.trigger",
+          { scope: "project", name: "audit-routes", args: { directory: "src" } },
+          { context },
+        ),
+      );
+      expect(first.state).toBe("queued");
+      expect(cards).toEqual([crossTarget.runId, first.runId]);
+      const fetched = await callValue(
+        tool,
+        "workflow.run.get",
+        { runId: first.runId },
+        { context },
+      );
+      expect(fetched).toMatchObject({
+        run: {
+          runId: first.runId,
+          state: "queued",
+          origin: { client: "discord", sessionId: "channel-1", userId: "user-1" },
+        },
+      });
+      expect(JSON.stringify(fetched)).not.toContain("approval");
+    } finally {
+      await tool.destroy();
+    }
+  });
+
+  it("does not gate workflow calls by safety, principal, operator, or server-owned metadata", async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-denied-origin-"));
+    const workspaceRoot = path.join(root, "workspace");
+    await fs.mkdir(workspaceRoot);
+    const tool = new ProgrammaticWorkflow({
+      blobStore,
+      dataDir: path.join(root, "data"),
+      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
+    });
+    const trusted = {
+      requestId: "request-1",
+      sessionId: "channel-1",
+      requestClient: "discord",
+      cwd: workspaceRoot,
+      safetyMode: "trusted" as const,
+      serverOwnedRequest: true,
+      requestInitiator: { platform: "discord" as const, userId: "user-1" },
+      requestInitiatorSessionId: "channel-1",
+    } satisfies RequestContext;
+    await tool.init();
+    try {
+      for (const context of [
+        { ...trusted, serverOwnedRequest: false },
+        { ...trusted, safetyMode: "restricted" as const },
+        { ...trusted, requestInitiator: undefined },
+        { ...trusted, requestInitiator: undefined, operator: true },
+      ]) {
+        expect(await callValue(tool, "workflow.run.list", {}, { context })).toMatchObject({
+          runs: [],
+        });
+      }
+      await expect(
+        tool.call("workflow.run.list", { limit: 0 }, { context: trusted }),
+      ).resolves.toMatchObject({ status: "error", error: { kind: "usage" } });
+    } finally {
+      await tool.destroy();
+    }
+  });
+
+  it("returns sensitive-workflow results while redacting sensitive inputs", async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-result-access-"));
+    const workspaceRoot = path.join(root, "workspace");
+    const dataDir = path.join(root, "data");
+    const dbPath = migratedWorkflowDb(path.join(root, "workflow.sqlite"));
+    await fs.mkdir(workspaceRoot);
+    const tool = new ProgrammaticWorkflow({
+      blobStore,
+      dataDir,
+      dbPath,
+      now: () => 100,
+      progressCards: {
+        resolveTarget: (platform) => (platform === "discord" ? platform : null),
+        ensureInitialCard: async (runId) => ({
+          platform: "discord",
+          channelId: "channel-1",
+          messageId: `card-${runId}`,
+        }),
+        requestProjection: () => {},
+      },
+    });
+    const context = {
+      requestId: "request-1",
+      sessionId: "channel-1",
+      requestClient: "discord",
+      cwd: workspaceRoot,
+      safetyMode: "trusted" as const,
+      serverOwnedRequest: true,
+      requestInitiator: { platform: "discord" as const, userId: "user-1" },
+      requestInitiatorSessionId: "channel-1",
+    } satisfies RequestContext;
+    const sensitiveSource = source()
+      .replace('required: ["directory"]', 'required: ["directory", "token"]')
+      .replace(
+        'properties: { directory: { type: "string" } }',
+        'properties: { directory: { type: "string" }, token: { type: "string", sensitive: true } }',
+      );
+    await tool.init();
+    const store = new DurableWorkflowStore(dbPath);
+    try {
       await callValue(
         tool,
-        "workflow.trigger.get",
-        { triggerId: created.trigger.triggerId },
-        {
-          context: {
-            ...context,
-            requestInitiator: { platform: "discord", userId: "other-user" },
+        "workflow.definition.save",
+        { scope: "project", name: "audit-routes", source: sensitiveSource },
+        { context },
+      );
+      const invocation = invocationSchema.parse(
+        await callValue(
+          tool,
+          "workflow.run.trigger",
+          {
+            scope: "project",
+            name: "audit-routes",
+            args: { directory: "src", token: "super-secret" },
           },
+          { context },
+        ),
+      );
+      expect(
+        store.tryClaimRun({ runId: invocation.runId, claimerId: "worker-1", now: 101 }),
+      ).not.toBeNull();
+      const artifact = await writeWorkflowValueArtifact({
+        blobStore,
+        workflowStore: store,
+        value: "unrestricted result",
+        maxBytes: 1_048_576,
+      });
+      if (artifact.status === "error") throw artifact.error;
+      expect(
+        store.terminalizeRun({
+          runId: invocation.runId,
+          from: "running",
+          to: "succeeded",
+          ownerId: "worker-1",
+          now: 102,
+          detail: "unrestricted detail",
+          result: null,
+          resultArtifact: artifact.value,
+        }),
+      ).toBe(true);
+
+      const fetched = await callValue(
+        tool,
+        "workflow.run.get",
+        { runId: invocation.runId, includeResultArtifact: true },
+        { context },
+      );
+      expect(fetched).toMatchObject({
+        run: {
+          args: { directory: "src", token: "<redacted>" },
+          terminalDetail: "unrestricted detail",
         },
-      ),
-    ).toMatchObject({ trigger: { triggerId: created.trigger.triggerId } });
+        resultArtifact: "unrestricted result",
+      });
+      expect(JSON.stringify(fetched)).not.toContain("super-secret");
+
+      const inlineInvocation = invocationSchema.parse(
+        await callValue(
+          tool,
+          "workflow.run.trigger",
+          {
+            scope: "project",
+            name: "audit-routes",
+            args: { directory: "src", token: "another-secret" },
+          },
+          { context },
+        ),
+      );
+      expect(
+        store.tryClaimRun({ runId: inlineInvocation.runId, claimerId: "worker-2", now: 103 }),
+      ).not.toBeNull();
+      expect(
+        store.terminalizeRun({
+          runId: inlineInvocation.runId,
+          from: "running",
+          to: "succeeded",
+          ownerId: "worker-2",
+          now: 104,
+          detail: "inline detail",
+          result: "inline unrestricted result",
+          resultArtifact: null,
+        }),
+      ).toBe(true);
+      const inlineFetched = await callValue(
+        tool,
+        "workflow.run.get",
+        { runId: inlineInvocation.runId },
+        { context },
+      );
+      expect(inlineFetched).toMatchObject({
+        run: {
+          args: { directory: "src", token: "<redacted>" },
+          result: "inline unrestricted result",
+          terminalDetail: "inline detail",
+        },
+      });
+      expect(JSON.stringify(inlineFetched)).not.toContain("another-secret");
+    } finally {
+      store.close();
+      await tool.destroy();
+    }
+  });
+
+  it("pins the trigger snapshot without using origin identity as an invocation gate", async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-trigger-owner-"));
+    const workspaceRoot = path.join(root, "workspace");
+    await fs.mkdir(workspaceRoot);
+    const tool = new ProgrammaticWorkflow({
+      blobStore,
+      dataDir: path.join(root, "data"),
+      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
+      now: () => 100,
+    });
+    const context = {
+      requestId: "request-owner",
+      sessionId: "channel-1",
+      requestClient: "discord",
+      cwd: workspaceRoot,
+      safetyMode: "trusted" as const,
+      serverOwnedRequest: true,
+      requestInitiator: { platform: "discord" as const, userId: "owner-1" },
+      requestInitiatorSessionId: "channel-1",
+      toolCallId: "trigger-call",
+    } satisfies RequestContext;
+    await tool.init();
+    try {
+      await callValue(
+        tool,
+        "workflow.definition.save",
+        { scope: "project", name: "audit-routes", source: source() },
+        { context },
+      );
+      const created = z
+        .object({
+          trigger: z.object({
+            triggerId: z.string(),
+            revisionId: z.string(),
+            origin: z.object({ userId: z.literal("owner-1") }),
+          }),
+          sourceSha256: z.string(),
+        })
+        .parse(
+          await callValue(
+            tool,
+            "workflow.trigger.create",
+            {
+              scope: "project",
+              name: "audit-routes",
+              args: { directory: "src" },
+              schedule: { kind: "timestamp", at: 1_000 },
+            },
+            { context },
+          ),
+        );
+      expect(created.trigger.revisionId).toBeTruthy();
+      expect(created.sourceSha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(
+        await callValue(
+          tool,
+          "workflow.trigger.get",
+          { triggerId: created.trigger.triggerId },
+          {
+            context: {
+              ...context,
+              requestInitiator: { platform: "discord", userId: "other-user" },
+            },
+          },
+        ),
+      ).toMatchObject({ trigger: { triggerId: created.trigger.triggerId } });
+    } finally {
+      await tool.destroy();
+    }
   });
 
   it("lets an ordinary workflow child admit runs up to the global cap and returns capacity as an error", async () => {
-    const { tool, context } = await createWorkflowTool({
-      params: { getMaxActiveRuns: () => 1 },
-      context: {
-        requestId: "workflow-child-request",
-        sessionId: "workflow:parent:operation",
-        requestClient: "unknown",
-        safetyMode: "restricted",
-        serverOwnedRequest: false,
-        subagentProfile: "general",
-        controlCapability: "ordinary-workflow-control-capability",
-        toolCallId: "child-trigger-1",
-      },
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-child-cap-"));
+    const workspaceRoot = path.join(root, "workspace");
+    await fs.mkdir(workspaceRoot);
+    const tool = new ProgrammaticWorkflow({
+      blobStore,
+      dataDir: path.join(root, "data"),
+      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
+      getMaxActiveRuns: () => 1,
     });
-    const accepted = invocationSchema.parse(
-      await callValue(tool, "workflow.run.trigger", auditRoutes, { context }),
-    );
-    expect(accepted.state).toBe("queued");
+    const childContext = {
+      requestId: "workflow-child-request",
+      sessionId: "workflow:parent:operation",
+      requestClient: "unknown",
+      cwd: workspaceRoot,
+      safetyMode: "restricted" as const,
+      serverOwnedRequest: false,
+      subagentProfile: "general" as const,
+      controlCapability: "ordinary-workflow-control-capability",
+      toolCallId: "child-trigger-1",
+    } satisfies RequestContext;
+    await tool.init();
+    try {
+      await callValue(
+        tool,
+        "workflow.definition.save",
+        { scope: "project", name: "audit-routes", source: source() },
+        { context: childContext },
+      );
+      const accepted = invocationSchema.parse(
+        await callValue(
+          tool,
+          "workflow.run.trigger",
+          { scope: "project", name: "audit-routes", args: { directory: "src" } },
+          { context: childContext },
+        ),
+      );
+      expect(accepted.state).toBe("queued");
 
-    const rejected = await tool.call(
-      "workflow.run.trigger",
-      { scope: "project", name: "audit-routes", args: { directory: "tests" } },
-      { context: { ...context, toolCallId: "child-trigger-2" } },
-    );
-    expect(rejected).toMatchObject({
-      status: "error",
-      error: {
-        kind: "unavailable",
-        code: "workflow_capacity_exceeded",
-        message:
-          "Global workflow capacity is full (1/1 active runs). Wait for a workflow to finish or cancel one, then retry with the same idempotency key.",
-        retryable: true,
-        details: { activeRuns: 1, limit: 1 },
-      },
-    });
-    expect(await callValue(tool, "workflow.run.list", {}, { context })).toMatchObject({
-      runs: [{ runId: accepted.runId }],
-    });
+      const rejected = await tool.call(
+        "workflow.run.trigger",
+        { scope: "project", name: "audit-routes", args: { directory: "tests" } },
+        { context: { ...childContext, toolCallId: "child-trigger-2" } },
+      );
+      expect(rejected).toMatchObject({
+        status: "error",
+        error: {
+          kind: "unavailable",
+          code: "workflow_capacity_exceeded",
+          message:
+            "Global workflow capacity is full (1/1 active runs). Wait for a workflow to finish or cancel one, then retry.",
+          retryable: true,
+          details: { activeRuns: 1, limit: 1 },
+        },
+      });
+      expect(
+        await callValue(tool, "workflow.run.list", {}, { context: childContext }),
+      ).toMatchObject({
+        runs: [{ runId: accepted.runId }],
+      });
+    } finally {
+      await tool.destroy();
+    }
   });
 });

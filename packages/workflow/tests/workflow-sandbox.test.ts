@@ -710,6 +710,32 @@ export default defineWorkflow({
     expect(first.calls.map((call) => call.path)).toEqual(second.calls.map((call) => call.path));
   });
 
+  it("lets a workflow catch an agent that fails before the host answers parallel", async () => {
+    const workflowSource = source(`
+      const twoSteps = async () => { await agent("first step"); return await agent("second step"); };
+      let caught = null;
+      try { await parallel([agent("broken"), twoSteps()]); } catch (error) { caught = error.message; }
+      return [caught, await agent("after")];
+    `);
+    // The sandbox has seen the failure when it asks for the second step.
+    const failureSeen = Promise.withResolvers<void>();
+    const sandbox = startWorkflowSandboxResult({
+      ...compileWorkflow(workflowSource),
+      args: {},
+      onCall: async (call) => {
+        if (call.kind === "parallel") {
+          await failureSeen.promise;
+          return Result.ok(null);
+        }
+        const text = JSON.stringify(call.input);
+        if (text.includes("second step")) failureSeen.resolve();
+        if (text.includes("broken")) return Result.err(new Error("agent failed"));
+        return Result.ok(text.includes("after") ? "after" : null);
+      },
+    });
+    await expect(sandboxResult(sandbox)).resolves.toEqual(["agent failed", "after"]);
+  });
+
   it("transports reply and sleep host calls through NDJSON", async () => {
     const workflowSource = source(`
       const reply = await waitForReply({ messageId: "anchor", timeoutMs: 1000 });

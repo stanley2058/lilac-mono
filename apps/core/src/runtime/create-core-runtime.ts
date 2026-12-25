@@ -88,8 +88,11 @@ import {
   createCoreRequestDelivery,
   createDurableCoreRequestBus,
   createLilacBusRequestDeliveryPublisher,
+  createRequestDeadLetters,
   createRequestDeliveryPostCommitObserver,
+  startRequestPublicationRetry,
   type CoreRequestOutputMetadata,
+  type RequestPublicationRetry,
 } from "@stanley2058/lilac-request-delivery";
 import {
   DiscordRequestDeliveryFailed,
@@ -405,6 +408,7 @@ export type CoreRuntimeStopPass = "none" | "full" | "residual-router";
 
 export const CORE_BLOB_STORE_CLEANUP_SLICE_MS = 1_000;
 const CORE_REQUEST_DELIVERY_MAINTENANCE_INTERVAL_MS = 60_000;
+const PUBLICATION_RETRY_STOP_DEADLINE_MS = 1_000;
 
 export function scheduleCoreBlobStoreClose(params: {
   readonly hardDeadlineAtMs: number;
@@ -904,6 +908,13 @@ export async function createCoreRuntime(
     observeTransportCommit: (requestDeliveryId, streamId) =>
       requestDeliveryCoordinator.observeTransportCommit(requestDeliveryId, streamId),
   });
+  const agentRunnerSubscriptionId = subId(subscriptionPrefix, "agent-runner");
+  const requestDeadLetters = createRequestDeadLetters({
+    store: requestDeliveryCreation.value.store,
+    coordinator: requestDeliveryCoordinator,
+    runnerSubscriptionId: agentRunnerSubscriptionId,
+    logger: requestDeliveryLogger,
+  });
 
   const redisUrl = env.redisUrl;
   let eventBusSetup: CoreEventBusSetupOutcome;
@@ -928,6 +939,7 @@ export async function createCoreRuntime(
       logger,
       reportFatalError,
       postCommitObserver: requestDeliveryPostCommitObserver,
+      settleDeadLetter: requestDeadLetters.settle,
     });
   }
   if (eventBusSetup.kind === "panic") {
@@ -1096,6 +1108,7 @@ export async function createCoreRuntime(
   });
   let requestDeliveryMaintenanceTimer: ReturnType<typeof setInterval> | null = null;
   let requestDeliveryMaintenanceOperation: Promise<void> | null = null;
+  let requestPublicationRetry: RequestPublicationRetry | null = null;
 
   async function maintainMcpFiles(): Promise<void> {
     const unfinished = requestDeliveryStore?.listUnfinishedRequestIds();
@@ -1548,6 +1561,12 @@ export async function createCoreRuntime(
           if (preparedRecoveryFailure) {
             return startFailed(preparedRecoveryFailure, "Core request publication recovery failed");
           }
+          requestPublicationRetry = startRequestPublicationRetry({
+            coordinator: requestDeliveryCoordinator,
+            publisher: requestDeliveryPublisher,
+            logger: requestDeliveryLogger,
+            reportFatalPanic: reportFatalError,
+          });
           // Expires idle threads before a new message can make them active again.
           activeTranscriptStore.applyRetention();
           const initialTranscriptBlobMaintenance =
@@ -2176,8 +2195,6 @@ export async function createCoreRuntime(
               surfaceAdapterResolver: registry.adapterResolver(),
               threadControl: registry.threadControlResolver(),
               subagentSnapshots: () => stopAgentRunner ?? undefined,
-              requestDeliveryKnown: (id) =>
-                requestDeliveryStore?.load(id).match({ ok: () => true, err: () => false }) ?? false,
               getConfig: () => getCoreConfig(),
               discovery: discoveryService ?? undefined,
               nativeSearch: nativeRuntime?.search,
@@ -2386,7 +2403,7 @@ export async function createCoreRuntime(
               });
             },
             ...(agentRunJournal ? { agentRunJournal } : {}),
-            subscriptionId: subId(subscriptionPrefix, "agent-runner"),
+            subscriptionId: agentRunnerSubscriptionId,
             reportFatalPanic: reportFatalError,
             pluginManager,
             customCommands,
@@ -2458,6 +2475,7 @@ export async function createCoreRuntime(
             },
           });
           stopAgentRunner = startedAgentRunner;
+          requestDeadLetters.attach(startedAgentRunner.endDeadLetteredRequest);
           if (nativeRuntime) {
             nativeRuntimeResultToHost(await nativeRuntime.recoverOperator());
             nativeRuntimeResultToHost(await nativeRuntime.execution.recoverMutations());
@@ -2795,6 +2813,13 @@ export async function createCoreRuntime(
             gracefulMaintenanceOperation ? () => gracefulMaintenanceOperation : undefined,
           );
           requestDeliveryMaintenanceOperation = null;
+          await safe(
+            "graceful.requestPublicationRetry.stop",
+            () =>
+              requestPublicationRetry?.stop({ deadlineMs: PUBLICATION_RETRY_STOP_DEADLINE_MS }) ??
+              Promise.resolve(),
+          );
+          requestPublicationRetry = null;
 
           const gracefulHeartbeat = stopHeartbeat;
           await cleanup.runOutcome(
@@ -2954,6 +2979,13 @@ export async function createCoreRuntime(
         maintenanceOperation ? () => maintenanceOperation : undefined,
       );
       requestDeliveryMaintenanceOperation = null;
+      await safe(
+        "requestPublicationRetry.stop",
+        () =>
+          requestPublicationRetry?.stop({ deadlineMs: PUBLICATION_RETRY_STOP_DEADLINE_MS }) ??
+          Promise.resolve(),
+      );
+      requestPublicationRetry = null;
       await safe("redisHealthPing.close", async () => redisHealthPing.close());
       await safe("bus.close", async () => {
         adaptCoreEventBusCleanupResultToHost(await captureCoreEventBusCleanup({ redis, raw, bus }));

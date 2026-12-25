@@ -14,7 +14,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { writeFileAtomic, type AtomicFileWriteOptions } from "../atomic-file";
-import { closeFault, replacedDirectoryFault, writeFault } from "./helpers/file-write-fault";
+import { Panic } from "better-result";
+import {
+  faultAfterSync,
+  closeFault,
+  replacedDirectoryFault,
+  writeFault,
+} from "./helpers/file-write-fault";
 
 let root: string;
 beforeEach(async () => {
@@ -33,6 +39,17 @@ async function writeError(file: string, options: AtomicFileWriteOptions) {
 }
 
 describe("writeFileAtomic", () => {
+  it("removes the temporary file before propagating a panic", async () => {
+    const panic = new Panic({ message: "sync panic" });
+    using _fault = faultAfterSync(() => {
+      throw panic;
+    });
+    await expect(writeFileAtomic(path.join(root, "config"), "next", { mode: 0o600 })).rejects.toBe(
+      panic,
+    );
+    expect(await readdir(root)).toEqual([]);
+  });
+
   it("replaces contents and mode and leaves no temporary file", async () => {
     const file = path.join(root, "config.yaml");
     await writeFile(file, "previous", { mode: 0o644 });

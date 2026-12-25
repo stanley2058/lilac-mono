@@ -104,6 +104,8 @@ export type JobProcess = {
   readonly exited: Promise<number>;
   /** Never rejects. */
   readonly outputEnded: Promise<JobCaptureOutcome>;
+  /** Foreground Bash hands over its readers with the command, including any child writers. */
+  readonly stopCapture?: () => void;
 };
 
 export type AdoptJobInput = {
@@ -791,7 +793,10 @@ export class JobService {
       job,
       timeoutMs,
       terminate: () => signalProcessGroup(process.pid, "SIGTERM"),
-      kill: () => signalProcessGroup(process.pid, "SIGKILL"),
+      kill: () => {
+        signalProcessGroup(process.pid, "SIGKILL");
+        process.stopCapture?.();
+      },
       supervise: (running) => this.#superviseProcess({ job, running, process, log }),
     });
   }
@@ -844,6 +849,8 @@ export class JobService {
   }): Promise<void> {
     const { job, running, process, log } = input;
     const exitCode = await process.exited;
+    // A handed-off shell may already have exited. Its children still own the output until EOF.
+    if (process.stopCapture) await process.outputEnded;
     if (running.deadlineTimer) clearTimeout(running.deadlineTimer);
 
     // Children left behind by the command hold its pipes open and would keep running unowned.

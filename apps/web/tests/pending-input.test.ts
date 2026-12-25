@@ -188,6 +188,27 @@ test("a retry delivered as steering does not retain an optimistic turn", async (
   expect(f.removed()).toBe(true);
 });
 
+test("a restored prompt shows as a turn only once Core has queued it", async () => {
+  const f = fixture();
+  f.entry().restored = { opensTurn: true };
+  f.outcomes.push({ ...accepted, receipt: { ...accepted.receipt, turnId: "turn" } });
+  await f.send();
+  expect(f.removed()).toBe(false);
+  expect(f.entry()).toMatchObject({ state: "accepted", optimisticSlotIds: [] });
+  expect(f.entry().restored).toBeUndefined();
+});
+
+test("a restored send whose turn was removed meanwhile does not wait for it", async () => {
+  const f = fixture();
+  f.entry().restored = { opensTurn: true };
+  f.outcomes.push({
+    ...accepted,
+    receipt: { ...accepted.receipt, turnId: "removed", state: "canceled" },
+  });
+  await f.send();
+  expect(f.removed()).toBe(true);
+});
+
 test("patching pending inputs returns a new map and leaves the rendered one intact", () => {
   const entry = fixture().entry();
   const rendered = new Map([

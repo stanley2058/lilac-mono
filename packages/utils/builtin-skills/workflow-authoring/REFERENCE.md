@@ -62,8 +62,7 @@ Timestamp trigger input:
   "scope": "auto",
   "name": "audit-routes",
   "args": { "directory": "src" },
-  "schedule": { "kind": "timestamp", "at": "2030-01-01T00:00:00Z" },
-  "idempotencyKey": "audit-routes-2030"
+  "schedule": { "kind": "timestamp", "at": "2030-01-01T00:00:00Z" }
 }
 ```
 

@@ -1,6 +1,14 @@
 import type { AgentIdentity, NativeUser as DisplayUser } from "@stanley2058/lilac-client-protocol";
 import type { NativeUser } from "./codec";
 
+export function nativeOutputEventId(
+  requestId: string,
+  attemptId: string,
+  sequence: number,
+): string {
+  return JSON.stringify([requestId, attemptId, sequence]);
+}
+
 export function agentIdentity(user: NativeUser): AgentIdentity {
   return {
     id: "lilac",

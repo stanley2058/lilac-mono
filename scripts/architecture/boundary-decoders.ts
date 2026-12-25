@@ -201,7 +201,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "decodeRedisOldestPendingIdle",
       "decodeRedisRangeResponse",
       "decodeSubscriptionMaintenance",
-      "decodeRedisCleanupPendingPresence",
     ],
     "packages/execution/src/ssh/remote-filesystem-host.ts": ["decodeRemoteRunnerEnvelope"],
     "packages/fs/src/ripgrep.ts": ["decodeRipgrepMatchLine"],
@@ -255,6 +254,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "decodeBootstrap",
       "decodeDraft",
       "decodeDraftRow",
+      "decodeSendRow",
       "localDraftId",
       "decodeStoredBytes",
       "decodeThreadUsage",
@@ -400,6 +400,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "startBusAgentRunner.drainSessionQueue.decideIdleRecovery",
       "getSubagentOkFromResult",
       "decodeDeferredSubagentAcceptedResult",
+      "closeLegacyDeferredSubagentCalls",
     ],
     "apps/core/src/surface/bridge/bus-agent-runner/auto-inject-thread-search.ts": [
       "collectAutoInjectedEntryIds",
@@ -568,6 +569,7 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/conversation-memory/src/thread-materializer-worker.ts": [
       "startConversationThreadMaterializer.configureWorker.<callback>@1",
     ],
+    "packages/event-bus/event-bus-failure.ts": ["isEventBusUnavailable"],
     "packages/conversation-memory/src/thread-service.ts": [
       "signalConversationThreadDefect",
       "classifyConversationThreadGenerationFailure",

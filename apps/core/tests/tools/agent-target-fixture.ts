@@ -47,7 +47,6 @@ type SeedRunInput = {
     parentSessionId: string;
     parentRequestId?: string;
     sessionName?: string;
-    childRequestId?: string;
     title?: string;
   };
   finished?: { result: string };
@@ -118,7 +117,7 @@ export function createTargetFixture() {
             parentSessionId: subagent.parentSessionId,
             parentRequestClient: "native",
             parentToolCallId: `spawn-${input.id}`,
-            childRequestId: subagent.childRequestId ?? `child-${input.id}`,
+            childRequestId: `child-${input.id}`,
             childSessionId: `sub:${subagent.parentSessionId}:named:${sessionName}`,
             profile: "full",
             sessionName,
@@ -171,6 +170,40 @@ export function createTargetFixture() {
     };
     if (!store.createOperation(operation, "test-worker"))
       throw new Error("Could not seed operation");
+    const dispatched =
+      input.finished !== undefined ||
+      store.authorizeAgentDispatch({
+        requestId: `wfr:${input.id}:agent:0`,
+        runId,
+        operationId: "agent",
+        runOwnerId: "test-worker",
+        sessionId: childSessionId || `workflow:${runId}:agent`,
+        platform: "unknown",
+        policy: {
+          runId,
+          operationId: "agent",
+          dispatchEpoch: sha256(input.id).slice(0, 32),
+          profile: "full",
+          model: null,
+          reasoning: null,
+          resolvedModelRequest: {
+            spec: "provider/model",
+            provider: "provider",
+            modelId: "model",
+            reasoningDisplay: "simple",
+          },
+          cwd: dir,
+          originSession: {
+            requestId: run.origin.requestId,
+            sessionId: run.origin.sessionId,
+            client: run.origin.client,
+            userId: run.origin.userId,
+          },
+        },
+        now,
+        staleOwnerBefore: now,
+      }) !== null;
+    if (!dispatched) throw new Error("Could not seed dispatch");
     if (input.finished)
       store.transitionRun({
         runId,

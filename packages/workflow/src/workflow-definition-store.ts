@@ -22,7 +22,6 @@ import type { DurableWorkflowStore } from "./durable-workflow-store";
 import { readWorkflowSourceArtifact, writeWorkflowSourceArtifact } from "./workflow-artifact-store";
 import type { WorkflowArtifactReference } from "./workflow-domain";
 import { compareCodeUnits, workflowScopeSchema, type WorkflowScope } from "./workflow-domain";
-import { Semaphore } from "./workflow-semaphore";
 
 export type WorkflowDefinitionScope = WorkflowScope | "auto";
 
@@ -182,8 +181,6 @@ async function readBoundedRegularFile(
   }
   return Result.ok({ source, canonicalPath });
 }
-
-const definitionSaves = new Semaphore(1);
 
 async function checkExpectedSource(input: {
   root: string;
@@ -438,14 +435,27 @@ export class WorkflowDefinitionStore {
       "save",
     );
     if (validated.isErr()) return Result.err(validated.error);
-    const committed = await definitionSaves.use(() =>
-      commitDefinitionSource({
-        ...location,
-        source: params.source,
-        expectedSha256: params.expectedSha256,
-        mode: scope === "personal" ? 0o600 : 0o644,
-      }),
-    );
+    const lockPath = path.join(location.root, `.${location.name}.save.lock`);
+    const [openedLock] = await Promise.allSettled([fs.open(lockPath, "wx", 0o600)]);
+    if (openedLock.status === "rejected") {
+      if (isPanic(openedLock.reason)) preserveToolPanic(openedLock.reason);
+      return Result.err(
+        storeFailure(
+          "save",
+          `Could not acquire the save lock for workflow ${location.name}: ${opaqueErrorMessage(openedLock.reason, "opaque lock failure")}`,
+        ),
+      );
+    }
+    const lock = openedLock.value;
+    const committed = await commitDefinitionSource({
+      ...location,
+      source: params.source,
+      expectedSha256: params.expectedSha256,
+      mode: scope === "personal" ? 0o600 : 0o644,
+    }).finally(async () => {
+      await lock.close();
+      await fs.rm(lockPath, { force: true });
+    });
     return committed.map((canonicalPath) => ({
       scope,
       name: location.name,

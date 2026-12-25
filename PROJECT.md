@@ -23,7 +23,7 @@ Core (`apps/core`) is the Redis-backed runtime that serves every surface.
 1. Authenticated Discord ingress publishes normalized adapter events to the typed bus. Verified GitHub webhooks can create request messages directly, and native input enters request delivery without the router.
 2. The Discord router turns eligible events into `cmd.request.message` commands. A request is the unit of agent work; `prompt`, `steer`, `followUp`, and `interrupt` describe how it enters a session's active work.
 3. The request-delivery store durably accepts each prompt or control. The bus agent runner serializes accepted work per session, checkpoints every active primary or subagent run in the agent-run WAL, publishes request lifecycle events, and streams output on `out.req.<request_id>`.
-4. A registered surface relay consumes the request output stream and renders it to Discord or GitHub. Relay state is live and process-local. The relay durably links each created output message. A recovered Discord run edits the latest linked message when it still exists and remains editable, otherwise it publishes a fresh continuation. Stale partial output or duplicate terminal output is still possible after a crash.
+4. A registered surface relay consumes the request output stream and renders it to Discord or GitHub. Relay state is live and process-local. The relay durably links each created output message. A recovered Discord run edits the latest linked message when it still exists and remains editable, otherwise it publishes a fresh continuation. A steer that its run did not take runs next under the same request ID and output stream. Each run has its own relay, which starts after the previous run's final answer and never edits an earlier run's message, so a later run that is recovered always publishes a new message. Stale partial output or duplicate terminal output is still possible after a crash.
 5. The durable workflow engine uses the same request-delivery and agent-runner path for child-agent operations. Workflow journals, triggers, waits, receipts, and progress remain owned by the workflow engine.
 
 `packages/event-bus/lilac-spec.ts` is the event catalog. `request_id`, `session_id`, and `request_client` are the correlation headers.
@@ -166,7 +166,6 @@ Write authority:
 - A child request may run only under its dispatch authority. The runner never requeues a workflow request's leftover steers as a new prompt. A missed `auto` steer becomes a follow-up built from the child's durable records.
 - An explicit model, reasoning, or options change never steers; it waits for the current run.
 - An interrupt names an exact run, so an old id cannot stop a newer follow-up.
-- A `commandId` makes retries idempotent, and a retry returns the first attempt's outcome.
 - A native send acts as the run's authenticated user. A Discord send needs a native user with a linked Discord account.
 
 A Discord send posts a relay message. `discord_relay_messages` records it under its nonce before the send, because the gateway can deliver the message before the send returns its id. Only a bot message with such a row is a relay, and it is admitted as the linked user. The router routes it from that record rather than its text.

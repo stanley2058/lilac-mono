@@ -12,9 +12,16 @@ import {
   unconsumedControlDisposition,
   type SessionQueue,
 } from "../../../src/surface/bridge/bus-agent-runner/session-queue";
-import { type BusAgentRunnerRequestDelivery } from "../../../src/surface/bridge/bus-agent-runner";
+import type { BusAgentRunnerRequestDelivery } from "../../../src/surface/bridge/bus-agent-runner";
 import { RequestDeliverySqliteFailure } from "@stanley2058/lilac-request-delivery";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import type { AgentRunnerRaw } from "../../../src/surface/bridge/bus-agent-runner/raw";
+import {
+  takeRecoveredCancel,
+  type Enqueued,
+} from "../../../src/surface/bridge/bus-agent-runner/session-queue";
+import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
+import type { AgentRunRecoveryHead } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { ResourceNotFound } from "@stanley2058/lilac-transcript/resource/errors";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
 import {
@@ -1351,11 +1358,11 @@ describe("session queue admission", () => {
     }
   });
 
-  async function startFinalizingRun() {
+  async function startFinalizingRun(firstCallSucceeds: boolean) {
     const cleanupReached = Promise.withResolvers<void>();
     const releaseCleanup = Promise.withResolvers<void>();
     const harness = await startUnconsumedControlRunner({
-      firstCallSucceeds: true,
+      firstCallSucceeds,
       beforeQuestionCancel: async () => {
         cleanupReached.resolve(undefined);
         await releaseCleanup.promise;
@@ -1368,49 +1375,54 @@ describe("session queue admission", () => {
     return { harness, first, releaseCleanup };
   }
 
-  it("ends a steer that needs its run once the run is finalizing, without a model call", async () => {
-    const { harness, first, releaseCleanup } = await startFinalizingRun();
-    try {
-      // Native steers require their run, so one that misses it ends instead of starting a run.
-      const steer = await harness.publish({
-        queue: "steer",
-        text: "late steer",
-        raw: { requiresActive: true },
-      });
-      await harness.handled(steer);
-      releaseCleanup.resolve(undefined);
+  describe.each([
+    { ending: "completed", firstCallSucceeds: true },
+    { ending: "failed", firstCallSucceeds: false },
+  ])("while a $ending run finalizes", ({ ending, firstCallSucceeds }) => {
+    it("ends a steer that needs its run, without a model call", async () => {
+      const { harness, first, releaseCleanup } = await startFinalizingRun(firstCallSucceeds);
+      try {
+        // Native steers require their run, so one that misses it ends instead of starting a run.
+        const steer = await harness.publish({
+          queue: "steer",
+          text: "late steer",
+          raw: { requiresActive: true },
+        });
+        await harness.handled(steer);
+        releaseCleanup.resolve(undefined);
 
-      await harness.runner.waitForIdle();
+        await harness.runner.waitForIdle();
 
-      expect(harness.modelCalls()).toBe(1);
-      expect(harness.terminalized).toEqual([
-        { requestDeliveryId: steer, kind: "abandoned", code: "active-request-mismatch" },
-        { requestDeliveryId: first, kind: "completed", code: undefined },
-      ]);
-    } finally {
-      releaseCleanup.resolve(undefined);
-      await harness.close();
-    }
-  });
+        expect(harness.modelCalls()).toBe(1);
+        expect(harness.terminalized).toEqual([
+          { requestDeliveryId: steer, kind: "abandoned", code: "active-request-mismatch" },
+          { requestDeliveryId: first, kind: ending, code: undefined },
+        ]);
+      } finally {
+        releaseCleanup.resolve(undefined);
+        await harness.close();
+      }
+    });
 
-  it("runs a steer that reaches a finalizing run as the next prompt", async () => {
-    const { harness, first, releaseCleanup } = await startFinalizingRun();
-    try {
-      const steer = await harness.publish({ queue: "steer", text: "late steer" });
-      await harness.handled(steer);
-      releaseCleanup.resolve(undefined);
+    it("runs a steer as the next prompt", async () => {
+      const { harness, first, releaseCleanup } = await startFinalizingRun(firstCallSucceeds);
+      try {
+        const steer = await harness.publish({ queue: "steer", text: "late steer" });
+        await harness.handled(steer);
+        releaseCleanup.resolve(undefined);
 
-      await harness.runner.waitForIdle();
+        await harness.runner.waitForIdle();
 
-      expect(harness.prompts).toEqual([["late steer"]]);
-      expect(harness.terminalized).toEqual([
-        { requestDeliveryId: first, kind: "completed", code: undefined },
-        { requestDeliveryId: steer, kind: "completed", code: undefined },
-      ]);
-    } finally {
-      releaseCleanup.resolve(undefined);
-      await harness.close();
-    }
+        expect(harness.prompts).toEqual([["late steer"]]);
+        expect(harness.terminalized).toEqual([
+          { requestDeliveryId: first, kind: ending, code: undefined },
+          { requestDeliveryId: steer, kind: "completed", code: undefined },
+        ]);
+      } finally {
+        releaseCleanup.resolve(undefined);
+        await harness.close();
+      }
+    });
   });
 
   it("cancels transferred controls when a cancel lands during run finalization", async () => {
@@ -1446,6 +1458,256 @@ describe("session queue admission", () => {
       releaseTerminalize.resolve(undefined);
       await harness.close();
     }
+  });
+});
+
+describe("controls that a restart recovers", () => {
+  const sessionId = "recovered-controls";
+  const requestId = "github:recovered-controls:request";
+
+  /** Recovers the inputs in order; the first one is the run that the restart interrupted. */
+  async function recover(input: {
+    readonly checkpointed: boolean;
+    readonly controls: readonly {
+      readonly queue: "prompt" | "steer" | "followUp" | "interrupt";
+      readonly text?: string;
+      readonly requestId?: string;
+      readonly raw?: unknown;
+    }[];
+    readonly firstRaw?: unknown;
+    readonly failFirstRun?: boolean;
+  }) {
+    const terminalized: TerminalizedDelivery[] = [];
+    const prompts: string[] = [];
+    const promptsAtCheckpoints: number[] = [];
+    let agentsCreated = 0;
+    const advance = (handle: AgentRunRecoveryHead["handle"]) =>
+      Result.ok({ ...handle, sequence: handle.sequence + 1 });
+    await using harness = await startScriptedRunner({
+      startPaused: true,
+      requestDelivery: recordingDelivery(terminalized),
+      agentRunJournal: {
+        openRun: (owner) => Result.ok({ ...owner, runId: owner.requestDeliveryId, sequence: 1 }),
+        writeCheckpoint: (handle) => {
+          promptsAtCheckpoints.push(prompts.length);
+          return advance(handle);
+        },
+        markTerminal: advance,
+        resetRun: () => Result.ok(undefined),
+        removeReconciled: () => Result.ok(undefined),
+      },
+      createAgent: (options) => {
+        agentsCreated += 1;
+        if (input.failFirstRun && agentsCreated === 1) throw new Error("the agent did not start");
+        return scriptedAgent("recovered-controls", async ({ prompt }) => {
+          prompts.push(JSON.stringify(prompt.filter(({ role }) => role === "user")));
+          return level1TextStep("done");
+        })({
+          ...options,
+          recoveryCheckpointHandler: async (...checkpoint) => {
+            await options.recoveryCheckpointHandler?.(...checkpoint);
+            // Lets the background write finish before the agent goes on to the model.
+            for (let turn = 0; turn < 5; turn += 1) await new Promise(setImmediate);
+          },
+        });
+      },
+    });
+    const first = acceptedRunnerDelivery({
+      requestDeliveryId: "first",
+      requestId,
+      sessionId,
+      queue: "prompt",
+      messages: [{ role: "user", content: "first request" }],
+      raw: input.firstRaw,
+    });
+    const lifecycle = await harness.observe(requestId);
+    (
+      await harness.runner.resumeAcceptedDelivery(
+        first,
+        input.checkpointed
+          ? {
+              handle: { runId: "first", requestId, sessionId, sequence: 1 },
+              state: "active",
+              createdAt: 1,
+              updatedAt: 1,
+              checkpoint: {
+                version: 1,
+                messages: [{ role: "user", content: "first request" }],
+                retainedRequestDeliveries: [],
+              },
+            }
+          : undefined,
+      )
+    ).unwrap();
+    for (const [index, control] of input.controls.entries()) {
+      (
+        await harness.runner.resumeAcceptedDelivery(
+          acceptedRunnerDelivery({
+            requestDeliveryId: `control-${index}`,
+            requestId: control.requestId ?? requestId,
+            sessionId,
+            queue: control.queue,
+            messages: control.text ? [{ role: "user", content: control.text }] : [],
+            raw: control.raw,
+          }),
+        )
+      ).unwrap();
+    }
+    harness.runner.activate();
+    await harness.runner.waitForIdle();
+    return {
+      prompts,
+      promptsAtCheckpoints,
+      states: lifecycle.states,
+      outcomes: Object.fromEntries(
+        terminalized.map(({ requestDeliveryId, kind, code }) => [
+          requestDeliveryId,
+          code ? `${kind} ${code}` : kind,
+        ]),
+      ),
+    };
+  }
+
+  it.each([
+    { checkpointed: true, name: "with a checkpoint" },
+    { checkpointed: false, name: "without a checkpoint" },
+  ])("cancels a run $name whose cancel was accepted before the restart", async (test) => {
+    const recovered = await recover({
+      checkpointed: test.checkpointed,
+      controls: [
+        { queue: "steer", text: "before the cancel" },
+        { queue: "interrupt", raw: { cancel: true, requiresActive: true } },
+        { queue: "followUp", text: "after the cancel" },
+      ],
+    });
+    expect(recovered.states).toEqual(["running", "cancelled", "running", "resolved"]);
+    expect(recovered.prompts).toHaveLength(1);
+    expect(recovered.prompts[0]).toContain("after the cancel");
+    expect(recovered.prompts[0]).not.toContain("before the cancel");
+    expect(recovered.outcomes).toEqual({
+      first: "cancelled",
+      "control-0": "cancelled cancelled-while-queued",
+      "control-1": "completed active-cancel-applied",
+      "control-2": "completed",
+    });
+  });
+
+  it("cancels a recovered run that the cancel names by its message", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      firstRaw: { chainMessageIds: ["message-1"] },
+      controls: [
+        {
+          queue: "interrupt",
+          requestId: "github:recovered-controls:cancel",
+          raw: { cancel: true, cancelQueued: true, messageId: "message-1" },
+        },
+      ],
+    });
+    expect(recovered.prompts).toEqual([]);
+    expect(recovered.outcomes).toEqual({
+      first: "cancelled",
+      "control-0": "completed active-cancel-applied",
+    });
+  });
+
+  it("runs a recovered steer and follow-up next when their run fails before the model reads them", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      failFirstRun: true,
+      controls: [
+        { queue: "steer", text: "recovered steer", raw: { requiresActive: true } },
+        { queue: "followUp", text: "recovered follow-up" },
+        { queue: "prompt", requestId: "github:recovered-controls:next", text: "next request" },
+      ],
+    });
+    expect(recovered.states).toEqual(["running", "failed", "running", "resolved"]);
+    expect(recovered.prompts).toHaveLength(2);
+    expect(recovered.prompts[0]).toContain("recovered steer");
+    expect(recovered.prompts[0]).toContain("recovered follow-up");
+    expect(recovered.prompts[1]).toContain("next request");
+    expect(recovered.outcomes).toEqual({
+      first: "failed",
+      "control-0": "completed",
+      "control-1": "completed coalesced-into-active-run",
+      "control-2": "completed",
+    });
+  });
+
+  it("does not checkpoint a recovered steer before the model reads it", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      controls: [{ queue: "steer", text: "recovered steer" }],
+    });
+    expect(recovered.prompts).toHaveLength(1);
+    expect(recovered.prompts[0]).toContain("recovered steer");
+    expect(recovered.outcomes).toEqual({
+      first: "completed",
+      "control-0": "completed active-control-projection-recovered",
+    });
+    expect(recovered.promptsAtCheckpoints.length).toBeGreaterThan(0);
+    expect(recovered.promptsAtCheckpoints).not.toContain(0);
+  });
+
+  it("drops a recovered cancel whose target has ended, and runs the next request", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      controls: [
+        {
+          queue: "interrupt",
+          requestId: "github:recovered-controls:ended",
+          raw: { cancel: true },
+        },
+        { queue: "prompt", requestId: "github:recovered-controls:next", text: "next request" },
+      ],
+    });
+    expect(recovered.prompts).toHaveLength(2);
+    expect(recovered.outcomes).toEqual({
+      first: "completed",
+      "control-0": "abandoned control-target-absent",
+      "control-1": "completed",
+    });
+  });
+});
+
+describe("takeRecoveredCancel", () => {
+  const entry = (queueEntryId: string, raw?: AgentRunnerRaw): Enqueued => ({
+    requestDeliveryId: queueEntryId,
+    requestId: "wfr:agent",
+    sessionId: "workflow:agent",
+    requestClient: "unknown",
+    queue: "prompt",
+    runPolicy: "normal",
+    messages: [],
+    storedMessages: [],
+    raw,
+  });
+  const prompt = (id: string, dispatchEpoch: string) =>
+    entry(id, { workflow: { runId: "run", operationId: "operation", dispatchEpoch } });
+  const cancel = entry("cancel", {
+    cancel: true,
+    cancelQueued: true,
+    workflowDispatchEpoch: "dispatch-epoch-old",
+  });
+
+  it("cancels the dispatch that a workflow names, with its input, and keeps a newer one", () => {
+    const steer = entry("steer");
+    const newer = prompt("newer", "dispatch-epoch-new");
+    const newerCancel = entry("newer-cancel", {
+      cancel: true,
+      cancelQueued: true,
+      workflowDispatchEpoch: "dispatch-epoch-new",
+    });
+    const queue = [steer, newer, newerCancel, cancel];
+    const taken = takeRecoveredCancel(prompt("older", "dispatch-epoch-old"), queue, new Set());
+    expect(taken).toEqual({ cancel, cancelledInput: [steer] });
+    expect(queue).toEqual([newer, newerCancel]);
+  });
+
+  it("leaves a newer dispatch running", () => {
+    const queue = [cancel];
+    expect(takeRecoveredCancel(prompt("newer", "dispatch-epoch-new"), queue, new Set())).toBeNull();
+    expect(queue).toEqual([cancel]);
   });
 });
 

@@ -2,7 +2,11 @@ import path from "node:path";
 
 import { buildAnalyzer } from "./build.ts";
 import type { ArchitectureManifest } from "./manifest.ts";
-import { architectureManifest, assertArchitectureManifestIntegrity } from "./manifest.ts";
+import {
+  architectureManifest,
+  assertArchitectureManifestIntegrity,
+  assertArchitectureRegistrations,
+} from "./manifest.ts";
 import type { ArchitectureDiagnostic } from "./model.ts";
 import {
   type AnalysisOptions,
@@ -92,7 +96,7 @@ export async function checkArchitecture(
   write: (line: string) => void,
   options: Pick<AnalysisOptions, "cacheFile"> = {},
 ): Promise<boolean> {
-  assertArchitectureManifestIntegrity(manifest);
+  assertArchitectureRegistrations(manifest);
   buildAnalyzer();
   const { outcomes, syntax } = await analyzeRepository(
     repositoryRoot,
@@ -113,6 +117,7 @@ async function main(): Promise<void> {
   }
   if (options.length > 0) throw new Error(`Unknown architecture option '${options[0]}'.`);
   await validateWorkspaceInventory(repositoryRoot);
+  assertArchitectureManifestIntegrity(architectureManifest);
   const hasFindings = await checkArchitecture(
     repositoryRoot,
     architectureManifest,

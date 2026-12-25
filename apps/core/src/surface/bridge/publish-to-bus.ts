@@ -20,6 +20,7 @@ import {
 } from "./adapter-event-projection";
 import { toBusDiscordCommandInvokedData } from "@stanley2058/lilac-surface-discord/discord-command-projection";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
+import { acceptPendingPublication } from "@stanley2058/lilac-event-bus/event-bus-result";
 import {
   formatBridgeLogContext,
   formatBridgeTaggedErrorForLog,
@@ -242,7 +243,7 @@ export async function bridgeAdapterToBus(params: {
             },
           },
         );
-        finishPublish(published, {
+        finishPublish(acceptPendingPublication(published), {
           adapterEventType: evt.type,
           busType: lilacEventTypes.CmdRequestMessage,
           platform: evt.platform,
@@ -268,7 +269,7 @@ export async function bridgeAdapterToBus(params: {
             },
           },
         );
-        finishPublish(published, {
+        finishPublish(acceptPendingPublication(published), {
           adapterEventType: evt.type,
           busType: lilacEventTypes.CmdRequestMessage,
           platform: evt.platform,

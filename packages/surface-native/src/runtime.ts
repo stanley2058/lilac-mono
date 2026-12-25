@@ -7,7 +7,12 @@ import { reconcileNativeDeferredSends, subscribeNativeDeferredSends } from "./de
 import { NativePush } from "./push";
 import { NativeComputer } from "./computer";
 import { NativeReferences } from "./references";
-import type { NativeMessageLink, NativeStoreError } from "@stanley2058/lilac-native-store/store";
+import {
+  nativeStoreTransaction,
+  type NativeMessageLink,
+  type NativeStoreError,
+  type NativeStoreResult,
+} from "@stanley2058/lilac-native-store/store";
 import { serverToolFailure } from "@stanley2058/lilac-plugin-runtime";
 import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import type { NativeOutputPublisher } from "./output";
@@ -558,20 +563,23 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     });
   }
 
+  /** Only a SQLite failure can pass, so any other one must not stop the sends after this one. */
+  function skipUnlinkable(id: string, linked: NativeStoreResult<void>): NativeStoreResult<void> {
+    return linked.tryRecover((error) => {
+      if (error._tag === "NativeStoreFailure" && error.code === "sqlite") return Result.err(error);
+      options.warn?.(
+        "Native deferred send was not linked to its request",
+        nativeFailure("invalid", `Deferred send ${id}: ${error.message}`),
+      );
+      return Result.ok(undefined);
+    });
+  }
+
   /** Nothing repeats the link of a deferred send when Core stops right after its delivery. */
   function linkDeferredSends() {
     return Result.gen(function* () {
-      for (const { id, link } of yield* store.listDeferredSendLinks()) {
-        const linked = link.andThen(linkMessages);
-        if (linked.isErr()) {
-          if (linked.error._tag === "NativeStoreFailure" && linked.error.code === "sqlite")
-            return Result.err(linked.error);
-          options.warn(
-            "Native deferred send was not linked to its request",
-            nativeFailure("invalid", `Deferred send ${id}: ${linked.error.message}`),
-          );
-        }
-      }
+      for (const { id, link } of yield* store.listDeferredSendLinks())
+        yield* skipUnlinkable(id, link.andThen(linkMessages));
       return Result.ok(undefined);
     });
   }
@@ -581,7 +589,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
       yield* reconcileNativeDeferredSends(store, options.deliveryState);
       const delivered = yield* store.deliverSurfaceSends(threadId);
       for (const requestId of delivered.requestIds)
-        yield* store.skipUnreadable(requestId, linkProjectedMessages(requestId));
+        yield* skipUnlinkable(requestId, linkProjectedMessages(requestId));
       for (const id of delivered.notifications) push.posted(id);
       return Result.ok(undefined);
     });
@@ -614,6 +622,12 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
                 ...projectNativeOutput(slot, event, projection),
                 model: event.payload,
               });
+            if (event.payload.type === "reset") {
+              const input = yield* store.getInputByRequestId(event.requestId);
+              // No attempt follows for a stopped request, so nothing would end its turn again.
+              const canceled = input?.state === "canceled";
+              return Result.ok(projectNativeOutput(slot, event, projection, canceled));
+            }
             if (event.payload.type === "resource") {
               const thread = yield* store.getDisplayThread(event.threadId);
               yield* store.publishUpload(thread.starterId, event.payload.resourceId);
@@ -654,6 +668,13 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
               message.data.eventId,
               message.data.turnId,
               projectOutputEvent(message.data),
+              {
+                requestId: message.data.requestId,
+                attemptId: message.data.attemptId,
+                ...(message.data.payload.type === "reset"
+                  ? { previousAttemptId: message.data.payload.previousAttemptId }
+                  : {}),
+              },
             );
             const committedAt = performance.now();
             const { relink } = yield* projected.tapError(() => {

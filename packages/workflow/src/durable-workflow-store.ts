@@ -22,6 +22,7 @@ import {
   type PersistedDataError,
 } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
+import type { EvtAdapterMessageCreatedData } from "@stanley2058/lilac-event-bus";
 
 import {
   captureRuntimeError,
@@ -75,6 +76,7 @@ import {
 } from "./workflow-request-authority";
 import { canonicalJson } from "./workflow-definition";
 import { encodeWorkflowArtifactReference } from "./workflow-artifact-persistence-codec";
+import { matchWorkflowReplyWait, workflowReplyMatchKey } from "./workflow-waits";
 import { resolvedWorkflowAgentInputSchema } from "./workflow-operation-policy";
 
 function resolveWorkflowDbPath(): string {
@@ -299,15 +301,37 @@ export type WorkflowRequestTerminalReceipt = DecodedWorkflowRequestTerminalRecei
 export type WorkflowRequestDispatchHandoff =
   | { status: "receipt"; receipt: WorkflowRequestTerminalReceipt }
   | { status: "live"; dispatchEpoch: string; policy: WorkflowRequestPolicy }
+  /** The prompt was sent, or may have been, and no runner has the request yet. */
+  | { status: "sent"; dispatchEpoch: string; policy: WorkflowRequestPolicy }
   | { status: "stale"; dispatchEpoch: string; policy: WorkflowRequestPolicy }
   | { status: "fresh" };
 
 export type WorkflowActionOutboxEntry = DecodedWorkflowActionOutboxEntry;
 
+export type PendingWorkflowCancellation = {
+  readonly requestId: string;
+  readonly sessionId: string;
+  readonly deliveryId: string;
+  /** Null when the delivery ID does not name it. */
+  readonly dispatchEpoch: string | null;
+};
+
 export type OrphanedLiveParentRun = {
   run: WorkflowRun;
   previousState: WorkflowRunState;
   cancelled: boolean;
+};
+
+/** Outlasts a Core outage, because Core reads the messages it did not acknowledge again at start. */
+const ADAPTER_REPLY_DECISION_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
+
+/** Stands for the run and the operation of a message that no wait consumed. */
+const ROUTED_ADAPTER_EVENT_ID = "";
+
+export type AdapterReplyDecision = {
+  readonly consumedBy: { readonly runId: string; readonly operationId: string } | null;
+  /** The waits that this call resolved. Empty when an earlier call decided. */
+  readonly resolvedWaits: readonly WorkflowWait[];
 };
 
 export type DurableWorkflowStoreOptions = {
@@ -1558,8 +1582,19 @@ export class DurableWorkflowStore {
         )
         .run(input.detail, input.now, input.runId, run.state);
       if (changed.changes !== 1) return null;
+      this.cancelDispatchesForPause(input.runId);
       return adaptToolResultToHost(this.getRun(input.runId));
     });
+  }
+
+  /** A trigger does the same for each operation of a cancelled run. */
+  private cancelDispatchesForPause(runId: string): void {
+    this.db.run(
+      `INSERT OR IGNORE INTO workflow_cancellation_outbox(request_id, session_id, delivery_id)
+       SELECT request_id, session_id, 'workflow-cancel:' || request_id || ':' || dispatch_epoch
+       FROM workflow_request_dispatches WHERE run_id = ? AND active = 1`,
+      [runId],
+    );
   }
 
   private prepareOperationsForPause(runId: string, now: number, detail: string): void {
@@ -1674,6 +1709,19 @@ export class DurableWorkflowStore {
           )`,
       [now, runId],
     );
+    // The pause cancels what no runner has claimed, so the prompt must be sent again. A cancel that is
+    // still in the outbox can be on its way too.
+    this.db.run(
+      `UPDATE workflow_request_dispatches SET prompt_published_at = NULL, updated_at = ?
+       WHERE run_id = ? AND active = 1 AND owner_id IS NULL`,
+      [now, runId],
+    );
+    this.db.run(
+      `DELETE FROM workflow_cancellation_outbox WHERE request_id IN (
+         SELECT request_id FROM workflow_request_dispatches WHERE run_id = ? AND active = 1
+       )`,
+      [runId],
+    );
     return true;
   }
 
@@ -1718,6 +1766,7 @@ export class DurableWorkflowStore {
          WHERE run_id = ? AND state = 'running' AND claimed_by = ?`,
         [WORKFLOW_MANUAL_RECONCILIATION_DETAIL, input.now, input.runId, input.runOwnerId],
       );
+      this.cancelDispatchesForPause(input.runId);
       return true;
     });
   }
@@ -1758,6 +1807,7 @@ export class DurableWorkflowStore {
            WHERE run_id = ? AND state = 'running' AND claimed_by = ?`,
         )
         .run(WORKFLOW_MANUAL_RECONCILIATION_DETAIL, input.now, input.runId, input.runOwnerId);
+      this.cancelDispatchesForPause(input.runId);
       return paused.changes === 1;
     });
   }
@@ -1904,12 +1954,26 @@ export class DurableWorkflowStore {
       .get(runId)!;
   }
 
-  pendingCancellations(): { requestId: string; sessionId: string; deliveryId: string }[] {
+  pendingCancellations(): PendingWorkflowCancellation[] {
     return this.db
-      .query<{ requestId: string; sessionId: string; deliveryId: string }, []>(
-        "SELECT request_id AS requestId, session_id AS sessionId, delivery_id AS deliveryId FROM workflow_cancellation_outbox LIMIT 1000",
+      .query<PendingWorkflowCancellation, []>(
+        `SELECT request_id AS requestId, session_id AS sessionId, delivery_id AS deliveryId,
+         CASE WHEN instr(delivery_id, 'workflow-cancel:' || request_id || ':') = 1
+           THEN substr(delivery_id, length('workflow-cancel:' || request_id || ':') + 1)
+         END AS dispatchEpoch
+         FROM workflow_cancellation_outbox LIMIT 1000`,
       )
       .all();
+  }
+
+  hasPendingCancellation(deliveryId: string): boolean {
+    return (
+      this.db
+        .query<{ found: number }, [string]>(
+          "SELECT 1 AS found FROM workflow_cancellation_outbox WHERE delivery_id = ?",
+        )
+        .get(deliveryId) !== null
+    );
   }
 
   completeCancellation(deliveryId: string): void {
@@ -2301,13 +2365,14 @@ export class DurableWorkflowStore {
           }),
         );
       }
+      const live =
+        dispatch.ownerId !== null &&
+        dispatch.ownerHeartbeatAt !== null &&
+        dispatch.ownerHeartbeatAt > staleBefore;
+      const waiting =
+        dispatch.ownerId === null && dispatch.promptPublishedAt !== null ? "sent" : "stale";
       return Result.ok<WorkflowRequestDispatchHandoff>({
-        status:
-          dispatch.ownerId !== null &&
-          dispatch.ownerHeartbeatAt !== null &&
-          dispatch.ownerHeartbeatAt > staleBefore
-            ? "live"
-            : "stale",
+        status: live ? "live" : waiting,
         dispatchEpoch: dispatch.dispatchEpoch,
         policy,
       });
@@ -2399,12 +2464,82 @@ export class DurableWorkflowStore {
     );
   }
 
-  expireWorkflowRequest(requestId: string, now: number, ownerId?: string): boolean {
-    const result = ownerId
+  hasLiveWorkflowRequestOwner(requestId: string, now: number, staleAfterMs = 60_000): boolean {
+    const row = this.db
+      .query<{ present: number }, [string, number]>(
+        `SELECT 1 AS present FROM workflow_request_dispatches
+         WHERE request_id = ? AND active = 1
+           AND owner_id IS NOT NULL AND owner_heartbeat_at > ?`,
+      )
+      .get(requestId, now - staleAfterMs);
+    return row?.present === 1;
+  }
+
+  /**
+   * Whether an earlier child of the same session has yet to end. Children that did not start wait only for
+   * those dispatched before them, so two of them never wait for each other.
+   */
+  isWorkflowRequestQueuedInSession(requestId: string): boolean {
+    const row = this.db
+      .query<{ present: number }, [string]>(
+        `SELECT 1 AS present FROM workflow_request_dispatches own
+         JOIN workflow_request_dispatches other
+           ON other.session_id = own.session_id AND other.platform = own.platform
+             AND other.request_id <> own.request_id AND other.active = 1
+         JOIN workflow_runs run ON run.run_id = other.run_id AND run.state = 'running'
+         JOIN workflow_operations operation
+           ON operation.run_id = other.run_id AND operation.operation_id = other.operation_id
+         WHERE own.request_id = ? AND (
+           operation.state = 'running' OR (
+             operation.state = 'dispatched'
+             AND (other.created_at, other.rowid) < (own.created_at, own.rowid)
+           )
+         ) LIMIT 1`,
+      )
+      .get(requestId);
+    return row?.present === 1;
+  }
+
+  /**
+   * After this, no runner can start the request. Fails when a runner works on it: the claim of a run is
+   * refreshed, and the claim of a request that recovery queued again is not.
+   */
+  revokeIdleWorkflowRequest(input: {
+    requestId: string;
+    dispatchEpoch: string;
+    now: number;
+    staleOwnerBefore: number;
+  }): boolean {
+    return (
+      this.db.run(
+        `UPDATE workflow_request_dispatches SET active = 0, updated_at = ?
+         WHERE request_id = ? AND dispatch_epoch = ? AND active = 1
+           AND (owner_id IS NULL OR owner_heartbeat_at <= ?)`,
+        [input.now, input.requestId, input.dispatchEpoch, input.staleOwnerBefore],
+      ).changes === 1
+    );
+  }
+
+  getActiveWorkflowRequestDispatchEpoch(requestId: string): string | null {
+    const row = this.db
+      .query<{ dispatch_epoch: string }, [string]>(
+        `SELECT dispatch_epoch FROM workflow_request_dispatches
+         WHERE request_id = ? AND active = 1`,
+      )
+      .get(requestId);
+    return row?.dispatch_epoch ?? null;
+  }
+
+  expireWorkflowRequest(
+    requestId: string,
+    now: number,
+    owner?: { readonly ownerId: string; readonly dispatchEpoch: string },
+  ): boolean {
+    const result = owner
       ? this.db.run(
           `UPDATE workflow_request_dispatches SET active = 0, updated_at = ?
-           WHERE request_id = ? AND owner_id = ? AND active = 1`,
-          [now, requestId, ownerId],
+           WHERE request_id = ? AND dispatch_epoch = ? AND owner_id = ? AND active = 1`,
+          [now, requestId, owner.dispatchEpoch, owner.ownerId],
         )
       : this.db.run(
           `UPDATE workflow_request_dispatches SET active = 0, updated_at = ?
@@ -2870,62 +3005,83 @@ export class DurableWorkflowStore {
     return result.changes === 1;
   }
 
-  resolveReplyWaitAndSuppress(input: {
-    runId: string;
-    operationId: string;
-    platform: string;
-    channelId: string;
-    messageId: string;
-    eventTs: number;
-    cursor: string;
-    result: WorkflowWait["result"];
+  /**
+   * The router and the wait resolver each read every message. Whichever asks first decides whether it
+   * answers the waits it matches or is routed, and the other gets the same decision.
+   */
+  decideAdapterReply(input: {
+    event: EvtAdapterMessageCreatedData;
+    cursor: string | null;
     now: number;
-  }): WorkflowWait | null {
-    const resolved = runWorkflowTransactionForStoreHost(this.db, () => {
-      const wait = adaptToolResultToHost(this.getWait(input.runId, input.operationId));
-      const run = adaptToolResultToHost(this.getRun(input.runId));
-      if (
-        !wait ||
-        wait.match.kind !== "reply" ||
-        !run ||
-        run.state !== "running" ||
-        !["pending", "claimed"].includes(wait.state) ||
-        input.eventTs < wait.createdAt ||
-        (wait.deadlineAt !== null && input.eventTs >= wait.deadlineAt)
-      ) {
-        return null;
-      }
-      const changed = this.db
-        .query(
-          `UPDATE workflow_waits SET state = 'resolved', resolver_cursor = ?, result_json = ?,
-           resolved_by = ?, resolved_at = ?, updated_at = ?, claimed_by = NULL, claimed_at = NULL
-           WHERE run_id = ? AND operation_id = ? AND state IN ('pending', 'claimed')
-              AND created_at <= ? AND (deadline_at IS NULL OR deadline_at > ?)`,
-        )
-        .run(
-          input.cursor,
-          input.result === null ? null : JSON.stringify(input.result),
-          `${input.platform}:${input.channelId}:${input.messageId}`,
-          input.now,
-          input.now,
-          input.runId,
-          input.operationId,
-          input.eventTs,
-          input.eventTs,
+  }): ResultType<AdapterReplyDecision, DurableWorkflowReadError> {
+    const { event, now } = input;
+    const decision = runWorkflowTransaction<AdapterReplyDecision, DurableWorkflowReadError>(
+      this.db,
+      () => {
+        this.db.run("DELETE FROM workflow_adapter_event_suppressions WHERE expires_at <= ?", [now]);
+        const decided = this.db
+          .query<{ run_id: string; operation_id: string }, [string, string, string]>(
+            `SELECT run_id, operation_id FROM workflow_adapter_event_suppressions
+             WHERE platform = ? AND channel_id = ? AND message_id = ?`,
+          )
+          .get(event.platform, event.channelId, event.messageId);
+        if (decided) {
+          const consumedBy =
+            decided.run_id === ROUTED_ADAPTER_EVENT_ID
+              ? null
+              : { runId: decided.run_id, operationId: decided.operation_id };
+          return Result.ok({ consumedBy, resolvedWaits: [] });
+        }
+        const waits = this.listActiveWaitsByMatchKey(
+          "reply",
+          workflowReplyMatchKey(event.platform, event.channelId),
         );
-      if (changed.changes !== 1) return null;
-      this.recordAdapterEventSuppression({
-        platform: input.platform,
-        channelId: input.channelId,
-        messageId: input.messageId,
-        runId: input.runId,
-        operationId: input.operationId,
-        now: input.now,
-      });
-      return adaptToolResultToHost(this.getWait(input.runId, input.operationId));
+        if (waits.isErr()) return Result.err(waits.error);
+        const resolvedWaits: WorkflowWait[] = [];
+        for (const wait of waits.value) {
+          const result = matchWorkflowReplyWait(wait, event);
+          if (result === null) continue;
+          this.db.run(
+            `UPDATE workflow_waits SET state = 'resolved', resolver_cursor = ?, result_json = ?,
+             resolved_by = ?, resolved_at = ?, updated_at = ?, claimed_by = NULL, claimed_at = NULL
+             WHERE run_id = ? AND operation_id = ?`,
+            [
+              input.cursor,
+              JSON.stringify(result),
+              `${event.platform}:${event.channelId}:${event.messageId}`,
+              now,
+              now,
+              wait.runId,
+              wait.operationId,
+            ],
+          );
+          resolvedWaits.push(wait);
+        }
+        const consumer = resolvedWaits[0];
+        const consumedBy = consumer
+          ? { runId: consumer.runId, operationId: consumer.operationId }
+          : null;
+        this.db.run(
+          `INSERT INTO workflow_adapter_event_suppressions (
+             platform, channel_id, message_id, run_id, operation_id, expires_at, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            event.platform,
+            event.channelId,
+            event.messageId,
+            consumedBy?.runId ?? ROUTED_ADAPTER_EVENT_ID,
+            consumedBy?.operationId ?? ROUTED_ADAPTER_EVENT_ID,
+            now + ADAPTER_REPLY_DECISION_RETENTION_MS,
+            now,
+          ],
+        );
+        return Result.ok({ consumedBy, resolvedWaits });
+      },
+    );
+    return decision.map((value) => {
+      if (value.resolvedWaits.length > 0) this.notifyChanges();
+      return value;
     });
-    if (resolved) this.notifyChanges();
-    return resolved;
   }
 
   tryClaimWait(input: {
@@ -2958,53 +3114,6 @@ export class DurableWorkflowStore {
       );
     if (result.changes !== 1) return null;
     return adaptToolResultToHost(this.getWait(input.runId, input.operationId));
-  }
-
-  recordAdapterEventSuppression(input: {
-    platform: string;
-    channelId: string;
-    messageId: string;
-    runId: string;
-    operationId: string;
-    now: number;
-  }): void {
-    this.db.run(
-      `INSERT INTO workflow_adapter_event_suppressions (
-        platform, channel_id, message_id, run_id, operation_id, expires_at, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(platform, channel_id, message_id) DO UPDATE SET
-        run_id = excluded.run_id, operation_id = excluded.operation_id,
-        expires_at = excluded.expires_at`,
-      [
-        input.platform,
-        input.channelId,
-        input.messageId,
-        input.runId,
-        input.operationId,
-        input.now + 5 * 60_000,
-        input.now,
-      ],
-    );
-  }
-
-  getAdapterEventSuppression(input: {
-    platform: string;
-    channelId: string;
-    messageId: string;
-    now: number;
-  }): { runId: string; operationId: string } | null {
-    return runWorkflowTransactionForStoreHost(this.db, () => {
-      this.db.run("DELETE FROM workflow_adapter_event_suppressions WHERE expires_at <= ?", [
-        input.now,
-      ]);
-      const row = this.db
-        .query<{ run_id: string; operation_id: string }, [string, string, string, number]>(
-          `SELECT run_id, operation_id FROM workflow_adapter_event_suppressions
-           WHERE platform = ? AND channel_id = ? AND message_id = ? AND expires_at > ?`,
-        )
-        .get(input.platform, input.channelId, input.messageId, input.now);
-      return row ? { runId: row.run_id, operationId: row.operation_id } : null;
-    });
   }
 
   createTrigger(triggerInput: WorkflowTrigger): boolean {

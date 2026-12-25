@@ -112,6 +112,19 @@ it("keeps shared Compose and Dockerfile environment defaults equal", async () =>
   const sourceCompose = parseDocument(
     await readFile(new URL("../../../compose.yaml", import.meta.url), "utf8"),
   ).toJS().services.lilac.environment as Record<string, string>;
+  expect(sourceCompose.REDIS_URL).toBe("${REDIS_URL:-redis://redis:6379}");
+  for (const key of [
+    "DATA_DIR",
+    "LILAC_WORKSPACE_DIR",
+    "GIT_CONFIG_GLOBAL",
+    "GNUPGHOME",
+    "BUN_INSTALL_GLOBAL_DIR",
+    "BUN_INSTALL_BIN",
+    "BUN_INSTALL_CACHE_DIR",
+    "NPM_CONFIG_PREFIX",
+  ]) {
+    expect(sourceCompose[key], key).toBe(`\${${key}:-${imageEnvironment[key]}}`);
+  }
   const coreNames = new Set(
     [...parseEnv.toString().matchAll(/env\.([A-Z][A-Z0-9_]+)/g)].map((match) => match[1]!),
   );
@@ -129,16 +142,4 @@ it("keeps shared Compose and Dockerfile environment defaults equal", async () =>
       expect(value, key).toBe(imageEnvironment[key]!);
     }
   }
-});
-
-it("keeps the host's data paths and Redis address out of the source Compose container", async () => {
-  const environment = parseDocument(
-    await readFile(new URL("../../../compose.yaml", import.meta.url), "utf8"),
-  ).toJS().services.lilac.environment as Record<string, string>;
-  const containerPaths = Object.entries(environment).filter(([, value]) => value.includes("/data"));
-  expect(containerPaths.length).toBeGreaterThan(5);
-  const hostRunNames = [...containerPaths, ["REDIS_URL", environment.REDIS_URL!]].filter(
-    ([name, value]) => value!.includes(`\${${name}:`),
-  );
-  expect(hostRunNames).toEqual([]);
 });

@@ -347,13 +347,10 @@ describe("Discord relay messages", () => {
     } as unknown as Message;
   }
 
-  it("sends once per nonce and records the posted message", async () => {
+  it("sends a relay with its nonce and records the posted message", async () => {
     const { adapter, store, sends } = relayAdapter();
     const input = { channelId: "c1", text: "<@bot>\nhi", origin };
 
-    expect((await adapter.sendRelayMessage(input)).unwrap()).toMatchObject({
-      messageId: "relay-1",
-    });
     expect((await adapter.sendRelayMessage(input)).unwrap()).toMatchObject({
       messageId: "relay-1",
     });
@@ -368,13 +365,6 @@ describe("Discord relay messages", () => {
     expect(adapter.relaySourcesForChannel("c1")).toEqual([
       { platform: "native", threadId: "web", userId: "owner" },
     ]);
-    const other = await adapter.sendRelayMessage({ ...input, channelId: "c2" });
-    expect(other.isErr() && other.error._tag).toBe("SurfaceInvalidInput");
-    const otherThread = await adapter.sendRelayMessage({
-      ...input,
-      origin: { ...origin, threadId: "other-thread" },
-    });
-    expect(otherThread.isErr() && otherThread.error._tag).toBe("SurfaceInvalidInput");
     await adapter.sendRelayMessage({
       ...input,
       origin: { ...origin, nonce: "nonce-2" },

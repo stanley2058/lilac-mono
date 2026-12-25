@@ -751,7 +751,6 @@ const CORE_EVENT_DELIVERY_CONSUMERS = (
         ],
         "apps/core/src/surface/bridge/bus-agent-runner.ts": ["startBusAgentRunner"],
         "packages/surface-discord/src/discord-request-router.ts": ["startDiscordRequestRouter"],
-        "apps/core/src/surface/bridge/subscribe-from-bus.ts": ["bridgeBusToAdapter"],
         "packages/workflow/src/workflow-action-resolver.ts": [
           "startWorkflowActionResolver.startWorkflowActionSubscriptionResult",
         ],
@@ -774,6 +773,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = (
     [
       ["subscribeTopic", "fetchTopic"],
       {
+        "apps/core/src/surface/bridge/subscribe-from-bus.ts": ["bridgeBusToAdapter"],
         "packages/request-delivery/src/durable-request-bus.ts": ["createDurableCoreRequestBus"],
         "packages/workflow/src/workflow-engine.ts": ["WorkflowEngine.waitForAgentRequest"],
       },
@@ -1008,7 +1008,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
 
 /** Reviewed together with the registrations. A changed exception adapter needs the new digest here. */
 export const APPROVED_EXCEPTION_ADAPTERS_SHA256 =
-  "aa3aa63c4392099ac06d3a432673cfb78ce9dadc3e3c53550b13665326e91eb8";
+  "80304ff0960fe46cf6b070c2da7d6af1162d97fd4499e54330b028c2fa509a23";
 
 function exceptionAdaptersSha256(workspaces: readonly WorkspaceArchitecture[]): string {
   const hash = createHash("sha256");
@@ -1199,7 +1199,7 @@ export function assertBlobStorageArchitecturePolicyIntegrity(
   requireUniqueValues(policy.adapterFactoryExports, "blob storage adapter factory exports");
 }
 
-export function assertArchitectureManifestIntegrity(manifest: ArchitectureManifest): void {
+export function assertArchitectureRegistrations(manifest: ArchitectureManifest): void {
   assertBlobStorageArchitecturePolicyIntegrity(manifest);
   for (const workspace of manifest.workspaces) {
     for (const rule of FINAL_PACKAGE_WIDE_ARCHITECTURE_RULES) {
@@ -1456,7 +1456,10 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
       identities.add(identity);
     }
   }
-  if (manifest.workspaces.every(({ exceptionAdapters }) => exceptionAdapters.length === 0)) return;
+}
+
+export function assertArchitectureManifestIntegrity(manifest: ArchitectureManifest): void {
+  assertArchitectureRegistrations(manifest);
   const digest = exceptionAdaptersSha256(manifest.workspaces);
   if (digest !== APPROVED_EXCEPTION_ADAPTERS_SHA256) {
     throw new Error(

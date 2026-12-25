@@ -2,6 +2,7 @@ import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adap
 import {
   type EventPublishContractInvalid,
   type EventPublishTransportFailed,
+  isEventBusUnavailable,
   lilacEventTypes,
   type AdapterPlatform,
   type LilacBus,
@@ -33,6 +34,8 @@ export class AgentOutputPublishFailed extends TaggedError("AgentOutputPublishFai
   readonly label: string;
   readonly eventType: string;
   readonly errorTag: EventPublishError["_tag"];
+  /** The same publication can still succeed later. */
+  readonly unavailable: boolean;
   readonly message: string;
 }> {}
 
@@ -47,6 +50,7 @@ function toAgentOutputPublishResult(
           label,
           eventType: error.eventType,
           errorTag: error._tag,
+          unavailable: isEventBusUnavailable(error),
           message: error.message,
         }),
     )

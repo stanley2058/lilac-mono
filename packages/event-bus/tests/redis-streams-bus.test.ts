@@ -22,7 +22,12 @@ import {
   type RedisMessageDecodeFailure,
 } from "../index";
 import { RedisConnectionPool } from "../redis-connection-pool";
-import { COMMIT_SCRIPT, HEARTBEAT_SCRIPT } from "../redis-managed-delivery/lua";
+import {
+  COMMIT_SCRIPT,
+  HEARTBEAT_SCRIPT,
+  REMOVE_IDLE_CONSUMER_SCRIPT,
+} from "../redis-managed-delivery/lua";
+import { createRedisFaultProxy, withinRedisDeadline } from "./helpers/isolated-redis";
 import { removeBusKeys, TEST_REDIS_URL } from "./helpers/test-redis";
 
 function randomId(prefix: string): string {
@@ -78,6 +83,13 @@ function consumerGroupNames(groups: unknown): readonly string[] {
 
 function ephemeralGroupNames(groups: unknown): readonly string[] {
   return consumerGroupNames(groups).filter((group) => group.startsWith("__lilac_ephemeral__:"));
+}
+
+function replaceConsumerRemoval(redis: Redis, remove: () => Promise<unknown>): void {
+  const evaluate = redis.eval.bind(redis);
+  Reflect.set(redis, "eval", (...args: Parameters<Redis["eval"]>) =>
+    args[0] === REMOVE_IDLE_CONSUMER_SCRIPT ? remove() : evaluate(...args),
+  );
 }
 
 function observeSubscriberRead(redis: Redis): Promise<void> {
@@ -466,8 +478,7 @@ describe("RedisStreamsBus", () => {
     let duplicateCalls = 0;
     let subscriberDisconnectCalls = 0;
     let managedDisconnectCalls = 0;
-    let pendingCalls = 0;
-    let delconsumerCalls = 0;
+    let removalCalls = 0;
     Reflect.set(redis, "duplicate", () => {
       duplicateCalls += 1;
       return duplicateCalls === 1 ? subscriberRedis : managedRedis;
@@ -485,12 +496,8 @@ describe("RedisStreamsBus", () => {
     Reflect.set(managedRedis, "disconnect", () => {
       managedDisconnectCalls += 1;
     });
-    Reflect.set(redis, "xpending", async () => {
-      pendingCalls += 1;
-      return [];
-    });
-    Reflect.set(redis, "xgroup", async (command: string) => {
-      if (command === "DELCONSUMER") delconsumerCalls += 1;
+    replaceConsumerRemoval(redis, async () => {
+      removalCalls += 1;
       throw new Error("consumer cleanup failed");
     });
     const raw = createRedisStreamsBus({ redis, subscriberPool: { max: 1 } });
@@ -516,8 +523,7 @@ describe("RedisStreamsBus", () => {
     );
     expect(await doneCause).toBe(panic);
     expect(await stopCause).toBe(panic);
-    expect(pendingCalls).toBe(1);
-    expect(delconsumerCalls).toBe(1);
+    expect(removalCalls).toBe(1);
     expect(subscriberDisconnectCalls).toBe(2);
     expect(managedDisconnectCalls).toBe(2);
     expect(subscriberPoolStats(raw)).toEqual({
@@ -528,6 +534,136 @@ describe("RedisStreamsBus", () => {
     });
     await raw.close();
     redis.disconnect();
+  });
+
+  it("keeps an entry that a read takes while its consumer is removed", async () => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const keyPrefix = `test:lilac-event-bus:${randomId("late-read")}`;
+    const streamKey = `${keyPrefix}:topic`;
+    const group = managedRedisPhysicalGroup("work", "late-read");
+    const duplicate = redis.duplicate.bind(redis);
+    const readStarted = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<never>();
+    let duplicateCalls = 0;
+    Reflect.set(redis, "duplicate", () => {
+      const client = duplicate();
+      duplicateCalls += 1;
+      if (duplicateCalls > 1) return client;
+      Reflect.set(client, "xreadgroup", () => {
+        readStarted.resolve();
+        return closed.promise;
+      });
+      client.once("end", () => closed.reject(new Error("Connection is closed.")));
+      return client;
+    });
+    let readArrived = false;
+    const letReadArrive = async <T>(reply: T): Promise<T> => {
+      if (!readArrived) {
+        readArrived = true;
+        await redis.xreadgroup("GROUP", group, "stopping", "STREAMS", streamKey, ">");
+      }
+      return reply;
+    };
+    const pending = redis.xpending.bind(redis) as (...args: unknown[]) => Promise<unknown>;
+    Reflect.set(redis, "xpending", async (...args: unknown[]) =>
+      letReadArrive(await pending(...args)),
+    );
+    const evaluate = redis.eval.bind(redis);
+    Reflect.set(redis, "eval", async (...args: Parameters<Redis["eval"]>) => {
+      const reply = await evaluate(...args);
+      return args[0] === REMOVE_IDLE_CONSUMER_SCRIPT ? letReadArrive(reply) : reply;
+    });
+    const raw = createRedisStreamsBus({ redis, keyPrefix });
+    const subscribe = async (consumerId: string, received: (id: string) => void) =>
+      (
+        await raw.subscribe(
+          "topic",
+          { mode: "work", subscriptionId: "late-read", consumerId, startFrom: "beginning" },
+          async (_message, { cursor }) => {
+            received(cursor);
+            return { disposition: "commit" };
+          },
+        )
+      ).unwrap();
+
+    try {
+      const stopping = await subscribe("stopping", () => {});
+      await readStarted.promise;
+      const { id } = await raw.publish(
+        { topic: "topic", type: "test", data: null },
+        { topic: "topic", type: "test" },
+      );
+      (await stopping.stop()).unwrap();
+      expect(readArrived).toBe(true);
+      expect(await pendingCount(redis, streamKey, group)).toBe(1);
+
+      const received = Promise.withResolvers<string>();
+      const next = await subscribe("next", received.resolve);
+      expect(await received.promise).toBe(id);
+      (await next.stop()).unwrap();
+    } finally {
+      await raw.close();
+      await removeBusKeys(redis, keyPrefix);
+      redis.disconnect();
+    }
+  });
+
+  it("continues when another reader has settled and trimmed a recovered entry", async () => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const keyPrefix = `test:lilac-event-bus:${randomId("late-recovery")}`;
+    const streamKey = `${keyPrefix}:topic`;
+    const group = managedRedisPhysicalGroup("work", "late-recovery");
+    const state = `lilac:event-bus:managed-delivery:v2:${managedRedisGroupId(streamKey, group)}`;
+    const duplicate = redis.duplicate.bind(redis);
+    const settled = Promise.withResolvers<void>();
+    Reflect.set(redis, "duplicate", () => {
+      const client = duplicate();
+      const range = client.xrange.bind(client) as (...args: unknown[]) => Promise<unknown>;
+      Reflect.set(client, "xrange", async (...args: unknown[]) => {
+        const id = String(args[1]);
+        await redis
+          .multi()
+          .xack(streamKey, group, id)
+          .del(`${state}:message:${id}`)
+          .zrem(`${state}:lease`, id)
+          .xtrim(streamKey, "MAXLEN", 0)
+          .exec();
+        settled.resolve();
+        return range(...args);
+      });
+      return client;
+    });
+    const raw = createRedisStreamsBus({ redis, keyPrefix });
+    const publish = () =>
+      raw.publish({ topic: "topic", type: "test", data: null }, { topic: "topic", type: "test" });
+    try {
+      await publish();
+      await redis.xgroup("CREATE", streamKey, group, "0");
+      await redis.xreadgroup("GROUP", group, "crashed", "STREAMS", streamKey, ">");
+      const received = Promise.withResolvers<string>();
+      const subscription = (
+        await raw.subscribe(
+          "topic",
+          { mode: "work", subscriptionId: "late-recovery", batch: { maxWaitMs: 50 } },
+          async (_message, { cursor }) => {
+            received.resolve(cursor);
+            return { disposition: "commit" };
+          },
+        )
+      ).unwrap();
+      await settled.promise;
+      const { id } = await publish();
+      const ended = subscription.done.then((done) => {
+        throw new Error("The subscription ended", { cause: done });
+      });
+      expect(await Promise.race([received.promise, ended])).toBe(id);
+      void ended.catch(() => {});
+      (await subscription.stop()).unwrap();
+    } finally {
+      await raw.close();
+      await removeBusKeys(redis, keyPrefix);
+      redis.disconnect();
+    }
   });
 
   it.each([true, false])(
@@ -554,8 +690,7 @@ describe("RedisStreamsBus", () => {
         managedDisconnectCalls += 1;
         if (managedDisconnectCalls === 1) operation.reject(rejection);
       });
-      Reflect.set(redis, "xpending", async () => []);
-      Reflect.set(redis, "xgroup", async () => 0);
+      replaceConsumerRemoval(redis, async () => 1);
       const raw = createRedisStreamsBus({ redis, subscriberPool: { max: 1 } });
       const subscription = (
         await raw.subscribe(
@@ -1487,6 +1622,141 @@ describe("RedisStreamsBus", () => {
     await raw.close();
   });
 
+  it.concurrent.each([
+    ["tail", "is silent"],
+    ["work", "is silent"],
+    ["tail", "waits to reconnect"],
+    ["work", "waits to reconnect"],
+  ] as const)("stop() of a %s reader ends while its connection %s", async (mode, fault) => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const proxy = await createRedisFaultProxy(TEST_REDIS_URL);
+    const proxied = new URL(proxy.url);
+    proxied.pathname = new URL(TEST_REDIS_URL).pathname;
+    const deliveryClients: Redis[] = [];
+    const reading = Promise.withResolvers<void>();
+    let handled = false;
+    Reflect.set(redis, "duplicate", () => {
+      const client = new Redis(proxied.toString(), { retryStrategy: () => 60_000 });
+      client.on("error", () => {});
+      deliveryClients.push(client);
+      for (const command of ["xread", "xreadgroup"] as const) {
+        const read = Reflect.get(client, command);
+        Reflect.set(client, command, (...args: unknown[]) => {
+          if (handled) {
+            if (fault === "is silent") proxy.blockReplies();
+            reading.resolve();
+          }
+          return Reflect.apply(read, client, args);
+        });
+      }
+      return client;
+    });
+    const keyPrefix = `test:lilac-event-bus:${randomId("stop-hung")}`;
+    const raw = createRedisStreamsBus({ redis, keyPrefix });
+    const batch = { maxWaitMs: 50 };
+    try {
+      const subscription = (
+        await raw.subscribe(
+          "topic",
+          mode === "tail"
+            ? { mode, offset: { type: "begin" }, batch }
+            : { mode, subscriptionId: "stop-hung", startFrom: "beginning", batch },
+          async () => {
+            handled = true;
+            return { disposition: "commit" };
+          },
+        )
+      ).unwrap();
+      await raw.publish(
+        { topic: "topic", type: "test", data: null },
+        { topic: "topic", type: "test" },
+      );
+      await reading.promise;
+      if (fault === "waits to reconnect") {
+        const reconnecting = deliveryClients.map(
+          (client) => new Promise<void>((resolve) => client.once("reconnecting", () => resolve())),
+        );
+        proxy.disconnect();
+        await Promise.all(reconnecting);
+      }
+
+      (await withinRedisDeadline(subscription.stop(), "stop of a hung reader", 4_000)).unwrap();
+      (await subscription.done).unwrap();
+    } finally {
+      await proxy.close();
+      await removeBusKeys(redis, keyPrefix);
+      redis.disconnect();
+    }
+  });
+
+  it("exposes tail subscription loop failures through done", async () => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const keyPrefix = `test:lilac-event-bus:${randomId("done-failure")}`;
+    const raw = createRedisStreamsBus({
+      redis,
+      keyPrefix,
+      ownsRedis: true,
+    });
+    const sub = (
+      await raw.subscribe(
+        "topic",
+        { mode: "tail", offset: { type: "begin" }, batch: { maxWaitMs: 250 } },
+        async () => {
+          throw new Error("tail handler failed");
+        },
+      )
+    ).unwrap();
+    try {
+      await raw.publish(
+        { topic: "topic", type: "test.failure", data: {} },
+        { topic: "topic", type: "test.failure" },
+      );
+      await expect(sub.done).rejects.toThrow("tail handler failed");
+    } finally {
+      await removeBusKeys(redis, keyPrefix);
+      await sub.stop().catch(() => undefined);
+      await raw.close();
+    }
+  });
+
+  it("times a reply after the final answer that came before it in the same millisecond", async () => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const keyPrefix = `test:lilac-event-bus:${randomId("event-times")}`;
+    const bus = createLilacBus(createRedisStreamsBus({ redis, keyPrefix }));
+    const headers = { request_id: randomId("req") };
+    const now = Date.now();
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+
+    try {
+      (
+        await bus.publish(
+          lilacEventTypes.EvtAgentOutputResponseText,
+          { finalText: "hello" },
+          { headers },
+        )
+      ).unwrap();
+      (await bus.publish(lilacEventTypes.EvtRequestReply, {}, { headers })).unwrap();
+      (
+        await bus.publish(
+          lilacEventTypes.EvtAgentOutputResponseText,
+          { finalText: "hello again" },
+          { headers },
+        )
+      ).unwrap();
+      const output = (
+        await bus.fetchTopic(outReqTopic(headers.request_id), { offset: { type: "begin" } })
+      ).unwrap();
+      const events = (await bus.fetchTopic("evt.request", { offset: { type: "begin" } })).unwrap();
+      expect(output.messages.map(({ msg }) => msg.ts)).toEqual([now, now + 1]);
+      expect(events.messages.map(({ msg }) => msg.ts)).toEqual([now + 1]);
+    } finally {
+      clock.mockRestore();
+      await bus.close();
+      await removeBusKeys(redis, keyPrefix);
+      redis.disconnect();
+    }
+  });
+
   it("omits successful publish logs for agent output deltas", async () => {
     const redis = new Redis(TEST_REDIS_URL);
     const keyPrefix = `test:lilac-event-bus:${randomId("quiet-output-deltas")}`;
@@ -2088,6 +2358,37 @@ describe("RedisStreamsBus", () => {
     await bus.close();
     await secondRedis.quit();
     await redis.quit();
+  });
+
+  it("gives a claim to its owner when the command is repeated after a lost reply", async () => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const keyPrefix = `test:lilac-event-bus:${randomId("claim-repeated")}`;
+    const raw = createRedisStreamsBus({ redis, keyPrefix });
+    const requestDeliveryId = randomId("request-delivery");
+    const claimKey = `${keyPrefix}:v2:request-publication-claim:${requestDeliveryId}`;
+    const evaluate = redis.eval.bind(redis);
+    let replies = 0;
+    Reflect.set(redis, "eval", async (...args: Parameters<Redis["eval"]>) => {
+      await evaluate(...args);
+      replies += 1;
+      await redis.pexpire(claimKey, REQUEST_PUBLICATION_CLAIM_TTL_MS / 2);
+      return evaluate(...args);
+    });
+
+    try {
+      const acquisition = await raw.acquireRequestPublicationClaim(requestDeliveryId);
+      expect(replies).toBe(1);
+      if (acquisition.status !== "acquired") throw new Error("The owner did not get its claim");
+      expect(await redis.get(claimKey)).toBe(acquisition.claim.token);
+      expect(await redis.pttl(claimKey)).toBeGreaterThan(REQUEST_PUBLICATION_CLAIM_TTL_MS / 2);
+      expect(await raw.acquireRequestPublicationClaim(requestDeliveryId)).toEqual({
+        status: "contended",
+      });
+    } finally {
+      await raw.close();
+      await removeBusKeys(redis, keyPrefix);
+      redis.disconnect();
+    }
   });
 
   it("reports absent and mismatch and only abandons an unpublished exact claim", async () => {

@@ -44,7 +44,6 @@ export type CoreToolPluginRuntime = {
   resourceAccessForContext?: (context: RequestContext | undefined) => ResourceAccess | undefined;
   surfaceAdapterResolver?: SurfaceAdapterResolver;
   threadControl?: SurfaceThreadControlResolver;
-  requestDeliveryKnown?: (requestDeliveryId: string) => boolean;
   /** Available once the agent runner has started. */
   subagentSnapshots?: () => SubagentReader | undefined;
   nativeAdapterForContext?: (context: RequestContext) => SurfaceOperationResult<SurfaceAdapter>;

@@ -560,6 +560,7 @@ function rollbackToFrontier(
   slot: ReadyTurnSlot,
   prior: NativeOutputProjectionState,
   ordinal: number,
+  requestCanceled: boolean,
 ): NativeOutputProjection {
   let output: ProjectedTurn = { slot, changes: [] };
   const messages: NativeOutputProjectionState["messages"] = [];
@@ -617,6 +618,7 @@ function rollbackToFrontier(
     });
     messages.push({ ...provenance, parts });
   }
+  if (requestCanceled) return { ...output, projection: { version: 1, messages } };
   const { settledAt: _settledAt, ...runningSlot } = output.slot;
   return {
     slot: { ...runningSlot, state: "running" },
@@ -728,10 +730,11 @@ export function projectNativeOutput(
   slot: ReadyTurnSlot,
   event: NativeOutputEvent,
   prior: NativeOutputProjectionState = { version: 1, messages: [] },
+  requestCanceled = false,
 ): NativeOutputProjection {
   if (slot.turnId !== event.turnId) return { slot, changes: [], projection: prior };
   if (event.payload.type === "reset" && event.payload.retainThroughOrdinal !== undefined)
-    return rollbackToFrontier(slot, prior, event.payload.retainThroughOrdinal);
+    return rollbackToFrontier(slot, prior, event.payload.retainThroughOrdinal, requestCanceled);
   if (event.payload.type === "text" && event.payload.text.length === 0)
     return { slot, changes: [], projection: prior };
   let output = projectEvent(slot, event);

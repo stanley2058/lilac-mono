@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
+import { preserveToolPanic } from "./tool-result-adapters";
 import { captureError } from "./error-capture";
 
 export type AtomicFileWriteStep = "create" | "write" | "close" | "replace" | "remove";
@@ -55,6 +56,7 @@ export async function writeFileAtomic(
   };
   const finish = (writeFailure?: StepFailure): ResultType<void, AtomicFileWriteFailed> => {
     const failures = [...(writeFailure ? [writeFailure] : []), ...cleanupFailures];
+    for (const failure of failures) preserveToolPanic(failure.error);
     const [first] = failures;
     if (!first) return Result.ok(undefined);
     return Result.err(
@@ -99,5 +101,5 @@ export async function writeFileAtomic(
   });
   await cleanUp("remove", () => fs.rm(temporaryPath, { force: true }));
 
-  return written.match({ ok: () => finish(), err: finish });
+  return finish(written.match({ ok: () => undefined, err: (failure) => failure }));
 }

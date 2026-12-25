@@ -1,13 +1,16 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 import { Panic, Result, type Result as ResultType } from "better-result";
 import {
+  createAttemptsExhaustedDeadLetterReason,
+  createManagedEventDeadLetterRecord,
   EventDeliveryStopFailed,
   EventDeliveryTransportFailed,
+  managedRedisPhysicalGroup,
   RedisEventDeadLetter,
   type EventDeliveryDoneError,
 } from "@stanley2058/lilac-event-bus";
@@ -1628,6 +1631,51 @@ describe("Core runtime event delivery", () => {
         phase: "handler",
       });
       expect(reported).toEqual([panic]);
+    } finally {
+      redis.disconnect();
+    }
+  });
+
+  it("stores no dead letter while its request is not settled", async () => {
+    const redis = new Redis({ lazyConnect: true });
+    const time = spyOn(redis, "time");
+    const settled: string[] = [];
+    try {
+      const { deadLetter } = createCoreEventBusDeliveryOptions({
+        redis,
+        deadLetterEncryptionKey: Buffer.alloc(32, 0x42),
+        evidenceBlobStore: unusedEvidenceBlobStore,
+        logger: { warn() {}, error() {} },
+        reportFatalError() {},
+        settleDeadLetter: async (record) => {
+          settled.push(record.source.cursor);
+          return Result.err(new Error("runner stopped"));
+        },
+      });
+      if (!(deadLetter instanceof RedisEventDeadLetter)) throw new Error("Unexpected adapter");
+      const record = createManagedEventDeadLetterRecord({
+        topic: "cmd.request",
+        cursor: "1-0",
+        mode: "work",
+        physicalGroup: managedRedisPhysicalGroup("work", "agent-runner"),
+        attempt: 5,
+        recordedAt: 1,
+        reason: createAttemptsExhaustedDeadLetterReason({
+          finalFailure: { kind: "lease-expired" },
+        }),
+        evidence: {
+          source: {
+            transport: "redis-streams",
+            streamKey: "cmd.request",
+            topic: "cmd.request",
+            messageId: "1-0",
+          },
+          wire: { kind: "bounded-complete", fields: [] },
+        },
+      });
+      await expect(deadLetter.prepare(record)).rejects.toThrow("runner stopped");
+      expect(settled).toEqual(["1-0"]);
+      expect(time).not.toHaveBeenCalled();
     } finally {
       redis.disconnect();
     }

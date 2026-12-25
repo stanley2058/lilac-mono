@@ -1,5 +1,8 @@
 import { migratedWorkflowDb } from "../../../../../packages/workflow/tests/helpers/migrated-workflow-db";
-import { createNativeOutputPublisher } from "@stanley2058/lilac-surface-native/output";
+import {
+  createNativeOutputPublisher,
+  NativeOutputPublishFailed,
+} from "@stanley2058/lilac-surface-native/output";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
 import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
@@ -12,6 +15,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
   createLilacBus,
+  EventPublishTransportFailed,
   lilacEventTypes,
   outReqTopic,
   type NativeOutputEvent,
@@ -1253,7 +1257,7 @@ describe("startBusAgentRunner production path", () => {
 });
 
 describe("storage errors at intake", () => {
-  const failureText = "Your message could not be stored. Please send it again.";
+  const failureText = "I could not process your message. Please send it again.";
 
   function failingDelivery(failures: (requestDeliveryId: string, attempt: number) => boolean) {
     const attempts = new Map<string, number>();
@@ -1351,21 +1355,146 @@ describe("storage errors at intake", () => {
     expect(harness.runner.isSessionBusy("storage-failed")).toBe(false);
   });
 
-  it("fails the agent operation of a workflow whose request cannot be stored", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "workflow-intake-failed-"));
-    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+  function deadLetteredRecord(requestId: string, sessionId: string) {
+    const requestDeliveryId = crypto.randomUUID();
+    return {
+      state: "prepared" as const,
+      requestDeliveryId,
+      requestId,
+      envelope: {
+        headers: { request_id: requestId, session_id: sessionId, request_client: "discord" },
+        data: {
+          requestDeliveryId,
+          queue: "prompt" as const,
+          messages: [{ role: "user" as const, content: "question" }],
+        },
+      },
+      inputHandles: [],
+      publication: { streamId: "1-0", recordedAt: 1 },
+      createdAt: 1,
+    };
+  }
+
+  it("ends a dead-lettered request as failed with a visible text once resumed runs are active", async () => {
     const storage = failingDelivery(() => true);
     await using harness = await startScriptedRunner({
       requestDelivery: storage.requestDelivery,
-      durableWorkflowStore: store,
+      startPaused: true,
       doStream: async () => level1TextStep("must not run"),
     });
-    const engine = new WorkflowEngine({
-      bus: harness.bus,
+    const requestId = "discord:dead-lettered:input";
+    const lifecycle = await harness.observe(requestId);
+    const output = await observeOutput(harness.bus, requestId);
+    const ending = harness.runner.endDeadLetteredRequest(
+      deadLetteredRecord(requestId, "dead-lettered"),
+      "1-0",
+    );
+    expect(storage.outcomes).toEqual([]);
+    harness.runner.activate();
+
+    expect((await ending).isOk()).toBe(true);
+    await expect(lifecycle.terminal).resolves.toBe("failed");
+    expect(output).toEqual([
+      {
+        type: lilacEventTypes.EvtAgentOutputResponseText,
+        data: { finalText: `Error: ${failureText}` },
+      },
+    ]);
+    expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+  });
+
+  it.each([
+    { name: "repeats", cause: "Connection is closed.", published: "failed" },
+    { name: "gives up", cause: "WRONGTYPE Operation against a key", published: undefined },
+  ])("$name the notice of a dead-lettered request on: $cause", async ({ cause, published }) => {
+    const storage = failingDelivery(() => true);
+    const bus = createLilacBus(createInMemoryRawBus());
+    await using harness = await startScriptedRunner({
+      bus,
+      requestDelivery: storage.requestDelivery,
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const requestId = "discord:dead-lettered-outage:input";
+    const lifecycle = await harness.observe(requestId);
+    const publish = spyOn(bus, "publish").mockResolvedValueOnce(
+      Result.err(
+        new EventPublishTransportFailed({
+          cause: new Error(cause),
+          eventType: lilacEventTypes.EvtRequestReply,
+          message: "Synthetic outage",
+        }),
+      ),
+    );
+    const ended = await harness.runner.endDeadLetteredRequest(
+      deadLetteredRecord(requestId, "dead-lettered-outage"),
+      "1-0",
+    );
+    publish.mockRestore();
+    expect(ended.isOk()).toBe(true);
+    if (published) await lifecycle.terminal;
+    expect(lifecycle.states.at(-1)).toBe(published);
+    expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+  });
+
+  it("keeps a dead-lettered native request for the next start when its text is not published", async () => {
+    const storage = failingDelivery(() => true);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      createNativeOutput: ({ requestId }) =>
+        createNativeOutputPublisher({
+          requestId,
+          threadId: "thread",
+          turnId: "turn",
+          generation: 0,
+          attemptId: "attempt",
+          mode: "complete",
+          publish: async () =>
+            Result.err(new NativeOutputPublishFailed({ message: "Synthetic outage" })),
+        }),
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const record = deadLetteredRecord("native:dead-lettered:input", "dead-lettered-native");
+    const ended = await harness.runner.endDeadLetteredRequest(
+      {
+        ...record,
+        envelope: {
+          ...record.envelope,
+          headers: { ...record.envelope.headers, request_client: "native" },
+        },
+      },
+      "1-0",
+    );
+    expect(ended.isErr()).toBe(true);
+    expect(storage.outcomes).toEqual([]);
+  });
+
+  it("keeps a dead-lettered request for the next start when Core stops before its runs are active", async () => {
+    const storage = failingDelivery(() => true);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      startPaused: true,
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const ending = harness.runner.endDeadLetteredRequest(
+      deadLetteredRecord("discord:dead-lettered-stop:input", "dead-lettered-stop"),
+      "1-0",
+    );
+    await harness.runner.stop();
+    expect((await ending).isErr()).toBe(true);
+    expect(storage.outcomes).toEqual([]);
+  });
+
+  function delegatingEngine(
+    bus: ReturnType<typeof createLilacBus>,
+    store: DurableWorkflowStore,
+    root: string,
+  ): WorkflowEngine {
+    return new WorkflowEngine({
+      bus,
       blobStore: TEST_BLOB_STORE,
       store,
       dataDir: root,
-      subscriptionId: "intake-failed-engine",
+      subscriptionId: "delegating-engine",
       pollMs: 5,
       validateAgentSelection: () => ({
         model: "openai/scripted-model",
@@ -1378,29 +1507,46 @@ describe("storage errors at intake", () => {
         },
       }),
     });
+  }
+
+  async function delegateToAgent(store: DurableWorkflowStore, root: string): Promise<string> {
+    const dispatcher = WorkflowSubagentDispatcher.create({
+      store,
+      blobStore: TEST_BLOB_STORE,
+      dataDir: root,
+    });
+    const { runId } = await dispatcher.delegate({
+      mode: "deferred",
+      profile: "full",
+      sessionName: "audit",
+      stableNamedContinuation: true,
+      task: "Audit the login flow",
+      idleTimeoutMs: 60_000,
+      depth: 1,
+      parentRequestId: "discord:channel:delegated",
+      parentSessionId: "channel",
+      parentToolCallId: "tool:delegate",
+      childRequestId: "sub:delegated",
+      childSessionId: "sub:channel:named:audit",
+      projectRoot: root,
+      fallbackSurface: { platform: "discord", userId: "user-1", sessionId: "channel" },
+    });
+    return runId;
+  }
+
+  it("fails the agent operation of a workflow whose request cannot be stored", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "workflow-intake-failed-"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+    const storage = failingDelivery(() => true);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      durableWorkflowStore: store,
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const engine = delegatingEngine(harness.bus, store, root);
     try {
       await engine.start();
-      const dispatcher = WorkflowSubagentDispatcher.create({
-        store,
-        blobStore: TEST_BLOB_STORE,
-        dataDir: root,
-      });
-      const { runId } = await dispatcher.delegate({
-        mode: "deferred",
-        profile: "full",
-        sessionName: "audit",
-        stableNamedContinuation: true,
-        task: "Audit the login flow",
-        idleTimeoutMs: 60_000,
-        depth: 1,
-        parentRequestId: "discord:channel:intake-failed",
-        parentSessionId: "channel",
-        parentToolCallId: "tool:delegate",
-        childRequestId: "sub:intake-failed",
-        childSessionId: "sub:channel:named:audit",
-        projectRoot: root,
-        fallbackSurface: { platform: "discord", userId: "user-1", sessionId: "channel" },
-      });
+      const runId = await delegateToAgent(store, root);
       const runState = () => store.getRun(runId).unwrap()?.state;
       await waitFor(() => runState() === "failed" || runState() === "paused");
 
@@ -1409,6 +1555,62 @@ describe("storage errors at intake", () => {
         expect.objectContaining({ kind: "agent", state: "failed", error: failureText }),
       ]);
     } finally {
+      await engine.stop();
+      store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("ends a workflow agent only for a cancel of its own dispatch", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "workflow-stale-cancel-"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let aborted = false;
+    await using harness = await startScriptedRunner({
+      durableWorkflowStore: store,
+      doStream: async ({ abortSignal }) => {
+        abortSignal?.addEventListener("abort", () => {
+          aborted = true;
+          release.resolve(undefined);
+        });
+        entered.resolve(undefined);
+        await release.promise;
+        return level1TextStep("done");
+      },
+    });
+    const engine = delegatingEngine(harness.bus, store, root);
+    try {
+      await engine.start();
+      const runId = await delegateToAgent(store, root);
+      await entered.promise;
+      const operation = store.listOperations(runId).unwrap()[0];
+      const requestId = operation?.requestId ?? "";
+      const dispatchEpoch = store.getActiveWorkflowRequestDispatchEpoch(requestId) ?? "";
+      const lifecycle = await harness.observe(requestId);
+      const cancel = (workflowDispatchEpoch: string) =>
+        harness.bus.publish(
+          lilacEventTypes.CmdRequestMessage,
+          {
+            requestDeliveryId: crypto.randomUUID(),
+            queue: "interrupt",
+            messages: [],
+            raw: { cancel: true, cancelQueued: true, workflowDispatchEpoch },
+          },
+          {
+            headers: {
+              request_id: requestId,
+              session_id: "sub:channel:named:audit",
+              request_client: "unknown",
+            },
+          },
+        );
+      await cancel("the-dispatch-before-a-pause");
+      expect(aborted).toBe(false);
+      await cancel(dispatchEpoch);
+      await expect(lifecycle.terminal).resolves.toBe("cancelled");
+    } finally {
+      release.resolve(undefined);
       await engine.stop();
       store.close();
       await rm(root, { recursive: true, force: true });

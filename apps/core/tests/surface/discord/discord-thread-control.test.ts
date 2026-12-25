@@ -3,11 +3,9 @@ import { parseCoreConfigV1ToUniversal } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
 import {
-  discordRelayNonce,
   type DiscordRelayPort,
   type DiscordRouterView,
 } from "@stanley2058/lilac-discord-store/discord-relay";
-import type { ThreadSendResult } from "@stanley2058/lilac-surface-contracts/thread-control";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { createDiscordThreadControl } from "../../../../../packages/surface-discord/src/discord-thread-control";
 import { subagentMessages } from "@stanley2058/lilac-surface-native/subagents";
@@ -66,13 +64,7 @@ function fakeAdapter(
 function fakeRelay() {
   const sent: Parameters<DiscordRelayPort["sendRelayMessage"]>[0][] = [];
   const cancelled: Parameters<DiscordRelayPort["cancelRequest"]>[0][] = [];
-  const results = new Map<string, ThreadSendResult>();
   const relay: DiscordRelayPort = {
-    findRelayResult: (nonce) => results.get(nonce) ?? null,
-    recordRelayResult: (nonce, result) => {
-      if (!results.has(nonce)) results.set(nonce, result);
-      return results.get(nonce) ?? result;
-    },
     cancelRequest: async (input) => {
       cancelled.push(input);
     },
@@ -112,8 +104,6 @@ function control(
     listed,
   };
 }
-
-const SCOPE = { userId: "owner", threadId: "web", channelId: CHANNEL_ID };
 
 const NATIVE_CALLER = {
   userId: "discord-user",
@@ -235,7 +225,6 @@ describe("Discord thread control", () => {
     const result = await port.send(NATIVE_CALLER, `discord:${CHANNEL_ID}:800`, {
       text: "use the retry path",
       mode: "steer",
-      commandId: "cmd-1",
     });
 
     expect(result.unwrap()).toEqual({
@@ -252,7 +241,7 @@ describe("Discord thread control", () => {
         text: "<@bot>\n-# ↪ Sent from Lilac web for <@discord-user>\nuse the retry path",
         replyToMessageId: "800",
         origin: {
-          nonce: discordRelayNonce("cmd-1", SCOPE),
+          nonce: expect.any(String),
           platform: "native",
           threadId: "web",
           userId: "owner",
@@ -261,11 +250,6 @@ describe("Discord thread control", () => {
         },
       },
     ]);
-    expect(discordRelayNonce("cmd-1", SCOPE).length).toBeLessThanOrEqual(25);
-    expect(discordRelayNonce("cmd-1", SCOPE)).not.toBe(discordRelayNonce("cmd-2", SCOPE));
-    expect(discordRelayNonce("cmd-1", SCOPE)).not.toBe(
-      discordRelayNonce("cmd-1", { ...SCOPE, threadId: "other-thread" }),
-    );
   });
 
   it("steers the session's running request through its latest output, whatever the target", async () => {
@@ -300,71 +284,17 @@ describe("Discord thread control", () => {
     ]);
   });
 
-  it("replays a keyed send's first result after the channel changed", async () => {
+  it("sends each message under its own nonce, within Discord's limit", async () => {
     const { relay, sent } = fakeRelay();
-    let running = true;
-    const { port } = control([], {
-      relay,
-      router: {
-        activeRequest: () =>
-          running ? { requestId: "discord:111:5", outputMessageIds: ["800"] } : undefined,
-        relayAdmission: () =>
-          running
-            ? { kind: "joins", requestId: "discord:111:5" }
-            : { kind: "starts", queued: false },
-      },
-    });
-    const send = { text: "change course", mode: "steer" as const, commandId: "cmd-9" };
+    const { port } = control([], { relay });
+    const send = { text: "change course", mode: "auto" as const };
 
-    const first = await port.send(NATIVE_CALLER, `discord:${CHANNEL_ID}:404`, send);
-    running = false;
-    const retry = await port.send(NATIVE_CALLER, `discord:${CHANNEL_ID}:404`, send);
+    await port.send(NATIVE_CALLER, CHANNEL_ID, send);
+    await port.send(NATIVE_CALLER, CHANNEL_ID, send);
 
-    expect(retry.unwrap()).toEqual(first.unwrap());
-    expect(first.unwrap()).toMatchObject({ disposition: "steered", runId: "discord:111:5" });
-    expect(sent).toHaveLength(1);
-
-    const otherCommand = await port.send(NATIVE_CALLER, CHANNEL_ID, {
-      ...send,
-      commandId: "cmd-10",
-    });
-    const otherThread = await port.send(
-      { ...NATIVE_CALLER, sourceThreadId: "native:other" },
-      CHANNEL_ID,
-      send,
-    );
-    expect(otherCommand.unwrap()).toMatchObject({ disposition: "started" });
-    expect(otherThread.unwrap()).toMatchObject({ disposition: "started" });
     const nonces = sent.map((input) => input.origin.nonce);
-    expect(new Set(nonces).size).toBe(3);
+    expect(new Set(nonces).size).toBe(2);
     expect(Math.max(...nonces.map((nonce) => nonce.length))).toBeLessThanOrEqual(25);
-  });
-
-  it("returns the first stored result to overlapping keyed sends", async () => {
-    const { relay } = fakeRelay();
-    let running = true;
-    const { port } = control([], {
-      relay: {
-        ...relay,
-        // Both calls miss the replay lookup, as when they overlap.
-        findRelayResult: () => null,
-      },
-      router: {
-        activeRequest: () =>
-          running ? { requestId: "discord:111:5", outputMessageIds: ["800"] } : undefined,
-        relayAdmission: () =>
-          running
-            ? { kind: "joins", requestId: "discord:111:5" }
-            : { kind: "starts", queued: false },
-      },
-    });
-    const send = { text: "change course", mode: "steer" as const, commandId: "cmd-10" };
-
-    const first = await port.send(NATIVE_CALLER, CHANNEL_ID, send);
-    running = false;
-    const overlapping = await port.send(NATIVE_CALLER, CHANNEL_ID, send);
-
-    expect(overlapping.unwrap()).toEqual(first.unwrap());
   });
 
   it("steers a running request that has no output yet with a plain mention", async () => {

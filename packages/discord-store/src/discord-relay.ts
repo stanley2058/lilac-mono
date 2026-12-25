@@ -1,8 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
 import type { SurfaceOperationResult } from "@stanley2058/lilac-surface-contracts/adapter";
 import type { DbDiscordRelayMessage } from "./discord-surface-store";
-import type { ThreadSendResult } from "@stanley2058/lilac-surface-contracts/thread-control";
 import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 
 /**
@@ -33,9 +32,6 @@ export type DiscordRelayPort = {
     readonly replyToMessageId?: string;
   }): Promise<SurfaceOperationResult<MsgRef>>;
   relaySourcesForChannel(channelId: string): readonly DiscordRelaySource[];
-  findRelayResult(nonce: string): ThreadSendResult | null;
-  /** Keeps the first result for a nonce and returns it, so overlapping retries agree. */
-  recordRelayResult(nonce: string, result: ThreadSendResult): ThreadSendResult;
   cancelRequest(input: {
     readonly channelId: string;
     readonly requestId: string;
@@ -53,24 +49,10 @@ export type DiscordRelayOutputRecorder = {
 
 /** Discord limits a message to 2000 characters. */
 export const DISCORD_RELAY_MAX_MESSAGE_CHARS = 2000;
-const DISCORD_NONCE_MAX_CHARS = 25;
 
-/**
- * A retried send reuses its command's nonce, so Discord's `enforce_nonce` and the relay table
- * both treat it as the same message. The key is scoped to the sending user, thread, and channel,
- * so two runs that happen to pick the same commandId never share a relay.
- */
-export function discordRelayNonce(
-  commandId: string | undefined,
-  scope: { readonly userId: string; readonly threadId: string; readonly channelId: string },
-): string {
-  const seed = commandId
-    ? JSON.stringify([scope.userId, scope.threadId, scope.channelId, commandId])
-    : randomUUID();
-  return createHash("sha256")
-    .update(`discord-relay:${seed}`)
-    .digest("base64url")
-    .slice(0, DISCORD_NONCE_MAX_CHARS);
+/** 24 characters; Discord accepts at most 25. */
+export function newDiscordRelayNonce(): string {
+  return randomBytes(18).toString("base64url");
 }
 
 const DISCORD_RELAY_SOURCE_LINE_PREFIX = "-# ↪ Sent from Lilac web for ";

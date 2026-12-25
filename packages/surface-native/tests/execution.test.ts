@@ -14,6 +14,7 @@ import {
   storedMessagesV1Schema,
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
+import { selectNativeRunMessages } from "../src/turn-transcript";
 import { NATIVE_AUTO_STEER_COMMAND_PREFIX } from "@stanley2058/lilac-native-store/store";
 import { createNativeThreadControl } from "../src/thread-control";
 import { parseNativeRequestMetadata } from "@stanley2058/lilac-surface-contracts/authenticated-request";
@@ -60,7 +61,15 @@ describe("native execution admission", () => {
       if (pending.view.state !== "pending") throw new Error("Missing question");
       const { prompts: _prompts, ...legacy } = pending;
       f.store.updateQuestion("owner", f.thread.id, legacy).unwrap();
-      await f.finish({ messages: [{ role: "user", content: "Ask me where" }] });
+      f.transcripts
+        .saveRequestTranscript({
+          requestId: request.requestId,
+          sessionId: request.sessionId,
+          requestClient: "native",
+          messages: [{ role: "user", content: "Ask me where" }],
+        })
+        .unwrap();
+      (await f.execution.runnerLifecycle.settled(request, "completed")).unwrap();
       expect(native.pending("owner", { threadId: f.thread.id }).unwrap()).toHaveLength(1);
       const upload = f.store
         .reserveUpload("owner", {
@@ -202,7 +211,15 @@ describe("native execution admission", () => {
             ],
           },
         ];
-        await f.finish({ messages: canonical });
+        f.transcripts
+          .saveRequestTranscript({
+            requestId: first.requestId,
+            sessionId: first.sessionId,
+            requestClient: "native",
+            messages: canonical,
+          })
+          .unwrap();
+        (await f.execution.runnerLifecycle.settled(first, "completed")).unwrap();
         if (outcome === "missing") (await blobs.delete(ref)).unwrap();
         deletion.mockClear();
         const followUp = f.submit("follow-up");
@@ -313,6 +330,7 @@ describe("native execution admission", () => {
       );
       f.setNow(2_000);
       (await f.execution.kick(f.thread.id)).unwrap();
+      const firstRequest = f.request();
       const firstMessages = f.published[0]!.data.messages;
       const part = firstMessages[0]!.content[0];
       if (typeof part === "string" || part?.type !== "text") throw new Error("Expected text part");
@@ -346,7 +364,15 @@ describe("native execution admission", () => {
         ...steering,
         { role: "assistant", content: "answer" },
       ]);
-      await f.finish({ index: 0, messages: canonical });
+      f.transcripts
+        .saveRequestTranscript({
+          requestId: firstRequest.requestId,
+          sessionId: firstRequest.sessionId,
+          requestClient: "native",
+          messages: canonical,
+        })
+        .unwrap();
+      (await f.execution.runnerLifecycle.settled(firstRequest, "completed")).unwrap();
       f.store
         .upsertUser({
           id: "guest",
@@ -398,6 +424,7 @@ describe("native execution admission", () => {
     try {
       f.submit("first");
       (await f.execution.kick(f.thread.id)).unwrap();
+      const first = f.request();
       const refused = f.submit("refused", "followup");
       const next = f.submit("next", "followup");
       const refusal = new EventPublishContractInvalid({
@@ -406,8 +433,17 @@ describe("native execution admission", () => {
       });
       const { requestId } = f.store.getInput(refused.inputId).unwrap();
       f.failPublication(refusal, ({ request_id }) => request_id === requestId);
+      f.transcripts.saveRequestTranscript({
+        requestId: first.requestId,
+        sessionId: first.sessionId,
+        requestClient: "native",
+        messages: [
+          { role: "user", content: "first" },
+          { role: "assistant", content: "answer" },
+        ],
+      });
       // The runner treats an error here as a failure of the run that ended.
-      await f.finish();
+      (await f.execution.runnerLifecycle.settled(first, "completed")).unwrap();
 
       const input = f.store.getInput(refused.inputId).unwrap();
       expect(input.state).toBe("failed");
@@ -640,11 +676,12 @@ describe("native execution admission", () => {
     }
   });
 
-  test("an uploading followup does not block steering, and ended steering is explicit", async () => {
+  test("an uploading followup does not block steering, and an uploading steer outlives its run", async () => {
     const f = fixture();
     try {
       f.submit("first");
       (await f.execution.kick(f.thread.id)).unwrap();
+      const firstRequest = f.request();
       const upload = f.store
         .reserveUpload("owner", {
           threadId: f.thread.id,
@@ -667,8 +704,22 @@ describe("native execution admission", () => {
         ),
       ).toBe(false);
       const delayed = f.submit("late", "steer", [upload.id]);
-      await f.finish({ index: 0 });
-      expect(f.store.getInput(delayed.inputId).unwrap().state).toBe("target-ended");
+      f.transcripts
+        .saveRequestTranscript({
+          requestId: firstRequest.requestId,
+          sessionId: firstRequest.sessionId,
+          requestClient: "native",
+          messages: [
+            { role: "user", content: "first" },
+            { role: "assistant", content: "done" },
+          ],
+        })
+        .unwrap();
+      (await f.execution.runnerLifecycle.settled(firstRequest, "completed")).unwrap();
+      expect(f.store.getInput(delayed.inputId).unwrap()).toMatchObject({
+        mode: "followup",
+        state: "uploading",
+      });
     } finally {
       f.close();
     }
@@ -774,13 +825,131 @@ describe("native execution admission", () => {
     }
   });
 
-  test("a thread read shows a steer that missed its run as target-ended", async () => {
+  function reserveFile(f: ReturnType<typeof fixture>) {
+    return f.store
+      .reserveUpload("owner", {
+        threadId: f.thread.id,
+        filename: "notes.txt",
+        mediaType: "text/plain",
+        size: 1,
+      })
+      .unwrap().id;
+  }
+
+  function settleFile(f: ReturnType<typeof fixture>, id: string, state: "ready" | "failed") {
+    const { attempt, historyGeneration } = f.store.claimUpload("owner", id).unwrap();
+    return f.store.settleUpload(id, {
+      attempt,
+      historyGeneration,
+      state,
+      ...(state === "ready" ? { resourceUri: "resource://notes" } : {}),
+    });
+  }
+
+  const publishedInputs = (f: ReturnType<typeof fixture>) =>
+    f.published.map((item) => parseNativeRequestMetadata(item.data.raw)?.inputId);
+
+  test("steers that never left the store run after their run, in order and with their files", async () => {
+    const f = fixture();
+    try {
+      const first = f.submit("first");
+      (await f.execution.kick(f.thread.id)).unwrap();
+      const file = reserveFile(f);
+      const before = f.submit("before", "followup");
+      const uploading = f.submit("use this file", "steer", [file]);
+      const queued = f.submit("and this", "steer");
+      const after = f.submit("after", "followup");
+
+      (await finishFirstRun(f, f.request())).unwrap();
+      expect(publishedInputs(f)).toEqual([first.inputId, before.inputId]);
+      (await finishFirstRun(f, f.request())).unwrap();
+      expect(publishedInputs(f)).toEqual([first.inputId, before.inputId]);
+
+      settleFile(f, file, "ready").unwrap();
+      (await f.execution.kick(f.thread.id)).unwrap();
+      const published = f.published.at(-1)!;
+      expect(published.data.queue).toBe("prompt");
+      expect(published.data.messages.at(-1)?.content).toEqual([
+        { type: "text", text: expect.stringContaining("use this file") },
+        expect.objectContaining({ uri: "resource://notes" }),
+      ]);
+      (await finishFirstRun(f, f.request())).unwrap();
+      (await finishFirstRun(f, f.request())).unwrap();
+      const order = [first, before, uploading, queued, after].map((input) => input.inputId);
+      expect(publishedInputs(f)).toEqual(order);
+      const shown = f.surface.listMessages("owner", f.thread.id, { limit: 50 }).unwrap();
+      expect(shown.map((row) => row.message.metadata?.inputId)).toEqual(order);
+    } finally {
+      f.close();
+    }
+  });
+
+  test("a missed steer whose file fails to upload waits like a follow-up until it is removed", async () => {
+    const f = fixture();
+    try {
+      f.submit("first");
+      (await f.execution.kick(f.thread.id)).unwrap();
+      const file = reserveFile(f);
+      const steer = f.submit("use this file", "steer", [file]);
+      const next = f.submit("next", "followup");
+      settleFile(f, file, "failed").unwrap();
+      (await finishFirstRun(f, f.request())).unwrap();
+      expect(f.store.listQueuedInputs("owner", f.thread.id).unwrap()).toMatchObject([
+        { inputId: steer.inputId, mode: "followup", state: "uploading" },
+        { inputId: next.inputId, mode: "followup", state: "queued" },
+      ]);
+      expect(publishedInputs(f)).not.toContain(next.inputId);
+
+      f.store.removeInput("owner", steer.inputId).unwrap();
+      (await f.execution.kick(f.thread.id)).unwrap();
+      expect(publishedInputs(f).at(-1)).toBe(next.inputId);
+      expect(publishedInputs(f)).not.toContain(steer.inputId);
+    } finally {
+      f.close();
+    }
+  });
+
+  for (const action of ["cancel", "rewind", "delete"] as const)
+    test(`${action} discards the steers that never left the store`, async () => {
+      const f = fixture();
+      try {
+        const first = f.submit("first");
+        (await f.execution.kick(f.thread.id)).unwrap();
+        const request = f.request();
+        const file = reserveFile(f);
+        const steers = [f.submit("use this file", "steer", [file]), f.submit("now", "steer")];
+        const { historyGeneration, revision } = f.store.getThreadRecord(f.thread.id).unwrap();
+        const target = { threadId: f.thread.id, commandId: action, historyGeneration };
+        // The runner reports its canceled run before the cancellation returns.
+        f.waitForCancellation(async () => {
+          await f.execution.runnerLifecycle.settled(request, "cancelled");
+        });
+        const actions = {
+          cancel: () => f.execution.cancel("owner", f.thread.id),
+          rewind: () => f.execution.rewind("owner", { ...target, turnId: first.turnId!, revision }),
+          delete: () => f.execution.deleteThread("owner", target),
+        };
+        expect((await actions[action]()).isOk()).toBe(true);
+        (await f.execution.kick(f.thread.id)).unwrap();
+        expect(publishedInputs(f)).toEqual([first.inputId]);
+        for (const { inputId } of steers)
+          expect(f.store.getInput(inputId).unwrap()).toMatchObject({
+            mode: "steer",
+            state: "canceled",
+          });
+      } finally {
+        f.close();
+      }
+    });
+
+  test("a thread read shows a delivered steer that missed its run as target-ended", async () => {
     const f = fixture();
     try {
       f.submit("first");
       (await f.execution.kick(f.thread.id)).unwrap();
       const first = f.request();
       const steer = f.submit("now", "steer");
+      (await f.execution.kick(f.thread.id)).unwrap();
       (await finishFirstRun(f, first)).unwrap();
       expect(f.store.getInput(steer.inputId).unwrap().state).toBe("target-ended");
       const source = f.store.createThread("owner", { commandId: crypto.randomUUID() }).unwrap();
@@ -808,7 +977,7 @@ describe("native execution admission", () => {
     }
   });
 
-  test("an agent starts a thread once per key and source thread, as the source's starter", async () => {
+  test("an agent starts threads as the source's starter", async () => {
     const f = fixture();
     try {
       const port = createNativeThreadControl({
@@ -820,21 +989,17 @@ describe("native execution admission", () => {
         cancel: async () => Result.ok(undefined),
       });
       const caller = { userId: "owner", sourceThreadId: f.thread.id };
-      const first = (await port.create!(caller, { title: "Plan", commandId: "k1" })).unwrap();
+      const first = (await port.create!(caller, { title: "Plan" })).unwrap();
       expect(first.title).toBe("Plan");
       expect(f.store.authorizeThread("owner", first.threadId).unwrap().starterId).toBe("owner");
-      expect((await port.create!(caller, { title: "Plan", commandId: "k1" })).unwrap()).toEqual(
-        first,
-      );
 
       const other = f.store.createThread("owner", { commandId: crypto.randomUUID() }).unwrap();
       const elsewhere = (
-        await port.create!({ userId: "owner", sourceThreadId: other.id }, { commandId: "k1" })
+        await port.create!({ userId: "owner", sourceThreadId: other.id }, {})
       ).unwrap();
       expect(elsewhere.threadId).not.toBe(first.threadId);
       expect(elsewhere.title).toBe("New thread");
 
-      // Each first message carries its new thread's id, so the shared key does not collide.
       for (const [source, created] of [
         [caller, first],
         [{ userId: "owner", sourceThreadId: other.id }, elsewhere],
@@ -842,7 +1007,6 @@ describe("native execution admission", () => {
         const sent = await port.send(source, created.threadId, {
           text: "Start",
           mode: "auto",
-          commandId: `create:${created.threadId}:k1`,
         });
         expect(sent.unwrap().disposition).toBe("started");
       }
@@ -855,14 +1019,11 @@ describe("native execution admission", () => {
         .unwrap();
       const fromOperator = await port.create!(
         { userId: "owner", sourceThreadId: temporary.id },
-        { commandId: "k3" },
+        {},
       );
       expect(fromOperator.isErr()).toBe(true);
 
-      const stranger = await port.create!(
-        { userId: "stranger", sourceThreadId: f.thread.id },
-        { commandId: "k2" },
-      );
+      const stranger = await port.create!({ userId: "stranger", sourceThreadId: f.thread.id }, {});
       expect(stranger.isErr()).toBe(true);
     } finally {
       f.close();
@@ -919,8 +1080,80 @@ describe("native execution admission", () => {
     }
   });
 
-  test("restarts canonical provenance after all history expires or compaction prevents a boundary proof", async () => {
+  test.each([false, true])(
+    "selects recent full canonical turns, compaction=%s",
+    async (compacted) => {
+      const f = fixture();
+      try {
+        f.submit("old");
+        (await f.execution.kick(f.thread.id)).unwrap();
+        const first = f.request();
+        f.transcripts
+          .saveRequestTranscript({
+            requestId: first.requestId,
+            sessionId: first.sessionId,
+            requestClient: "native",
+            messages: [
+              { role: "user", content: "old" },
+              { role: "assistant", content: "old answer" },
+            ],
+          })
+          .unwrap();
+        (await f.execution.runnerLifecycle.settled(first, "completed")).unwrap();
+        f.setNow(2_000);
+        f.submit("recent");
+        (await f.execution.kick(f.thread.id)).unwrap();
+        const second = f.request();
+        const recent: StoredMessageV1[] = [
+          { role: "user", content: "recent" },
+          { role: "assistant", content: "recent answer" },
+        ];
+        const messages: StoredMessageV1[] = compacted
+          ? [{ role: "system", content: "older compacted context" }, ...recent]
+          : [
+              { role: "user", content: "old" },
+              { role: "assistant", content: "old answer" },
+              ...recent,
+            ];
+        f.transcripts
+          .saveRequestTranscript({
+            requestId: second.requestId,
+            sessionId: second.sessionId,
+            requestClient: "native",
+            messages,
+          })
+          .unwrap();
+        (await f.execution.runnerLifecycle.settled(second, "completed")).unwrap();
+        f.setNow(3_000);
+        f.setMaxAge(1_500);
+        f.submit("current");
+        (await f.execution.kick(f.thread.id)).unwrap();
+        expect(f.published.at(-1)?.data.messages).toEqual([
+          ...(compacted ? [] : recent),
+          { role: "user", content: [{ type: "text", text: expect.stringContaining("\ncurrent") }] },
+        ]);
+      } finally {
+        f.close();
+      }
+    },
+  );
+
+  test("preserves identical recent turns across repeated TTL selection and an advancing cutoff", async () => {
     const f = fixture();
+    const finish = async () => {
+      const request = f.request();
+      f.transcripts
+        .saveRequestTranscript({
+          ...request,
+          requestClient: "native",
+          messages: [
+            ...storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages),
+            { role: "assistant", content: "same" },
+          ],
+        })
+        .unwrap();
+      (await f.execution.runnerLifecycle.settled(request, "completed")).unwrap();
+    };
     const send = async (at: number) => {
       f.setNow(at);
       const receipt = f.submit("continue");
@@ -929,27 +1162,128 @@ describe("native execution admission", () => {
     };
     try {
       await send(1_000);
-      await f.finish();
+      await finish();
+      const second = await send(2_000);
+      await finish();
+      f.setMaxAge(1_500);
+      const third = await send(3_000);
+      expect(f.published.at(-1)!.data.messages).toHaveLength(3);
+      expect(third.canonicalHistoryStartRequestId).toBe(second.requestId);
+      await finish();
+      await send(3_100);
+      expect(f.published.at(-1)!.data.messages).toHaveLength(5);
+      await finish();
+      const fifth = await send(3_600);
+      expect(f.published.at(-1)!.data.messages).toHaveLength(5);
+      expect(fifth.canonicalHistoryStartRequestId).toBe(third.requestId);
+      await finish();
+      f.setMaxAge(undefined);
+      const sixth = await send(3_700);
+      expect(f.published.at(-1)!.data.messages).toHaveLength(7);
+      expect(sixth.canonicalHistoryStartRequestId).toBe(third.requestId);
+    } finally {
+      f.close();
+    }
+  });
+
+  test("restarts canonical provenance after all history expires or compaction prevents a boundary proof", async () => {
+    const f = fixture();
+    const send = async (at: number) => {
+      f.setNow(at);
+      const receipt = f.submit("continue");
+      (await f.execution.kick(f.thread.id)).unwrap();
+      return f.store.getInput(receipt.inputId).unwrap();
+    };
+    const finish = async (messages?: StoredMessageV1[]) => {
+      const request = f.request();
+      f.transcripts
+        .saveRequestTranscript({
+          ...request,
+          requestClient: "native",
+          messages: messages ?? [
+            ...storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages),
+            { role: "assistant", content: "same" },
+          ],
+        })
+        .unwrap();
+      (await f.execution.runnerLifecycle.settled(request, "completed")).unwrap();
+    };
+    try {
+      await send(1_000);
+      await finish();
       f.setMaxAge(1_000);
       const fresh = await send(3_000);
       expect(f.published.at(-1)!.data.messages).toHaveLength(1);
       expect(fresh.canonicalHistoryStartRequestId).toBe(fresh.requestId);
-      await f.finish();
+      await finish();
       await send(3_500);
       expect(f.published.at(-1)!.data.messages).toHaveLength(3);
-      await f.finish({
-        messages: [
-          { role: "system", content: "compacted history" },
-          { role: "assistant", content: "answer" },
-        ],
-      });
+      await finish([
+        { role: "system", content: "compacted history" },
+        { role: "assistant", content: "same" },
+      ]);
       const afterCompaction = await send(4_100);
       expect(f.published.at(-1)!.data.messages).toHaveLength(1);
       expect(afterCompaction.canonicalHistoryStartRequestId).toBe(afterCompaction.requestId);
-      await f.finish();
+      await finish();
       const next = await send(4_200);
       expect(f.published.at(-1)!.data.messages).toHaveLength(3);
       expect(next.canonicalHistoryStartRequestId).toBe(afterCompaction.requestId);
+    } finally {
+      f.close();
+    }
+  });
+
+  test("keeps a DM session start fixed until a pause exceeds the context gap", async () => {
+    const f = fixture(undefined, true);
+    const finish = async () => {
+      const request = f.request();
+      f.transcripts
+        .saveRequestTranscript({
+          ...request,
+          requestClient: "native",
+          messages: [
+            ...storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages),
+            { role: "assistant", content: "same" },
+          ],
+        })
+        .unwrap();
+      (await f.execution.runnerLifecycle.settled(request, "completed")).unwrap();
+    };
+    const send = async (at: number) => {
+      f.setNow(at);
+      const receipt = f.submit("continue");
+      (await f.execution.kick(f.thread.id)).unwrap();
+      return f.store.getInput(receipt.inputId).unwrap();
+    };
+    try {
+      f.setDmGap(1_000);
+      const first = await send(1_000);
+      await finish();
+      for (const [index, at] of [1_900, 2_800, 3_700, 4_600].entries()) {
+        const input = await send(at);
+        expect(f.published.at(-1)!.data.messages).toHaveLength(3 + index * 2);
+        expect(input.canonicalHistoryStartRequestId).toBe(first.requestId);
+        await finish();
+      }
+      f.setNow(5_500);
+      expect(f.execution.context("owner", f.thread.id).unwrap()).toMatchObject({
+        firstTurnPosition: 0,
+        expiresAt: 4_600 + 1_000 + 1,
+      });
+      f.setNow(5_601);
+      expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBeNull();
+      const fresh = await send(5_601);
+      expect(f.published.at(-1)!.data.messages).toHaveLength(1);
+      expect(f.execution.context("owner", f.thread.id).unwrap()).toMatchObject({
+        active: true,
+        firstTurnPosition: 5,
+      });
+      expect(fresh.canonicalHistoryStartRequestId).toBe(fresh.requestId);
+      await finish();
+      const next = await send(5_700);
+      expect(f.published.at(-1)!.data.messages).toHaveLength(3);
+      expect(next.canonicalHistoryStartRequestId).toBe(fresh.requestId);
     } finally {
       f.close();
     }
@@ -981,13 +1315,24 @@ test("DM uses its own three-hour cutoff and freezes the selected context during 
     f.setMaxAge(1);
     f.submit("first topic");
     (await f.execution.kick(f.thread.id)).unwrap();
-    await f.finish();
+    const first = f.request();
+    f.transcripts
+      .saveRequestTranscript({
+        ...first,
+        requestClient: "native",
+        messages: [
+          ...storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages),
+          { role: "assistant", content: "answer" },
+        ],
+      })
+      .unwrap();
+    (await f.execution.runnerLifecycle.settled(first, "completed")).unwrap();
     f.setNow(10_000);
     expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(0);
     f.submit("different topic");
     (await f.execution.kick(f.thread.id)).unwrap();
     expect(f.published.at(-1)!.data.messages).toHaveLength(3);
-    const activeMessages = f.sent();
+    const activeMessages = storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages);
     f.execution.runnerLifecycle.compacted(f.request().requestId, [
       { role: "user", content: "<context-compaction>Earlier topic summary</context-compaction>" },
       { role: "user", content: JSON.parse(JSON.stringify(activeMessages.at(-1)!.content)) },
@@ -1013,16 +1358,33 @@ test("DM keeps a recent direct suffix when a shorter context gap excludes the co
       f.setNow(turn * 1000);
       f.submit(`topic ${turn}`);
       (await f.execution.kick(f.thread.id)).unwrap();
-      if (turn < 3) await f.finish();
+      const request = f.request();
+      const messages = storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages);
+      f.transcripts
+        .saveRequestTranscript({
+          ...request,
+          requestClient: "native",
+          messages: [
+            ...(turn === 3
+              ? [
+                  {
+                    role: "user" as const,
+                    content: [
+                      {
+                        type: "text" as const,
+                        text: "<context-compaction>Earlier topics</context-compaction>",
+                      },
+                    ],
+                  },
+                  messages.at(-1)!,
+                ]
+              : messages),
+            { role: "assistant", content: "answer" },
+          ],
+        })
+        .unwrap();
+      (await f.execution.runnerLifecycle.settled(request, "completed")).unwrap();
     }
-    const summary = "<context-compaction>Earlier topics</context-compaction>";
-    await f.finish({
-      messages: [
-        { role: "user", content: [{ type: "text", text: summary }] },
-        f.sent().at(-1)!,
-        { role: "assistant", content: "answer" },
-      ],
-    });
     f.setDmGap(500);
     f.setNow(3_100);
     const context = f.execution.context("owner", f.thread.id).unwrap();
@@ -1036,66 +1398,75 @@ test("DM keeps a recent direct suffix when a shorter context gap excludes the co
   }
 });
 
-type Fixture = ReturnType<typeof fixture>;
-
-function post(f: Fixture, id: string, at: number) {
-  f.setNow(at);
-  f.store
-    .postMessage("owner", f.thread.id, {
-      id,
-      role: "assistant",
-      metadata: { authorId: "lilac", createdAt: at, phase: "final" },
-      parts: [{ type: "text", text: id }],
-    })
-    .unwrap();
-}
-
-function sentTexts(f: Fixture) {
-  return f.sent().map((message) => {
-    const text =
-      typeof message.content === "string"
-        ? message.content
-        : message.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
-    return stripLeadingSurfaceMetadataLine(text);
-  });
-}
-
 test("DM groups delivered posts with subsequent inputs and replays each post once", async () => {
   const f = fixture(undefined, true);
+  const post = (id: string, at: number) => {
+    f.setNow(at);
+    f.store
+      .postMessage("owner", f.thread.id, {
+        id,
+        role: "assistant",
+        metadata: { authorId: "lilac", createdAt: at, phase: "final" },
+        parts: [{ type: "text", text: id }],
+      })
+      .unwrap();
+  };
+  const finish = async () => {
+    const request = f.request();
+    f.transcripts
+      .saveRequestTranscript({
+        ...request,
+        requestClient: "native",
+        messages: [
+          ...storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages),
+          { role: "assistant", content: "answer" },
+        ],
+      })
+      .unwrap();
+    (await f.execution.runnerLifecycle.settled(request, "completed")).unwrap();
+  };
+  const texts = () =>
+    storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages).map((message) => {
+      const text =
+        typeof message.content === "string"
+          ? message.content
+          : message.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+      return stripLeadingSurfaceMetadataLine(text);
+    });
   try {
     f.setDmGap(1_000);
     f.submit("last normal chat");
     (await f.execution.kick(f.thread.id)).unwrap();
-    await f.finish();
-    post(f, "heartbeat-1-1", 5_000);
-    post(f, "heartbeat-1-2", 5_100);
+    await finish();
+    post("heartbeat-1-1", 5_000);
+    post("heartbeat-1-2", 5_100);
     expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(1);
     f.setNow(5_200);
     f.submit("notification test");
     (await f.execution.kick(f.thread.id)).unwrap();
-    expect(sentTexts(f).slice(0, 2)).toEqual(["heartbeat-1-1", "heartbeat-1-2"]);
-    expect(sentTexts(f).join("\n")).not.toContain("last normal chat");
+    expect(texts().slice(0, 2)).toEqual(["heartbeat-1-1", "heartbeat-1-2"]);
+    expect(texts().join("\n")).not.toContain("last normal chat");
     expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(1);
-    await f.finish();
-    post(f, "heartbeat-2", 6_000);
+    await finish();
+    post("heartbeat-2", 6_000);
     f.setNow(6_800);
     f.submit("follow up");
     (await f.execution.kick(f.thread.id)).unwrap();
-    expect(sentTexts(f).filter((t) => t.startsWith("heartbeat"))).toEqual([
+    expect(texts().filter((t) => t.startsWith("heartbeat"))).toEqual([
       "heartbeat-1-1",
       "heartbeat-1-2",
       "heartbeat-2",
     ]);
-    expect(sentTexts(f).findIndex((t) => t === "heartbeat-2")).toBeGreaterThan(
-      sentTexts(f).findIndex((t) => t.includes("notification test")),
+    expect(texts().findIndex((t) => t === "heartbeat-2")).toBeGreaterThan(
+      texts().findIndex((t) => t.includes("notification test")),
     );
     expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(1);
-    await f.finish();
+    await finish();
     f.setNow(8_000);
     f.submit("fresh topic");
     (await f.execution.kick(f.thread.id)).unwrap();
-    expect(sentTexts(f)).toHaveLength(1);
-    expect(sentTexts(f)[0]).toContain("fresh topic");
+    expect(texts()).toHaveLength(1);
+    expect(texts()[0]).toContain("fresh topic");
   } finally {
     f.close();
   }
@@ -1116,7 +1487,7 @@ test("DM includes delivered posts before its first primary run", async () => {
     f.setNow(1_100);
     f.submit("Tell me more");
     (await f.execution.kick(f.thread.id)).unwrap();
-    const messages = f.sent();
+    const messages = storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages);
     expect(messages).toHaveLength(2);
     expect(JSON.stringify(messages[0])).toContain("Proactive update");
     expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(0);
@@ -1139,22 +1510,37 @@ test("DM backfills legacy delivered posts and does not replay posts already comp
     f.setNow(1_100);
     f.submit("notification");
     (await f.execution.kick(f.thread.id)).unwrap();
-    await f.finish({ messages: [f.sent().at(-1)!, { role: "assistant", content: "skipped" }] });
+    const request = f.request();
+    const input = storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages).at(-1)!;
+    f.transcripts
+      .saveRequestTranscript({
+        ...request,
+        requestClient: "native",
+        messages: [input, { role: "assistant", content: "skipped" }],
+      })
+      .unwrap();
+    (await f.execution.runnerLifecycle.settled(request, "completed")).unwrap();
     f.setNow(1_200);
     f.submit("next");
     (await f.execution.kick(f.thread.id)).unwrap();
-    const backfilled = f.sent();
+    const backfilled = storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages);
     expect(JSON.stringify(backfilled[0])).toContain("Legacy update");
-    await f.finish({
-      messages: [
-        {
-          role: "user",
-          content: "<context-compaction>Update and notification summarized</context-compaction>",
-        },
-        backfilled.at(-1)!,
-        { role: "assistant", content: "acknowledged" },
-      ],
-    });
+    const compacted = f.request();
+    f.transcripts
+      .saveRequestTranscript({
+        ...compacted,
+        requestClient: "native",
+        messages: [
+          {
+            role: "user",
+            content: "<context-compaction>Update and notification summarized</context-compaction>",
+          },
+          backfilled.at(-1)!,
+          { role: "assistant", content: "acknowledged" },
+        ],
+      })
+      .unwrap();
+    (await f.execution.runnerLifecycle.settled(compacted, "completed")).unwrap();
     f.setNow(1_300);
     f.submit("continue");
     (await f.execution.kick(f.thread.id)).unwrap();
@@ -1182,7 +1568,18 @@ test("shortening the DM gap excludes delivered posts outside the selected group"
     f.setNow(3_000);
     f.submit("recent topic");
     (await f.execution.kick(f.thread.id)).unwrap();
-    await f.finish();
+    const request = f.request();
+    f.transcripts
+      .saveRequestTranscript({
+        ...request,
+        requestClient: "native",
+        messages: [
+          ...storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages),
+          { role: "assistant", content: "answer" },
+        ],
+      })
+      .unwrap();
+    (await f.execution.runnerLifecycle.settled(request, "completed")).unwrap();
     f.setDmGap(500);
     f.setNow(3_100);
     f.submit("continue recent topic");
@@ -1225,6 +1622,23 @@ test("DM context includes a deferred notification after delivery", async () => {
 
 test("DM context boundary drops earlier turns even after steers diverge input and turn positions", async () => {
   const f = fixture(undefined, true);
+  const finish = async (at: number, answer = "answer") => {
+    f.setNow(at);
+    const request = f.request();
+    const published = storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages);
+    f.transcripts
+      .saveRequestTranscript({
+        ...request,
+        requestClient: "native",
+        messages: selectNativeRunMessages(
+          [...published, { role: "assistant", content: answer }],
+          request.requestId,
+          published,
+        ),
+      })
+      .unwrap();
+    (await f.execution.runnerLifecycle.settled(request, "completed")).unwrap();
+  };
   try {
     f.setDmGap(1_000);
     f.setNow(1_000);
@@ -1240,7 +1654,16 @@ test("DM context boundary drops earlier turns even after steers diverge input an
     // Settle the run request (not the steer publish) with a later completion time to verify
     // turn completion timing reads this turn's input by turnId rather than by position.
     f.setNow(1_500);
-    await f.finish({ index: 0, answer: "old answer 1" });
+    const firstRun = f.request(0);
+    const firstPublished = storedMessagesV1Schema.parse(f.published[0]!.data.messages);
+    f.transcripts
+      .saveRequestTranscript({
+        ...firstRun,
+        requestClient: "native",
+        messages: [...firstPublished, { role: "assistant", content: "old answer 1" }],
+      })
+      .unwrap();
+    (await f.execution.runnerLifecycle.settled(firstRun, "completed")).unwrap();
 
     // Turn 1 starts within the gap of Turn 0's completion (1_500 + 800 <= 2_500).
     f.setNow(2_300);
@@ -1250,8 +1673,7 @@ test("DM context boundary drops earlier turns even after steers diverge input an
     expect(secondInput.position).toBe(3);
     expect(f.store.getTurnPosition(secondInput.turnId!).unwrap()).toBe(1);
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).toContain("old topic 1");
-    f.setNow(2_400);
-    await f.finish({ answer: "old answer 2", turnRow: true });
+    await finish(2_400, "old answer 2");
 
     // Advance past the gap from Turn 1's completion (2_400 + 1_000 < 4_000).
     f.setNow(4_000);
@@ -1266,8 +1688,7 @@ test("DM context boundary drops earlier turns even after steers diverge input an
     expect(f.published.at(-1)!.data.messages).toHaveLength(1);
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).not.toContain("old topic");
     expect(freshInput.canonicalHistoryStartRequestId).toBe(freshInput.requestId);
-    f.setNow(4_100);
-    await f.finish({ answer: "fresh answer", turnRow: true });
+    await finish(4_100, "fresh answer");
 
     f.setNow(4_500);
     const followUpReceipt = f.submit("follow up on fresh");
@@ -1298,13 +1719,26 @@ test("DM context boundary drops earlier turns after a DM rewind diverges positio
     .unwrap();
   const finish = async (at: number, turnId: string, answer: string) => {
     f.setNow(at);
+    const request = f.request();
+    const published = storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages);
+    f.transcripts
+      .saveRequestTranscript({
+        ...request,
+        requestClient: "native",
+        messages: selectNativeRunMessages(
+          [...published, { role: "assistant", content: answer }],
+          request.requestId,
+          published,
+        ),
+      })
+      .unwrap();
     const thread = f.store.getThreadRecord(f.thread.id).unwrap();
     f.store
       .projectTurn(f.thread.id, thread.historyGeneration, `settled_${turnId}`, turnId, (slot) =>
         Result.ok({ slot: { ...slot, state: "complete", settledAt: at }, changes: [] }),
       )
       .unwrap();
-    await f.finish({ answer, turnRow: true });
+    (await f.execution.runnerLifecycle.settled(request, "completed")).unwrap();
   };
   try {
     f.setDmGap(1_000);
@@ -1353,6 +1787,25 @@ test("DM context boundary drops earlier turns after a DM rewind diverges positio
 
 test("DM delivered posts stay in turn order after earlier steers diverge positions", async () => {
   const f = fixture(undefined, true);
+  const post = (id: string, at: number) => {
+    f.setNow(at);
+    f.store
+      .postMessage("owner", f.thread.id, {
+        id,
+        role: "assistant",
+        metadata: { authorId: "lilac", createdAt: at, phase: "final" },
+        parts: [{ type: "text", text: id }],
+      })
+      .unwrap();
+  };
+  const texts = () =>
+    storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages).map((message) => {
+      const text =
+        typeof message.content === "string"
+          ? message.content
+          : message.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+      return stripLeadingSurfaceMetadataLine(text);
+    });
   try {
     f.setDmGap(1_000);
     f.setNow(1_000);
@@ -1365,20 +1818,42 @@ test("DM delivered posts stay in turn order after earlier steers diverge positio
     f.submit("old steer 2", "steer");
     (await f.execution.kick(f.thread.id)).unwrap();
     f.setNow(1_100);
-    await f.finish({ index: 0, answer: "old answer" });
+    const oldRun = f.request(0);
+    const oldPublished = storedMessagesV1Schema.parse(f.published[0]!.data.messages);
+    f.transcripts
+      .saveRequestTranscript({
+        ...oldRun,
+        requestClient: "native",
+        messages: [...oldPublished, { role: "assistant", content: "old answer" }],
+      })
+      .unwrap();
+    (await f.execution.runnerLifecycle.settled(oldRun, "completed")).unwrap();
 
     // With two prior steers, Turn 1's input position (3) exceeds Post 2's turn position (2).
     f.setNow(5_000);
     f.submit("new window start");
     (await f.execution.kick(f.thread.id)).unwrap();
     f.setNow(5_100);
-    await f.finish({ answer: "new answer", turnRow: true });
+    const firstNewRun = f.request();
+    const firstNewPublished = storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages);
+    f.transcripts
+      .saveRequestTranscript({
+        ...firstNewRun,
+        requestClient: "native",
+        messages: selectNativeRunMessages(
+          [...firstNewPublished, { role: "assistant", content: "new answer" }],
+          firstNewRun.requestId,
+          firstNewPublished,
+        ),
+      })
+      .unwrap();
+    (await f.execution.runnerLifecycle.settled(firstNewRun, "completed")).unwrap();
 
-    post(f, "post-after-turn-1", 5_200);
+    post("post-after-turn-1", 5_200);
     f.setNow(5_300);
     f.submit("after post");
     (await f.execution.kick(f.thread.id)).unwrap();
-    const currentTexts = sentTexts(f);
+    const currentTexts = texts();
     expect(currentTexts.join("\n")).not.toContain("old turn");
     expect(currentTexts.findIndex((t) => t === "post-after-turn-1")).toBeGreaterThan(
       currentTexts.findIndex((t) => t.includes("new window start")),
@@ -1413,8 +1888,17 @@ test("late steer settlement does not reopen an expired DM context window", async
     deliveries.set(steerDeliveryId, "owned");
 
     f.setNow(1_100);
+    const firstRun = f.request(0);
+    const firstPublished = storedMessagesV1Schema.parse(f.published[0]!.data.messages);
+    f.transcripts
+      .saveRequestTranscript({
+        ...firstRun,
+        requestClient: "native",
+        messages: [...firstPublished, { role: "assistant", content: "old answer" }],
+      })
+      .unwrap();
     deliveries.set(f.store.getInput(firstReceipt.inputId).unwrap().deliveryId, "completed");
-    await f.finish({ index: 0, answer: "old answer" });
+    (await f.execution.runnerLifecycle.settled(firstRun, "completed")).unwrap();
 
     f.setNow(10_000);
     expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBeNull();
@@ -1456,8 +1940,17 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
     deliveries.set(steerDeliveryId, "owned");
 
     f.setNow(1_100);
+    const firstRun = f.request(0);
+    const firstPublished = storedMessagesV1Schema.parse(f.published[0]!.data.messages);
+    f.transcripts
+      .saveRequestTranscript({
+        ...firstRun,
+        requestClient: "native",
+        messages: [...firstPublished, { role: "assistant", content: "answer 0" }],
+      })
+      .unwrap();
     deliveries.set(firstDeliveryId, "completed");
-    await f.finish({ index: 0, answer: "answer 0" });
+    (await f.execution.runnerLifecycle.settled(firstRun, "completed")).unwrap();
 
     f.setNow(5_000);
     const upload = f.store
@@ -1477,8 +1970,21 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
     (await f.execution.kick(f.thread.id)).unwrap();
     const steerInput = f.store.getInput(steerReceipt.inputId).unwrap();
     expect(f.store.getTurnPosition(steerInput.turnId!).unwrap()).toBe(2);
+    const steerRun = f.request();
+    const steerPublished = storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages);
+    f.transcripts
+      .saveRequestTranscript({
+        ...steerRun,
+        requestClient: "native",
+        messages: selectNativeRunMessages(
+          [...steerPublished, { role: "assistant", content: "steer answer" }],
+          steerRun.requestId,
+          steerPublished,
+        ),
+      })
+      .unwrap();
     deliveries.set(steerInput.deliveryId, "completed");
-    await f.finish({ answer: "steer answer", turnRow: true });
+    (await f.execution.runnerLifecycle.settled(steerRun, "completed")).unwrap();
 
     const claimed = f.store.claimUpload("owner", upload.id).unwrap();
     f.store
@@ -1494,7 +2000,9 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).toContain("requeued steer");
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).toContain("steer answer");
 
-    const waitingUser = f.sent().at(-1)!;
+    const waitingRun = f.request();
+    const waitingPublished = storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages);
+    const waitingUser = waitingPublished.at(-1)!;
     const waitingUserText: StoredMessageV1 =
       waitingUser.role === "user" && Array.isArray(waitingUser.content)
         ? {
@@ -1502,11 +2010,16 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
             content: waitingUser.content.filter((part) => part.type === "text"),
           }
         : waitingUser;
+    f.transcripts
+      .saveRequestTranscript({
+        ...waitingRun,
+        requestClient: "native",
+        messages: [waitingUserText, { role: "assistant", content: "waiting answer" }],
+      })
+      .unwrap();
     const waitingInput = f.store.getInput(waitingReceipt.inputId).unwrap();
     deliveries.set(waitingInput.deliveryId, "completed");
-    await f.finish({
-      messages: [waitingUserText, { role: "assistant", content: "waiting answer" }],
-    });
+    (await f.execution.runnerLifecycle.settled(waitingRun, "completed")).unwrap();
 
     f.setNow(5_100);
     f.submit("after both");

@@ -122,6 +122,9 @@ export async function loadCompatValidators(): Promise<Map<string, CompatValidato
   }
   const aliases: Record<string, string> = await Bun.file(aliasesPath).json();
   for (const [name, stored] of Object.entries(aliases)) {
+    if (validators.has(name)) throw new Error(`Alias shadows a stored schema: ${name}`);
+    if (Object.hasOwn(aliases, stored))
+      throw new Error(`Alias must reference a stored schema: ${name}`);
     const validator = validators.get(stored);
     if (!validator) throw new Error(`Missing previous-release schema: ${stored}`);
     validators.set(name, validator);

@@ -30,6 +30,7 @@ import {
   ACTIVE_WORKSPACES,
   architectureManifest,
   assertArchitectureManifestIntegrity,
+  assertArchitectureRegistrations,
   EXACT_REGISTRATION_ARCHITECTURE_RULES,
   FINAL_PACKAGE_WIDE_ARCHITECTURE_RULES,
 } from "./manifest.ts";
@@ -341,14 +342,14 @@ function findingsOf(
 
 function expectValidManifest(workspace: WorkspaceArchitecture): void {
   expect(() =>
-    assertArchitectureManifestIntegrity({ version: 1, workspaces: [workspace] }),
+    assertArchitectureRegistrations({ version: 1, workspaces: [workspace] }),
   ).not.toThrow();
 }
 
 function expectManifestError(message: string, workspace: WorkspaceArchitecture): void {
-  expect(() =>
-    assertArchitectureManifestIntegrity({ version: 1, workspaces: [workspace] }),
-  ).toThrow(message);
+  expect(() => assertArchitectureRegistrations({ version: 1, workspaces: [workspace] })).toThrow(
+    message,
+  );
 }
 
 function signalHostAdapter(
@@ -521,6 +522,15 @@ describe.concurrent("boundary validation rules", () => {
   });
 
   test("rejects exception adapters that the approved digest does not cover", () => {
+    expect(() =>
+      assertArchitectureManifestIntegrity({
+        ...architectureManifest,
+        workspaces: architectureManifest.workspaces.map((workspace) => ({
+          ...workspace,
+          exceptionAdapters: [],
+        })),
+      }),
+    ).toThrow("differ from the approved digest");
     const withBridgeAdapters = (
       change: (adapters: readonly ExceptionAdapter[]) => readonly ExceptionAdapter[],
     ): ArchitectureManifest => ({
