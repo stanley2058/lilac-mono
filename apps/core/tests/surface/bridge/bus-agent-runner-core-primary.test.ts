@@ -1836,6 +1836,60 @@ describe("Core-primary input that arrives during a run", () => {
   );
 });
 
+describe("Core-primary runs that share a request ID", () => {
+  it("posts both answers when a mention runs before the batch that it joins", async () => {
+    await using transcripts = await temporaryTranscriptStore();
+    const { store } = transcripts;
+    const adapter = new ProductionPathDiscordAdapter();
+    let modelCalls = 0;
+    await using harness = await startScriptedRunner({
+      config: parseCoreConfigV2ToUniversal({}),
+      transcriptStore: store,
+      doStream: async () => level1TextStep(`answer ${++modelCalls}`),
+    });
+    const relay = await bridgeBusToAdapter({
+      adapter,
+      blobStore: await getTestBlobStore(),
+      bus: harness.bus,
+      platform: "discord",
+      policy: createDiscordRelayPolicy(adapter),
+      subscriptionId: "shared-request-relay",
+      reportFatalError: (error) => {
+        throw error;
+      },
+      transcriptStore: store,
+    });
+    const sessionId = "shared-request";
+    const requestId = `discord:${sessionId}:batch`;
+    const publish = (queue: "prompt" | "steer", messageId: string, text: string) =>
+      harness.publish({
+        requestId,
+        sessionId,
+        requestClient: "discord",
+        queue,
+        text,
+        corePrimaryLineage: buildCoreLineageManifestV2([
+          admitPrimarySurface(store, sessionId, messageId, [{ role: "user", content: text }]),
+        ]),
+      });
+    try {
+      const lifecycle = await harness.observe(requestId);
+      await publish("steer", "mention", "a mention");
+      await harness.runner.waitForIdle();
+      await publish("prompt", "batch", "a batched message");
+      await harness.runner.waitForIdle();
+      await Promise.all(adapter.outputs.map(({ finished }) => finished));
+
+      expect(lifecycle.states).toEqual(["running", "resolved", "running", "resolved"]);
+      expect(
+        ["output-1", "output-2"].map((messageId) => adapter.messages.get(messageId)?.text),
+      ).toEqual(["answer 1", "answer 2"]);
+    } finally {
+      await relay.stop();
+    }
+  });
+});
+
 describe("Core-primary local compaction replacement", () => {
   it("falls back from an owned utility-model failure without calling the throwing adapter", () => {
     const fallbackModel = new MockLanguageModelV4({ modelId: "fallback" });

@@ -5,6 +5,7 @@ import {
   type RunCorePrimaryLineage,
 } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { type ModelMessage } from "ai";
+import { isDeepStrictEqual } from "node:util";
 import {
   buildCoreLineageManifestV2,
   corePrimaryLineageV2Schema,
@@ -86,10 +87,10 @@ export function verifyCorePrimaryLineageReferences(input: {
   if (!invalidReason.value) return lineage;
   const freshOnly = createFreshOnlyLineage(invalidReason.value, lineage.currentCanonicalStart);
   if (invalidReason.value !== REGROUPED_SURFACE_LINEAGE) return freshOnly;
-  return { ...freshOnly, verifiedHistory: verifyRegroupedHistory(lineage, input.transcriptStore) };
+  return { ...freshOnly, verifiedHistory: verifyCompleteHistory(lineage, input.transcriptStore) };
 }
 
-function verifyRegroupedHistory(lineage: CoreLineageManifestV2, transcriptStore: TranscriptStore) {
+function verifyCompleteHistory(lineage: CoreLineageManifestV2, transcriptStore: TranscriptStore) {
   // A deferred batch can hold replies after the current start, and the saved provider state
   // describes those too.
   const historicalEnd = lineage.segments.at(-1)?.canonicalEnd ?? 0;
@@ -146,6 +147,28 @@ export function joinCorePrimaryLineages(
       ({ canonicalStart }) => canonicalStart === first.currentCanonicalStart,
     ),
   }).unwrapOr(degraded());
+}
+
+/**
+ * Several runs can share a request ID, but the store keeps the first lineage of a request and
+ * refuses another one. A later run saves without its own.
+ */
+export function resolveTerminalCorePrimaryLineage(input: {
+  lineage: RunCorePrimaryLineage | undefined;
+  requestId: string;
+  sessionId: string;
+  transcriptStore: TranscriptStore;
+}): RunCorePrimaryLineage | undefined {
+  const lineage = verifyCorePrimaryLineageReferences(input);
+  if (lineage?.state !== "complete") return lineage;
+  const stored = input.transcriptStore
+    .getCorePrimaryLineageManifest?.({ requestId: input.requestId })
+    .unwrapOr(null);
+  if (!stored || isDeepStrictEqual(stored, lineage)) return lineage;
+  return {
+    ...createFreshOnlyLineage("request-lineage-already-saved", lineage.currentCanonicalStart),
+    verifiedHistory: verifyCompleteHistory(lineage, input.transcriptStore),
+  };
 }
 
 /** Recovery discards verified history, and the checkpoint schema rejects it. */

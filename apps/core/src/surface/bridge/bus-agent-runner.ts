@@ -347,8 +347,8 @@ import {
   recoverCorePrimaryLineage,
   requireStoredMessageHash,
   resolveCorePrimaryTranscriptProviderState,
+  resolveTerminalCorePrimaryLineage,
   validateCorePrimaryLineageAtRunnerIntake,
-  verifyCorePrimaryLineageReferences,
 } from "./bus-agent-runner/lineage";
 import {
   type Enqueued,
@@ -7171,8 +7171,9 @@ export async function startBusAgentRunner(params: {
                   blobStore: params.blobStore,
                   transcriptStore,
                 });
-                const terminalPrimaryLineage = verifyCorePrimaryLineageReferences({
+                const terminalPrimaryLineage = resolveTerminalCorePrimaryLineage({
                   lineage: state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage,
+                  requestId: headers.request_id,
                   sessionId: headers.session_id,
                   transcriptStore,
                 });
@@ -7672,8 +7673,9 @@ export async function startBusAgentRunner(params: {
                 blobStore: params.blobStore,
                 transcriptStore: failureTranscriptStore,
               });
-              const failurePrimaryLineage = verifyCorePrimaryLineageReferences({
+              const failurePrimaryLineage = resolveTerminalCorePrimaryLineage({
                 lineage: state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage,
+                requestId: headers.request_id,
                 sessionId: headers.session_id,
                 transcriptStore: failureTranscriptStore,
               });
