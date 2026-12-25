@@ -1796,23 +1796,14 @@ function exceptionAdapterKey(
   return `${workspace}\0${module}\0${exportName}\0${direction}`;
 }
 
-/** What `PRECISE_EXCEPTION_IDENTITIES` claims about a callable follows from its name. */
-function preciseExceptionDirection(exportName: string): ExceptionDirection {
-  return exportName.startsWith("preserve") ? "observe-panic" : "signal-host";
-}
-
 const PRECISE_EXCEPTION_ADAPTER_KEYS = new Set([
   ...Object.entries(PRECISE_EXCEPTION_IDENTITIES).flatMap(([workspace, identities]) =>
     identities.map(([module, exportName]) =>
-      exceptionAdapterKey(workspace, { module, exportName }, preciseExceptionDirection(exportName)),
+      exceptionAdapterKey(workspace, { module, exportName }, "signal-host"),
     ),
   ),
   ...FINAL_EXCEPTION_IDENTITIES.signals.map((identity) =>
-    exceptionAdapterKey(
-      identity.workspace,
-      identity,
-      preciseExceptionDirection(identity.exportName),
-    ),
+    exceptionAdapterKey(identity.workspace, identity, "signal-host"),
   ),
 ]);
 
