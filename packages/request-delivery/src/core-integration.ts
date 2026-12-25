@@ -424,6 +424,7 @@ export function createCoreRequestDelivery(input: {
     store,
     blobStore: input.blobStore,
     admission: createCoreRequestDeliveryAdmission(input.blobStore),
+    sessionOf: (envelope) => envelope.headers.session_id ?? envelope.data.requestDeliveryId,
     activity: input.activity,
     inputBlobRetained: input.inputBlobRetained,
     ...(input.now ? { now: input.now } : {}),

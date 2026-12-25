@@ -1737,7 +1737,6 @@ describe("durable request delivery", () => {
     const prepared: string[] = [];
     for (let index = 0; index < 5; index += 1)
       prepared.push(await prepare(`prepared-${index}`, false));
-    prepared.sort();
     const ended = [await prepare("ended-0", true), await prepare("ended-1", true)];
     for (const requestDeliveryId of ended) {
       value(await delivery.handleDelivery(requestDeliveryId));

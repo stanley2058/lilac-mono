@@ -79,7 +79,8 @@ export type AcceptedRecoveryRow<TWork> = {
 
 export type PreparedRecoveryRow<TEnvelope> = {
   readonly requestDeliveryId: string;
-  readonly createdAt: number;
+  /** Grows with each prepared record, so it orders records of the same millisecond too. */
+  readonly sequence: number;
   readonly record: ResultType<PreparedRequestDelivery<TEnvelope>, RequestDeliveryCodecFailure>;
 };
 
@@ -940,38 +941,26 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
   /** Each row decodes on its own so one bad row stays isolated. */
   listPreparedForPublication(input?: {
     readonly limit?: number;
-    readonly after?: { readonly createdAt: number; readonly requestDeliveryId: string };
+    readonly afterSequence?: number;
+    readonly unpublishedOnly?: boolean;
   }): ResultType<readonly PreparedRecoveryRow<TEnvelope>[], RequestDeliveryStoreError> {
     return transaction(
       this.#database,
       "list-prepared",
       (): ResultType<readonly PreparedRecoveryRow<TEnvelope>[], RequestDeliveryStoreError> => {
         const limit = Math.max(1, Math.min(1_000, input?.limit ?? 100));
-        const rows = input?.after
-          ? this.#database
-              .query<RequestDeliveryRow, [number, number, string, number]>(
-                `SELECT * FROM request_delivery_records
-                 WHERE state = 'prepared'
-                   AND (created_at > ? OR (created_at = ? AND request_delivery_id > ?))
-                 ORDER BY created_at, request_delivery_id LIMIT ?`,
-              )
-              .all(
-                input.after.createdAt,
-                input.after.createdAt,
-                input.after.requestDeliveryId,
-                limit,
-              )
-          : this.#database
-              .query<RequestDeliveryRow, [number]>(
-                `SELECT * FROM request_delivery_records
-                 WHERE state = 'prepared'
-                 ORDER BY created_at, request_delivery_id LIMIT ?`,
-              )
-              .all(limit);
+        const rows = this.#database
+          .query<RequestDeliveryRow & { readonly sequence: number }, [number, number, number]>(
+            `SELECT rowid AS sequence, * FROM request_delivery_records
+             WHERE state = 'prepared' AND rowid > ?
+               AND (? = 0 OR publication_stream_id IS NULL)
+             ORDER BY rowid LIMIT ?`,
+          )
+          .all(input?.afterSequence ?? 0, input?.unpublishedOnly ? 1 : 0, limit);
         return Result.ok(
           rows.map((row) => ({
             requestDeliveryId: row.request_delivery_id,
-            createdAt: row.created_at,
+            sequence: row.sequence,
             record: this.#decodePrepared(row),
           })),
         );

@@ -89,7 +89,9 @@ import {
   createDurableCoreRequestBus,
   createLilacBusRequestDeliveryPublisher,
   createRequestDeliveryPostCommitObserver,
+  startRequestPublicationRetry,
   type CoreRequestOutputMetadata,
+  type RequestPublicationRetry,
 } from "@stanley2058/lilac-request-delivery";
 import {
   DiscordRequestDeliveryFailed,
@@ -443,6 +445,7 @@ export type CoreRuntimeStopPass = "none" | "full" | "residual-router";
 
 export const CORE_BLOB_STORE_CLEANUP_SLICE_MS = 1_000;
 const CORE_REQUEST_DELIVERY_MAINTENANCE_INTERVAL_MS = 60_000;
+const PUBLICATION_RETRY_STOP_DEADLINE_MS = 1_000;
 
 export function scheduleCoreBlobStoreClose(params: {
   readonly hardDeadlineAtMs: number;
@@ -1334,6 +1337,7 @@ export async function createCoreRuntime(
   let lastCoreConfigValidationError: string | null = null;
   let requestDeliveryMaintenanceTimer: ReturnType<typeof setInterval> | null = null;
   let requestDeliveryMaintenanceOperation: Promise<void> | null = null;
+  let requestPublicationRetry: RequestPublicationRetry | null = null;
 
   async function maintainMcpFiles(): Promise<void> {
     const unfinished = requestDeliveryStore?.listUnfinishedRequestIds();
@@ -1853,6 +1857,12 @@ export async function createCoreRuntime(
               ),
             };
           }
+          requestPublicationRetry = startRequestPublicationRetry({
+            coordinator: requestDeliveryCoordinator,
+            publisher: requestDeliveryPublisher,
+            logger: requestDeliveryLogger,
+            reportFatalPanic: reportFatalError,
+          });
           // Expires idle threads before a new message can make them active again.
           activeTranscriptStore.applyRetention();
           const initialTranscriptBlobMaintenance =
@@ -3286,6 +3296,13 @@ export async function createCoreRuntime(
             gracefulMaintenanceOperation ? () => gracefulMaintenanceOperation : undefined,
           );
           requestDeliveryMaintenanceOperation = null;
+          await safe(
+            "graceful.requestPublicationRetry.stop",
+            () =>
+              requestPublicationRetry?.stop({ deadlineMs: PUBLICATION_RETRY_STOP_DEADLINE_MS }) ??
+              Promise.resolve(),
+          );
+          requestPublicationRetry = null;
 
           const gracefulHeartbeat = stopHeartbeat;
           await cleanup.runOutcome(
@@ -3445,6 +3462,13 @@ export async function createCoreRuntime(
         maintenanceOperation ? () => maintenanceOperation : undefined,
       );
       requestDeliveryMaintenanceOperation = null;
+      await safe(
+        "requestPublicationRetry.stop",
+        () =>
+          requestPublicationRetry?.stop({ deadlineMs: PUBLICATION_RETRY_STOP_DEADLINE_MS }) ??
+          Promise.resolve(),
+      );
+      requestPublicationRetry = null;
       await safe("redisHealthPing.close", async () => redisHealthPing.close());
       await safe("bus.close", async () => {
         adaptCoreEventBusCleanupResultToHost(await captureCoreEventBusCleanup({ redis, raw, bus }));

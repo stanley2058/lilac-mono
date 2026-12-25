@@ -73,6 +73,8 @@ export type RequestDeliveryCoordinatorOptions<TEnvelope, TWork, TOutputMetadata>
   readonly store: SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata>;
   readonly blobStore: Pick<BlobStore, "resolve" | "delete">;
   readonly admission: RequestDeliveryAdmission<TEnvelope, TWork>;
+  /** Requests of one session are published in the order in which they were prepared. */
+  readonly sessionOf?: (envelope: TEnvelope) => string;
   readonly now?: () => number;
   readonly isResolveTimeout?: (error: BlobResolveError) => boolean;
   readonly logger?: RequestDeliveryLogger;
@@ -111,6 +113,8 @@ export class RequestDeliveryCoordinator<
   readonly #store: SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata>;
   readonly #blobStore: Pick<BlobStore, "resolve" | "delete">;
   readonly #admission: RequestDeliveryAdmission<TEnvelope, TWork>;
+  readonly #sessionOf?: (envelope: TEnvelope) => string;
+  readonly #sessionPublications = new Map<string, Promise<void>>();
   readonly #now: () => number;
   readonly #isResolveTimeout: (error: BlobResolveError) => boolean;
   readonly #logger?: RequestDeliveryLogger;
@@ -121,6 +125,7 @@ export class RequestDeliveryCoordinator<
     this.#store = options.store;
     this.#blobStore = options.blobStore;
     this.#admission = options.admission;
+    this.#sessionOf = options.sessionOf;
     this.#now = options.now ?? Date.now;
     this.#isResolveTimeout = options.isResolveTimeout ?? defaultIsResolveTimeout;
     this.#logger = options.logger;
@@ -182,8 +187,69 @@ export class RequestDeliveryCoordinator<
       ok:
         ({ record }) =>
         async () =>
-          this.#publishPrepared(record, publisher),
+          this.#publishAfterEarlier(record, publisher),
     })();
+  }
+
+  #sessionKey(record: PreparedRequestDelivery<TEnvelope>): string {
+    return this.#sessionOf?.(record.envelope) ?? record.requestDeliveryId;
+  }
+
+  async #inSession<T>(
+    record: PreparedRequestDelivery<TEnvelope>,
+    publish: () => Promise<T>,
+  ): Promise<T> {
+    const session = this.#sessionKey(record);
+    const previous = this.#sessionPublications.get(session);
+    const finished = Promise.withResolvers<void>();
+    this.#sessionPublications.set(session, finished.promise);
+    await previous;
+    return await publish().finally(() => {
+      if (this.#sessionPublications.get(session) === finished.promise) {
+        this.#sessionPublications.delete(session);
+      }
+      finished.resolve();
+    });
+  }
+
+  /** Leaves the record to the next recovery pass while an earlier request of its session is unpublished. */
+  async #publishAfterEarlier(
+    record: PreparedRequestDelivery<TEnvelope>,
+    publisher: RequestDeliveryPublisher<TEnvelope>,
+  ): Promise<ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>> {
+    if (record.publication) return this.#publishPrepared(record, publisher);
+    return this.#inSession(record, async () => {
+      const waits = this.#earlierIsUnpublished(record);
+      if (waits.isErr()) return Result.err(waits.error);
+      if (!waits.value) return this.#publishPrepared(record, publisher);
+      return Result.ok({
+        status: "ambiguous",
+        record,
+        publicationError: new RequestDeliveryPublicationFenceRejected({
+          requestDeliveryId: record.requestDeliveryId,
+          stage: "claim",
+          outcome: "earlier-request-unpublished",
+          message: "An earlier request of the session is not published yet",
+        }),
+      });
+    });
+  }
+
+  #earlierIsUnpublished(
+    record: PreparedRequestDelivery<TEnvelope>,
+  ): ResultType<boolean, RequestDeliveryStoreError> {
+    return this.#store
+      .listPreparedForPublication({ limit: 1_000, unpublishedOnly: true })
+      .map((rows) => {
+        const own = rows.findIndex((row) => row.requestDeliveryId === record.requestDeliveryId);
+        const session = this.#sessionKey(record);
+        return rows.slice(0, own === -1 ? undefined : own).some((row) =>
+          row.record.match({
+            ok: (earlier) => this.#sessionKey(earlier) === session,
+            err: () => false,
+          }),
+        );
+      });
   }
 
   async #publishPrepared(
@@ -505,7 +571,12 @@ export class RequestDeliveryCoordinator<
 
   async recoverPreparedPublications(
     publisher: RequestDeliveryPublisher<TEnvelope>,
-    input?: { readonly limit?: number; readonly claimWait?: PublicationClaimWait },
+    input?: {
+      readonly limit?: number;
+      readonly claimWait?: PublicationClaimWait;
+      readonly unpublishedOnly?: boolean;
+      readonly signal?: AbortSignal;
+    },
   ): Promise<ResultType<PreparedPublicationRecoverySummary, RequestDeliveryStoreError>> {
     let published = 0;
     let alreadyPublished = 0;
@@ -515,19 +586,37 @@ export class RequestDeliveryCoordinator<
     const claimWait = input?.claimWait;
     const claimDeadline = claimWait ? claimWait.now() + claimWait.timeoutMs : 0;
     let contended: PreparedRequestDelivery<TEnvelope>[] = [];
+    const contendedSessions = new Set<string>();
+    const failedSessions = new Set<string>();
     const recover = async (
       record: PreparedRequestDelivery<TEnvelope>,
       retryContended: boolean,
     ): Promise<void> => {
-      const recovery = await this.#publishPrepared(record, publisher);
+      const session = this.#sessionKey(record);
+      if (failedSessions.has(session)) {
+        ambiguous += 1;
+        return;
+      }
+      if (contendedSessions.has(session)) {
+        contended.push(record);
+        return;
+      }
+      const recovery = await this.#inSession(record, () =>
+        this.#publishPrepared(record, publisher),
+      );
       if (recovery.isErr()) {
+        failedSessions.add(session);
         failures.push(recovery.error);
         return;
       }
       const outcome = recovery.value;
       if (retryContended && isContendedClaim(outcome.publicationError)) {
+        contendedSessions.add(session);
         contended.push(record);
         return;
+      }
+      if (outcome.status === "ambiguous" && !outcome.record.publication) {
+        failedSessions.add(session);
       }
       if (outcome.status === "published") published += 1;
       if (outcome.status === "already-published") alreadyPublished += 1;
@@ -536,11 +625,12 @@ export class RequestDeliveryCoordinator<
       if (outcome.publicationError) failures.push(outcome.publicationError);
     };
     const limit = Math.max(1, Math.min(1_000, input?.limit ?? 100));
-    let after: { readonly createdAt: number; readonly requestDeliveryId: string } | undefined;
+    let afterSequence = 0;
     for (;;) {
       const selected = this.#store.listPreparedForPublication({
         limit,
-        ...(after ? { after } : {}),
+        afterSequence,
+        unpublishedOnly: input?.unpublishedOnly,
       });
       const page = selected.match<
         | {
@@ -554,15 +644,13 @@ export class RequestDeliveryCoordinator<
       });
       if (page.kind === "error") return Result.err(page.error);
       for (const row of page.rows) {
+        if (input?.signal?.aborted) break;
         const record = this.#decodedRow(row);
         if (record) await recover(record, claimWait !== undefined);
       }
       const last = page.rows.at(-1);
-      if (!last || page.rows.length < limit) break;
-      after = {
-        createdAt: last.createdAt,
-        requestDeliveryId: last.requestDeliveryId,
-      };
+      if (!last || page.rows.length < limit || input?.signal?.aborted) break;
+      afterSequence = last.sequence;
     }
     if (claimWait && contended.length > 0) claimWait.onWait?.(contended.length);
     while (claimWait && contended.length > 0) {
@@ -570,6 +658,7 @@ export class RequestDeliveryCoordinator<
       await claimWait.sleep(Math.min(PUBLICATION_CLAIM_POLL_MS, remainingMs));
       const waiting = contended;
       contended = [];
+      contendedSessions.clear();
       // The last attempt starts at the deadline or later, when a dead process's claim has expired.
       const retryContended = claimWait.now() < claimDeadline;
       for (const record of waiting) await recover(record, retryContended);
