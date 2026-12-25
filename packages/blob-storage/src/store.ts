@@ -1323,12 +1323,6 @@ export class SupervisedBlobStore implements BlobStore {
       return this.#recordUploadFailure(active, "expected_sha256");
     }
     if (active.expectedByteLength !== undefined && active.expectedByteLength !== byteLength) {
-      this.#error("blob upload length verification failed", {
-        objectId: active.reservation.objectId,
-        failureReason: "expected_byte_length",
-        expectedByteLength: active.expectedByteLength,
-        observedByteLength: byteLength,
-      });
       await this.#backend.deleteKeys([
         temporaryKey(active.reservation.objectId, active.reservation.generation),
       ]);

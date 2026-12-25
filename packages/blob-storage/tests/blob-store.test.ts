@@ -195,11 +195,8 @@ describe("blob storage contract", () => {
     expect(failure(await failed.completion)).toBeInstanceOf(BlobUploadFailed);
 
     expect(debug.map((entry) => entry.message)).toEqual(["blob upload completed"]);
-    expect(errors.map((entry) => entry.message)).toEqual([
-      "blob upload length verification failed",
-      "blob upload failed",
-    ]);
-    expect(errors[1]).toMatchObject({
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({
       message: "blob upload failed",
       context: {
         adapter: "memory",
