@@ -2105,6 +2105,74 @@ describe("DiscordAdapter detached event supervision", () => {
   });
 });
 
+describe("DiscordAdapter failure reasons", () => {
+  it("logs why a Discord callback failed", async () => {
+    const adapter = createTestDiscordAdapter();
+    const internals = adapter as unknown as {
+      logger: Logger;
+      superviseDiscordCallback(operation: string, callback: () => void): void;
+    };
+    const logged = Promise.withResolvers<unknown[]>();
+    spyOn(internals.logger, "error").mockImplementation((...args: unknown[]) =>
+      logged.resolve(args),
+    );
+
+    internals.superviseDiscordCallback("messageCreate", () => {
+      throw new Error("SQLITE_FULL: database or disk is full");
+    });
+
+    expect(await logged.promise).toEqual([
+      "Discord callback failed",
+      {
+        operation: "messageCreate",
+        errorName: "Error",
+        errorMessage: "SQLITE_FULL: database or disk is full",
+      },
+    ]);
+  });
+
+  it("reports why the login failed", async () => {
+    const cfg = testConfigWithStatusMessage();
+    cfg.surface.discord.dbPath = ":memory:";
+    cfg.surface.discord.tokenEnv = "LILAC_TEST_DISCORD_TOKEN";
+    process.env.LILAC_TEST_DISCORD_TOKEN = "token";
+    const login = spyOn(Client.prototype, "login").mockRejectedValue(
+      new Error("Used disallowed intents"),
+    );
+    const adapter = createTestDiscordAdapter({ config: cfg });
+    try {
+      await expect(adapter.connect()).rejects.toThrow(
+        "Discord SDK call failed: client.login: Used disallowed intents",
+      );
+    } finally {
+      login.mockRestore();
+      delete process.env.LILAC_TEST_DISCORD_TOKEN;
+      await adapter.disconnect();
+    }
+  });
+
+  it("logs each different core-config error once", async () => {
+    let message = "YAML parse error at line 3";
+    const adapter = createTestDiscordAdapter({
+      getConfig: async () => {
+        throw new Error(message);
+      },
+    });
+    const { logger } = adapter as unknown as { logger: Logger };
+    const logged = spyOn(logger, "warn").mockImplementation(() => undefined);
+
+    await adapter.refreshCoreConfig();
+    await adapter.refreshCoreConfig();
+    message = "surface.discord.outputMode: invalid option";
+    await adapter.refreshCoreConfig();
+
+    expect(logged.mock.calls.map((call) => call[1])).toEqual([
+      expect.objectContaining({ error: expect.stringContaining("YAML parse error at line 3") }),
+      expect.objectContaining({ error: expect.stringContaining(message) }),
+    ]);
+  });
+});
+
 describe("DiscordAdapter.refreshCoreConfig", () => {
   it("keeps output preparation on the current config snapshot until an explicit refresh", async () => {
     const previousConfig = testConfigWithStatusMessage("previous presence");

@@ -994,7 +994,7 @@ export async function startDiscordRequestRouter(
         if (isPanic(e)) throw e;
         const failure = new BusRequestRouterConfigReloadFailed({
           cause: e,
-          message: "Core config reload failed",
+          message: `Core config reload failed: ${e.message}`,
         });
         const logContext = formatBridgeTaggedErrorForLog(failure, {
           path: "core-config.yaml",

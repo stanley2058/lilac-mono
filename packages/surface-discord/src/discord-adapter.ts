@@ -98,6 +98,11 @@ import { splitByDiscordWindowOldestToNewest } from "@stanley2058/lilac-discord-s
 import { DiscordOutputStream, sendDiscordStyledMessage } from "./output/discord-output-stream";
 import { DiscordTableImageRenderer } from "./output/discord-table-image-renderer";
 import { parseCancelCustomId } from "./discord-cancel";
+import {
+  captureExternalCall,
+  captureExternalCallSync,
+  discordExternalCallFailure,
+} from "./discord-external-call";
 import { buildDiscordActionComponentsResult, parseDiscordActionCustomId } from "./discord-actions";
 import {
   buildDiscordQuestionModal,
@@ -408,11 +413,6 @@ export class DiscordInvariantViolation extends TaggedError("DiscordInvariantViol
   readonly message: string;
 }> {}
 
-export class DiscordExternalCallFailed extends TaggedError("DiscordExternalCallFailed")<{
-  readonly operation: string;
-  readonly message: string;
-}> {}
-
 function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
   const select = result.match<() => T>({
     ok: (value) => () => value,
@@ -564,13 +564,6 @@ async function removeDiscordReaction(
 ): Promise<SurfaceOperationResult<void>> {
   const removed = await captureDiscordOperation("remove-reaction", () => reaction.remove());
   return removed.map(() => undefined);
-}
-
-function externalCallFailure(operation: string): DiscordExternalCallFailed {
-  return new DiscordExternalCallFailed({
-    operation,
-    message: `Discord SDK call failed: ${operation}`,
-  });
 }
 
 function captureNullSurfaceFallback(cause: unknown): SurfaceFallbackCapture<null> {
@@ -928,16 +921,8 @@ export class DiscordAdapter
         this.applyConfiguredPresence({ client, force: true });
 
         // commands.set() replaces the registered set, so stale definitions do not survive a restart.
-        const registered = settleSurfaceFallback(
-          await Result.tryPromise({
-            try: () => this.registerSlashCommands(),
-            catch: (cause) => {
-              const fallback = externalCallFailure("register-slash-commands");
-              return Panic.is(cause)
-                ? { kind: "panic", panic: cause, fallback }
-                : { kind: "fallback", fallback };
-            },
-          }),
+        const registered = await captureExternalCall("register-slash-commands", () =>
+          this.registerSlashCommands(),
         );
         registered.match({
           ok: () => undefined,
@@ -1096,17 +1081,7 @@ export class DiscordAdapter
       );
     });
 
-    const loggedIn = settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => client.login(token),
-        catch: (cause) => {
-          const fallback = externalCallFailure("client.login");
-          return Panic.is(cause)
-            ? { kind: "panic", panic: cause, fallback }
-            : { kind: "fallback", fallback };
-        },
-      }),
-    );
+    const loggedIn = await captureExternalCall("client.login", () => client.login(token));
     loggedIn.match({
       ok: () => () => undefined,
       err: (error) => () => {
@@ -1158,7 +1133,9 @@ export class DiscordAdapter
     }
     if (closed?.status === "rejected") {
       const failure =
-        closed.reason instanceof Error ? closed.reason : externalCallFailure("surface-store.close");
+        closed.reason instanceof Error
+          ? closed.reason
+          : discordExternalCallFailure("surface-store.close", captureError(closed.reason).cause);
       throw failure;
     }
   }
@@ -1222,17 +1199,7 @@ export class DiscordAdapter
   ): Promise<void> {
     if (this.opts?.config) return;
 
-    const loaded = settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => this.resolveCoreConfig(),
-        catch: (cause) => {
-          const fallback = externalCallFailure("load-core-config");
-          return Panic.is(cause)
-            ? { kind: "panic", panic: cause, fallback }
-            : { kind: "fallback", fallback };
-        },
-      }),
-    );
+    const loaded = await captureExternalCall("load-core-config", () => this.resolveCoreConfig());
     loaded.match({
       ok: (cfg) => {
         this.cfg = cfg;
@@ -1530,17 +1497,7 @@ export class DiscordAdapter
       let consecutiveFailures = 0;
       const tick = async () => {
         if (stopped) return;
-        const sent = settleSurfaceFallback(
-          await Result.tryPromise({
-            try: () => sendTyping.call(ch),
-            catch: (cause) => {
-              const fallback = externalCallFailure("channel.sendTyping");
-              return Panic.is(cause)
-                ? { kind: "panic", panic: cause, fallback }
-                : { kind: "fallback", fallback };
-            },
-          }),
-        );
+        const sent = await captureExternalCall("channel.sendTyping", () => sendTyping.call(ch));
         sent.match({
           ok: () => {
             consecutiveFailures = 0;
@@ -3018,7 +2975,12 @@ export class DiscordAdapter
         this.reportDetachedPanic(result.reason);
         return;
       }
-      this.logger.error("Discord callback failed", { operation });
+      const error = captureError(result.reason).cause;
+      this.logger.error("Discord callback failed", {
+        operation,
+        errorName: error.name,
+        errorMessage: redactErrorTextForLog(error.message),
+      });
     });
   }
 
@@ -3161,20 +3123,10 @@ export class DiscordAdapter
   private async deferQuestionInteractionUpdate(
     interaction: ModalSubmitInteraction<CacheType> | ButtonInteraction<CacheType>,
   ): Promise<boolean> {
-    const deferred = settleSurfaceFallback(
-      await Result.tryPromise({
-        try: async () => {
-          await interaction.deferUpdate();
-          return true;
-        },
-        catch: (cause) => {
-          const fallback = externalCallFailure("interaction.deferUpdate");
-          return Panic.is(cause)
-            ? { kind: "panic", panic: cause, fallback }
-            : { kind: "fallback", fallback };
-        },
-      }),
-    );
+    const deferred = await captureExternalCall("interaction.deferUpdate", async () => {
+      await interaction.deferUpdate();
+      return true;
+    });
     return deferred.match({
       ok: (acknowledged) => acknowledged,
       err: () => false,
@@ -3358,16 +3310,8 @@ export class DiscordAdapter
           });
           return;
         }
-        const shown = settleSurfaceFallback(
-          await Result.tryPromise({
-            try: () => interaction.showModal(buildDiscordQuestionModal(questionAction.token)),
-            catch: (cause) => {
-              const fallback = externalCallFailure("interaction.showModal");
-              return Panic.is(cause)
-                ? { kind: "panic", panic: cause, fallback }
-                : { kind: "fallback", fallback };
-            },
-          }),
+        const shown = await captureExternalCall("interaction.showModal", () =>
+          interaction.showModal(buildDiscordQuestionModal(questionAction.token)),
         );
         await shown.match({
           ok: () => Promise.resolve(),
@@ -3390,35 +3334,28 @@ export class DiscordAdapter
         await this.acknowledgeQuestionAnswer(interaction, result);
         return;
       }
-      const published = settleSurfaceFallback(
-        await Result.tryPromise({
-          try: () =>
-            this.emitAndWait({
-              type: "adapter.action.invoked",
-              platform: "discord",
-              ts: Date.now(),
-              actionId,
-              userId,
-              messageRef: { platform: "discord", channelId, messageId },
-            }),
-          catch: (cause) => {
-            const fallback = externalCallFailure("surface-event-handler");
-            return Panic.is(cause)
-              ? { kind: "panic", panic: cause, fallback }
-              : { kind: "fallback", fallback };
-          },
+      const published = await captureExternalCall("surface-event-handler", () =>
+        this.emitAndWait({
+          type: "adapter.action.invoked",
+          platform: "discord",
+          ts: Date.now(),
+          actionId,
+          userId,
+          messageRef: { platform: "discord", channelId, messageId },
         }),
       );
-      const publishSucceeded = published.match({ ok: () => true, err: () => false });
-      if (publishSucceeded) {
-        await tryReplyEphemeral(interaction, "Workflow action received.");
-      } else {
-        this.logger.error("workflow action durable publication failed", { actionId });
+      if (published.isErr()) {
+        this.logger.error("workflow action durable publication failed", {
+          actionId,
+          ...formatTaggedErrorForLog(published.error),
+        });
         await tryReplyEphemeral(
           interaction,
           "Workflow action could not be recorded. Please retry.",
         );
+        return;
       }
+      await tryReplyEphemeral(interaction, "Workflow action received.");
       return;
     }
 
@@ -3585,16 +3522,8 @@ export class DiscordAdapter
       cancelContextMenuDefinition,
     ];
     let syncFailed = false;
-    const globalSync = settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => app.commands.set(desired),
-        catch: (cause) => {
-          const fallback = externalCallFailure("application.commands.set");
-          return Panic.is(cause)
-            ? { kind: "panic", panic: cause, fallback }
-            : { kind: "fallback", fallback };
-        },
-      }),
+    const globalSync = await captureExternalCall("application.commands.set", () =>
+      app.commands.set(desired),
     );
     const globalSyncError = globalSync.match({ ok: () => null, err: (error) => error });
     if (globalSyncError) {
@@ -3610,16 +3539,8 @@ export class DiscordAdapter
     }
 
     // Clear guild-scoped commands to avoid duplicate entries in Discord command pickers.
-    const fetchedGuilds = settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => client.guilds.fetch(),
-        catch: (cause) => {
-          const fallback = externalCallFailure("client.guilds.fetch");
-          return Panic.is(cause)
-            ? { kind: "panic", panic: cause, fallback }
-            : { kind: "fallback", fallback };
-        },
-      }),
+    const fetchedGuilds = await captureExternalCall("client.guilds.fetch", () =>
+      client.guilds.fetch(),
     );
     const fetchGuildsError = fetchedGuilds.match({ ok: () => null, err: (error) => error });
     if (fetchGuildsError) {
@@ -3631,16 +3552,8 @@ export class DiscordAdapter
     const guilds = selectResultValueOr(fetchedGuilds, null);
     const guildIds = guilds ? [...guilds.keys()] : [];
     for (const guildId of guildIds) {
-      const fetchedGuild = settleSurfaceFallback(
-        await Result.tryPromise({
-          try: () => client.guilds.fetch(guildId),
-          catch: (cause) => {
-            const fallback = externalCallFailure("client.guilds.fetch");
-            return Panic.is(cause)
-              ? { kind: "panic", panic: cause, fallback }
-              : { kind: "fallback", fallback };
-          },
-        }),
+      const fetchedGuild = await captureExternalCall("client.guilds.fetch", () =>
+        client.guilds.fetch(guildId),
       );
       const fetchGuildError = fetchedGuild.match({ ok: () => null, err: (error) => error });
       if (fetchGuildError) {
@@ -3653,16 +3566,8 @@ export class DiscordAdapter
       }
       const guild = selectResultValue(fetchedGuild);
 
-      const guildSync = settleSurfaceFallback(
-        await Result.tryPromise({
-          try: () => guild.commands.set([]),
-          catch: (cause) => {
-            const fallback = externalCallFailure("guild.commands.set");
-            return Panic.is(cause)
-              ? { kind: "panic", panic: cause, fallback }
-              : { kind: "fallback", fallback };
-          },
-        }),
+      const guildSync = await captureExternalCall("guild.commands.set", () =>
+        guild.commands.set([]),
       );
       const guildSyncError = guildSync.match({ ok: () => null, err: (error) => error });
       if (guildSyncError) {
@@ -3758,16 +3663,9 @@ export class DiscordAdapter
         return;
       }
 
-      const sent = settleSurfaceFallback(
-        await Result.tryPromise({
-          try: async () => await ch.send({ content, allowedMentions: { parse: [] } }),
-          catch: (cause) => {
-            const fallback = externalCallFailure("channel.send-divider");
-            return Panic.is(cause)
-              ? { kind: "panic", panic: cause, fallback }
-              : { kind: "fallback", fallback };
-          },
-        }),
+      const sent = await captureExternalCall(
+        "channel.send-divider",
+        async () => await ch.send({ content, allowedMentions: { parse: [] } }),
       );
       const sendError = sent.match({ ok: () => null, err: (error) => error });
       if (sendError) {
@@ -3793,25 +3691,15 @@ export class DiscordAdapter
       await tryReplyEphemeral(interaction, "Unknown subcommand.");
       return;
     }
-    const preparedArgs = settleSurfaceFallback(
-      Result.try({
-        try: () => ({
-          rawArgs: Object.fromEntries(
-            custom.def.args.flatMap((arg) => {
-              const value = readDiscordSlashOption(interaction, arg);
-              return value === null ? [] : [[arg.key, value] as const];
-            }),
-          ),
-          prompt: interaction.options.getString(CUSTOM_COMMAND_PROMPT_ARG_KEY),
+    const preparedArgs = captureExternalCallSync("interaction.options", () => ({
+      rawArgs: Object.fromEntries(
+        custom.def.args.flatMap((arg) => {
+          const value = readDiscordSlashOption(interaction, arg);
+          return value === null ? [] : [[arg.key, value] as const];
         }),
-        catch: (cause) => {
-          const fallback = externalCallFailure("interaction.options");
-          return Panic.is(cause)
-            ? { kind: "panic", panic: cause, fallback }
-            : { kind: "fallback", fallback };
-        },
-      }),
-    );
+      ),
+      prompt: interaction.options.getString(CUSTOM_COMMAND_PROMPT_ARG_KEY),
+    }));
     const prepareError = preparedArgs.match({ ok: () => null, err: (error) => error });
     if (prepareError) {
       await tryEditOrReplyEphemeral(
@@ -3852,16 +3740,8 @@ export class DiscordAdapter
     });
 
     this.superviseDiscordCallback("custom-command-preview", async () => {
-      const replied = settleSurfaceFallback(
-        await Result.tryPromise({
-          try: () => interaction.reply({ content: preview, allowedMentions: { parse: [] } }),
-          catch: (cause) => {
-            const fallback = externalCallFailure("interaction.reply");
-            return Panic.is(cause)
-              ? { kind: "panic", panic: cause, fallback }
-              : { kind: "fallback", fallback };
-          },
-        }),
+      const replied = await captureExternalCall("interaction.reply", () =>
+        interaction.reply({ content: preview, allowedMentions: { parse: [] } }),
       );
       const replyError = replied.match({ ok: () => null, err: (error) => error });
       if (replyError) {

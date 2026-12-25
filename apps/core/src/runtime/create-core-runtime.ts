@@ -1656,7 +1656,7 @@ export async function createCoreRuntime(
         const failure = new CoreRuntimeExternalFailure({
           operation: "reload-config",
           cause: error,
-          message: "Core config reload failed",
+          message: `Core config reload failed: ${error.message}`,
         });
         const logError = formatTaggedErrorForLog(failure);
         const msg = logError.errorMessage;
