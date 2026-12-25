@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
 
-import { decodePreviouslyLoadedInstructionPaths, parsePatchResult, validateLocalCwd } from "../src";
+import { parsePatchResult } from "../src/apply-patch";
+import { validateLocalCwd } from "../src/guardrails";
+import { decodePreviouslyLoadedInstructionPaths } from "../src/instructions";
 
 describe("Stage 7 Result boundaries", () => {
   it("returns owned errors for invalid patch and guardrail inputs", () => {

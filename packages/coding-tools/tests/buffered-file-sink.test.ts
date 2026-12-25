@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { BufferedFileSink } from "../src";
+import { BufferedFileSink } from "../src/buffered-file-sink";
 
 type Deferred = {
   promise: Promise<void>;

@@ -1,13 +1,7 @@
 {
   "name": "@stanley2058/lilac-tool-results",
   "version": "0.0.0",
-  "module": "src/index.ts",
-  "types": "src/index.ts",
   "exports": {
-    ".": {
-      "import": "./src/index.ts",
-      "types": "./src/index.ts"
-    },
     "./tool-result-artifact-store": {
       "import": "./src/tool-result-artifact-store.ts",
       "types": "./src/tool-result-artifact-store.ts"

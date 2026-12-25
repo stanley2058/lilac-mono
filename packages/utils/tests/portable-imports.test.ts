@@ -11,7 +11,7 @@ const portableModules = [
   "agent/index.ts",
   "claude-code-bridge/index.ts",
   "plugin-runtime/index.ts",
-  "tool-results/src/index.ts",
+  "tool-results/src/core-artifact-store.ts",
   "tool-results/src/tool-result-output-normalizer.ts",
 ];
 
