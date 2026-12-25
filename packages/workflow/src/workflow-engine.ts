@@ -1,9 +1,6 @@
 import { decodeWorkflowCallInput, type DecodedWorkflowCallInput } from "./workflow-call-input";
 import { Semaphore } from "./workflow-semaphore";
-import {
-  deriveRequestDeliveryId,
-  normalizeRequestDeliveryId,
-} from "@stanley2058/lilac-event-bus/request-delivery-id";
+import { deriveRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import path from "node:path";
 
@@ -82,6 +79,7 @@ import {
 import { type ResolvedWorkflowAgentInput } from "./workflow-operation-policy";
 import { formatWorkflowErrorForLog } from "./workflow-error-log";
 import { isWorkflowBusUnavailable, type WorkflowBusFailure } from "./workflow-bus-failure";
+import { sendPendingCancellations } from "./workflow-run-cancel";
 import { workflowConsumerId } from "./workflow-consumer-id";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 
@@ -355,15 +353,17 @@ export async function captureWorkflowIdleCancellationPublication(
   input: {
     readonly requestId: string;
     readonly sessionId: string;
-    readonly dispatchEpoch?: string;
+    readonly dispatchEpoch: string;
   },
 ): Promise<ResultType<void, WorkflowIdleCancellationPublishFailed>> {
   const published = await bus.publish(
     lilacEventTypes.CmdRequestMessage,
     {
-      requestDeliveryId: input.dispatchEpoch
-        ? deriveRequestDeliveryId("workflow-idle-cancel", input.requestId, input.dispatchEpoch)
-        : crypto.randomUUID(),
+      requestDeliveryId: deriveRequestDeliveryId(
+        "workflow-idle-cancel",
+        input.requestId,
+        input.dispatchEpoch,
+      ),
       queue: "interrupt",
       messages: [],
       raw: { cancel: true, cancelQueued: true },
@@ -373,7 +373,7 @@ export async function captureWorkflowIdleCancellationPublication(
         request_id: input.requestId,
         session_id: input.sessionId,
         request_client: "unknown",
-        ...(input.dispatchEpoch ? { workflow_dispatch_epoch: input.dispatchEpoch } : {}),
+        workflow_dispatch_epoch: input.dispatchEpoch,
       },
     },
   );
@@ -739,31 +739,8 @@ export class WorkflowEngine {
   }
 
   private async drainCancellations(): Promise<void> {
-    for (const intent of this.input.store.pendingCancellations()) {
-      const published = await this.input.bus.publish(
-        lilacEventTypes.CmdRequestMessage,
-        {
-          requestDeliveryId: normalizeRequestDeliveryId("workflow-cancel", intent.deliveryId),
-          queue: "interrupt",
-          messages: [],
-          raw: { cancel: true, cancelQueued: true },
-        },
-        {
-          headers: {
-            request_id: intent.requestId,
-            session_id: intent.sessionId,
-            request_client: "unknown",
-          },
-        },
-      );
-      published.match({
-        ok: () => this.input.store.completeCancellation(intent.deliveryId),
-        err: (error) =>
-          this.logger.error(
-            "Workflow cancellation publication failed",
-            formatTaggedErrorForLog(error),
-          ),
-      });
+    for (const error of await sendPendingCancellations(this.input.store, this.input.bus)) {
+      this.logger.error("Workflow cancellation publication failed", formatTaggedErrorForLog(error));
     }
   }
 
@@ -782,9 +759,6 @@ export class WorkflowEngine {
         active.controller.abort(run?.state ?? "run_missing");
         cancellations.push(
           Promise.resolve().then(() => cancelWorkflowSandboxForEngineHost(active.sandbox)),
-          Promise.resolve().then(async () =>
-            signalWorkflowExecutionFailureToHost(await this.stopAgentRequests(runId)),
-          ),
         );
       } else if (run.state !== "running" || run.claimedBy !== this.workerId) {
         active.controller.abort("workflow lease lost");
@@ -2504,28 +2478,17 @@ export class WorkflowEngine {
     };
     this.lifecycleListeners.set(input.requestId, onLifecycleEvent);
     const abortStart = Promise.withResolvers<void>();
-    let abortStarted = false;
-    const abortCancellation = abortStart.promise.then(async (): Promise<AgentRequestResult> => {
-      if (input.signal.reason !== "workflow lease lost" && input.signal.reason !== "shutdown") {
-        const published = await captureWorkflowIdleCancellationPublication(this.input.bus, {
-          requestId: input.requestId,
-          sessionId: input.sessionId,
-        });
-        const publicationError = published.match({ ok: () => null, err: (error) => error });
-        if (publicationError) return failedAgentRequest(publicationError.message);
-      }
-      return { state: "cancelled", output: "", detail: "Agent request cancelled", usage };
-    });
-    const abort = (): void => {
-      if (abortStarted) return;
-      abortStarted = true;
-      abortStart.resolve();
-    };
+    const aborted = abortStart.promise.then((): AgentRequestResult => ({
+      state: "cancelled",
+      output: "",
+      detail: "Agent request cancelled",
+      usage,
+    }));
+    const abort = (): void => abortStart.resolve();
     input.signal.addEventListener("abort", abort, { once: true });
     if (input.signal.aborted) abort();
     let terminal: AgentRequestResult | null = null;
     let cleanupFailures: readonly string[] = [];
-    let abortOutcome: PromiseSettledResult<AgentRequestResult> | null = null;
     {
       const attempt = await Result.tryPromise({
         try: async () => {
@@ -2683,7 +2646,7 @@ export class WorkflowEngine {
           }
           terminal ??= await Promise.race([
             result,
-            abortCancellation,
+            aborted,
             receiptPollingDefect,
             idleCancellationDefect,
             outputLost,
@@ -2700,7 +2663,6 @@ export class WorkflowEngine {
           receiptUnsubscribe = null;
           if (receiptTimer) clearTimeout(receiptTimer);
           input.signal.removeEventListener("abort", abort);
-          if (abortStarted) [abortOutcome] = await Promise.allSettled([abortCancellation]);
           // The run may have started this request again already.
           if (this.lifecycleListeners.get(input.requestId) === onLifecycleEvent) {
             this.lifecycleListeners.delete(input.requestId);
@@ -2714,11 +2676,6 @@ export class WorkflowEngine {
       });
       if (cleanupAttempt.isErr()) throw cleanupAttempt.error.cause;
       if (attempt.isErr()) throw attempt.error.cause;
-    }
-    const completedAbort = abortOutcome as PromiseSettledResult<AgentRequestResult> | null;
-    if (completedAbort?.status === "rejected") throw completedAbort.reason;
-    if (completedAbort?.status === "fulfilled" && completedAbort.value.state === "failed") {
-      terminal = completedAbort.value;
     }
     if (cleanupFailures.length > 0) {
       if (terminal!.state === "resolved") return failedAgentRequest(cleanupFailures.join("; "));
@@ -2753,85 +2710,6 @@ export class WorkflowEngine {
       usage: receipt.usage,
       source: "receipt",
     };
-  }
-
-  private async stopAgentRequests(runId: string): Promise<WorkflowExecutionResult<void>> {
-    const loaded = Result.gen(function* (this: WorkflowEngine) {
-      const run = yield* this.input.store
-        .getRun(runId)
-        .mapError((error) => workflowExecutionFailure(error.message));
-      const operations = yield* this.input.store
-        .listOperations(runId, { limit: 1_000 })
-        .mapError((error) => workflowExecutionFailure(error.message));
-      return Result.ok({ target: run?.completionTarget, operations });
-    }, this);
-    const loadOutcome = loaded.match<
-      | {
-          readonly kind: "ok";
-          readonly target: WorkflowRun["completionTarget"] | undefined;
-          readonly operations: WorkflowOperation[];
-        }
-      | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
-    >({
-      ok: ({ target, operations }) => ({ kind: "ok", target, operations }),
-      err: (error) => ({ kind: "error", error }),
-    });
-    if (loadOutcome.kind === "error") return Result.err(loadOutcome.error);
-    const { target } = loadOutcome;
-    const operations = loadOutcome.operations.filter(
-      (operation) => operation.kind === "agent" && operation.requestId !== null,
-    );
-    const cancellations = await Promise.allSettled(
-      operations.flatMap((operation) => {
-        const requestId = operation.requestId;
-        if (!requestId) return [];
-        return [
-          this.input.bus.publish(
-            lilacEventTypes.CmdRequestMessage,
-            {
-              requestDeliveryId: crypto.randomUUID(),
-              queue: "interrupt",
-              messages: [],
-              raw: { cancel: true, cancelQueued: true, requiresActive: false },
-            },
-            {
-              headers: {
-                request_id: requestId,
-                session_id:
-                  target?.kind === "live_parent"
-                    ? target.childSessionId
-                    : `workflow:${runId}:${operation.operationId}`,
-                request_client: "unknown",
-              },
-            },
-          ),
-        ];
-      }),
-    );
-    const failures: string[] = [];
-    for (const cancellation of cancellations) {
-      if (cancellation.status === "rejected") {
-        if (isPanic(cancellation.reason)) preserveToolPanic(cancellation.reason);
-        const cause =
-          cancellation.reason instanceof Error
-            ? cancellation.reason
-            : new Error("Opaque workflow cancellation failure");
-        failures.push(boundedError(cause));
-      } else {
-        cancellation.value.match({
-          ok: () => undefined,
-          err: (error) => failures.push(error.message),
-        });
-      }
-    }
-    if (failures.length > 0) {
-      return Result.err(
-        workflowExecutionFailure(
-          `Failed to cancel agent requests for workflow ${runId}: ${failures.join("; ")}`,
-        ),
-      );
-    }
-    return Result.ok(undefined);
   }
 
   private async finishRun(

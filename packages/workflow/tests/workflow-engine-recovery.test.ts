@@ -4,10 +4,13 @@ import { rmSync } from "node:fs";
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { Result } from "better-result";
 import { z } from "zod";
 import {
   createLilacBus,
+  EventPublishTransportFailed,
   lilacEventTypes,
+  type LilacBus,
   type Message,
   type PublishOptions,
   type SubscriptionOptions,
@@ -1182,6 +1185,81 @@ describe("WorkflowEngine", () => {
       rmSync(dbPath, { force: true });
     }
   });
+  it("sends one cancel for each agent that a cancelled run still has", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-cancel-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const bus = createLilacBus(new CapturingRawBus());
+    createApprovedRun(store);
+    const prompts: { requestId: string; epoch: string }[] = [];
+    const cancels: { requestId: string | undefined; deliveryId: string }[] = [];
+    const publish: LilacBus["publish"] = async (type, data, options) => {
+      if (type !== lilacEventTypes.CmdRequestMessage) return await bus.publish(type, data, options);
+      const message = z.object({ queue: z.string(), requestDeliveryId: z.string() }).parse(data);
+      const requestId = options?.headers?.["request_id"];
+      if (message.queue === "prompt") {
+        const epoch = options?.headers?.["workflow_dispatch_epoch"];
+        prompts.push({ requestId: requestId ?? "", epoch: epoch ?? "" });
+        return await bus.publish(type, data, options);
+      }
+      cancels.push({ requestId, deliveryId: message.requestDeliveryId });
+      if (cancels.length > 1) return await bus.publish(type, data, options);
+      return Result.err(
+        new EventPublishTransportFailed({
+          cause: new Error("Connection is closed."),
+          eventType: type,
+          topic: "cmd.request",
+          message: "Event publish failed",
+        }),
+      );
+    };
+    const engine = new WorkflowEngine({
+      bus: { ...bus, publish },
+      store,
+      blobStore,
+      dataDir: dirname(dbPath),
+      subscriptionId: "one-cancel",
+      pollMs: 5,
+      loadSnapshot: async () =>
+        workflowSource(
+          "agent",
+          `await agent("first", { profile: "explore" });
+           return await agent("second", { profile: "explore" });`,
+        ),
+      compileSource: compileTestWorkflow,
+    });
+    try {
+      await engine.start();
+      await waitFor(() => prompts.length === 1);
+      const finished = prompts[0]!;
+      const request = { requestId: finished.requestId, dispatchEpoch: finished.epoch };
+      const operationId = workflowStoreValue(store.listOperations("run-1"))[0]!.operationId;
+      const ownerId = "runner";
+      expect(store.claimWorkflowRequest({ ...request, ownerId, now: Date.now() })).toBe(true);
+      expect(
+        store.recordWorkflowRequestTerminal({
+          ...request,
+          runId: "run-1",
+          operationId,
+          ownerId,
+          state: "resolved",
+          output: "done",
+          now: Date.now(),
+        }),
+      ).toBe(true);
+      await waitFor(() => prompts.length === 2);
+
+      store.cancelRunAndChildren({ runId: "run-1", now: Date.now(), detail: "test cancel" });
+      await waitFor(() => cancels.length > 1 && store.pendingCancellations().length === 0);
+      await engine.stop();
+      expect(cancels[0]?.requestId).toBe(prompts[1]?.requestId);
+      expect(cancels).toEqual([cancels[0]!, cancels[0]!]);
+    } finally {
+      await engine.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
   it("sends the same request again after a restart, and a new one after a pause", async () => {
     const dbPath = join(tmpdir(), `workflow-engine-resend-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
@@ -1209,6 +1287,17 @@ describe("WorkflowEngine", () => {
         const epoch = headers?.["workflow_dispatch_epoch"];
         return [{ deliveryId: message.requestDeliveryId, epoch, request: headers?.["request_id"] }];
       });
+    const cancelled = () =>
+      raw.messages.flatMap(({ type, data, headers }) =>
+        type === lilacEventTypes.CmdRequestMessage &&
+        (data as { queue?: string }).queue === "interrupt"
+          ? [headers?.["request_id"]]
+          : [],
+      );
+    const pause = () =>
+      store.pauseRunAndChildren({ runId: "run-1", now: Date.now(), detail: "test pause" });
+    const resume = () =>
+      store.transitionRun({ runId: "run-1", from: "paused", to: "queued", now: Date.now() });
     let engine = await start();
     try {
       await waitFor(() => prompts().length === 1);
@@ -1218,12 +1307,23 @@ describe("WorkflowEngine", () => {
       await waitFor(() => prompts().length === 2);
       expect(prompts()[1]).toEqual(prompts()[0]!);
 
-      store.pauseRunAndChildren({ runId: "run-1", now: Date.now(), detail: "test pause" });
-      store.transitionRun({ runId: "run-1", from: "paused", to: "queued", now: Date.now() });
+      await engine.stop();
+      pause();
+      expect(store.pendingCancellations()).toHaveLength(1);
+      resume();
+      expect(store.pendingCancellations()).toEqual([]);
+      engine = await start();
       await waitFor(() => prompts().length === 3);
-      expect(prompts()[2]?.request).toBe(prompts()[0]?.request);
-      expect(prompts()[2]?.epoch).not.toBe(prompts()[0]?.epoch);
-      expect(prompts()[2]?.deliveryId).not.toBe(prompts()[0]?.deliveryId);
+      expect(prompts()[2]).toEqual(prompts()[0]!);
+
+      pause();
+      await waitFor(() => store.pendingCancellations().length === 0);
+      expect(cancelled()).toEqual([prompts()[0]?.request]);
+      resume();
+      await waitFor(() => prompts().length === 4);
+      expect(prompts()[3]?.request).toBe(prompts()[0]?.request);
+      expect(prompts()[3]?.epoch).not.toBe(prompts()[0]?.epoch);
+      expect(prompts()[3]?.deliveryId).not.toBe(prompts()[0]?.deliveryId);
     } finally {
       await engine.stop();
       await bus.close();

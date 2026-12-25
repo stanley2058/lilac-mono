@@ -1828,12 +1828,23 @@ export class DurableWorkflowStore {
         )
         .run(input.detail, input.now, input.runId, run.state);
       if (changed.changes !== 1) return null;
+      this.cancelDispatchesForPause(input.runId);
       const readUpdatedRun = this.getRun(input.runId).match({
         ok: (value) => () => value,
         err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
       });
       return readUpdatedRun();
     });
+  }
+
+  /** A trigger does the same for each operation of a cancelled run. */
+  private cancelDispatchesForPause(runId: string): void {
+    this.db.run(
+      `INSERT OR IGNORE INTO workflow_cancellation_outbox(request_id, session_id, delivery_id)
+       SELECT request_id, session_id, 'workflow-cancel:' || request_id || ':' || dispatch_epoch
+       FROM workflow_request_dispatches WHERE run_id = ? AND active = 1`,
+      [runId],
+    );
   }
 
   private prepareOperationsForPause(runId: string, now: number, detail: string): void {
@@ -1951,8 +1962,17 @@ export class DurableWorkflowStore {
     // The pause cancelled what no runner had claimed, so the prompt must be sent again.
     this.db.run(
       `UPDATE workflow_request_dispatches SET prompt_published_at = NULL, updated_at = ?
-       WHERE run_id = ? AND active = 1 AND owner_id IS NULL`,
+       WHERE run_id = ? AND active = 1 AND owner_id IS NULL AND NOT EXISTS (
+         SELECT 1 FROM workflow_cancellation_outbox unsent
+         WHERE unsent.request_id = workflow_request_dispatches.request_id
+       )`,
       [now, runId],
+    );
+    this.db.run(
+      `DELETE FROM workflow_cancellation_outbox WHERE request_id IN (
+         SELECT request_id FROM workflow_request_dispatches WHERE run_id = ? AND active = 1
+       )`,
+      [runId],
     );
     return true;
   }
@@ -1998,6 +2018,7 @@ export class DurableWorkflowStore {
          WHERE run_id = ? AND state = 'running' AND claimed_by = ?`,
         [WORKFLOW_MANUAL_RECONCILIATION_DETAIL, input.now, input.runId, input.runOwnerId],
       );
+      this.cancelDispatchesForPause(input.runId);
       return true;
     });
   }
@@ -2038,6 +2059,7 @@ export class DurableWorkflowStore {
            WHERE run_id = ? AND state = 'running' AND claimed_by = ?`,
         )
         .run(WORKFLOW_MANUAL_RECONCILIATION_DETAIL, input.now, input.runId, input.runOwnerId);
+      this.cancelDispatchesForPause(input.runId);
       return paused.changes === 1;
     });
   }
