@@ -8,7 +8,6 @@ export const CORE_FINAL_CAPABILITY_IDENTITIES = [
   ["packages/execution/src/tool-env.ts", "isMissingToolEnvFile"],
   ["apps/core/src/plugins/builtin/local-tools.ts", "isDelegateHandler"],
   ["apps/core/src/plugins/builtin/local-tools.ts", "isAgentActivityHandler"],
-  ["apps/core/src/surface/bridge/bus-agent-runner.ts", "isWorkflowAgentRecoveryEntry"],
   ["apps/core/src/surface/bridge/bus-agent-runner/session-queue.ts", "isCancelControlEntry"],
 ] as const;
 export const CORE_FINAL_REVIEWED_OPAQUE_IDENTITIES = [
@@ -29,7 +28,6 @@ export const CORE_FINAL_REVIEWED_OPAQUE_IDENTITIES = [
     "packages/surface-github/src/github-api.ts",
     "getGithubAppSlugOrNull.captureGithubApiExternal.<callback@2>@2",
   ],
-  ["packages/surface-github/src/github-app.ts", "chmod0600.captureGithubAppFs.<callback@2>"],
   [
     "packages/surface-github/src/github-app.ts",
     "readGithubAppSecretResult.captureGithubAppFs.<callback@2>",
@@ -44,10 +42,6 @@ export const CORE_FINAL_REVIEWED_OPAQUE_IDENTITIES = [
   ],
   [
     "packages/surface-github/src/github-user-token.ts",
-    "chmod0600.captureGithubUserTokenFs.<callback@2>",
-  ],
-  [
-    "packages/surface-github/src/github-user-token.ts",
     "readGithubUserTokenSecretResult.captureGithubUserTokenFs.<callback@2>",
   ],
   [
@@ -58,7 +52,6 @@ export const CORE_FINAL_REVIEWED_OPAQUE_IDENTITIES = [
   ["packages/mcp/src/credential-file.ts", "credentialError"],
   ["packages/mcp/src/oauth-provider.ts", "oauthProviderError"],
   ["apps/core/src/runtime/main.ts", "handleUnhandledRejection"],
-  ["packages/execution/src/tool-failure-logging.ts", "ToolFailureSummarizer.<call>"],
 ] as const;
 
 export const CORE_FINAL_CAPTURE_IDENTITIES = [

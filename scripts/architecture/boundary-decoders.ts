@@ -14,9 +14,6 @@ export const BOUNDARY_DECODERS: Readonly<
     "apps/core/src/tool-server/create-tool-server.ts": [
       "isCurrentSessionScopedSurfaceCall",
       "isRestrictedCallableAllowed",
-      "createToolServer.pluginCallCompatibilityError",
-      "createToolServer.<callback>.<callback>",
-      "createToolServer.<callback>",
       "decodeToolRequestHeaders",
     ],
     "apps/core/src/tools/context.ts": ["formatContextToolArgs"],
@@ -64,13 +61,10 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/request-delivery/src/durable-request-bus.ts": [
       "createDurableCoreRequestBus.bus.publish",
     ],
-    "packages/request-delivery/src/prepare-bus-messages.ts": ["preparePart", "prepareMessage"],
+    "packages/request-delivery/src/prepare-bus-messages.ts": ["prepareMessage"],
     "packages/surface-contracts/src/authenticated-request.ts": [
       "parseNativeRequestMetadata",
       "parseNativeRequestEnvelope",
-    ],
-    "packages/surface-discord/src/request-composition.ts": [
-      "composeSelectedDiscordChain.<callback>@2",
     ],
     "packages/surface-native/src/computer.ts": ["decodeNativeViewerRequest"],
     "packages/surface-native/src/gateway.ts": ["bootstrapInput"],
@@ -134,7 +128,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "decodeGithubReleaseResponse",
       "decodeGithubInstallationRepositoriesCount",
     ],
-    "apps/core/src/tool-server/tools/ssh.ts": ["readStreamText", "decodeSshProbeOutput"],
+    "apps/core/src/tool-server/tools/ssh.ts": ["decodeSshProbeOutput"],
     "apps/installer/src/discord.ts": ["requestDiscord", "stringList"],
     "apps/tool-bridge/client.ts": [
       "decodeListPayload",
@@ -352,7 +346,6 @@ export const BOUNDARY_DECODERS: Readonly<
     ],
     "packages/surface-github/src/github-app.ts": ["readGithubAppSecretResult"],
     "packages/surface-github/src/github-user-token.ts": ["readGithubUserTokenSecretResult"],
-    "packages/surface-native/src/config-service.ts": ["streamingDocument.gen.<callback@1>"],
     "packages/transcript/src/stored-message-materialization.ts": [
       "projectResourceReadResultsForStorage",
       "projectStoredMessagesV1",
@@ -428,23 +421,14 @@ export const BOUNDARY_DECODERS: Readonly<
       "summarizeFailure@8",
       "summarizeFailure@9",
       "summarizeFailure@10",
-      "editTargets@1",
-      "editTargets@2",
     ],
     "apps/core/src/plugins/manager.ts": ["resolveOpaquePluginConfig", "assignOpaqueTool"],
     "apps/core/src/plugins/tool-catalog.ts": [
       "catalogCandidateExecutable",
       "createPortableToolSearch",
     ],
-    "apps/core/src/runtime/create-core-runtime.ts": [
-      "createCoreRuntime.startCoreConfigWatcher.on.<callback@2>",
-      "createCoreRuntime.start.catch.<callback@1>",
-    ],
     "apps/core/src/runtime/main.ts": ["projectProcessFailure"],
     "apps/core/src/runtime/residual-discord-router.ts": ["normalizeRouterDoneDefect"],
-    "apps/core/src/shared/agent-output-activity.ts": [
-      "createAgentOutputActivityPublisher.<callback>.catch.<callback@1>",
-    ],
     "apps/core/src/surface/bridge/adapter-event-projection.ts": [
       "toBusEvtAdapterMessage",
       "toBusEvtAdapterMessageDeleted",
@@ -455,19 +439,8 @@ export const BOUNDARY_DECODERS: Readonly<
       "startBusAgentRunner.handleCmdRequestMessage.<callback>",
       "startBusAgentRunner.drainSessionQueue.reportAgentActivityError",
       "startBusAgentRunner.drainSessionQueue.decideIdleRecovery",
-      "startBusAgentRunner.drainSessionQueue.captureBusAgentRunnerOperation.<callback@2>@2.turnErrorHandler",
-      "startBusAgentRunner.drainSessionQueue.captureBusAgentRunnerOperation.<callback@2>@2.reportServerCompactionError",
-      "startBusAgentRunner.drainSessionQueue.captureBusAgentRunnerOperation.<callback@2>@2.onUnknownCapability",
-      "startBusAgentRunner.drainSessionQueue.captureBusAgentRunnerOperation.<callback@2>@2.onCompactionEnd",
-      "startBusAgentRunner.drainSessionQueue.captureBusAgentRunnerOperation.<callback@2>@2.subscribe.<callback@1>",
-      "startBusAgentRunner.drainSessionQueue.captureBusAgentRunnerOperation.<callback@2>@2.subscribe.<callback@1>.publishAuxiliaryOutput.<callback@2>@4",
-      "startBusAgentRunner.drainSessionQueue.captureBusAgentRunnerOperation.<callback@2>@2.subscribe.<callback@1>.publishAuxiliaryOutput.<callback@2>@5",
       "getSubagentOkFromResult",
       "decodeDeferredSubagentAcceptedResult",
-      "modelChangingRequestId",
-      "startBusAgentRunner.drainSessionQueue.captureBusAgentRunnerOperation.<callback@2>.reportAutoInjectedThreadSearchError",
-      "startBusAgentRunner.drainSessionQueue.captureBusAgentRunnerOperation.<callback@2>.reportServerCompactionError",
-      "startBusAgentRunner.drainSessionQueue.captureBusAgentRunnerOperation.<callback@2>.turnErrorHandler",
     ],
     "apps/core/src/surface/bridge/bus-agent-runner/auto-inject-thread-search.ts": [
       "collectAutoInjectedEntryIds",
@@ -521,7 +494,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "systemPromptToText",
       "buildInputCompositionLine",
     ],
-    "apps/core/src/surface/bridge/bus-agent-runner/text-units.ts": ["userContentText"],
     "apps/core/src/surface/bridge/bus-agent-runner/tool-output-policy.ts": [
       "estimateTokensFromValue",
       "projectVideoResult",
@@ -529,13 +501,9 @@ export const BOUNDARY_DECODERS: Readonly<
     "apps/core/src/surface/bridge/publish-to-bus.ts": ["bridgeAdapterToBus.subscribe.<callback@1>"],
     "apps/core/src/surface/bridge/subscribe-from-bus.ts": [
       "bridgeBusToAdapter.subscribeTopic.<callback@3>@1",
-      "bridgeBusToAdapter.startRelay.pushOutputPart",
-      "bridgeBusToAdapter.startRelay.finishOutput",
     ],
     "apps/core/src/tool-server/create-tool-server.ts": [
       "createToolServer.logPluginError",
-      "createToolServer.post.<callback@2>",
-      "createToolServer.post.<callback@2>.then.<callback@1>",
       "toolServerTaggedErrorLogProjection",
       "projectUnhandledRejectionReason",
       "createToolServer.recordUnhandledRejectionAtBoundary",
@@ -563,7 +531,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "mustPresentString",
       "getMessageAttachmentMeta",
       "toCompactMessage",
-      "extractAttachmentMetaFromList",
     ],
     "apps/core/src/tools/subagent.ts": ["decodeRequestContext", "subagentTools.execute"],
     "apps/installer/src/deployment.ts": [
@@ -579,7 +546,6 @@ export const BOUNDARY_DECODERS: Readonly<
     ],
     "apps/installer/src/failure.ts": ["captureInstallerException", "isInstallerCancellation"],
     "apps/tui/src/fatal.ts": ["captureTuiException"],
-    "apps/web/src/components/composer-document.ts": ["projectComposerNode"],
     "apps/web/src/keybindings.ts": ["recordedBinding"],
     "packages/agent/adapters/ai-sdk/model-call.ts": ["executeAiSdkModelCall"],
     "packages/agent/adapters/ai-sdk/support.ts": ["extractToolCallsFromMessages"],
@@ -593,9 +559,7 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/agent/agent-executor.ts": ["AgentExecutor.finishIdleRecovery"],
     "packages/agent/agent-runtime-support.ts": [
       "recoveryToolOutput",
-      "cloneMessage.map.<callback@1>",
       "completedAssistantPrefix.map.<callback@1>",
-      "recoveryCheckpointForMessages.map.<callback@1>",
     ],
     "packages/agent/agent-tool-host.ts": [
       "AgentToolHost.executeExternalToolCall",
@@ -626,13 +590,9 @@ export const BOUNDARY_DECODERS: Readonly<
       "computeOverflowRecoveryDecision",
       "attachAutoCompaction.notifyUnknownCapability",
       "summarizePrompt.onError",
-      "cloneMessage.map.<callback@1>",
     ],
     "packages/agent/context-overflow.ts": ["visit", "isLikelyContextOverflowError"],
     "packages/agent/message-clone.ts": ["cloneSteeringValue", "isClonedModelMessage"],
-    "packages/agent/openai-server-compaction.ts": [
-      "materializeOpenAIServerCompaction.flatMap.<callback@1>.map.<callback@1>",
-    ],
     "packages/agent/provider-error-status.ts": ["errorChain", "readErrorStatus", "readNumber"],
     "packages/agent/session-continuation.ts": [
       "parseStrictJsonValue",
@@ -667,12 +627,8 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/claude-code-bridge/claude-code-run.ts": ["boundedExternalFailure"],
     "packages/claude-code-bridge/claude-code-tools.ts": ["mapToolResultOutputToMcpResult"],
     "packages/coding-tools/src/instructions.ts": ["decodePreviouslyLoadedInstructionPaths"],
-    "packages/conversation-memory/src/thread-embedding.ts": [
-      "createConversationThreadEmbeddingAdapterResolver.resolve.catch",
-    ],
     "packages/conversation-memory/src/thread-materializer-worker-isolate.ts": [
       "addEventListener.<callback@2>",
-      "runRequest.catch",
     ],
     "packages/conversation-memory/src/thread-materializer-worker-protocol.ts": [
       "decodeThreadMaterializerWorkerRequest",
@@ -682,10 +638,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "startConversationThreadMaterializer.postRequest",
       "startConversationThreadMaterializer.configureWorker.<callback>@1",
       "startConversationThreadMaterializer.postRequest.catch",
-    ],
-    "packages/conversation-memory/src/thread-materializer.ts": [
-      "createThreadMaterializer.drain.catch",
-      "createThreadMaterializer.reportError.catch",
     ],
     "packages/conversation-memory/src/thread-service.ts": [
       "signalConversationThreadDefect",
@@ -700,8 +652,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "ConversationThreadService.summarizeWithParseRetries",
       "ConversationThreadService.captureQueryAboutness",
       "ConversationThreadService.searchHits",
-      "ConversationThreadService.tryEmbedThread.catch",
-      "defaultSummarizer.catch",
     ],
     "packages/conversation-memory/src/thread-store.ts": [
       "signalConversationThreadStoreDefect",
@@ -763,18 +713,15 @@ export const BOUNDARY_DECODERS: Readonly<
       "nativeToolOnlyWaits",
     ],
     "packages/execution/src/restricted-bash.ts": [
-      "captureRestrictedHostPromise.then.<callback@2>",
       "RestrictedReadFs.assertReadable",
       "RestrictedReadFs.assertWritable",
       "RestrictedReadFs.exists",
       "decodeNestedToolInput",
       "decodeRestrictedJson",
-      "formatToolOutput",
       "fetchToolHelp",
       "buildNestedToolInput",
       "createToolsCommand.defineCommand.<callback@2>.runToolsCommand",
       "restrictedHostErrorCode",
-      "readHttpErrorMessage",
     ],
     "packages/execution/src/tool-args-display.ts": [
       "safeValidateSync",
@@ -819,11 +766,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "binaryContent",
       "binaryContent.flatMap.<callback@1>",
     ],
-    "packages/mcp/src/config-file.ts": [
-      "isMissingFileError",
-      "validateMutationServerId",
-      "McpConfigError.constructor",
-    ],
+    "packages/mcp/src/config-file.ts": ["isMissingFileError", "McpConfigError.constructor"],
     "packages/mcp/src/config.ts": ["parseMcpConfigDocument"],
     "packages/mcp/src/credential-file.ts": [
       "resolveMcpOAuthCredentialPathResult",
@@ -853,7 +796,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "McpRegistry.acquireRun.bindTool.execute",
       "McpRegistry.bindCurrentTool.execute",
       "McpRegistry.executeCurrentTool",
-      "McpRegistry.wrapToolExecution.execute.<callback>",
       "McpRegistry.wrapToolExecution.execute",
       "safeErrorText",
       "McpRegistry.failureStatus",
@@ -875,8 +817,6 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/surface-discord/src/discord-adapter.ts": [
       "discordNotFoundCode",
       "classifyDiscordSurfaceError",
-      "DiscordAdapter.connect.on.<callback@2>.catch.<callback@1>",
-      "DiscordAdapter.registerSlashCommands.catch.<callback@1>",
     ],
     "packages/surface-discord/src/discord-command-projection.ts": [
       "toBusDiscordCommandInvokedData",
@@ -901,7 +841,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "composeRequestMessages.filter.<callback@1>",
       "composeSingleMessageWithLineage",
       "applyUserTextTransformToReplyChainMessage",
-      "composeSelectedDiscordChain.map.<callback@1>",
       "stripContinueDirectiveFromReplyChainMessage",
     ],
     "packages/surface-discord/src/request-composition/normalization.ts": [
@@ -910,7 +849,6 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/surface-discord/src/request-composition/reply-chain.ts": [
       "toReplyChainMessage",
       "findEarliestReplyAnchor",
-      "mergeChainByDiscordWindow.map.<callback@1>",
     ],
     "packages/surface-discord/src/skip-reply.ts": ["decodeSkipReplyReason"],
     "packages/surface-github/src/github-adapter.ts": [
@@ -933,7 +871,6 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/transcript/src/heartbeat-handoff.ts": [
       "extractHeartbeatSurfaceSendHandoffs",
       "projectHeartbeatToolInput",
-      "compactHeartbeatHandoffMessages.map.<callback@1>.map.<callback@1>",
       "safeStringify.catch",
     ],
     "packages/transcript/src/resource/media-probe.ts": ["probeMedia"],
@@ -948,12 +885,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "readStringOrNumber",
       "extractNativeProviderError",
     ],
-    "packages/utils/codex-oauth.ts": [
-      "projectLegacyCodexTokenWriteFailure",
-      "projectLegacyCodexOAuthFailure",
-      "projectLegacyCodexOAuthLoginFailure",
-      "readCodexTokens",
-    ],
+    "packages/utils/codex-oauth.ts": ["readCodexTokens"],
     "packages/utils/core-config.ts": ["projectLegacyCoreConfigFailure"],
     "packages/utils/core-config/unknown-keys.ts": ["collectUnknownConfigKeyPaths"],
     "packages/utils/core-config/v1.ts": ["migrateWebExtractConfigValue", "migrateWebConfigValue"],
@@ -961,7 +893,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "redactValue",
       "captureWireDebugSnapshot",
       "projectWireDebugEventType",
-      "createWriter.<callback>",
     ],
     "packages/utils/logging.ts": [
       "addNormalizedArgFields",
@@ -1014,7 +945,6 @@ export const BOUNDARY_DECODERS: Readonly<
     ],
     "packages/utils/transcript-shape.ts": ["summarizePart"],
     "packages/web-tools/src/web.ts": [
-      "captureWebConfigFailure",
       "getNumericField",
       "getErrorStatus",
       "isRetriableWebProviderError",
@@ -1041,14 +971,8 @@ export const BOUNDARY_DECODERS: Readonly<
       "validateWorkflowArgsUnchecked",
       "validateWorkflowSourceUnchecked",
     ],
-    "packages/workflow/src/workflow-domain.ts": [
-      "normalizeWorkflowResourcePolicyResult",
-      "normalizeWorkflowResourcePolicy",
-    ],
-    "packages/workflow/src/workflow-engine.ts": ["decodeWorkflowCallInput", "boundedError"],
-    "packages/workflow/src/workflow-live-parent-bridge.ts": [
-      "WorkflowLiveParentBridge.enableOrphanHandling.setTimeout.<callback@1>.catch.<callback@1>",
-    ],
+    "packages/workflow/src/workflow-domain.ts": ["normalizeWorkflowResourcePolicyResult"],
+    "packages/workflow/src/workflow-engine.ts": ["boundedError"],
     "packages/workflow/src/workflow-operation-policy.ts": [
       "resolveWorkflowAgentOperationInputResult",
     ],
@@ -1057,8 +981,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "parseWorkflowDefinition",
     ],
     "packages/workflow/src/workflow-progress-projector.ts": [
-      "WorkflowProgressProjector.requestProjection.setTimeout.<callback@1>.catch.<callback@1>",
-      "WorkflowProgressProjector.reconcile.catch.<callback@1>",
       "WorkflowProgressProjector.writeRetryableFailure",
       "WorkflowProgressProjector.writePermanentFailure",
     ],
@@ -1068,7 +990,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "startWorkflowSandbox.result.<callback>",
       "startWorkflowSandbox.executionResult.<callback>.stderrPromise.<callback>",
       "errorFrom",
-      "startWorkflowSandbox.then.<callback@2>",
     ],
     "packages/workflow/src/workflow-waits.ts": ["replyToMessageId"],
   },
@@ -1089,7 +1010,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "captureUnavailableOperation",
       "captureOperation",
     ],
-    "apps/core/src/tool-server/tools/ssh.ts": ["SSH.callRun", "SSH.callProbe"],
+    "apps/core/src/tool-server/tools/ssh.ts": ["SSH.callProbe"],
     "apps/core/src/tool-server/tools/surface.ts": [
       "surfaceExternalFailure",
       "loadLocalAttachments",
@@ -1111,7 +1032,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "projectClaudeSdkMessage",
       "materializeClaudeCodeRunResult.observeSdkMessage",
       "readSessionInfo",
-      "materializeClaudeCodeRunResult.beginContextCapture.<callback>",
     ],
     "packages/claude-code-bridge/claude-code-tools.ts": ["createClaudeCodeToolBridgeResult"],
     "packages/claude-code-bridge/claude-sdk-call.ts": [
@@ -1158,7 +1078,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "collectVariants",
       "conditionToText",
       "getObjectShape",
-      "formatAggregatedFieldLine.<callback>",
       "mergeConditions",
       "extractLiteralValues",
       "renderType",

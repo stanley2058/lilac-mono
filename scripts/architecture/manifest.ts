@@ -985,33 +985,8 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
         },
         reason: "Serializes an opaque diagnostic value without interpreting domain structure.",
       },
-      {
-        identity: {
-          module: "apps/core/src/tool-server/create-tool-server.ts",
-          exportName: "createToolServer.<callback>.<callback>",
-        },
-        reason:
-          "Carries decoded plugin tool output opaquely to the established tool response envelope.",
-      },
-      {
-        identity: {
-          module: "apps/core/src/tool-server/create-tool-server.ts",
-          exportName: "createToolServer.<callback>",
-        },
-        reason:
-          "Carries settled plugin tool output opaquely through the established HTTP wire contract.",
-      },
-      {
-        identity: {
-          module: "apps/core/src/plugins/manager.ts",
-          exportName:
-            "createCoreToolPluginManager.buildLevel1Toolset.buildContext.resolveEditTargets",
-        },
-        reason: "Carries opaque external plugin arguments to the plugin-owned editTargets hook.",
-      },
     ],
   ],
-  ["packages/coding-tools", []],
   [
     "packages/claude-code-bridge",
     [
@@ -1125,13 +1100,6 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
         reason: "Carries an inspectable exception cause or substitutes a plain opaque Error.",
       },
       {
-        identity: {
-          module: "codex-oauth.ts",
-          exportName: "startCodexOAuthLogin.fail",
-        },
-        reason: "Carries an opaque callback-server failure to the established Promise rejection.",
-      },
-      {
         identity: { module: "logging.ts", exportName: "isPrimitive" },
         reason: "Checks generic logger values without interpreting application domain data.",
       },
@@ -1241,12 +1209,6 @@ const INTEGRATED_CAPABILITY_PREDICATES = new Map<string, readonly ReasonedSymbol
         reason:
           "Checks one exact external capability, discriminant, brand, or bounded protocol condition without projecting domain data.",
       })),
-      ...["hasGuildIdResolver", "hasReactionDetailsProvider", "hasSessionParticipantsProvider"].map(
-        (exportName) => ({
-          identity: { module: "apps/core/src/tool-server/tools/surface.ts", exportName },
-          reason: "Checks one exact optional SurfaceAdapter method capability.",
-        }),
-      ),
       {
         identity: {
           module: "apps/core/src/tool-server/tools/generate.ts",
@@ -1274,14 +1236,6 @@ const INTEGRATED_CAPABILITY_PREDICATES = new Map<string, readonly ReasonedSymbol
           exportName: "isOpenAICompactionPart",
         },
         reason: "Delegates to the complete OpenAI compaction-part schema decoder.",
-      },
-      {
-        identity: {
-          module: "subagent-profile.ts",
-          exportName: "isNativeSubagentProfile",
-        },
-        reason:
-          "Checks the closed native subagent profile literals without projecting richer data.",
       },
     ],
   ],
@@ -2232,13 +2186,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         ? ([
             {
               identity: {
-                module: "event-dead-letter.ts",
-                exportName: "captureDeadLetterAcceptance.catch",
-              },
-              reason: "Preserves an opaque Redis adapter exception as dead-letter failure cause.",
-            },
-            {
-              identity: {
                 module: "event-delivery.ts",
                 exportName: "EventDeliveryFatalReporter.report",
               },
@@ -2262,20 +2209,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           ] satisfies readonly ReasonedSymbolException[])
         : []),
       ...routeRegistrations(root, [
-        {
-          identity: {
-            module: "packages/mcp/src/config-file.ts",
-            exportName: "errorMessage",
-          },
-          reason: "Formats an opaque external exception without inspecting domain structure.",
-        },
-        {
-          identity: {
-            module: "packages/mcp/src/value-source.ts",
-            exportName: "errorMessage",
-          },
-          reason: "Formats an opaque external exception without inspecting domain structure.",
-        },
         {
           identity: {
             module: "packages/utils/mcp-error-format.ts",
@@ -2309,10 +2242,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           ["apps/core/src/heartbeat/heartbeat-service.ts", "reloadHeartbeatCoreConfig"],
           ["apps/core/src/heartbeat/heartbeat-service.ts", "computeHeartbeatCronAtMs"],
           ["apps/core/src/shared/agent-output-activity.ts", "createAgentOutputActivityPublisher"],
-          [
-            "apps/core/src/shared/agent-output-activity.ts",
-            "createAgentOutputActivityPublisher.<callback>.<callback>",
-          ],
         ].map(([module, exportName]) => ({
           identity: { module: module!, exportName: exportName! },
           reason: "Carries one opaque external rejection only at its immediate adapter boundary.",
