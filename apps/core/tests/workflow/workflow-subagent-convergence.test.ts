@@ -177,25 +177,9 @@ function registration(
     depth: 1,
     parentRequestId,
     parentSessionId: heartbeat ? "__heartbeat__" : "channel:1",
-    parentRequestClient: "discord",
     parentToolCallId: "tool:delegate",
     childRequestId: "sub:child:1",
     childSessionId: "sub:channel:1:named:audit",
-    parentHeaders: {
-      request_id: parentRequestId,
-      session_id: "channel:1",
-      request_client: "discord",
-    },
-    childHeaders: {
-      request_id: "sub:child:1",
-      session_id: "sub:channel:1:named:audit",
-      request_client: "unknown",
-      parent_request_id: parentRequestId,
-      parent_tool_call_id: "tool:delegate",
-      subagent_profile: "explore",
-      subagent_depth: "1",
-    },
-    initialMessages: [{ role: "user", content: "Audit the authentication flow" }],
     projectRoot,
     fallbackSurface: heartbeat
       ? null
@@ -561,16 +545,9 @@ describe("workflow subagent convergence", () => {
   it("retains the authoritative Discord origin without a nested surface fallback", async () => {
     const { projectRoot, store, dispatcher } = await setup();
     const syntheticParentSessionId = "sub:channel:1:named:outer";
-    const nested = registration(projectRoot, "wfr:nested-parent");
     const handle = await dispatcher.delegate({
-      ...nested,
+      ...registration(projectRoot, "wfr:nested-parent"),
       parentSessionId: syntheticParentSessionId,
-      parentRequestClient: "unknown",
-      parentHeaders: {
-        ...nested.parentHeaders,
-        session_id: syntheticParentSessionId,
-        request_client: "unknown",
-      },
     });
     const run = workflowStoreValue(store.getRun(handle.runId));
     expect(run?.origin).toMatchObject({
@@ -592,10 +569,6 @@ describe("workflow subagent convergence", () => {
     const handle = await dispatcher.delegate({
       ...registration(projectRoot),
       profile: "self",
-      childHeaders: {
-        ...registration(projectRoot).childHeaders,
-        subagent_profile: "self",
-      },
     });
     const run = workflowStoreValue(store.getRun(handle.runId));
     const revision = run ? workflowStoreValue(store.getRevision(run.revisionId)) : null;

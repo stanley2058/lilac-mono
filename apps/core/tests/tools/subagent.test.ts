@@ -6,7 +6,6 @@ import {
   parseCoreConfigV3ToUniversal,
 } from "@stanley2058/lilac-utils";
 
-import { BUILTIN_SURFACE_PROTOCOLS } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import { subagentTools } from "../../src/tools/subagent";
 
 function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
@@ -212,11 +211,6 @@ describe("subagent_delegate tool", () => {
       | {
           modelOverride?: string;
           reasoningOverride?: string;
-          authenticatedOrigin?: {
-            platform: "discord" | "github" | "native";
-            userId: string;
-            sessionRef: { platform: "discord" | "github" | "native"; channelId: string };
-          };
         }
       | undefined;
     const tools = subagentTools({
@@ -261,8 +255,6 @@ describe("subagent_delegate tool", () => {
             sessionId: "s:model-override",
             requestClient: "discord",
             subagentDepth: 0,
-            requestInitiator: { platform: "discord", userId: "user-1" },
-            requestInitiatorSessionId: "surface-session",
           },
         },
       ),
@@ -270,11 +262,6 @@ describe("subagent_delegate tool", () => {
 
     expect(selected?.modelOverride).toBe("scout");
     expect(selected?.reasoningOverride).toBe("high");
-    expect(selected?.authenticatedOrigin).toEqual({
-      platform: "discord",
-      userId: "user-1",
-      sessionRef: { platform: "discord", channelId: "surface-session" },
-    });
 
     await expect(
       resolveExecuteResult(
@@ -502,50 +489,6 @@ describe("subagent_delegate tool", () => {
 
     expect(seenProfiles).toEqual(["full", "restricted"]);
   });
-
-  it.each(Object.values(BUILTIN_SURFACE_PROTOCOLS).map((protocol) => protocol.platform))(
-    "projects a registered %s initiator into delegated origin without message authority",
-    async (platform) => {
-      let origin: unknown;
-      const tools = subagentTools({
-        runProfile: "primary",
-        config: TEST_CONFIG,
-        idleTimeoutMs: 2_000,
-        maxDepth: 1,
-        onDelegate: async (registration) => {
-          origin = registration.authenticatedOrigin;
-          return {
-            runId: `run:${platform}-origin`,
-            completion: Promise.resolve({ status: "resolved", finalText: "done" }),
-            cancel: async () => {},
-          };
-        },
-      });
-
-      await resolveExecuteResult(
-        tools.subagent_delegate.execute!(
-          { permissions: "restricted", task: "Inspect origin", mode: "deferred" },
-          {
-            toolCallId: `tool-${platform}-origin`,
-            messages: [],
-            context: {
-              requestId: `request-${platform}`,
-              sessionId: `session-${platform}`,
-              requestClient: platform,
-              requestInitiator: { platform, userId: "user-1" },
-              requestInitiatorSessionId: `origin-${platform}`,
-            },
-          },
-        ),
-      );
-
-      expect(origin).toEqual({
-        platform,
-        userId: "user-1",
-        sessionRef: { platform, channelId: `origin-${platform}` },
-      });
-    },
-  );
 
   it.each(["slack", "future-surface"])(
     "rejects unsupported initiator platform %s",
