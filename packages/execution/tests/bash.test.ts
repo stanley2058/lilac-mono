@@ -59,6 +59,65 @@ function installMockFetch(handler: MockFetch): () => void {
   };
 }
 
+type RestrictedBashOptions = NonNullable<Parameters<typeof executeRestrictedBash>[1]>;
+
+/** Runs restricted Bash in a temporary workspace against a mocked tool server. */
+async function nestedToolsFixture(handler: MockFetch) {
+  const directory = await fs.mkdtempDisposable(
+    path.join(await fs.realpath(tmpdir()), "lilac-nested-tools-"),
+  );
+  const workspace = directory.path;
+  const restoreFetch = installMockFetch(handler);
+  return {
+    workspace,
+    run: (
+      command: string,
+      { timeoutMs, ...options }: RestrictedBashOptions & { timeoutMs?: number } = {},
+    ) =>
+      executeRestrictedBash(
+        { command, cwd: workspace, timeoutMs },
+        { workspaceRoot: workspace, ...options },
+      ),
+    async [Symbol.asyncDispose]() {
+      restoreFetch();
+      await directory.remove();
+    },
+  };
+}
+
+function jsonBody(init: Parameters<MockFetch>[1]) {
+  return typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+}
+
+/** Serves help for one callable and records the calls made to it. */
+function callableServer(help: { readonly callableId: string }) {
+  const calls: { deliveryId: string | null; body: unknown }[] = [];
+  const fetch: MockFetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith(`/help/${help.callableId}`)) return Response.json(help);
+    if (!url.endsWith("/call")) return new Response("not found", { status: 404 });
+    const deliveryId = new Headers(init?.headers).get("x-lilac-request-delivery-id");
+    calls.push({ deliveryId, body: jsonBody(init) });
+    return Response.json({ status: "ok", value: { ok: true } });
+  };
+  return { calls, fetch };
+}
+
+const ADD_FILES_HELP = {
+  callableId: "attachment.add_files",
+  name: "add_files",
+  description: "Attach files",
+  shortInput: ["paths"],
+  input: ["paths: string[]"],
+  primaryPositional: { field: "paths", variadic: true },
+};
+
+const NESTED_TOOLS_CONTEXT = {
+  requestId: "restricted-tools-test-req",
+  sessionId: "restricted-tools-test-session",
+  requestClient: "discord",
+};
+
 async function executeTool(tool: unknown, input: unknown, context: unknown): Promise<unknown> {
   if (!isRecord(tool) || typeof tool["execute"] !== "function") {
     throw new Error("test tool is not executable");
@@ -1098,95 +1157,58 @@ describe("executeRestrictedBash", () => {
     }
   });
 
-  it("preserves complete restricted tool help with and without a positional field", async () => {
-    const workspace = await fs.mkdtemp(path.join(await fs.realpath(tmpdir()), "lilac-tools-help-"));
-    const help = {
-      callableId: "demo.echo",
-      name: "echo",
-      description: "Echo the supplied value",
-      shortInput: ["value"],
-      input: ["value: string", "enabled?: boolean"],
-      hidden: false,
-    };
-    let positional = false;
-    const restoreFetch = installMockFetch(async () =>
-      Response.json({
-        ...help,
-        ...(positional ? { primaryPositional: { field: "value" } } : {}),
-      }),
-    );
-    try {
-      for (const hasPositional of [false, true]) {
-        positional = hasPositional;
-        const result = await executeRestrictedBash(
-          { command: "tools --help demo.echo", cwd: workspace },
-          { workspaceRoot: workspace },
-        );
-        expect(result.exitCode).toBe(0);
-        expect(JSON.parse(result.stdout)).toEqual({
-          ...help,
-          ...(hasPositional ? { primaryPositional: { field: "value" } } : {}),
-        });
-      }
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
-    }
-  });
+  it.each([false, true])(
+    "preserves complete restricted tool help with a positional field: %p",
+    async (hasPositional) => {
+      const help = {
+        callableId: "demo.echo",
+        name: "echo",
+        description: "Echo the supplied value",
+        shortInput: ["value"],
+        input: ["value: string", "enabled?: boolean"],
+        hidden: false,
+        ...(hasPositional ? { primaryPositional: { field: "value" } } : {}),
+      };
+      await using tools = await nestedToolsFixture(async () => Response.json(help));
+      const result = await tools.run("tools --help demo.echo");
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual(help);
+    },
+  );
 
   it("rejects incomplete restricted help instead of printing a stripped object", async () => {
-    const workspace = await fs.mkdtemp(path.join(await fs.realpath(tmpdir()), "lilac-tools-help-"));
-    const restoreFetch = installMockFetch(async () =>
+    await using tools = await nestedToolsFixture(async () =>
       Response.json({ primaryPositional: { field: "value" } }),
     );
-    try {
-      const result = await executeRestrictedBash(
-        { command: "tools --help demo.echo", cwd: workspace },
-        { workspaceRoot: workspace },
-      );
-      expect(result.stdout).toBe("");
-      expect(result.exitCode).toBe(serverToolExitCode.internal);
-      expect(JSON.parse(result.stderr)).toMatchObject({
-        status: "error",
-        error: { code: "TOOL_SERVER_INVALID_HELP" },
-      });
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
-    }
+    const result = await tools.run("tools --help demo.echo");
+    expect(result.stdout).toBe("");
+    expect(result.exitCode).toBe(serverToolExitCode.internal);
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      status: "error",
+      error: { code: "TOOL_SERVER_INVALID_HELP" },
+    });
   });
 
   it("keeps restricted JSON input reads in the virtual filesystem and stdin adapters", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-tools-input-"),
-    );
     const payload = { value: "hello", options: { enabled: true } };
-    await fs.writeFile(path.join(workspace, "payload.json"), JSON.stringify(payload));
     const calls: unknown[] = [];
-    const restoreFetch = installMockFetch(async (_input, init) => {
-      calls.push(typeof init?.body === "string" ? JSON.parse(init.body) : undefined);
+    await using tools = await nestedToolsFixture(async (_input, init) => {
+      calls.push(jsonBody(init));
       return Response.json({ status: "ok", value: payload });
     });
-    try {
-      const commands = [
-        `tools demo.echo --input='${JSON.stringify(payload)}'`,
-        "tools demo.echo --input=@payload.json",
-        "cat payload.json | tools demo.echo --stdin",
-        "cat payload.json | tools demo.echo --input=@-",
-      ];
-      for (const command of commands) {
-        const result = await executeRestrictedBash(
-          { command, cwd: workspace },
-          { workspaceRoot: workspace },
-        );
-        expect(result.exitCode).toBe(0);
-        expect(JSON.parse(result.stdout)).toEqual(payload);
-      }
-      expect(calls).toEqual(commands.map(() => ({ callableId: "demo.echo", input: payload })));
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
+    await fs.writeFile(path.join(tools.workspace, "payload.json"), JSON.stringify(payload));
+    const commands = [
+      `tools demo.echo --input='${JSON.stringify(payload)}'`,
+      "tools demo.echo --input=@payload.json",
+      "cat payload.json | tools demo.echo --stdin",
+      "cat payload.json | tools demo.echo --input=@-",
+    ];
+    for (const command of commands) {
+      const result = await tools.run(command);
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual(payload);
     }
+    expect(calls).toEqual(commands.map(() => ({ callableId: "demo.echo", input: payload })));
   });
 
   it("applies flags over the JSON input in any order and rejects a second input", async () => {
@@ -1213,88 +1235,28 @@ describe("executeRestrictedBash", () => {
   });
 
   it("passes variadic tool positionals through the nested tools command", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
-    );
-    let capturedCallInput: unknown;
-    const capturedRequestDeliveryIds: Array<string | null> = [];
-
-    const restoreFetch = installMockFetch(async (input, init) => {
-      const url = String(input);
-      if (url.endsWith("/help/attachment.add_files")) {
-        return Response.json({
-          callableId: "attachment.add_files",
-          name: "add_files",
-          description: "Attach files",
-          shortInput: ["paths"],
-          input: ["paths: string[]"],
-          primaryPositional: { field: "paths", variadic: true },
-        });
-      }
-      if (url.endsWith("/call")) {
-        capturedRequestDeliveryIds.push(
-          new Headers(init?.headers).get("x-lilac-request-delivery-id"),
-        );
-        capturedCallInput = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-        return Response.json({ status: "ok", value: { ok: true } });
-      }
-      return new Response("not found", { status: 404 });
-    });
-
-    try {
-      const result = await executeRestrictedBash(
-        {
-          command: "tools attachment.add_files a.png b.png",
-          cwd: workspace,
-        },
-        {
-          workspaceRoot: workspace,
-          context: {
-            requestId: "restricted-tools-variadic-test-req",
-            requestDeliveryId: "delivery-1",
-            sessionId: "restricted-tools-variadic-test-session",
-            requestClient: "discord",
-          },
-        },
-      );
-      const nextDeliveryResult = await executeRestrictedBash(
-        {
-          command: "tools attachment.add_files a.png b.png",
-          cwd: workspace,
-        },
-        {
-          workspaceRoot: workspace,
-          context: {
-            requestId: "restricted-tools-variadic-test-req",
-            requestDeliveryId: "delivery-2",
-            sessionId: "restricted-tools-variadic-test-session",
-            requestClient: "discord",
-          },
-        },
-      );
-
-      expect(result.exitCode).toBe(0);
-      expect(nextDeliveryResult.exitCode).toBe(0);
-      expect(result.stdout).toBe('{"ok":true}\n');
-      expect(result.stderr).toBe("");
-      expect(capturedRequestDeliveryIds).toEqual(["delivery-1", "delivery-2"]);
-      expect(capturedCallInput).toEqual({
-        callableId: "attachment.add_files",
-        input: { paths: ["a.png", "b.png"] },
+    const server = callableServer(ADD_FILES_HELP);
+    await using tools = await nestedToolsFixture(server.fetch);
+    for (const requestDeliveryId of ["delivery-1", "delivery-2"]) {
+      const result = await tools.run("tools attachment.add_files a.png b.png", {
+        context: { ...NESTED_TOOLS_CONTEXT, requestDeliveryId },
       });
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
+      expect(result).toMatchObject({ exitCode: 0, stdout: '{"ok":true}\n', stderr: "" });
     }
+    const call = {
+      callableId: "attachment.add_files",
+      input: { paths: ["a.png", "b.png"] },
+    };
+    expect(server.calls).toEqual([
+      { deliveryId: "delivery-1", body: call },
+      { deliveryId: "delivery-2", body: call },
+    ]);
   });
 
   it("treats nested --output as a CLI option and honors compact and pretty JSON", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
-    );
     const capturedInputs: unknown[] = [];
-    const restoreFetch = installMockFetch(async (_input, init) => {
-      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    await using tools = await nestedToolsFixture(async (_input, init) => {
+      const body = jsonBody(init);
       capturedInputs.push(body);
       if (body?.callableId === "demo.string") {
         return Response.json({ status: "ok", value: "plain text" });
@@ -1302,264 +1264,84 @@ describe("executeRestrictedBash", () => {
       return Response.json({ status: "ok", value: { ok: true, nested: { count: 2 } } });
     });
 
-    try {
-      const compact = await executeRestrictedBash(
-        {
-          command: "tools demo.echo --value=hello --output=json",
-          cwd: workspace,
-        },
-        { workspaceRoot: workspace },
-      );
-      const pretty = await executeRestrictedBash(
-        {
-          command: "tools demo.echo --value=hello --output=json-pretty",
-          cwd: workspace,
-        },
-        { workspaceRoot: workspace },
-      );
-      const stringValue = await executeRestrictedBash(
-        {
-          command: "tools demo.string --output=json",
-          cwd: workspace,
-        },
-        { workspaceRoot: workspace },
-      );
-
-      expect(compact).toMatchObject({
-        stdout: '{"ok":true,"nested":{"count":2}}\n',
-        stderr: "",
-        exitCode: 0,
-      });
-      expect(pretty).toMatchObject({
-        stdout: '{\n  "ok": true,\n  "nested": {\n    "count": 2\n  }\n}\n',
-        stderr: "",
-        exitCode: 0,
-      });
-      expect(stringValue).toMatchObject({ stdout: '"plain text"\n', stderr: "", exitCode: 0 });
-      expect(capturedInputs).toEqual([
-        { callableId: "demo.echo", input: { value: "hello" } },
-        { callableId: "demo.echo", input: { value: "hello" } },
-        { callableId: "demo.string", input: {} },
-      ]);
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
+    const outputs = [
+      ["tools demo.echo --value=hello --output=json", '{"ok":true,"nested":{"count":2}}\n'],
+      [
+        "tools demo.echo --value=hello --output=json-pretty",
+        '{\n  "ok": true,\n  "nested": {\n    "count": 2\n  }\n}\n',
+      ],
+      ["tools demo.string --output=json", '"plain text"\n'],
+    ] as const;
+    for (const [command, stdout] of outputs) {
+      expect(await tools.run(command)).toMatchObject({ stdout, stderr: "", exitCode: 0 });
     }
+    expect(capturedInputs).toEqual([
+      { callableId: "demo.echo", input: { value: "hello" } },
+      { callableId: "demo.echo", input: { value: "hello" } },
+      { callableId: "demo.string", input: {} },
+    ]);
   });
 
-  it("allows mixed flags with variadic positionals in the nested tools command", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
-    );
-    let capturedCallInput: unknown;
-
-    const restoreFetch = installMockFetch(async (input, init) => {
-      const url = String(input);
-      if (url.endsWith("/help/attachment.add_files")) {
-        return Response.json({
-          callableId: "attachment.add_files",
-          name: "add_files",
-          description: "Attach files",
-          shortInput: ["paths"],
-          input: ["paths: string[]"],
-          primaryPositional: { field: "paths", variadic: true },
-        });
-      }
-      if (url.endsWith("/call")) {
-        capturedCallInput = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-        return Response.json({ status: "ok", value: { ok: true } });
-      }
-      return new Response("not found", { status: 404 });
+  it.each([
+    {
+      name: "allows mixed flags with variadic positionals",
+      args: 'a.png b.png --filenames:json=\'["renamed-a.png","renamed-b.png"]\'',
+      input: { paths: ["a.png", "b.png"], filenames: ["renamed-a.png", "renamed-b.png"] },
+    },
+    {
+      name: "keeps bare flags boolean without consuming following positionals",
+      args: "--dry-run a.png",
+      input: { dryRun: true, paths: ["a.png"] },
+    },
+  ])("$name in the nested tools command", async ({ args, input }) => {
+    const server = callableServer(ADD_FILES_HELP);
+    await using tools = await nestedToolsFixture(server.fetch);
+    const result = await tools.run(`tools attachment.add_files ${args}`, {
+      context: NESTED_TOOLS_CONTEXT,
     });
-
-    try {
-      const result = await executeRestrictedBash(
-        {
-          command:
-            'tools attachment.add_files a.png b.png --filenames:json=\'["renamed-a.png","renamed-b.png"]\'',
-          cwd: workspace,
-        },
-        {
-          workspaceRoot: workspace,
-          context: {
-            requestId: "restricted-tools-mixed-test-req",
-            sessionId: "restricted-tools-mixed-test-session",
-            requestClient: "discord",
-          },
-        },
-      );
-
-      expect(result.exitCode).toBe(0);
-      expect(capturedCallInput).toEqual({
-        callableId: "attachment.add_files",
-        input: {
-          paths: ["a.png", "b.png"],
-          filenames: ["renamed-a.png", "renamed-b.png"],
-        },
-      });
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
-    }
+    expect(result.exitCode).toBe(0);
+    expect(server.calls).toEqual([
+      { deliveryId: null, body: { callableId: "attachment.add_files", input } },
+    ]);
   });
 
-  it("keeps bare nested tool flags boolean without consuming following positionals", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
-    );
-    let capturedCallInput: unknown;
-
-    const restoreFetch = installMockFetch(async (input, init) => {
-      const url = String(input);
-      if (url.endsWith("/help/attachment.add_files")) {
-        return Response.json({
-          callableId: "attachment.add_files",
-          name: "add_files",
-          description: "Attach files",
-          shortInput: ["paths"],
-          input: ["paths: string[]"],
-          primaryPositional: { field: "paths", variadic: true },
-        });
-      }
-      if (url.endsWith("/call")) {
-        capturedCallInput = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-        return Response.json({ status: "ok", value: { ok: true } });
-      }
-      return new Response("not found", { status: 404 });
-    });
-
-    try {
-      const result = await executeRestrictedBash(
-        {
-          command: "tools attachment.add_files --dry-run a.png",
-          cwd: workspace,
-        },
-        {
-          workspaceRoot: workspace,
-          context: {
-            requestId: "restricted-tools-bare-flag-test-req",
-            sessionId: "restricted-tools-bare-flag-test-session",
-            requestClient: "discord",
-          },
-        },
-      );
-
-      expect(result.exitCode).toBe(0);
-      expect(capturedCallInput).toEqual({
-        callableId: "attachment.add_files",
-        input: { dryRun: true, paths: ["a.png"] },
-      });
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
-    }
-  });
-
-  it("explains that nested tools flags require equals syntax for values", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
-    );
-    let calledTool = false;
-
-    const restoreFetch = installMockFetch(async (input) => {
-      const url = String(input);
-      if (url.endsWith("/help/surface.messages.list")) {
-        return Response.json({
-          callableId: "surface.messages.list",
-          name: "list",
-          description: "List messages",
-          shortInput: ["sessionId"],
-          input: ["sessionId: string"],
-        });
-      }
-      if (url.endsWith("/call")) {
-        calledTool = true;
-        return Response.json({ status: "ok", value: { ok: true } });
-      }
-      return new Response("not found", { status: 404 });
-    });
-
-    try {
-      const result = await executeRestrictedBash(
-        {
-          command: 'tools surface.messages.list --session-id "#meeting-room"',
-          cwd: workspace,
-        },
-        {
-          workspaceRoot: workspace,
-          context: {
-            requestId: "restricted-tools-equals-hint-test-req",
-            sessionId: "restricted-tools-equals-hint-test-session",
-            requestClient: "discord",
-          },
-        },
-      );
-
-      expect(result.exitCode).toBe(serverToolExitCode.usage);
-      expect(result.stderr).toContain(
+  it.each([
+    {
+      name: "explains that nested tools flags require equals syntax for values",
+      help: {
+        callableId: "surface.messages.list",
+        name: "list",
+        description: "List messages",
+        shortInput: ["sessionId"],
+        input: ["sessionId: string"],
+      },
+      command: 'tools surface.messages.list --session-id "#meeting-room"',
+      stderr:
         "Bare --session-id was parsed as boolean true; if you meant to pass a value, use --session-id=<value>.",
-      );
-      expect(calledTool).toBe(false);
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
-    }
-  });
-
-  it("keeps scalar tool positionals limited to one argument in the nested tools command", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
-    );
-    let calledTool = false;
-
-    const restoreFetch = installMockFetch(async (input) => {
-      const url = String(input);
-      if (url.endsWith("/help/fetch")) {
-        return Response.json({
-          callableId: "fetch",
-          name: "fetch",
-          description: "Fetch a URL",
-          shortInput: ["url"],
-          input: ["url: string"],
-          primaryPositional: { field: "url" },
-        });
-      }
-      if (url.endsWith("/call")) {
-        calledTool = true;
-        return Response.json({ status: "ok", value: { ok: true } });
-      }
-      return new Response("not found", { status: 404 });
-    });
-
-    try {
-      const result = await executeRestrictedBash(
-        {
-          command: "tools fetch https://example.com extra",
-          cwd: workspace,
-        },
-        {
-          workspaceRoot: workspace,
-          context: {
-            requestId: "restricted-tools-scalar-test-req",
-            sessionId: "restricted-tools-scalar-test-session",
-            requestClient: "discord",
-          },
-        },
-      );
-
-      expect(result.exitCode).toBe(serverToolExitCode.usage);
-      expect(result.stderr).toContain("accepts at most one positional argument");
-      expect(calledTool).toBe(false);
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
-    }
+    },
+    {
+      name: "keeps scalar tool positionals limited to one argument in the nested tools command",
+      help: {
+        callableId: "fetch",
+        name: "fetch",
+        description: "Fetch a URL",
+        shortInput: ["url"],
+        input: ["url: string"],
+        primaryPositional: { field: "url" },
+      },
+      command: "tools fetch https://example.com extra",
+      stderr: "accepts at most one positional argument",
+    },
+  ])("$name", async ({ help, command, stderr }) => {
+    const server = callableServer(help);
+    await using tools = await nestedToolsFixture(server.fetch);
+    const result = await tools.run(command, { context: NESTED_TOOLS_CONTEXT });
+    expect(result.exitCode).toBe(serverToolExitCode.usage);
+    expect(result.stderr).toContain(stderr);
+    expect(server.calls).toEqual([]);
   });
 
   it("writes nested tool failures as JSON to stderr with the shared exit code", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
-    );
     const failure: ServerToolFailure = {
       kind: "denied",
       code: "CALLABLE_FORBIDDEN",
@@ -1567,296 +1349,137 @@ describe("executeRestrictedBash", () => {
       retryable: false,
       details: { callableId: "surface.messages.send" },
     };
-    const restoreFetch = installMockFetch(async () =>
-      Response.json({ status: "error", error: failure }),
-    );
+    const envelope = { status: "error", error: failure };
+    await using tools = await nestedToolsFixture(async () => Response.json(envelope));
 
-    try {
-      const result = await executeRestrictedBash(
-        { command: "tools surface.messages.send --input='{}'", cwd: workspace },
-        { workspaceRoot: workspace },
-      );
+    const result = await tools.run("tools surface.messages.send --input='{}'");
+    expect(result.stdout).toBe("");
+    expect(result.exitCode).toBe(serverToolExitCode[failure.kind]);
+    expect(JSON.parse(result.stderr)).toEqual(envelope);
 
-      expect(result.stdout).toBe("");
-      expect(result.exitCode).toBe(serverToolExitCode[failure.kind]);
-      expect(JSON.parse(result.stderr)).toEqual({ status: "error", error: failure });
-
-      const pretty = await executeRestrictedBash(
-        {
-          command: "tools surface.messages.send --input='{}' --output=json-pretty",
-          cwd: workspace,
-        },
-        { workspaceRoot: workspace },
-      );
-      expect(pretty.stdout).toBe("");
-      expect(pretty.stderr).toBe(
-        `${JSON.stringify({ status: "error", error: failure }, null, 2)}\n`,
-      );
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
-    }
+    const pretty = await tools.run("tools surface.messages.send --input='{}' --output=json-pretty");
+    expect(pretty.stdout).toBe("");
+    expect(pretty.stderr).toBe(`${JSON.stringify(envelope, null, 2)}\n`);
   });
 
-  it("rejects legacy nested tool responses as structured protocol failures", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
-    );
-    const restoreFetch = installMockFetch(async () =>
-      Response.json({ isError: false, output: { legacy: true } }),
-    );
-
-    try {
-      const result = await executeRestrictedBash(
-        { command: "tools example.call --input='{}'", cwd: workspace },
-        { workspaceRoot: workspace },
-      );
-      const envelope = JSON.parse(result.stderr);
-
-      expect(result.stdout).toBe("");
-      expect(result.exitCode).toBe(serverToolExitCode.internal);
-      expect(envelope).toMatchObject({
+  it.each([
+    { name: "legacy responses", response: { isError: false, output: { legacy: true } } },
+    {
+      name: "failures with an empty code",
+      response: {
         status: "error",
-        error: { kind: "internal", code: "TOOL_SERVER_INVALID_RESPONSE", retryable: false },
-      });
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
-    }
-  });
-
-  it("rejects nested tool failures with an empty code", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
-    );
-    const restoreFetch = installMockFetch(async () =>
-      Response.json({
-        status: "error",
-        error: {
-          kind: "denied",
-          code: "",
-          message: "Missing failure code",
-          retryable: false,
-        },
-      }),
-    );
-
-    try {
-      const result = await executeRestrictedBash(
-        { command: "tools example.call --input='{}'", cwd: workspace },
-        { workspaceRoot: workspace },
-      );
-
-      expect(result.exitCode).toBe(serverToolExitCode.internal);
-      expect(JSON.parse(result.stderr)).toMatchObject({
-        status: "error",
-        error: { kind: "internal", code: "TOOL_SERVER_INVALID_RESPONSE" },
-      });
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
-    }
+        error: { kind: "denied", code: "", message: "Missing failure code", retryable: false },
+      },
+    },
+  ])("rejects nested tool $name as structured protocol failures", async ({ response }) => {
+    await using tools = await nestedToolsFixture(async () => Response.json(response));
+    const result = await tools.run("tools example.call --input='{}'");
+    expect(result.stdout).toBe("");
+    expect(result.exitCode).toBe(serverToolExitCode.internal);
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      status: "error",
+      error: { kind: "internal", code: "TOOL_SERVER_INVALID_RESPONSE", retryable: false },
+    });
   });
 
   it("maps nested tool network failures to retryable structured unavailable failures", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
-    );
-    const restoreFetch = installMockFetch(async () => {
+    await using tools = await nestedToolsFixture(async () => {
       throw new Error("backend unavailable");
     });
-
-    try {
-      const result = await executeRestrictedBash(
-        { command: "tools --list", cwd: workspace },
-        { workspaceRoot: workspace },
-      );
-      const envelope = JSON.parse(result.stderr);
-
-      expect(result.stdout).toBe("");
-      expect(result.exitCode).toBe(serverToolExitCode.unavailable);
-      expect(envelope).toMatchObject({
-        status: "error",
-        error: { kind: "unavailable", code: "TOOL_SERVER_NETWORK_ERROR", retryable: true },
-      });
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
-    }
+    const result = await tools.run("tools --list");
+    expect(result.stdout).toBe("");
+    expect(result.exitCode).toBe(serverToolExitCode.unavailable);
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      status: "error",
+      error: { kind: "unavailable", code: "TOOL_SERVER_NETWORK_ERROR", retryable: true },
+    });
   });
 
   it("maps malformed JSON and every HTTP status class to structured local failures", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
-    );
     let responseStatus: number | undefined;
-    const restoreFetch = installMockFetch(async () =>
+    await using tools = await nestedToolsFixture(async () =>
       responseStatus === undefined
         ? new Response("{invalid", { status: 200 })
         : new Response("failed", { status: responseStatus }),
     );
 
-    try {
-      const malformed = await executeRestrictedBash(
-        { command: "tools --list", cwd: workspace },
-        { workspaceRoot: workspace },
-      );
-      expect(malformed.exitCode).toBe(serverToolExitCode.internal);
-      expect(JSON.parse(malformed.stderr)).toMatchObject({
+    const malformed = await tools.run("tools --list");
+    expect(malformed.exitCode).toBe(serverToolExitCode.internal);
+    expect(JSON.parse(malformed.stderr)).toMatchObject({
+      status: "error",
+      error: { kind: "internal", code: "TOOL_SERVER_INVALID_JSON", retryable: false },
+    });
+
+    const cases = [
+      [400, "usage", false],
+      [422, "usage", false],
+      [401, "denied", false],
+      [403, "denied", false],
+      [404, "not_found", false],
+      [408, "timeout", true],
+      [504, "timeout", true],
+      [409, "conflict", false],
+      [429, "unavailable", true],
+      [503, "unavailable", true],
+      [418, "internal", false],
+    ] as const;
+    for (const [status, kind, retryable] of cases) {
+      responseStatus = status;
+      const result = await tools.run("tools --list");
+      expect(result.exitCode).toBe(serverToolExitCode[kind]);
+      expect(JSON.parse(result.stderr)).toMatchObject({
         status: "error",
-        error: { kind: "internal", code: "TOOL_SERVER_INVALID_JSON", retryable: false },
+        error: { kind, code: "TOOL_SERVER_HTTP_ERROR", retryable, details: { status } },
       });
-
-      const cases = [
-        [400, "usage", false],
-        [422, "usage", false],
-        [401, "denied", false],
-        [403, "denied", false],
-        [404, "not_found", false],
-        [408, "timeout", true],
-        [504, "timeout", true],
-        [409, "conflict", false],
-        [429, "unavailable", true],
-        [503, "unavailable", true],
-        [418, "internal", false],
-      ] as const;
-      for (const [status, kind, retryable] of cases) {
-        responseStatus = status;
-        const result = await executeRestrictedBash(
-          { command: "tools --list", cwd: workspace },
-          { workspaceRoot: workspace },
-        );
-
-        expect(result.exitCode).toBe(serverToolExitCode[kind]);
-        expect(JSON.parse(result.stderr)).toMatchObject({
-          status: "error",
-          error: {
-            kind,
-            code: "TOOL_SERVER_HTTP_ERROR",
-            retryable,
-            details: { status },
-          },
-        });
-      }
-    } finally {
-      restoreFetch();
-      await fs.rm(workspace, { recursive: true, force: true });
     }
   });
 
-  it("returns cancelled envelopes for aborted nested fetch and response reads", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
-    );
-    try {
-      for (const phase of ["fetch", "read"] as const) {
-        const started = Promise.withResolvers<void>();
-        const restoreFetch = installMockFetch(async (_input, init) => {
-          const pending = () =>
-            new Promise<never>((_resolve, reject) => {
-              const signal = init?.signal;
-              const abort = () => reject(signal?.reason ?? new Error("aborted"));
-              if (signal?.aborted) abort();
-              else signal?.addEventListener("abort", abort, { once: true });
-            });
-          if (phase === "fetch") {
-            started.resolve();
-            return await pending();
-          }
-          const response = new Response("unused");
-          response.text = async () => {
-            started.resolve();
-            return await pending();
-          };
-          return response;
+  it.each([
+    { phase: "fetch", trigger: "cancelled" },
+    { phase: "read", trigger: "cancelled" },
+    { phase: "fetch", trigger: "timeout" },
+    { phase: "read", trigger: "timeout" },
+  ] as const)("returns a $trigger envelope for a nested $phase", async ({ phase, trigger }) => {
+    const started = Promise.withResolvers<void>();
+    await using tools = await nestedToolsFixture(async (_input, init) => {
+      const pending = () => {
+        started.resolve();
+        return new Promise<never>((_resolve, reject) => {
+          const signal = init?.signal;
+          const abort = () => reject(signal?.reason ?? new Error("aborted"));
+          if (signal?.aborted) abort();
+          else signal?.addEventListener("abort", abort, { once: true });
         });
-        const controller = new AbortController();
-        try {
-          const execution = executeRestrictedBash(
-            { command: "tools --list", cwd: workspace },
-            { workspaceRoot: workspace, abortSignal: controller.signal },
-          );
-          await started.promise;
-          controller.abort();
-          const result = await execution;
-
-          expect(result.stdout).toBe("");
-          expect(result.exitCode).toBe(serverToolExitCode.cancelled);
-          expect(result.executionError).toMatchObject({ type: "aborted" });
-          expect(JSON.parse(result.stderr)).toMatchObject({
-            status: "error",
-            error: {
-              kind: "cancelled",
-              code: "TOOL_SERVER_REQUEST_CANCELLED",
-              retryable: false,
-            },
-          });
-        } finally {
-          restoreFetch();
-        }
-      }
-    } finally {
-      await fs.rm(workspace, { recursive: true, force: true });
-    }
-  });
-
-  it("returns timeout envelopes for nested fetch and response reads at the wall deadline", async () => {
-    const workspace = await fs.mkdtemp(
-      path.join(await fs.realpath(tmpdir()), "lilac-restricted-tools-workspace-"),
+      };
+      if (phase === "fetch") return await pending();
+      const response = new Response("unused");
+      response.text = pending;
+      return response;
+    });
+    const controller = new AbortController();
+    const cancels = trigger === "cancelled";
+    // test-wait-justification: verifies nested requests preserve the restricted wall deadline
+    const execution = tools.run(
+      "tools --list",
+      cancels ? { abortSignal: controller.signal } : { timeoutMs: 20 },
     );
-    try {
-      for (const phase of ["fetch", "read"] as const) {
-        const started = Promise.withResolvers<void>();
-        const restoreFetch = installMockFetch(async (_input, init) => {
-          const pending = () =>
-            new Promise<never>((_resolve, reject) => {
-              const signal = init?.signal;
-              const abort = () => reject(signal?.reason ?? new Error("aborted"));
-              if (signal?.aborted) abort();
-              else signal?.addEventListener("abort", abort, { once: true });
-            });
-          if (phase === "fetch") {
-            started.resolve();
-            return await pending();
-          }
-          const response = new Response("unused");
-          response.text = async () => {
-            started.resolve();
-            return await pending();
-          };
-          return response;
-        });
-        try {
-          // test-wait-justification: verifies nested requests preserve the restricted wall deadline
-          const execution = executeRestrictedBash(
-            { command: "tools --list", cwd: workspace, timeoutMs: 20 },
-            { workspaceRoot: workspace },
-          );
-          await started.promise;
-          const result = await execution;
+    await started.promise;
+    if (cancels) controller.abort();
+    const result = await execution;
 
-          expect(result.stdout).toBe("");
-          expect(result.exitCode).toBe(serverToolExitCode.timeout);
-          expect(result.executionError).toMatchObject({
-            type: "timeout",
-            timeoutMs: 20,
-            timeoutKind: "wall_clock",
-          });
-          expect(JSON.parse(result.stderr)).toMatchObject({
-            status: "error",
-            error: {
-              kind: "timeout",
-              code: "TOOL_SERVER_REQUEST_TIMEOUT",
-              retryable: true,
-            },
-          });
-        } finally {
-          restoreFetch();
-        }
-      }
-    } finally {
-      await fs.rm(workspace, { recursive: true, force: true });
-    }
+    expect(result.stdout).toBe("");
+    expect(result.exitCode).toBe(serverToolExitCode[trigger]);
+    expect(result.executionError).toMatchObject(
+      cancels ? { type: "aborted" } : { type: "timeout", timeoutMs: 20, timeoutKind: "wall_clock" },
+    );
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      status: "error",
+      error: {
+        kind: trigger,
+        code: cancels ? "TOOL_SERVER_REQUEST_CANCELLED" : "TOOL_SERVER_REQUEST_TIMEOUT",
+        retryable: !cancels,
+      },
+    });
   });
 });
 
