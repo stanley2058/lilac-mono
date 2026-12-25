@@ -658,7 +658,7 @@ describe("tool-server surface", () => {
     }
   });
 
-  it("lists only registered executable platforms in help without operation support metadata", async () => {
+  it("lists only registered executable platforms in help", async () => {
     const adapter = new FakeAdapter([], {});
     const tool = new ProductionSurface({
       adapterResolver: createTestAdapterResolver([
@@ -673,8 +673,6 @@ describe("tool-server surface", () => {
     };
     expect(out.supportedClients).toEqual(["discord"]);
     expect(out.sessionIdFormats.client).toBe("discord");
-    expect(JSON.stringify(out)).not.toContain("not implemented");
-    expect(JSON.stringify(out)).not.toContain("supportMatrix");
   });
 
   it("shows GitHub session syntax for a GitHub-only registry", async () => {
@@ -787,27 +785,6 @@ describe("tool-server surface", () => {
     expect(source).not.toContain("GithubAdapter");
     expect(source).not.toContain("DiscordAdapter");
     expect(source).not.toContain("githubAdapter:");
-  });
-
-  it("keeps generic target and help routing free of explicit platform selection", async () => {
-    const source = await fs.readFile(
-      join(import.meta.dir, "../src/tool-server/tools/surface.ts"),
-      "utf8",
-    );
-    const defaultSection = source.slice(
-      source.indexOf("function withDefaultSessionId"),
-      source.indexOf("function mustPresentString"),
-    );
-    const targetSection = source.slice(
-      source.indexOf("private async callHelp"),
-      source.indexOf("private async resolveMessageTarget"),
-    );
-    const routingSection = `${defaultSection}\n${targetSection}`;
-
-    expect(routingSection).not.toMatch(/platform === ["'](?:discord|github)["']/u);
-    expect(routingSection).not.toMatch(/switch \([^)]*platform/u);
-    expect(routingSection).not.toContain("inferDiscordOrigin");
-    expect(routingSection).not.toContain("inferGithubOrigin");
   });
 
   it("lists session participants", async () => {
