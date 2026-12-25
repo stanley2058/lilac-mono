@@ -1009,6 +1009,91 @@ describe("durable request delivery", () => {
     await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
   });
 
+  test("accepts a request once when deliveries overlap", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const requestDeliveryId = crypto.randomUUID();
+    value(
+      store.prepare({
+        requestDeliveryId,
+        requestId: "request-overlap",
+        envelope: envelope({ requestDeliveryId, requestId: "request-overlap" }),
+        inputHandles: [],
+        createdAt: 1,
+      }),
+    );
+    const delivery = coordinator({ store, blobStore: blobs });
+
+    const outcomes = await Promise.all([
+      delivery.handleDelivery(requestDeliveryId),
+      delivery.handleDelivery(requestDeliveryId),
+    ]);
+
+    expect(outcomes.map((outcome) => value(outcome).disposition).sort()).toEqual([
+      "accepted",
+      "commit",
+    ]);
+    store.close();
+    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+  });
+
+  test("keeps an accepted request when an overlapping delivery cannot read its input", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const upload = await resultValue(
+      blobs.startUpload({
+        source: new TextEncoder().encode("durable input"),
+        retention: { kind: "durable" },
+      }),
+    );
+    await resultValue(upload.completion);
+    const requestDeliveryId = crypto.randomUUID();
+    const preparedEnvelope = envelope({
+      requestDeliveryId,
+      requestId: "request-overlap",
+      handle: upload.handle,
+    });
+    value(
+      store.prepare({
+        requestDeliveryId,
+        requestId: "request-overlap",
+        envelope: preparedEnvelope,
+        inputHandles: collectCoreRequestInputHandles(preparedEnvelope),
+        createdAt: 1,
+      }),
+    );
+    const failFirst = Promise.withResolvers<void>();
+    let resolveCalls = 0;
+    const delivery = coordinator({
+      store,
+      blobStore: {
+        async resolve(handle, options) {
+          resolveCalls += 1;
+          if (resolveCalls > 1) return blobs.resolve(handle, options);
+          await failFirst.promise;
+          return Result.err(
+            new BlobResolveTimeout({
+              objectId: handle.objectId,
+              timeoutMs: options.timeoutMs,
+              message: "controlled timeout",
+            }),
+          );
+        },
+        open: (blob) => blobs.open(blob),
+        delete: (target) => blobs.delete(target),
+      },
+    });
+
+    const first = delivery.handleDelivery(requestDeliveryId);
+    expect(value(await delivery.handleDelivery(requestDeliveryId)).disposition).toBe("accepted");
+    failFirst.resolve();
+
+    expect(value(await first)).toEqual({ disposition: "commit", reason: "already-accepted" });
+    expect(value(store.state(requestDeliveryId))).toEqual({ state: "accepted" });
+    store.close();
+    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+  });
+
   test("terminalizes instead of accepting when a resolved blob fails its verified read", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();

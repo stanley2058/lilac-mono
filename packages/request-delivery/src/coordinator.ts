@@ -740,6 +740,32 @@ export class RequestDeliveryCoordinator<
     });
   }
 
+  /**
+   * A lease can end while its delivery waits for blobs, and the next delivery then handles the same
+   * record. The caller must not wait between this check and its own transition.
+   */
+  #settledMeanwhile(
+    requestDeliveryId: string,
+  ): Extract<RequestDeliveryHandleOutcome<TWork>, { disposition: "commit" | "park" }> | undefined {
+    return this.#store
+      .state(requestDeliveryId)
+      .match<
+        Extract<RequestDeliveryHandleOutcome<TWork>, { disposition: "commit" | "park" }> | undefined
+      >({
+        err: (error) =>
+          error._tag === "RequestDeliveryNotFound"
+            ? { disposition: "commit", reason: "already-terminal" }
+            : { disposition: "park", error },
+        ok: ({ state }) => {
+          if (state === "prepared") return undefined;
+          return {
+            disposition: "commit",
+            reason: state === "accepted" ? "already-accepted" : "already-terminal",
+          };
+        },
+      });
+  }
+
   async #handlePrepared(
     record: PreparedRequestDelivery<TEnvelope>,
   ): Promise<ResultType<RequestDeliveryHandleOutcome<TWork>, never>> {
@@ -762,6 +788,8 @@ export class RequestDeliveryCoordinator<
     const resolved = Result.all(resolutions);
     return resolved.match<() => Promise<ResultType<RequestDeliveryHandleOutcome<TWork>, never>>>({
       err: (error) => async () => {
+        const settled = this.#settledMeanwhile(record.requestDeliveryId);
+        if (settled) return Result.ok(settled);
         const kind = this.#isResolveTimeout(error.resolutionError)
           ? "upload-timeout"
           : "upload-failed";
@@ -799,6 +827,8 @@ export class RequestDeliveryCoordinator<
           envelope: record.envelope,
           inputReferences,
         });
+        const settled = this.#settledMeanwhile(record.requestDeliveryId);
+        if (settled) return Result.ok(settled);
         if (admitted.isErr()) {
           const rejection = admitted.error;
           if (rejection.disposition === "park") {
