@@ -4,8 +4,6 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["packages/mcp/src/output-validation.ts", "validateOutput"],
   ["packages/mcp/src/output-validation.ts", "validateOutput.try"],
   ["packages/mcp/src/output-validation.ts", "wrapMcpToolWithOutputValidation.execute"],
-  ["packages/surface-contracts/src/adapter.ts", "surfaceExternalFallback"],
-  ["packages/surface-contracts/src/adapter.ts", "surfaceExternalFallback.<callback>"],
   ["packages/discord-store/src/discord-embed-text.ts", "normalizeDiscordEmbeds"],
   ["packages/surface-discord/src/discord-message-meta.ts", "normalizeFlagsNumber"],
   [
