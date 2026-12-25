@@ -263,14 +263,6 @@ export type ConversationThreadToolService = {
   getAutoInjectRankingCorpus?(
     plan: ConversationThreadAutoInjectQueryPlan,
   ): Promise<AutoInjectRankingCorpus | undefined>;
-  shortlistAutoInjectCandidates?(
-    input: Parameters<ConversationThreadService["shortlistAutoInjectCandidates"]>[0],
-  ): Promise<ConversationThreadAutoInjectShortlist>;
-};
-
-export type ConversationThreadAutoInjectShortlist = {
-  source: "lexical" | "semantic" | "hybrid" | "none";
-  results: ConversationThreadSearchResult["results"];
 };
 
 export type ConversationThreadSearchResult = {
@@ -532,7 +524,6 @@ type AutoInjectTimingStage =
   | "embedding"
   | "corpus"
   | "ranking"
-  | "shortlist"
   | "decision";
 type AutoInjectTiming = { calls: number; totalMs: number; maxMs: number };
 
@@ -759,7 +750,6 @@ export function createConversationThreadAutoInjectUsageAccumulator(input: {
     embedding: { calls: 0, totalMs: 0, maxMs: 0 },
     corpus: { calls: 0, totalMs: 0, maxMs: 0 },
     ranking: { calls: 0, totalMs: 0, maxMs: 0 },
-    shortlist: { calls: 0, totalMs: 0, maxMs: 0 },
     decision: { calls: 0, totalMs: 0, maxMs: 0 },
   };
 
@@ -2118,8 +2108,6 @@ export class ConversationThreadService {
         return this.params.store.searchSemantic(operation);
       case "lexical":
         return this.params.store.search(operation);
-      case "any-term":
-        return this.params.store.searchAnyTerm(operation);
       case "current":
         return Result.ok(this.params.store.filterCurrentSearchHits(operation));
     }
@@ -2290,139 +2278,6 @@ export class ConversationThreadService {
           autoInjectUsage: input.autoInjectUsage,
         });
     return planned.map(normalizeAutoInjectQueryPlan);
-  }
-
-  async shortlistAutoInjectCandidates(input: {
-    text: string;
-    limit: number;
-    semanticFallback: boolean;
-    participantSurface?: "discord" | "native";
-    participantIdsAny?: readonly string[];
-    excludeThreadIds?: readonly string[];
-    autoInjectUsage?: ConversationThreadAutoInjectUsageAccumulator;
-  }): Promise<ResultType<ConversationThreadAutoInjectShortlist, PersistedDataError>> {
-    const text = input.text.replace(/\b(?:https?:\/\/|www\.)[^\s<>]+/giu, " ").trim();
-    if (!text) return Result.ok({ source: "none", results: [] });
-    const cfg = await this.params.getConfig();
-    const filters = buildSearchFilters(input);
-    const allowlist = buildSearchAllowlist(cfg);
-    const semanticLimit = Math.max(1, Math.floor(input.limit / 2));
-    const semantic = input.semanticFallback
-      ? this.searchAutoInjectSemanticFallback({
-          ...input,
-          text,
-          limit: semanticLimit,
-          filters,
-          allowlist,
-        })
-      : Promise.resolve(Result.ok<ConversationThreadSearchHit[]>([]));
-    // Over-fetch so stale native summaries dropped by the filter do not take candidate slots.
-    const lexical = await this.searchStore({
-      type: "any-term",
-      text,
-      limit: input.limit * 2,
-      filters,
-      allowlist,
-      excludeThreadIds: input.excludeThreadIds,
-    });
-    const semanticResult = await semantic;
-    const lexicalError = resultErrorOrNull(lexical);
-    if (lexicalError) return Result.err(lexicalError);
-    const semanticError = resultErrorOrNull(semanticResult);
-    if (semanticError) return Result.err(semanticError);
-    const [currentLexical, semanticHits] = await Promise.all([
-      this.filterCurrentAutoInjectHits(cfg, selectResultValue(lexical), filters),
-      this.filterCurrentAutoInjectHits(cfg, selectResultValue(semanticResult), filters),
-    ]);
-    const lexicalHits = currentLexical.slice(0, input.limit);
-    if (semanticHits.length === 0) {
-      if (lexicalHits.length === 0) return Result.ok({ source: "none", results: [] });
-      return Result.ok(this.formatShortlist("lexical", lexicalHits));
-    }
-    if (lexicalHits.length === 0) return Result.ok(this.formatShortlist("semantic", semanticHits));
-    const merged = new Map<string, ConversationThreadSearchHit>();
-    for (const hit of [
-      ...lexicalHits.slice(0, Math.max(1, input.limit - semanticLimit)),
-      ...semanticHits,
-    ]) {
-      const entryId = conversationThreadEntryId(hit.threadId, hit.entryOrdinal);
-      if (!merged.has(entryId)) merged.set(entryId, hit);
-    }
-    return Result.ok(this.formatShortlist("hybrid", [...merged.values()].slice(0, input.limit)));
-  }
-
-  private async searchAutoInjectSemanticFallback(input: {
-    text: string;
-    limit: number;
-    excludeThreadIds?: readonly string[];
-    filters: ConversationThreadSearchFilters;
-    allowlist: ConversationThreadSearchAllowlist;
-    autoInjectUsage?: ConversationThreadAutoInjectUsageAccumulator;
-  }): Promise<ResultType<ConversationThreadSearchHit[], PersistedDataError>> {
-    const adapter = this.params.getEmbeddingAdapter
-      ? await this.params.getEmbeddingAdapter()
-      : null;
-    if (!adapter || !this.params.store.isVectorSearchAvailable()) return Result.ok([]);
-
-    const eligibility = this.prepareSearchScope(
-      input.filters,
-      input.allowlist,
-      input.autoInjectUsage,
-    );
-    const usage = createThreadEmbeddingUsageAccumulator("search_query", input.autoInjectUsage);
-    const [embedded, eligibleThreadIds] = await Promise.all([
-      captureConversationThreadProviderCall(
-        () => adapter.embed({ text: input.text, facet: "query", onUsage: usage.record }),
-        "search-embedding",
-        "Search embedding failed",
-      ),
-      eligibility,
-    ]);
-    const embeddingError = resultErrorOrNull(embedded);
-    if (embeddingError) {
-      usage.log({ status: "failed", mode: "semantic", queryCount: 1 });
-      this.logger.warn("auto-inject semantic shortlist failed; continuing without candidates", {
-        ...formatTaggedErrorForLog(embeddingError),
-      });
-      return Result.ok([]);
-    }
-    usage.log({ status: "completed", mode: "semantic", queryCount: 1 });
-
-    const excluded = new Set(input.excludeThreadIds ?? []);
-    const queryEmbedding = selectResultValue(embedded);
-    return (
-      await this.searchStore({
-        type: "semantic",
-        eligibleThreadIds,
-        embedding: new Float32Array(queryEmbedding),
-        modelId: adapter.modelId,
-        dimensions: queryEmbedding.length,
-        limit: input.limit + excluded.size,
-        filters: input.filters,
-        allowlist: input.allowlist,
-      })
-    ).map((hits) => hits.filter((hit) => !excluded.has(hit.threadId)).slice(0, input.limit));
-  }
-
-  private async filterCurrentAutoInjectHits(
-    cfg: CoreConfig,
-    hits: readonly ConversationThreadSearchHit[],
-    filters?: ConversationThreadSearchFilters,
-  ): Promise<ConversationThreadSearchHit[]> {
-    const current = await this.searchStore({
-      type: "current",
-      hits,
-      filters,
-      allowlist: buildSearchAllowlist(cfg),
-    });
-    return selectResultValue(current);
-  }
-
-  private formatShortlist(
-    source: "lexical" | "semantic" | "hybrid",
-    hits: readonly ConversationThreadSearchHit[],
-  ): ConversationThreadAutoInjectShortlist {
-    return { source, results: hits.map((hit) => this.formatSearchHit(hit, true)) };
   }
 
   async getAutoInjectRankingCorpus(
@@ -3636,8 +3491,6 @@ export function createConversationThreadToolService(
     planAutoInjectSearch: (input) =>
       resolvePersistenceOperation(service.planAutoInjectSearch(input)),
     getAutoInjectRankingCorpus: (plan) => service.getAutoInjectRankingCorpus(plan),
-    shortlistAutoInjectCandidates: (input) =>
-      resolvePersistenceOperation(service.shortlistAutoInjectCandidates(input)),
   };
 }
 

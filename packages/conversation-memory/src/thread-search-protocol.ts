@@ -71,13 +71,6 @@ const operation = z.discriminatedUnion("type", [
     query: z.string(),
     limit: z.number().optional(),
   }),
-  z.strictObject({
-    type: z.literal("any-term"),
-    ...scope,
-    text: z.string(),
-    limit: z.number().optional(),
-    excludeThreadIds: z.array(z.string()).readonly().optional(),
-  }),
   z.strictObject({ type: z.literal("current"), ...scope, hits: z.array(hit).readonly() }),
   z.strictObject({
     type: z.literal("corpus"),

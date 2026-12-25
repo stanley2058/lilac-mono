@@ -1082,9 +1082,6 @@ describe("maybeBuildAutoInjectedThreadSearchMessages with a decision gate", () =
             threadResult("prior", "Team review delays", { brief: "Review delays" }),
           ]);
         },
-        shortlistAutoInjectCandidates: async () => {
-          throw new Error("Gate must not shortlist");
-        },
         metadata: async () => ({ threads: [], missing: [] }),
       },
       createDecisionEvaluator: () => {

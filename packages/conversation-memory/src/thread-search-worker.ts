@@ -107,8 +107,6 @@ async function execute(request: ThreadSearchRequest): Promise<ThreadSearchRespon
       return hitsResponse(request.id, activeStore.searchSemantic(op));
     case "lexical":
       return hitsResponse(request.id, activeStore.search(op));
-    case "any-term":
-      return hitsResponse(request.id, activeStore.searchAnyTerm(op));
   }
 }
 async function run(request: ThreadSearchRequest): Promise<void> {

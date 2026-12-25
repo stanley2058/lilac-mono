@@ -2889,7 +2889,6 @@ const CORE_THREAD_PERSISTED_CONSUMERS = [
   "ConversationThreadStore.getSummary",
   "ConversationThreadStore.listSummaryEntries",
   "ConversationThreadStore.search",
-  "ConversationThreadStore.searchAnyTerm",
   "ConversationThreadStore.searchSemantic",
 ].map((exportName): PersistedStoreConsumerRegistration => ({
   identity: { module: "packages/conversation-memory/src/thread-store.ts", exportName },

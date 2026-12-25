@@ -49,7 +49,6 @@ import { splitByDiscordWindowOldestToNewest } from "@stanley2058/lilac-discord-s
 import { parseLeadingContinueDirective } from "@stanley2058/lilac-discord-store/directives";
 import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
 import {
-  CJK_RE,
   parseTextSearchQuery,
   type TextSearchQuery,
 } from "@stanley2058/lilac-utils/text-search-query";
@@ -2584,104 +2583,6 @@ export class ConversationThreadStore {
     return Result.ok(hits);
   }
 
-  /**
-   * Unlike `search`, which ANDs a planner query, this is meant for unplanned message text where
-   * most words will not appear in any summary.
-   */
-  searchAnyTerm(input: {
-    text: string;
-    limit?: number;
-    filters?: ConversationThreadSearchFilters;
-    allowlist?: ConversationThreadSearchAllowlist;
-    excludeThreadIds?: readonly string[];
-  }): ResultType<ConversationThreadSearchHit[], PersistedDataError> {
-    this.refreshNativeThreads();
-    const ftsQuery = buildAnyTermFtsQuery(input.text);
-    if (!ftsQuery) return Result.ok([]);
-
-    const limit = Math.min(SEARCH_LIMIT_MAX, Math.max(1, Math.floor(input.limit ?? 5)));
-    const filter = buildSearchFilterClause(input.filters, input.allowlist);
-    const excluded = [...new Set(input.excludeThreadIds ?? [])];
-    const excludeSql =
-      excluded.length > 0 ? `AND t.thread_id NOT IN (${excluded.map(() => "?").join(", ")})` : "";
-    // FTS5 rejects bm25 ranking inside joins and aggregates, so rank the matches once in a
-    // materialized CTE before joining.
-    const rows = this.db
-      .query(
-        `
-        WITH hits AS MATERIALIZED (
-          SELECT rowid, rank
-          FROM conversation_thread_facets_fts
-          WHERE conversation_thread_facets_fts MATCH ?
-        )
-        SELECT
-          t.*,
-          t.updated_at AS thread_updated_at,
-          ${SUMMARY_ENTRY_COLUMNS},
-          -min(hits.rank) AS lexical_score
-        FROM hits
-        JOIN conversation_thread_facets f ON f.rowid = hits.rowid
-        JOIN conversation_threads t ON t.thread_id = f.thread_id
-        JOIN conversation_thread_summaries s
-          ON s.thread_id = f.thread_id
-         AND s.entry_ordinal = f.entry_ordinal
-        ${SUMMARY_ENTRY_ANCHOR_JOIN}
-        WHERE ${filter.sql}
-          ${excludeSql}
-        GROUP BY t.thread_id, s.entry_ordinal
-        ORDER BY lexical_score DESC, t.end_ts DESC
-        LIMIT ?
-        `,
-      )
-      .all(ftsQuery, ...filter.values, ...excluded, limit) as ThreadSearchRow[];
-
-    const hits: ConversationThreadSearchHit[] = [];
-    for (const row of rows) {
-      const decoded = decodeConversationThreadSummaryRow(row);
-      const decodeError = resultErrorOrNull(decoded);
-      if (decodeError) {
-        this.reportPersistenceError(decodeError);
-        return Result.err(decodeError);
-      }
-      const summary = selectResultValue(decoded).value;
-      const summarized =
-        row.last_summarized_at !== null &&
-        row.last_summarized_at >= row.thread_updated_at &&
-        row.summary_version === CONVERSATION_THREAD_SUMMARY_VERSION;
-      const lexicalScore = row.lexical_score ?? 0;
-      hits.push({
-        threadId: row.thread_id,
-        entryOrdinal: row.entry_ordinal,
-        ...(row.anchor_ordinal !== null ? { anchorOrdinal: row.anchor_ordinal } : {}),
-        ...(row.anchor_message_id !== null ? { anchorMessageId: row.anchor_message_id } : {}),
-        summaryUpdatedAt: row.summary_updated_at,
-        channelId: row.channel_id,
-        guildId: row.guild_id ?? undefined,
-        parentChannelId: row.parent_channel_id ?? undefined,
-        kind: row.kind,
-        sourceRevision: row.summary_input_hash ?? undefined,
-        title: summary.title,
-        brief: summary.brief,
-        topics: summary.topics,
-        retrievalHints: summary.retrievalHints,
-        aboutness: summary.aboutness,
-        importance: summary.importance,
-        importanceReasons: summary.importanceReasons,
-        startTs: row.start_ts,
-        endTs: row.end_ts,
-        messageCount: row.message_count,
-        score: lexicalScore,
-        lexicalScore,
-        semanticScore: 0,
-        startMessageId: row.start_message_id,
-        endMessageId: row.end_message_id,
-        summarized,
-        stale: !summarized,
-      });
-    }
-    return Result.ok(hits);
-  }
-
   prepareSearch(input: {
     filters?: ConversationThreadSearchFilters;
     allowlist?: ConversationThreadSearchAllowlist;
@@ -2991,26 +2892,4 @@ function buildFacetMatchClause(query: TextSearchQuery): { sql: string; values: s
           WHERE ${["conversation_thread_facets_fts MATCH ?", ...inText].join(" AND ")}`,
     values: [query.ftsQuery, ...query.likePatterns],
   };
-}
-
-const ANY_TERM_URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>()]+/giu;
-const ANY_TERM_MAX_TERMS = 40;
-const ANY_TERM_STOPWORDS = new Set(
-  (
-    "the and for are but not you your with this that have has had was were will would could " +
-    "should can what when where which who how why its don dont doesn didn isn wasn just like about " +
-    "from into then than they them there their also some any all more most very really tho idk lol"
-  ).split(" "),
-);
-
-function buildAnyTermFtsQuery(input: string): string | null {
-  const tokens =
-    input
-      .toLowerCase()
-      .replace(ANY_TERM_URL_RE, " ")
-      .match(/[\p{L}\p{N}]+/gu)
-      ?.filter((token) => token.length >= (CJK_RE.test(token) ? 2 : 3))
-      .filter((token) => !ANY_TERM_STOPWORDS.has(token)) ?? [];
-  const unique = [...new Set(tokens)].slice(0, ANY_TERM_MAX_TERMS);
-  return unique.length > 0 ? unique.map((token) => `"${token}"`).join(" OR ") : null;
 }
