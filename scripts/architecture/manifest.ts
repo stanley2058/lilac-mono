@@ -4691,8 +4691,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           exportName: "withMcpConfigMutationLock",
         },
         ...[
-          "offsetCursor",
-          "NativeSearchService.query",
           "NativeSearchService.starter",
           "NativeSearchService.principal",
           "NativeSearchService.discovery",

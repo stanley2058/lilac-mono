@@ -24,14 +24,6 @@ import {
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 
-type SearchHit = {
-  threadId: string;
-  turnId?: string;
-  title: string;
-  excerpt: string;
-  surface: "native";
-};
-
 export type NativeThreadListing = {
   readonly id: string;
   readonly title: string;
@@ -52,14 +44,6 @@ function excerpt(text: string, query = ""): string {
   const index = text.toLowerCase().indexOf(query.toLowerCase().split(/\s+/u)[0] ?? "");
   const start = Math.max(0, index - 100);
   return `${start > 0 ? "…" : ""}${text.slice(start, start + 1800)}${text.length > start + 1800 ? "…" : ""}`;
-}
-
-function offsetCursor(cursor?: string): NativeStoreResult<number> {
-  if (!cursor) return Result.ok(0);
-  const offset = Number(cursor);
-  if (!/^\d+$/.test(cursor) || !Number.isSafeInteger(offset) || offset < 0)
-    return Result.err(nativeFailure("invalid", "Invalid search cursor"));
-  return Result.ok(offset);
 }
 
 export function nativeSearchFailureToHost(error: NativeStoreError): never {
@@ -163,31 +147,6 @@ export class NativeSearchService {
         Result.err(nativeFailure("invalid", "Conversation memory is unavailable")),
       )
     );
-  }
-
-  query(
-    userId: string,
-    input: { query: string; threadId?: string; cursor?: string; limit?: number },
-  ): NativeStoreResult<{ items: SearchHit[]; nextCursor?: string }> {
-    return Result.gen(function* () {
-      const offset = yield* offsetCursor(input.cursor);
-      const limit = Math.min(100, Math.max(1, input.limit ?? 30));
-      const rows = yield* this.params.searchStore.searchMessages(userId, {
-        ...input,
-        limit: limit + 1,
-        offset,
-      });
-      return Result.ok({
-        items: rows.slice(0, limit).map((row) => ({
-          threadId: row.threadId,
-          turnId: row.turnId,
-          title: row.title.slice(0, 512),
-          excerpt: excerpt(row.text, input.query),
-          surface: "native" as const,
-        })),
-        ...(rows.length > limit ? { nextCursor: String(offset + limit) } : {}),
-      });
-    }, this);
   }
 
   starter(threadId: string): NativeStoreResult<string> {

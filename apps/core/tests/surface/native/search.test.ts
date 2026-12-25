@@ -52,11 +52,10 @@ describe("native search authority", () => {
   test("filters thread content before limit, pagination, and snippets", () => {
     thread("alice", "secret", "Private needle secret");
     const allowed = thread("bob", "visible", "Visible needle");
-    const result = search.query("bob", { query: "needle", limit: 1 }).unwrap();
-    expect(result.items).toHaveLength(1);
-    expect(result.items[0]!.threadId).toBe(allowed.id);
-    expect(result.nextCursor).toBeUndefined();
-    expect(search.query("owner", { query: "needle" }).unwrap().items).toHaveLength(2);
+    const result = search.userMessages("bob", { query: "needle", limit: 1 }).unwrap();
+    expect(result).toHaveLength(1);
+    expect(result[0]!.threadId).toBe(allowed.id);
+    expect(search.userMessages("owner", { query: "needle", limit: 10 }).unwrap()).toHaveLength(2);
   });
 
   test("search rows carry the matched message and its turn position", () => {
@@ -223,7 +222,7 @@ describe("native search authority", () => {
     expect(messages.readThread("bob", hidden.id).unwrap().total).toBe(1);
     store.shareThread("owner", { threadId: hidden.id, userId: "bob", grant: null }).unwrap();
     expect(messages.readThread("bob", hidden.id).isErr()).toBe(true);
-    expect(search.query("bob", { query: "needle" }).unwrap().items).toEqual([]);
+    expect(search.userMessages("bob", { query: "needle", limit: 10 }).unwrap()).toEqual([]);
   });
   test("agent data principal remains starter when owner edits", () => {
     const origin = thread("alice", "origin", "hello");
@@ -234,12 +233,12 @@ describe("native search authority", () => {
       requestInitiatorSessionId: origin.id,
     };
     const result = nativeSearchTool(search, context, (service, userId) =>
-      service.query(userId, { query: "ownerneedle" }),
+      service.userMessages(userId, { query: "ownerneedle", limit: 10 }),
     ).unwrap();
-    expect(result.items).toEqual([]);
+    expect(result).toEqual([]);
     expect(
       nativeSearchTool(search, { ...context, serverOwnedRequest: false }, (service, userId) =>
-        service.query(userId, { query: "hello" }),
+        service.userMessages(userId, { query: "hello", limit: 10 }),
       ).isErr(),
     ).toBe(true);
   });
@@ -247,7 +246,7 @@ describe("native search authority", () => {
     const origin = thread("alice", "origin", "needle");
     expect(messages.readThread("alice", origin.id).unwrap().total).toBe(1);
     db.query("DELETE FROM native_records WHERE kind='turn' AND thread_id=?").run(origin.id);
-    expect(search.query("alice", { query: "needle" }).unwrap().items).toEqual([]);
+    expect(search.userMessages("alice", { query: "needle", limit: 10 }).unwrap()).toEqual([]);
   });
   test("native discovery surrounds only visible matches and validates time windows", () => {
     thread("owner", "secret", "needle private");
