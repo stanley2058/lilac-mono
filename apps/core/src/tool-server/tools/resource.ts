@@ -66,11 +66,6 @@ export type ResourceMaterializeOutput = {
   readonly results: readonly ResourceMaterializeItem[];
 };
 
-type ResourceToolLimits = {
-  readonly materializeCallMaxBytes: number;
-  readonly materializeMaxCount: number;
-};
-
 const resourceMaterializeInputSchema = z.object({
   uris: z
     .array(z.string().min(1))
@@ -217,21 +212,18 @@ async function establishTargetDirectory(
 export class Resource implements ServerTool {
   id = "resource";
   private readonly tool: ServerTool;
-  private readonly limits: ResourceToolLimits;
+  private readonly materializeCallMaxBytes: number;
 
   constructor(
     private readonly params: {
       access: ResourceAccess;
       accessForContext?: (context: RequestContext | undefined) => ResourceAccess | undefined;
       toolResultArtifacts?: ToolResultArtifactStore;
-      limits?: Partial<ResourceToolLimits>;
+      limits?: { readonly materializeCallMaxBytes?: number };
     },
   ) {
-    this.limits = {
-      materializeCallMaxBytes:
-        params.limits?.materializeCallMaxBytes ?? RESOURCE_MATERIALIZE_CALL_MAX_BYTES,
-      materializeMaxCount: params.limits?.materializeMaxCount ?? RESOURCE_MATERIALIZE_MAX_COUNT,
-    };
+    this.materializeCallMaxBytes =
+      params.limits?.materializeCallMaxBytes ?? RESOURCE_MATERIALIZE_CALL_MAX_BYTES;
     this.tool = defineServerTool({
       id: this.id,
       callables: ({ callable }) => ({
@@ -275,16 +267,6 @@ export class Resource implements ServerTool {
     ctx: RequestContext | undefined,
     signal: AbortSignal | undefined,
   ): Promise<ServerToolResult<ResourceMaterializeOutput>> {
-    if (input.uris.length > this.limits.materializeMaxCount) {
-      return Result.err(
-        resourceToolFailure(
-          "usage",
-          "invalid_input",
-          `Expected at most ${this.limits.materializeMaxCount} resource URIs`,
-        ),
-      );
-    }
-
     const retainedAccess = this.params.accessForContext
       ? this.params.accessForContext(ctx)
       : this.params.access;
@@ -323,14 +305,14 @@ export class Resource implements ServerTool {
         break;
       }
 
-      const remainingBytes = this.limits.materializeCallMaxBytes - materializedBytes;
+      const remainingBytes = this.materializeCallMaxBytes - materializedBytes;
       if (remainingBytes <= 0) {
         results.push({
           uri,
           status: "error",
           error: {
             code: "batch_limit",
-            message: `Resource materialization call exceeds ${this.limits.materializeCallMaxBytes} bytes`,
+            message: `Resource materialization call exceeds ${this.materializeCallMaxBytes} bytes`,
             retryable: false,
           },
         });

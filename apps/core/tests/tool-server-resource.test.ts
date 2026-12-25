@@ -543,29 +543,4 @@ describe("tool-server resource", () => {
       await fs.rm(cwd, { recursive: true, force: true });
     }
   });
-
-  it("enforces an injected item-count limit before materialization", async () => {
-    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-resource-tool-"));
-    let calls = 0;
-    try {
-      const tool = new Resource({
-        limits: { materializeMaxCount: 2 },
-        access: fakeAccess(async (uri, options) => {
-          calls += 1;
-          return Result.ok(materialized(uri, options.targetDirectory, 1));
-        }),
-      });
-
-      const value = await callValue(
-        tool,
-        { uris: URIS.slice(0, 3) },
-        { context: { cwd, safetyMode: "trusted" } },
-      );
-
-      expect(calls).toBe(0);
-      expect(value).toMatchObject({ failure: { code: "invalid_input" } });
-    } finally {
-      await fs.rm(cwd, { recursive: true, force: true });
-    }
-  });
 });
