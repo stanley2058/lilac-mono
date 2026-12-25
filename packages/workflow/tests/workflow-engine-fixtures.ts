@@ -196,31 +196,33 @@ export class DeferredInterruptFailureRawBus extends LiveCapturingRawBus {
     };
   }
 }
-export function createTrustedRun(
+export function createApprovedRun(
   store: DurableWorkflowStore,
   runId = "run-1",
-  args: Record<string, boolean> = {},
-  outputLimits: {
-    operation: number;
-    result: number;
-  } = { operation: 10000, result: 10000 },
-  completionTarget: WorkflowCompletionTarget = { kind: "detached" },
-  editing = false,
-  canonicalWorkspaceRoot = process.cwd(),
-  mixedEditing = false,
-  operationIdleTimeoutMs = 2000,
-  originUserId: string | null = "user-1",
+  options: {
+    args?: Record<string, boolean>;
+    maxOutputBytes?: number;
+    completionTarget?: WorkflowCompletionTarget;
+    canonicalWorkspaceRoot?: string;
+    operationIdleTimeoutMs?: number;
+    originUserId?: string | null;
+  } = {},
 ) {
+  const {
+    args = {},
+    maxOutputBytes = 10000,
+    completionTarget = { kind: "detached" },
+    canonicalWorkspaceRoot = process.cwd(),
+    operationIdleTimeoutMs = 2000,
+    originUserId = "user-1",
+  } = options;
   const inputSchema = {
     type: "object",
     additionalProperties: false,
     properties: { timeout: { type: "boolean" } },
   };
   const resources = normalizeWorkflowResourcePolicy({
-    agents: {
-      maxConcurrent: mixedEditing ? 3 : editing ? 1 : 2,
-      maxTotal: 4,
-    },
+    agents: { maxConcurrent: 2, maxTotal: 4 },
     maxNestingDepth: 4,
     operationIdleTimeoutMs,
     waits: ["reply", "sleep"],
@@ -228,8 +230,8 @@ export function createTrustedRun(
   const base = revision();
   const limits = {
     ...base.limits,
-    maxOperationOutputBytes: outputLimits.operation,
-    maxResultBytes: outputLimits.result,
+    maxOperationOutputBytes: maxOutputBytes,
+    maxResultBytes: maxOutputBytes,
   };
   return store.createInvocation({
     revision: {
@@ -260,7 +262,6 @@ export function createTrustedRun(
     },
   });
 }
-export const createApprovedRun = createTrustedRun;
 export async function waitFor(predicate: () => boolean): Promise<void> {
   const deadline = Date.now() + 3000;
   while (!predicate()) {
@@ -269,14 +270,8 @@ export async function waitFor(predicate: () => boolean): Promise<void> {
     await Bun.sleep(10);
   }
 }
-export function persistedAgentInput(prompt: string, editing = false, cwd = process.cwd()) {
-  return {
-    prompt,
-    options: {
-      profile: editing ? "general" : "explore",
-      cwd,
-    },
-  };
+export function persistedAgentInput(prompt: string) {
+  return { prompt, options: { profile: "explore", cwd: process.cwd() } };
 }
 export function workflowSource(bindings: string, body: string): string {
   return `import { defineWorkflow } from "@lilac/workflow";

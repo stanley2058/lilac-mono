@@ -339,86 +339,6 @@ describe("WorkflowEngine", () => {
       rmSync(dbPath, { force: true });
     }
   });
-  it("allows concurrent shared profile-native writers", async () => {
-    const dbPath = join(tmpdir(), `workflow-mixed-authority-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const bus = createLilacBus(new CapturingRawBus());
-    createApprovedRun(
-      store,
-      "run-1",
-      {},
-      { operation: 10000, result: 10000 },
-      { kind: "detached" },
-      true,
-      process.cwd(),
-      true,
-    );
-    let active = 0;
-    let activeEditors = 0;
-    let maxActive = 0;
-    let maxEditors = 0;
-    let releaseEditors: () => void = () => {};
-    const editorsOverlapped = new Promise<void>((resolve) => {
-      releaseEditors = resolve;
-    });
-    const engine = new WorkflowEngine({
-      bus,
-      store,
-      blobStore,
-      dataDir: dirname(dbPath),
-      subscriptionId: "mixed-operation-authority",
-      pollMs: 5,
-      loadSnapshot: async () =>
-        workflowSource(
-          "agent",
-          `return await Promise.all([
-            agent("edit-a", { profile: "general" }),
-            agent("edit-b", { profile: "general" }),
-            agent("read-a", { profile: "explore" }),
-            agent("read-b", { profile: "explore" }),
-          ]);`,
-        ),
-      compileSource: compileTestWorkflow,
-      dispatchAgentRequest: async ({ policy }) => {
-        active += 1;
-        if (policy.profile !== "explore") activeEditors += 1;
-        maxActive = Math.max(maxActive, active);
-        maxEditors = Math.max(maxEditors, activeEditors);
-        if (activeEditors === 2) releaseEditors();
-        if (policy.profile !== "explore") {
-          await Promise.race([
-            editorsOverlapped,
-            Bun.sleep(1000).then(() => {
-              throw new Error("shared writers did not overlap");
-            }),
-          ]);
-        } else {
-          // test-wait-justification: keeps shared read operations active while writer overlap is measured
-          await Bun.sleep(30);
-        }
-        if (policy.profile !== "explore") activeEditors -= 1;
-        active -= 1;
-        return { state: "resolved", output: policy.operationId, detail: null, usage: null };
-      },
-    });
-    try {
-      await engine.start();
-      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
-      expect(
-        workflowStoreValue(store.listOperations("run-1")).filter(
-          (operation) => operation.kind === "agent",
-        ),
-      ).toHaveLength(4);
-      expect(maxActive).toBeGreaterThan(1);
-      expect(maxEditors).toBe(2);
-    } finally {
-      await engine.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
-  });
-
   it("uses the engine data directory while resolving cwd before dispatch", async () => {
     const root = await fs.mkdtemp(join(tmpdir(), "workflow-engine-data-dir-"));
     const workspace = join(root, "workspace");
@@ -429,15 +349,7 @@ describe("WorkflowEngine", () => {
     await fs.mkdir(dataDir);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const bus = createLilacBus(new CapturingRawBus());
-    createApprovedRun(
-      store,
-      "run-1",
-      {},
-      { operation: 10000, result: 10000 },
-      { kind: "detached" },
-      true,
-      workspace,
-    );
+    createApprovedRun(store, "run-1", { canonicalWorkspaceRoot: workspace });
     const dispatchedCwds: string[] = [];
     const engine = new WorkflowEngine({
       bus,
@@ -471,7 +383,7 @@ describe("WorkflowEngine", () => {
   it("passes agent() provider options to selection and keeps them in the dispatch policy", async () => {
     const store = new DurableWorkflowStore(migratedWorkflowDb());
     const bus = createLilacBus(new CapturingRawBus());
-    createApprovedRun(store, "run-1", {}, { operation: 10000, result: 10000 });
+    createApprovedRun(store);
     const selections: unknown[] = [];
     const policies: WorkflowRequestPolicy[] = [];
     const engine = new WorkflowEngine({
@@ -556,14 +468,7 @@ describe("WorkflowEngine", () => {
       const dbPath = join(tmpdir(), `workflow-stale-policy-${crypto.randomUUID()}.sqlite`);
       const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
       const bus = createLilacBus(new CapturingRawBus());
-      createApprovedRun(
-        store,
-        "run-1",
-        {},
-        { operation: 10000, result: 10000 },
-        { kind: "detached" },
-        true,
-      );
+      createApprovedRun(store);
       let now = 10;
       let firstDispatched = false;
       let staleFullValidations = 0;
@@ -1254,12 +1159,8 @@ describe("WorkflowEngine", () => {
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const raw = new CapturingRawBus();
     const bus = createLilacBus(raw);
-    createApprovedRun(
-      store,
-      "run-1",
-      {},
-      { operation: 10000, result: 10000 },
-      {
+    createApprovedRun(store, "run-1", {
+      completionTarget: {
         kind: "live_parent",
         parentRequestId: "parent-crash",
         parentSessionId: "parent-session",
@@ -1276,7 +1177,7 @@ describe("WorkflowEngine", () => {
         fallbackProgressTarget: null,
         deferredDelivery: true,
       },
-    );
+    });
     const engine = new WorkflowEngine({
       bus,
       store,

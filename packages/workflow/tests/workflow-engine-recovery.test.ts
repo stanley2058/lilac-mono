@@ -48,12 +48,8 @@ describe("WorkflowEngine", () => {
     );
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const bus = createLilacBus(new CapturingRawBus());
-    createApprovedRun(
-      store,
-      "run-1",
-      {},
-      { operation: 10000, result: 10000 },
-      {
+    createApprovedRun(store, "run-1", {
+      completionTarget: {
         kind: "live_parent",
         parentRequestId: "parent-replacement",
         parentSessionId: "parent-session",
@@ -69,7 +65,7 @@ describe("WorkflowEngine", () => {
         fallbackProgressTarget: null,
         deferredDelivery: true,
       },
-    );
+    });
     let firstNow = 10;
     let receiptCommitted = false;
     const first = new WorkflowEngine({
@@ -176,13 +172,7 @@ describe("WorkflowEngine", () => {
       );
       const store = new HandoffInterceptStore(migratedWorkflowDb(dbPath));
       const bus = createLilacBus(new CapturingRawBus());
-      createApprovedRun(
-        store,
-        "run-1",
-        {},
-        { operation: 10000, result: 10000 },
-        { kind: "detached" },
-      );
+      createApprovedRun(store);
       let captured:
         | {
             requestId: string;
@@ -1113,7 +1103,7 @@ describe("WorkflowEngine", () => {
     const bus = createLilacBus(new CapturingRawBus());
     const largeOutput = "x".repeat(70000);
     await fs.mkdir(root);
-    createApprovedRun(store, "run-artifact", {}, { operation: 100000, result: 100000 });
+    createApprovedRun(store, "run-artifact", { maxOutputBytes: 100000 });
     const engine = new WorkflowEngine({
       bus,
       store,
@@ -1458,17 +1448,7 @@ describe("WorkflowEngine", () => {
         return schedule(callback, delay);
       }, schedule),
     );
-    createApprovedRun(
-      store,
-      "run-idle-receipt",
-      {},
-      { operation: 10000, result: 10000 },
-      { kind: "detached" },
-      false,
-      process.cwd(),
-      false,
-      idleTimeoutMs,
-    );
+    createApprovedRun(store, "run-idle-receipt", { operationIdleTimeoutMs: idleTimeoutMs });
     const engine = new WorkflowEngine({
       bus,
       store,
@@ -1523,7 +1503,7 @@ describe("WorkflowEngine", () => {
     const bus = createLilacBus(new CapturingRawBus());
     let now = 100;
     createApprovedRun(store, "run-sleep");
-    createApprovedRun(store, "run-timeout", { timeout: true });
+    createApprovedRun(store, "run-timeout", { args: { timeout: true } });
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
@@ -1668,18 +1648,7 @@ describe("WorkflowEngine", () => {
     );
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
     const bus = createLilacBus(new CapturingRawBus());
-    createApprovedRun(
-      store,
-      "run-unauthenticated-reply",
-      {},
-      { operation: 10000, result: 10000 },
-      { kind: "detached" },
-      false,
-      process.cwd(),
-      false,
-      2000,
-      null,
-    );
+    createApprovedRun(store, "run-unauthenticated-reply", { originUserId: null });
     const engine = new WorkflowEngine({
       bus,
       store,
