@@ -2,11 +2,10 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { Result } from "better-result";
 import { z } from "zod";
 
 import { findWorkspaceRoot } from "./find-root";
-import { captureResultOutcome, isPanic, settlePromiseResult } from "./runtime-utils";
+import { settlePromiseResult, settleSyncResult } from "./runtime-utils";
 
 export const DEFAULT_PROMPT_DIRNAME = "prompts";
 export const HEARTBEAT_PROMPT_FILENAME = "HEARTBEAT.md";
@@ -150,16 +149,11 @@ function sha256HexText(text: string): string {
 }
 
 function parsePromptTemplateState(raw: string): PromptTemplateState | null {
-  const decoded = Result.try({
-    try: () => JSON.parse(raw) as unknown,
-    catch: (cause) => ({ cause }),
-  });
-  const decodeOutcome = captureResultOutcome(decoded);
-  if (!decodeOutcome.ok && isPanic(decodeOutcome.error.cause)) throw decodeOutcome.error.cause;
-  if (!decodeOutcome.ok) return null;
-  const parsedRaw = decodeOutcome.value;
+  const decoded = settleSyncResult(() => JSON.parse(raw) as unknown);
+  if (decoded.kind === "panic") throw decoded.panic;
+  if (decoded.kind === "failure") return null;
 
-  const parsed = promptTemplateStateSchema.safeParse(parsedRaw);
+  const parsed = promptTemplateStateSchema.safeParse(decoded.value);
   if (!parsed.success) return null;
 
   const files: Partial<Record<CorePromptFileName, PromptTemplateStateEntry>> = {};

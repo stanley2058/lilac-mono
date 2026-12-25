@@ -20,7 +20,6 @@ import {
   opaqueErrorMessage,
   settlePromiseResult,
   settleSyncResult,
-  type CapturedSettlement,
 } from "./runtime-utils";
 
 export const CODEX_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -155,13 +154,9 @@ export function decodeCodexTokens(input: {
   }
   const serialized = input.serialized;
 
-  const parsedJson = Result.try({
-    try: () => JSON.parse(serialized) as unknown,
-    catch: (cause) => ({ cause }),
-  });
-  const jsonOutcome = captureResultOutcome(parsedJson);
-  if (!jsonOutcome.ok && isPanic(jsonOutcome.error.cause)) throw jsonOutcome.error.cause;
-  if (!jsonOutcome.ok) {
+  const parsedJson = settleSyncResult(() => JSON.parse(serialized) as unknown);
+  if (parsedJson.kind === "panic") throw parsedJson.panic;
+  if (parsedJson.kind === "failure") {
     return Result.err(
       new CodexTokensMalformed({
         storagePath: input.storagePath,
@@ -169,7 +164,7 @@ export function decodeCodexTokens(input: {
       }),
     );
   }
-  const decoded = jsonOutcome.value;
+  const decoded = parsedJson.value;
 
   const current = codexOAuthTokensSchema.safeParse(decoded);
   if (current.success) {
@@ -257,13 +252,11 @@ export const codexTokensCodecCases = {
 function parseJwtClaims(token: string): Record<string, unknown> | undefined {
   const parts = token.split(".");
   if (parts.length !== 3) return undefined;
-  const captured = Result.try({
-    try: () => JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as unknown,
-    catch: (cause) => ({ cause }),
-  });
-  const outcome = captureResultOutcome(captured);
-  if (!outcome.ok && isPanic(outcome.error.cause)) throw outcome.error.cause;
-  return outcome.ok ? jwtClaimsSchema.safeParse(outcome.value).data : undefined;
+  const decoded = settleSyncResult(
+    () => JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as unknown,
+  );
+  if (decoded.kind === "panic") throw decoded.panic;
+  return decoded.kind === "value" ? jwtClaimsSchema.safeParse(decoded.value).data : undefined;
 }
 
 function extractAccountIdFromClaims(claims: Record<string, unknown>): string | undefined {
@@ -481,26 +474,12 @@ export async function readCodexTokens(
   storagePath: string = STORAGE_PATH,
 ): Promise<CodexOAuthTokens | null> {
   const result = await readCodexTokensResult(storagePath);
-  const resolved = result.match<
-    | { readonly value: CodexOAuthTokens | null }
-    | {
-        readonly error:
-          | CodexTokensReadFailed
-          | CodexTokensMalformed
-          | CodexTokensCorrupt
-          | CodexTokensUnsupportedVersion;
-      }
-  >({
-    ok: (value) => ({ value: value.value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) {
-    if (resolved.error._tag === "CodexTokensReadFailed" && resolved.error.operation === "inspect") {
-      throw resolved.error.cause;
-    }
+  if (result.isErr()) {
+    const error = result.error;
+    if (error._tag === "CodexTokensReadFailed" && error.operation === "inspect") throw error.cause;
     return null;
   }
-  return resolved.value;
+  return result.value.value;
 }
 
 type CodexWriteResult<T = void> = ResultType<
@@ -943,19 +922,8 @@ export async function startCodexOAuthLogin(
   const result = resultDeferred.promise;
   // Manual exchange callers are not required to await the automatic callback result.
   void (async () => {
-    const observed = await Result.tryPromise({
-      try: () => result,
-      catch: (cause) => ({ restoreCause: () => cause }),
-    });
-    const outcome = observed.match<
-      { readonly kind: "completed" } | { readonly kind: "failed"; restoreCause: () => unknown }
-    >({
-      ok: () => ({ kind: "completed" }),
-      err: ({ restoreCause }) => ({ kind: "failed", restoreCause }),
-    });
-    if (outcome.kind === "failed" && isPanic(outcome.restoreCause())) {
-      return result;
-    }
+    const observed = await settlePromiseResult(() => result);
+    if (observed.kind === "panic") return result;
   })();
 
   const stopServer = () => {
@@ -1004,24 +972,16 @@ export async function startCodexOAuthLogin(
       fetch: options.fetch,
       signal: exchangeController.signal,
     });
-    const exchangedTokens = tokens.match<
-      AuthorizationCodeTokenResponse | CodexOAuthRequestFailed | CodexOAuthResponseInvalid
-    >({
-      ok: (value) => value,
-      err: (error) => error,
-    });
-    if (
-      CodexOAuthRequestFailed.is(exchangedTokens) ||
-      CodexOAuthResponseInvalid.is(exchangedTokens)
-    ) {
+    if (tokens.isErr()) {
       return Result.err(
         new CodexOAuthLoginFailed({
           issue: "token-exchange",
-          cause: exchangedTokens,
-          message: exchangedTokens.message,
+          cause: tokens.error,
+          message: tokens.error.message,
         }),
       );
     }
+    const exchangedTokens = tokens.value;
     if (closed) {
       return Result.err(
         new CodexOAuthLoginFailed({ issue: "closed", message: "Codex OAuth login closed" }),
@@ -1098,49 +1058,39 @@ export async function startCodexOAuthLogin(
   };
 
   if (callbackServer !== "disabled") {
-    const served = Result.try({
-      try: () =>
-        Bun.serve({
-          hostname: "localhost",
-          port: options.port ?? CODEX_OAUTH_PORT,
-          async fetch(request) {
-            const url = new URL(request.url);
-            if (url.pathname !== "/auth/callback")
-              return new Response("Not found", { status: 404 });
+    const serveOutcome = settleSyncResult(() =>
+      Bun.serve({
+        hostname: "localhost",
+        port: options.port ?? CODEX_OAUTH_PORT,
+        async fetch(request) {
+          const url = new URL(request.url);
+          if (url.pathname !== "/auth/callback") return new Response("Not found", { status: 404 });
 
-            const callbackState = url.searchParams.get("state");
-            if (callbackState !== state) {
-              const error = new Error("Invalid state - potential CSRF or mismatched start step");
-              return new Response(htmlError(error.message), {
-                status: 400,
-                headers: { "Content-Type": "text/html" },
-              });
-            }
+          const callbackState = url.searchParams.get("state");
+          if (callbackState !== state) {
+            const error = new Error("Invalid state - potential CSRF or mismatched start step");
+            return new Response(htmlError(error.message), {
+              status: 400,
+              headers: { "Content-Type": "text/html" },
+            });
+          }
 
-            const exchanged = await exchangeResult({ callbackUrl: request.url });
-            if (exchanged.isErr()) {
-              if (!activeExchange && !settled) {
-                settled = true;
-                stopServer();
-                resultDeferred.reject(exchanged.error);
-              }
-              return new Response(htmlError(exchanged.error.message), {
-                status: 400,
-                headers: { "Content-Type": "text/html" },
-              });
+          const exchanged = await exchangeResult({ callbackUrl: request.url });
+          if (exchanged.isErr()) {
+            if (!activeExchange && !settled) {
+              settled = true;
+              stopServer();
+              resultDeferred.reject(exchanged.error);
             }
-            return new Response(HTML_SUCCESS, { headers: { "Content-Type": "text/html" } });
-          },
-        }),
-      catch: (cause) => ({ cause }),
-    });
-    const serveOutcome = served.match<CapturedSettlement<ReturnType<typeof Bun.serve>>>({
-      ok: (value) => ({ kind: "value", value }),
-      err: ({ cause }) =>
-        isPanic(cause)
-          ? { kind: "panic", panic: cause }
-          : { kind: "failure", restoreCause: () => cause },
-    });
+            return new Response(htmlError(exchanged.error.message), {
+              status: 400,
+              headers: { "Content-Type": "text/html" },
+            });
+          }
+          return new Response(HTML_SUCCESS, { headers: { "Content-Type": "text/html" } });
+        },
+      }),
+    );
     if (serveOutcome.kind === "panic") throw serveOutcome.panic;
     if (serveOutcome.kind === "failure" && callbackServer === "required")
       throw serveOutcome.restoreCause();

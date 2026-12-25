@@ -1300,12 +1300,7 @@ export function decodeCoreConfigV1ToUniversal(
   raw: unknown,
   options?: CoreConfigParseOptions,
 ): ResultType<UniversalCoreConfig, CoreConfigV1Invalid> {
-  const parsed = decodeCoreConfigV1(raw);
-  const continueDecode = parsed.match<() => ResultType<UniversalCoreConfig, CoreConfigV1Invalid>>({
-    ok: (value) => () => Result.ok(coreConfigV1ToUniversal(value, raw, options)),
-    err: (error) => () => Result.err(error),
-  });
-  return continueDecode();
+  return decodeCoreConfigV1(raw).map((parsed) => coreConfigV1ToUniversal(parsed, raw, options));
 }
 
 export function parseCoreConfigV1ToUniversal(
@@ -1313,12 +1308,6 @@ export function parseCoreConfigV1ToUniversal(
   options?: CoreConfigParseOptions,
 ): UniversalCoreConfig {
   const result = decodeCoreConfigV1ToUniversal(raw, options);
-  const resolved = result.match<
-    { readonly value: UniversalCoreConfig } | { readonly error: CoreConfigV1Invalid }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw resolved.error.cause;
-  return resolved.value;
+  if (result.isErr()) throw result.error.cause;
+  return result.value;
 }

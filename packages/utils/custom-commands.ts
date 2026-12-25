@@ -15,6 +15,7 @@ import {
   opaqueErrorCause,
   opaqueErrorMessage,
   settlePromiseResult,
+  settleSyncResult,
 } from "./runtime-utils";
 import { formatTaggedErrorForLog } from "./tagged-error-log";
 
@@ -221,15 +222,11 @@ export async function readCustomCommandDefinition(params: {
   }
   const text = readOutcome.value;
 
-  const parsedJson = Result.try({
-    try: () => JSON.parse(text) as unknown,
-    catch: (cause) => ({ cause }),
-  });
-  const jsonOutcome = captureResultOutcome(parsedJson);
-  if (!jsonOutcome.ok && isPanic(jsonOutcome.error.cause)) throw jsonOutcome.error.cause;
-  if (!jsonOutcome.ok) {
+  const parsedJson = settleSyncResult(() => JSON.parse(text) as unknown);
+  if (parsedJson.kind === "panic") throw parsedJson.panic;
+  if (parsedJson.kind === "failure") {
     const cause = opaqueErrorCause(
-      jsonOutcome.error.cause,
+      parsedJson.restoreCause(),
       "Opaque custom-command definition JSON failure",
     );
     return Result.err(
@@ -240,7 +237,7 @@ export async function readCustomCommandDefinition(params: {
       }),
     );
   }
-  const decoded = jsonOutcome.value;
+  const decoded = parsedJson.value;
 
   const schema = Result.try({
     try: () => {

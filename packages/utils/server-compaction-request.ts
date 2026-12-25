@@ -159,28 +159,22 @@ export async function prepareServerCompactionRequestResult(
 export function withServerCompactionRequestFetch<T extends typeof globalThis.fetch>(fetchFn: T): T {
   const wrappedFetch = async (input: FetchInput, init?: FetchInit) => {
     const prepared = await prepareServerCompactionRequestResult(input, init);
-    const resolved = prepared.match<
-      | { readonly value: PreparedServerCompactionRequest | null }
-      | { readonly error: ServerCompactionRequestInvalid }
-    >({
-      ok: (value) => ({ value }),
-      err: (error) => ({ error }),
-    });
-    if ("error" in resolved) {
-      switch (resolved.error.issue) {
+    if (prepared.isErr()) {
+      const error = prepared.error;
+      switch (error.issue) {
         case "unreadable-body":
-          if (Object.hasOwn(resolved.error, "cause")) throw resolved.error.cause;
-          throw new Error(resolved.error.message);
+          if (Object.hasOwn(error, "cause")) throw error.cause;
+          throw new Error(error.message);
         case "malformed-json":
         case "invalid-body":
-          throw new Error(resolved.error.message, { cause: resolved.error.cause });
+          throw new Error(error.message, { cause: error.cause });
         case "invalid-target":
-          throw new Error(resolved.error.message);
+          throw new Error(error.message);
       }
     }
-    return resolved.value === null
+    return prepared.value === null
       ? fetchFn(input, init)
-      : fetchFn(resolved.value.input, resolved.value.init);
+      : fetchFn(prepared.value.input, prepared.value.init);
   };
 
   return Object.assign(wrappedFetch, fetchFn);

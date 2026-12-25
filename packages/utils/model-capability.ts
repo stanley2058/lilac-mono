@@ -342,13 +342,7 @@ export class ModelCapability {
       base: params.baseCost?.context_over_200k,
       patch: params.patch.context_over_200k,
     });
-    const contextOver200k = mergedTier.match<
-      ModelCost["context_over_200k"] | ModelCapabilityResolutionFailed
-    >({
-      ok: (value) => value,
-      err: (error) => error,
-    });
-    if (ModelCapabilityResolutionFailed.is(contextOver200k)) return Result.err(contextOver200k);
+    if (mergedTier.isErr()) return Result.err(mergedTier.error);
 
     return Result.ok({
       input: mergedInput,
@@ -357,7 +351,7 @@ export class ModelCapability {
       cache_write: params.patch.cache_write ?? params.baseCost?.cache_write,
       input_audio: params.patch.input_audio ?? params.baseCost?.input_audio,
       output_audio: params.patch.output_audio ?? params.baseCost?.output_audio,
-      context_over_200k: contextOver200k,
+      context_over_200k: mergedTier.value,
     });
   }
 
@@ -417,11 +411,8 @@ export class ModelCapability {
     spec: ModelSpecifier,
   ): Promise<ResultType<ModelCapabilityInfo, ModelCapabilityError>> {
     const parsed = parseModelSpecifierResult(spec);
-    const parsedSpec = parsed.match<ParsedModelSpecifier | ModelSpecifierInvalid>({
-      ok: (value) => value,
-      err: (error) => error,
-    });
-    if (ModelSpecifierInvalid.is(parsedSpec)) return Result.err(parsedSpec);
+    if (parsed.isErr()) return Result.err(parsed.error);
+    const parsedSpec = parsed.value;
     const provider = this.normalizeProvider(parsedSpec.provider);
     if (
       this.forceUnknownProviders.has(parsedSpec.provider.trim().toLowerCase()) ||
@@ -495,11 +486,8 @@ export class ModelCapability {
     stack: readonly string[],
   ): Promise<ResultType<ModelCapabilityInfo, ModelCapabilityError>> {
     const parsed = parseModelSpecifierResult(spec);
-    const parsedSpec = parsed.match<ParsedModelSpecifier | ModelSpecifierInvalid>({
-      ok: (value) => value,
-      err: (error) => error,
-    });
-    if (ModelSpecifierInvalid.is(parsedSpec)) return Result.err(parsedSpec);
+    if (parsed.isErr()) return Result.err(parsed.error);
+    const parsedSpec = parsed.value;
     const override = this.overrides[spec];
     if (!override) {
       return this.resolveFromRegistryResult(spec);
@@ -525,17 +513,8 @@ export class ModelCapability {
     }
     if (override.inherit) {
       const inherited = await this.resolveWithOverridesResult(override.inherit, [...stack, spec]);
-      const inheritedValue = inherited.match<ModelCapabilityInfo | ModelCapabilityError>({
-        ok: (value) => value,
-        err: (error) => error,
-      });
-      if (
-        ModelSpecifierInvalid.is(inheritedValue) ||
-        ModelCapabilityResolutionFailed.is(inheritedValue)
-      ) {
-        return Result.err(inheritedValue);
-      }
-      base = inheritedValue;
+      if (inherited.isErr()) return Result.err(inherited.error);
+      base = inherited.value;
     }
 
     const mergedContext = override.limit?.context ?? base?.limit.context;
@@ -553,23 +532,13 @@ export class ModelCapability {
       baseCost: base?.cost,
       patch: override.cost,
     });
-    const cost = mergedCost.match<ModelCost | undefined | ModelCapabilityResolutionFailed>({
-      ok: (value) => value,
-      err: (error) => error,
-    });
-    if (ModelCapabilityResolutionFailed.is(cost)) return Result.err(cost);
+    if (mergedCost.isErr()) return Result.err(mergedCost.error);
     const mergedModalities = this.mergeModalitiesPatchResult({
       spec,
       baseModalities: base?.modalities,
       patch: override.modalities,
     });
-    const modalities = mergedModalities.match<
-      ModelCapabilityInfo["modalities"] | ModelCapabilityResolutionFailed
-    >({
-      ok: (value) => value,
-      err: (error) => error,
-    });
-    if (ModelCapabilityResolutionFailed.is(modalities)) return Result.err(modalities);
+    if (mergedModalities.isErr()) return Result.err(mergedModalities.error);
 
     return Result.ok({
       provider: parsedSpec.provider,
@@ -580,12 +549,12 @@ export class ModelCapability {
       npm: base?.npm,
       doc: base?.doc,
       attachment: override.attachment ?? base?.attachment,
-      cost,
+      cost: mergedCost.value,
       limit: {
         context: mergedContext,
         output: override.limit?.output ?? base?.limit.output ?? 0,
       },
-      modalities,
+      modalities: mergedModalities.value,
     });
   }
 

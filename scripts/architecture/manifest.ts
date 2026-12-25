@@ -2108,7 +2108,6 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         ["core-config/v1.ts", "decodeCoreConfigV1ToUniversal"],
         ["core-config/v1.ts", "parseCoreConfigV1ToUniversal"],
         ["core-config/v2.ts", "decodeCoreConfigV2"],
-        ["core-config/v2.ts", "coreConfigV2ToUniversal"],
         ["core-config/v2.ts", "decodeCoreConfigV2ToUniversal"],
         ["core-config/v2.ts", "parseCoreConfigV2ToUniversal"],
         ["core-config/v2.ts", "coreConfigV2ShapeToUniversal"],

@@ -4,7 +4,13 @@ import { Panic, Result } from "better-result";
 
 import { env } from "./env";
 import { createLogger } from "./logging";
-import { isPanic, isRecord, opaqueErrorMessage, settlePromiseResult } from "./runtime-utils";
+import {
+  isPanic,
+  isRecord,
+  opaqueErrorMessage,
+  settlePromiseResult,
+  settleSyncResult,
+} from "./runtime-utils";
 import { redactErrorTextForLog } from "./tagged-error-log";
 
 type FetchInput = Parameters<typeof globalThis.fetch>[0];
@@ -511,20 +517,8 @@ async function consumeSseDebugStream(input: {
   });
   const flushed = await settlePromiseResult(async () => writer?.flush());
   if (flushed.kind === "panic" && deferredPanic === undefined) deferredPanic = flushed.panic;
-  const released = Result.try({
-    try: () => reader.releaseLock(),
-    catch: (cause) => ({ cause }),
-  });
-  const releaseOutcome = released.match<
-    | { readonly kind: "released" }
-    | { readonly kind: "panic"; readonly panic: Panic }
-    | { readonly kind: "failure" }
-  >({
-    ok: () => ({ kind: "released" }),
-    err: ({ cause }) => (isPanic(cause) ? { kind: "panic", panic: cause } : { kind: "failure" }),
-  });
-  if (releaseOutcome.kind === "panic" && deferredPanic === undefined)
-    deferredPanic = releaseOutcome.panic;
+  const released = settleSyncResult(() => reader.releaseLock());
+  if (released.kind === "panic" && deferredPanic === undefined) deferredPanic = released.panic;
   if (deferredPanic !== undefined) throw deferredPanic;
 }
 
@@ -539,20 +533,9 @@ function extractSseData(frame: string): string {
 }
 
 function safeParseJson(text: string): unknown | null {
-  const captured = Result.try({
-    try: () => JSON.parse(text) as unknown,
-    catch: (cause) => ({ cause }),
-  });
-  const outcome = captured.match<
-    | { readonly kind: "value"; readonly restoreValue: () => unknown }
-    | { readonly kind: "panic"; readonly panic: Panic }
-    | { readonly kind: "invalid" }
-  >({
-    ok: (value) => ({ kind: "value", restoreValue: () => value }),
-    err: ({ cause }) => (isPanic(cause) ? { kind: "panic", panic: cause } : { kind: "invalid" }),
-  });
-  if (outcome.kind === "panic") throw outcome.panic;
-  return outcome.kind === "value" ? outcome.restoreValue() : null;
+  const parsed = settleSyncResult(() => JSON.parse(text) as unknown);
+  if (parsed.kind === "panic") throw parsed.panic;
+  return parsed.kind === "value" ? parsed.value : null;
 }
 
 function projectWireDebugEventType(value: Record<string, unknown> | null): string | null {

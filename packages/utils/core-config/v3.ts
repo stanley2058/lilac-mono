@@ -663,12 +663,6 @@ export function parseCoreConfigV3ToUniversal(
   options?: CoreConfigParseOptions,
 ): UniversalCoreConfig {
   const result = decodeCoreConfigV3ToUniversal(raw, options);
-  const resolved = result.match<
-    { readonly value: UniversalCoreConfig } | { readonly error: CoreConfigV3Invalid }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw resolved.error.cause;
-  return resolved.value;
+  if (result.isErr()) throw result.error.cause;
+  return result.value;
 }

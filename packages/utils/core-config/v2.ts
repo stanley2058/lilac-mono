@@ -1958,24 +1958,13 @@ function subagentsV2ToUniversal(
   };
 }
 
-function coreConfigV2ToUniversal(
-  parsed: ParsedCoreConfigV2,
-  raw: unknown,
-  options?: CoreConfigParseOptions,
-): UniversalCoreConfig {
-  return coreConfigV2ShapeToUniversal(parsed, raw, options, subagentsV2ToUniversal);
-}
-
 export function decodeCoreConfigV2ToUniversal(
   raw: unknown,
   options?: CoreConfigParseOptions,
 ): ResultType<UniversalCoreConfig, CoreConfigV2Invalid> {
-  const parsed = decodeCoreConfigV2(raw);
-  const continueDecode = parsed.match<() => ResultType<UniversalCoreConfig, CoreConfigV2Invalid>>({
-    ok: (value) => () => Result.ok(coreConfigV2ToUniversal(value, raw, options)),
-    err: (error) => () => Result.err(error),
-  });
-  return continueDecode();
+  return decodeCoreConfigV2(raw).map((parsed) =>
+    coreConfigV2ShapeToUniversal(parsed, raw, options, subagentsV2ToUniversal),
+  );
 }
 
 export function parseCoreConfigV2ToUniversal(
@@ -1983,12 +1972,6 @@ export function parseCoreConfigV2ToUniversal(
   options?: CoreConfigParseOptions,
 ): UniversalCoreConfig {
   const result = decodeCoreConfigV2ToUniversal(raw, options);
-  const resolved = result.match<
-    { readonly value: UniversalCoreConfig } | { readonly error: CoreConfigV2Invalid }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw resolved.error.cause;
-  return resolved.value;
+  if (result.isErr()) throw result.error.cause;
+  return result.value;
 }

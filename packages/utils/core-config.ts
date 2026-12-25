@@ -4,7 +4,13 @@ import fs from "node:fs/promises";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import { env } from "./env";
-import { capturePromiseResult, captureResultOutcome, errorMessage, isPanic } from "./runtime-utils";
+import {
+  capturePromiseResult,
+  captureResultOutcome,
+  errorMessage,
+  isPanic,
+  settleSyncResult,
+} from "./runtime-utils";
 import { createLogger } from "./logging";
 import { formatModelProviderOptionWarning } from "./model-provider-option-validation";
 import { configureOpenAICompatibleServers } from "./openai-compatible-servers";
@@ -151,42 +157,22 @@ export class CoreConfigYamlInvalid extends TaggedError("CoreConfigYamlInvalid")<
 }> {}
 
 export function decodeCoreConfigYaml(raw: string): ResultType<unknown, CoreConfigYamlInvalid> {
-  const captured = Result.try({
-    try: () => Bun.YAML.parse(raw),
-    catch: (cause) => ({ cause }),
-  });
-  const outcome = captured.match<
-    | { readonly kind: "result"; readonly result: ResultType<unknown, CoreConfigYamlInvalid> }
-    | { readonly kind: "panic"; readonly panic: import("better-result").Panic }
-  >({
-    ok: (value) => ({ kind: "result", result: Result.ok(value) }),
-    err: ({ cause }) =>
-      isPanic(cause)
-        ? { kind: "panic", panic: cause }
-        : {
-            kind: "result",
-            result: Result.err(
-              new CoreConfigYamlInvalid({
-                cause,
-                message: `Failed to parse core-config.yaml: ${errorMessage(cause)}`,
-              }),
-            ),
-          },
-  });
-  if (outcome.kind === "panic") throw outcome.panic;
-  return outcome.result;
+  const parsed = settleSyncResult(() => Bun.YAML.parse(raw));
+  if (parsed.kind === "panic") throw parsed.panic;
+  if (parsed.kind === "value") return Result.ok(parsed.value);
+  const cause = parsed.restoreCause();
+  return Result.err(
+    new CoreConfigYamlInvalid({
+      cause,
+      message: `Failed to parse core-config.yaml: ${errorMessage(cause)}`,
+    }),
+  );
 }
 
 export function readCoreConfigVersion(raw: unknown): CoreConfigVersion {
   const result = readCoreConfigVersionResult(raw);
-  const resolved = result.match<
-    { readonly value: CoreConfigVersion } | { readonly error: CoreConfigVersionInvalid }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
+  if (result.isErr()) throw new Error(result.error.message);
+  return result.value;
 }
 
 export function parseCoreConfigResult(
@@ -220,22 +206,8 @@ export async function parseCoreConfig(
   options?: CoreConfigParseOptions,
 ): Promise<CoreConfig> {
   const result = parseCoreConfigResult(raw, options);
-  const resolved = result.match<
-    | { readonly value: CoreConfig }
-    | {
-        readonly error:
-          | CoreConfigVersionInvalid
-          | CoreConfigMustBeObject
-          | CoreConfigV1Invalid
-          | CoreConfigV2Invalid
-          | CoreConfigV3Invalid;
-      }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw projectLegacyCoreConfigFailure(resolved.error);
-  return resolved.value;
+  if (result.isErr()) throw projectLegacyCoreConfigFailure(result.error);
+  return result.value;
 }
 
 function projectLegacyCoreConfigFailure(
@@ -313,24 +285,10 @@ export async function getCoreConfig(options?: { forceReload?: boolean }): Promis
   const beforePrompts = (await promptWorkspaceSignature()).fingerprint;
   const raw = await Bun.file(filePath).text();
   const decoded = decodeCoreConfigYaml(raw);
-  const decodedValue = decoded.match<unknown | CoreConfigYamlInvalid>({
-    ok: (value) => value,
-    err: (error) => error,
-  });
-  if (CoreConfigYamlInvalid.is(decodedValue)) throw new Error(decodedValue.message);
-  const parsed = parseCoreConfigResult(decodedValue);
-  const cfg = parsed.match<
-    | CoreConfig
-    | CoreConfigVersionInvalid
-    | CoreConfigMustBeObject
-    | CoreConfigV1Invalid
-    | CoreConfigV2Invalid
-    | CoreConfigV3Invalid
-  >({
-    ok: (value) => value,
-    err: (error) => error,
-  });
-  if (TaggedError.is(cfg)) throw projectLegacyCoreConfigFailure(cfg);
+  if (decoded.isErr()) throw new Error(decoded.error.message);
+  const parsed = parseCoreConfigResult(decoded.value);
+  if (parsed.isErr()) throw projectLegacyCoreConfigFailure(parsed.error);
+  const cfg = parsed.value;
 
   // Creates missing prompt files from templates.
   const built = await buildAgentSystemPrompt();

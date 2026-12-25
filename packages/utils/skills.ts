@@ -462,24 +462,17 @@ export async function discoverSkills(params: {
 
       // Read a prefix large enough to include YAML frontmatter.
       const rawPrefix = await readTextPrefixResult(skillPath, 64 * 1024);
-      const raw = rawPrefix.match<string | SkillFilesystemError | SkillReadAndCleanupFailed>({
-        ok: (value) => value,
-        err: (error) => error,
-      });
-      if (SkillFilesystemError.is(raw) || SkillReadAndCleanupFailed.is(raw)) {
-        warnings.push({ location: skillPath, message: `read failed: ${raw.message}` });
+      if (rawPrefix.isErr()) {
+        warnings.push({ location: skillPath, message: `read failed: ${rawPrefix.error.message}` });
         continue;
       }
 
-      const parsedResult = parseSkillMarkdownResult(raw);
-      const parsed = parsedResult.match<ParsedSkillFile | SkillMarkdownInvalid>({
-        ok: (value) => value,
-        err: (error) => error,
-      });
-      if (SkillMarkdownInvalid.is(parsed)) {
-        warnings.push({ location: skillPath, message: parsed.message });
+      const parsedResult = parseSkillMarkdownResult(rawPrefix.value);
+      if (parsedResult.isErr()) {
+        warnings.push({ location: skillPath, message: parsedResult.error.message });
         continue;
       }
+      const parsed = parsedResult.value;
 
       const nameErrors = validateSkillName(parsed.name);
       for (const err of nameErrors) {

@@ -69,12 +69,6 @@ export function findWorkspaceRootResult(
 
 export function findWorkspaceRoot(startDir = process.cwd()): string {
   const result = findWorkspaceRootResult(startDir);
-  const resolved = result.match<
-    { readonly value: string } | { readonly error: WorkspaceRootNotFound }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
+  if (result.isErr()) throw new Error(result.error.message);
+  return result.value;
 }

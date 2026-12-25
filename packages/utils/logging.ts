@@ -278,13 +278,9 @@ function sanitizeFieldSegment(value: string): string {
 }
 
 function safeJsonStringify(value: unknown): string {
-  const captured = Result.try({
-    try: () => JSON.stringify(value) ?? "[unsupported]",
-    catch: (cause) => ({ cause }),
-  });
-  const outcome = captureResultOutcome(captured);
-  if (!outcome.ok && isPanic(outcome.error.cause)) throw outcome.error.cause;
-  return outcome.ok ? outcome.value : "[unserializable]";
+  const encoded = settleSyncResult(() => JSON.stringify(value) ?? "[unsupported]");
+  if (encoded.kind === "panic") throw encoded.panic;
+  return encoded.kind === "value" ? encoded.value : "[unserializable]";
 }
 
 function addNormalizedArgFields(target: OpenObserveRecord, index: number, value: unknown): void {

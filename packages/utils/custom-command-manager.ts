@@ -152,21 +152,13 @@ async function importCustomCommandModule(params: {
 }): Promise<
   ResultType<CustomCommandModule, CustomCommandImportError | CustomCommandExecuteMissingError>
 > {
-  const captured = (
-    await Result.tryPromise({
-      try: async () =>
-        decodeCustomCommandModule(await import(pathToFileURL(params.entrypointPath).href)),
-      catch: captureError,
-    })
-  ).match<
-    | { readonly kind: "success"; readonly commandModule: CustomCommandModule | null }
-    | { readonly kind: "failure"; readonly failure: Error }
-  >({
-    ok: (commandModule) => ({ kind: "success", commandModule }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
+  const captured = await Result.tryPromise({
+    try: async () =>
+      decodeCustomCommandModule(await import(pathToFileURL(params.entrypointPath).href)),
+    catch: captureError,
   });
-  if (captured.kind === "failure") {
-    const caught = captured.failure;
+  if (captured.isErr()) {
+    const caught = captured.error.cause;
     if (isPanic(caught)) throw caught;
     const cause = opaqueErrorCause(caught, "Opaque custom-command import failure");
     return Result.err(
@@ -177,7 +169,7 @@ async function importCustomCommandModule(params: {
       }),
     );
   }
-  if (captured.commandModule) return Result.ok(captured.commandModule);
+  if (captured.value) return Result.ok(captured.value);
   return Result.err(
     new CustomCommandExecuteMissingError({
       ...params,
@@ -241,20 +233,12 @@ async function settleCustomCommand(params: {
     CustomCommandExecuteRejectedError | CustomCommandResultInvalidError
   >
 > {
-  const captured = (
-    await Result.tryPromise({
-      try: async () => decodeCustomCommandResult(await params.run()),
-      catch: captureError,
-    })
-  ).match<
-    | { readonly kind: "success"; readonly value: CustomCommandResult | null }
-    | { readonly kind: "failure"; readonly failure: Error }
-  >({
-    ok: (value) => ({ kind: "success", value }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
+  const captured = await Result.tryPromise({
+    try: async () => decodeCustomCommandResult(await params.run()),
+    catch: captureError,
   });
-  if (captured.kind === "failure") {
-    const caught = captured.failure;
+  if (captured.isErr()) {
+    const caught = captured.error.cause;
     if (isPanic(caught)) throw caught;
     const cause = opaqueErrorCause(caught, "Opaque custom-command rejection");
     return Result.err(
