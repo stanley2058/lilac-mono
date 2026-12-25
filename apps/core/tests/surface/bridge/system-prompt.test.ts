@@ -10,12 +10,10 @@ it("puts basePrompt before the workspace prompt for Codex", () => {
     resolved: resolveModelRef(cfg, { model: "codex/gpt-6.2-sol" }, "test"),
     requestClient: "native",
     runProfile: "primary",
-    editingToolMode: "apply_patch",
     skillsSection: null,
     additionalSessionPrompts: [],
     messages: [],
     safetyMode: "trusted",
-    sessionId: "channel",
   });
   expect(prompt).toStartWith("Base prompt\n\nWorkspace prompt");
   expect(prompt.split("Base prompt")).toHaveLength(2);
@@ -28,12 +26,10 @@ it("adds output instructions for the requesting surface", () => {
     cfg,
     resolved,
     runProfile: "primary" as const,
-    editingToolMode: "apply_patch" as const,
     skillsSection: null,
     additionalSessionPrompts: [],
     messages: [],
     safetyMode: "trusted" as const,
-    sessionId: "channel",
   };
   const discord = buildAgentRunSystemPrompt({ ...input, requestClient: "discord" });
   expect(discord).toContain("Do not put links in Markdown tables. Use a list instead");

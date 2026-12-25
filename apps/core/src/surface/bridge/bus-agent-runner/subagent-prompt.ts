@@ -110,7 +110,6 @@ export function selectWorkspaceSystemPrompt(params: {
 type SystemPromptProfileParams = {
   baseSystemPrompt: string;
   skillsSection?: string | null;
-  activeEditingTool?: "apply_patch" | "edit_file" | null;
 } & (
   | { readonly profile: "primary"; readonly profileConfig?: never; readonly conversation?: never }
   | {

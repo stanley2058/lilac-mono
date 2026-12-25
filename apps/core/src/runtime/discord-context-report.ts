@@ -193,12 +193,10 @@ export function createDiscordContextReportProvider(params: {
       cfg: request.config,
       runProfile: "primary",
       resolved,
-      editingToolMode,
       skillsSection,
       additionalSessionPrompts,
       messages: request.messages,
       safetyMode,
-      sessionId: request.sessionId,
     });
 
     const subagents = request.config.agent.subagents;

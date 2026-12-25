@@ -4495,21 +4495,16 @@ export async function startBusAgentRunner(params: {
             nowMs: Date.now(),
           });
 
-          const buildSystemPrompt = (
-            resolved: ResolvedModelRef,
-            editingToolMode: ReturnType<typeof resolveEditingToolMode>,
-          ): string =>
+          const buildSystemPrompt = (resolved: ResolvedModelRef): string =>
             buildAgentRunSystemPrompt({
               cfg,
               runProfile,
               requestClient: next.requestClient,
               resolved,
-              editingToolMode,
               skillsSection,
               additionalSessionPrompts,
               messages: next.messages,
               safetyMode,
-              sessionId: next.sessionId,
               ...(subagentConversation ? { subagentConversation } : {}),
             });
 
@@ -4653,7 +4648,7 @@ export async function startBusAgentRunner(params: {
                 resolved.reasoningDisplay ??
                 workflowPolicy?.resolvedModelRequest.reasoningDisplay ??
                 cfg.agent.reasoningDisplay,
-              systemPrompt: buildSystemPrompt(resolved, editingToolMode),
+              systemPrompt: buildSystemPrompt(resolved),
               sessionId,
               blobStore: params.blobStore,
             });
