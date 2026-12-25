@@ -224,6 +224,77 @@ describe("Discord request attachment blob composition", () => {
     expect(JSON.stringify(parts)).toContain("notes.txt");
   });
 
+  it("keeps an attachment with no declared or inferable type after sniffing it", async () => {
+    globalThis.fetch = respondWith(new TextEncoder().encode("FROM oven/bun"), "text/plain");
+    const parts: Parameters<typeof appendDiscordAttachmentsToUserContent>[0] = [];
+
+    await appendDiscordAttachmentsToUserContent(
+      parts,
+      [{ url: "https://cdn.discordapp.com/attachments/1/2/Dockerfile", filename: "Dockerfile" }],
+      createDiscordAttachmentState({ inlineFileData: true }),
+    );
+
+    expect(parts).toEqual([
+      { type: "text", text: expect.stringMatching(/filename="Dockerfile".*\nFROM oven\/bun$/u) },
+    ]);
+  });
+
+  describe("media that cannot be inlined", () => {
+    const image = {
+      url: "https://cdn.discordapp.com/attachments/1/2/image.png",
+      filename: "image.png",
+      mimeType: "image/png",
+    };
+
+    async function inlineAttachments(
+      attachments: Parameters<typeof appendDiscordAttachmentsToUserContent>[1],
+    ) {
+      const parts: Parameters<typeof appendDiscordAttachmentsToUserContent>[0] = [];
+      const state = createDiscordAttachmentState({ inlineFileData: true });
+      await appendDiscordAttachmentsToUserContent(parts, attachments, state);
+      return parts;
+    }
+
+    it("notes a declared or inferred image whose download fails", async () => {
+      globalThis.fetch = (async () =>
+        new Response("gone", { status: 404 })) as unknown as typeof fetch;
+
+      const parts = await inlineAttachments([image, { ...image, mimeType: undefined }]);
+
+      const note = {
+        type: "text" as const,
+        text: expect.stringMatching(/image\.png.*\n\(attachment could not be inlined/u),
+      };
+      expect(parts).toEqual([note, note]);
+    });
+
+    it("notes an oversized image without downloading it", async () => {
+      let fetches = 0;
+      globalThis.fetch = (async () => {
+        fetches += 1;
+        return new Response(PNG_BYTES);
+      }) as unknown as typeof fetch;
+
+      const parts = await inlineAttachments([{ ...image, size: 26 * 1024 * 1024 }]);
+
+      expect(parts).toEqual([
+        { type: "text", text: expect.stringContaining("(attachment too large to inline") },
+      ]);
+      expect(fetches).toBe(0);
+    });
+
+    it("notes the image that passes the total size limit and keeps the earlier ones", async () => {
+      const bytes = new Uint8Array(20 * 1024 * 1024);
+      globalThis.fetch = (async () => new Response(bytes)) as unknown as typeof fetch;
+
+      const parts = await inlineAttachments(
+        ["a", "b", "c"].map((name) => ({ ...image, url: `${image.url}?${name}` })),
+      );
+
+      expect(parts.map((part) => part.type)).toEqual(["file", "file", "text"]);
+    });
+  });
+
   it("passes structured resources from stored projections to the request bus unchanged", async () => {
     const resource = {
       type: "resource" as const,

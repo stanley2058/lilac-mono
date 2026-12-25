@@ -2911,6 +2911,23 @@ describe("conversation thread store", () => {
     expect(fetchCalls).toBe(0);
   });
 
+  it("omits unsupported utility media that has no declared type", async () => {
+    using _fetch = stubFetch(
+      async () => new Response(Buffer.from("%PDF-1.7\n"), { headers: { "content-type": "" } }),
+    );
+    const message = diagramSummaryInput.messages[0]!;
+    const url = "https://cdn.discordapp.com/attachments/1/2/scan";
+    const messages = await buildThreadSummaryModelMessages({
+      ...diagramSummaryInput,
+      messages: [{ ...message, attachments: [{ id: "a1", url, filename: "scan" }] }],
+      capability: null,
+    });
+    expect(multipartUserContent(messages)[2]).toEqual({
+      type: "text",
+      text: expect.stringContaining('filename="scan" mime="application/pdf"'),
+    });
+  });
+
   it("encodes inline file bytes as base64 and leaves other parts unchanged", () => {
     const bytes = new Uint8Array([0, 1, 2, 3, 4, 250, 251, 252]).subarray(2, 6);
     const text = { type: "text" as const, text: "See this diagram" };

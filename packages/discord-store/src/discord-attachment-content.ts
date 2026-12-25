@@ -346,6 +346,35 @@ async function resolveOwnedFileData(input: {
   return bytes;
 }
 
+async function appendMediaAttachment(input: {
+  parts: Exclude<UserContent, string>;
+  state: DiscordAttachmentState;
+  url: URL;
+  attachment: DiscordAttachmentMeta;
+  mediaType: string;
+}): Promise<void> {
+  const { parts, state, url, attachment, mediaType } = input;
+  const { filename, size } = attachment;
+  const pushNote = (note: string) => {
+    const header = formatAttachmentHeader({ url, filename, mimeType: mediaType, size });
+    parts.push({ type: "text", text: `${header}\n${note}` });
+  };
+  const inlined = state.ownBlob !== undefined || state.inlineFileData;
+  if (inlined && size !== undefined && size > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
+    pushNote("(attachment too large to inline; fetch via URL)");
+    return;
+  }
+  const data = await Result.tryPromise({
+    try: () => resolveOwnedFileData({ state, url, mediaType, filename }),
+    catch: captureError,
+  });
+  if (data.isErr()) {
+    pushNote("(attachment could not be inlined; fetch via URL)");
+    return;
+  }
+  parts.push({ type: "file", data: data.value, filename, mediaType });
+}
+
 export async function appendDiscordAttachmentsToUserContent(
   parts: Exclude<UserContent, string>,
   attachments: readonly DiscordAttachmentMeta[],
@@ -372,32 +401,12 @@ export async function appendDiscordAttachmentsToUserContent(
     // If Discord provides mime type, follow policy without sniffing.
     if (mimeType) {
       if (isImageMimeType(mimeType)) {
-        parts.push({
-          type: "file",
-          data: await resolveOwnedFileData({
-            state,
-            url,
-            mediaType: mimeType,
-            filename: att.filename,
-          }),
-          filename: att.filename,
-          mediaType: mimeType,
-        });
+        await appendMediaAttachment({ parts, state, url, attachment: att, mediaType: mimeType });
         continue;
       }
 
       if (isPdfMimeType(mimeType)) {
-        parts.push({
-          type: "file",
-          data: await resolveOwnedFileData({
-            state,
-            url,
-            mediaType: mimeType,
-            filename: att.filename,
-          }),
-          filename: att.filename,
-          mediaType: mimeType,
-        });
+        await appendMediaAttachment({ parts, state, url, attachment: att, mediaType: mimeType });
         continue;
       }
 
@@ -525,30 +534,16 @@ export async function appendDiscordAttachmentsToUserContent(
     const inferred = bestEffortInferMimeType({ filename: att.filename, url });
 
     if (inferred && isImageMimeType(inferred)) {
-      parts.push({
-        type: "file",
-        data: await resolveOwnedFileData({
-          state,
-          url,
-          mediaType: inferred,
-          filename: att.filename,
-        }),
-        filename: att.filename,
-        mediaType: inferred,
-      });
+      await appendMediaAttachment({ parts, state, url, attachment: att, mediaType: inferred });
       continue;
     }
 
     if (inferred && isPdfMimeType(inferred)) {
-      parts.push({
-        type: "file",
-        data: await resolveOwnedFileData({
-          state,
-          url,
-          mediaType: "application/pdf",
-          filename: att.filename,
-        }),
-        filename: att.filename,
+      await appendMediaAttachment({
+        parts,
+        state,
+        url,
+        attachment: att,
         mediaType: "application/pdf",
       });
       continue;
@@ -768,7 +763,7 @@ export async function appendDiscordAttachmentsToUserContent(
           });
           continue;
         }
-        continue;
+        if (attempt.value.status === "continue") continue;
       }
     }
 
