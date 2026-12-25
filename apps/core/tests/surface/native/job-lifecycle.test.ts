@@ -3,11 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { MockLanguageModelV4 } from "ai/test";
+import { Result } from "better-result";
 
 import type { JobOwner, JobRecord } from "@stanley2058/lilac-execution/jobs/job-domain";
 import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 import {
   createNativeIntegrationFixture,
@@ -226,15 +228,15 @@ describe("rewinding", () => {
 });
 
 describe("native job wakes", () => {
+  const deliver = (h: Awaited<ReturnType<typeof harness>>, wakeId: string) =>
+    h.fixture.runtime.deliverJobWake({
+      wakeId,
+      threadId: h.thread.id,
+      userId: h.thread.starterId,
+      text: "Background job update:\n- dev server exited with code 1",
+    });
   const wake = (h: Awaited<ReturnType<typeof harness>>, wakeId = crypto.randomUUID()) =>
-    integrationValue(
-      h.fixture.runtime.deliverJobWake({
-        wakeId,
-        threadId: h.thread.id,
-        userId: h.thread.starterId,
-        text: "Background job update:\n- dev server exited with code 1",
-      }),
-    );
+    integrationValue(deliver(h, wakeId));
   const idle = (h: Awaited<ReturnType<typeof harness>>) =>
     waitForStore(h.fixture.store, () =>
       h.fixture.store
@@ -316,6 +318,22 @@ describe("native job wakes", () => {
           .match({ ok: (thread) => thread.revision, err: () => 0 }),
       });
       expect(wake(h)).toBe("abandon");
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("keeps the wake for a retry when the store cannot be read", async () => {
+    const h = await harness();
+    const busy = Result.err(nativeFailure("sqlite", "SQLITE_BUSY"));
+    try {
+      for (const method of ["getThreadRecord", "authorizeThread"] as const) {
+        const lookup = spyOn(h.fixture.store, method).mockReturnValueOnce(busy);
+        expect(deliver(h, crypto.randomUUID()).isErr()).toBe(true);
+        lookup.mockRestore();
+      }
+      expect(wake(h)).toBe("accepted");
+      await idle(h);
     } finally {
       await h.close();
     }
