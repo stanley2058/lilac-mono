@@ -950,7 +950,6 @@ describe("Core primary Claude continuation", () => {
     expect(
       secondRuntime.inputEstimateFloor({
         canonicalMessages: secondInput,
-        overlay: [],
         estimateMessagesTokens: (messages) => messages.length * 10,
       }),
     ).toBe(130);

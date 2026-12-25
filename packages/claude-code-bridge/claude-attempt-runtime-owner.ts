@@ -89,7 +89,7 @@ export type ClaudeAttemptRuntimeOwnerState = {
 };
 
 export type ClaudeAttemptRuntimeInputEstimate = {
-  readonly unsynchronizedSuffixAndOverlayEstimate: number;
+  readonly unsynchronizedSuffixEstimate: number;
   readonly storedNativeContextTokens?: number | null;
 };
 
@@ -228,11 +228,11 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
   getNativeInputEstimateFloorResult(
     input: ClaudeAttemptRuntimeInputEstimate,
   ): ResultType<number | null, ClaudeAttemptRuntimeInvalidInput> {
-    const suffixAndOverlayEstimate = input.unsynchronizedSuffixAndOverlayEstimate;
-    if (!Number.isFinite(suffixAndOverlayEstimate) || suffixAndOverlayEstimate < 0) {
+    const suffixEstimate = input.unsynchronizedSuffixEstimate;
+    if (!Number.isFinite(suffixEstimate) || suffixEstimate < 0) {
       return Result.err(
         new ClaudeAttemptRuntimeInvalidInput({
-          message: "Unsynchronized suffix and overlay estimate must be finite and non-negative",
+          message: "Unsynchronized suffix estimate must be finite and non-negative",
         }),
       );
     }
@@ -258,7 +258,7 @@ export class ClaudeAttemptRuntimeOwner<FactoryInputs> {
     }
     const nativeTokens = currentTokens ?? storedTokens ?? null;
     if (nativeTokens === null) return Result.ok(null);
-    const floor = suffixAndOverlayEstimate + nativeTokens;
+    const floor = suffixEstimate + nativeTokens;
     if (!Number.isFinite(floor)) {
       return Result.err(
         new ClaudeAttemptRuntimeInvalidInput({

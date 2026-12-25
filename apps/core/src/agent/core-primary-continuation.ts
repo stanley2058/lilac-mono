@@ -84,7 +84,6 @@ export type CorePrimaryClaudeRuntime = {
   prepareHistoryView(canonicalMessages: readonly ModelMessage[]): ModelMessage[];
   inputEstimateFloor(input: {
     readonly canonicalMessages: readonly ModelMessage[];
-    readonly overlay: readonly ModelMessage[];
     readonly estimateMessagesTokens: (messages: readonly ModelMessage[]) => number;
   }): number | null;
   recordSuccessfulModelCall(canonicalMessages: readonly ModelMessage[]): Promise<void>;
@@ -604,7 +603,7 @@ export function createCorePrimaryClaudeRuntime(input: {
             targetFamily: "claude-code",
           });
         },
-        inputEstimateFloor: ({ canonicalMessages, overlay, estimateMessagesTokens }) => {
+        inputEstimateFloor: ({ canonicalMessages, estimateMessagesTokens }) => {
           const cursor = owner.state.cursor;
           const cursorMatches =
             cursor !== null &&
@@ -627,10 +626,9 @@ export function createCorePrimaryClaudeRuntime(input: {
           }
           return owner.getNativeInputEstimateFloor({
             storedNativeContextTokens,
-            unsynchronizedSuffixAndOverlayEstimate: estimateMessagesTokens([
-              ...canonicalMessages.slice(synchronizedMessageCount),
-              ...overlay,
-            ]),
+            unsynchronizedSuffixEstimate: estimateMessagesTokens(
+              canonicalMessages.slice(synchronizedMessageCount),
+            ),
           });
         },
         recordSuccessfulModelCall: async (canonicalMessages) => {

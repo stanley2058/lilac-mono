@@ -309,12 +309,10 @@ describe("ClaudeAttemptRuntimeOwner", () => {
       factoryInputs: null,
       createCandidate: async () => candidate(fake.run),
     });
-    expect(
-      owner.getNativeInputEstimateFloor({ unsynchronizedSuffixAndOverlayEstimate: 300 }),
-    ).toBeNull();
+    expect(owner.getNativeInputEstimateFloor({ unsynchronizedSuffixEstimate: 300 })).toBeNull();
     expect(
       owner.getNativeInputEstimateFloor({
-        unsynchronizedSuffixAndOverlayEstimate: 300,
+        unsynchronizedSuffixEstimate: 300,
         storedNativeContextTokens: 900,
       }),
     ).toBe(1_200);
@@ -327,7 +325,7 @@ describe("ClaudeAttemptRuntimeOwner", () => {
 
     expect(
       owner.getNativeInputEstimateFloor({
-        unsynchronizedSuffixAndOverlayEstimate: 300,
+        unsynchronizedSuffixEstimate: 300,
         storedNativeContextTokens: 900,
       }),
     ).toBe(550);
@@ -342,12 +340,12 @@ describe("ClaudeAttemptRuntimeOwner", () => {
 
     expect(() =>
       owner.getNativeInputEstimateFloor({
-        unsynchronizedSuffixAndOverlayEstimate: Number.NaN,
+        unsynchronizedSuffixEstimate: Number.NaN,
       }),
-    ).toThrow("Unsynchronized suffix and overlay estimate must be finite and non-negative");
+    ).toThrow("Unsynchronized suffix estimate must be finite and non-negative");
     expect(() =>
       owner.getNativeInputEstimateFloor({
-        unsynchronizedSuffixAndOverlayEstimate: 10,
+        unsynchronizedSuffixEstimate: 10,
         storedNativeContextTokens: -1,
       }),
     ).toThrow("Stored native context tokens must be finite and non-negative");

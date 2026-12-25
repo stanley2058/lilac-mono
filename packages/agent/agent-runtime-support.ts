@@ -225,10 +225,6 @@ export type CanonicalModelCallPreflight = (
   context: TransformMessagesContext,
 ) => void | Promise<void>;
 
-export type BuildEphemeralOverlay = (
-  context: TransformMessagesContext,
-) => readonly ModelMessage[] | Promise<readonly ModelMessage[]>;
-
 export type DecorateRequestPayload = (
   payload: readonly ModelMessage[],
   context: TransformMessagesContext,
@@ -316,7 +312,6 @@ export type AgentOptions<TOOLS extends ToolSet> = {
   prepareFullModelView?: PrepareFullModelView;
   prepareFullBudgetView?: PrepareFullBudgetView;
   canonicalModelCallPreflight?: CanonicalModelCallPreflight;
-  buildEphemeralOverlay?: BuildEphemeralOverlay;
   decorateRequestPayload?: DecorateRequestPayload;
   turnErrorHandler?: TurnErrorHandler;
   turnBoundaryHandler?: TurnBoundaryHandler;

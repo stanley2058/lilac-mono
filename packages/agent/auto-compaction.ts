@@ -6,7 +6,6 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import type {
   AiSdkPiAgentEvent,
-  BuildEphemeralOverlay,
   CanonicalModelCallPreflight,
   DecorateRequestPayload,
   PrepareFullBudgetView,
@@ -1194,7 +1193,6 @@ function computeOverflowRecoveryDecision(params: {
 export type AutoCompactionInputEstimateFloor = (input: {
   readonly canonicalMessages: readonly ModelMessage[];
   readonly preparedFullView: readonly ModelMessage[];
-  readonly overlay: readonly ModelMessage[];
   readonly context: TransformMessagesContext;
   readonly ordinaryModelInputEstimate: number;
   readonly estimateMessagesTokens: (messages: readonly ModelMessage[]) => number;
@@ -1244,9 +1242,6 @@ export type AutoCompactionOptions = {
 
   /** Target-protocol-safe view used only for estimates and compaction. */
   prepareFullBudgetView?: PrepareFullBudgetView;
-
-  /** Builds request-only messages included in estimates and regenerated for payloads. */
-  buildEphemeralOverlay?: BuildEphemeralOverlay;
 
   inputEstimateFloor?: AutoCompactionInputEstimateFloor;
 
@@ -1702,7 +1697,6 @@ type CompactCanonicalMessagesResult = {
 async function compactCanonicalMessages(options: {
   canonicalMessages: readonly ModelMessage[];
   prepareFullModelView: PrepareFullModelView;
-  overlay: readonly ModelMessage[];
   context: TransformMessagesContext;
   budget: InputCompactionBudget;
   summaryContextLimit: number;
@@ -1720,10 +1714,11 @@ async function compactCanonicalMessages(options: {
 }): Promise<ResultType<CompactCanonicalMessagesResult | null, AutoCompactionFailed>> {
   const fixedTokens = await estimateModelInputTokens({ messages: [], context: options.context });
   const availableBudget = options.budget.inputBudget - fixedTokens;
-  const overlayTokens = estimateMessagesTokens(options.overlay);
-  if (overlayTokens >= availableBudget) {
+  if (availableBudget <= 0) {
     return Result.err(
-      autoCompactionFailure(new Error("Ephemeral overlay exceeds the compaction input budget.")),
+      autoCompactionFailure(
+        new Error("System prompt and tools exceed the compaction input budget."),
+      ),
     );
   }
 
@@ -1732,7 +1727,7 @@ async function compactCanonicalMessages(options: {
     0,
     Math.min(
       resolveRetainedTailTokenCap(availableBudget, options.keepRecentTokens),
-      availableBudget - overlayTokens - options.verbatimInput.tokens - summaryRoom,
+      availableBudget - options.verbatimInput.tokens - summaryRoom,
     ),
   );
 
@@ -1780,7 +1775,7 @@ async function compactCanonicalMessages(options: {
       })),
     );
     const keptTokens = await estimateModelInputTokens({
-      messages: [...transformedSuffix, ...options.overlay],
+      messages: transformedSuffix,
       context: options.context,
     });
     if (retainedTokenCap > 0 && keptTokens + summaryRoom > options.budget.inputBudget) {
@@ -1819,14 +1814,14 @@ async function compactCanonicalMessages(options: {
       : [summaryMessage, ...transformedSuffix];
     let usesServerCompaction = compactedPrefix.serverMessages !== undefined;
     let estimate = await estimateModelInputTokens({
-      messages: [...preparedMessages, ...options.overlay],
+      messages: preparedMessages,
       context: options.context,
     });
     if (estimate > options.budget.inputBudget && usesServerCompaction) {
       usesServerCompaction = false;
       preparedMessages = [summaryMessage, ...transformedSuffix];
       estimate = await estimateModelInputTokens({
-        messages: [...preparedMessages, ...options.overlay],
+        messages: preparedMessages,
         context: options.context,
       });
     }
@@ -1841,7 +1836,7 @@ async function compactCanonicalMessages(options: {
       summaryMessage = buildCompactionSummaryMessage(summary);
       preparedMessages = [summaryMessage, ...transformedSuffix];
       estimate = await estimateModelInputTokens({
-        messages: [...preparedMessages, ...options.overlay],
+        messages: preparedMessages,
         context: options.context,
       });
     }
@@ -2116,7 +2111,6 @@ export async function attachAutoCompaction(
   const resolveInputEstimate = async (input: {
     readonly canonicalMessages: readonly ModelMessage[];
     readonly preparedFullView: readonly ModelMessage[];
-    readonly overlay: readonly ModelMessage[];
     readonly context: TransformMessagesContext;
   }): Promise<
     ResultType<
@@ -2129,7 +2123,7 @@ export async function attachAutoCompaction(
     >
   > => {
     const ordinary = await estimateModelInputTokens({
-      messages: [...input.preparedFullView, ...input.overlay],
+      messages: input.preparedFullView,
       context: input.context,
     });
     if (!options.inputEstimateFloor) {
@@ -2171,17 +2165,12 @@ export async function attachAutoCompaction(
     // Provider rejection recovery may intentionally repair canonical server-compaction artifacts.
     // Let the agent refresh from that repaired canonical state before making further decisions.
     if (agent.state.messages !== canonicalReference) return;
-    const overlay = options.buildEphemeralOverlay
-      ? await options.buildEphemeralOverlay(context)
-      : [];
-    const fullBudgetView = [...maybeTransformed, ...overlay];
     // Model-view transforms may omit media for transport safety. That is not
     // evidence of token pressure: only provider usage, text fallback estimates,
     // or an actual context overflow may schedule transcript compaction.
     const inputEstimateResult = await resolveInputEstimate({
       canonicalMessages,
       preparedFullView: maybeTransformed,
-      overlay,
       context,
     });
     const inputEstimateOutcome = resultOutcome(inputEstimateResult);
@@ -2249,7 +2238,7 @@ export async function attachAutoCompaction(
     if (compactableMessages.length === 0) return;
 
     const pendingReason = pendingCompactionReason;
-    const estimatedFullViewTokens = estimateMessagesTokens(fullBudgetView);
+    const estimatedFullViewTokens = estimateMessagesTokens(maybeTransformed);
     const floorAwareFullViewTokens =
       inputEstimate.floor === null ? estimatedFullViewTokens : inputEstimate.effective;
     const activeBudget = resolveActiveCompactionBudget({
@@ -2267,7 +2256,7 @@ export async function attachAutoCompaction(
     const newestInput = await selectNewestInput({
       canonicalMessages: compactableMessages,
       prepareFullModelView: prepareBudgetBase,
-      requestOnlyMessages: [...overlay, ...preparedTrailer],
+      requestOnlyMessages: preparedTrailer,
       context,
       inputBudget: activeBudget.inputBudget,
       keepRecentTokens,
@@ -2366,7 +2355,6 @@ export async function attachAutoCompaction(
         const compactionResult = await compactCanonicalMessages({
           canonicalMessages: compactableMessages,
           prepareFullModelView: prepareBudgetBase,
-          overlay,
           context,
           budget: contentBudget,
           summaryContextLimit,
@@ -2408,14 +2396,9 @@ export async function attachAutoCompaction(
         if (!replaced.ok) return signalAutoCompactionHost(autoCompactionFailure(replaced.error));
         lastTurnInputTokens = null;
 
-        const refreshedOverlay = options.buildEphemeralOverlay
-          ? await options.buildEphemeralOverlay(context)
-          : [];
-        const refreshedFullView = [...preparedCompacted, ...refreshedOverlay];
         const refreshedInputEstimateResult = await resolveInputEstimate({
           canonicalMessages: compacted,
           preparedFullView: preparedCompacted,
-          overlay: refreshedOverlay,
           context,
         });
         const refreshedInputEstimateOutcome = resultOutcome(refreshedInputEstimateResult);
@@ -2431,7 +2414,7 @@ export async function attachAutoCompaction(
           pendingCompactionReason = null;
         }
 
-        const refreshedMessageEstimate = estimateMessagesTokens(refreshedFullView);
+        const refreshedMessageEstimate = estimateMessagesTokens(preparedCompacted);
         const refreshedEventEstimate =
           refreshedInputEstimate.floor === null
             ? refreshedMessageEstimate
@@ -2481,7 +2464,6 @@ export async function attachAutoCompaction(
   agent.setPrepareFullModelView(preparePayloadModelView);
   agent.setPrepareFullBudgetView(preparePreparedModelView);
   agent.setCanonicalModelCallPreflight(canonicalModelCallPreflight);
-  agent.setBuildEphemeralOverlay(options.buildEphemeralOverlay);
   agent.setDecorateRequestPayload(options.decorateRequestPayload);
   agent.setTurnErrorHandler(turnErrorHandler);
 
@@ -2490,7 +2472,6 @@ export async function attachAutoCompaction(
     agent.setPrepareFullModelView(options.prepareFullModelView);
     agent.setPrepareFullBudgetView(options.prepareFullBudgetView);
     agent.setCanonicalModelCallPreflight(undefined);
-    agent.setBuildEphemeralOverlay(options.buildEphemeralOverlay);
     agent.setDecorateRequestPayload(options.decorateRequestPayload);
     agent.setTurnErrorHandler(options.baseTurnErrorHandler);
   };

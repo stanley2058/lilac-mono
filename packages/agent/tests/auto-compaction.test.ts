@@ -1990,7 +1990,7 @@ describe("auto-compaction internals", () => {
     expect(agent.state.messages[0]?.content).toContain("<context-compaction>");
   });
 
-  it("summarizes an expanding prepared prefix while preserving the canonical suffix and excluding overlays and decoration", async () => {
+  it("summarizes an expanding prepared prefix while preserving the canonical suffix and excluding decoration", async () => {
     let summaryPrompt = "";
     const summaryModel = new MockLanguageModelV4({
       doStream: async ({ prompt }) => {
@@ -2007,9 +2007,7 @@ describe("auto-compaction internals", () => {
       content: "latest canonical request",
       providerOptions: { test: { canonical: true } },
     };
-    let overlayRevision = 0;
     let seamCanonical: readonly ModelMessage[] = [];
-    let seamFullBudgetView: readonly ModelMessage[] = [];
     const agent = new AiSdkPiAgent({
       system: "test",
       model: mainModel,
@@ -2018,9 +2016,8 @@ describe("auto-compaction internals", () => {
         { role: "user", content: `old request ${"a".repeat(50_000)}` },
         { role: "assistant", content: `CANONICAL_UNPRUNED_${"b".repeat(8_000)}` },
       ],
-      prepareModelCall: ({ canonicalMessages, fullBudgetView, runtime, payload }) => {
+      prepareModelCall: ({ canonicalMessages, runtime, payload }) => {
         seamCanonical = canonicalMessages;
-        seamFullBudgetView = fullBudgetView;
         return { runtime, payload };
       },
     });
@@ -2042,10 +2039,6 @@ describe("auto-compaction internals", () => {
             { role: "assistant", content: "PREPARED_PRUNED_PART_TWO" },
           ];
         }),
-      buildEphemeralOverlay: () => {
-        overlayRevision += 1;
-        return [{ role: "user", content: `EPHEMERAL_OVERLAY_${overlayRevision}` }];
-      },
       decorateRequestPayload: (payload) => {
         const last = payload.at(-1);
         if (last?.role !== "user") return [...payload];
@@ -2065,74 +2058,16 @@ describe("auto-compaction internals", () => {
     expect(summaryPrompt).toContain("PREPARED_PRUNED_PART_ONE");
     expect(summaryPrompt).toContain("PREPARED_PRUNED_PART_TWO");
     expect(summaryPrompt).not.toContain("CANONICAL_UNPRUNED");
-    expect(summaryPrompt).not.toContain("EPHEMERAL_OVERLAY");
     expect(JSON.stringify(seamCanonical[0])).toContain("Prepared prefix summary.");
     expect(seamCanonical[1]).toEqual(latest);
-    expect(JSON.stringify(seamFullBudgetView)).toContain("EPHEMERAL_OVERLAY");
     expect(agent.state.messages[1]).toEqual(latest);
     expect(JSON.stringify(agent.state.messages)).not.toContain("PREPARED_PRUNED");
-    expect(JSON.stringify(agent.state.messages)).not.toContain("EPHEMERAL_OVERLAY");
     expect(JSON.stringify(agent.state.messages)).not.toContain("finalDecoration");
     const payload = JSON.stringify(mainModel.doStreamCalls[0]?.prompt);
-    expect(payload).toContain(`EPHEMERAL_OVERLAY_${overlayRevision}`);
     expect(payload).toContain("finalDecoration");
   });
 
-  it("includes the current overlay in preflight estimates without summarizing or persisting it", async () => {
-    let summaryCalls = 0;
-    const summaryModel = new MockLanguageModelV4({
-      doStream: async ({ prompt }) => {
-        summaryCalls += 1;
-        expect(JSON.stringify(prompt)).not.toContain("OVERLAY_BUDGET_PRESSURE");
-        return summaryResponse("Overlay-aware summary.");
-      },
-    });
-    const mainModel = new MockLanguageModelV4({
-      doStream: async () => summaryResponse("done"),
-    });
-    let overlayRevision = 0;
-    const agent = new AiSdkPiAgent({
-      system: "test",
-      model: mainModel,
-      modelSpecifier: "test/main",
-      messages: [
-        { role: "user", content: `older ${"a".repeat(3_000)}` },
-        { role: "assistant", content: `answer ${"b".repeat(2_000)}` },
-      ],
-    });
-    const detach = await attachAutoCompaction(agent, {
-      model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
-      summaryModel,
-      thresholdInputSource: "transcript-estimate",
-      keepRecentTurns: 1,
-      keepRecentTokens: 100,
-      resolveContextLimit: async () => ({ context: 6_000, output: 2_000 }),
-      buildEphemeralOverlay: () => {
-        overlayRevision += 1;
-        return [
-          {
-            role: "user",
-            content: `OVERLAY_BUDGET_PRESSURE_${overlayRevision}_${"x".repeat(12_000)}`,
-          },
-        ];
-      },
-    });
-
-    try {
-      await agent.prompt("latest");
-    } finally {
-      detach();
-    }
-
-    expect(summaryCalls).toBe(1);
-    expect(JSON.stringify(agent.state.messages)).not.toContain("OVERLAY_BUDGET_PRESSURE");
-    expect(JSON.stringify(mainModel.doStreamCalls[0]?.prompt)).toContain(
-      `OVERLAY_BUDGET_PRESSURE_${overlayRevision}`,
-    );
-  });
-
-  it("uses an input estimate floor to trigger compaction and re-evaluates it with a fresh overlay", async () => {
+  it("uses an input estimate floor to trigger compaction and re-evaluates it afterwards", async () => {
     let summaryCalls = 0;
     const summaryModel = new MockLanguageModelV4({
       doStream: async () => {
@@ -2152,13 +2087,11 @@ describe("auto-compaction internals", () => {
         { role: "assistant", content: `older answer ${"b".repeat(6_000)}` },
       ],
     });
-    let overlayRevision = 0;
     const floorCalls: Array<{
       readonly canonicalCount: number;
       readonly preparedCount: number;
-      readonly overlay: string;
       readonly ordinaryEstimate: number;
-      readonly suffixAndOverlayEstimate: number;
+      readonly suffixEstimate: number;
     }> = [];
     let startEstimate = 0;
     let endEstimate = 0;
@@ -2170,14 +2103,9 @@ describe("auto-compaction internals", () => {
       keepRecentTurns: 1,
       keepRecentTokens: 100,
       resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
-      buildEphemeralOverlay: () => {
-        overlayRevision += 1;
-        return [{ role: "user", content: `FLOOR_OVERLAY_${overlayRevision}` }];
-      },
       inputEstimateFloor: ({
         canonicalMessages,
         preparedFullView,
-        overlay,
         context,
         ordinaryModelInputEstimate,
         estimateMessagesTokens,
@@ -2186,12 +2114,8 @@ describe("auto-compaction internals", () => {
         floorCalls.push({
           canonicalCount: canonicalMessages.length,
           preparedCount: preparedFullView.length,
-          overlay: JSON.stringify(overlay),
           ordinaryEstimate: ordinaryModelInputEstimate,
-          suffixAndOverlayEstimate: estimateMessagesTokens([
-            ...canonicalMessages.slice(-1),
-            ...overlay,
-          ]),
+          suffixEstimate: estimateMessagesTokens(canonicalMessages.slice(-1)),
         });
         return floorCalls.length === 1 ? 9_000 : 7_000;
       },
@@ -2213,11 +2137,7 @@ describe("auto-compaction internals", () => {
     expect(floorCalls).toHaveLength(2);
     expect(floorCalls[0]).toMatchObject({ canonicalCount: 3, preparedCount: 3 });
     expect(floorCalls[0]?.ordinaryEstimate).toBeLessThan(8_000);
-    expect(floorCalls[0]?.suffixAndOverlayEstimate).toBeLessThan(
-      floorCalls[0]?.ordinaryEstimate ?? 0,
-    );
-    expect(floorCalls[0]?.overlay).toContain("FLOOR_OVERLAY_1");
-    expect(floorCalls[1]?.overlay).toContain("FLOOR_OVERLAY_2");
+    expect(floorCalls[0]?.suffixEstimate).toBeLessThan(floorCalls[0]?.ordinaryEstimate ?? 0);
     expect(floorCalls[1]?.ordinaryEstimate).toBeLessThan(7_000);
     expect(startEstimate).toBe(9_000);
     expect(endEstimate).toBe(7_000);

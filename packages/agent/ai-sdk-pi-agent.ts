@@ -131,11 +131,6 @@ export class AiSdkPiAgent<TOOLS extends ToolSet = ToolSet> {
   ): ReturnType<AgentExecutor<TOOLS>["setCanonicalModelCallPreflight"]> {
     return this.executor.setCanonicalModelCallPreflight(...args);
   }
-  setBuildEphemeralOverlay(
-    ...args: Parameters<AgentExecutor<TOOLS>["setBuildEphemeralOverlay"]>
-  ): ReturnType<AgentExecutor<TOOLS>["setBuildEphemeralOverlay"]> {
-    return this.executor.setBuildEphemeralOverlay(...args);
-  }
   setDecorateRequestPayload(
     ...args: Parameters<AgentExecutor<TOOLS>["setDecorateRequestPayload"]>
   ): ReturnType<AgentExecutor<TOOLS>["setDecorateRequestPayload"]> {

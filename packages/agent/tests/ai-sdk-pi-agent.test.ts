@@ -1525,7 +1525,6 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
         return textStream("replacement", "replacement response");
       },
     });
-    let overlayRevision = 0;
     const budgetInputs: Array<{ messages: ModelMessage[]; canonicalStartIndex?: number }> = [];
     const payloadInputs: ModelMessage[][] = [];
     const canonicalBefore: ModelMessage[] = [
@@ -1557,16 +1556,10 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
             : message,
         );
       },
-      buildEphemeralOverlay: () => {
-        overlayRevision += 1;
-        order.push(`overlay-${overlayRevision}`);
-        return [{ role: "user", content: `overlay-${overlayRevision}` }];
-      },
       prepareModelCall: ({ canonicalMessages, fullBudgetView }) => {
         order.push("seam");
         expect(canonicalMessages).toEqual([...canonicalBefore, { role: "user", content: "new" }]);
         expect(JSON.stringify(fullBudgetView)).toContain("old request [budget]");
-        expect(JSON.stringify(fullBudgetView)).toContain("overlay-1");
         return {
           runtime: {
             model: replacementModel,
@@ -1579,7 +1572,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       decorateRequestPayload: (payload) => {
         order.push("decorate");
         const last = payload.at(-1);
-        if (last?.role !== "user") throw new Error("expected overlay user message");
+        if (last?.role !== "user") throw new Error("expected user message");
         return [
           ...payload.slice(0, -1),
           { ...last, providerOptions: { test: { decorated: true } } },
@@ -1589,15 +1582,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
     await agent.prompt("new");
 
-    expect(order).toEqual([
-      "prepare-budget",
-      "overlay-1",
-      "seam",
-      "prepare-suffix",
-      "overlay-2",
-      "decorate",
-      "model",
-    ]);
+    expect(order).toEqual(["prepare-budget", "seam", "prepare-suffix", "decorate", "model"]);
     expect(budgetInputs).toEqual([
       {
         messages: [...canonicalBefore, { role: "user", content: "new" }],
@@ -1608,11 +1593,9 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(originalModel.doStreamCalls).toHaveLength(0);
     expect(replacementModel.doStreamCalls).toHaveLength(1);
     expect(JSON.stringify(replacementModel.doStreamCalls[0]?.prompt)).not.toContain("old request");
-    expect(JSON.stringify(replacementModel.doStreamCalls[0]?.prompt)).toContain("overlay-2");
     expect(replacementModel.doStreamCalls[0]?.prompt.at(-1)?.providerOptions).toEqual({
       test: { decorated: true },
     });
-    expect(JSON.stringify(agent.state.messages)).not.toContain("overlay-");
     expect(JSON.stringify(agent.state.messages)).not.toContain("decorated");
   });
 
@@ -1642,7 +1625,6 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
             ? { ...message, content: `${message.content} [prepared]` }
             : message,
         ),
-      buildEphemeralOverlay: () => [{ role: "user", content: "full-budget-overlay" }],
       prepareModelCall: ({ canonicalMessages, fullBudgetView, runtime, payload }) => {
         preparations += 1;
         preparedCanonicalHistory.push([...canonicalMessages]);
@@ -1676,7 +1658,6 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       expect(JSON.stringify(fullBudgetView)).toContain("old request [prepared]");
       expect(JSON.stringify(fullBudgetView)).toContain("old response");
       expect(JSON.stringify(fullBudgetView)).toContain("new request [prepared]");
-      expect(JSON.stringify(fullBudgetView)).toContain("full-budget-overlay");
     }
     expect(firstModel.doStreamCalls).toHaveLength(1);
     expect(replacementModel.doStreamCalls).toHaveLength(1);

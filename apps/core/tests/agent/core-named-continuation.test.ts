@@ -387,7 +387,6 @@ describe("Core named Claude continuation", () => {
     expect(
       secondRuntime.inputEstimateFloor({
         canonicalMessages: secondInput,
-        overlay: [],
         estimateMessagesTokens: (messages) => messages.length * 10,
       }),
     ).toBe(130);
@@ -793,7 +792,6 @@ describe("Core named Claude continuation", () => {
     expect(
       runtime.inputEstimateFloor({
         canonicalMessages: secondLoop,
-        overlay: [],
         estimateMessagesTokens: (messages) => messages.length * 10,
       }),
     ).toBe(130);
@@ -877,7 +875,6 @@ describe("Core named Claude continuation", () => {
     expect(
       runtime.inputEstimateFloor({
         canonicalMessages: continued,
-        overlay: [],
         estimateMessagesTokens: (messages) => messages.length * 10,
       }),
     ).toBe(130);
@@ -896,7 +893,6 @@ describe("Core named Claude continuation", () => {
     expect(
       runtime.inputEstimateFloor({
         canonicalMessages: nextLoop,
-        overlay: [],
         estimateMessagesTokens: (messages) => messages.length * 10,
       }),
     ).toBe(250);

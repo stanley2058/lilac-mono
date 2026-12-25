@@ -54,7 +54,6 @@ import {
   type PrepareFullModelView,
   type PrepareFullBudgetView,
   type CanonicalModelCallPreflight,
-  type BuildEphemeralOverlay,
   type DecorateRequestPayload,
   type TurnErrorHandlerDecision,
   type IdleRecoveryDecisionHandler,
@@ -190,7 +189,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   private prepareFullModelView: PrepareFullModelView | undefined;
   private prepareFullBudgetView: PrepareFullBudgetView | undefined;
   private canonicalModelCallPreflight: CanonicalModelCallPreflight | undefined;
-  private buildEphemeralOverlay: BuildEphemeralOverlay | undefined;
   private decorateRequestPayload: DecorateRequestPayload | undefined;
   private turnErrorHandler: TurnErrorHandler | undefined;
   private turnBoundaryHandler: TurnBoundaryHandler | undefined;
@@ -206,7 +204,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     this.prepareFullModelView = options.prepareFullModelView;
     this.prepareFullBudgetView = options.prepareFullBudgetView;
     this.canonicalModelCallPreflight = options.canonicalModelCallPreflight;
-    this.buildEphemeralOverlay = options.buildEphemeralOverlay;
     this.decorateRequestPayload = options.decorateRequestPayload;
     this.turnErrorHandler = options.turnErrorHandler;
     this.turnBoundaryHandler = options.turnBoundaryHandler;
@@ -362,10 +359,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     canonicalModelCallPreflight: CanonicalModelCallPreflight | undefined,
   ) {
     this.canonicalModelCallPreflight = canonicalModelCallPreflight;
-  }
-
-  setBuildEphemeralOverlay(buildEphemeralOverlay: BuildEphemeralOverlay | undefined) {
-    this.buildEphemeralOverlay = buildEphemeralOverlay;
   }
 
   setDecorateRequestPayload(decorateRequestPayload: DecorateRequestPayload | undefined) {
@@ -1051,13 +1044,9 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     preparedCanonical = normalizeReplayMessages(preparedCanonical);
     throwIfPreparationAborted();
 
-    const budgetOverlay = this.buildEphemeralOverlay
-      ? await this.buildEphemeralOverlay(preparationContext)
-      : [];
-    const fullBudgetView = normalizeReplayMessages([...preparedCanonical, ...budgetOverlay]);
     const callPreparation = await request.selectRequest({
       canonicalMessages,
-      fullBudgetView,
+      fullBudgetView: preparedCanonical,
       transformContext: preparationContext,
     });
     throwIfPreparationAborted();
@@ -1097,14 +1086,10 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       signalAgentStateHost(
         new AgentStateTransitionFailed({
           operation: "prepare model view",
-          message: `Cannot append an ephemeral overlay after an assistant message (suffixStart=${suffixStart}, canonicalMessageCount=${canonicalMessages.length})`,
+          message: `Prepared model view ends with an assistant message (suffixStart=${suffixStart}, canonicalMessageCount=${canonicalMessages.length})`,
         }),
       );
     }
-    const payloadOverlay = this.buildEphemeralOverlay
-      ? await this.buildEphemeralOverlay(preparationContext)
-      : [];
-    messagesForModel = normalizeReplayMessages([...messagesForModel, ...payloadOverlay]);
     if (this.decorateRequestPayload) {
       messagesForModel = normalizeReplayMessages(
         await this.decorateRequestPayload(messagesForModel, preparationContext),
