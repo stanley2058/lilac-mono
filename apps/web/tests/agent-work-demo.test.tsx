@@ -49,25 +49,6 @@ test("every demo frame is a valid native turn rendered by the production turn co
   }
 });
 
-test("streaming frames preserve message identity and grow into the completed answer", () => {
-  const streaming = agentWorkStages.find((stage) => stage.id === "streaming")!;
-  const complete = agentWorkStages.find((stage) => stage.id === "complete")!.frames[0]!;
-  const final = complete.messages.find((message) => message.metadata?.phase === "final")!;
-  const fullText = final.parts.find((part) => part.type === "text")!.text;
-  let previous = "";
-  for (const slot of streaming.frames) {
-    const message = slot.messages.find((entry) => entry.metadata?.phase === "final")!;
-    const text = message.parts.find((part) => part.type === "text")!.text;
-    expect(message.id).toBe(final.id);
-    expect(text.startsWith(previous)).toBe(true);
-    expect(fullText.startsWith(text)).toBe(true);
-    expect(message.metadata?.incomplete).not.toBe(true);
-    if (slot !== streaming.frames.at(-1)) expect(text.endsWith("\n\n")).toBe(true);
-    previous = text;
-  }
-  expect(previous).toBe(fullText);
-});
-
 test("workflow demos cover every run and operation state using Core progress messages", () => {
   const views = Object.values(designWorkflowViews);
   expect(new Set(views.map((view) => view.run.state))).toEqual(

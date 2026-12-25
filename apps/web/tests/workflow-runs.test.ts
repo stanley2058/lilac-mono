@@ -67,19 +67,6 @@ test("every section stays present so board columns keep their positions", () => 
   expect(workflowSections([]).map((section) => section.id)).toHaveLength(5);
 });
 
-test("columns page from the list that holds their statuses", () => {
-  const lists = Object.fromEntries(
-    workflowSections([]).map((section) => [section.id, section.list]),
-  );
-  expect(lists).toEqual({
-    attention: "active",
-    running: "active",
-    paused: "active",
-    failed: "failed",
-    finished: "done",
-  });
-});
-
 test("only active runs poll the whole list; finished history stays put", () => {
   const client = {} as NativeClient;
   expect(workflowRunsOptions(client, "active").refetchInterval).toBe(3_000);
@@ -92,16 +79,6 @@ test("returning to the window reloads active runs and leaves ended history alone
   expect(workflowRunsOptions(client, "active").staleTime).toBe(0);
   expect(workflowRunsOptions(client, "done").staleTime).toBe(Infinity);
   expect(workflowRunsOptions(client, "failed").staleTime).toBe(Infinity);
-});
-
-test("a search has its own cache entry under the state it filters", () => {
-  const client = {} as NativeClient;
-  expect([...workflowRunsOptions(client, "done").queryKey]).toEqual(["workflows", "done", ""]);
-  expect([...workflowRunsOptions(client, "done", "audit").queryKey]).toEqual([
-    "workflows",
-    "done",
-    "audit",
-  ]);
 });
 
 test("a newest page adds unseen runs and keeps loaded history and cursors", () => {

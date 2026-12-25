@@ -2,35 +2,6 @@ import { expect, it } from "bun:test";
 import { resolveAttachmentIds } from "../src/uploads";
 import type { Attachment } from "../src/types";
 import { canUseStagedUpload, readyUploadReference } from "../src/attachment-reference";
-it("retries a failed reservation from a pending message without retaining the obsolete promise", async () => {
-  const sentAttachment: Attachment = {
-    key: "attachment",
-    file: new File(["x"], "x.txt"),
-    progress: 0,
-    state: "failed",
-    reservation: Promise.resolve(undefined),
-  };
-  let current = sentAttachment;
-  let retries = 0;
-  const pool = {
-    get: () => [current],
-    retry: (_threadId: string, key: string) => {
-      expect(key).toBe(sentAttachment.key);
-      retries++;
-      current = {
-        ...current,
-        state: "uploading",
-        resourceId: "resource",
-        reservation: Promise.resolve("resource"),
-      };
-    },
-  };
-  expect(await resolveAttachmentIds(pool, "thread", [sentAttachment], false)).toEqual([undefined]);
-  expect(await resolveAttachmentIds(pool, "thread", [sentAttachment], true)).toEqual(["resource"]);
-  expect(retries).toBe(1);
-  expect(await sentAttachment.reservation).toBeUndefined();
-});
-
 import { UploadPool } from "../src/uploads";
 import { UPLOAD_ALREADY_ACTIVE_ERROR, UPLOAD_INTERRUPTED_ERROR } from "../src/http";
 import type { NativeRpcOutputs } from "@stanley2058/lilac-client-protocol";

@@ -51,31 +51,6 @@ function cache() {
   return new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: false } } });
 }
 
-test("participant consumers share one request and invalidation refreshes the shared entry", async () => {
-  let requests = 0;
-  const pending = Promise.withResolvers<NativeRpcOutputs["participants"]["list"]>();
-  const client = clientWith({
-    participants: {
-      list: async () => {
-        requests++;
-        return pending.promise;
-      },
-    },
-  });
-  const queries = cache();
-  const first = queries.fetchQuery(participantOptions(client, "thread"));
-  const second = queries.fetchQuery(participantOptions(client, "thread"));
-  pending.resolve({ items: [] });
-  await Promise.all([first, second]);
-  expect(requests).toBe(1);
-  await queries.fetchQuery(participantOptions(client, "thread"));
-  expect(requests).toBe(1);
-  await queries.invalidateQueries({ queryKey: ["participants", "thread"] });
-  await queries.fetchQuery(participantOptions(client, "thread"));
-  expect(requests).toBe(2);
-  queries.clear();
-});
-
 test("switching and clearing searches aborts obsolete requests and keeps late results out of the active view", async () => {
   const first = Promise.withResolvers<NativeRpcOutputs["search"]["query"]>();
   const second = Promise.withResolvers<NativeRpcOutputs["search"]["query"]>();

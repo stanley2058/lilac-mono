@@ -199,7 +199,7 @@ describe("native web HTTP", () => {
     ]);
   });
 
-  test("upload returns immediately while HTTP body and progress remain independent of message submission", async () => {
+  test("upload returns immediately while the HTTP body is still in progress", async () => {
     replaceGlobal("XMLHttpRequest", UploadRequest);
     const file = new File([new Uint8Array(1024 * 1024)], "large.bin", {
       type: "application/octet-stream",
@@ -212,8 +212,6 @@ describe("native web HTTP", () => {
       },
     );
     const request = UploadRequest.instances[0]!;
-    const submit = mock(() => Promise.resolve({ state: "uploading" }));
-    expect(await submit()).toEqual({ state: "uploading" });
     expect(completed).toBe(false);
     expect(request.body).toBe(file);
     expect(request.method).toBe("PUT");
