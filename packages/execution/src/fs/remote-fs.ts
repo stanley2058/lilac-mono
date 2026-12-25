@@ -67,13 +67,6 @@ async function withRemoteFileSystem<T>(
   });
 }
 
-/** Drops per-edit diagnostics, which the remote edit contract never carried. */
-function normalizeEditOutput(result: EditFileResult): EditFileResult {
-  if (result.success) return result;
-  const { errors: _errors, ...rest } = result;
-  return rest;
-}
-
 export async function remoteReadTextFile(params: {
   host: string;
   cwd: string;
@@ -185,12 +178,8 @@ export async function remoteEditFile(params: {
   signal?: AbortSignal;
 }): Promise<ResultType<EditFileResult, RemoteHostUnavailableError>> {
   const { input } = params;
-  return await withRemoteFileSystem(params, async (fileSystem) =>
-    normalizeEditOutput(
-      input.mode === "hashline"
-        ? await fileSystem.hashlineEditFile(input)
-        : await fileSystem.editFile(input),
-    ),
+  return await withRemoteFileSystem(params, (fileSystem) =>
+    input.mode === "hashline" ? fileSystem.hashlineEditFile(input) : fileSystem.editFile(input),
   );
 }
 

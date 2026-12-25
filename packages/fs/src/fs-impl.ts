@@ -212,12 +212,6 @@ export type EditFileResult =
         code: EditErrorCode;
         message: string;
       };
-      errors?: {
-        code: EditErrorCode;
-        message: string;
-        editIndex: number;
-        edit: FileEdit;
-      }[];
     };
 
 export type ReadFileStart =
@@ -245,161 +239,18 @@ export interface ReadFileOptions {
   dangerouslyAllow?: boolean;
 }
 
-export type FileEdit =
-  | {
-      type: "replace_range";
-      /** 1-based, inclusive */
-      range: {
-        startLine: number;
-        endLine: number;
-      };
-      newText: string;
-      /**
-       * Optional safety check: the exact text currently in the range.
-       * If provided and does not match, the edit fails.
-       */
-      expectedOldText?: string;
-    }
-  | {
-      type: "insert_at";
-      /** 1-based. New text will be inserted before this line. */
-      line: number;
-      newText: string;
-    }
-  | {
-      type: "delete_range";
-      /** 1-based, inclusive */
-      range: {
-        startLine: number;
-        endLine: number;
-      };
-      /**
-       * Optional safety check: the exact text currently in the range.
-       * If provided and does not match, the edit fails.
-       */
-      expectedOldText?: string;
-    }
-  | {
-      type: "replace_snippet";
-      target: string;
-      matching?: "exact" | "regex";
-      newText: string;
-      /** A number replaces up to N matches. */
-      occurrence?: "first" | "all" | number;
-      /**
-       * How many matches must exist for the edit to proceed.
-       * Default is 1 (opencode-style safety).
-       */
-      expectedMatches?: number | "any";
-    };
-
-type FileEditDecodeResult =
-  | { readonly success: true; readonly edit: FileEdit }
-  | { readonly success: false; readonly message: string };
-
-function invalidFileEdit(message: string): FileEditDecodeResult {
-  return { success: false, message };
-}
-
-function decodeFileEdit(value: FileEdit): FileEditDecodeResult {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return invalidFileEdit("Unknown edit type: unknown");
-  }
-
-  const rawType: string = value.type;
-  if (typeof rawType !== "string") {
-    return invalidFileEdit(
-      `Unknown edit type: ${rawType === undefined ? "unknown" : String(rawType)}`,
-    );
-  }
-
-  switch (rawType) {
-    case "replace_range": {
-      const range = "range" in value ? value.range : undefined;
-      const newText = "newText" in value ? value.newText : undefined;
-      const expectedOldText = "expectedOldText" in value ? value.expectedOldText : undefined;
-      if (
-        typeof range !== "object" ||
-        range === null ||
-        Array.isArray(range) ||
-        !("startLine" in range) ||
-        typeof range.startLine !== "number" ||
-        !("endLine" in range) ||
-        typeof range.endLine !== "number" ||
-        typeof newText !== "string" ||
-        (expectedOldText !== undefined && typeof expectedOldText !== "string")
-      ) {
-        return invalidFileEdit(`Invalid edit payload for type: ${rawType}`);
-      }
-      const edit: Extract<FileEdit, { type: "replace_range" }> = {
-        type: rawType,
-        range,
-        newText,
-      };
-      if (expectedOldText !== undefined) edit.expectedOldText = expectedOldText;
-      return { success: true, edit };
-    }
-    case "insert_at": {
-      const line = "line" in value ? value.line : undefined;
-      const newText = "newText" in value ? value.newText : undefined;
-      if (typeof line !== "number" || typeof newText !== "string") {
-        return invalidFileEdit(`Invalid edit payload for type: ${rawType}`);
-      }
-      return { success: true, edit: { type: rawType, line, newText } };
-    }
-    case "delete_range": {
-      const range = "range" in value ? value.range : undefined;
-      const expectedOldText = "expectedOldText" in value ? value.expectedOldText : undefined;
-      if (
-        typeof range !== "object" ||
-        range === null ||
-        Array.isArray(range) ||
-        !("startLine" in range) ||
-        typeof range.startLine !== "number" ||
-        !("endLine" in range) ||
-        typeof range.endLine !== "number" ||
-        (expectedOldText !== undefined && typeof expectedOldText !== "string")
-      ) {
-        return invalidFileEdit(`Invalid edit payload for type: ${rawType}`);
-      }
-      const edit: Extract<FileEdit, { type: "delete_range" }> = { type: rawType, range };
-      if (expectedOldText !== undefined) edit.expectedOldText = expectedOldText;
-      return { success: true, edit };
-    }
-    case "replace_snippet": {
-      const target = "target" in value ? value.target : undefined;
-      const matching = "matching" in value ? value.matching : undefined;
-      const newText = "newText" in value ? value.newText : undefined;
-      const occurrence = "occurrence" in value ? value.occurrence : undefined;
-      const expectedMatches = "expectedMatches" in value ? value.expectedMatches : undefined;
-      if (
-        typeof target !== "string" ||
-        (matching !== undefined && matching !== "exact" && matching !== "regex") ||
-        typeof newText !== "string" ||
-        (occurrence !== undefined &&
-          typeof occurrence !== "number" &&
-          occurrence !== "first" &&
-          occurrence !== "all") ||
-        (expectedMatches !== undefined &&
-          typeof expectedMatches !== "number" &&
-          expectedMatches !== "any")
-      ) {
-        return invalidFileEdit(`Invalid edit payload for type: ${rawType}`);
-      }
-      const edit: Extract<FileEdit, { type: "replace_snippet" }> = {
-        type: rawType,
-        target,
-        newText,
-      };
-      if (matching !== undefined) edit.matching = matching;
-      if (occurrence !== undefined) edit.occurrence = occurrence;
-      if (expectedMatches !== undefined) edit.expectedMatches = expectedMatches;
-      return { success: true, edit };
-    }
-    default:
-      return invalidFileEdit(`Unknown edit type: ${rawType}`);
-  }
-}
+export type FileEdit = {
+  type: "replace_snippet";
+  target: string;
+  matching?: "exact" | "regex";
+  newText: string;
+  occurrence?: "first" | "all";
+  /**
+   * How many matches must exist for the edit to proceed.
+   * Default is 1 (opencode-style safety).
+   */
+  expectedMatches?: number | "any";
+};
 
 export const SEARCH_MODES = ["default", "detailed"] as const;
 export type SearchMode = (typeof SEARCH_MODES)[number];
@@ -1213,287 +1064,100 @@ export class FileSystem {
       return undefined;
     };
 
-    const validateRange = (
-      lines: string[],
-      startLine: number,
-      endLine: number,
-    ): EditOperationFailed | undefined => {
-      if (startLine < 1 || endLine < startLine || endLine > lines.length) {
-        return new EditOperationFailed({
-          code: "INVALID_RANGE",
-          message: `Invalid range ${startLine}-${endLine}. File has ${lines.length} lines.`,
-        });
-      }
-      return undefined;
-    };
-
     let endings: string[] = file.match(/\r?\n/g) ?? [];
     const lineEnding =
       endings.filter((ending) => ending === "\r\n").length > endings.length / 2 ? "\r\n" : "\n";
-    const spliceEndings = (start: number, count: number, inserted: number) => {
-      const previous = endings.slice(start, start + count);
-      const next: string[] = [];
-      for (let index = 0; index < inserted; index++) next.push(previous[index] ?? lineEnding);
-      endings.splice(start, count, ...next);
-    };
     let lines = file.replace(/\r\n/g, "\n").split("\n");
     let replacementsMade = 0;
 
-    for (let editIndex = 0; editIndex < edits.length; editIndex++) {
-      const suppliedEdit = edits[editIndex]!;
-      const decodedEdit = decodeFileEdit(suppliedEdit);
-      if (!decodedEdit.success) {
+    for (const edit of edits) {
+      const {
+        target: suppliedTarget,
+        matching = "exact",
+        newText,
+        occurrence = "first",
+        expectedMatches = 1,
+      } = edit;
+
+      const target = suppliedTarget.replace(/\r\n/g, "\n");
+      if (target.length === 0) {
         return this.editOperationFailure(
           resolvedPath,
           oldHash,
-          editIndex,
-          suppliedEdit,
-          new EditOperationFailed({ code: "INVALID_EDIT", message: decodedEdit.message }),
+          new EditOperationFailed({
+            code: "INVALID_EDIT",
+            message: "target must not be empty",
+          }),
         );
       }
-      const edit = decodedEdit.edit;
-      switch (edit.type) {
-        case "replace_range": {
-          const {
-            newText,
-            expectedOldText,
-            range: { startLine, endLine },
-          } = edit;
 
-          const rangeError = validateRange(lines, startLine, endLine);
-          if (rangeError) {
-            return this.editOperationFailure(
-              resolvedPath,
-              oldHash,
-              editIndex,
-              suppliedEdit,
-              rangeError,
-            );
-          }
-
-          if (expectedOldText !== undefined) {
-            const actual = lines.slice(startLine - 1, endLine).join("\n");
-            if (actual !== expectedOldText.replace(/\r\n/g, "\n")) {
-              return this.editOperationFailure(
-                resolvedPath,
-                oldHash,
-                editIndex,
-                suppliedEdit,
-                new EditOperationFailed({
-                  code: "RANGE_MISMATCH",
-                  message: `Range content mismatch for ${startLine}-${endLine}. Re-read the file and try again.`,
-                }),
-              );
-            }
-          }
-
-          spliceEndings(
-            startLine - 1,
-            endLine - startLine + 1,
-            newText.replace(/\r\n/g, "\n").split("\n").length,
-          );
-          lines.splice(
-            startLine - 1,
-            endLine - startLine + 1,
-            ...newText.replace(/\r\n/g, "\n").split("\n"),
-          );
-          break;
-        }
-        case "insert_at": {
-          const { line, newText } = edit;
-          if (line < 1 || line > lines.length + 1) {
-            return this.editOperationFailure(
-              resolvedPath,
-              oldHash,
-              editIndex,
-              suppliedEdit,
-              new EditOperationFailed({
-                code: "INVALID_RANGE",
-                message: `Invalid insert line ${line}. Must be between 1 and ${lines.length + 1}.`,
-              }),
-            );
-          }
-
-          spliceEndings(line - 1, 0, newText.replace(/\r\n/g, "\n").split("\n").length);
-          lines.splice(line - 1, 0, ...newText.replace(/\r\n/g, "\n").split("\n"));
-          break;
-        }
-        case "delete_range": {
-          const {
-            expectedOldText,
-            range: { startLine, endLine },
-          } = edit;
-
-          const rangeError = validateRange(lines, startLine, endLine);
-          if (rangeError) {
-            return this.editOperationFailure(
-              resolvedPath,
-              oldHash,
-              editIndex,
-              suppliedEdit,
-              rangeError,
-            );
-          }
-
-          if (expectedOldText !== undefined) {
-            const actual = lines.slice(startLine - 1, endLine).join("\n");
-            if (actual !== expectedOldText.replace(/\r\n/g, "\n")) {
-              return this.editOperationFailure(
-                resolvedPath,
-                oldHash,
-                editIndex,
-                suppliedEdit,
-                new EditOperationFailed({
-                  code: "RANGE_MISMATCH",
-                  message: `Range content mismatch for ${startLine}-${endLine}. Re-read the file and try again.`,
-                }),
-              );
-            }
-          }
-
-          spliceEndings(startLine - 1, endLine - startLine + 1, 0);
-          lines.splice(startLine - 1, endLine - startLine + 1);
-          break;
-        }
-        case "replace_snippet": {
-          const {
-            target: suppliedTarget,
-            matching = "exact",
-            newText,
-            occurrence = "first",
-            expectedMatches = 1,
-          } = edit;
-
-          const target = suppliedTarget.replace(/\r\n/g, "\n");
-          if (target.length === 0) {
-            return this.editOperationFailure(
-              resolvedPath,
-              oldHash,
-              editIndex,
-              suppliedEdit,
-              new EditOperationFailed({
-                code: "INVALID_EDIT",
-                message: "target must not be empty",
-              }),
-            );
-          }
-
-          if (matching === "exact" && target === newText.replace(/\r\n/g, "\n")) {
-            return this.editOperationFailure(
-              resolvedPath,
-              oldHash,
-              editIndex,
-              suppliedEdit,
-              new EditOperationFailed({
-                code: "INVALID_EDIT",
-                message: "newText is identical to target; edit would be a no-op",
-              }),
-            );
-          }
-
-          let maxReplace: number;
-          if (typeof occurrence === "number") {
-            maxReplace = occurrence;
-          } else {
-            switch (occurrence) {
-              case "first":
-                maxReplace = 1;
-                break;
-              case "all":
-                maxReplace = Number.MAX_SAFE_INTEGER;
-                break;
-            }
-          }
-
-          if (typeof occurrence === "number" && occurrence <= 0) {
-            return this.editOperationFailure(
-              resolvedPath,
-              oldHash,
-              editIndex,
-              suppliedEdit,
-              new EditOperationFailed({
-                code: "INVALID_EDIT",
-                message: "occurrence must be a positive number",
-              }),
-            );
-          }
-
-          const content = lines.join("\n");
-          snippetChanges.length = 0;
-
-          if (matching === "exact") {
-            const matchesFound = countExactOccurrences(content, target);
-            const matchError = enforceExpectedMatches(matchesFound, expectedMatches, target);
-            if (matchError) {
-              return this.editOperationFailure(
-                resolvedPath,
-                oldHash,
-                editIndex,
-                suppliedEdit,
-                matchError,
-              );
-            }
-
-            const replaced = replaceExactOccurrences(
-              content,
-              target,
-              newText.replace(/\r\n/g, "\n"),
-              maxReplace,
-            );
-
-            lines = replaced.result.split("\n");
-            replacementsMade += replaced.replacementsMade;
-          } else {
-            const compiled = resultOutcome(compileEditRegex(target));
-            if (!compiled.ok) {
-              return this.editOperationFailure(
-                resolvedPath,
-                oldHash,
-                editIndex,
-                suppliedEdit,
-                compiled.error,
-              );
-            }
-            const matchesFound = countRegexMatches(content, compiled.value);
-            const matchError = enforceExpectedMatches(matchesFound, expectedMatches, target);
-            if (matchError) {
-              return this.editOperationFailure(
-                resolvedPath,
-                oldHash,
-                editIndex,
-                suppliedEdit,
-                matchError,
-              );
-            }
-
-            const replaced = replaceRegexOccurrences(
-              content,
-              compiled.value,
-              newText.replace(/\r\n/g, "\n"),
-              maxReplace,
-            );
-            lines = replaced.result.split("\n");
-            replacementsMade += replaced.replacementsMade;
-          }
-
-          const nextEndings: string[] = [];
-          const newlinePositions = [...content.matchAll(/\n/g)].map((match) => match.index);
-          let cursor = 0;
-          for (const change of snippetChanges) {
-            while (cursor < newlinePositions.length && newlinePositions[cursor]! < change.start)
-              nextEndings.push(endings[cursor++]!);
-            const removed: string[] = [];
-            while (cursor < newlinePositions.length && newlinePositions[cursor]! < change.end)
-              removed.push(endings[cursor++]!);
-            let index = 0;
-            for (const _newline of change.text.matchAll(/\n/g))
-              nextEndings.push(removed[index++] ?? lineEnding);
-          }
-          for (; cursor < endings.length; cursor++) nextEndings.push(endings[cursor]!);
-          endings = nextEndings;
-          break;
-        }
+      if (matching === "exact" && target === newText.replace(/\r\n/g, "\n")) {
+        return this.editOperationFailure(
+          resolvedPath,
+          oldHash,
+          new EditOperationFailed({
+            code: "INVALID_EDIT",
+            message: "newText is identical to target; edit would be a no-op",
+          }),
+        );
       }
+
+      const maxReplace = occurrence === "all" ? Number.MAX_SAFE_INTEGER : 1;
+      const content = lines.join("\n");
+      snippetChanges.length = 0;
+
+      if (matching === "exact") {
+        const matchesFound = countExactOccurrences(content, target);
+        const matchError = enforceExpectedMatches(matchesFound, expectedMatches, target);
+        if (matchError) {
+          return this.editOperationFailure(resolvedPath, oldHash, matchError);
+        }
+
+        const replaced = replaceExactOccurrences(
+          content,
+          target,
+          newText.replace(/\r\n/g, "\n"),
+          maxReplace,
+        );
+
+        lines = replaced.result.split("\n");
+        replacementsMade += replaced.replacementsMade;
+      } else {
+        const compiled = resultOutcome(compileEditRegex(target));
+        if (!compiled.ok) {
+          return this.editOperationFailure(resolvedPath, oldHash, compiled.error);
+        }
+        const matchesFound = countRegexMatches(content, compiled.value);
+        const matchError = enforceExpectedMatches(matchesFound, expectedMatches, target);
+        if (matchError) {
+          return this.editOperationFailure(resolvedPath, oldHash, matchError);
+        }
+
+        const replaced = replaceRegexOccurrences(
+          content,
+          compiled.value,
+          newText.replace(/\r\n/g, "\n"),
+          maxReplace,
+        );
+        lines = replaced.result.split("\n");
+        replacementsMade += replaced.replacementsMade;
+      }
+
+      const nextEndings: string[] = [];
+      const newlinePositions = [...content.matchAll(/\n/g)].map((match) => match.index);
+      let cursor = 0;
+      for (const change of snippetChanges) {
+        while (cursor < newlinePositions.length && newlinePositions[cursor]! < change.start)
+          nextEndings.push(endings[cursor++]!);
+        const removed: string[] = [];
+        while (cursor < newlinePositions.length && newlinePositions[cursor]! < change.end)
+          removed.push(endings[cursor++]!);
+        let index = 0;
+        for (const _newline of change.text.matchAll(/\n/g))
+          nextEndings.push(removed[index++] ?? lineEnding);
+      }
+      for (; cursor < endings.length; cursor++) nextEndings.push(endings[cursor]!);
+      endings = nextEndings;
     }
 
     const nextContent = lines
@@ -2059,8 +1723,6 @@ export class FileSystem {
   private editOperationFailure(
     resolvedPath: string,
     currentHash: string,
-    editIndex: number,
-    edit: FileEdit,
     error: EditOperationFailed,
   ): EditFileResult {
     return {
@@ -2068,7 +1730,6 @@ export class FileSystem {
       resolvedPath,
       currentHash,
       error: { code: error.code, message: error.message },
-      errors: [{ code: error.code, message: error.message, editIndex, edit }],
     };
   }
 

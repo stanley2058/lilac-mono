@@ -357,9 +357,6 @@ describe("remote filesystem parity", () => {
       await cp(tree, localTree, { recursive: true, verbatimSymlinks: true });
       await cp(tree, remoteTree, { recursive: true, verbatimSymlinks: true });
       const edits = [
-        [{ type: "replace_range", range: { startLine: 1, endLine: 1 }, newText: "ALPHA" }],
-        [{ type: "insert_at", line: 2, newText: "inserted" }],
-        [{ type: "delete_range", range: { startLine: 2, endLine: 3 } }],
         [{ type: "replace_snippet", target: "beta", newText: "BETA" }],
         [
           {
@@ -394,10 +391,7 @@ describe("remote filesystem parity", () => {
         );
         const normalize = (value: object, root: string) =>
           JSON.parse(JSON.stringify(value).replaceAll(root, "<tree>"));
-        const { errors: _errors, ...expectedWithoutErrors } = expected as typeof expected & {
-          errors?: unknown;
-        };
-        expect(normalize(actual, remoteTree)).toEqual(normalize(expectedWithoutErrors, localTree));
+        expect(normalize(actual, remoteTree)).toEqual(normalize(expected, localTree));
         expect(await readFile(path.join(remoteTree, file), "utf8")).toBe(
           await readFile(path.join(localTree, file), "utf8"),
         );
