@@ -155,7 +155,6 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
     "packages/workflow/src/workflow-progress-projector.ts",
     "WorkflowProgressProjector.reconcile.catch.<callback@1>",
   ],
-  ["packages/mcp/src/catalog-identity.ts", "parseCatalogToolStableId"],
   ["packages/mcp/src/config.ts", "parseMcpConfigDocument"],
   ["packages/mcp/src/modern-result-validation.ts", "decodeJsonRpcPayload"],
   ["packages/mcp/src/modern-result-validation.ts", "isValidModernDiscoverResult"],
