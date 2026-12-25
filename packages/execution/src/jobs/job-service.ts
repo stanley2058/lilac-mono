@@ -194,6 +194,7 @@ function signalProcessGroup(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
   Result.try({ try: () => process.kill(-pid, signal), catch: () => null });
 }
 
+const UNREADABLE_OUTPUT_NOTE = "[Job output could not be read]";
 const PENDING_LOG_SUFFIX = ".part";
 
 function createJobId(): string {
@@ -485,16 +486,20 @@ export class JobService {
     const pending = this.#listPending(sessionId, "list-pending");
     const events: JobEvent[] = [];
     for (const job of pending) {
-      const output = (
-        await this.#readOutput(job, { tailBytes: JOB_LIMITS.eventTailBytes })
-      ).match<JobOutputRead | null>({ ok: (value) => value, err: () => null });
-      events.push({
-        job,
-        outputTail: output?.output ?? "",
-        outputTailTruncated: output
-          ? output.returnedFromByte > 0 || output.captureTruncated
-          : false,
-      });
+      const read = await this.#readOutput(job, { tailBytes: JOB_LIMITS.eventTailBytes });
+      events.push(
+        read.match<JobEvent>({
+          ok: (output) => ({
+            job,
+            outputTail: output.output,
+            outputTailTruncated: output.returnedFromByte > 0 || output.captureTruncated,
+          }),
+          err: () => {
+            logger.warn("job event output could not be read", jobLogFields(job));
+            return { job, outputTail: UNREADABLE_OUTPUT_NOTE, outputTailTruncated: true };
+          },
+        }),
+      );
     }
     return events;
   }
@@ -756,11 +761,10 @@ export class JobService {
       pid: child.pid,
       processStartTicks: startTicks,
     });
-    const markedError = marked.match({ ok: () => null, err: (error) => error });
-    if (markedError) {
+    if (marked.isErr()) {
       signalProcessGroup(child.pid, "SIGKILL");
       await Result.tryPromise({ try: () => logHandle.close(), catch: captureRuntimeError });
-      return Result.err(markedError);
+      return this.#failSpawn(job, "Could not record the job process");
     }
 
     const log = this.#openLog(logHandle);
@@ -804,10 +808,9 @@ export class JobService {
   }): Promise<ResultType<JobRecord, JobServiceError>> {
     const { job, launch, logHandle, timeoutMs } = input;
     const marked = this.#store.markRunning(job.jobId, { pid: null, processStartTicks: null });
-    const markedError = marked.match({ ok: () => null, err: (error) => error });
-    if (markedError) {
+    if (marked.isErr()) {
       await Result.tryPromise({ try: () => logHandle.close(), catch: captureRuntimeError });
-      return Result.err(markedError);
+      return this.#failSpawn(job, "Could not record the job process");
     }
 
     const controller = new AbortController();
@@ -998,7 +1001,8 @@ export class JobService {
     const logPath = path.join(this.#logDir, jobLogFileName(job.jobId));
     const read = await Result.tryPromise({
       try: async () => {
-        if (!existsSync(logPath)) return { output: "", totalBytes: 0, returnedFromByte: 0 };
+        if (job.outputBytes === 0 && !existsSync(logPath))
+          return { output: "", totalBytes: 0, returnedFromByte: 0 };
         await using handle = await open(logPath, "r");
         const { size } = await handle.stat();
         const limit = Math.min(
