@@ -16,7 +16,7 @@ impl Cx<'_> {
         self.expression_domain(node.inner())
     }
 
-    fn expressions_share_symbol(&mut self, left: Node, right: Node) -> bool {
+    pub fn expressions_share_symbol(&mut self, left: Node, right: Node) -> bool {
         let left = self.expression_symbol(left);
         left.is_some() && left == self.expression_symbol(right)
     }

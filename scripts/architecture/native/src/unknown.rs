@@ -26,7 +26,7 @@ pub fn declaration_owner_name(declaration: Option<Node>) -> Option<String> {
     Some(name.source_text().replace(['"', '\''], ""))
 }
 
-fn is_intrinsic_coercer(signature: Signature) -> bool {
+pub fn is_intrinsic_coercer(signature: Signature) -> bool {
     signature_is_default_library(signature)
         && declaration_owner_name(signature.declaration())
             .is_some_and(|owner| COERCERS.contains(&owner.as_str()))

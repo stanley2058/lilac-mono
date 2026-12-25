@@ -208,6 +208,11 @@ pub fn is_assignment(node: Node) -> bool {
     is_binary_expression(node) && operator(node) == Kind::EqualsToken
 }
 
+pub fn first_argument(call: Node) -> Option<Node> {
+    let argument = call.arguments().first().copied()?;
+    (!is_spread_element(argument)).then_some(argument)
+}
+
 pub fn element_argument(node: Node) -> Node {
     node.as_element_access_expression().argument_expression()
 }

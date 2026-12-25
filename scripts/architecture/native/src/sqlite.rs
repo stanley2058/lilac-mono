@@ -105,16 +105,11 @@ fn enclosing_within(node: Node, boundary: Node, accepts: fn(Node) -> bool) -> Op
         .find(|owner| accepts(*owner))
 }
 
-fn plain_first_argument(call: Node) -> Option<Node> {
-    let argument = call.arguments().first().copied()?;
-    (!is_spread_element(argument)).then_some(argument)
-}
-
 /// Whether the inline driver callback itself holds the node, not a function nested in it.
 fn is_run_by_driver(node: Node, transaction: &Transaction) -> bool {
     let callback = transaction
         .call
-        .and_then(plain_first_argument)
+        .and_then(first_argument)
         .map(unwrap_expression);
     let holder = node.ancestors().find(|owner| is_function_like(*owner));
     holder.is_some() && holder == callback
@@ -185,7 +180,7 @@ impl Cx<'_> {
         sentinel: Node,
     ) -> Transaction {
         let call = self.find_driver_transaction(adapter);
-        let callback = call.and_then(plain_first_argument).and_then(|callback| {
+        let callback = call.and_then(first_argument).and_then(|callback| {
             self.callable_expression_declaration(callback, &mut Set::default())
         });
         let capture = call.and_then(|call| self.enclosing_result_try_capture(call));
@@ -262,7 +257,7 @@ impl Cx<'_> {
         transaction: &Transaction,
         evidence: &mut Evidence,
     ) {
-        let classifies_cause = plain_first_argument(call)
+        let classifies_cause = first_argument(call)
             .is_some_and(|argument| self.is_exact_captured_cause(argument, transaction));
         if !classifies_cause {
             return;
@@ -473,16 +468,11 @@ impl Cx<'_> {
             })
             .any(|guard| {
                 evidence.panic_classifier_calls.iter().any(|&call| {
-                    plain_first_argument(call)
-                        .is_some_and(|argument| self.same_canonical_symbol(argument, thrown))
+                    first_argument(call)
+                        .is_some_and(|argument| self.expressions_share_symbol(argument, thrown))
                         && self.is_result_of_call(guard.inner(), call)
                 })
             })
-    }
-
-    fn same_canonical_symbol(&mut self, first: Node, second: Node) -> bool {
-        let first = self.expression_symbol(first);
-        first.is_some() && first == self.expression_symbol(second)
     }
 
     fn is_result_of_call(&mut self, condition: Node, call: Node) -> bool {
@@ -504,7 +494,7 @@ impl Cx<'_> {
         {
             return false;
         }
-        let Some(error) = plain_first_argument(returned).map(unwrap_expression) else {
+        let Some(error) = first_argument(returned).map(unwrap_expression) else {
             return false;
         };
         evidence

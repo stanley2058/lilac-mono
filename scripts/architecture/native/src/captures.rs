@@ -4,7 +4,7 @@ use crate::identity::{expression_name, identity_owns};
 use crate::symbols::{is_const_variable, root_identifier, selected_property};
 use crate::ts::*;
 use crate::types::{BETTER_RESULT, ERR, is_default_library_declaration, signature_name};
-use crate::unknown::declaration_owner_name;
+use crate::unknown::{declaration_owner_name, is_intrinsic_coercer};
 
 const CALLABLE_DECLARATIONS: [Kind; 3] = [
     Kind::FunctionDeclaration,
@@ -236,8 +236,8 @@ impl Cx<'_> {
             return Some(true);
         }
         let Some(called) = self.immutable_callable_expression_declaration(call.inner()) else {
-            let is_harmless =
-                is_coercer(signature) || (is_better_result && declared_member == Some("is"));
+            let is_harmless = is_intrinsic_coercer(signature)
+                || (is_better_result && declared_member == Some("is"));
             return if is_harmless { None } else { Some(true) };
         };
         let raises = visited.insert(called)
@@ -401,12 +401,4 @@ impl Cx<'_> {
         let only = variables.next()?;
         variables.next().is_none().then_some(only)
     }
-}
-
-fn is_coercer(signature: Signature) -> bool {
-    is_default_library_declaration(signature.declaration())
-        && matches!(
-            declaration_owner_name(signature.declaration()).as_deref(),
-            Some("BooleanConstructor" | "NumberConstructor" | "StringConstructor")
-        )
 }

@@ -48,11 +48,6 @@ fn collect_own_nodes(node: Node, nodes: &mut Vec<Node>) {
     });
 }
 
-fn first_argument(call: Node) -> Option<Node> {
-    let argument = call.arguments().first().copied()?;
-    (!is_spread_element(argument)).then_some(argument)
-}
-
 fn branch_guarantees_signal(branch: Node, signal: Node) -> bool {
     if branch == signal || signal.parent() == Some(branch) {
         return true;
