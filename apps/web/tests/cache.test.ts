@@ -208,6 +208,96 @@ describe("WebNativeCache", () => {
     expect(reads).not.toHaveBeenCalled();
   });
 
+  describe("tabs that share the stored rows", () => {
+    const turn = (slotId: string, position: number, text: string): CachePatch["put"][number] => ({
+      revision: 1,
+      slot: {
+        kind: "ready",
+        slotId,
+        turnId: `turn_${slotId}`,
+        position,
+        messages: [{ id: `msg_${slotId}`, role: "assistant", parts: [{ type: "text", text }] }],
+      },
+    });
+    const change = (
+      projectionRevision: number,
+      put: CachePatch["put"],
+      options: { historyGeneration?: number; replace?: boolean; remove?: string[] } = {},
+    ): CachePatch => ({
+      checkpoint: {
+        protocolVersion: 1,
+        historyGeneration: options.historyGeneration ?? 0,
+        projectionRevision,
+        cursor: `cursor_${projectionRevision}`,
+      },
+      replace: options.replace ?? false,
+      put,
+      remove: options.remove ?? [],
+    });
+    async function twoTabs() {
+      const factory = new IDBFactory();
+      const ahead = cache(factory);
+      const behind = cache(factory);
+      await ahead.commit(scope, "thread", change(1, [turn("a", 0, "a1")], { replace: true }));
+      await behind.read(scope, "thread");
+      const stored = async () => {
+        const value = await cache(factory).read(scope, "thread");
+        return {
+          revision: value?.checkpoint.projectionRevision,
+          texts: value?.slots.map(({ slot }) =>
+            slot.kind === "ready"
+              ? slot.messages.flatMap(({ parts }) =>
+                  parts.map((part) => (part.type === "text" ? part.text : part.type)),
+                )[0]
+              : slot.kind,
+          ),
+        };
+      };
+      return { factory, ahead, behind, stored };
+    }
+
+    test.each([true, false])("a tab that lags keeps newer turns (replace: %p)", async (replace) => {
+      const { ahead, behind, stored } = await twoTabs();
+      await ahead.commit(scope, "thread", change(5, [turn("a", 0, "a5"), turn("b", 1, "b5")]));
+      await behind.commit(scope, "thread", change(3, [turn("a", 0, "a3")], { replace }));
+      expect(await stored()).toEqual({ revision: 5, texts: ["a5", "b5"] });
+      expect((await behind.read(scope, "thread"))?.checkpoint.projectionRevision).toBe(3);
+    });
+
+    test("a tab that has not seen a rewind does not bring its turns back", async () => {
+      const { ahead, behind, stored } = await twoTabs();
+      const rewound = change(6, [turn("c", 0, "c6")], { historyGeneration: 1, replace: true });
+      await ahead.commit(scope, "thread", rewound);
+      await behind.commit(scope, "thread", change(9, [turn("a", 0, "a9")]));
+      expect(await stored()).toEqual({ revision: 6, texts: ["c6"] });
+    });
+
+    test("a tab stores all its turns over the older ones of another tab", async () => {
+      const { ahead, behind, factory, stored } = await twoTabs();
+      await ahead.commit(scope, "thread", change(2, [turn("b", 1, "b2")]));
+      await cache(factory, { maxThreads: 1 }).commit(scope, "other", patch());
+      await behind.commit(scope, "thread", change(1, [turn("a", 0, "a1")], { replace: true }));
+      await ahead.commit(scope, "thread", change(3, [turn("a", 0, "a3")]));
+      expect(await stored()).toEqual({ revision: 3, texts: ["a3", "b2"] });
+      await ahead.commit(scope, "thread", change(4, [turn("b", 1, "b4")]));
+      expect(await stored()).toEqual({ revision: 4, texts: ["a3", "b4"] });
+    });
+
+    test("ranges that two tabs loaded at one revision do not mix", async () => {
+      const { ahead, behind, stored } = await twoTabs();
+      const range = (slotId: string, position: number, endPosition: number) => ({
+        revision: 2,
+        slot: { kind: "deferred" as const, slotId, position, endPosition },
+      });
+      const start = change(2, [range("old", 0, 4), turn("e", 4, "e")], { replace: true });
+      await ahead.commit(scope, "thread", start);
+      await behind.commit(scope, "thread", start);
+      await behind.commit(scope, "thread", change(2, [range("old", 0, 3), turn("d", 3, "d")]));
+      await ahead.commit(scope, "thread", change(2, [turn("a", 0, "a")], { remove: ["old"] }));
+      expect(await stored()).toEqual({ revision: 2, texts: ["deferred", "d", "e"] });
+    });
+  });
+
   test("LRU eviction never stores an incomplete incremental checkpoint", async () => {
     const factory = new IDBFactory();
     const first = cache(factory, { maxThreads: 1 });

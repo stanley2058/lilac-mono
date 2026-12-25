@@ -8,6 +8,7 @@ import {
   cacheScopeKey,
   MemoryNativeCache,
   mergeCachePatches,
+  older,
   type CacheCommitOutcome,
   type CachePatch,
   type CacheScope,
@@ -63,6 +64,8 @@ type ThreadRow = {
   scopeKey: string;
   threadId: string;
   checkpoint: ThreadCheckpoint["checkpoint"];
+  /** Changes with every write of the thread, so a tab knows whether the rows are still its own. */
+  version: string;
   updatedAt: number;
   bytes: number;
 };
@@ -86,6 +89,7 @@ const threadRowSchema = z.strictObject({
   scopeKey: z.string(),
   threadId: z.string(),
   checkpoint: replayCheckpointSchema,
+  version: z.string(),
   updatedAt: revisionSchema,
   bytes: revisionSchema,
 });
@@ -328,6 +332,9 @@ export class WebNativeCache implements NativeCache {
     string,
     { scope: CacheScope; threadId: string; bytes: number }
   >();
+  /** The version of the stored rows that this page's patches of a thread build on. */
+  private readonly storedVersions = new Map<string, string>();
+  private threadVersion = 0;
 
   constructor(options: WebCacheOptions = {}) {
     this.factory = options.indexedDB === undefined ? globalThis.indexedDB : options.indexedDB;
@@ -497,8 +504,11 @@ export class WebNativeCache implements NativeCache {
       tx.objectStore("threads").put({ ...row, updatedAt: Date.now() });
       await assertCommitted(done);
       return {
-        checkpoint: row.checkpoint,
-        slots: slots.sort((a, b) => a.slot.position - b.slot.position),
+        version: row.version,
+        copy: {
+          checkpoint: row.checkpoint,
+          slots: slots.sort((a, b) => a.slot.position - b.slot.position),
+        },
       };
     });
     if (epoch !== this.epoch) return undefined;
@@ -506,15 +516,17 @@ export class WebNativeCache implements NativeCache {
     // check and the commit below would let another one in.
     if (this.memory.has(scope, threadId)) return this.memory.read(scope, threadId);
     if (!loaded) return undefined;
+    const { version, copy } = loaded;
+    this.storedVersions.set(key, version);
     await this.memory.commit(scope, threadId, {
-      checkpoint: loaded.checkpoint,
+      checkpoint: copy.checkpoint,
       replace: true,
-      put: loaded.slots,
+      put: copy.slots,
       remove: [],
     });
-    this.touch(scope, threadId, encode.encode(JSON.stringify(loaded)).byteLength);
+    this.touch(scope, threadId, encode.encode(JSON.stringify(copy)).byteLength);
     await this.evictMemory();
-    return loaded;
+    return copy;
   }
   private touch(scope: CacheScope, threadId: string, bytes: number): void {
     const key = projectionThreadKey(scope, threadId);
@@ -577,6 +589,37 @@ export class WebNativeCache implements NativeCache {
       queued.settled.resolve();
     }
   }
+  /**
+   * Tabs share the stored rows, and each holds its own copy of a thread. A patch fits only the rows
+   * that this page wrote or read last. Over any others it would mix the turns of two copies, so the
+   * whole copy goes there instead, unless the rows are as new.
+   */
+  private async patchForStored(
+    scope: CacheScope,
+    threadId: string,
+    patch: CachePatch,
+    stored: ThreadRow | undefined,
+  ): Promise<CachePatch | "missing" | "outdated"> {
+    if (stored && older(patch.checkpoint, stored.checkpoint)) return "outdated";
+    if (patch.replace) return patch;
+    if (!stored) return "missing";
+    if (stored.version === this.storedVersions.get(stored.key)) return patch;
+    if (!older(stored.checkpoint, patch.checkpoint)) return "outdated";
+    const copy = await this.memory.read(scope, threadId);
+    if (!copy) return "missing";
+    return { checkpoint: copy.checkpoint, replace: true, put: copy.slots, remove: [] };
+  }
+  /** The size of the copy in memory after a patch that was not stored. */
+  private estimateBytes(key: string, patch: CachePatch, skipped: "outdated" | undefined): number {
+    const previous = patch.replace ? undefined : this.residentThreads.get(key)?.bytes;
+    // Another tab stores each update of this thread, so adding them all up would evict it soon.
+    if (previous !== undefined && skipped) return previous;
+    const added = patch.put.reduce(
+      (sum, slot) => sum + encode.encode(JSON.stringify(slot)).byteLength,
+      0,
+    );
+    return (previous ?? 0) + added;
+  }
   private async writeThread(
     scope: CacheScope,
     threadId: string,
@@ -584,33 +627,38 @@ export class WebNativeCache implements NativeCache {
   ): Promise<CacheCommitOutcome> {
     const key = projectionThreadKey(scope, threadId);
     const scopeKey = cacheProjectionKey(scope);
-    const rows: SlotRow[] = patch.put.map((data) => ({
+    const slotRow = (data: CachedSlot): SlotRow => ({
       key: slotKey(key, data.slot.slotId),
       threadKey: key,
       scopeKey,
       data,
       bytes: encode.encode(JSON.stringify(data)).byteLength,
-    }));
-    const bytes = await this.attempt(async (db) => {
+    });
+    const version = `${this.owner}:${++this.threadVersion}`;
+    const written = await this.attempt(async (db) => {
       const tx = this.writeCopies(db, ["threads", "slots"]);
       const done = completed(tx);
       const threads = tx.objectStore("threads");
       const slots = tx.objectStore("slots");
-      const previous = decodeThreadUsage(await idbRequest(threads.get(key)));
-      if (!previous && !patch.replace) {
+      const previous = decodeThread(await idbRequest(threads.get(key)));
+      const change = await this.patchForStored(scope, threadId, patch, previous);
+      if (typeof change === "string") {
         await assertCommitted(done);
-        return "missing" as const;
+        return change;
       }
-      let total = patch.replace ? 0 : (previous?.bytes ?? 0);
-      if (patch.replace) await deleteIndex(slots, "thread", key);
-      for (const id of new Set([...patch.remove, ...patch.put.map((value) => value.slot.slotId)])) {
-        const old = patch.replace
+      let total = change.replace ? 0 : (previous?.bytes ?? 0);
+      if (change.replace) await deleteIndex(slots, "thread", key);
+      for (const id of new Set([
+        ...change.remove,
+        ...change.put.map((value) => value.slot.slotId),
+      ])) {
+        const old = change.replace
           ? undefined
           : decodeStoredBytes(await idbRequest(slots.get(slotKey(key, id))));
         if (old !== undefined) total -= old;
         slots.delete(slotKey(key, id));
       }
-      for (const row of rows) {
+      for (const row of change.put.map(slotRow)) {
         slots.put(row);
         total += row.bytes;
       }
@@ -618,7 +666,8 @@ export class WebNativeCache implements NativeCache {
         key,
         scopeKey,
         threadId,
-        checkpoint: patch.checkpoint,
+        checkpoint: change.checkpoint,
+        version,
         updatedAt: Date.now(),
         bytes: total,
       });
@@ -643,14 +692,15 @@ export class WebNativeCache implements NativeCache {
       await assertCommitted(done);
       return total;
     });
-    // Without IndexedDB the memory copy is the only one, and it drops patches it has no base for.
-    const unknown = bytes === undefined && !patch.replace && !this.residentThreads.has(key);
-    if (bytes === "missing" || unknown) return "missing";
-    const previousBytes = patch.replace ? 0 : (this.residentThreads.get(key)?.bytes ?? 0);
+    if (typeof written === "number") this.storedVersions.set(key, version);
+    else this.storedVersions.delete(key);
+    // Without stored rows the memory copy is the only one, and it drops patches it has no base for.
+    const unknown = typeof written !== "number" && !patch.replace && !this.residentThreads.has(key);
+    if (written === "missing" || unknown) return "missing";
     this.touch(
       scope,
       threadId,
-      bytes ?? previousBytes + rows.reduce((sum, row) => sum + row.bytes, 0),
+      typeof written === "number" ? written : this.estimateBytes(key, patch, written),
     );
     await this.evictMemory();
   }
