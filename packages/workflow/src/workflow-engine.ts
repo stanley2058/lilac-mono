@@ -34,7 +34,6 @@ import {
 } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   DurableWorkflowStore,
-  signalDurableWorkflowReadErrorToHost,
   type DurableWorkflowReadError,
   type WorkflowRequestTerminalReceipt,
 } from "./durable-workflow-store";
@@ -493,12 +492,9 @@ export class WorkflowEngine {
     this.wakeSubscription = requireWorkflowEngineSubscriptionStart(
       await this.startWakeSubscription(),
     );
-    const blockedRuns = this.input.store.listRuns({ state: "blocked", limit: 1_000 });
-    const readBlockedRuns = blockedRuns.match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    const blocked = readBlockedRuns();
+    const blocked = adaptToolResultToHost(
+      this.input.store.listRuns({ state: "blocked", limit: 1_000 }),
+    );
     for (const run of blocked) {
       if (this.input.store.getManualReconciliationDetail(run.runId)) continue;
       this.input.store.transitionRun({
@@ -711,12 +707,7 @@ export class WorkflowEngine {
     await this.drainCancellations();
     const cancellations: Promise<void>[] = [];
     for (const [runId, active] of this.active) {
-      const runResult = this.input.store.getRun(runId);
-      const readRun = runResult.match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const run = readRun();
+      const run = adaptToolResultToHost(this.input.store.getRun(runId));
       if (!run || run.state === "cancelled" || run.state === "paused") {
         active.controller.abort(run?.state ?? "run_missing");
         cancellations.push(
@@ -758,24 +749,18 @@ export class WorkflowEngine {
         formatWorkflowErrorForLog(error),
       );
     }
-    const runningRuns = this.input.store.listRunsWithExpiredClaims({
-      staleBefore: this.now() - WORKFLOW_LEASE_STALE_MS,
-      limit: 1_000,
-    });
-    const readRunningRuns = runningRuns.match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    const running = readRunningRuns();
+    const running = adaptToolResultToHost(
+      this.input.store.listRunsWithExpiredClaims({
+        staleBefore: this.now() - WORKFLOW_LEASE_STALE_MS,
+        limit: 1_000,
+      }),
+    );
     for (const run of running) {
       await this.claimAndLaunch(run, WORKFLOW_LEASE_STALE_MS);
     }
-    const queuedRuns = this.input.store.listRuns({ state: "queued", limit: 1_000 });
-    const readQueuedRuns = queuedRuns.match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    const queued = readQueuedRuns();
+    const queued = adaptToolResultToHost(
+      this.input.store.listRuns({ state: "queued", limit: 1_000 }),
+    );
     for (const run of queued) {
       await this.claimAndLaunch(run);
     }
@@ -968,12 +953,7 @@ export class WorkflowEngine {
   ): Promise<void> {
     const fail = async (detail: string): Promise<void> => {
       if (this.stopping) return;
-      const currentResult = this.input.store.getRun(run.runId);
-      const readCurrent = currentResult.match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const current = readCurrent();
+      const current = adaptToolResultToHost(this.input.store.getRun(run.runId));
       if (!current || current.state === "cancelled" || current.state === "paused") return;
       signalWorkflowExecutionFailureToHost(await this.finishRun(run, "failed", null, detail));
     };

@@ -107,10 +107,6 @@ export class DurableWorkflowInvariantViolation extends TaggedError(
 
 export type DurableWorkflowReadError = PersistedDataError | DurableWorkflowSqliteDriverFailure;
 
-export function signalDurableWorkflowReadErrorToHost(error: DurableWorkflowReadError): never {
-  return adaptToolResultToHost(Result.err(error));
-}
-
 function classifyWorkflowSqliteDriverFailure(
   operation: string,
   cause: Error,
@@ -1487,11 +1483,7 @@ export class DurableWorkflowStore {
     }
     if (input.from === "paused" && input.to === "queued") {
       return runWorkflowTransactionForStoreHost(this.db, "resume-run", () => {
-        const readPaused = this.getRun(input.runId).match({
-          ok: (value) => () => value,
-          err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-        });
-        const paused = readPaused();
+        const paused = adaptToolResultToHost(this.getRun(input.runId));
         if (!paused || paused.state !== "paused") return false;
         if (!this.preparePausedOperationsForResume(input.runId, input.now)) return false;
         return (
@@ -1552,11 +1544,7 @@ export class DurableWorkflowStore {
       if (input.resultArtifact) {
         this.ensureWorkflowArtifactReference(input.resultArtifact, input.now);
       }
-      const readRun = this.getRun(input.runId).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const run = readRun();
+      const run = adaptToolResultToHost(this.getRun(input.runId));
       if (!run || run.state !== input.from || run.claimedBy !== input.ownerId) return false;
       const detail = boundWorkflowText(input.detail);
       const activeCount = this.db
@@ -1627,11 +1615,7 @@ export class DurableWorkflowStore {
              AND workflow_runs.state NOT IN ('succeeded', 'failed', 'cancelled')
            ORDER BY workflow_runs.created_at, workflow_runs.run_id`,
       ).all(input.parentRequestId);
-      const readRuns = this.decodeRows(rows, decodeWorkflowRunRow).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const runs = readRuns();
+      const runs = adaptToolResultToHost(this.decodeRows(rows, decodeWorkflowRunRow));
       const cancelled: OrphanedLiveParentRun[] = [];
       for (const run of runs) {
         const updated = this.cancelRunAndChildrenInTransaction({
@@ -1658,11 +1642,7 @@ export class DurableWorkflowStore {
     now: number;
     detail: string;
   }): WorkflowRun | null {
-    const readRun = this.getRun(input.runId).match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    const run = readRun();
+    const run = adaptToolResultToHost(this.getRun(input.runId));
     if (!run || ["succeeded", "failed", "cancelled"].includes(run.state)) return run;
     const detail = boundWorkflowText(input.detail);
     this.db.run(
@@ -1690,20 +1670,12 @@ export class DurableWorkflowStore {
       )
       .run(detail, input.now, input.now, input.runId, run.state);
     if (changed.changes !== 1) return null;
-    const readUpdatedRun = this.getRun(input.runId).match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    return readUpdatedRun();
+    return adaptToolResultToHost(this.getRun(input.runId));
   }
 
   pauseRunAndChildren(input: { runId: string; now: number; detail: string }): WorkflowRun | null {
     return runWorkflowTransactionForStoreHost(this.db, "pause-run-and-children", () => {
-      const readRun = this.getRun(input.runId).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const run = readRun();
+      const run = adaptToolResultToHost(this.getRun(input.runId));
       if (!run || !["queued", "running", "blocked"].includes(run.state)) return run;
       this.prepareOperationsForPause(input.runId, input.now, input.detail);
       const changed = this.db
@@ -1713,11 +1685,7 @@ export class DurableWorkflowStore {
         )
         .run(input.detail, input.now, input.runId, run.state);
       if (changed.changes !== 1) return null;
-      const readUpdatedRun = this.getRun(input.runId).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      return readUpdatedRun();
+      return adaptToolResultToHost(this.getRun(input.runId));
     });
   }
 
@@ -1956,11 +1924,7 @@ export class DurableWorkflowStore {
       )
       .run(input.claimerId, input.now, input.now, input.now, input.runId, staleBefore);
     if (result.changes !== 1) return null;
-    const readRun = this.getRun(input.runId).match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    return readRun();
+    return adaptToolResultToHost(this.getRun(input.runId));
   }
 
   refreshRunClaim(runId: string, claimerId: string, now: number): boolean {
@@ -2177,16 +2141,8 @@ export class DurableWorkflowStore {
         )
         .get(input.requestId, input.runId, input.operationId, policy.dispatchEpoch);
       if (terminalReceipt) return null;
-      const readRun = this.getRun(input.runId).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const run = readRun();
-      const readOperation = this.getOperation(input.runId, input.operationId).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const operation = readOperation();
+      const run = adaptToolResultToHost(this.getRun(input.runId));
+      const operation = adaptToolResultToHost(this.getOperation(input.runId, input.operationId));
       if (
         !run ||
         !operation ||
@@ -2204,15 +2160,9 @@ export class DurableWorkflowStore {
       const existingRow = this.persistedRows(
         "SELECT * FROM workflow_request_dispatches WHERE request_id = ?",
       ).get(input.requestId);
-      const existingResult: ResultType<DecodedWorkflowRequestDispatch | null, PersistedDataError> =
-        existingRow === null
-          ? Result.ok(null)
-          : this.decodeRow(existingRow, decodeWorkflowRequestDispatchRow);
-      const readExisting = existingResult.match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const existing = readExisting();
+      const existing =
+        existingRow &&
+        adaptToolResultToHost(this.decodeRow(existingRow, decodeWorkflowRequestDispatchRow));
       if (
         existing &&
         existing.active &&
@@ -2263,11 +2213,7 @@ export class DurableWorkflowStore {
           input.now,
         ],
       );
-      const readUpdatedOperation = this.getOperation(input.runId, input.operationId).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      return readUpdatedOperation();
+      return adaptToolResultToHost(this.getOperation(input.runId, input.operationId));
     });
   }
 
@@ -2294,23 +2240,11 @@ export class DurableWorkflowStore {
             )`,
         ).get(input.requestId, input.sessionId, input.platform);
         if (!raw) return null;
-        const readRow = this.decodeRow(raw, decodeWorkflowRequestDispatchRow).match({
-          ok: (value) => () => value,
-          err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-        });
-        const row = readRow();
-        const readRun = this.getRun(row.runId).match({
-          ok: (value) => () => value,
-          err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-        });
-        const run = readRun();
+        const row = adaptToolResultToHost(this.decodeRow(raw, decodeWorkflowRequestDispatchRow));
+        const run = adaptToolResultToHost(this.getRun(row.runId));
         if (!run) return null;
         const policy = row.policy;
-        const readOperation = this.getOperation(row.runId, row.operationId).match({
-          ok: (value) => () => value,
-          err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-        });
-        const operation = readOperation();
+        const operation = adaptToolResultToHost(this.getOperation(row.runId, row.operationId));
         if (
           !operation ||
           run.state !== "running" ||
@@ -2794,11 +2728,7 @@ export class DurableWorkflowStore {
       this.db,
       "terminalize-operation-and-expire-request",
       () => {
-        const readCurrent = this.getOperation(input.runId, input.operationId).match({
-          ok: (value) => () => value,
-          err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-        });
-        const current = readCurrent();
+        const current = adaptToolResultToHost(this.getOperation(input.runId, input.operationId));
         if (!current || current.state !== input.from) return false;
         const changed = this.transitionOperation(input);
         if (!changed) return false;
@@ -3125,16 +3055,8 @@ export class DurableWorkflowStore {
     now: number;
   }): WorkflowWait | null {
     const resolved = runWorkflowTransactionForStoreHost(this.db, "resolve-reply-wait", () => {
-      const readWait = this.getWait(input.runId, input.operationId).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const wait = readWait();
-      const readRun = this.getRun(input.runId).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      const run = readRun();
+      const wait = adaptToolResultToHost(this.getWait(input.runId, input.operationId));
+      const run = adaptToolResultToHost(this.getRun(input.runId));
       if (
         !wait ||
         wait.match.kind !== "reply" ||
@@ -3173,11 +3095,7 @@ export class DurableWorkflowStore {
         operationId: input.operationId,
         now: input.now,
       });
-      const readResolvedWait = this.getWait(input.runId, input.operationId).match({
-        ok: (value) => () => value,
-        err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-      });
-      return readResolvedWait();
+      return adaptToolResultToHost(this.getWait(input.runId, input.operationId));
     });
     if (resolved) this.notifyChanges();
     return resolved;
@@ -3212,11 +3130,7 @@ export class DurableWorkflowStore {
         input.runOwnerId,
       );
     if (result.changes !== 1) return null;
-    const readWait = this.getWait(input.runId, input.operationId).match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    return readWait();
+    return adaptToolResultToHost(this.getWait(input.runId, input.operationId));
   }
 
   recordAdapterEventSuppression(input: {
@@ -3438,11 +3352,7 @@ export class DurableWorkflowStore {
     if (!canTransitionWorkflowTrigger(input.from, input.to)) {
       return false;
     }
-    const readCurrent = this.getTrigger(input.triggerId).match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    const current = readCurrent();
+    const current = adaptToolResultToHost(this.getTrigger(input.triggerId));
     if (!current) return false;
     if (current.state !== input.from) return false;
     const result = this.db
@@ -3477,11 +3387,7 @@ export class DurableWorkflowStore {
       )
       .run(input.claimerId, input.now, input.now, input.triggerId, input.now, staleBefore);
     if (result.changes !== 1) return null;
-    const readTrigger = this.getTrigger(input.triggerId).match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    return readTrigger();
+    return adaptToolResultToHost(this.getTrigger(input.triggerId));
   }
 
   fireClaimedTrigger(input: {

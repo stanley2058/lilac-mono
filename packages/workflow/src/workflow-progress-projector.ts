@@ -20,10 +20,7 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type { SurfaceRefInvalid } from "@stanley2058/lilac-surface-contracts/protocol";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
-import {
-  DurableWorkflowStore,
-  signalDurableWorkflowReadErrorToHost,
-} from "./durable-workflow-store";
+import { DurableWorkflowStore } from "./durable-workflow-store";
 import { sha256 } from "./workflow-definition";
 import {
   sameWorkflowProgressTarget,
@@ -533,12 +530,7 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
   private hasMatchingPermanentGate(run: WorkflowRun): boolean {
     const target = run.progressTarget;
     if (!target) return false;
-    const bindingResult = this.input.store.getSurfaceBinding(run.runId);
-    const readBinding = bindingResult.match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    const binding = readBinding();
+    const binding = adaptToolResultToHost(this.input.store.getSurfaceBinding(run.runId));
     if (!binding?.permanentFailure || !sameWorkflowProgressTarget(binding.target, target)) {
       return false;
     }
@@ -556,15 +548,12 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
         this.input.reconciliationBatchSize ?? WORKFLOW_PROGRESS_STARTUP_RECONCILIATION_BATCH_SIZE,
       ),
     );
-    const runs = this.input.store.listRunsNeedingProjectionReconciliation({
-      limit: batchSize,
-      ...(after === undefined ? {} : { after }),
-    });
-    const readPendingRuns = runs.match({
-      ok: (value) => () => value,
-      err: (error) => () => signalDurableWorkflowReadErrorToHost(error),
-    });
-    const pendingRuns = readPendingRuns();
+    const pendingRuns = adaptToolResultToHost(
+      this.input.store.listRunsNeedingProjectionReconciliation({
+        limit: batchSize,
+        ...(after === undefined ? {} : { after }),
+      }),
+    );
     for (const run of pendingRuns) {
       if (this.stopping) return undefined;
       if (this.hasMatchingPermanentGate(run)) continue;
