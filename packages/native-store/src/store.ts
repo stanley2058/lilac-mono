@@ -1165,7 +1165,6 @@ export class NativeStore {
     actorId: string,
     options: {
       limit?: number;
-      before?: number;
       cursor?: string;
       archived?: boolean;
       excludeSettled?: boolean;
@@ -1183,7 +1182,7 @@ export class NativeStore {
         const cursorTime =
           cursorSeparator > 0
             ? Number(options.cursor?.slice(0, cursorSeparator))
-            : (options.before ?? Number.MAX_SAFE_INTEGER);
+            : Number.MAX_SAFE_INTEGER;
         const cursorId =
           cursorSeparator > 0 ? (options.cursor?.slice(cursorSeparator + 1) ?? "") : "";
         if (!Number.isSafeInteger(cursorTime) || cursorTime < 0)
