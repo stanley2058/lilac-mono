@@ -1597,57 +1597,6 @@ describe("provider-neutral agent executor", () => {
     await run;
   });
 
-  test("an exclusive tool suppresses ordinary tools throughout the native request cohort", async () => {
-    const adapter = new ControlledAdapter();
-    const calls: string[] = [];
-    const agent = new AgentExecutor({
-      system: "test",
-      adapter,
-      exclusiveToolNames: new Set(["exclusive"]),
-      tools: {
-        normal: tool({
-          inputSchema: z.object({}),
-          execute: () => {
-            calls.push("normal");
-            return "normal";
-          },
-        }),
-        exclusive: tool({
-          inputSchema: z.object({}),
-          execute: () => {
-            calls.push("exclusive");
-            return "exclusive";
-          },
-        }),
-      },
-    });
-    const run = agent.prompt("question");
-    const execution = await adapter.created.promise;
-    await execution.started.promise;
-    const prepared = await execution.host.prepareContext({
-      attemptId: execution.attemptId,
-      messages: execution.initialMessages,
-      step: 1,
-      signal: execution.abort.signal,
-    });
-    if (prepared.isErr()) throw prepared.error;
-    const executed = await execution.host.executeTools({
-      attemptId: execution.attemptId,
-      scopeId: prepared.value.scopeId,
-      signal: execution.abort.signal,
-      calls: [
-        { callId: "normal-call", name: "normal", inputJson: "{}" },
-        { callId: "exclusive-call", name: "exclusive", inputJson: "{}" },
-      ],
-    });
-    expect(executed.isOk()).toBe(true);
-    if (executed.isErr()) throw executed.error;
-    expect(calls).toEqual(["exclusive"]);
-    expect(JSON.stringify(executed.value[0]?.message)).toContain("exclusive tool");
-    execution.emit({ type: "terminal", outcome: { status: "completed" } });
-    await run;
-  });
-
   test("cancel retires the active adapter before another execution accepts history", async () => {
     const adapter = new ControlledAdapter();
     const agent = new AgentExecutor({ system: "test", adapter });

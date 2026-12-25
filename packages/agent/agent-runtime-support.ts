@@ -444,8 +444,6 @@ export type AgentOptions<TOOLS extends ToolSet> = {
   genericOutputNormalizerBypassTools?: ReadonlySet<string>;
   /** Trusted tool names excluded from the settled cohort's aggregate output budget. */
   aggregateOutputBudgetExemptTools?: ReadonlySet<string>;
-  /** When any of these tools are called, other tools in the same model turn are rejected. */
-  exclusiveToolNames?: ReadonlySet<string>;
   providerOptions?: {
     [x: string]: JSONObject;
   };

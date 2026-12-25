@@ -3324,41 +3324,6 @@ describe("AiSdkPiAgent turn boundaries", () => {
     expect(executions).toEqual(["read_file"]);
   });
 
-  it("rejects other calls in a turn containing an exclusive tool", async () => {
-    const model = mockModel([
-      streamOf(
-        toolCallPart("skill-1", "skill"),
-        toolCallPart("bash-1", "bash"),
-        finish("tool-calls"),
-      ),
-      streamOf(finish("stop")),
-    ]);
-    let skillCalls = 0;
-    let bashCalls = 0;
-    const agent = createAgent({
-      model,
-      tools: {
-        skill: noInputTool(() => {
-          skillCalls += 1;
-          return { instructions: "read first" };
-        }),
-        bash: noInputTool(() => {
-          bashCalls += 1;
-          return "should not run";
-        }),
-      },
-      exclusiveToolNames: new Set(["skill"]),
-    });
-
-    await agent.prompt("start");
-
-    expect(skillCalls).toBe(1);
-    expect(bashCalls).toBe(0);
-    expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).toContain(
-      "was not executed because an exclusive tool was selected",
-    );
-  });
-
   it("does not append a boundary decision after the run is aborted", async () => {
     const model = mockModel(streamOf(finish("stop")));
     const boundaryGate = gate();

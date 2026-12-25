@@ -42,19 +42,10 @@ function toolExecutionRejection(options: {
   readonly toolName: string;
   readonly snapshotTools: ToolSet;
   readonly currentTools: ToolSet;
-  readonly hasExclusiveTool: boolean;
-  readonly exclusiveToolNames: ReadonlySet<string>;
 }): string | undefined {
-  if (
-    options.snapshotTools[options.toolName] === undefined &&
-    options.currentTools[options.toolName]
-  ) {
-    return hiddenToolRejection(options.toolName);
-  }
-  if (options.hasExclusiveTool && !options.exclusiveToolNames.has(options.toolName)) {
-    return `Tool '${options.toolName}' was not executed because an exclusive tool was selected in the same turn. Retry it after processing the exclusive tool result.`;
-  }
-  return undefined;
+  const hidden =
+    options.snapshotTools[options.toolName] === undefined && options.currentTools[options.toolName];
+  return hidden ? hiddenToolRejection(options.toolName) : undefined;
 }
 
 export class ToolBatchExecutionFailed extends TaggedError("ToolBatchExecutionFailed")<{
@@ -93,20 +84,17 @@ export interface AgentToolHostOptions<TOOLS extends ToolSet> {
   normalizeToolResultOutput?: NormalizeToolResultOutputFn;
   genericOutputNormalizerBypassTools?: ReadonlySet<string>;
   aggregateOutputBudgetExemptTools?: ReadonlySet<string>;
-  exclusiveToolNames?: ReadonlySet<string>;
 }
 
 export class AgentToolHost<TOOLS extends ToolSet> {
   private readonly normalizeToolResultOutput: NormalizeToolResultOutputFn | undefined;
   private genericOutputNormalizerBypassTools: ReadonlySet<string>;
   private aggregateOutputBudgetExemptTools: ReadonlySet<string>;
-  private exclusiveToolNames: ReadonlySet<string>;
   private alreadyNormalizedExternalToolCallIds = new Set<string>();
   constructor(private readonly host: AgentToolHostOptions<TOOLS>) {
     this.normalizeToolResultOutput = host.normalizeToolResultOutput;
     this.genericOutputNormalizerBypassTools = new Set(host.genericOutputNormalizerBypassTools);
     this.aggregateOutputBudgetExemptTools = new Set(host.aggregateOutputBudgetExemptTools);
-    this.exclusiveToolNames = new Set(host.exclusiveToolNames);
   }
   setGenericOutputNormalizerBypassTools(value: ReadonlySet<string>) {
     this.genericOutputNormalizerBypassTools = new Set(value);
@@ -136,7 +124,6 @@ export class AgentToolHost<TOOLS extends ToolSet> {
       inputValidation?: "validate" | "prevalidated";
     },
     toolSnapshot?: StepToolSnapshot<TOOLS>,
-    cohortNames?: readonly string[],
   ): Promise<AtomicToolExecutionOutcome> {
     const signals = [input.abortSignal, this.host.readAbortSignal()].filter(
       (signal): signal is AbortSignal => signal !== undefined,
@@ -168,15 +155,6 @@ export class AgentToolHost<TOOLS extends ToolSet> {
         toolName,
         snapshotTools,
         currentTools: this.host.readState().tools,
-        hasExclusiveTool:
-          cohortNames?.some((name) =>
-            this.exclusiveToolNames.has(
-              snapshotTools[name] || this.host.readState().tools[name]
-                ? name
-                : canonicalToolName(name),
-            ),
-          ) ?? false,
-        exclusiveToolNames: this.exclusiveToolNames,
       }),
       messages: this.host.readState().messages,
       context: this.host.readContext(),
@@ -267,8 +245,6 @@ export class AgentToolHost<TOOLS extends ToolSet> {
     snapshot: StepToolSnapshot<TOOLS>,
     projectResult?: ProjectSettledToolResult,
   ): Promise<ResultType<number, ToolBatchExecutionFailed>> {
-    const hasExclusiveTool = toolCalls.some((call) => this.exclusiveToolNames.has(call.toolName));
-
     const isAborted = (): boolean => this.host.readAbortSignal()?.aborted === true;
     const assertNotAborted = () => this.host.assertNotAborted();
 
@@ -290,8 +266,6 @@ export class AgentToolHost<TOOLS extends ToolSet> {
           toolName: call.toolName,
           snapshotTools: snapshot.tools,
           currentTools: this.host.readState().tools,
-          hasExclusiveTool,
-          exclusiveToolNames: this.exclusiveToolNames,
         }),
         assertNotAborted,
         onEvent: (event) => this.host.emit(event),

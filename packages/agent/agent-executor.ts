@@ -262,7 +262,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       normalizeToolResultOutput: options.normalizeToolResultOutput,
       genericOutputNormalizerBypassTools: options.genericOutputNormalizerBypassTools,
       aggregateOutputBudgetExemptTools: options.aggregateOutputBudgetExemptTools,
-      exclusiveToolNames: options.exclusiveToolNames,
     });
   }
 
@@ -2296,7 +2295,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
                 abortSignal: context.signal,
               },
               snapshot,
-              context.calls.map((request) => request.name),
             );
             active();
             const settled = {
