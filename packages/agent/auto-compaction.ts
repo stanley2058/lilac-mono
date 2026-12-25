@@ -400,14 +400,6 @@ function resolveThresholdInputTokens(params: {
     : params.usageInputTokens;
 }
 
-type RepairTranscriptResult = {
-  messages: ModelMessage[];
-  droppedDanglingToolCallParts: number;
-  droppedOrphanToolResultParts: number;
-  droppedEmptyAssistantMessages: number;
-  droppedEmptyToolMessages: number;
-};
-
 function matchedToolCallIdsForBlock(
   message: ModelMessage,
   toolMessages: readonly ModelMessage[],
@@ -429,12 +421,8 @@ function matchedToolCallIdsForBlock(
   return matched;
 }
 
-function repairTranscriptForCompaction(messages: readonly ModelMessage[]): RepairTranscriptResult {
+function repairTranscriptForCompaction(messages: readonly ModelMessage[]): ModelMessage[] {
   const repaired: ModelMessage[] = [];
-  let droppedDanglingToolCallParts = 0;
-  let droppedOrphanToolResultParts = 0;
-  let droppedEmptyAssistantMessages = 0;
-  let droppedEmptyToolMessages = 0;
 
   for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
     const message = messages[messageIndex]!;
@@ -462,7 +450,6 @@ function repairTranscriptForCompaction(messages: readonly ModelMessage[]): Repai
             retainedToolCallIds.add(part.toolCallId);
             return true;
           }
-          droppedDanglingToolCallParts += 1;
           return false;
         }
         if (part.type !== "tool-result") return true;
@@ -470,14 +457,11 @@ function repairTranscriptForCompaction(messages: readonly ModelMessage[]): Repai
           retainedResultIds.add(part.toolCallId);
           return true;
         }
-        droppedOrphanToolResultParts += 1;
         return false;
       });
 
       if (assistantContent.length > 0) {
         repaired.push({ ...message, content: assistantContent.map((part) => ({ ...part })) });
-      } else {
-        droppedEmptyAssistantMessages += 1;
       }
 
       for (let toolIndex = messageIndex + 1; toolIndex < toolBlockEnd; toolIndex++) {
@@ -497,14 +481,11 @@ function repairTranscriptForCompaction(messages: readonly ModelMessage[]): Repai
             retainedResults += 1;
             return true;
           }
-          droppedOrphanToolResultParts += 1;
           return false;
         });
 
         if (retainedResults > 0) {
           repaired.push({ ...toolMessage, content: toolContent.map((part) => ({ ...part })) });
-        } else {
-          droppedEmptyToolMessages += 1;
         }
       }
 
@@ -512,25 +493,12 @@ function repairTranscriptForCompaction(messages: readonly ModelMessage[]): Repai
       continue;
     }
 
-    if (message.role === "tool") {
-      for (const part of message.content) {
-        const candidate = part as { type?: unknown };
-        if (candidate.type === "tool-result") droppedOrphanToolResultParts += 1;
-      }
-      droppedEmptyToolMessages += 1;
-      continue;
-    }
+    if (message.role === "tool") continue;
 
     repaired.push(cloneMessage(message));
   }
 
-  return {
-    messages: repaired,
-    droppedDanglingToolCallParts,
-    droppedOrphanToolResultParts,
-    droppedEmptyAssistantMessages,
-    droppedEmptyToolMessages,
-  };
+  return repaired;
 }
 
 function shrinkCompactedMessagesToBudgetResult(params: {
@@ -539,7 +507,7 @@ function shrinkCompactedMessagesToBudgetResult(params: {
   summary: string;
 }): ResultType<{ messages: ModelMessage[]; summary: string }, AutoCompactionFailed> {
   const budget = Math.max(1, params.inputBudget);
-  const working = repairTranscriptForCompaction(params.messages).messages;
+  const working = repairTranscriptForCompaction(params.messages);
   const estimatedTokens = estimateMessagesTokens(working);
   if (estimatedTokens <= budget) {
     return Result.ok({ messages: working, summary: params.summary });
@@ -768,7 +736,7 @@ async function summarizePrompt(options: {
   prompt: string;
   providerOptions?: { [x: string]: JSONObject };
   abortSignal?: AbortSignal;
-  onDelta?: (delta: string) => void;
+  onActivity?: () => void;
 }): Promise<ResultType<string, AutoCompactionFailed>> {
   const streamFailures: AutoCompactionFailed[] = [];
   const res = streamText({
@@ -783,11 +751,11 @@ async function summarizePrompt(options: {
   });
 
   const text = await captureAgentPromise(async () => {
-    // Without a delta consumer, awaiting `res.text` is the cheaper path: it never
+    // Without an activity consumer, awaiting `res.text` is the cheaper path: it never
     // materializes the stream in this scope.
-    if (!options.onDelta) return await res.text;
+    if (!options.onActivity) return await res.text;
 
-    for await (const delta of res.textStream) options.onDelta(delta);
+    for await (const _delta of res.textStream) options.onActivity();
     return await res.text;
   });
   // The SDK replaces the provider's error with a generic one, or resolves with the text that came
@@ -824,25 +792,6 @@ function chunkMessagesByEstimatedTokens(
   return chunks;
 }
 
-export type CompactionProgress = {
-  readonly stage: "history";
-  /** 1-based. */
-  readonly step: number;
-  /** Requests planned for this pass, known once chunking has run. */
-  readonly stepCount: number;
-  /** 1-based reduction pass; anything above 1 means the provider rejected a larger attempt. */
-  readonly pass: number;
-};
-
-export type CompactionStreamHooks = {
-  onProgress?: (progress: CompactionProgress) => void;
-  /**
-   * Each step rewrites the whole summary rather than appending, so consumers should reset their
-   * buffer on every `onProgress` and accumulate deltas until the next one.
-   */
-  onSummaryDelta?: (delta: string, progress: CompactionProgress) => void;
-};
-
 export type ServerCompactionFn = (params: {
   readonly messages: readonly ModelMessage[];
   readonly portableSummary: string;
@@ -860,14 +809,12 @@ type SummarizeMessagesHierarchicalOptions = {
   maxReductionPasses: number;
   initialMaxCharsPerMessage: number;
   initialMaxCharsTotal: number;
-  stage: CompactionProgress["stage"];
   summarizeChunk: (
     transcriptText: string,
     previousSummary: string | null,
     abortSignal: AbortSignal | undefined,
-    progress: CompactionProgress,
   ) => Promise<string>;
-  onProgress?: (progress: CompactionProgress) => void;
+  onActivity?: () => void;
   abortSignal?: AbortSignal;
 };
 
@@ -893,23 +840,12 @@ async function summarizeMessagesHierarchicalResult(
           .filter((segment) => segment.trim().length > 0);
         let summary: string | null = null;
 
-        for (const [index, transcriptText] of segments.entries()) {
+        for (const transcriptText of segments) {
           // A cancel partway through a refine chain should stop at the next
           // boundary instead of running the remaining requests to completion.
           options.abortSignal?.throwIfAborted();
-          const progress: CompactionProgress = {
-            stage: options.stage,
-            step: index + 1,
-            stepCount: segments.length,
-            pass: pass + 1,
-          };
-          options.onProgress?.(progress);
-          summary = await options.summarizeChunk(
-            transcriptText,
-            summary,
-            options.abortSignal,
-            progress,
-          );
+          options.onActivity?.();
+          summary = await options.summarizeChunk(transcriptText, summary, options.abortSignal);
         }
 
         return (summary ?? "").trim();
@@ -1043,8 +979,6 @@ type AutoCompactionEndEvent = AutoCompactionStartEvent & {
   /** The summary the engine actually persisted after the refinement chain. */
   summary?: string;
   canonicalReplacement?: {
-    mode: "local" | "server";
-    originalMessageCount: number;
     originalSuffixStart: number;
     replacementMessageCount: number;
     replacementSuffixStart: number;
@@ -1356,7 +1290,10 @@ export type AutoCompactionOptions = {
   onCompactionStart?: (params: AutoCompactionStartEvent) => void;
 
   onCompactionEnd?: (params: AutoCompactionEndEvent) => void;
-} & CompactionStreamHooks;
+
+  /** Called before each summary request and for each part of its answer. */
+  onActivity?: () => void;
+};
 
 function splitThresholdContinueTrailer(messages: readonly ModelMessage[]): {
   messages: readonly ModelMessage[];
@@ -1388,7 +1325,8 @@ type CompactRepairedMessagesOptions = {
   serverCompactionContext?: TransformMessagesContext;
   onServerCompactionError?: ServerCompactionErrorHandler;
   abortSignal?: AbortSignal;
-} & CompactionStreamHooks;
+  onActivity?: () => void;
+};
 
 type CompactRepairedMessagesResult = {
   messages: ModelMessage[];
@@ -1422,8 +1360,7 @@ async function compactRepairedMessages(
     maxReductionPasses: DEFAULT_SUMMARY_REDUCTION_PASSES,
     initialMaxCharsPerMessage: Math.max(2_000, chunkTokenBudget * 4),
     initialMaxCharsTotal: Math.max(4_000, chunkTokenBudget * 6),
-    stage: "history",
-    summarizeChunk: async (transcriptText, previousSummary, abortSignal, progress) => {
+    summarizeChunk: async (transcriptText, previousSummary, abortSignal) => {
       const prompt = previousSummary
         ? buildSummaryUpdatePrompt(previousSummary, transcriptText)
         : buildSummaryPrompt(transcriptText);
@@ -1434,15 +1371,13 @@ async function compactRepairedMessages(
           prompt,
           providerOptions: options.providerOptions,
           abortSignal,
-          onDelta: options.onSummaryDelta
-            ? (delta) => options.onSummaryDelta?.(delta, progress)
-            : undefined,
+          onActivity: options.onActivity,
         }),
       );
       if (!summarized.ok) return signalAutoCompactionHost(summarized.error);
       return summarized.value;
     },
-    onProgress: options.onProgress,
+    onActivity: options.onActivity,
     abortSignal: options.abortSignal,
   });
   const summarizedOutcome = summarizedResult.match<
@@ -1781,8 +1716,7 @@ async function compactCanonicalMessages(options: {
   serverCompactionEnabled?: () => boolean;
   onServerCompactionError?: (error: unknown) => void;
   abortSignal?: AbortSignal;
-  onProgress?: CompactionStreamHooks["onProgress"];
-  onSummaryDelta?: CompactionStreamHooks["onSummaryDelta"];
+  onActivity?: () => void;
 }): Promise<ResultType<CompactCanonicalMessagesResult | null, AutoCompactionFailed>> {
   const fixedTokens = await estimateModelInputTokens({ messages: [], context: options.context });
   const availableBudget = options.budget.inputBudget - fixedTokens;
@@ -1828,7 +1762,7 @@ async function compactCanonicalMessages(options: {
         ...options.context,
         canonicalStartIndex: 0,
       }),
-    ).messages;
+    );
     if (transformedPrefix.length === 0) return Result.ok(null);
     const transformedSuffix: ModelMessage[] = [];
     for (const index of inputBeforeSuffix) {
@@ -1871,8 +1805,7 @@ async function compactCanonicalMessages(options: {
         serverCompactionContext: options.context,
         onServerCompactionError: options.onServerCompactionError,
         abortSignal: options.abortSignal,
-        onProgress: options.onProgress,
-        onSummaryDelta: options.onSummaryDelta,
+        onActivity: options.onActivity,
       }),
     );
     if (!compactedPrefixOutcome.ok) return Result.err(compactedPrefixOutcome.error);
@@ -2446,8 +2379,7 @@ export async function attachAutoCompaction(
           keepRecentTokens,
           verbatimInput: newestInput,
           forceCompaction: pendingReason !== "threshold",
-          onProgress: options.onProgress,
-          onSummaryDelta: options.onSummaryDelta,
+          onActivity: options.onActivity,
           abortSignal: context.abortSignal,
         });
         const compactionResultOutcome = resultOutcome(compactionResult);
@@ -2512,8 +2444,6 @@ export async function attachAutoCompaction(
           status: "completed",
           summary: compactionOutcome.summary,
           canonicalReplacement: {
-            mode: compactionOutcome.usesServerCompaction ? "server" : "local",
-            originalMessageCount: canonicalMessages.length,
             originalSuffixStart: compactionOutcome.originalCanonicalSuffixStart,
             replacementMessageCount: compacted.length,
             replacementSuffixStart: compactionOutcome.replacementSuffixStart,

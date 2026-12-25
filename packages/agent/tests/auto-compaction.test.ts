@@ -426,7 +426,6 @@ describe("auto-compaction internals", () => {
       maxReductionPasses: 6,
       initialMaxCharsPerMessage: contextLimit * 4,
       initialMaxCharsTotal: contextLimit * 6,
-      stage: "history",
       summarizeChunk: async () => {
         calls += 1;
         return "summary";
@@ -538,7 +537,6 @@ describe("auto-compaction internals", () => {
       maxReductionPasses: 6,
       initialMaxCharsPerMessage: 8_000,
       initialMaxCharsTotal: 8_000,
-      stage: "history",
       summarizeChunk: async (transcript, previousSummary) => {
         calls += 1;
         if (transcript.length > 1600) {
@@ -566,7 +564,6 @@ describe("auto-compaction internals", () => {
       maxReductionPasses: 1,
       initialMaxCharsPerMessage: 200,
       initialMaxCharsTotal: 500,
-      stage: "history",
       summarizeChunk: async (transcript, previousSummary) => {
         transcripts.push(transcript);
         previousSummaries.push(previousSummary);
@@ -1507,10 +1504,9 @@ describe("auto-compaction internals", () => {
 
     const repaired = __autoCompactionInternals.repairTranscriptForCompaction(messages);
 
-    expect(repaired.droppedOrphanToolResultParts).toBe(2);
-    expect(repaired.droppedEmptyToolMessages).toBe(1);
-    expect(repaired.messages).toHaveLength(3);
-    expect(repaired.messages[1]?.role).toBe("tool");
+    expect(repaired).toHaveLength(3);
+    expect(repaired[1]?.role).toBe("tool");
+    expect(JSON.stringify(repaired)).not.toContain("orphan");
   });
 
   it("preserves the complete subset of a partial multi-call group", () => {
@@ -1548,13 +1544,12 @@ describe("auto-compaction internals", () => {
 
     expect(__autoCompactionInternals.isValidSuffix(messages, 0)).toBe(false);
     const repaired = __autoCompactionInternals.repairTranscriptForCompaction(messages);
-    const rendered = JSON.stringify(repaired.messages);
+    const rendered = JSON.stringify(repaired);
 
-    expect(repaired.droppedDanglingToolCallParts).toBe(1);
     expect(rendered).toContain("complete-call");
     expect(rendered).toContain("complete result");
     expect(rendered).not.toContain("dangling-call");
-    expect(__autoCompactionInternals.isValidSuffix(repaired.messages, 0)).toBe(true);
+    expect(__autoCompactionInternals.isValidSuffix(repaired, 0)).toBe(true);
   });
 
   it("preserves a complete inline provider tool exchange", () => {
@@ -1582,13 +1577,7 @@ describe("auto-compaction internals", () => {
     ];
 
     expect(__autoCompactionInternals.isValidSuffix(messages, 0)).toBe(true);
-    expect(__autoCompactionInternals.repairTranscriptForCompaction(messages)).toEqual({
-      messages,
-      droppedDanglingToolCallParts: 0,
-      droppedOrphanToolResultParts: 0,
-      droppedEmptyAssistantMessages: 0,
-      droppedEmptyToolMessages: 0,
-    });
+    expect(__autoCompactionInternals.repairTranscriptForCompaction(messages)).toEqual(messages);
   });
 
   it("removes a dangling assistant tool call", () => {
@@ -1610,10 +1599,8 @@ describe("auto-compaction internals", () => {
     expect(__autoCompactionInternals.isValidSuffix(messages, 0)).toBe(false);
     const repaired = __autoCompactionInternals.repairTranscriptForCompaction(messages);
 
-    expect(repaired.droppedDanglingToolCallParts).toBe(1);
-    expect(repaired.droppedEmptyAssistantMessages).toBe(1);
-    expect(repaired.messages).toEqual([{ role: "user", content: "latest" }]);
-    expect(__autoCompactionInternals.isValidSuffix(repaired.messages, 0)).toBe(true);
+    expect(repaired).toEqual([{ role: "user", content: "latest" }]);
+    expect(__autoCompactionInternals.isValidSuffix(repaired, 0)).toBe(true);
   });
 
   it("does not connect a tool call and result across an intervening message", () => {
@@ -1646,13 +1633,13 @@ describe("auto-compaction internals", () => {
 
     expect(__autoCompactionInternals.isValidSuffix(messages, 0)).toBe(false);
     const repaired = __autoCompactionInternals.repairTranscriptForCompaction(messages);
-    const rendered = JSON.stringify(repaired.messages);
+    const rendered = JSON.stringify(repaired);
 
     expect(rendered).toContain("progress before tool");
     expect(rendered).toContain("intervening user");
     expect(rendered).not.toContain("separated-call");
     expect(rendered).not.toContain("must not reconnect");
-    expect(__autoCompactionInternals.isValidSuffix(repaired.messages, 0)).toBe(true);
+    expect(__autoCompactionInternals.isValidSuffix(repaired, 0)).toBe(true);
   });
 
   it("drops a result that appears before its call without losing the later complete group", () => {
@@ -1695,12 +1682,11 @@ describe("auto-compaction internals", () => {
 
     expect(__autoCompactionInternals.isValidSuffix(messages, 0)).toBe(false);
     const repaired = __autoCompactionInternals.repairTranscriptForCompaction(messages);
-    const rendered = JSON.stringify(repaired.messages);
+    const rendered = JSON.stringify(repaired);
 
-    expect(repaired.droppedOrphanToolResultParts).toBe(1);
     expect(rendered).not.toContain("misordered result");
     expect(rendered).toContain("ordered result");
-    expect(__autoCompactionInternals.isValidSuffix(repaired.messages, 0)).toBe(true);
+    expect(__autoCompactionInternals.isValidSuffix(repaired, 0)).toBe(true);
   });
 
   it("shrinks only the summary and preserves retained tool call-result context", () => {
@@ -2589,7 +2575,7 @@ describe("summary request errors", () => {
 
   async function compactWith(
     doStream: NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]>["doStream"],
-    hooks: Pick<Parameters<typeof attachAutoCompaction>[1], "onSummaryDelta"> = {},
+    hooks: Pick<Parameters<typeof attachAutoCompaction>[1], "onActivity"> = {},
   ) {
     const summaryModel = new MockLanguageModelV4({ doStream });
     const retry = createTransientModelRetryController({
@@ -2644,8 +2630,8 @@ describe("summary request errors", () => {
   });
 
   it.each([
-    ["without a delta consumer", {}],
-    ["with a delta consumer", { onSummaryDelta: () => {} }],
+    ["without an activity consumer", {}],
+    ["with an activity consumer", { onActivity: () => {} }],
   ])("retries a summary that ends in a temporary stream error %s", async (_name, hooks) => {
     let calls = 0;
     const { agent, statuses } = await compactWith(async () => {
@@ -3050,8 +3036,6 @@ describe("newest user message", () => {
     expect(agent.state.messages[1]).toEqual({ role: "user", content: large });
     expect(replacements).toEqual([
       {
-        mode: "local",
-        originalMessageCount: 3,
         originalSuffixStart: 2,
         replacementMessageCount: 2,
         replacementSuffixStart: 1,
