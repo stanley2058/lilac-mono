@@ -40,7 +40,7 @@ export function AgentIdentity({
       (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type) ||
         file.size > 2 * 1024 * 1024)
     ) {
-      setError("Choose a PNG, JPEG, WebP or GIF up to 2 MB.");
+      setError("Choose a PNG, JPEG, WebP or GIF up to 2 MiB.");
       return;
     }
     setBusy(true);
