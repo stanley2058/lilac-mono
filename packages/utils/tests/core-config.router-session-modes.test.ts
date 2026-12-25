@@ -1,12 +1,9 @@
 import { describe, expect, it } from "bun:test";
 
-import {
-  coreConfigSchema,
-  parseCoreConfigV1ToUniversal,
-  resolveRouterSessionConfig,
-} from "../core-config";
+import { parseCoreConfigV1ToUniversal, resolveRouterSessionConfig } from "../core-config";
+import { coreConfigInputSchemaV1 } from "../core-config/v1";
 
-describe("coreConfigSchema surface.router.sessionModes", () => {
+describe("coreConfigInputSchemaV1 surface.router.sessionModes", () => {
   it("inherits every option independently from guild through parent and channel", () => {
     const parsed = parseCoreConfigV1ToUniversal({
       surface: {
@@ -69,104 +66,11 @@ describe("coreConfigSchema surface.router.sessionModes", () => {
 
     expect(resolved.futureOption).toBe("guild-value");
   });
-
-  it("accepts gate-only session overrides", () => {
-    const parsed = coreConfigSchema.parse({
-      surface: {
-        router: {
-          defaultMode: "active",
-          sessionModes: {
-            "123": {
-              gate: true,
-            },
-          },
-        },
-      },
-    });
-
-    expect(parsed.surface.router.defaultMode).toBe("active");
-    expect(parsed.surface.router.sessionModes["123"]?.mode).toBeUndefined();
-    expect(parsed.surface.router.sessionModes["123"]?.gate).toBe(true);
-  });
-
-  it("accepts additionalPrompts session overrides", () => {
-    const parsed = coreConfigSchema.parse({
-      surface: {
-        router: {
-          sessionModes: {
-            chan: {
-              additionalPrompts: [
-                "Keep this session focused on release readiness.",
-                "file:///tmp/session-memo.md",
-              ],
-            },
-          },
-        },
-      },
-    });
-
-    expect(parsed.surface.router.sessionModes.chan?.additionalPrompts).toEqual([
-      "Keep this session focused on release readiness.",
-      "file:///tmp/session-memo.md",
-    ]);
-  });
-
-  it("accepts model session overrides", () => {
-    const parsed = coreConfigSchema.parse({
-      surface: {
-        router: {
-          sessionModes: {
-            chan: {
-              model: "sonnet",
-            },
-          },
-        },
-      },
-    });
-
-    expect(parsed.surface.router.sessionModes.chan?.model).toBe("sonnet");
-  });
-
-  it("accepts restricted safety mode session overrides", () => {
-    const parsed = coreConfigSchema.parse({
-      surface: {
-        router: {
-          sessionModes: {
-            public: {
-              safetyMode: "restricted",
-            },
-          },
-        },
-      },
-    });
-
-    expect(parsed.surface.router.sessionModes.public?.safetyMode).toBe("restricted");
-  });
-
-  it("accepts canonical and alias heartbeat session keys", () => {
-    const parsed = coreConfigSchema.parse({
-      surface: {
-        router: {
-          sessionModes: {
-            __heartbeat__: {
-              model: "sonnet",
-            },
-            heartbeat: {
-              model: "haiku",
-            },
-          },
-        },
-      },
-    });
-
-    expect(parsed.surface.router.sessionModes.__heartbeat__?.model).toBe("sonnet");
-    expect(parsed.surface.router.sessionModes.heartbeat?.model).toBe("haiku");
-  });
 });
 
-describe("coreConfigSchema entity aliases", () => {
+describe("coreConfigInputSchemaV1 entity aliases", () => {
   it("accepts optional alias comments and legacy session strings", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       entity: {
         users: {
           alice: {

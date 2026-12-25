@@ -71,11 +71,6 @@ describe("formatTaggedErrorForLog", () => {
     const projection = formatTaggedErrorForLog(error);
 
     expect(projection.errorMessage).toBe("request failed at https://example.com/path");
-    expect(projection.errorMessage).not.toContain("url-user");
-    expect(projection.errorMessage).not.toContain("url-password");
-    expect(projection.errorMessage).not.toContain("query-secret");
-    expect(projection.errorMessage).not.toContain("query-value");
-    expect(projection.errorMessage).not.toContain("fragment-secret");
   });
 
   it("redacts Basic credentials", () => {
@@ -99,8 +94,6 @@ describe("formatTaggedErrorForLog", () => {
 
     const projection = formatTaggedErrorForLog(error);
 
-    expect(projection.errorMessage).not.toContain(accessKeyId);
-    expect(projection.errorMessage).not.toContain(sessionAccessKeyId);
     expect(projection.errorMessage).toBe("AWS rejected <redacted> and <redacted>");
   });
 
@@ -114,9 +107,6 @@ describe("formatTaggedErrorForLog", () => {
 
     const projection = formatTaggedErrorForLog(error);
 
-    expect(projection.errorMessage).not.toContain(password);
-    expect(projection.errorMessage).not.toContain(secret);
-    expect(projection.errorMessage).not.toContain(token);
     expect(projection.errorMessage).toBe(
       'password=<redacted>; "secret": <redacted>; token=<redacted>',
     );
@@ -130,7 +120,6 @@ describe("formatTaggedErrorForLog", () => {
 
     const projection = formatTaggedErrorForLog(error);
 
-    expect(projection.errorMessage).not.toContain(password);
     expect(projection.errorMessage).toBe("password=<redacted>, retry details remain visible");
   });
 
@@ -142,7 +131,6 @@ describe("formatTaggedErrorForLog", () => {
 
     const projection = formatTaggedErrorForLog(error);
 
-    expect(projection.errorMessage).not.toContain(secret);
     expect(projection.errorMessage).toBe("secret: <redacted>; status details remain visible");
   });
 
@@ -175,9 +163,6 @@ describe("formatTaggedErrorForLog", () => {
 
     const projection = formatTaggedErrorForLog(error);
 
-    for (const token of tokens) {
-      expect(projection.errorMessage).not.toContain(token);
-    }
     expect(projection.errorMessage).toBe(
       "Bearer <redacted> <redacted> <redacted> <redacted> <redacted> <redacted>",
     );

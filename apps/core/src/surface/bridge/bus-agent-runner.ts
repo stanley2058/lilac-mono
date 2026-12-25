@@ -291,10 +291,7 @@ import type {
   NativeRunnerRequest,
 } from "@stanley2058/lilac-surface-native/runner-port";
 import { selectNativeRunMessages } from "@stanley2058/lilac-surface-native/turn-transcript";
-import type {
-  CustomCommandExecutionError,
-  CustomCommandManager,
-} from "@stanley2058/lilac-utils/custom-command-manager";
+import type { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { type CoreNamedClaudeRuntime } from "../../agent/core-named-continuation";
 import { type CorePrimaryClaudeRuntime } from "../../agent/core-primary-continuation";
 import {
@@ -602,17 +599,6 @@ export function buildCustomCommandFailureFinalText(params: {
       ? params.normalizedOutput.value
       : "Custom command failed.";
   return `Error running ${params.commandText}: ${normalizedError}`;
-}
-
-export function customCommandExecutionErrorText(error: CustomCommandExecutionError): string {
-  switch (error._tag) {
-    case "CustomCommandImportError":
-    case "CustomCommandExecuteMissingError":
-    case "CustomCommandExecuteThrownError":
-    case "CustomCommandExecuteRejectedError":
-    case "CustomCommandResultInvalidError":
-      return error.message;
-  }
 }
 
 export function buildDeferredSubagentResultMessages(
@@ -4015,7 +4001,7 @@ export async function startBusAgentRunner(params: {
                     output = value;
                   },
                   err: (error) => {
-                    customError = customCommandExecutionErrorText(error);
+                    customError = error.message;
                   },
                 });
               })().finally(() => {
@@ -7411,7 +7397,6 @@ export async function startBusAgentRunner(params: {
                   target: {
                     provider: resolvedProviderName,
                     transport: failedTransport,
-                    ...(resolvedProviderName === "anthropic" ? { profileFamily: "anthropic" } : {}),
                     routed:
                       resolvedProviderName === "openrouter" || resolvedProviderName === "vercel",
                   },

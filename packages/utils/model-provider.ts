@@ -248,14 +248,8 @@ export function normalizeCodexResponsesRequestRecord(
   record: Record<string, unknown>,
 ): Record<string, unknown> {
   const result = normalizeCodexResponsesRequestRecordResult(record);
-  const resolved = result.match<
-    { readonly value: Record<string, unknown> } | { readonly error: CodexRequestInvalid }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
+  if (result.isErr()) throw new Error(result.error.message);
+  return result.value;
 }
 
 function codexReasoningSummaryKey(event: Record<string, unknown>): string | undefined {

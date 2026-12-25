@@ -131,10 +131,7 @@ import {
   resolveRepliedToMessageText as resolveRepliedToMessageTextImpl,
 } from "./discord-request-router/context";
 import { decideActiveRequestRoute } from "./discord-request-router/decisions";
-import {
-  customCommandInvocationErrorText,
-  type CustomCommandManager,
-} from "@stanley2058/lilac-utils/custom-command-manager";
+import { type CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import {
   formatBridgeLogContext,
   formatBridgeTaggedErrorForLog,
@@ -1656,7 +1653,7 @@ export async function startDiscordRequestRouter(
                 : undefined;
               if (!parsed) return unknownCustomCommand;
               if (parsed.isErr()) {
-                return failedCustomCommand(customCommandInvocationErrorText(parsed.error));
+                return failedCustomCommand(parsed.error.message);
               }
               const value = parsed.value;
               if (!value) return unknownCustomCommand;

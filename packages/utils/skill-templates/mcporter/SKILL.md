@@ -2,7 +2,6 @@
 name: mcporter
 description: Use mcporter for ad-hoc/direct MCP calls, independent mcporter config and auth, and CLI/type generation; it does not manage Core's configured MCP registry.
 homepage: http://mcporter.dev
-metadata: {"clawdbot":{"requires":{"bins":["mcporter"]},"install":[{"id":"node","kind":"node","package":"mcporter","bins":["mcporter"],"label":"Install mcporter (node)"}]}}
 ---
 
 # mcporter

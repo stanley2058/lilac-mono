@@ -1,4 +1,3 @@
-import type { LogLevel } from "@stanley2058/simple-module-logger";
 import path from "node:path";
 import { findWorkspaceRoot } from "./find-root";
 
@@ -68,7 +67,6 @@ export function parseEnv() {
     parseBoolean(env.LILAC_TELEMETRY_DISABLED) || parseBoolean(env.DO_NOT_TRACK);
 
   return {
-    logLevel: env.LOG_LEVEL as LogLevel,
     redisUrl: env.REDIS_URL,
     sqliteUrl: env.SQLITE_URL || path.join(dataDir, "data.sqlite3"),
     dataDir,

@@ -124,31 +124,17 @@ export function parseCoreConfigResult(
   | CoreConfigV3Invalid
 > {
   const version = readCoreConfigVersionResult(raw);
-  const parsedVersion = version.match<CoreConfigVersion | CoreConfigVersionInvalid>({
-    ok: (value) => value,
-    err: (error) => error,
-  });
-  if (CoreConfigVersionInvalid.is(parsedVersion)) return Result.err(parsedVersion);
+  if (version.isErr()) return Result.err(version.error);
   if (!isRecord(raw)) {
     return Result.err(new CoreConfigMustBeObject({ message: "Core config must be an object" }));
   }
 
-  const onUnknownKey = options?.onUnknownKey;
-
-  const parsed = decodeVersionedCoreConfig(parsedVersion, raw, { onUnknownKey });
-  const cfg = Result.match<
-    CoreConfig,
-    VersionedCoreConfigInvalid,
-    CoreConfig | VersionedCoreConfigInvalid
-  >(parsed, {
-    ok: (value) => value,
-    err: (error) => error,
+  const parsed = decodeVersionedCoreConfig(version.value, raw, {
+    onUnknownKey: options?.onUnknownKey,
   });
-  if (CoreConfigV1Invalid.is(cfg) || CoreConfigV2Invalid.is(cfg) || CoreConfigV3Invalid.is(cfg)) {
-    return Result.err(cfg);
-  }
+  if (parsed.isErr()) return parsed;
   if (options?.onUnknownModelOption) {
-    reportConfiguredModelOptionWarnings(cfg, options.onUnknownModelOption);
+    reportConfiguredModelOptionWarnings(parsed.value, options.onUnknownModelOption);
   }
-  return Result.ok(cfg);
+  return parsed;
 }

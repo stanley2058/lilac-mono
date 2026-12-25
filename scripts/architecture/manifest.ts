@@ -604,12 +604,10 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         module: "packages/conversation-memory/src/thread-worker.ts",
         exportName: "startConversationThreadSummarizationWorker.runSummarization",
       },
-      ...["importCustomCommandModule", "invokeCustomCommand", "settleCustomCommand"].map(
-        (exportName) => ({
-          module: "packages/utils/custom-command-manager.ts",
-          exportName,
-        }),
-      ),
+      ...["importCustomCommandModule", "settleCustomCommand"].map((exportName) => ({
+        module: "packages/utils/custom-command-manager.ts",
+        exportName,
+      })),
       {
         module: "packages/utils/custom-command-manager.ts",
         exportName: "CustomCommandManager.execute",
@@ -2050,18 +2048,14 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       },
       ...[
         ["core-config/v1.ts", "decodeCoreConfigV1"],
-        ["core-config/v1.ts", "parseCoreConfigV1"],
         ["core-config/v1.ts", "coreConfigV1ToUniversal"],
         ["core-config/v1.ts", "decodeCoreConfigV1ToUniversal"],
         ["core-config/v1.ts", "parseCoreConfigV1ToUniversal"],
         ["core-config/v2.ts", "decodeCoreConfigV2"],
-        ["core-config/v2.ts", "parseCoreConfigV2"],
-        ["core-config/v2.ts", "coreConfigV2ToUniversal"],
         ["core-config/v2.ts", "decodeCoreConfigV2ToUniversal"],
         ["core-config/v2.ts", "parseCoreConfigV2ToUniversal"],
         ["core-config/v2.ts", "coreConfigV2ShapeToUniversal"],
         ["core-config/v3.ts", "decodeCoreConfigV3"],
-        ["core-config/v3.ts", "parseCoreConfigV3"],
         ["core-config/v3.ts", "decodeCoreConfigV3ToUniversal"],
         ["core-config/v3.ts", "parseCoreConfigV3ToUniversal"],
       ].map(([module, exportName]) => ({
@@ -2095,13 +2089,6 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
           exportName: "ModelCapability.resolve",
         },
         category: "projection",
-      },
-      {
-        identity: {
-          module: "model-capability.ts",
-          exportName: "ModelCapability.loadRegistryResult.<callback>",
-        },
-        category: "wire",
       },
       ...["openAIMessagePhase", "decodeOpenAICompactionPart"].map((exportName) => ({
         identity: { module: "model-message-provider-options.ts", exportName },
@@ -2145,8 +2132,8 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         "parseFriendlyUnitResult",
         "parseFriendlyByteSizeResult",
         "parseFriendlyDurationMsResult",
-        "parseFriendlyByteSize",
-        "parseFriendlyDurationMs",
+        "preprocessByteSize",
+        "preprocessDurationMs",
       ].map((exportName) => ({
         identity: { module: "friendly-units.ts", exportName },
         category: "request" as const,
@@ -2155,7 +2142,6 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         "addNormalizedArgFields",
         "normalizeRecordForOpenObserve",
         "emitTelemetryObservation",
-        "captureOpenObserveRequestFailure",
         "signalOpenObservePanic",
       ].map((exportName) => ({
         identity: { module: "logging.ts", exportName },
@@ -2526,22 +2512,10 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
         reason:
           "Snapshots and bounds redacted transport debug values without interpreting application domain data.",
       },
-      ...[
-        "MirroredLogger.log",
-        "MirroredLogger.logDebug",
-        "MirroredLogger.logInfo",
-        "MirroredLogger.logWarn",
-        "MirroredLogger.logError",
-        "MirroredLogger.logFatal",
-        "MirroredLogger.debug",
-        "MirroredLogger.info",
-        "MirroredLogger.warn",
-        "MirroredLogger.error",
-        "MirroredLogger.fatal",
-      ].map((exportName) => ({
-        identity: { module: "logging.ts", exportName },
+      {
+        identity: { module: "logging.ts", exportName: "MirroredLogger.log" },
         reason: "Carries logger message arguments opaquely to the registered structured sink.",
-      })),
+      },
     ],
   ],
 ]);
@@ -5269,7 +5243,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "4776289759c8b4d2a1d0d4bcafbed3aab89a05ceac2d5394057d35dbd825191c";
+  "a76c068eb14f81dc51e8b2e4126db690d50d948a5bc01ff95a3ba7811ff2c629";
 
 export const architectureManifest = {
   version: 1,

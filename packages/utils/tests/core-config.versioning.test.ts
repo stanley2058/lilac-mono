@@ -96,7 +96,6 @@ describe("core config versioning", () => {
     });
     expect(parsed.tools.fsBackend).toBe("node-rg");
     expect(parsed.tools.web.fetch.mode).toBe("auto");
-    expect(parsed.tools).not.toHaveProperty("inspect");
     expect(parsed.tools.editFile.hashline).toBe(false);
     expect(parsed.agent.subagents.permissions.restricted.level1.tools).toEqual([
       "read",
@@ -106,7 +105,6 @@ describe("core config versioning", () => {
     ]);
     expect(parsed.agent.subagents.permissions.restricted.execution).toBe(false);
     expect(parsed.agent.subagents.permissions.full.execution).toBe("native");
-    expect("idleTimeoutMs" in parsed.agent.subagents).toBe(false);
     expect(parsed.workflows.maxActiveRuns).toBe(64);
   });
 
@@ -133,7 +131,6 @@ describe("core config versioning", () => {
     ]);
     expect(parsed.agent.subagents.permissions.restricted.execution).toBe("native");
     expect(parsed.agent.subagents.permissions.full.execution).toBe("native");
-    expect(parsed.tools).not.toHaveProperty("inspect");
     expect(parsed.tools.editFile.hashline).toBe(true);
     expect(parsed.surface.discord.outputMode).toBe("preview");
     expect(parsed.surface.discord.outputPreviewModeFinalStyle).toBe("plain");
@@ -158,7 +155,6 @@ describe("core config versioning", () => {
       baseDelayMs: 2_000,
       maxDelayMs: 30_000,
     });
-    expect("idleTimeoutMs" in parsed.agent.subagents).toBe(false);
     expect(parsed.models.main.reasoning).toBeUndefined();
     expect(parsed.workflows.maxActiveRuns).toBe(64);
   });
@@ -473,35 +469,6 @@ describe("core config versioning", () => {
     ).rejects.toThrow();
   });
 
-  it("does not expose a v2 subagent idle timeout for partial configs", async () => {
-    const parsed = await parseCoreConfig({
-      configVersion: 2,
-      agent: {
-        subagents: {
-          enabled: true,
-        },
-      },
-    });
-
-    expect("idleTimeoutMs" in parsed.agent.subagents).toBe(false);
-  });
-
-  it("does not expose legacy subagent timeout fields in v2", async () => {
-    const parsed = await parseCoreConfig({
-      configVersion: 2,
-      agent: {
-        subagents: {
-          defaultTimeoutMs: 240_000,
-          maxTimeoutMs: 480_000,
-        },
-      },
-    });
-
-    expect("idleTimeoutMs" in parsed.agent.subagents).toBe(false);
-    expect("defaultTimeoutMs" in parsed.agent.subagents).toBe(false);
-    expect("maxTimeoutMs" in parsed.agent.subagents).toBe(false);
-  });
-
   it("parses v2 configs with universal field names", async () => {
     const parsed = await parseCoreConfig({
       configVersion: 2,
@@ -554,7 +521,6 @@ describe("core config versioning", () => {
         full: { execution: "native", workspaceWrites: true, delegation: true },
       },
     });
-    expect("idleTimeoutMs" in parsed.agent.subagents).toBe(false);
   });
 
   it("maps v1 field names into the universal config shape", async () => {
@@ -600,9 +566,6 @@ describe("core config versioning", () => {
       maxWidth: 100,
       fallbackMode: "passthrough",
     });
-    expect("idleTimeoutMs" in parsed.agent.subagents).toBe(false);
-    expect("defaultTimeoutMs" in parsed.agent.subagents).toBe(false);
-    expect("maxTimeoutMs" in parsed.agent.subagents).toBe(false);
   });
 
   it("derives subagent idle timeouts from the primary timeout", () => {

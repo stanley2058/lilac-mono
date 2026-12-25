@@ -1441,11 +1441,7 @@ async function resolveContextLimit(params: {
   }
 
   const resolvedModel = resultOutcome(
-    await captureAgentPromise(() =>
-      params.options.modelCapability.resolve(spec, {
-        signal: params.abortSignal,
-      }),
-    ),
+    await captureAgentPromise(() => params.options.modelCapability.resolve(spec)),
   );
   if (!resolvedModel.ok) rethrowAgentPanic(resolvedModel.error);
   const modelInfo = resolvedModel.ok ? resolvedModel.value : undefined;

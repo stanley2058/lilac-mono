@@ -158,22 +158,17 @@ export function fromDurableResolvedModelRequestResult(
   request: DurableResolvedModelRequest,
   openAICompatibleServers?: OpenAICompatibleServers,
 ): ResultType<ResolvedModelRef, ModelResolutionFailed> {
-  const parsed = parseModelSpecifierResult(request.spec).match<
-    { provider: string; model: string } | string
-  >({
-    ok: (value) => value,
-    err: (error) => error.message,
-  });
-  if (typeof parsed === "string") {
+  const parsed = parseModelSpecifierResult(request.spec);
+  if (parsed.isErr()) {
     return Result.err(
       new ModelResolutionFailed({
         issue: "invalid-spec",
         source: "durable model request",
-        message: parsed,
+        message: parsed.error.message,
       }),
     );
   }
-  if (parsed.provider !== request.provider || parsed.model !== request.modelId) {
+  if (parsed.value.provider !== request.provider || parsed.value.model !== request.modelId) {
     return Result.err(
       new ModelResolutionFailed({
         issue: "durable-mismatch",
@@ -224,55 +219,19 @@ export function fromDurableResolvedModelRequestResult(
   });
 }
 
-export function fromDurableResolvedModelRequest(
-  request: DurableResolvedModelRequest,
-): ResolvedModelRef {
-  const result = fromDurableResolvedModelRequestResult(request);
-  const resolved = result.match<
-    { readonly value: ResolvedModelRef } | { readonly error: ModelResolutionFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
-}
-
-export function fromDurableResolvedModelPlan(
-  request: DurableResolvedModelRequest,
-): ResolvedModelPlan {
-  const result = fromDurableResolvedModelPlanResult(request);
-  const resolved = result.match<
-    { readonly value: ResolvedModelPlan } | { readonly error: ModelResolutionFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
-}
-
 export function fromDurableResolvedModelPlanResult(
   request: DurableResolvedModelRequest,
   openAICompatibleServers?: OpenAICompatibleServers,
 ): ResultType<ResolvedModelPlan, ModelResolutionFailed> {
   const head = fromDurableResolvedModelRequestResult(request, openAICompatibleServers);
-  const headValue = head.match<ResolvedModelRef | ModelResolutionFailed>({
-    ok: (value) => value,
-    err: (error) => error,
-  });
-  if (ModelResolutionFailed.is(headValue)) return Result.err(headValue);
+  if (head.isErr()) return Result.err(head.error);
   const fallbacks: ResolvedModelRef[] = [];
   for (const fallback of request.fallbacks ?? []) {
     const resolved = fromDurableResolvedModelRequestResult(fallback, openAICompatibleServers);
-    const fallbackValue = resolved.match<ResolvedModelRef | ModelResolutionFailed>({
-      ok: (value) => value,
-      err: (error) => error,
-    });
-    if (ModelResolutionFailed.is(fallbackValue)) return Result.err(fallbackValue);
-    fallbacks.push(fallbackValue);
+    if (resolved.isErr()) return Result.err(resolved.error);
+    fallbacks.push(resolved.value);
   }
-  return Result.ok({ head: headValue, fallbacks });
+  return Result.ok({ head: head.value, fallbacks });
 }
 
 function cloneJson(value: JSONValue): JSONValue {
@@ -492,46 +451,6 @@ function resolveModelSpecFromRawResult(
   });
 }
 
-function resolveSlotSpecResult(
-  cfg: CoreConfig,
-  slot: ModelSlot,
-): ResultType<
-  {
-    spec: string;
-    alias?: string;
-    presetOptions?: JSONObject;
-    presetReasoning?: ModelReasoningEffort;
-    slotOptions?: JSONObject;
-    slotReasoning?: ModelReasoningEffort;
-  },
-  ModelResolutionFailed
-> {
-  const slotCfg = cfg.models[slot];
-  const baseResult = resolveModelSpecFromRawResult(cfg, slotCfg.model, `models.${slot}.model`);
-  const base = baseResult.match<
-    | {
-        spec: string;
-        alias?: string;
-        presetOptions?: JSONObject;
-        presetReasoning?: ModelReasoningEffort;
-      }
-    | ModelResolutionFailed
-  >({
-    ok: (value) => value,
-    err: (error) => error,
-  });
-  if (ModelResolutionFailed.is(base)) return Result.err(base);
-
-  return Result.ok({
-    spec: base.spec,
-    alias: base.alias,
-    presetOptions: base.presetOptions,
-    presetReasoning: base.presetReasoning,
-    slotOptions: slotCfg.options,
-    slotReasoning: slotCfg.reasoning,
-  });
-}
-
 export function openAICompatibleServersOf(cfg: CoreConfig): OpenAICompatibleServers {
   return cfg.models.providers?.openaiCompatible ?? {};
 }
@@ -582,40 +501,23 @@ function resolveModelResult(params: {
   openAICompatibleServers: OpenAICompatibleServers;
 }): ResultType<ResolvedModelRef, ModelResolutionFailed> {
   const parsed = parseModelSpecifierResult(params.spec);
-  const parsedSpec = parsed.match<{ provider: string; model: string } | string>({
-    ok: (value) => value,
-    err: (error) => error.message,
-  });
-  if (typeof parsedSpec === "string") {
+  if (parsed.isErr()) {
     return Result.err(
       new ModelResolutionFailed({
         issue: "invalid-spec",
         source: params.source,
-        message: parsedSpec,
+        message: parsed.error.message,
       }),
     );
   }
-  const provider = parsedSpec.provider;
-  const modelId = parsedSpec.model;
+  const { provider, model: modelId } = parsed.value;
   const builtOptions = buildProviderOptionsResult({
     provider,
     options: params.options,
   });
-  const options = builtOptions.match<
-    | {
-        providerOptions?: { [x: string]: JSONObject };
-        responseCommentary?: boolean;
-        openaiServerCompaction?: true;
-        anthropicPromptCache?: boolean;
-      }
-    | ModelResolutionFailed
-  >({
-    ok: (value) => value,
-    err: (error) => error,
-  });
-  if (ModelResolutionFailed.is(options)) return Result.err(options);
+  if (builtOptions.isErr()) return Result.err(builtOptions.error);
   const { providerOptions, responseCommentary, openaiServerCompaction, anthropicPromptCache } =
-    options;
+    builtOptions.value;
 
   const hasProvider = Object.prototype.hasOwnProperty.call(providers, provider);
   if (!hasProvider) {
@@ -664,19 +566,8 @@ export function resolveModelRefResult(
   source: string,
 ): ResultType<ResolvedModelRef, ModelResolutionFailed> {
   const base = resolveModelSpecFromRawResult(cfg, ref.model, source);
-  const baseValue = base.match<
-    | {
-        spec: string;
-        alias?: string;
-        presetOptions?: JSONObject;
-        presetReasoning?: ModelReasoningEffort;
-      }
-    | ModelResolutionFailed
-  >({
-    ok: (value) => value,
-    err: (error) => error,
-  });
-  if (ModelResolutionFailed.is(baseValue)) return Result.err(baseValue);
+  if (base.isErr()) return Result.err(base.error);
+  const baseValue = base.value;
   const mergedOptions = deepMergeObjects(baseValue.presetOptions, ref.options);
   const reasoning = ref.reasoning ?? baseValue.presetReasoning;
   return resolveModelResult({
@@ -687,39 +578,6 @@ export function resolveModelRefResult(
     reasoning,
     openAICompatibleServers: openAICompatibleServersOf(cfg),
   });
-}
-
-export function resolveModelRef(
-  cfg: CoreConfig,
-  ref: ConfiguredModelRef,
-  source: string,
-): ResolvedModelRef {
-  const result = resolveModelRefResult(cfg, ref, source);
-  const resolved = result.match<
-    { readonly value: ResolvedModelRef } | { readonly error: ModelResolutionFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
-}
-
-export function resolveModelChain(
-  cfg: CoreConfig,
-  entries: readonly ConfiguredModelChainEntry[],
-  source: string,
-  reasoningOverride?: ModelReasoningEffort,
-): ResolvedModelRef[] {
-  const result = resolveModelChainResult(cfg, entries, source, reasoningOverride);
-  const resolved = result.match<
-    { readonly value: ResolvedModelRef[] } | { readonly error: ModelResolutionFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
 }
 
 export function resolveModelChainResult(
@@ -736,12 +594,8 @@ export function resolveModelChainResult(
       reasoningOverride === undefined ? ref : { ...ref, reasoning: reasoningOverride },
       `${source}[${index}]`,
     );
-    const modelValue = model.match<ResolvedModelRef | ModelResolutionFailed>({
-      ok: (value) => value,
-      err: (error) => error,
-    });
-    if (ModelResolutionFailed.is(modelValue)) return Result.err(modelValue);
-    resolved.push(modelValue);
+    if (model.isErr()) return Result.err(model.error);
+    resolved.push(model.value);
   }
   return Result.ok(resolved);
 }
@@ -771,45 +625,16 @@ export function resolveModelPlanResult(
       : { ...params.head, reasoning: params.reasoningOverride },
     params.headSource,
   );
-  const headValue = head.match<ResolvedModelRef | ModelResolutionFailed>({
-    ok: (value) => value,
-    err: (error) => error,
-  });
-  if (ModelResolutionFailed.is(headValue)) return Result.err(headValue);
+  if (head.isErr()) return Result.err(head.error);
   const fallbacks = resolveModelChainResult(
     cfg,
     fallback,
     fallbackSource,
     params.reasoningOverride,
   );
-  const fallbackValues = fallbacks.match<ResolvedModelRef[] | ModelResolutionFailed>({
-    ok: (value) => value,
-    err: (error) => error,
-  });
-  if (ModelResolutionFailed.is(fallbackValues)) return Result.err(fallbackValues);
+  if (fallbacks.isErr()) return Result.err(fallbacks.error);
 
-  return Result.ok({ head: headValue, fallbacks: fallbackValues });
-}
-
-export function resolveModelPlan(
-  cfg: CoreConfig,
-  params: {
-    head: ConfiguredModelRef;
-    fallback?: readonly ConfiguredModelChainEntry[];
-    headSource: string;
-    fallbackSource: string;
-    reasoningOverride?: ModelReasoningEffort;
-  },
-): ResolvedModelPlan {
-  const result = resolveModelPlanResult(cfg, params);
-  const resolved = result.match<
-    { readonly value: ResolvedModelPlan } | { readonly error: ModelResolutionFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
+  return Result.ok({ head: head.value, fallbacks: fallbacks.value });
 }
 
 export function withModelPlanReasoning(
@@ -826,83 +651,8 @@ export function resolveModelSlotResult(
   cfg: CoreConfig,
   slot: ModelSlot,
 ): ResultType<ResolvedModelSlot, ModelResolutionFailed> {
-  const slotSpec = resolveSlotSpecResult(cfg, slot);
-  const slotSpecValue = slotSpec.match<
-    | {
-        spec: string;
-        alias?: string;
-        presetOptions?: JSONObject;
-        presetReasoning?: ModelReasoningEffort;
-        slotOptions?: JSONObject;
-        slotReasoning?: ModelReasoningEffort;
-      }
-    | ModelResolutionFailed
-  >({
-    ok: (value) => value,
-    err: (error) => error,
-  });
-  if (ModelResolutionFailed.is(slotSpecValue)) return Result.err(slotSpecValue);
-  const { spec, alias, presetOptions, presetReasoning, slotOptions, slotReasoning } = slotSpecValue;
-  const mergedOptions = deepMergeObjects(presetOptions, slotOptions);
-  const reasoning = slotReasoning ?? presetReasoning;
-  const resolved = resolveModelResult({
-    source: `models.${slot}.model`,
-    spec,
-    alias,
-    options: mergedOptions,
-    reasoning,
-    openAICompatibleServers: openAICompatibleServersOf(cfg),
-  });
-  const resolvedValue = resolved.match<ResolvedModelRef | ModelResolutionFailed>({
-    ok: (value) => value,
-    err: (error) => error,
-  });
-  if (ModelResolutionFailed.is(resolvedValue)) return Result.err(resolvedValue);
-
-  return Result.ok({
+  return resolveModelRefResult(cfg, cfg.models[slot], `models.${slot}.model`).map((resolved) => ({
     slot,
-    ...resolvedValue,
-  });
-}
-
-export function resolveModelSlot(cfg: CoreConfig, slot: ModelSlot): ResolvedModelSlot {
-  const result = resolveModelSlotResult(cfg, slot);
-  const resolved = result.match<
-    { readonly value: ResolvedModelSlot } | { readonly error: ModelResolutionFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
-}
-
-export function resolveModelSlotPlanResult(
-  cfg: CoreConfig,
-  slot: ModelSlot,
-  reasoningOverride?: ModelReasoningEffort,
-): ResultType<ResolvedModelPlan, ModelResolutionFailed> {
-  const slotConfig = cfg.models[slot];
-  return resolveModelPlanResult(cfg, {
-    head: slotConfig,
-    fallback: slotConfig.fallback,
-    headSource: `models.${slot}.model`,
-    fallbackSource: `models.${slot}.fallback`,
-    reasoningOverride,
-  });
-}
-
-export function resolveModelSlotPlan(
-  cfg: CoreConfig,
-  slot: ModelSlot,
-  reasoningOverride?: ModelReasoningEffort,
-): ResolvedModelPlan {
-  const slotConfig = cfg.models[slot];
-  return resolveModelPlan(cfg, {
-    head: slotConfig,
-    fallback: slotConfig.fallback,
-    headSource: `models.${slot}.model`,
-    fallbackSource: `models.${slot}.fallback`,
-    reasoningOverride,
-  });
+    ...resolved,
+  }));
 }

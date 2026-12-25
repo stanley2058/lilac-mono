@@ -294,7 +294,6 @@ export async function executeClaudeSdkCall(
     onStreamStart,
     onQueryControllerCreated,
     onSdkMessage,
-    streamingInput: _streamingInput,
     ...settings
   } = runtime.settings;
   const skipPermission = gateClaudeSkipPermission(settings.canUseTool);

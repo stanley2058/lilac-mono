@@ -2,11 +2,10 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { Result } from "better-result";
 import { z } from "zod";
 
 import { findWorkspaceRoot } from "./find-root";
-import { captureResultOutcome, isPanic, settlePromiseResult } from "./runtime-utils";
+import { settlePromiseResult, settleSyncResult } from "./runtime-utils";
 
 export const DEFAULT_PROMPT_DIRNAME = "prompts";
 export const HEARTBEAT_PROMPT_FILENAME = "HEARTBEAT.md";
@@ -23,8 +22,6 @@ export type HeartbeatPromptPaths = {
   heartbeatFilePath: string;
   heartbeatDir: string;
   workFilePath: string;
-  inboxDir: string;
-  archiveDir: string;
 };
 
 export const CORE_PROMPT_FILES = [
@@ -113,8 +110,6 @@ export function resolveHeartbeatPromptPaths(options?: { dataDir?: string }): Hea
     heartbeatFilePath: path.join(promptDir, HEARTBEAT_PROMPT_FILENAME),
     heartbeatDir,
     workFilePath: path.join(heartbeatDir, "WORK.md"),
-    inboxDir: path.join(heartbeatDir, "inbox"),
-    archiveDir: path.join(heartbeatDir, "archive"),
   };
 }
 
@@ -150,16 +145,11 @@ function sha256HexText(text: string): string {
 }
 
 function parsePromptTemplateState(raw: string): PromptTemplateState | null {
-  const decoded = Result.try({
-    try: () => JSON.parse(raw) as unknown,
-    catch: (cause) => ({ cause }),
-  });
-  const decodeOutcome = captureResultOutcome(decoded);
-  if (!decodeOutcome.ok && isPanic(decodeOutcome.error.cause)) throw decodeOutcome.error.cause;
-  if (!decodeOutcome.ok) return null;
-  const parsedRaw = decodeOutcome.value;
+  const decoded = settleSyncResult(() => JSON.parse(raw) as unknown);
+  if (decoded.kind === "panic") throw decoded.panic;
+  if (decoded.kind === "failure") return null;
 
-  const parsed = promptTemplateStateSchema.safeParse(parsedRaw);
+  const parsed = promptTemplateStateSchema.safeParse(decoded.value);
   if (!parsed.success) return null;
 
   const files: Partial<Record<CorePromptFileName, PromptTemplateStateEntry>> = {};
@@ -199,20 +189,18 @@ async function writePromptTemplateState(
   });
 }
 
-async function writeTextIfChanged(params: {
-  filePath: string;
-  content: string;
-}): Promise<{ written: boolean; created: boolean }> {
+/** Returns whether the file is new. */
+async function writeTextIfChanged(params: { filePath: string; content: string }): Promise<boolean> {
   const existed = await exists(params.filePath);
   if (existed) {
     const current = await Bun.file(params.filePath).text();
     if (current === params.content) {
-      return { written: false, created: false };
+      return false;
     }
   }
 
   await Bun.write(params.filePath, params.content);
-  return { written: true, created: !existed };
+  return !existed;
 }
 
 function promptTemplateBaselinePath(promptDir: string, name: CorePromptFileName): string {
@@ -518,8 +506,7 @@ export async function ensurePromptWorkspace(options?: {
 
     let newFileCreated = false;
     if (shouldWriteNewFile) {
-      const result = await writeTextIfChanged({ filePath: newPath, content: template.content });
-      newFileCreated = result.created;
+      newFileCreated = await writeTextIfChanged({ filePath: newPath, content: template.content });
     }
 
     let upstreamDiffPath: string | undefined;
@@ -644,14 +631,12 @@ export async function buildAgentSystemPrompt(options?: { dataDir?: string }): Pr
   systemPrompt: string;
   workerSystemPrompt: string;
   promptDir: string;
-  filePaths: string[];
 }> {
   const files = await loadPromptFiles({ dataDir: options?.dataDir });
   return {
     systemPrompt: compileSystemPromptFromFiles(files),
     workerSystemPrompt: compileWorkerSystemPrompt(files),
     promptDir: resolvePromptDir({ dataDir: options?.dataDir }),
-    filePaths: files.map((f) => f.path),
   };
 }
 
@@ -666,13 +651,10 @@ export function applyBasePrompt(params: { systemPrompt: string; basePrompt?: str
 }
 
 export async function promptWorkspaceSignature(options?: { dataDir?: string }): Promise<{
-  promptDir: string;
-  maxMtimeMs: number | null;
   fingerprint: string;
 }> {
   const promptDir = resolvePromptDir({ dataDir: options?.dataDir });
 
-  let maxMtimeMs: number | null = null;
   const metadata: string[] = [];
 
   for (const name of CORE_PROMPT_FILES) {
@@ -685,8 +667,7 @@ export async function promptWorkspaceSignature(options?: { dataDir?: string }): 
     }
     const stat = inspected.value;
     metadata.push(`${name}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`);
-    maxMtimeMs = Math.max(maxMtimeMs ?? 0, stat.mtimeMs);
   }
 
-  return { promptDir, maxMtimeMs, fingerprint: JSON.stringify(metadata) };
+  return { fingerprint: JSON.stringify(metadata) };
 }

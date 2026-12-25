@@ -6,7 +6,6 @@ import path from "node:path";
 import {
   DEFAULT_SKILL_DESCRIPTION_MAX_CHARS,
   discoverSkills,
-  parseSkillMarkdown,
   parseSkillMarkdownResult,
   skillAvailableOn,
 } from "../skills";
@@ -24,17 +23,6 @@ describe("skills discovery", () => {
       await fs.rm(tmpRoot, { recursive: true, force: true });
       tmpRoot = null;
     }
-  });
-
-  it("keeps parseSkillMarkdown failures as plain Errors", () => {
-    let caught: unknown;
-    try {
-      parseSkillMarkdown("missing frontmatter");
-    } catch (cause) {
-      caught = cause;
-    }
-    expect(caught).toBeInstanceOf(Error);
-    if (caught instanceof Error) expect(caught.constructor).toBe(Error);
   });
 
   it("prefers data/skills over .claude/skills on name collision", async () => {
@@ -201,174 +189,34 @@ Instructions
     }
   });
 
-  it("caps discovered skills and reports truncation", async () => {
+  it("scans recursive roots deeply, follows symlinks, and skips hidden directories", async () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-skills-"));
-    const skillsRoot = path.join(tmpRoot, "skills");
-    for (const name of ["skill-one", "skill-two", "skill-three"]) {
-      await mkdirp(path.join(skillsRoot, name));
-      await fs.writeFile(
-        path.join(skillsRoot, name, "SKILL.md"),
-        `---\nname: ${name}\ndescription: ${name}\n---\n`,
-      );
-    }
-
-    const result = await discoverSkills({
-      workspaceRoot: tmpRoot,
-      dataDir: path.join(tmpRoot, "data"),
-      roots: [
-        {
-          pattern: path.join(skillsRoot, "*", "SKILL.md"),
-          source: "agent-project",
-          precedence: 1,
-        },
-      ],
-      maxSkills: 2,
-      maxScanEntries: 100,
-    });
-
-    expect(result.skills).toHaveLength(2);
-    expect(result.warnings.some((warning) => warning.message.includes("capped at 2"))).toBe(true);
-  });
-
-  it("caps filesystem scanning and does not follow skill directory symlinks", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-skills-"));
-    const skillsRoot = path.join(tmpRoot, "skills");
-    const externalRoot = path.join(tmpRoot, "external", "linked-skill");
-    await mkdirp(skillsRoot);
-    await mkdirp(externalRoot);
-    await fs.writeFile(
-      path.join(externalRoot, "SKILL.md"),
-      "---\nname: linked-skill\ndescription: linked\n---\n",
-    );
-    await fs.symlink(externalRoot, path.join(skillsRoot, "linked-skill"));
-    await mkdirp(path.join(skillsRoot, "ordinary-directory"));
-
-    const result = await discoverSkills({
-      workspaceRoot: tmpRoot,
-      dataDir: path.join(tmpRoot, "data"),
-      roots: [
-        {
-          pattern: path.join(skillsRoot, "**", "SKILL.md"),
-          source: "agent-project",
-          precedence: 1,
-        },
-      ],
-      maxScanEntries: 1,
-    });
-
-    expect(result.skills.some((skill) => skill.name === "linked-skill")).toBe(false);
-    expect(result.warnings.some((warning) => warning.message.includes("scan capped at 1"))).toBe(
-      true,
-    );
-  });
-
-  it("preserves recursive depth and custom glob structure in bounded scans", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-skills-"));
-    const skillsRoot = path.join(tmpRoot, "skills");
-    const recursiveSkill = path.join(
-      skillsRoot,
-      "one",
-      "two",
-      "three",
-      "four",
-      "five",
-      "six",
-      "seven",
-      "recursive-skill",
-    );
-    const structuredSkill = path.join(skillsRoot, "group", "structured-skill");
-    const shallowSkill = path.join(skillsRoot, "shallow-skill");
-    for (const [directory, name] of [
-      [recursiveSkill, "recursive-skill"],
-      [structuredSkill, "structured-skill"],
-      [shallowSkill, "shallow-skill"],
-    ] as const) {
+    const skillsRoot = path.join(tmpRoot, "ws", ".agents", "skills");
+    const linkedTarget = path.join(tmpRoot, "external", "linked-skill");
+    for (const directory of [
+      path.join(skillsRoot, "one", "two", "three", "four", "five", "deep-skill"),
+      path.join(skillsRoot, ".hidden", "hidden-skill"),
+      path.join(skillsRoot, "node_modules", "vendored-skill"),
+      linkedTarget,
+    ]) {
+      const name = path.basename(directory);
       await mkdirp(directory);
       await fs.writeFile(
         path.join(directory, "SKILL.md"),
         `---\nname: ${name}\ndescription: ${name}\n---\n`,
       );
     }
+    await fs.symlink(linkedTarget, path.join(skillsRoot, "linked-skill"));
 
-    const recursive = await discoverSkills({
-      workspaceRoot: tmpRoot,
+    const { skills } = await discoverSkills({
+      workspaceRoot: path.join(tmpRoot, "ws"),
       dataDir: path.join(tmpRoot, "data"),
-      roots: [
-        {
-          pattern: path.join(skillsRoot, "**", "SKILL.md"),
-          source: "agent-project",
-          precedence: 1,
-        },
-      ],
-      maxScanEntries: 100,
-    });
-    const structured = await discoverSkills({
-      workspaceRoot: tmpRoot,
-      dataDir: path.join(tmpRoot, "data"),
-      roots: [
-        {
-          pattern: path.join(skillsRoot, "*", "*", "SKILL.md"),
-          source: "agent-project",
-          precedence: 1,
-        },
-      ],
-      maxScanEntries: 100,
+      homeDir: path.join(tmpRoot, "home"),
     });
 
-    expect(recursive.skills.some((skill) => skill.name === "recursive-skill")).toBe(true);
-    expect(structured.skills.map((skill) => skill.name)).toEqual(["structured-skill"]);
-  });
-
-  it("skips hidden descendants during bounded recursive scans", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-skills-"));
-    const skillsRoot = path.join(tmpRoot, "skills");
-    const hiddenSkill = path.join(skillsRoot, ".hidden", "hidden-skill");
-    await mkdirp(hiddenSkill);
-    await fs.writeFile(
-      path.join(hiddenSkill, "SKILL.md"),
-      "---\nname: hidden-skill\ndescription: hidden\n---\n",
-    );
-
-    const result = await discoverSkills({
-      workspaceRoot: tmpRoot,
-      dataDir: path.join(tmpRoot, "data"),
-      roots: [
-        {
-          pattern: path.join(skillsRoot, "**", "SKILL.md"),
-          source: "agent-project",
-          precedence: 1,
-        },
-      ],
-      maxScanEntries: 100,
-    });
-
-    expect(result.skills).toEqual([]);
-  });
-
-  it("returns absolute locations for bounded relative root patterns", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-skills-relative-"));
-    const skillsRoot = path.join(tmpRoot, "skills");
-    const skillDirectory = path.join(skillsRoot, "relative-skill");
-    await mkdirp(skillDirectory);
-    await fs.writeFile(
-      path.join(skillDirectory, "SKILL.md"),
-      "---\nname: relative-skill\ndescription: relative\n---\n",
-    );
-
-    const result = await discoverSkills({
-      workspaceRoot: tmpRoot,
-      dataDir: path.join(tmpRoot, "data"),
-      roots: [
-        {
-          pattern: path.relative(process.cwd(), path.join(skillsRoot, "*", "SKILL.md")),
-          source: "agent-project",
-          precedence: 1,
-        },
-      ],
-      maxScanEntries: 100,
-    });
-
-    expect(result.skills[0]?.location).toBe(path.join(skillDirectory, "SKILL.md"));
+    expect(
+      skills.filter((skill) => skill.source === "agent-project").map((skill) => skill.name),
+    ).toEqual(["deep-skill", "linked-skill"]);
   });
 });
 
@@ -438,7 +286,9 @@ describe("bundled skills", () => {
   });
 
   it("limits a skill to the surfaces its frontmatter names", () => {
-    const scoped = parseSkillMarkdown("---\nname: a\ndescription: d\nsurfaces: [native]\n---\n");
+    const scoped = parseSkillMarkdownResult(
+      "---\nname: a\ndescription: d\nsurfaces: [native]\n---\n",
+    ).unwrap();
     expect(scoped.surfaces).toEqual(["native"]);
     expect(skillAvailableOn(scoped, "native")).toBe(true);
     expect(skillAvailableOn(scoped, "discord")).toBe(false);
@@ -448,7 +298,7 @@ describe("bundled skills", () => {
     expect(skillAvailableOn(scoped, "unknown")).toBe(false);
     expect(skillAvailableOn(scoped, "discord", "native")).toBe(false);
     expect(skillAvailableOn(scoped, undefined, "native")).toBe(false);
-    const open = parseSkillMarkdown("---\nname: a\ndescription: d\n---\n");
+    const open = parseSkillMarkdownResult("---\nname: a\ndescription: d\n---\n").unwrap();
     expect(open.surfaces).toBeUndefined();
     expect(skillAvailableOn(open, "discord")).toBe(true);
     for (const surfaces of ["native", "[]", "[1]"]) {
@@ -462,11 +312,11 @@ describe("bundled skills", () => {
   });
 
   it("ships visualize as a native-only skill", async () => {
-    const skill = parseSkillMarkdown(
+    const skill = parseSkillMarkdownResult(
       await Bun.file(
         path.join(import.meta.dir, "..", "builtin-skills", "visualize", "SKILL.md"),
       ).text(),
-    );
+    ).unwrap();
     expect(skill.surfaces).toEqual(["native"]);
     expect(skill.description.length).toBeLessThanOrEqual(DEFAULT_SKILL_DESCRIPTION_MAX_CHARS);
     expect(skill.body).toContain("```html-preview-file");
@@ -521,7 +371,9 @@ describe("bundled skills", () => {
 
   it("routes Lilac deployment and config work to separate references", async () => {
     const skillDir = path.join(import.meta.dir, "..", "builtin-skills", "customize-lilac");
-    const skill = parseSkillMarkdown(await Bun.file(path.join(skillDir, "SKILL.md")).text());
+    const skill = parseSkillMarkdownResult(
+      await Bun.file(path.join(skillDir, "SKILL.md")).text(),
+    ).unwrap();
 
     expect(skill.name).toBe("customize-lilac");
     expect(skill.description.length).toBeLessThanOrEqual(DEFAULT_SKILL_DESCRIPTION_MAX_CHARS);
@@ -545,8 +397,8 @@ describe("bundled skills", () => {
       path.join(import.meta.dir, "..", "skill-templates", "mcporter", "SKILL.md"),
     ).text();
 
-    const management = parseSkillMarkdown(managementRaw);
-    const mcporter = parseSkillMarkdown(mcporterRaw);
+    const management = parseSkillMarkdownResult(managementRaw).unwrap();
+    const mcporter = parseSkillMarkdownResult(mcporterRaw).unwrap();
 
     expect(management.name).toBe("mcp-management");
     expect(management.body).toContain("tools mcp.add");

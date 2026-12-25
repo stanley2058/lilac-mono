@@ -13,6 +13,11 @@
         },
         "tools": {
           "description": "File, web, media, and tool-result settings. Omitted options use the defaults shown on their fields.",
+          "default": {
+            "fsBackend": "node-rg",
+            "web": { "extract": { "providers": ["tavily"] }, "fetch": { "mode": "auto" } },
+            "experimental_hashline_edit": false
+          },
           "type": "object",
           "properties": {
             "fsBackend": {
@@ -24,10 +29,12 @@
             },
             "web": {
               "description": "Web fetching and extraction providers.",
+              "default": { "extract": { "providers": ["tavily"] }, "fetch": { "mode": "auto" } },
               "type": "object",
               "properties": {
                 "extract": {
                   "description": "Provider-backed web extraction settings. Configure the ordered provider list under providers.",
+                  "default": { "providers": ["tavily"] },
                   "type": "object",
                   "properties": {
                     "providers": {
@@ -47,8 +54,8 @@
                   "markdownDescription": "Provider-backed web extraction settings. Configure the ordered provider list under providers."
                 },
                 "fetch": {
-                  "default": { "mode": "auto" },
                   "description": "Web page retrieval strategy.",
+                  "default": { "mode": "auto" },
                   "type": "object",
                   "properties": {
                     "mode": {
@@ -97,8 +104,8 @@
           "markdownDescription": "File, web, media, and tool-result settings. Omitted options use the defaults shown on their fields."
         },
         "plugins": {
-          "default": { "disabled": [], "config": {} },
           "description": "Enablement and plugin-specific configuration for built-in and external plugins.",
+          "default": { "disabled": [], "config": {} },
           "type": "object",
           "properties": {
             "disabled": {
@@ -122,16 +129,142 @@
         },
         "surface": {
           "description": "Communication surfaces, request routing, and autonomous heartbeat settings.",
+          "default": {
+            "router": {
+              "defaultMode": "mention",
+              "sessionModes": {},
+              "activeDebounceMs": 3000,
+              "activeGate": { "enabled": false, "timeoutMs": 2500 }
+            },
+            "discord": {
+              "tokenEnv": "DISCORD_TOKEN",
+              "allowedChannelIds": [],
+              "allowedGuildIds": [],
+              "botName": "lilac",
+              "outputMode": "inline",
+              "previewFinalOutputStyle": "embed",
+              "workingIndicators": [
+                "Alchemizing",
+                "Aromatizing",
+                "Assembling",
+                "Bleeping",
+                "Blooming",
+                "Blooping",
+                "Blossoming",
+                "Bouqueting",
+                "Brainstorming",
+                "Bubbling",
+                "Calibrating",
+                "Carbonating",
+                "Cascading",
+                "Catalyzing",
+                "Compiling",
+                "Composing",
+                "Crystallizing",
+                "Daydreaming",
+                "Dazzling",
+                "Decanting",
+                "Deducing",
+                "Defragmenting",
+                "Distilling",
+                "Doodling",
+                "Effervescing",
+                "Embroidering",
+                "Extrapolating",
+                "Fascinating",
+                "Fathoming",
+                "Fermenting",
+                "Fiddling",
+                "Finessing",
+                "Fizzing",
+                "Flourishing",
+                "Formulating",
+                "Gallivanting",
+                "Gesticulating",
+                "Glimmering",
+                "Harmonizing",
+                "Humming",
+                "Illuminating",
+                "Infusing",
+                "Investigating",
+                "Juggling",
+                "Lavenderizing",
+                "Materializing",
+                "Meandering",
+                "Nebulizing",
+                "Orchestrating",
+                "Origami-ing",
+                "Parsing",
+                "Perambulating",
+                "Perfuming",
+                "Permutating",
+                "Petalling",
+                "Philosophizing",
+                "Photosynthesizing",
+                "Phytomerizing",
+                "Ping-ponging",
+                "Pinging",
+                "Pirouetting",
+                "Plucking",
+                "Polishing",
+                "Pollinating",
+                "Pruning",
+                "Radiating",
+                "Recalibrating",
+                "Resonating",
+                "Reverberating",
+                "Rummaging",
+                "Sashaying",
+                "Scenting",
+                "Scrutinizing",
+                "Shimmering",
+                "Sifting",
+                "Sparkling",
+                "Spiraling",
+                "Sprinkling",
+                "Sprouting",
+                "Steeping",
+                "Sublimating",
+                "Synchronizing",
+                "Tessellating",
+                "Tiptoeing",
+                "Tuning",
+                "Twiddling",
+                "Twinkling",
+                "Unscrambling",
+                "Waltzing",
+                "Weaving",
+                "Whispering",
+                "Whittling",
+                "Whizzing",
+                "Zesting"
+              ],
+              "experimental": {
+                "markdownTableRender": {
+                  "enabled": false,
+                  "style": "unicode",
+                  "maxWidth": 80,
+                  "fallbackMode": "list"
+                }
+              }
+            },
+            "heartbeat": {
+              "enabled": false,
+              "cron": "*/30 * * * *",
+              "quietAfterActivityMs": 300000,
+              "retryBusyMs": 60000
+            }
+          },
           "type": "object",
           "properties": {
             "router": {
+              "description": "Surface-wide request routing, with per-session and Discord guild overrides.",
               "default": {
                 "defaultMode": "mention",
                 "sessionModes": {},
                 "activeDebounceMs": 3000,
                 "activeGate": { "enabled": false, "timeoutMs": 2500 }
               },
-              "description": "Surface-wide request routing, with per-session and Discord guild overrides.",
               "type": "object",
               "properties": {
                 "defaultMode": {
@@ -193,8 +326,8 @@
                   "markdownDescription": "Milliseconds to batch initial prompts in active mode. Defaults to 3000; must be positive."
                 },
                 "activeGate": {
-                  "default": { "enabled": false, "timeoutMs": 2500 },
                   "description": "Optional lightweight model gate before forwarding active-mode messages, to avoid replying to every message.",
+                  "default": { "enabled": false, "timeoutMs": 2500 },
                   "type": "object",
                   "properties": {
                     "enabled": {
@@ -220,6 +353,7 @@
               "markdownDescription": "Surface-wide request routing, with per-session and Discord guild overrides."
             },
             "discord": {
+              "description": "Discord credentials, ingress allowlists, attachment caching, and output rendering.",
               "default": {
                 "tokenEnv": "DISCORD_TOKEN",
                 "allowedChannelIds": [],
@@ -332,7 +466,6 @@
                   }
                 }
               },
-              "description": "Discord credentials, ingress allowlists, attachment caching, and output rendering.",
               "type": "object",
               "properties": {
                 "tokenEnv": {
@@ -501,6 +634,7 @@
                   "markdownDescription": "Non-empty streaming title phrases rotated while a request runs. Overrides surface.workingIndicators for Discord only."
                 },
                 "experimental": {
+                  "description": "Legacy Discord experimental output settings.",
                   "default": {
                     "markdownTableRender": {
                       "enabled": false,
@@ -509,17 +643,16 @@
                       "fallbackMode": "list"
                     }
                   },
-                  "description": "Legacy Discord experimental output settings.",
                   "type": "object",
                   "properties": {
                     "markdownTableRender": {
+                      "description": "Discord Markdown table rendering and overflow behavior.",
                       "default": {
                         "enabled": false,
                         "style": "unicode",
                         "maxWidth": 80,
                         "fallbackMode": "list"
                       },
-                      "description": "Discord Markdown table rendering and overflow behavior.",
                       "type": "object",
                       "properties": {
                         "enabled": {
@@ -565,6 +698,12 @@
             },
             "heartbeat": {
               "description": "Autonomous heartbeat lane. Disabled by default; configure its model through `surface.router.sessionModes.__heartbeat__.model`.",
+              "default": {
+                "enabled": false,
+                "cron": "*/30 * * * *",
+                "quietAfterActivityMs": 300000,
+                "retryBusyMs": 60000
+              },
               "type": "object",
               "properties": {
                 "enabled": {
@@ -641,6 +780,7 @@
           "markdownDescription": "Communication surfaces, request routing, and autonomous heartbeat settings."
         },
         "agent": {
+          "description": "Agent execution, retry, transcript retention, display, and delegation settings.",
           "default": {
             "statsForNerds": false,
             "reasoningDisplay": "simple",
@@ -656,7 +796,6 @@
               }
             }
           },
-          "description": "Agent execution, retry, transcript retention, display, and delegation settings.",
           "type": "object",
           "properties": {
             "statsForNerds": {
@@ -687,6 +826,7 @@
               "markdownDescription": "Discord streaming reasoning display. `none` hides it; `simple` shows the working title and elapsed timer; `detailed` also shows blockquoted reasoning, clamped to 500 characters."
             },
             "subagents": {
+              "description": "Delegated child-agent execution and permission-profile mapping. V1 uses a fixed 15-minute primary idle timeout and a 10-minute child idle timeout.",
               "default": {
                 "enabled": true,
                 "maxDepth": 2,
@@ -698,7 +838,6 @@
                   "self": { "modelSlot": "main" }
                 }
               },
-              "description": "Delegated child-agent execution and permission-profile mapping. V1 uses a fixed 15-minute primary idle timeout and a 10-minute child idle timeout.",
               "type": "object",
               "properties": {
                 "enabled": {
@@ -732,12 +871,12 @@
                   "markdownDescription": "Legacy timeout ceiling accepted for compatibility, but ignored by the current runtime. V1 child idle timeout is 10 minutes, derived from the fixed primary idle timeout."
                 },
                 "profiles": {
+                  "description": "Legacy role profiles mapped to permission profiles: explore becomes restricted, self becomes full, and general keeps its name. Per-profile model fields are ignored by the current runtime. Version 3 configures permissions directly.",
                   "default": {
                     "explore": { "modelSlot": "main" },
                     "general": { "modelSlot": "main" },
                     "self": { "modelSlot": "main" }
                   },
-                  "description": "Legacy role profiles mapped to permission profiles: explore becomes restricted, self becomes full, and general keeps its name. Per-profile model fields are ignored by the current runtime. Version 3 configures permissions directly.",
                   "type": "object",
                   "properties": {
                     "explore": {
@@ -858,13 +997,13 @@
           "markdownDescription": "Agent execution, retry, transcript retention, display, and delegation settings."
         },
         "models": {
+          "description": "Model slots, reusable aliases, capability overrides, catalog visibility, and ordered option rules. Local Claude subscription models use `claude-code/<model>`; see docs/claude-code.md for authentication, persistent storage, and continuation limits.",
           "default": {
             "def": {},
             "main": { "model": "openrouter/openai/gpt-4o" },
             "fast": { "model": "openrouter/openai/gpt-4o-mini" },
             "capability": { "forceUnknownProviders": ["openai-compatible"], "overrides": {} }
           },
-          "description": "Model slots, reusable aliases, capability overrides, catalog visibility, and ordered option rules. Local Claude subscription models use `claude-code/<model>`; see docs/claude-code.md for authentication, persistent storage, and continuation limits.",
           "type": "object",
           "properties": {
             "def": {
@@ -895,8 +1034,8 @@
               "markdownDescription": "Reusable model aliases. Each alias names a canonical provider/model. Example: `assistant: {model: openai/gpt-4o}`. Version 1 aliases accept model and options; upgrade the config to use newer alias fields."
             },
             "main": {
-              "default": { "model": "openrouter/openai/gpt-4o" },
               "description": "Primary request model and optional reasoning, options, and fallback overrides. Defaults to openrouter/openai/gpt-4o.",
+              "default": { "model": "openrouter/openai/gpt-4o" },
               "type": "object",
               "properties": {
                 "model": {
@@ -918,8 +1057,8 @@
               "markdownDescription": "Primary request model and optional reasoning, options, and fallback overrides. Defaults to openrouter/openai/gpt-4o."
             },
             "fast": {
-              "default": { "model": "openrouter/openai/gpt-4o-mini" },
               "description": "Lightweight model used by features such as the router gate. Defaults to openrouter/openai/gpt-4o-mini.",
+              "default": { "model": "openrouter/openai/gpt-4o-mini" },
               "type": "object",
               "properties": {
                 "model": {
@@ -941,8 +1080,8 @@
               "markdownDescription": "Lightweight model used by features such as the router gate. Defaults to openrouter/openai/gpt-4o-mini."
             },
             "capability": {
-              "default": { "forceUnknownProviders": ["openai-compatible"], "overrides": {} },
               "description": "Manual model metadata and provider exclusions used when resolving model capabilities.",
+              "default": { "forceUnknownProviders": ["openai-compatible"], "overrides": {} },
               "type": "object",
               "properties": {
                 "forceUnknownProviders": {
@@ -1182,8 +1321,8 @@
           "markdownDescription": "Discord aliases for users and channels. Rewrites outbound @name/#name to Discord mentions and inbound mentions to aliases. Matching is case-insensitive; configured casing is preserved. Whitespace becomes underscores and leading @/# is stripped. Optional comments accompany aliases in the system prompt."
         },
         "telemetry": {
-          "default": { "errors": false, "usage": false },
           "description": "Opt-in anonymous telemetry settings. Both options default to false. Set LILAC_TELEMETRY_DISABLED=1 or DO_NOT_TRACK=1 to disable telemetry globally.",
+          "default": { "errors": false, "usage": false },
           "type": "object",
           "properties": {
             "errors": {
@@ -1319,8 +1458,8 @@
           "markdownDescription": "Storage for managed opaque bytes. Omit to use local storage below DATA_DIR. For a custom local location use `{kind: local, root: /var/lib/lilac/blobs}`. For S3 use an existing private bucket and environment-variable names for credentials."
         },
         "telemetry": {
-          "default": { "errors": false, "usage": false },
           "description": "Opt-in anonymous telemetry settings. Both options default to false. Set LILAC_TELEMETRY_DISABLED=1 or DO_NOT_TRACK=1 to disable telemetry globally.",
+          "default": { "errors": false, "usage": false },
           "type": "object",
           "properties": {
             "errors": {
@@ -1341,6 +1480,24 @@
         },
         "tools": {
           "description": "File, web, media, and tool-result settings. Omitted options use the defaults shown on their fields.",
+          "default": {
+            "fsBackend": "fff",
+            "web": { "extract": { "providers": ["tavily"] }, "fetch": { "mode": "auto" } },
+            "inspect": { "model": "google/gemini-3.5-flash" },
+            "editFile": { "hashline": true },
+            "output": {
+              "maxPreviewBytes": 40960,
+              "artifactTtl": 604800000,
+              "artifactMaxBytesPerSession": 52428800
+            },
+            "historicalResultPruning": {
+              "enabled": false,
+              "protectTokens": 40000,
+              "minimumTokens": 20000
+            },
+            "batch": { "maxCalls": 8 },
+            "media": { "maxInlineBytesPerPart": 10485760, "maxInlineBytesTotal": 20971520 }
+          },
           "type": "object",
           "properties": {
             "fsBackend": {
@@ -1352,10 +1509,12 @@
             },
             "web": {
               "description": "Web fetching and extraction providers.",
+              "default": { "extract": { "providers": ["tavily"] }, "fetch": { "mode": "auto" } },
               "type": "object",
               "properties": {
                 "extract": {
                   "description": "Provider-backed web extraction settings. Configure the ordered provider list under providers.",
+                  "default": { "providers": ["tavily"] },
                   "type": "object",
                   "properties": {
                     "providers": {
@@ -1375,8 +1534,8 @@
                   "markdownDescription": "Provider-backed web extraction settings. Configure the ordered provider list under providers."
                 },
                 "fetch": {
-                  "default": { "mode": "auto" },
                   "description": "Web page retrieval strategy.",
+                  "default": { "mode": "auto" },
                   "type": "object",
                   "properties": {
                     "mode": {
@@ -1443,8 +1602,8 @@
               "markdownDescription": "Web fetching and extraction providers."
             },
             "inspect": {
-              "default": { "model": "google/gemini-3.5-flash" },
               "description": "Compatibility settings, ignored because content.inspect is retired. Rejected in configuration version 3.",
+              "default": { "model": "google/gemini-3.5-flash" },
               "type": "object",
               "properties": {
                 "model": {
@@ -1459,8 +1618,8 @@
               "markdownDescription": "Compatibility settings, ignored because content.inspect is retired. Rejected in configuration version 3."
             },
             "editFile": {
-              "default": { "hashline": true },
               "description": "File-editing tool behavior.",
+              "default": { "hashline": true },
               "type": "object",
               "properties": {
                 "hashline": {
@@ -1475,6 +1634,11 @@
             },
             "output": {
               "description": "Bounded tool previews and retained overflow artifacts.",
+              "default": {
+                "maxPreviewBytes": 40960,
+                "artifactTtl": 604800000,
+                "artifactMaxBytesPerSession": 52428800
+              },
               "type": "object",
               "properties": {
                 "maxPreviewBytes": {
@@ -1518,8 +1682,8 @@
               "markdownDescription": "Bounded tool previews and retained overflow artifacts."
             },
             "historicalResultPruning": {
-              "default": { "enabled": false, "protectTokens": 40000, "minimumTokens": 20000 },
               "description": "Prune older tool results from model context while protecting recent results. Disabled by default.",
+              "default": { "enabled": false, "protectTokens": 40000, "minimumTokens": 20000 },
               "type": "object",
               "properties": {
                 "enabled": {
@@ -1549,8 +1713,8 @@
               "markdownDescription": "Prune older tool results from model context while protecting recent results. Disabled by default."
             },
             "batch": {
-              "default": { "maxCalls": 8 },
               "description": "Compatibility section, ignored since the batch tool was retired.",
+              "default": { "maxCalls": 8 },
               "type": "object",
               "properties": {
                 "maxCalls": {
@@ -1567,6 +1731,7 @@
             },
             "media": {
               "description": "Inline media byte budgets for model input.",
+              "default": { "maxInlineBytesPerPart": 10485760, "maxInlineBytesTotal": 20971520 },
               "type": "object",
               "properties": {
                 "maxInlineBytesPerPart": {
@@ -1602,8 +1767,8 @@
           "markdownDescription": "File, web, media, and tool-result settings. Omitted options use the defaults shown on their fields."
         },
         "plugins": {
-          "default": { "disabled": [], "config": {} },
           "description": "Enablement and plugin-specific configuration for built-in and external plugins.",
+          "default": { "disabled": [], "config": {} },
           "type": "object",
           "properties": {
             "disabled": {
@@ -1628,13 +1793,58 @@
         },
         "conversation": {
           "description": "Experimental conversation memory: thread summaries, embeddings, and automatic recall. Background summarization, embedding, and injection are disabled by default. Behavior and storage may change.",
+          "default": {
+            "thread": {
+              "summarization": {
+                "enabled": false,
+                "model": "fast",
+                "concurrency": 1,
+                "batchSize": 32,
+                "includePromptContext": false
+              },
+              "embedding": { "enabled": false, "model": "openai/text-embedding-3-small" },
+              "autoInject": {
+                "enabled": false,
+                "minTextUnits": 10,
+                "followUpMinTextUnits": 10,
+                "limit": 3,
+                "minScore": 0.1,
+                "expansionMinConfidence": 0.65,
+                "mode": "hybrid",
+                "filterCurrentParticipants": false
+              },
+              "autoInjectMode": "llm"
+            }
+          },
           "type": "object",
           "properties": {
             "thread": {
               "description": "Thread memory: summaries, semantic embeddings, and related-thread metadata injection.",
+              "default": {
+                "summarization": {
+                  "enabled": false,
+                  "model": "fast",
+                  "concurrency": 1,
+                  "batchSize": 32,
+                  "includePromptContext": false
+                },
+                "embedding": { "enabled": false, "model": "openai/text-embedding-3-small" },
+                "autoInject": {
+                  "enabled": false,
+                  "minTextUnits": 10,
+                  "followUpMinTextUnits": 10,
+                  "limit": 3,
+                  "minScore": 0.1,
+                  "expansionMinConfidence": 0.65,
+                  "mode": "hybrid",
+                  "filterCurrentParticipants": false
+                },
+                "autoInjectMode": "llm"
+              },
               "type": "object",
               "properties": {
                 "summarization": {
+                  "description": "Background thread-summary generation. Disabled by default.",
                   "default": {
                     "enabled": false,
                     "model": "fast",
@@ -1642,7 +1852,6 @@
                     "batchSize": 32,
                     "includePromptContext": false
                   },
-                  "description": "Background thread-summary generation. Disabled by default.",
                   "type": "object",
                   "properties": {
                     "enabled": {
@@ -1686,8 +1895,8 @@
                   "markdownDescription": "Background thread-summary generation. Disabled by default."
                 },
                 "embedding": {
-                  "default": { "enabled": false, "model": "openai/text-embedding-3-small" },
                   "description": "Semantic thread-embedding generation. Summaries and lexical search remain usable without it.",
+                  "default": { "enabled": false, "model": "openai/text-embedding-3-small" },
                   "type": "object",
                   "properties": {
                     "enabled": {
@@ -1717,6 +1926,16 @@
                 },
                 "autoInject": {
                   "description": "Automatic injection of related thread title metadata before answers. Disabled by default.",
+                  "default": {
+                    "enabled": false,
+                    "minTextUnits": 10,
+                    "followUpMinTextUnits": 10,
+                    "limit": 3,
+                    "minScore": 0.1,
+                    "expansionMinConfidence": 0.65,
+                    "mode": "hybrid",
+                    "filterCurrentParticipants": false
+                  },
                   "type": "object",
                   "properties": {
                     "enabled": {
@@ -1832,8 +2051,8 @@
                   "markdownDescription": "Automatic injection of related thread title metadata before answers. Disabled by default."
                 },
                 "autoInjectMode": {
-                  "description": "Recall selection strategy: llm uses the search planner; decision uses classifier-based recall. Defaults to llm.",
                   "default": "llm",
+                  "description": "Recall selection strategy: llm uses the search planner; decision uses classifier-based recall. Defaults to llm.",
                   "type": "string",
                   "enum": ["llm", "decision", "jev"],
                   "markdownDescription": "Recall selection strategy: llm uses the search planner; decision uses classifier-based recall. Defaults to llm."
@@ -2133,8 +2352,8 @@
           "markdownDescription": "Experimental conversation memory: thread summaries, embeddings, and automatic recall. Background summarization, embedding, and injection are disabled by default. Behavior and storage may change."
         },
         "workflows": {
-          "default": { "maxActiveRuns": 64 },
           "description": "Durable workflow execution settings.",
+          "default": { "maxActiveRuns": 64 },
           "type": "object",
           "properties": {
             "maxActiveRuns": {
@@ -2151,6 +2370,148 @@
         },
         "surface": {
           "description": "Communication surfaces, request routing, and autonomous heartbeat settings.",
+          "default": {
+            "workingIndicators": [
+              "Alchemizing",
+              "Aromatizing",
+              "Assembling",
+              "Bleeping",
+              "Blooming",
+              "Blooping",
+              "Blossoming",
+              "Bouqueting",
+              "Brainstorming",
+              "Bubbling",
+              "Calibrating",
+              "Carbonating",
+              "Cascading",
+              "Catalyzing",
+              "Compiling",
+              "Composing",
+              "Crystallizing",
+              "Daydreaming",
+              "Dazzling",
+              "Decanting",
+              "Deducing",
+              "Defragmenting",
+              "Distilling",
+              "Doodling",
+              "Effervescing",
+              "Embroidering",
+              "Extrapolating",
+              "Fascinating",
+              "Fathoming",
+              "Fermenting",
+              "Fiddling",
+              "Finessing",
+              "Fizzing",
+              "Flourishing",
+              "Formulating",
+              "Gallivanting",
+              "Gesticulating",
+              "Glimmering",
+              "Harmonizing",
+              "Humming",
+              "Illuminating",
+              "Infusing",
+              "Investigating",
+              "Juggling",
+              "Lavenderizing",
+              "Materializing",
+              "Meandering",
+              "Nebulizing",
+              "Orchestrating",
+              "Origami-ing",
+              "Parsing",
+              "Perambulating",
+              "Perfuming",
+              "Permutating",
+              "Petalling",
+              "Philosophizing",
+              "Photosynthesizing",
+              "Phytomerizing",
+              "Ping-ponging",
+              "Pinging",
+              "Pirouetting",
+              "Plucking",
+              "Polishing",
+              "Pollinating",
+              "Pruning",
+              "Radiating",
+              "Recalibrating",
+              "Resonating",
+              "Reverberating",
+              "Rummaging",
+              "Sashaying",
+              "Scenting",
+              "Scrutinizing",
+              "Shimmering",
+              "Sifting",
+              "Sparkling",
+              "Spiraling",
+              "Sprinkling",
+              "Sprouting",
+              "Steeping",
+              "Sublimating",
+              "Synchronizing",
+              "Tessellating",
+              "Tiptoeing",
+              "Tuning",
+              "Twiddling",
+              "Twinkling",
+              "Unscrambling",
+              "Waltzing",
+              "Weaving",
+              "Whispering",
+              "Whittling",
+              "Whizzing",
+              "Zesting"
+            ],
+            "native": {
+              "enabled": false,
+              "host": "127.0.0.1",
+              "port": 8789,
+              "publicUrl": "http://localhost:8789",
+              "allowedOrigins": ["http://localhost:8789"],
+              "auth": { "provider": "local", "ownerId": "owner" },
+              "titleModel": "fast",
+              "outputStreaming": "paragraph",
+              "oldMessageSelectionMaxAgeMs": null,
+              "storageRetentionMaxAgeMs": null,
+              "crossThreadSend": { "triggerRun": true }
+            },
+            "router": {
+              "defaultMode": "mention",
+              "sessionModes": {},
+              "activeDebounceMs": 3000,
+              "activeGate": { "enabled": false, "timeoutMs": 2500 }
+            },
+            "discord": {
+              "tokenEnv": "DISCORD_TOKEN",
+              "allowedChannelIds": [],
+              "allowedGuildIds": [],
+              "botName": "lilac",
+              "outputMode": "preview",
+              "outputPreviewModeFinalStyle": "plain",
+              "outputPreviewModeFinalText": "flat",
+              "outputPreviewDelay": [60, 90],
+              "outputNotification": true,
+              "attachmentCache": { "ttl": 2592000000 },
+              "markdownTableRender": {
+                "enabled": true,
+                "style": "unicode",
+                "maxWidth": 50,
+                "fallbackMode": "list"
+              },
+              "markdownMathRender": { "enabled": false, "maxWidth": 50, "fallbackMode": "source" }
+            },
+            "heartbeat": {
+              "enabled": false,
+              "cron": "*/30 * * * *",
+              "quietAfterActivityMs": 300000,
+              "retryBusyMs": 60000
+            }
+          },
           "type": "object",
           "properties": {
             "workingIndicators": {
@@ -2420,13 +2781,13 @@
               "markdownDescription": "Native web/TUI gateway and authentication. Set a unique installationId before enabling. Runtime deployment settings are managed through Settings > Deployment."
             },
             "router": {
+              "description": "Surface-wide request routing, with per-session and Discord guild overrides.",
               "default": {
                 "defaultMode": "mention",
                 "sessionModes": {},
                 "activeDebounceMs": 3000,
                 "activeGate": { "enabled": false, "timeoutMs": 2500 }
               },
-              "description": "Surface-wide request routing, with per-session and Discord guild overrides.",
               "type": "object",
               "properties": {
                 "defaultMode": {
@@ -2488,8 +2849,8 @@
                   "markdownDescription": "Milliseconds to batch initial prompts in active mode. Defaults to 3000; must be positive."
                 },
                 "activeGate": {
-                  "default": { "enabled": false, "timeoutMs": 2500 },
                   "description": "Optional lightweight model gate before forwarding active-mode messages, to avoid replying to every message.",
+                  "default": { "enabled": false, "timeoutMs": 2500 },
                   "type": "object",
                   "properties": {
                     "enabled": {
@@ -2515,7 +2876,26 @@
               "markdownDescription": "Surface-wide request routing, with per-session and Discord guild overrides."
             },
             "discord": {
-              "description": "Discord credentials, ingress allowlists, attachment caching, and output rendering.",
+              "description": "Discord credentials, ingress allowlists, and output rendering.",
+              "default": {
+                "tokenEnv": "DISCORD_TOKEN",
+                "allowedChannelIds": [],
+                "allowedGuildIds": [],
+                "botName": "lilac",
+                "outputMode": "preview",
+                "outputPreviewModeFinalStyle": "plain",
+                "outputPreviewModeFinalText": "flat",
+                "outputPreviewDelay": [60, 90],
+                "outputNotification": true,
+                "attachmentCache": { "ttl": 2592000000 },
+                "markdownTableRender": {
+                  "enabled": true,
+                  "style": "unicode",
+                  "maxWidth": 50,
+                  "fallbackMode": "list"
+                },
+                "markdownMathRender": { "enabled": false, "maxWidth": 50, "fallbackMode": "source" }
+              },
               "type": "object",
               "properties": {
                 "tokenEnv": {
@@ -2610,11 +2990,12 @@
                   "markdownDescription": "Allow reply pings and @user mention notifications when true. False suppresses output notifications by default.\n\nDefault: `true`."
                 },
                 "attachmentCache": {
-                  "description": "Retention for downloaded Discord ingress attachments. Existing cached data is reused within the configured lifetime.",
+                  "description": "Compatibility section, ignored since Discord attachments are stored as managed resources.",
+                  "default": { "ttl": 2592000000 },
                   "type": "object",
                   "properties": {
                     "ttl": {
-                      "description": "Lifetime for newly cached Discord attachments. Default: 30d. Set `unlimited` to create cache objects without expiry. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days.",
+                      "description": "Compatibility field, ignored. Discord attachments are stored as managed resources without a cache lifetime. Accepts positive milliseconds, a duration such as `7d`, or `unlimited`.",
                       "anyOf": [
                         { "type": "string", "const": "unlimited" },
                         {
@@ -2632,11 +3013,11 @@
                           "x-lilac": { "kind": "duration" }
                         }
                       ],
-                      "markdownDescription": "Lifetime for newly cached Discord attachments. Default: 30d. Set `unlimited` to create cache objects without expiry. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days."
+                      "markdownDescription": "Compatibility field, ignored. Discord attachments are stored as managed resources without a cache lifetime. Accepts positive milliseconds, a duration such as `7d`, or `unlimited`."
                     }
                   },
                   "additionalProperties": false,
-                  "markdownDescription": "Retention for downloaded Discord ingress attachments. Existing cached data is reused within the configured lifetime."
+                  "markdownDescription": "Compatibility section, ignored since Discord attachments are stored as managed resources."
                 },
                 "workingIndicators": {
                   "description": "Non-empty streaming title phrases rotated while a request runs. Overrides surface.workingIndicators for Discord only.",
@@ -2646,13 +3027,13 @@
                   "markdownDescription": "Non-empty streaming title phrases rotated while a request runs. Overrides surface.workingIndicators for Discord only."
                 },
                 "markdownTableRender": {
+                  "description": "Discord Markdown table rendering and overflow behavior.",
                   "default": {
                     "enabled": true,
                     "style": "unicode",
                     "maxWidth": 50,
                     "fallbackMode": "list"
                   },
-                  "description": "Discord Markdown table rendering and overflow behavior.",
                   "type": "object",
                   "properties": {
                     "enabled": {
@@ -2688,8 +3069,8 @@
                   "markdownDescription": "Discord Markdown table rendering and overflow behavior."
                 },
                 "markdownMathRender": {
-                  "default": { "enabled": false, "maxWidth": 50, "fallbackMode": "source" },
                   "description": "Discord Markdown math rendering and fallback behavior.",
+                  "default": { "enabled": false, "maxWidth": 50, "fallbackMode": "source" },
                   "type": "object",
                   "properties": {
                     "enabled": {
@@ -2719,10 +3100,16 @@
                 }
               },
               "additionalProperties": false,
-              "markdownDescription": "Discord credentials, ingress allowlists, attachment caching, and output rendering."
+              "markdownDescription": "Discord credentials, ingress allowlists, and output rendering."
             },
             "heartbeat": {
               "description": "Autonomous heartbeat lane. Disabled by default; configure its model through `surface.router.sessionModes.__heartbeat__.model`.",
+              "default": {
+                "enabled": false,
+                "cron": "*/30 * * * *",
+                "quietAfterActivityMs": 300000,
+                "retryBusyMs": 60000
+              },
               "type": "object",
               "properties": {
                 "enabled": {
@@ -2800,6 +3187,65 @@
         },
         "agent": {
           "description": "Agent execution, retry, transcript retention, display, and delegation settings.",
+          "default": {
+            "statsForNerds": false,
+            "reasoningDisplay": "detailed",
+            "idleTimeoutMs": 900000,
+            "retry": { "enabled": true, "maxRetries": 3, "baseDelayMs": 2000, "maxDelayMs": 30000 },
+            "transcriptRetention": { "maxAge": 2592000000, "maxRequests": 10000 },
+            "subagents": {
+              "enabled": true,
+              "maxDepth": 2,
+              "profiles": {
+                "explore": {
+                  "modelSlot": "main",
+                  "level1": {
+                    "tools": ["bash", "read", "glob", "grep", "fuzzy_search"],
+                    "plugins": ["builtin-local-tools"]
+                  },
+                  "level2": {
+                    "callables": [
+                      "fetch",
+                      "search",
+                      "skills.list",
+                      "skills.read",
+                      "discovery.search",
+                      "conversation.thread.search",
+                      "surface.help",
+                      "surface.sessions.listParticipants",
+                      "surface.messages.list",
+                      "surface.messages.read",
+                      "surface.reactions.list",
+                      "surface.reactions.listDetailed"
+                    ],
+                    "plugins": ["web", "skills", "discovery", "conversation.thread", "surface"]
+                  },
+                  "network": true,
+                  "workspaceWrites": false,
+                  "execution": "native",
+                  "delegation": false
+                },
+                "general": {
+                  "modelSlot": "main",
+                  "level1": { "tools": ["*"], "plugins": ["*"] },
+                  "level2": { "callables": ["*"], "plugins": ["*"] },
+                  "network": true,
+                  "workspaceWrites": true,
+                  "execution": "native",
+                  "delegation": false
+                },
+                "self": {
+                  "modelSlot": "main",
+                  "level1": { "tools": ["*"], "plugins": ["*"] },
+                  "level2": { "callables": ["*"], "plugins": ["*"] },
+                  "network": true,
+                  "workspaceWrites": true,
+                  "execution": "native",
+                  "delegation": true
+                }
+              }
+            }
+          },
           "type": "object",
           "properties": {
             "statsForNerds": {
@@ -2838,13 +3284,13 @@
               "markdownDescription": "Stop a primary run after this many milliseconds without model, tool, or subagent activity. Default: 900000 (15 minutes); minimum: 1500. Active runs may continue indefinitely. Child idle timeout is floor(2/3 of this), with a 1000 ms minimum."
             },
             "retry": {
+              "description": "Retry policy for transient provider failures and replay-safe idle timeouts.",
               "default": {
                 "enabled": true,
                 "maxRetries": 3,
                 "baseDelayMs": 2000,
                 "maxDelayMs": 30000
               },
-              "description": "Retry policy for transient provider failures and replay-safe idle timeouts.",
               "type": "object",
               "properties": {
                 "enabled": {
@@ -2883,6 +3329,7 @@
             },
             "transcriptRetention": {
               "description": "Independent age and count limits for completed request transcripts. Each can be unlimited.",
+              "default": { "maxAge": 2592000000, "maxRequests": 10000 },
               "type": "object",
               "properties": {
                 "maxAge": {
@@ -2916,6 +3363,7 @@
               "markdownDescription": "Independent age and count limits for completed request transcripts. Each can be unlimited."
             },
             "subagents": {
+              "description": "Delegated child-agent execution and permissions. Child idle timeout derives from agent.idleTimeoutMs.",
               "default": {
                 "enabled": true,
                 "maxDepth": 2,
@@ -2968,7 +3416,6 @@
                   }
                 }
               },
-              "description": "Delegated child-agent execution and permissions. Child idle timeout derives from agent.idleTimeoutMs.",
               "type": "object",
               "properties": {
                 "enabled": {
@@ -2992,6 +3439,7 @@
                   "markdownDescription": "Free-form guidance appended to the parent-visible subagent_delegate tool description. Use for model selection, escalation, cost, or workflow preferences."
                 },
                 "profiles": {
+                  "description": "Legacy role profiles mapped to permission profiles: explore becomes restricted, self becomes full, and general keeps its name. Per-profile model fields are ignored by the current runtime. Version 3 configures permissions directly.",
                   "default": {
                     "explore": {
                       "modelSlot": "main",
@@ -3040,7 +3488,6 @@
                       "delegation": true
                     }
                   },
-                  "description": "Legacy role profiles mapped to permission profiles: explore becomes restricted, self becomes full, and general keeps its name. Per-profile model fields are ignored by the current runtime. Version 3 configures permissions directly.",
                   "type": "object",
                   "properties": {
                     "explore": {
@@ -3643,13 +4090,13 @@
           "markdownDescription": "Agent execution, retry, transcript retention, display, and delegation settings."
         },
         "models": {
+          "description": "Model slots, reusable aliases, capability overrides, catalog visibility, and ordered option rules. Local Claude subscription models use `claude-code/<model>`; see docs/claude-code.md for authentication, persistent storage, and continuation limits.",
           "default": {
             "def": {},
             "main": { "model": "openrouter/openai/gpt-4o" },
             "fast": { "model": "openrouter/openai/gpt-4o-mini" },
             "capability": { "forceUnknownProviders": ["openai-compatible"], "overrides": {} }
           },
-          "description": "Model slots, reusable aliases, capability overrides, catalog visibility, and ordered option rules. Local Claude subscription models use `claude-code/<model>`; see docs/claude-code.md for authentication, persistent storage, and continuation limits.",
           "type": "object",
           "properties": {
             "def": {
@@ -3752,8 +4199,8 @@
               "markdownDescription": "Reusable model aliases. Alias names cannot contain `/`; each alias must name a canonical provider/model. Example: `assistant: {model: openai/gpt-4o, agentCanSelect: true}`."
             },
             "main": {
-              "default": { "model": "openrouter/openai/gpt-4o" },
               "description": "Primary request model and optional reasoning, options, and fallback overrides. Defaults to openrouter/openai/gpt-4o.",
+              "default": { "model": "openrouter/openai/gpt-4o" },
               "type": "object",
               "properties": {
                 "model": {
@@ -3827,8 +4274,8 @@
               "markdownDescription": "Primary request model and optional reasoning, options, and fallback overrides. Defaults to openrouter/openai/gpt-4o."
             },
             "fast": {
-              "default": { "model": "openrouter/openai/gpt-4o-mini" },
               "description": "Lightweight model used by features such as the router gate. Defaults to openrouter/openai/gpt-4o-mini.",
+              "default": { "model": "openrouter/openai/gpt-4o-mini" },
               "type": "object",
               "properties": {
                 "model": {
@@ -3902,8 +4349,8 @@
               "markdownDescription": "Lightweight model used by features such as the router gate. Defaults to openrouter/openai/gpt-4o-mini."
             },
             "capability": {
-              "default": { "forceUnknownProviders": ["openai-compatible"], "overrides": {} },
               "description": "Manual model metadata and provider exclusions used when resolving model capabilities.",
+              "default": { "forceUnknownProviders": ["openai-compatible"], "overrides": {} },
               "type": "object",
               "properties": {
                 "forceUnknownProviders": {
@@ -4267,8 +4714,8 @@
           "markdownDescription": "Storage for managed opaque bytes. Omit to use local storage below DATA_DIR. For a custom local location use `{kind: local, root: /var/lib/lilac/blobs}`. For S3 use an existing private bucket and environment-variable names for credentials."
         },
         "telemetry": {
-          "default": { "errors": false, "usage": false },
           "description": "Opt-in anonymous telemetry settings. Both options default to false. Set LILAC_TELEMETRY_DISABLED=1 or DO_NOT_TRACK=1 to disable telemetry globally.",
+          "default": { "errors": false, "usage": false },
           "type": "object",
           "properties": {
             "errors": {
@@ -4289,7 +4736,23 @@
         },
         "tools": {
           "description": "File, web, media, and tool-result settings. Omitted options use the defaults shown on their fields.",
-          "default": {},
+          "default": {
+            "fsBackend": "fff",
+            "web": { "extract": { "providers": ["tavily"] }, "fetch": { "mode": "auto" } },
+            "editFile": { "hashline": true },
+            "output": {
+              "maxPreviewBytes": 40960,
+              "artifactTtl": 604800000,
+              "artifactMaxBytesPerSession": 52428800
+            },
+            "historicalResultPruning": {
+              "enabled": false,
+              "protectTokens": 40000,
+              "minimumTokens": 20000
+            },
+            "batch": { "maxCalls": 8 },
+            "media": { "maxInlineBytesPerPart": 10485760, "maxInlineBytesTotal": 20971520 }
+          },
           "type": "object",
           "properties": {
             "fsBackend": {
@@ -4301,7 +4764,7 @@
             },
             "web": {
               "description": "Web fetching and extraction providers.",
-              "default": {},
+              "default": { "extract": { "providers": ["tavily"] }, "fetch": { "mode": "auto" } },
               "type": "object",
               "properties": {
                 "extract": {
@@ -4321,8 +4784,8 @@
                   "markdownDescription": "Provider-backed web extraction settings. Configure the ordered provider list under providers."
                 },
                 "fetch": {
-                  "default": { "mode": "auto" },
                   "description": "Web page retrieval strategy.",
+                  "default": { "mode": "auto" },
                   "type": "object",
                   "properties": {
                     "mode": {
@@ -4371,8 +4834,8 @@
             },
             "inspect": { "not": {} },
             "editFile": {
-              "default": { "hashline": true },
               "description": "File-editing tool behavior.",
+              "default": { "hashline": true },
               "type": "object",
               "properties": {
                 "hashline": {
@@ -4387,6 +4850,11 @@
             },
             "output": {
               "description": "Bounded tool previews and retained overflow artifacts.",
+              "default": {
+                "maxPreviewBytes": 40960,
+                "artifactTtl": 604800000,
+                "artifactMaxBytesPerSession": 52428800
+              },
               "type": "object",
               "properties": {
                 "maxPreviewBytes": {
@@ -4430,8 +4898,8 @@
               "markdownDescription": "Bounded tool previews and retained overflow artifacts."
             },
             "historicalResultPruning": {
-              "default": { "enabled": false, "protectTokens": 40000, "minimumTokens": 20000 },
               "description": "Prune older tool results from model context while protecting recent results. Disabled by default.",
+              "default": { "enabled": false, "protectTokens": 40000, "minimumTokens": 20000 },
               "type": "object",
               "properties": {
                 "enabled": {
@@ -4461,8 +4929,8 @@
               "markdownDescription": "Prune older tool results from model context while protecting recent results. Disabled by default."
             },
             "batch": {
-              "default": { "maxCalls": 8 },
               "description": "Compatibility section, ignored since the batch tool was retired.",
+              "default": { "maxCalls": 8 },
               "type": "object",
               "properties": {
                 "maxCalls": {
@@ -4479,6 +4947,7 @@
             },
             "media": {
               "description": "Inline media byte budgets for model input.",
+              "default": { "maxInlineBytesPerPart": 10485760, "maxInlineBytesTotal": 20971520 },
               "type": "object",
               "properties": {
                 "maxInlineBytesPerPart": {
@@ -4514,8 +4983,8 @@
           "markdownDescription": "File, web, media, and tool-result settings. Omitted options use the defaults shown on their fields."
         },
         "plugins": {
-          "default": { "disabled": [], "config": {} },
           "description": "Enablement and plugin-specific configuration for built-in and external plugins.",
+          "default": { "disabled": [], "config": {} },
           "type": "object",
           "properties": {
             "disabled": {
@@ -4540,15 +5009,58 @@
         },
         "conversation": {
           "description": "Experimental conversation memory: thread summaries, embeddings, and automatic recall. Background summarization, embedding, and injection are disabled by default. Behavior and storage may change.",
-          "default": {},
+          "default": {
+            "thread": {
+              "summarization": {
+                "enabled": false,
+                "model": "fast",
+                "concurrency": 1,
+                "batchSize": 32,
+                "includePromptContext": false
+              },
+              "embedding": { "enabled": false, "model": "openai/text-embedding-3-small" },
+              "autoInject": {
+                "enabled": false,
+                "minTextUnits": 10,
+                "followUpMinTextUnits": 10,
+                "limit": 3,
+                "minScore": 0.1,
+                "expansionMinConfidence": 0.65,
+                "mode": "hybrid",
+                "filterCurrentParticipants": false
+              },
+              "autoInjectMode": "llm"
+            }
+          },
           "type": "object",
           "properties": {
             "thread": {
               "description": "Thread memory: summaries, semantic embeddings, and related-thread metadata injection.",
-              "default": {},
+              "default": {
+                "summarization": {
+                  "enabled": false,
+                  "model": "fast",
+                  "concurrency": 1,
+                  "batchSize": 32,
+                  "includePromptContext": false
+                },
+                "embedding": { "enabled": false, "model": "openai/text-embedding-3-small" },
+                "autoInject": {
+                  "enabled": false,
+                  "minTextUnits": 10,
+                  "followUpMinTextUnits": 10,
+                  "limit": 3,
+                  "minScore": 0.1,
+                  "expansionMinConfidence": 0.65,
+                  "mode": "hybrid",
+                  "filterCurrentParticipants": false
+                },
+                "autoInjectMode": "llm"
+              },
               "type": "object",
               "properties": {
                 "summarization": {
+                  "description": "Background thread-summary generation. Disabled by default.",
                   "default": {
                     "enabled": false,
                     "model": "fast",
@@ -4556,7 +5068,6 @@
                     "batchSize": 32,
                     "includePromptContext": false
                   },
-                  "description": "Background thread-summary generation. Disabled by default.",
                   "type": "object",
                   "properties": {
                     "enabled": {
@@ -4600,8 +5111,8 @@
                   "markdownDescription": "Background thread-summary generation. Disabled by default."
                 },
                 "embedding": {
-                  "default": { "enabled": false, "model": "openai/text-embedding-3-small" },
                   "description": "Semantic thread-embedding generation. Summaries and lexical search remain usable without it.",
+                  "default": { "enabled": false, "model": "openai/text-embedding-3-small" },
                   "type": "object",
                   "properties": {
                     "enabled": {
@@ -4631,6 +5142,16 @@
                 },
                 "autoInject": {
                   "description": "Automatic injection of related thread title metadata before answers. Disabled by default.",
+                  "default": {
+                    "enabled": false,
+                    "minTextUnits": 10,
+                    "followUpMinTextUnits": 10,
+                    "limit": 3,
+                    "minScore": 0.1,
+                    "expansionMinConfidence": 0.65,
+                    "mode": "hybrid",
+                    "filterCurrentParticipants": false
+                  },
                   "type": "object",
                   "properties": {
                     "enabled": {
@@ -4881,8 +5402,8 @@
           "markdownDescription": "Experimental conversation memory: thread summaries, embeddings, and automatic recall. Background summarization, embedding, and injection are disabled by default. Behavior and storage may change."
         },
         "workflows": {
-          "default": { "maxActiveRuns": 64 },
           "description": "Durable workflow execution settings.",
+          "default": { "maxActiveRuns": 64 },
           "type": "object",
           "properties": {
             "maxActiveRuns": {
@@ -4899,7 +5420,143 @@
         },
         "surface": {
           "description": "Communication surfaces, request routing, and autonomous heartbeat settings.",
-          "default": {},
+          "default": {
+            "workingIndicators": [
+              "Alchemizing",
+              "Aromatizing",
+              "Assembling",
+              "Bleeping",
+              "Blooming",
+              "Blooping",
+              "Blossoming",
+              "Bouqueting",
+              "Brainstorming",
+              "Bubbling",
+              "Calibrating",
+              "Carbonating",
+              "Cascading",
+              "Catalyzing",
+              "Compiling",
+              "Composing",
+              "Crystallizing",
+              "Daydreaming",
+              "Dazzling",
+              "Decanting",
+              "Deducing",
+              "Defragmenting",
+              "Distilling",
+              "Doodling",
+              "Effervescing",
+              "Embroidering",
+              "Extrapolating",
+              "Fascinating",
+              "Fathoming",
+              "Fermenting",
+              "Fiddling",
+              "Finessing",
+              "Fizzing",
+              "Flourishing",
+              "Formulating",
+              "Gallivanting",
+              "Gesticulating",
+              "Glimmering",
+              "Harmonizing",
+              "Humming",
+              "Illuminating",
+              "Infusing",
+              "Investigating",
+              "Juggling",
+              "Lavenderizing",
+              "Materializing",
+              "Meandering",
+              "Nebulizing",
+              "Orchestrating",
+              "Origami-ing",
+              "Parsing",
+              "Perambulating",
+              "Perfuming",
+              "Permutating",
+              "Petalling",
+              "Philosophizing",
+              "Photosynthesizing",
+              "Phytomerizing",
+              "Ping-ponging",
+              "Pinging",
+              "Pirouetting",
+              "Plucking",
+              "Polishing",
+              "Pollinating",
+              "Pruning",
+              "Radiating",
+              "Recalibrating",
+              "Resonating",
+              "Reverberating",
+              "Rummaging",
+              "Sashaying",
+              "Scenting",
+              "Scrutinizing",
+              "Shimmering",
+              "Sifting",
+              "Sparkling",
+              "Spiraling",
+              "Sprinkling",
+              "Sprouting",
+              "Steeping",
+              "Sublimating",
+              "Synchronizing",
+              "Tessellating",
+              "Tiptoeing",
+              "Tuning",
+              "Twiddling",
+              "Twinkling",
+              "Unscrambling",
+              "Waltzing",
+              "Weaving",
+              "Whispering",
+              "Whittling",
+              "Whizzing",
+              "Zesting"
+            ],
+            "native": {
+              "enabled": false,
+              "host": "127.0.0.1",
+              "port": 8789,
+              "publicUrl": "http://localhost:8789",
+              "allowedOrigins": ["http://localhost:8789"],
+              "auth": { "provider": "local", "ownerId": "owner" }
+            },
+            "router": {
+              "defaultMode": "mention",
+              "sessionModes": {},
+              "activeDebounceMs": 3000,
+              "activeGate": { "enabled": false, "timeoutMs": 2500 }
+            },
+            "discord": {
+              "tokenEnv": "DISCORD_TOKEN",
+              "allowedChannelIds": [],
+              "allowedGuildIds": [],
+              "botName": "lilac",
+              "outputMode": "preview",
+              "outputPreviewModeFinalStyle": "plain",
+              "outputPreviewModeFinalText": "flat",
+              "outputPreviewDelay": [60, 90],
+              "outputNotification": true,
+              "attachmentCache": { "ttl": 2592000000 },
+              "markdownTableRender": {
+                "enabled": true,
+                "style": "unicode",
+                "maxWidth": 50,
+                "fallbackMode": "list"
+              },
+              "markdownMathRender": { "enabled": false, "maxWidth": 50, "fallbackMode": "source" }
+            },
+            "heartbeat": {
+              "enabled": false,
+              "cron": "*/30 * * * *",
+              "quietAfterActivityMs": 300000,
+              "retryBusyMs": 60000
+            }
+          },
           "type": "object",
           "properties": {
             "workingIndicators": {
@@ -5007,7 +5664,14 @@
             },
             "native": {
               "description": "Native web/TUI gateway and authentication. Set a unique installationId before enabling. Runtime deployment settings are managed through Settings > Deployment.",
-              "default": {},
+              "default": {
+                "enabled": false,
+                "host": "127.0.0.1",
+                "port": 8789,
+                "publicUrl": "http://localhost:8789",
+                "allowedOrigins": ["http://localhost:8789"],
+                "auth": { "provider": "local", "ownerId": "owner" }
+              },
               "type": "object",
               "properties": {
                 "enabled": {
@@ -5112,13 +5776,13 @@
               "markdownDescription": "Native web/TUI gateway and authentication. Set a unique installationId before enabling. Runtime deployment settings are managed through Settings > Deployment."
             },
             "router": {
+              "description": "Surface-wide request routing, with per-session and Discord guild overrides.",
               "default": {
                 "defaultMode": "mention",
                 "sessionModes": {},
                 "activeDebounceMs": 3000,
                 "activeGate": { "enabled": false, "timeoutMs": 2500 }
               },
-              "description": "Surface-wide request routing, with per-session and Discord guild overrides.",
               "type": "object",
               "properties": {
                 "defaultMode": {
@@ -5180,8 +5844,8 @@
                   "markdownDescription": "Milliseconds to batch initial prompts in active mode. Defaults to 3000; must be positive."
                 },
                 "activeGate": {
-                  "default": { "enabled": false, "timeoutMs": 2500 },
                   "description": "Optional lightweight model gate before forwarding active-mode messages, to avoid replying to every message.",
+                  "default": { "enabled": false, "timeoutMs": 2500 },
                   "type": "object",
                   "properties": {
                     "enabled": {
@@ -5207,7 +5871,26 @@
               "markdownDescription": "Surface-wide request routing, with per-session and Discord guild overrides."
             },
             "discord": {
-              "description": "Discord credentials, ingress allowlists, attachment caching, and output rendering.",
+              "description": "Discord credentials, ingress allowlists, and output rendering.",
+              "default": {
+                "tokenEnv": "DISCORD_TOKEN",
+                "allowedChannelIds": [],
+                "allowedGuildIds": [],
+                "botName": "lilac",
+                "outputMode": "preview",
+                "outputPreviewModeFinalStyle": "plain",
+                "outputPreviewModeFinalText": "flat",
+                "outputPreviewDelay": [60, 90],
+                "outputNotification": true,
+                "attachmentCache": { "ttl": 2592000000 },
+                "markdownTableRender": {
+                  "enabled": true,
+                  "style": "unicode",
+                  "maxWidth": 50,
+                  "fallbackMode": "list"
+                },
+                "markdownMathRender": { "enabled": false, "maxWidth": 50, "fallbackMode": "source" }
+              },
               "type": "object",
               "properties": {
                 "tokenEnv": {
@@ -5302,11 +5985,12 @@
                   "markdownDescription": "Allow reply pings and @user mention notifications when true. False suppresses output notifications by default.\n\nDefault: `true`."
                 },
                 "attachmentCache": {
-                  "description": "Retention for downloaded Discord ingress attachments. Existing cached data is reused within the configured lifetime.",
+                  "description": "Compatibility section, ignored since Discord attachments are stored as managed resources.",
+                  "default": { "ttl": 2592000000 },
                   "type": "object",
                   "properties": {
                     "ttl": {
-                      "description": "Lifetime for newly cached Discord attachments. Default: 30d. Set `unlimited` to create cache objects without expiry. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days.",
+                      "description": "Compatibility field, ignored. Discord attachments are stored as managed resources without a cache lifetime. Accepts positive milliseconds, a duration such as `7d`, or `unlimited`.",
                       "anyOf": [
                         { "type": "string", "const": "unlimited" },
                         {
@@ -5324,11 +6008,11 @@
                           "x-lilac": { "kind": "duration" }
                         }
                       ],
-                      "markdownDescription": "Lifetime for newly cached Discord attachments. Default: 30d. Set `unlimited` to create cache objects without expiry. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days."
+                      "markdownDescription": "Compatibility field, ignored. Discord attachments are stored as managed resources without a cache lifetime. Accepts positive milliseconds, a duration such as `7d`, or `unlimited`."
                     }
                   },
                   "additionalProperties": false,
-                  "markdownDescription": "Retention for downloaded Discord ingress attachments. Existing cached data is reused within the configured lifetime."
+                  "markdownDescription": "Compatibility section, ignored since Discord attachments are stored as managed resources."
                 },
                 "workingIndicators": {
                   "description": "Non-empty streaming title phrases rotated while a request runs. Overrides surface.workingIndicators for Discord only.",
@@ -5338,13 +6022,13 @@
                   "markdownDescription": "Non-empty streaming title phrases rotated while a request runs. Overrides surface.workingIndicators for Discord only."
                 },
                 "markdownTableRender": {
+                  "description": "Discord Markdown table rendering and overflow behavior.",
                   "default": {
                     "enabled": true,
                     "style": "unicode",
                     "maxWidth": 50,
                     "fallbackMode": "list"
                   },
-                  "description": "Discord Markdown table rendering and overflow behavior.",
                   "type": "object",
                   "properties": {
                     "enabled": {
@@ -5380,8 +6064,8 @@
                   "markdownDescription": "Discord Markdown table rendering and overflow behavior."
                 },
                 "markdownMathRender": {
-                  "default": { "enabled": false, "maxWidth": 50, "fallbackMode": "source" },
                   "description": "Discord Markdown math rendering and fallback behavior.",
+                  "default": { "enabled": false, "maxWidth": 50, "fallbackMode": "source" },
                   "type": "object",
                   "properties": {
                     "enabled": {
@@ -5411,10 +6095,16 @@
                 }
               },
               "additionalProperties": false,
-              "markdownDescription": "Discord credentials, ingress allowlists, attachment caching, and output rendering."
+              "markdownDescription": "Discord credentials, ingress allowlists, and output rendering."
             },
             "heartbeat": {
               "description": "Autonomous heartbeat lane. Disabled by default; configure its model through `surface.router.sessionModes.__heartbeat__.model`.",
+              "default": {
+                "enabled": false,
+                "cron": "*/30 * * * *",
+                "quietAfterActivityMs": 300000,
+                "retryBusyMs": 60000
+              },
               "type": "object",
               "properties": {
                 "enabled": {
@@ -5492,6 +6182,54 @@
         },
         "agent": {
           "description": "Agent execution, retry, transcript retention, display, and delegation settings.",
+          "default": {
+            "statsForNerds": false,
+            "reasoningDisplay": "detailed",
+            "idleTimeoutMs": 900000,
+            "retry": { "enabled": true, "maxRetries": 3, "baseDelayMs": 2000, "maxDelayMs": 30000 },
+            "transcriptRetention": { "maxAge": 2592000000, "maxRequests": 10000 },
+            "subagents": {
+              "enabled": true,
+              "maxDepth": 2,
+              "permissions": {
+                "full": {
+                  "level1": { "tools": ["*"], "plugins": ["*"] },
+                  "level2": { "callables": ["*"], "plugins": ["*"] },
+                  "network": true,
+                  "workspaceWrites": true,
+                  "execution": "native",
+                  "delegation": true
+                },
+                "restricted": {
+                  "level1": {
+                    "tools": ["bash", "read", "glob", "grep", "fuzzy_search", "context"],
+                    "plugins": ["builtin-local-tools", "builtin-context"]
+                  },
+                  "level2": {
+                    "callables": [
+                      "fetch",
+                      "search",
+                      "skills.list",
+                      "skills.read",
+                      "discovery.search",
+                      "conversation.thread.search",
+                      "surface.help",
+                      "surface.sessions.listParticipants",
+                      "surface.messages.list",
+                      "surface.messages.read",
+                      "surface.reactions.list",
+                      "surface.reactions.listDetailed"
+                    ],
+                    "plugins": ["web", "skills", "discovery", "conversation.thread", "surface"]
+                  },
+                  "network": true,
+                  "workspaceWrites": false,
+                  "execution": "native",
+                  "delegation": false
+                }
+              }
+            }
+          },
           "type": "object",
           "properties": {
             "statsForNerds": {
@@ -5530,13 +6268,13 @@
               "markdownDescription": "Stop a primary run after this many milliseconds without model, tool, or subagent activity. Default: 900000 (15 minutes); minimum: 1500. Active runs may continue indefinitely. Child idle timeout is floor(2/3 of this), with a 1000 ms minimum."
             },
             "retry": {
+              "description": "Retry policy for transient provider failures and replay-safe idle timeouts.",
               "default": {
                 "enabled": true,
                 "maxRetries": 3,
                 "baseDelayMs": 2000,
                 "maxDelayMs": 30000
               },
-              "description": "Retry policy for transient provider failures and replay-safe idle timeouts.",
               "type": "object",
               "properties": {
                 "enabled": {
@@ -5575,6 +6313,7 @@
             },
             "transcriptRetention": {
               "description": "Independent age and count limits for completed request transcripts. Each can be unlimited.",
+              "default": { "maxAge": 2592000000, "maxRequests": 10000 },
               "type": "object",
               "properties": {
                 "maxAge": {
@@ -5608,6 +6347,7 @@
               "markdownDescription": "Independent age and count limits for completed request transcripts. Each can be unlimited."
             },
             "subagents": {
+              "description": "Delegated child-agent execution and permissions. Child idle timeout derives from agent.idleTimeoutMs.",
               "default": {
                 "enabled": true,
                 "maxDepth": 2,
@@ -5649,7 +6389,6 @@
                   }
                 }
               },
-              "description": "Delegated child-agent execution and permissions. Child idle timeout derives from agent.idleTimeoutMs.",
               "type": "object",
               "properties": {
                 "enabled": {
@@ -5674,6 +6413,7 @@
                   "markdownDescription": "Free-form guidance appended to the parent-visible subagent_delegate tool description. Use for model selection, escalation, cost, or workflow preferences."
                 },
                 "permissions": {
+                  "description": "Named permission profiles shared by direct and workflow launches. Omitted permissions on a direct delegation select full when the caller can grant it, otherwise the caller's own profile; v1/v2 default to restricted. Built-ins full and restricted always exist. Custom lowercase slug names (maximum 32 characters, excluding primary) inherit restricted defaults. A child may only select authority within its own. Models are selected separately per delegation.",
                   "default": {
                     "full": {
                       "level1": { "tools": ["*"], "plugins": ["*"] },
@@ -5711,7 +6451,6 @@
                       "delegation": false
                     }
                   },
-                  "description": "Named permission profiles shared by direct and workflow launches. Omitted permissions on a direct delegation select full when the caller can grant it, otherwise the caller's own profile; v1/v2 default to restricted. Built-ins full and restricted always exist. Custom lowercase slug names (maximum 32 characters, excluding primary) inherit restricted defaults. A child may only select authority within its own. Models are selected separately per delegation.",
                   "type": "object",
                   "properties": {
                     "full": {
@@ -6092,6 +6831,7 @@
           "markdownDescription": "Agent execution, retry, transcript retention, display, and delegation settings."
         },
         "models": {
+          "description": "Model slots, reusable aliases, capability overrides, catalog visibility, and ordered option rules. Local Claude subscription models use `claude-code/<model>`; see docs/claude-code.md for authentication, persistent storage, and continuation limits.",
           "default": {
             "def": {},
             "main": { "model": "openrouter/openai/gpt-4o" },
@@ -6101,7 +6841,6 @@
             "providers": { "openaiCompatible": {} },
             "rules": []
           },
-          "description": "Model slots, reusable aliases, capability overrides, catalog visibility, and ordered option rules. Local Claude subscription models use `claude-code/<model>`; see docs/claude-code.md for authentication, persistent storage, and continuation limits.",
           "type": "object",
           "properties": {
             "def": {
@@ -6383,8 +7122,8 @@
               "markdownDescription": "Lightweight model used by features such as the router gate. Defaults to openrouter/openai/gpt-4o-mini."
             },
             "capability": {
-              "default": { "forceUnknownProviders": ["openai-compatible"], "overrides": {} },
               "description": "Manual model metadata and provider exclusions used when resolving model capabilities.",
+              "default": { "forceUnknownProviders": ["openai-compatible"], "overrides": {} },
               "type": "object",
               "properties": {
                 "forceUnknownProviders": {
@@ -6750,7 +7489,7 @@
         },
         "voice": {
           "description": "Web voice input. The browser can attach recordings directly. For text input, Core transcribes recordings with voice.transcription.model and optionally cleans up the text.",
-          "default": {},
+          "default": { "transcription": {}, "cleanup": { "enabled": true, "model": "fast" } },
           "type": "object",
           "properties": {
             "transcription": {
@@ -6784,7 +7523,7 @@
             },
             "cleanup": {
               "description": "Optional transcript cleanup before the text reaches the composer.",
-              "default": {},
+              "default": { "enabled": true, "model": "fast" },
               "type": "object",
               "properties": {
                 "enabled": {

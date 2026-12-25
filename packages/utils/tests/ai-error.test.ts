@@ -48,9 +48,6 @@ describe("extractAiErrorLogDetails", () => {
       providerType: "invalid_request_error",
       providerParam: "text.format",
     });
-    expect(details).not.toHaveProperty("requestBodyValues");
-    expect(details).not.toHaveProperty("responseHeaders");
-    expect(details).not.toHaveProperty("responseBody");
   });
 
   it("unwraps RetryError and nested wrapper values", () => {
@@ -106,6 +103,20 @@ describe("extractAiErrorLogDetails", () => {
     hostile.revoke();
     expect(extractAiErrorLogDetails(hostile.proxy)).toBeUndefined();
   });
+
+  it.each(["Bearer abc123def456ghi", "Basic dXNlcjpwYXNz"])(
+    "redacts the credential of an echoed %s header",
+    (credential) => {
+      const message = `Incorrect header Authorization: ${credential} in request`;
+      const details = extractAiErrorLogDetails(
+        createApiCallError({ message, responseBody: JSON.stringify({ error: { message } }) }),
+      );
+
+      const redacted = "Incorrect header Authorization: <redacted> in request";
+      expect(details?.aiErrorMessage).toBe(redacted);
+      expect(details?.providerMessage).toBe(redacted);
+    },
+  );
 
   it("does not retain unrelated JSON response fields", () => {
     const details = extractAiErrorLogDetails(

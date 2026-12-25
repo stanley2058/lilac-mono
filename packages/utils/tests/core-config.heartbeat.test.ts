@@ -1,24 +1,11 @@
 import { describe, expect, it } from "bun:test";
 
-import { coreConfigSchema } from "../core-config";
+import { coreConfigInputSchemaV1 } from "../core-config/v1";
 
 describe("core-config heartbeat", () => {
-  it("accepts a valid heartbeat cron expression", () => {
-    const parsed = coreConfigSchema.parse({
-      surface: {
-        heartbeat: {
-          enabled: true,
-          cron: "*/15 * * * *",
-        },
-      },
-    });
-
-    expect(parsed.surface.heartbeat.cron).toBe("*/15 * * * *");
-  });
-
   it("rejects a heartbeat cron expression with the wrong field count", () => {
     expect(() =>
-      coreConfigSchema.parse({
+      coreConfigInputSchemaV1.parse({
         surface: {
           heartbeat: {
             enabled: true,
@@ -31,7 +18,7 @@ describe("core-config heartbeat", () => {
 
   it("rejects the removed heartbeat every field", () => {
     expect(() =>
-      coreConfigSchema.parse({
+      coreConfigInputSchemaV1.parse({
         surface: {
           heartbeat: {
             enabled: true,
@@ -45,7 +32,7 @@ describe("core-config heartbeat", () => {
   it.each(["discord/ops", "github/owner/repo#1", "native/thread-123"])(
     "accepts default output session %s",
     (destination) => {
-      const parsed = coreConfigSchema.parse({
+      const parsed = coreConfigInputSchemaV1.parse({
         surface: {
           heartbeat: {
             enabled: true,
@@ -62,7 +49,7 @@ describe("core-config heartbeat", () => {
     "rejects invalid default output session %s",
     (destination) => {
       expect(() =>
-        coreConfigSchema.parse({
+        coreConfigInputSchemaV1.parse({
           surface: {
             heartbeat: {
               enabled: true,

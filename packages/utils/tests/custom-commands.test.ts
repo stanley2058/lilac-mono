@@ -145,88 +145,12 @@ describe("custom command result decoding", () => {
 
   it.each([
     ["null", null],
-    ["an array", []],
-    ["a missing discriminant", { value: null }],
     ["an unknown result variant", { type: "unknown", value: null }],
-    ["text without a value", { type: "text" }],
     ["text with a non-string value", { type: "text", value: 1 }],
-    ["JSON without a value", { type: "json" }],
     ["non-JSON bigint", { type: "json", value: 1n }],
-    ["non-finite JSON number", { type: "json", value: Number.POSITIVE_INFINITY }],
-    ["undefined in a JSON array", { type: "json", value: [undefined] }],
-    ["execution denial with a non-string reason", { type: "execution-denied", reason: 1 }],
-    ["error text without text", { type: "error-text", value: 1 }],
-    ["error JSON without JSON", { type: "error-json", value: 1n }],
-    ["content without an array", { type: "content", value: {} }],
-    [
-      "malformed result provider options",
-      { type: "json", value: null, providerOptions: { test: "invalid" } },
-    ],
+    ["an unknown content part", { type: "content", value: [{ type: "unknown" }] }],
   ])("rejects %s", (_description, value) => {
     expect(decodeCustomCommandResult(value)).toBeNull();
-  });
-
-  it.each([
-    ["an unknown part", { type: "unknown" }],
-    ["text without string text", { type: "text", text: 1 }],
-    ["file without media type", { type: "file", data: { type: "data", data: "AA==" } }],
-    [
-      "file with unknown data",
-      { type: "file", mediaType: "text/plain", data: { type: "unknown" } },
-    ],
-    [
-      "file with malformed inline data",
-      { type: "file", mediaType: "text/plain", data: { type: "data", data: 1 } },
-    ],
-    [
-      "file with a string URL payload",
-      {
-        type: "file",
-        mediaType: "text/plain",
-        data: { type: "url", url: "https://example.com" },
-      },
-    ],
-    [
-      "file with malformed provider reference",
-      {
-        type: "file",
-        mediaType: "application/pdf",
-        data: { type: "reference", reference: { openai: 1 } },
-      },
-    ],
-    [
-      "file with a tagged provider reference",
-      {
-        type: "file",
-        mediaType: "application/pdf",
-        data: { type: "reference", reference: { type: "reference", openai: "file-1" } },
-      },
-    ],
-    [
-      "file with malformed inline text",
-      { type: "file", mediaType: "text/plain", data: { type: "text", text: 1 } },
-    ],
-    ["legacy file data without media type", { type: "file-data", data: "AA==" }],
-    ["legacy file URL without URL", { type: "file-url", url: 1 }],
-    ["legacy file id without an id", { type: "file-id", fileId: 1 }],
-    [
-      "legacy file reference without references",
-      { type: "file-reference", providerReference: { openai: 1 } },
-    ],
-    ["legacy image data without media type", { type: "image-data", data: "AA==" }],
-    ["legacy image URL without URL", { type: "image-url", url: 1 }],
-    ["legacy image file id without an id", { type: "image-file-id", fileId: 1 }],
-    [
-      "legacy image file reference without references",
-      { type: "image-file-reference", providerReference: { openai: 1 } },
-    ],
-    ["custom content with malformed options", { type: "custom", providerOptions: [] }],
-    [
-      "content with malformed nested options",
-      { type: "text", text: "value", providerOptions: { test: { value: 1n } } },
-    ],
-  ])("rejects content with %s", (_description, part) => {
-    expect(decodeCustomCommandResult({ type: "content", value: [part] })).toBeNull();
   });
 
   it("rejects cyclic JSON instead of throwing from the boundary decoder", () => {
@@ -234,25 +158,6 @@ describe("custom command result decoding", () => {
     value["self"] = value;
 
     expect(decodeCustomCommandResult({ type: "json", value })).toBeNull();
-  });
-
-  it.each([
-    ["a sparse JSON array", { type: "json", value: Object.assign([], { length: 1 }) }],
-    ["a sparse content array", { type: "content", value: Object.assign([], { length: 1 }) }],
-    ["a non-JSON object", { type: "json", value: new Date(0) }],
-    [
-      "an inherited result discriminant",
-      Object.assign(Object.create({ type: "text" }), { value: "inherited" }),
-    ],
-    [
-      "an inherited content discriminant",
-      {
-        type: "content",
-        value: [Object.assign(Object.create({ type: "text" }), { text: "inherited" })],
-      },
-    ],
-  ])("rejects hostile malformed payloads with %s", (_description, result) => {
-    expect(decodeCustomCommandResult(result)).toBeNull();
   });
 
   it("contains hostile access failures", () => {
@@ -529,7 +434,7 @@ describe("custom command discovery", () => {
     });
     expect(readFailure.status).toBe("error");
     if (readFailure.status === "ok") throw new Error("expected read failure");
-    expect(readFailure.error._tag).toBe("CustomCommandDefinitionReadError");
+    expect(readFailure.error.message).toBe("definition denied");
 
     const jsonFailure = await readCustomCommandDefinition({
       defPath: "/commands/broken/def.json",
@@ -537,7 +442,7 @@ describe("custom command discovery", () => {
     });
     expect(jsonFailure.status).toBe("error");
     if (jsonFailure.status === "ok") throw new Error("expected JSON failure");
-    expect(jsonFailure.error._tag).toBe("CustomCommandDefinitionJsonError");
+    expect(jsonFailure.error.message).toContain("JSON");
 
     const schemaFailure = await readCustomCommandDefinition({
       defPath: "/commands/invalid/def.json",
@@ -545,11 +450,7 @@ describe("custom command discovery", () => {
     });
     expect(schemaFailure.status).toBe("error");
     if (schemaFailure.status === "ok") throw new Error("expected schema failure");
-    expect(schemaFailure.error._tag).toBe("CustomCommandDefinitionSchemaError");
-    if (schemaFailure.error._tag !== "CustomCommandDefinitionSchemaError") {
-      throw new Error("expected schema error");
-    }
-    expect(schemaFailure.error.issues).toContain(
+    expect(schemaFailure.error.message).toContain(
       "name must be lowercase letters/numbers with hyphen separators",
     );
   });

@@ -3,18 +3,16 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import type { ToolContent } from "ai";
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
 import {
-  capturePromiseResult,
   captureResultOutcome,
   errorCode,
-  isPanic,
-  isRecord,
   opaqueErrorCause,
   opaqueErrorMessage,
   settlePromiseResult,
+  settleSyncResult,
 } from "./runtime-utils";
 import { formatTaggedErrorForLog } from "./tagged-error-log";
 
@@ -114,13 +112,6 @@ export type CustomCommandContext = {
   reportActivity?: () => void;
 };
 
-export type CustomCommandModule = {
-  execute(
-    args: unknown[],
-    ctx: CustomCommandContext,
-  ): Promise<CustomCommandResult> | CustomCommandResult;
-};
-
 export type DiscoveredCustomCommand = {
   def: CustomCommandDef;
   dir: string;
@@ -152,35 +143,12 @@ export class CustomCommandDirectoryReadError extends TaggedError(
   readonly message: string;
 }> {}
 
-export class CustomCommandDefinitionReadError extends TaggedError(
-  "CustomCommandDefinitionReadError",
-)<{
+export class CustomCommandDefinitionInvalid extends TaggedError("CustomCommandDefinitionInvalid")<{
   readonly defPath: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
-export class CustomCommandDefinitionJsonError extends TaggedError(
-  "CustomCommandDefinitionJsonError",
-)<{
-  readonly defPath: string;
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-export class CustomCommandDefinitionSchemaError extends TaggedError(
-  "CustomCommandDefinitionSchemaError",
-)<{
-  readonly defPath: string;
-  readonly issues: readonly string[];
-  readonly cause?: unknown;
-  readonly message: string;
-}> {}
-
-export type CustomCommandDefinitionError =
-  | CustomCommandDefinitionReadError
-  | CustomCommandDefinitionJsonError
-  | CustomCommandDefinitionSchemaError;
 export type CustomCommandDiscoveryError = CustomCommandDirectoryReadError;
 
 export type CustomCommandDiscoveryDependencies = {
@@ -207,75 +175,33 @@ async function pathExists(
 export async function readCustomCommandDefinition(params: {
   defPath: string;
   readText?: CustomCommandDiscoveryDependencies["readText"];
-}): Promise<ResultType<CustomCommandDef, CustomCommandDefinitionError>> {
-  const read = await capturePromiseResult(() =>
+}): Promise<ResultType<CustomCommandDef, CustomCommandDefinitionInvalid>> {
+  const invalid = (cause: unknown, fallback: string) =>
+    Result.err(
+      new CustomCommandDefinitionInvalid({
+        defPath: params.defPath,
+        cause,
+        message: opaqueErrorMessage(cause, fallback),
+      }),
+    );
+
+  const read = await settlePromiseResult(() =>
     (params.readText ?? DEFAULT_DISCOVERY_DEPENDENCIES.readText)(params.defPath),
   );
-  const readOutcome = captureResultOutcome(read);
-  if (!readOutcome.ok && isPanic(readOutcome.error)) throw readOutcome.error;
-  if (!readOutcome.ok) {
-    const cause = opaqueErrorCause(
-      readOutcome.error,
-      "Opaque custom-command definition read failure",
-    );
-    return Result.err(
-      new CustomCommandDefinitionReadError({
-        defPath: params.defPath,
-        cause,
-        message: opaqueErrorMessage(cause, "Opaque custom-command definition read failure"),
-      }),
-    );
+  if (read.kind === "panic") throw read.panic;
+  if (read.kind === "failure") {
+    const fallback = "Opaque custom-command definition read failure";
+    return invalid(opaqueErrorCause(read.restoreCause(), fallback), fallback);
   }
-  const text = readOutcome.value;
 
-  const parsedJson = Result.try({
-    try: () => JSON.parse(text) as unknown,
-    catch: (cause) => ({ cause }),
-  });
-  const jsonOutcome = captureResultOutcome(parsedJson);
-  if (!jsonOutcome.ok && isPanic(jsonOutcome.error.cause)) throw jsonOutcome.error.cause;
-  if (!jsonOutcome.ok) {
-    const cause = opaqueErrorCause(
-      jsonOutcome.error.cause,
-      "Opaque custom-command definition JSON failure",
-    );
-    return Result.err(
-      new CustomCommandDefinitionJsonError({
-        defPath: params.defPath,
-        cause,
-        message: opaqueErrorMessage(cause, "Opaque custom-command definition JSON failure"),
-      }),
-    );
+  const parsed = settleSyncResult(() => customCommandDefSchema.safeParse(JSON.parse(read.value)));
+  if (parsed.kind === "panic") throw parsed.panic;
+  if (parsed.kind === "failure") {
+    const fallback = "Opaque custom-command definition JSON failure";
+    return invalid(opaqueErrorCause(parsed.restoreCause(), fallback), fallback);
   }
-  const decoded = jsonOutcome.value;
-
-  const schema = Result.try({
-    try: () => {
-      const parsed = customCommandDefSchema.safeParse(decoded);
-      if (parsed.success) return Result.ok(parsed.data);
-      return Result.err(
-        new CustomCommandDefinitionSchemaError({
-          defPath: params.defPath,
-          issues: parsed.error.issues.map((issue) => issue.message),
-          message: parsed.error.message,
-        }),
-      );
-    },
-    catch: (cause) => ({ cause }),
-  });
-  const schemaOutcome = captureResultOutcome(schema);
-  if (schemaOutcome.ok) return schemaOutcome.value;
-  if (isPanic(schemaOutcome.error.cause)) throw schemaOutcome.error.cause;
-  const cause = opaqueErrorCause(schemaOutcome.error.cause, "Opaque custom-command schema failure");
-  const message = opaqueErrorMessage(cause, "Opaque custom-command schema failure");
-  return Result.err(
-    new CustomCommandDefinitionSchemaError({
-      defPath: params.defPath,
-      issues: [message],
-      cause,
-      message,
-    }),
-  );
+  if (parsed.value.success) return Result.ok(parsed.value.data);
+  return invalid(parsed.value.error, "Invalid custom-command definition");
 }
 
 async function resolveEntrypoint(
@@ -297,206 +223,25 @@ export function buildCustomCommandTextName(name: string): string {
   return `${CUSTOM_COMMAND_TEXT_PREFIX}${name}`;
 }
 
-export function decodeCustomCommandResult(value: unknown): CustomCommandResult | null {
-  let deferredPanic: Panic | undefined;
-  const captured = Result.try({
-    try: () => {
-      const hasPlainPrototype = (candidate: Record<string, unknown>): boolean => {
-        const prototype = Object.getPrototypeOf(candidate);
-        return prototype === Object.prototype || prototype === null;
-      };
-      const isStringMap = (candidate: unknown): boolean => {
-        if (!isRecord(candidate) || !hasPlainPrototype(candidate)) return false;
-        return Object.keys(candidate).every((key) => typeof candidate[key] === "string");
-      };
-      const isProviderReference = (candidate: unknown): boolean =>
-        isRecord(candidate) &&
-        hasPlainPrototype(candidate) &&
-        !Object.hasOwn(candidate, "type") &&
-        Object.keys(candidate).every((key) => typeof candidate[key] === "string");
-      const isJsonValue = (candidate: unknown, ancestors: WeakSet<object>): boolean => {
-        if (candidate === null || typeof candidate === "string" || typeof candidate === "boolean") {
-          return true;
-        }
-        if (typeof candidate === "number") return Number.isFinite(candidate);
-        if (typeof candidate !== "object") return false;
-        if (ancestors.has(candidate)) return false;
+function loadAi(): Pick<typeof import("ai"), "toolModelMessageSchema"> {
+  const mod: typeof import("ai") = require("ai");
+  return mod;
+}
 
-        ancestors.add(candidate);
-        const inspected = Result.try({
-          try: () => {
-            if (Array.isArray(candidate)) {
-              for (let index = 0; index < candidate.length; index += 1) {
-                if (!Object.hasOwn(candidate, index) || !isJsonValue(candidate[index], ancestors)) {
-                  return false;
-                }
-              }
-              return true;
-            }
-            if (!isRecord(candidate) || !hasPlainPrototype(candidate)) return false;
-            return Object.keys(candidate).every((key) => {
-              const nested = candidate[key];
-              return nested === undefined || isJsonValue(nested, ancestors);
-            });
-          },
-          catch: (cause) => ({ cause }),
-        });
-        ancestors.delete(candidate);
-        return inspected.match({
-          ok: (result) => result,
-          err: ({ cause }) => {
-            if (isPanic(cause)) deferredPanic = cause;
-            return false;
-          },
-        });
-      };
-      const isProviderOptions = (candidate: unknown): boolean => {
-        if (!isRecord(candidate) || !hasPlainPrototype(candidate)) return false;
-        return Object.keys(candidate).every((provider) => {
-          const options = candidate[provider];
-          return (
-            isRecord(options) && hasPlainPrototype(options) && isJsonValue(options, new WeakSet())
-          );
-        });
-      };
-      const hasOptionalString = (candidate: Record<string, unknown>, key: string): boolean =>
-        Object.hasOwn(candidate, key)
-          ? candidate[key] === undefined || typeof candidate[key] === "string"
-          : !(key in candidate);
-      const hasOptionalProviderOptions = (candidate: Record<string, unknown>): boolean =>
-        Object.hasOwn(candidate, "providerOptions")
-          ? candidate["providerOptions"] === undefined ||
-            isProviderOptions(candidate["providerOptions"])
-          : !("providerOptions" in candidate);
-      const isFileData = (candidate: unknown): boolean => {
-        if (!isRecord(candidate) || !Object.hasOwn(candidate, "type")) return false;
-        switch (candidate["type"]) {
-          case "data": {
-            if (!Object.hasOwn(candidate, "data")) return false;
-            const data = candidate["data"];
-            return (
-              typeof data === "string" || data instanceof Uint8Array || data instanceof ArrayBuffer
-            );
-          }
-          case "url":
-            return Object.hasOwn(candidate, "url") && candidate["url"] instanceof URL;
-          case "reference":
-            return (
-              Object.hasOwn(candidate, "reference") && isProviderReference(candidate["reference"])
-            );
-          case "text":
-            return Object.hasOwn(candidate, "text") && typeof candidate["text"] === "string";
-          default:
-            return false;
-        }
-      };
-      const isFileId = (candidate: unknown): boolean =>
-        typeof candidate === "string" || isStringMap(candidate);
-      const isContentPart = (candidate: unknown): boolean => {
-        if (!isRecord(candidate) || !Object.hasOwn(candidate, "type")) return false;
-        if (!hasOptionalProviderOptions(candidate)) return false;
-        switch (candidate["type"]) {
-          case "text":
-            return Object.hasOwn(candidate, "text") && typeof candidate["text"] === "string";
-          case "file":
-            return (
-              Object.hasOwn(candidate, "data") &&
-              isFileData(candidate["data"]) &&
-              Object.hasOwn(candidate, "mediaType") &&
-              typeof candidate["mediaType"] === "string" &&
-              hasOptionalString(candidate, "filename")
-            );
-          case "file-data":
-            return (
-              Object.hasOwn(candidate, "data") &&
-              typeof candidate["data"] === "string" &&
-              Object.hasOwn(candidate, "mediaType") &&
-              typeof candidate["mediaType"] === "string" &&
-              hasOptionalString(candidate, "filename")
-            );
-          case "file-url":
-            return (
-              Object.hasOwn(candidate, "url") &&
-              typeof candidate["url"] === "string" &&
-              hasOptionalString(candidate, "mediaType")
-            );
-          case "file-id":
-          case "image-file-id":
-            return Object.hasOwn(candidate, "fileId") && isFileId(candidate["fileId"]);
-          case "file-reference":
-          case "image-file-reference":
-            return (
-              Object.hasOwn(candidate, "providerReference") &&
-              isProviderReference(candidate["providerReference"])
-            );
-          case "image-data":
-            return (
-              Object.hasOwn(candidate, "data") &&
-              typeof candidate["data"] === "string" &&
-              Object.hasOwn(candidate, "mediaType") &&
-              typeof candidate["mediaType"] === "string"
-            );
-          case "image-url":
-            return Object.hasOwn(candidate, "url") && typeof candidate["url"] === "string";
-          case "custom":
-            return true;
-          default:
-            return false;
-        }
-      };
-      const isContentParts = (candidate: unknown[]): boolean => {
-        for (let index = 0; index < candidate.length; index += 1) {
-          if (!Object.hasOwn(candidate, index) || !isContentPart(candidate[index])) return false;
-        }
-        return true;
-      };
-      const identitySchema = z.custom<CustomCommandResult>((candidate) => {
-        if (!isRecord(candidate) || !Object.hasOwn(candidate, "type")) return false;
-        switch (candidate["type"]) {
-          case "text":
-          case "error-text":
-            return (
-              Object.hasOwn(candidate, "value") &&
-              typeof candidate["value"] === "string" &&
-              hasOptionalProviderOptions(candidate)
-            );
-          case "json":
-          case "error-json":
-            return (
-              Object.hasOwn(candidate, "value") &&
-              isJsonValue(candidate["value"], new WeakSet()) &&
-              hasOptionalProviderOptions(candidate)
-            );
-          case "execution-denied":
-            return hasOptionalString(candidate, "reason") && hasOptionalProviderOptions(candidate);
-          case "content":
-            return (
-              Object.hasOwn(candidate, "value") &&
-              Array.isArray(candidate["value"]) &&
-              isContentParts(candidate["value"])
-            );
-          default:
-            return false;
-        }
-      });
-      const decoded = identitySchema.safeParse(value);
-      return decoded.success ? decoded.data : null;
-    },
-    catch: (cause) => ({ cause }),
-  });
-  const outcome = captured.match<
-    | { readonly kind: "value"; readonly value: CustomCommandResult | null }
-    | { readonly kind: "panic"; readonly panic: Panic }
-    | { readonly kind: "invalid" }
-  >({
-    ok: (decoded) =>
-      isPanic(deferredPanic)
-        ? { kind: "panic", panic: deferredPanic }
-        : { kind: "value", value: decoded },
-    err: ({ cause }) => (isPanic(cause) ? { kind: "panic", panic: cause } : { kind: "invalid" }),
-  });
-  if (outcome.kind === "panic") throw outcome.panic;
-  return outcome.kind === "value" ? outcome.value : null;
+export function decodeCustomCommandResult(value: unknown): CustomCommandResult | null {
+  const { toolModelMessageSchema } = loadAi();
+  const resultSchema = z.custom<CustomCommandResult>(
+    (output) =>
+      toolModelMessageSchema.safeParse({
+        role: "tool",
+        content: [
+          { type: "tool-result", toolCallId: "", toolName: CUSTOM_COMMAND_TOOL_NAME, output },
+        ],
+      }).success,
+  );
+  const decoded = settleSyncResult(() => resultSchema.safeParse(value));
+  if (decoded.kind === "panic") throw decoded.panic;
+  return decoded.kind === "value" && decoded.value.success ? decoded.value.data : null;
 }
 
 export async function discoverCustomCommands(params: {

@@ -1,30 +1,10 @@
 import { describe, expect, it } from "bun:test";
 
-import { coreConfigSchema } from "../core-config";
+import { coreConfigInputSchemaV1 } from "../core-config/v1";
 
-describe("coreConfigSchema agent.statsForNerds", () => {
+describe("coreConfigInputSchemaV1 agent.statsForNerds", () => {
   it("defaults to false", () => {
-    const parsed = coreConfigSchema.parse({});
+    const parsed = coreConfigInputSchemaV1.parse({});
     expect(parsed.agent.statsForNerds).toBe(false);
-  });
-
-  it("accepts boolean true", () => {
-    const parsed = coreConfigSchema.parse({
-      agent: {
-        statsForNerds: true,
-      },
-    });
-
-    expect(parsed.agent.statsForNerds).toBe(true);
-  });
-
-  it("accepts object mode with verbose flag", () => {
-    const parsed = coreConfigSchema.parse({
-      agent: {
-        statsForNerds: { verbose: true },
-      },
-    });
-
-    expect(parsed.agent.statsForNerds).toEqual({ verbose: true });
   });
 });

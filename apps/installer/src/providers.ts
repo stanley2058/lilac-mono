@@ -4,7 +4,7 @@ import { z } from "zod";
 import {
   decodeCodexTokens,
   startCodexOAuthLogin,
-  type CodexOAuthLoginWithResult,
+  type CodexOAuthLogin,
   type StartCodexOAuthLoginOptions,
 } from "../../../packages/utils/codex-oauth";
 import {
@@ -134,7 +134,7 @@ type ProviderModels = { id: ProviderId; main: Model; fast: Model };
 export type SetupFetch = (url: string, init?: RequestInit) => Promise<Response>;
 type ProviderDependencies = {
   fetch?: SetupFetch;
-  startOAuth?: (options: StartCodexOAuthLoginOptions) => Promise<CodexOAuthLoginWithResult>;
+  startOAuth?: (options: StartCodexOAuthLoginOptions) => Promise<CodexOAuthLogin>;
 };
 
 export class ProviderCheckFailed extends TaggedError("ProviderCheckFailed")<{
@@ -294,7 +294,7 @@ async function configureCodex(
         message: "Could not start Codex login. Retry or choose another provider.",
       }),
   });
-  const login = started.match<CodexOAuthLoginWithResult | ProviderCheckFailed>({
+  const login = started.match<CodexOAuthLogin | ProviderCheckFailed>({
     ok: (value) => value,
     err: (error) => error,
   });

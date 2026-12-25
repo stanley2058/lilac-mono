@@ -2,14 +2,37 @@ import { describe, expect, it } from "bun:test";
 import type { LanguageModelUsage } from "ai";
 
 import { ModelCapability } from "../model-capability";
+import { decodeModelsDevRegistry, registryModelCatalog } from "../model-catalog-schema";
 
-function createRegistryFetch(registry: unknown): typeof fetch {
-  return (async () => {
-    return new Response(JSON.stringify(registry), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  }) as unknown as typeof fetch;
+function createCatalog(registry: unknown) {
+  const decoded = decodeModelsDevRegistry(registry);
+  if (!decoded) throw new Error("Invalid test registry");
+  return registryModelCatalog(decoded);
+}
+
+function openAiRegistry(
+  model: { id?: string; [key: string]: unknown } = {},
+  provider: Record<string, unknown> = {},
+) {
+  const id = model.id ?? "gpt-4o";
+  return {
+    openai: {
+      id: "openai",
+      npm: "@ai-sdk/openai",
+      name: "OpenAI",
+      ...provider,
+      models: {
+        [id]: {
+          id,
+          name: "GPT-4o",
+          family: "gpt-4o",
+          modalities: { input: ["text"], output: ["text"] },
+          limit: { context: 128_000, output: 16_384 },
+          ...model,
+        },
+      },
+    },
+  };
 }
 
 function makeUsage(params: {
@@ -39,24 +62,9 @@ function makeUsage(params: {
 }
 
 describe("ModelCapability", () => {
-  it("preserves external fetch rejection identity in the legacy resolver", async () => {
-    const failure = new Error("registry unavailable");
-    const rejectingFetch: typeof fetch = Object.assign(
-      async (_input: Parameters<typeof fetch>[0]): Promise<Response> => {
-        throw failure;
-      },
-      { preconnect: fetch.preconnect },
-    );
-    const capability = new ModelCapability({
-      fetch: rejectingFetch,
-    });
-
-    await expect(capability.resolve("openai/gpt-test")).rejects.toBe(failure);
-  });
-
   it("uses the bundled Codex Astra capability when the catalog predates its release", async () => {
     const mc = new ModelCapability({
-      fetch: createRegistryFetch({
+      catalog: createCatalog({
         openai: { id: "openai", name: "OpenAI", npm: "@ai-sdk/openai", models: {} },
       }),
     });
@@ -66,50 +74,9 @@ describe("ModelCapability", () => {
     await expect(mc.resolve("openai/gpt-6.3-astra")).rejects.toThrow("Unknown model");
   });
 
-  it("maps codex/* provider to openai/* for models.dev lookup", async () => {
-    const registry = {
-      openai: {
-        id: "openai",
-        npm: "@ai-sdk/openai",
-        name: "OpenAI",
-        models: {
-          "gpt-4o": {
-            id: "gpt-4o",
-            name: "GPT-4o",
-            family: "gpt-4o",
-            modalities: { input: ["text"], output: ["text"] },
-            limit: { context: 128_000, output: 16_384 },
-          },
-        },
-      },
-    };
-
-    const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
-    });
-
-    const info = await mc.resolve("codex/gpt-4o");
-    expect(info.model).toBe("gpt-4o");
-    expect(info.limit.context).toBe(128_000);
-  });
-
   it("resolves codex/openai when an unrelated model has no family", async () => {
     const registry = {
-      openai: {
-        id: "openai",
-        npm: "@ai-sdk/openai",
-        name: "OpenAI",
-        models: {
-          "gpt-4o": {
-            id: "gpt-4o",
-            name: "GPT-4o",
-            family: "gpt-4o",
-            modalities: { input: ["text"], output: ["text"] },
-            limit: { context: 128_000, output: 16_384 },
-          },
-        },
-      },
+      ...openAiRegistry(),
       unrelated: {
         id: "unrelated",
         npm: "@ai-sdk/openai-compatible",
@@ -124,35 +91,22 @@ describe("ModelCapability", () => {
         },
       },
     };
-    const mc = new ModelCapability({ fetch: createRegistryFetch(registry) });
+    const mc = new ModelCapability({ catalog: createCatalog(registry) });
 
     const info = await mc.resolve("codex/gpt-4o");
 
     expect(info.provider).toBe("codex");
+    expect(info.model).toBe("gpt-4o");
     expect(info.family).toBe("gpt-4o");
     expect(info.limit).toEqual({ context: 128_000, output: 16_384 });
   });
 
   it("tolerates modern unknown models.dev fields", async () => {
-    const registry = {
-      openai: {
-        id: "openai",
-        npm: "@ai-sdk/openai",
-        api: "https://api.openai.com/v1",
-        name: "OpenAI",
-        models: {
-          "gpt-4o": {
-            id: "gpt-4o",
-            name: "GPT-4o",
-            family: "gpt-4o",
-            structured_output: true,
-            modalities: { input: ["text"], output: ["text"] },
-            limit: { context: 128_000, input: 128_000, output: 16_384 },
-          },
-        },
-      },
-    };
-    const mc = new ModelCapability({ fetch: createRegistryFetch(registry) });
+    const registry = openAiRegistry(
+      { structured_output: true, limit: { context: 128_000, input: 128_000, output: 16_384 } },
+      { api: "https://api.openai.com/v1" },
+    );
+    const mc = new ModelCapability({ catalog: createCatalog(registry) });
 
     const info = await mc.resolve("codex/gpt-4o");
 
@@ -160,30 +114,8 @@ describe("ModelCapability", () => {
   });
 
   it("rejects malformed consumed models.dev limit data", async () => {
-    const registry = {
-      openai: {
-        id: "openai",
-        npm: "@ai-sdk/openai",
-        name: "OpenAI",
-        models: {
-          "gpt-4o": {
-            id: "gpt-4o",
-            name: "GPT-4o",
-            modalities: { input: ["text"], output: ["text"] },
-            limit: { context: "128000", output: 16_384 },
-          },
-        },
-      },
-    };
-    const mc = new ModelCapability({ fetch: createRegistryFetch(registry) });
-
-    const result = await mc.resolveResult("codex/gpt-4o");
-
-    expect(result.status).toBe("error");
-    if (result.status === "error") {
-      expect(result.error._tag).toBe("ModelCapabilityResolutionFailed");
-      expect(result.error.message).toBe("models.dev registry JSON has an invalid shape");
-    }
+    const registry = openAiRegistry({ limit: { context: "128000", output: 16_384 } });
+    expect(decodeModelsDevRegistry(registry)).toBeUndefined();
   });
 
   it("maps claude-code/* provider to anthropic/* for models.dev lookup", async () => {
@@ -205,8 +137,7 @@ describe("ModelCapability", () => {
     };
 
     const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
+      catalog: createCatalog(registry),
     });
 
     const info = await mc.resolve("claude-code/claude-sonnet-4-6");
@@ -230,26 +161,11 @@ describe("ModelCapability", () => {
         doc: "https://openrouter.ai/docs",
         models: {},
       },
-      openai: {
-        id: "openai",
-        env: ["OPENAI_API_KEY"],
-        npm: "@ai-sdk/openai",
-        name: "OpenAI",
-        models: {
-          "gpt-4o": {
-            id: "gpt-4o",
-            name: "GPT-4o",
-            family: "gpt-4o",
-            modalities: { input: ["text"], output: ["text"] },
-            limit: { context: 128_000, output: 16_384 },
-          },
-        },
-      },
+      ...openAiRegistry({}, { env: ["OPENAI_API_KEY"] }),
     };
 
     const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
+      catalog: createCatalog(registry),
     });
 
     const info = await mc.resolve("openrouter/openai/gpt-4o");
@@ -260,8 +176,7 @@ describe("ModelCapability", () => {
     expect(info.env).toEqual(["OPENROUTER_API_KEY"]);
 
     const withoutWrapper = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch({ openai: registry.openai }),
+      catalog: createCatalog({ openai: registry.openai }),
     });
     const nested = await withoutWrapper.resolve("vercel/openai/gpt-4o");
     expect(nested.provider).toBe("vercel");
@@ -324,8 +239,7 @@ describe("ModelCapability", () => {
     };
 
     const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
+      catalog: createCatalog(registry),
     });
 
     const info = await mc.resolve("vercel/anthropic/claude-opus-4.6");
@@ -365,8 +279,7 @@ describe("ModelCapability", () => {
     };
 
     const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
+      catalog: createCatalog(registry),
     });
 
     const info = await mc.resolve("vercel/anthropic/claude-sonnet-4.6");
@@ -396,8 +309,7 @@ describe("ModelCapability", () => {
     };
 
     const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
+      catalog: createCatalog(registry),
       forceUnknownProviders: ["openai-compatible"],
     });
 
@@ -412,26 +324,10 @@ describe("ModelCapability", () => {
   });
 
   it("treats aliased force-unknown providers as unresolved", async () => {
-    const registry = {
-      openai: {
-        id: "openai",
-        npm: "@ai-sdk/openai",
-        name: "OpenAI",
-        models: {
-          "gpt-4o": {
-            id: "gpt-4o",
-            name: "GPT-4o",
-            family: "gpt-4o",
-            modalities: { input: ["text"], output: ["text"] },
-            limit: { context: 128_000, output: 16_384 },
-          },
-        },
-      },
-    };
+    const registry = openAiRegistry();
 
     const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
+      catalog: createCatalog(registry),
       forceUnknownProviders: ["codex"],
     });
 
@@ -464,8 +360,7 @@ describe("ModelCapability", () => {
       },
     };
     const options = {
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
+      catalog: createCatalog(registry),
     };
     const original = await new ModelCapability(options).resolve("codex/gpt-6-astra");
     const contextOnly = await new ModelCapability({
@@ -502,8 +397,7 @@ describe("ModelCapability", () => {
   it("retains standalone overrides when upstream metadata is missing or disabled", async () => {
     for (const forceUnknownProviders of [[], ["custom"]]) {
       const mc = new ModelCapability({
-        apiUrl: "https://example.invalid/models.dev/api.json",
-        fetch: createRegistryFetch({}),
+        catalog: registryModelCatalog({}),
         forceUnknownProviders,
         overrides: {
           "custom/model": {
@@ -521,8 +415,7 @@ describe("ModelCapability", () => {
 
   it("validates incomplete standalone patches after upstream lookup", async () => {
     const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch({}),
+      catalog: registryModelCatalog({}),
       overrides: {
         "custom/cost": { limit: { context: 1000 }, cost: { input: 1 } },
         "custom/tier": {
@@ -539,54 +432,17 @@ describe("ModelCapability", () => {
     await expect(mc.resolve("custom/modalities")).rejects.toThrow("modalities.input is required");
   });
 
-  it("keeps complete standalone overrides usable when catalog fetching fails", async () => {
-    const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: Object.assign(
-        async () => {
-          throw new Error("catalog unavailable");
-        },
-        { preconnect: fetch.preconnect },
-      ),
-      overrides: {
-        "custom/offline": {
-          limit: { context: 1000 },
-          attachment: true,
-          modalities: { input: ["text", "image"] },
-        },
-      },
-    });
-    const info = await mc.resolve("custom/offline");
-    expect(info.attachment).toBe(true);
-    expect(info.limit.context).toBe(1000);
-  });
-
   it("supports inherited overrides for newly introduced models", async () => {
-    const registry = {
-      openai: {
-        id: "openai",
-        npm: "@ai-sdk/openai",
-        name: "OpenAI",
-        models: {
-          "gpt-4o-mini": {
-            id: "gpt-4o-mini",
-            name: "GPT-4o mini",
-            family: "gpt-4o",
-            attachment: true,
-            modalities: { input: ["text", "image", "pdf"], output: ["text"] },
-            limit: { context: 200_000, output: 16_384 },
-            cost: {
-              input: 0.15,
-              output: 0.6,
-            },
-          },
-        },
-      },
-    };
+    const registry = openAiRegistry({
+      id: "gpt-4o-mini",
+      attachment: true,
+      modalities: { input: ["text", "image", "pdf"], output: ["text"] },
+      limit: { context: 200_000, output: 16_384 },
+      cost: { input: 0.15, output: 0.6 },
+    });
 
     const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
+      catalog: createCatalog(registry),
       overrides: {
         "openai-compatible/my-new-model": {
           inherit: "openai/gpt-4o-mini",
@@ -607,27 +463,13 @@ describe("ModelCapability", () => {
   });
 
   it("allows overrides to patch inherited attachment support", async () => {
-    const registry = {
-      openai: {
-        id: "openai",
-        npm: "@ai-sdk/openai",
-        name: "OpenAI",
-        models: {
-          "gpt-4o": {
-            id: "gpt-4o",
-            name: "GPT-4o",
-            family: "gpt-4o",
-            attachment: true,
-            modalities: { input: ["text", "image", "pdf"], output: ["text"] },
-            limit: { context: 128_000, output: 16_384 },
-          },
-        },
-      },
-    };
+    const registry = openAiRegistry({
+      attachment: true,
+      modalities: { input: ["text", "image", "pdf"], output: ["text"] },
+    });
 
     const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
+      catalog: createCatalog(registry),
       overrides: {
         "custom/no-attachments": {
           inherit: "openai/gpt-4o",
@@ -676,8 +518,7 @@ describe("ModelCapability", () => {
     };
 
     const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
+      catalog: createCatalog(registry),
       overrides: {
         "custom/opus": {
           inherit: "anthropic/claude-opus-4-6",
@@ -709,26 +550,10 @@ describe("ModelCapability", () => {
   });
 
   it("supports inheritance chains across override entries", async () => {
-    const registry = {
-      openai: {
-        id: "openai",
-        npm: "@ai-sdk/openai",
-        name: "OpenAI",
-        models: {
-          "gpt-4o": {
-            id: "gpt-4o",
-            name: "GPT-4o",
-            family: "gpt-4o",
-            modalities: { input: ["text"], output: ["text"] },
-            limit: { context: 128_000, output: 16_384 },
-          },
-        },
-      },
-    };
+    const registry = openAiRegistry();
 
     const mc = new ModelCapability({
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch(registry),
+      catalog: createCatalog(registry),
       overrides: {
         "custom/base": {
           inherit: "openai/gpt-4o",
@@ -771,23 +596,7 @@ describe("ModelCapability", () => {
           },
         },
       },
-      apiUrl: "https://example.invalid/models.dev/api.json",
-      fetch: createRegistryFetch({
-        openai: {
-          id: "openai",
-          npm: "@ai-sdk/openai",
-          name: "OpenAI",
-          models: {
-            "gpt-4o": {
-              id: "gpt-4o",
-              name: "GPT-4o",
-              family: "gpt-4o",
-              modalities: { input: ["text"], output: ["text"] },
-              limit: { context: 128_000, output: 16_384 },
-            },
-          },
-        },
-      }),
+      catalog: createCatalog(openAiRegistry()),
     });
 
     const info = await mc.resolve("openai-compatible/local-model");

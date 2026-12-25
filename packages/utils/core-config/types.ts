@@ -27,13 +27,6 @@ export const DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 export const DEFAULT_TRANSCRIPT_RETENTION_MAX_REQUESTS = 10_000;
 export const DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-export type DecisionAutoInjectProbabilities = {
-  recallMinProbability: number;
-  durableSubjectMinProbability: number;
-  casualMaxProbability: number;
-  relevanceMinProbability: number;
-};
-
 export type OpenAICompatibleServerConfig = {
   baseUrl: string;
   /** Omitted for unauthenticated servers. */
@@ -247,9 +240,6 @@ export type UniversalCoreConfig = {
       protectTokens: number;
       minimumTokens: number;
     };
-    batch: {
-      maxCalls: number;
-    };
     media: {
       maxInlineBytesPerPart: number;
       maxInlineBytesTotal: number;
@@ -294,16 +284,6 @@ export type UniversalCoreConfig = {
         expansionMinConfidence: number;
         mode: "hybrid" | "semantic" | "lexical";
         filterCurrentParticipants: boolean;
-      };
-      // Legacy input compatibility. Runtime uses autoInject.gate.
-      autoInjectMode: "llm" | "decision";
-      decisionAutoInject: {
-        model: string[];
-        limit: number;
-        candidateLimit: number;
-        semanticFallback: boolean;
-        jev: DecisionAutoInjectProbabilities;
-        luna: DecisionAutoInjectProbabilities;
       };
     };
   };
@@ -461,8 +441,3 @@ export type RouterSessionConfigScope = {
   parentChannelId?: string | null;
   guildId?: string | null;
 };
-
-export interface ConfigParser {
-  readonly version: CoreConfigVersion;
-  parse(input: object, options?: CoreConfigParseOptions): Promise<UniversalCoreConfig>;
-}

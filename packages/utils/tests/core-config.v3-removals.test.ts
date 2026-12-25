@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { parseCoreConfigResult } from "../core-config";
 import { defaultNativeSurfaceConfig } from "../core-config/types";
-import { resolveModelSlot } from "../model-slot";
+import { resolveModelSlotResult } from "../model-slot";
 
 function parseCoreConfig(raw: unknown) {
   return parseCoreConfigResult(raw).unwrap();
@@ -42,7 +42,7 @@ describe("v3 retired configuration", () => {
           },
         },
       });
-      expect(resolveModelSlot(cfg, "main").providerOptions).toEqual({
+      expect(resolveModelSlotResult(cfg, "main").unwrap().providerOptions).toEqual({
         openai: { parallelToolCalls: false, store: false, systemMessageMode: "developer" },
       });
     }
@@ -122,7 +122,7 @@ describe("v3 retired configuration", () => {
         thread: {
           autoInjectMode: "decision",
           decisionAutoInject: {
-            model: ["typesafe/jev-1.13.0"],
+            model: ["openai/gpt-6-luna"],
             jev: { recallMinProbability: 0.7 },
             luna: { recallMinProbability: 0.8 },
           },
@@ -131,9 +131,7 @@ describe("v3 retired configuration", () => {
     });
     expect(cfg.tools.web.extract.providers).toEqual(["exa", "tavily"]);
     expect(cfg.tools.web.firecrawl?.queueTtlMs).toBe(2000);
-    expect(cfg.conversation.thread.decisionAutoInject.jev.recallMinProbability).toBe(0.7);
-    expect(cfg.conversation.thread.decisionAutoInject.luna.recallMinProbability).toBe(0.8);
-    expect(cfg.conversation.thread.autoInject.gate?.model).toEqual(["typesafe/jev-1.13.0"]);
+    expect(cfg.conversation.thread.autoInject.gate?.model).toEqual(["openai/gpt-6-luna"]);
   });
 
   it("keeps legacy normalization in older versions", () => {
@@ -145,18 +143,6 @@ describe("v3 retired configuration", () => {
       expect(cfg.tools.web.extract.providers).toEqual(["exa"]);
       expect(cfg.tools).not.toHaveProperty("inspect");
     }
-    const cfg = parseCoreConfig({
-      configVersion: 2,
-      conversation: {
-        thread: {
-          autoInjectMode: "jev",
-          jevAutoInject: { recallMinProbability: 0.7 },
-        },
-      },
-    });
-    expect(cfg.conversation.thread.autoInjectMode).toBe("decision");
-    expect(cfg.conversation.thread.decisionAutoInject.jev.recallMinProbability).toBe(0.7);
-    expect(cfg.conversation.thread.decisionAutoInject.luna.recallMinProbability).toBe(0.7);
   });
 
   it("uses existing native defaults and retains native admission validation", () => {

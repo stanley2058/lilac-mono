@@ -1,17 +1,23 @@
 import path from "node:path";
+import type { Result } from "better-result";
 import { z } from "zod";
 import {
   coreConfigInputSchemaV1,
+  decodeCoreConfigV1,
   migrateWebConfigValue,
   migrateWebExtractConfigValue,
   webExtractProviderSchema,
 } from "@stanley2058/lilac-utils/core-config/v1";
-import { coreConfigInputSchemaV2 } from "@stanley2058/lilac-utils/core-config/v2";
-import { coreConfigInputSchemaV3 } from "@stanley2058/lilac-utils/core-config/v3";
 import {
-  parseFriendlyByteSize,
-  parseFriendlyDurationMs,
-} from "@stanley2058/lilac-utils/friendly-units";
+  coreConfigInputSchemaV2,
+  decodeCoreConfigV2,
+} from "@stanley2058/lilac-utils/core-config/v2";
+import {
+  coreConfigInputSchemaV3,
+  decodeCoreConfigV3,
+} from "@stanley2058/lilac-utils/core-config/v3";
+import { preprocessByteSize, preprocessDurationMs } from "@stanley2058/lilac-utils/friendly-units";
+import type { ConfigValue } from "@stanley2058/lilac-utils/config-document";
 import {
   CONFIG_UI_KEY,
   decodeConfigSchema,
@@ -45,11 +51,11 @@ function applyPreprocessorSchema(
   jsonSchema: z.core.JSONSchema.JSONSchema,
 ): void {
   const transform = (def.in as z.core.$ZodTransform)._zod.def.transform;
-  if (transform === parseFriendlyByteSize || transform === parseFriendlyDurationMs) {
+  if (transform === preprocessByteSize || transform === preprocessDurationMs) {
     applyFriendlyUnitSchema(
       def.out,
-      transform === parseFriendlyByteSize ? "B|KB|MB|GB|KiB|MiB|GiB" : "ms|s|m|h|d|w|mo",
-      transform === parseFriendlyByteSize ? "bytes" : "duration",
+      transform === preprocessByteSize ? "B|KB|MB|GB|KiB|MiB|GiB" : "ms|s|m|h|d|w|mo",
+      transform === preprocessByteSize ? "bytes" : "duration",
       jsonSchema,
     );
     return;
@@ -62,7 +68,10 @@ function applyPreprocessorSchema(
   delete output.$schema;
   Object.assign(jsonSchema, output);
   if (transform === migrateWebConfigValue && jsonSchema.properties?.extract) {
-    jsonSchema.properties.search = jsonSchema.properties.extract;
+    // The parsed settings hold only `extract`, so its legacy alias has no default.
+    jsonSchema.properties.search = Object.assign({}, jsonSchema.properties.extract, {
+      default: undefined,
+    });
   }
   if (transform === migrateWebExtractConfigValue && jsonSchema.properties) {
     jsonSchema.properties.provider = toEditorSchema(webExtractProviderSchema);
@@ -77,6 +86,37 @@ function applyUniformTupleSchema(
   const items = toEditorSchema(def.items[0]!);
   delete items.$schema;
   Object.assign(jsonSchema, { items, minItems: def.items.length, maxItems: def.items.length });
+}
+
+/**
+ * Zod writes an object default as the raw prefault, such as `{}`. Editors show the parsed settings
+ * that it stands for, without the fields that a version removed.
+ */
+function applyParsedDefaults(node: z.core.JSONSchema.BaseSchema, value: ConfigValue): ConfigValue {
+  const properties = node.properties;
+  if (!properties || typeof value !== "object" || value === null || Array.isArray(value))
+    return value;
+  const defaults = Object.fromEntries(
+    Object.entries(value).flatMap(([key, child]) => {
+      const property = properties[key];
+      if (typeof property !== "object" || property.not) return [];
+      return [[key, applyParsedDefaults(property, child)] as const];
+    }),
+  );
+  if ("default" in node) Object.assign(node, { default: defaults });
+  return defaults;
+}
+
+function applyVersionDefaults(
+  version: z.core.JSONSchema._JSONSchema | undefined,
+  defaults: Result<object, Error>,
+): void {
+  if (defaults.isErr()) {
+    unsupportedPreprocessors.push(defaults.error.message);
+    return;
+  }
+  if (typeof version !== "object") return;
+  applyParsedDefaults(version, JSON.parse(JSON.stringify(defaults.value)));
 }
 
 function toEditorSchema(schema: z.core.$ZodType): z.core.JSONSchema.JSONSchema {
@@ -132,6 +172,9 @@ async function generateConfigSchemas(): Promise<void> {
   const core = toEditorSchema(
     z.union([coreConfigInputSchemaV1, coreConfigInputSchemaV2, coreConfigInputSchemaV3]),
   );
+  applyVersionDefaults(core.anyOf?.[0], decodeCoreConfigV1({}));
+  applyVersionDefaults(core.anyOf?.[1], decodeCoreConfigV2({}));
+  applyVersionDefaults(core.anyOf?.[2], decodeCoreConfigV3({}));
   core.title = "Lilac Core configuration";
   const mcp = toEditorSchema(mcpConfigInputSchemaV1);
   mcp.title = "Lilac MCP configuration";

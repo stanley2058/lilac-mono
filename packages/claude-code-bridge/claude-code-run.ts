@@ -1315,7 +1315,6 @@ export async function materializeClaudeCodeRunResult(options: {
         mcpServers: bridge.mcpServers,
         canUseTool: bridge.canUseTool,
         spawnClaudeCodeProcess: spawnTrackedProcess,
-        streamingInput: "always",
         hooks: {
           Stop: [{ hooks: [stopHook] }],
           PostToolUse: [

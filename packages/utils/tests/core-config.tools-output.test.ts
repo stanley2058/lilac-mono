@@ -13,7 +13,6 @@ const DEFAULT_TOOLS_POLICY = {
     protectTokens: 40_000,
     minimumTokens: 20_000,
   },
-  batch: { maxCalls: 8 },
   media: {
     maxInlineBytesPerPart: 10 * 1024 * 1024,
     maxInlineBytesTotal: 20 * 1024 * 1024,

@@ -2,15 +2,13 @@ import { Buffer } from "node:buffer";
 
 import {
   Logger,
-  type ITimer,
   type LogLevel,
   type LoggerOptions,
-  type TimerOptions,
   type WriteStream,
 } from "@stanley2058/simple-module-logger";
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { Panic, Result } from "better-result";
 
-import { captureResultOutcome, isPanic, isRecord, settleSyncResult } from "./runtime-utils";
+import { isPanic, isRecord, settlePromiseResult, settleSyncResult } from "./runtime-utils";
 import {
   isTelemetryErrorCaptureActive,
   observeTelemetryLog,
@@ -143,58 +141,10 @@ type SerializedOpenObserveRecord = {
 
 type OpenObserveFailureKind = "timeout" | "request" | "http";
 
-class OpenObserveTimeout extends TaggedError("OpenObserveTimeout")<{
-  readonly message: string;
-}> {}
-
-class OpenObserveRequestFailed extends TaggedError("OpenObserveRequestFailed")<{
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-class OpenObserveHttpFailed extends TaggedError("OpenObserveHttpFailed")<{
-  readonly status: number;
-  readonly message: string;
-}> {}
-
-type OpenObserveDeliveryFailure =
-  | OpenObserveTimeout
-  | OpenObserveRequestFailed
-  | OpenObserveHttpFailed;
-
-type CapturedOpenObservePanic = { readonly kind: "panic"; readonly panic: Panic };
-type CapturedOpenObserveRequestFailure =
-  | CapturedOpenObservePanic
-  | { readonly kind: "request"; readonly error: OpenObserveRequestFailed };
-
-function captureOpenObservePanic(restoreCause: () => unknown): CapturedOpenObservePanic {
-  const cause = restoreCause();
-  const panic = Result.try({
-    try: () => (Panic.is(cause) ? cause : undefined),
-    catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => undefined });
-  return {
-    kind: "panic",
-    panic:
-      panic ?? new Panic({ cause, message: "OpenObserve operation failed with an opaque defect" }),
-  };
-}
-
-function captureOpenObserveRequestFailure(
-  restoreCause: () => unknown,
-): CapturedOpenObserveRequestFailure {
-  const cause = restoreCause();
-  const panic = Result.try({
-    try: () => (Panic.is(cause) ? cause : undefined),
-    catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => undefined });
-  return panic
-    ? { kind: "panic", panic }
-    : {
-        kind: "request",
-        error: new OpenObserveRequestFailed({ cause, message: "OpenObserve request failed" }),
-      };
-}
+type OpenObserveDeliveryOutcome =
+  | { readonly kind: "delivered" }
+  | { readonly kind: "timeout" | "request" }
+  | { readonly kind: "http"; readonly status: number };
 
 function signalOpenObservePanic(cause: unknown): void {
   const panic = isPanic(cause)
@@ -278,13 +228,9 @@ function sanitizeFieldSegment(value: string): string {
 }
 
 function safeJsonStringify(value: unknown): string {
-  const captured = Result.try({
-    try: () => JSON.stringify(value) ?? "[unsupported]",
-    catch: (cause) => ({ cause }),
-  });
-  const outcome = captureResultOutcome(captured);
-  if (!outcome.ok && isPanic(outcome.error.cause)) throw outcome.error.cause;
-  return outcome.ok ? outcome.value : "[unserializable]";
+  const encoded = settleSyncResult(() => JSON.stringify(value) ?? "[unsupported]");
+  if (encoded.kind === "panic") throw encoded.panic;
+  return encoded.kind === "value" ? encoded.value : "[unserializable]";
 }
 
 function addNormalizedArgFields(target: OpenObserveRecord, index: number, value: unknown): void {
@@ -468,24 +414,21 @@ class OpenObserveJsonlStream implements WriteStream {
     if (this.flushing) return;
     this.flushing = true;
 
-    const flushed = await Result.tryPromise({
-      try: async () => {
-        while (this.queue.length > 0) {
-          const batch = this.takeBatch();
-          const result = captureResultOutcome(await this.postBatch(batch.body));
-          if (result.ok) {
-            this.succeededBatches += 1;
-            this.lastSuccessAtMs = Date.now();
-            this.lastSuccessSequence = ++openObserveOutcomeSequence;
-          } else {
-            this.recordFailure(result.error);
-            reportOpenObserveDiagnostics();
-          }
-          this.activeBatch = [];
-          this.activeBytes = 0;
+    const flushed = await settlePromiseResult(async () => {
+      while (this.queue.length > 0) {
+        const batch = this.takeBatch();
+        const outcome = await this.postBatch(batch.body);
+        if (outcome.kind === "delivered") {
+          this.succeededBatches += 1;
+          this.lastSuccessAtMs = Date.now();
+          this.lastSuccessSequence = ++openObserveOutcomeSequence;
+        } else {
+          this.recordFailure(outcome);
+          reportOpenObserveDiagnostics();
         }
-      },
-      catch: (cause) => ({ restoreCause: () => cause }),
+        this.activeBatch = [];
+        this.activeBytes = 0;
+      }
     });
     this.activeBatch = [];
     this.activeBytes = 0;
@@ -493,11 +436,8 @@ class OpenObserveJsonlStream implements WriteStream {
     if (this.activeBatch.length === 0 && this.queue.length > 0) {
       this.scheduleFlush();
     }
-    const flushOutcome = flushed.match<{ readonly kind: "completed" } | CapturedOpenObservePanic>({
-      ok: () => ({ kind: "completed" }),
-      err: ({ restoreCause }) => captureOpenObservePanic(restoreCause),
-    });
-    if (flushOutcome.kind === "panic") signalOpenObservePanic(flushOutcome.panic);
+    if (flushed.kind === "panic") signalOpenObservePanic(flushed.panic);
+    if (flushed.kind === "failure") signalOpenObservePanic(flushed.restoreCause());
   }
 
   private takeBatch(): { readonly body: string } {
@@ -523,7 +463,7 @@ class OpenObserveJsonlStream implements WriteStream {
     return { body };
   }
 
-  private async postBatch(body: string): Promise<ResultType<void, OpenObserveDeliveryFailure>> {
+  private async postBatch(body: string): Promise<OpenObserveDeliveryOutcome> {
     const controller = new AbortController();
 
     const headers: Record<string, string> = {
@@ -533,105 +473,43 @@ class OpenObserveJsonlStream implements WriteStream {
       headers.Authorization = this.config.authorizationHeader;
     }
 
-    const request = Result.tryPromise({
-      try: () =>
-        fetch(this.config.endpoint, {
-          method: "POST",
-          headers,
-          body,
-          signal: controller.signal,
-        }),
-      catch: (cause) => ({ restoreCause: () => cause }),
-    });
-
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<{ readonly kind: "timeout"; readonly error: OpenObserveTimeout }>(
-      (resolve) => {
-        timeoutId = setTimeout(() => {
-          resolve({
-            kind: "timeout",
-            error: new OpenObserveTimeout({
-              message: "OpenObserve request exceeded its deadline",
-            }),
-          });
-        }, OPEN_OBSERVE_REQUEST_TIMEOUT_MS);
-        timeoutId.unref?.();
-      },
-    );
-
-    const outcome = await Promise.race([
-      request.then((result) => ({ kind: "response" as const, result })),
-      timeout,
-    ]);
-    let result: ResultType<void, OpenObserveDeliveryFailure>;
-    if (outcome.kind === "timeout") {
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
       controller.abort();
-      await request;
-      result = Result.err(outcome.error);
-    } else {
-      const response = outcome.result.match<
-        | { readonly kind: "response"; readonly response: Response }
-        | CapturedOpenObserveRequestFailure
-      >({
-        ok: (value) => ({ kind: "response", response: value }),
-        err: ({ restoreCause }) => captureOpenObserveRequestFailure(restoreCause),
-      });
-      if (response.kind !== "response") {
-        if (response.kind === "panic") {
-          signalOpenObservePanic(response.panic);
-          result = Result.err(
-            new OpenObserveRequestFailed({
-              cause: response.panic,
-              message: "OpenObserve request failed",
-            }),
-          );
-        } else {
-          result = Result.err(response.error);
-        }
-      } else {
-        result = response.response.ok
-          ? Result.ok(undefined)
-          : Result.err(
-              new OpenObserveHttpFailed({
-                status: response.response.status,
-                message: "OpenObserve rejected a log batch",
-              }),
-            );
-      }
-    }
-    const cleared = Result.try({
-      try: () => {
-        if (timeoutId) clearTimeout(timeoutId);
-      },
-      catch: (cause) => ({ restoreCause: () => cause }),
-    });
-    const clearOutcome = cleared.match<{ readonly kind: "completed" } | CapturedOpenObservePanic>({
-      ok: () => ({ kind: "completed" }),
-      err: ({ restoreCause }) => captureOpenObservePanic(restoreCause),
-    });
-    if (clearOutcome.kind === "panic") signalOpenObservePanic(clearOutcome.panic);
-    return result;
+    }, OPEN_OBSERVE_REQUEST_TIMEOUT_MS);
+    timeoutId.unref?.();
+    const request = await settlePromiseResult(() =>
+      fetch(this.config.endpoint, { method: "POST", headers, body, signal: controller.signal }),
+    );
+    clearTimeout(timeoutId);
+
+    if (timedOut) return { kind: "timeout" };
+    if (request.kind === "panic") signalOpenObservePanic(request.panic);
+    if (request.kind !== "value") return { kind: "request" };
+    if (request.value.ok) return { kind: "delivered" };
+    return { kind: "http", status: request.value.status };
   }
 
-  private recordFailure(error: OpenObserveDeliveryFailure): void {
+  private recordFailure(
+    failure: Exclude<OpenObserveDeliveryOutcome, { readonly kind: "delivered" }>,
+  ): void {
     this.failedBatches += 1;
     this.lastFailureAtMs = Date.now();
     this.lastFailureSequence = ++openObserveOutcomeSequence;
+    this.lastFailureKind = failure.kind;
     this.lastHttpStatus = null;
 
-    switch (error._tag) {
-      case "OpenObserveTimeout":
+    switch (failure.kind) {
+      case "timeout":
         this.timeoutFailures += 1;
-        this.lastFailureKind = "timeout";
         return;
-      case "OpenObserveRequestFailed":
+      case "request":
         this.requestFailures += 1;
-        this.lastFailureKind = "request";
         return;
-      case "OpenObserveHttpFailed":
+      case "http":
         this.httpFailures += 1;
-        this.lastFailureKind = "http";
-        this.lastHttpStatus = error.status;
+        this.lastHttpStatus = failure.status;
         return;
     }
   }
@@ -794,77 +672,6 @@ function emitTelemetryObservation(
   });
 }
 
-function createMirroredTimer(
-  localTimer: ITimer,
-  mirrorTimer: ITimer | undefined,
-  fatalMirrorTimer: ITimer | undefined,
-  getModule: () => string | undefined,
-): ITimer {
-  return {
-    log(level, message, ...args) {
-      emitTelemetryObservation(level, getModule(), message, args);
-      if (level === "fatal") {
-        fatalMirrorTimer?.logError(message, ...args);
-        localTimer.log(level, message, ...args);
-        return;
-      }
-
-      localTimer.log(level, message, ...args);
-      mirrorTimer?.log(level, message, ...args);
-    },
-    logDebug(message, ...args) {
-      emitTelemetryObservation("debug", getModule(), message, args);
-      localTimer.logDebug(message, ...args);
-      mirrorTimer?.logDebug(message, ...args);
-    },
-    logInfo(message, ...args) {
-      emitTelemetryObservation("info", getModule(), message, args);
-      localTimer.logInfo(message, ...args);
-      mirrorTimer?.logInfo(message, ...args);
-    },
-    logWarn(message, ...args) {
-      emitTelemetryObservation("warn", getModule(), message, args);
-      localTimer.logWarn(message, ...args);
-      mirrorTimer?.logWarn(message, ...args);
-    },
-    logError(message, ...args) {
-      emitTelemetryObservation("error", getModule(), message, args);
-      localTimer.logError(message, ...args);
-      mirrorTimer?.logError(message, ...args);
-    },
-    logFatal(message, ...args) {
-      emitTelemetryObservation("fatal", getModule(), message, args);
-      fatalMirrorTimer?.logError(message, ...args);
-      localTimer.logFatal(message, ...args);
-    },
-    debug(message, ...args) {
-      emitTelemetryObservation("debug", getModule(), message, args);
-      localTimer.debug(message, ...args);
-      mirrorTimer?.debug(message, ...args);
-    },
-    info(message, ...args) {
-      emitTelemetryObservation("info", getModule(), message, args);
-      localTimer.info(message, ...args);
-      mirrorTimer?.info(message, ...args);
-    },
-    warn(message, ...args) {
-      emitTelemetryObservation("warn", getModule(), message, args);
-      localTimer.warn(message, ...args);
-      mirrorTimer?.warn(message, ...args);
-    },
-    error(message, ...args) {
-      emitTelemetryObservation("error", getModule(), message, args);
-      localTimer.error(message, ...args);
-      mirrorTimer?.error(message, ...args);
-    },
-    fatal(message, ...args) {
-      emitTelemetryObservation("fatal", getModule(), message, args);
-      fatalMirrorTimer?.error(message, ...args);
-      localTimer.fatal(message, ...args);
-    },
-  };
-}
-
 class MirroredLogger extends Logger {
   private moduleName: string | undefined;
 
@@ -892,66 +699,6 @@ class MirroredLogger extends Logger {
     this.mirrorLogger?.log(level, message, ...args);
   }
 
-  override logDebug(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("debug", this.moduleName, message, args);
-    this.localLogger.logDebug(message, ...args);
-    this.mirrorLogger?.logDebug(message, ...args);
-  }
-
-  override logInfo(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("info", this.moduleName, message, args);
-    this.localLogger.logInfo(message, ...args);
-    this.mirrorLogger?.logInfo(message, ...args);
-  }
-
-  override logWarn(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("warn", this.moduleName, message, args);
-    this.localLogger.logWarn(message, ...args);
-    this.mirrorLogger?.logWarn(message, ...args);
-  }
-
-  override logError(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("error", this.moduleName, message, args);
-    this.localLogger.logError(message, ...args);
-    this.mirrorLogger?.logError(message, ...args);
-  }
-
-  override logFatal(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("fatal", this.moduleName, message, args);
-    this.fatalMirrorLogger?.logError(message, ...args);
-    this.localLogger.logFatal(message, ...args);
-  }
-
-  override debug(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("debug", this.moduleName, message, args);
-    this.localLogger.debug(message, ...args);
-    this.mirrorLogger?.debug(message, ...args);
-  }
-
-  override info(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("info", this.moduleName, message, args);
-    this.localLogger.info(message, ...args);
-    this.mirrorLogger?.info(message, ...args);
-  }
-
-  override warn(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("warn", this.moduleName, message, args);
-    this.localLogger.warn(message, ...args);
-    this.mirrorLogger?.warn(message, ...args);
-  }
-
-  override error(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("error", this.moduleName, message, args);
-    this.localLogger.error(message, ...args);
-    this.mirrorLogger?.error(message, ...args);
-  }
-
-  override fatal(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("fatal", this.moduleName, message, args);
-    this.fatalMirrorLogger?.error(message, ...args);
-    this.localLogger.fatal(message, ...args);
-  }
-
   override setLogLevel(level: LogLevel): void {
     this.localLogger.setLogLevel(level);
     this.mirrorLogger?.setLogLevel(level);
@@ -962,15 +709,6 @@ class MirroredLogger extends Logger {
     this.localLogger.setModule(module);
     this.mirrorLogger?.setModule(module);
     this.fatalMirrorLogger?.setModule(module);
-  }
-
-  override timer(options?: TimerOptions): ITimer {
-    return createMirroredTimer(
-      this.localLogger.timer(options),
-      this.mirrorLogger?.timer(options),
-      this.fatalMirrorLogger?.timer(options),
-      () => this.moduleName,
-    );
   }
 }
 

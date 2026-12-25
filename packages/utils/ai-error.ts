@@ -12,7 +12,7 @@ const MAX_ERROR_DEPTH = 8;
 const MAX_PROVIDER_MESSAGE_LENGTH = 1_000;
 const MAX_URL_LENGTH = 1_000;
 const SENSITIVE_ASSIGNMENT_RE =
-  /((?:authorization|api[_-]?key|token|secret|password|cookie)\s*[:=]\s*)([^\s,;}]+)/giu;
+  /((?:authorization|api[_-]?key|token|secret|password|cookie)\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?[^\s,;}]+/giu;
 const BEARER_TOKEN_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]+/giu;
 const CREDENTIAL_TOKEN_RE =
   /\b(?:sk-|xox[baprs]-|gh[pousr]_|github_pat_|AIza)[A-Za-z0-9_-]{8,}\b/gu;

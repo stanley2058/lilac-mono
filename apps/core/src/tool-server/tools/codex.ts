@@ -217,16 +217,10 @@ export class Codex extends DefinedServerTool {
       );
     }
     const login = pending;
-    return (
-      await captureToolPromise({
-        run: () => login.exchange(input),
-        fallback: CODEX_FAILURE_FALLBACK,
-        mapError: (cause) => codexFailure("denied", cause.message),
-      })
-    ).map((result) => {
-      if (pending === login) pending = null;
-      return { step: "exchange" as const, ...result };
-    });
+    const exchanged = await login.exchangeResult(input);
+    if (exchanged.isErr()) return Result.err(codexFailure("denied", exchanged.error.message));
+    if (pending === login) pending = null;
+    return Result.ok({ step: "exchange" as const, ...exchanged.value });
   }
 
   private async status(): Promise<ServerToolResult> {

@@ -216,7 +216,7 @@ describe("TelemetryClient", () => {
       rawErrorMessage: nativeErr.message,
       transcriptContext: {
         messages,
-        target: { provider: "openai", profileFamily: "openai" },
+        target: { provider: "openai" },
         provenance: {
           source: "native",
           compacted: false,
@@ -311,7 +311,7 @@ describe("TelemetryClient", () => {
       rawErrorMessage: statuslessNativeErr.message,
       transcriptContext: {
         messages: [{ role: "user", content: "hello" }],
-        target: { provider: "openai", profileFamily: "openai" },
+        target: { provider: "openai" },
       },
     });
     await client.flush();
@@ -465,7 +465,7 @@ describe("TelemetryClient", () => {
             ],
           },
         ],
-        target: { provider: "openai", profileFamily: "openai" },
+        target: { provider: "openai" },
       },
     });
 

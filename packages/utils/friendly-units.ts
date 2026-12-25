@@ -1,4 +1,5 @@
 import { Result, TaggedError, type Result as ResultType } from "better-result";
+import { z } from "zod";
 
 const BYTE_MULTIPLIERS = {
   B: 1,
@@ -91,26 +92,22 @@ export function parseFriendlyDurationMsResult(
   return parseFriendlyUnitResult(value, DURATION_MULTIPLIERS_MS, "duration");
 }
 
-export function parseFriendlyByteSize(value: unknown): number {
-  const result = parseFriendlyByteSizeResult(value);
-  const resolved = result.match<
-    { readonly value: number } | { readonly error: FriendlyUnitInvalid }
-  >({
-    ok: (parsed) => ({ value: parsed }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
+function valueOrIssue(
+  parsed: ResultType<number, FriendlyUnitInvalid>,
+  ctx: z.RefinementCtx,
+): number {
+  if (parsed.isErr()) {
+    ctx.addIssue({ code: "custom", message: parsed.error.message });
+    return z.NEVER;
+  }
+  return parsed.value;
 }
 
-export function parseFriendlyDurationMs(value: unknown): number {
-  const result = parseFriendlyDurationMsResult(value);
-  const resolved = result.match<
-    { readonly value: number } | { readonly error: FriendlyUnitInvalid }
-  >({
-    ok: (parsed) => ({ value: parsed }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
+/** The config schema generator recognizes the two preprocessors by identity. */
+export function preprocessByteSize(value: unknown, ctx: z.RefinementCtx): number {
+  return valueOrIssue(parseFriendlyByteSizeResult(value), ctx);
+}
+
+export function preprocessDurationMs(value: unknown, ctx: z.RefinementCtx): number {
+  return valueOrIssue(parseFriendlyDurationMsResult(value), ctx);
 }

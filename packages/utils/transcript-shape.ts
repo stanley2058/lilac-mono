@@ -225,13 +225,6 @@ const ALLOWED_TRANSPORTS: ReadonlySet<string> = new Set([
   "auto",
 ]);
 
-const ALLOWED_PROFILE_FAMILIES: ReadonlySet<string> = new Set([
-  "anthropic",
-  "openai",
-  "google",
-  "other",
-]);
-
 const ALLOWED_SOURCES: ReadonlySet<string> = new Set([
   "wal-recovery",
   "compaction",
@@ -366,7 +359,6 @@ export type TranscriptMessageShape = {
 export type TranscriptShapeTarget = {
   readonly provider?: string;
   readonly transport?: string;
-  readonly profileFamily?: string;
   readonly routed?: boolean;
 };
 
@@ -417,14 +409,9 @@ function sanitizeTarget(raw: TranscriptShapeTarget | undefined): TranscriptShape
   }
   const transport =
     raw.transport && ALLOWED_TRANSPORTS.has(raw.transport) ? raw.transport : undefined;
-  const profileFamily =
-    raw.profileFamily && ALLOWED_PROFILE_FAMILIES.has(raw.profileFamily)
-      ? raw.profileFamily
-      : undefined;
   return {
     ...(provider ? { provider } : {}),
     ...(transport ? { transport } : {}),
-    ...(profileFamily ? { profileFamily } : {}),
     ...(raw.routed !== undefined ? { routed: raw.routed } : {}),
   };
 }
@@ -1040,7 +1027,7 @@ function summarizeMessageList(
 
 function detectAnomalies(
   shapes: readonly TranscriptMessageShape[],
-  targetFamily?: string,
+  targetProvider?: string,
 ): readonly string[] {
   const anomalies: string[] = [];
   const push = (entry: string): void => {
@@ -1078,7 +1065,7 @@ function detectAnomalies(
       }
       if (
         part.type === "reasoning" &&
-        targetFamily === "anthropic" &&
+        targetProvider === "anthropic" &&
         part.hasSignature !== true &&
         !part.providerOptions?.anthropic?.includes("redactedData")
       ) {
@@ -1241,7 +1228,7 @@ export function buildTranscriptShapeSnapshot(
   const referencedParamPath = sanitizeParamPath(input.errorDetails?.providerParam);
   const errorCategory = classifyProviderErrorCategory(input.errorDetails, input.rawErrorMessage);
 
-  const anomalies = detectAnomalies(post.shapes, target.profileFamily);
+  const anomalies = detectAnomalies(post.shapes, target.provider);
   const window = selectWindow(post.shapes, referencedMessageIndices);
 
   return {
