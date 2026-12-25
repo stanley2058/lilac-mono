@@ -159,6 +159,17 @@ it when the user writes another one there. It also trims the drafts that it can 
   self-hosted Firecrawl must block private addresses itself. A configured
   default mode of `browser` becomes `auto` for them. Trusted requests are unchanged.
 
+### Tool server inputs and outputs
+
+- These inputs now accept only `true` or `false`: `silent` of `surface.messages.send`, `includeRaw` of
+  `surface.messages.list` and `surface.messages.read`, `includeAttachments` of `surface.messages.list`,
+  `includeSource` of `workflow.definition.get` and `workflow.run.get`, and `includeResultArtifact` of
+  `workflow.run.get`. Core used to convert any other value, so that the text `"false"` meant true. Change
+  scripts that send `1`, `"yes"`, or `"true"` in JSON, or use flags such as `--silent=1`. Bare flags,
+  `--silent=true`, and `--silent=false` work as before.
+- `onboarding.git_identity` with `mode=test` no longer returns `repoDir`, because it now deletes the test
+  repository after the commit.
+
 ### Container paths in `compose.yaml`
 
 `compose.yaml` no longer reads these variables from the shell or the root `.env`: `REDIS_URL`, `DATA_DIR`,
