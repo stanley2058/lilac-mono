@@ -73,11 +73,6 @@ pub fn registration_checks(ws: &'static Workspace) -> Vec<RegistrationCheck> {
     );
     checks.join_failures_since(start);
     checks.add(
-        std::slice::from_ref(ws),
-        |_| "",
-        |cx, _| cx.assert_final_exception_adapters_resolve(),
-    );
-    checks.add(
         &ws.event_delivery_consumers,
         |consumer| &consumer.identity.module,
         |cx, consumer| cx.assert_event_delivery_consumer_resolves(consumer),

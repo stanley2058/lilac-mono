@@ -95,23 +95,6 @@ pub struct Policy {
     pub architecture_rules: Vec<String>,
     pub production_file_exclusions: Vec<String>,
     pub persisted_codec_fixture_cases: Vec<String>,
-    pub final_exception_identities: FinalExceptionIdentities,
-}
-
-/// Callables whose exception adapters must keep exactly the reviewed metadata.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FinalExceptionIdentities {
-    pub signals: Vec<FinalExceptionIdentity>,
-    pub reviewed_panics: Vec<FinalExceptionIdentity>,
-    pub fatal_signals: Vec<FinalExceptionIdentity>,
-}
-
-#[derive(Deserialize)]
-pub struct FinalExceptionIdentity {
-    pub workspace: String,
-    #[serde(flatten)]
-    pub callable: SymbolIdentity,
 }
 
 #[derive(Deserialize)]

@@ -517,48 +517,6 @@ function fixtureResultDecoder(exportName: string): ResultDecoderRegistration {
 }
 
 describe.concurrent("boundary validation rules", () => {
-  test("rejects stale, broad, and fabricated final exception registrations", async () => {
-    const signalRegistration = (exportName: string) =>
-      signalHostAdapter("stage7-boundary.ts", exportName, "Fixture host signal.");
-    const verify = async (
-      exportName: string,
-      registration = signalRegistration(exportName),
-    ): Promise<void> => {
-      const workspace = {
-        ...BASE_WORKSPACE,
-        name: "packages/moved",
-        exceptionAdapters: [registration],
-      } satisfies WorkspaceArchitecture;
-      await analyze(workspace, {
-        analysis: {
-          approvedExceptionAdapters: [fixtureExceptionApproval(registration, workspace.name)],
-        },
-        finalExceptionIdentities: {
-          signals: [{ workspace: workspace.name, module: "stage7-boundary.ts", exportName }],
-          reviewedPanics: [],
-          fatalSignals: [],
-        },
-      });
-    };
-
-    await Promise.all([
-      expect(verify("signalExceptionBoundary")).resolves.toBeUndefined(),
-      expect(verify("ClassFieldExceptionBoundary.signal")).resolves.toBeUndefined(),
-      expect(verify("missingExceptionBoundary")).rejects.toThrow(
-        "does not resolve to production code",
-      ),
-      expect(verify("unrelatedExceptionBoundary")).rejects.toThrow(
-        "has no recognizable externalApi or host relationship",
-      ),
-      expect(
-        verify("signalExceptionBoundary", {
-          ...signalRegistration("signalExceptionBoundary"),
-          externalApi: { package: "global", exportName: "fabricated signal" },
-        }),
-      ).rejects.toThrow("has fabricated or mismatched signal-host metadata"),
-    ]);
-  });
-
   test("requires a registered callable that uses its external API to signal the host", async () => {
     const adapter = {
       identity: { module: "adapter.ts", exportName: "describeHost" },
@@ -624,7 +582,7 @@ describe.concurrent("boundary validation rules", () => {
     });
   });
 
-  test("validates every exception adapter registration outside the Core catalogs", async () => {
+  test("validates every exception adapter registration", async () => {
     const registration = (exportName: string) =>
       signalHostAdapter("stage7-boundary.ts", exportName, "Fixture host signal.");
     const verify = async (adapter: ExceptionAdapter, approved = true): Promise<void> => {
@@ -642,6 +600,8 @@ describe.concurrent("boundary validation rules", () => {
     };
 
     await Promise.all([
+      expect(verify(registration("signalExceptionBoundary"))).resolves.toBeUndefined(),
+      expect(verify(registration("ClassFieldExceptionBoundary.signal"))).resolves.toBeUndefined(),
       expect(verify(registration("missingExceptionBoundary"))).rejects.toThrow(
         "does not resolve to production code",
       ),

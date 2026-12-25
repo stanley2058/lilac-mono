@@ -4,15 +4,10 @@ import { ANALYZER_BINARY, ANALYZER_TARGET } from "./build.ts";
 import type {
   ApprovedExceptionAdapter,
   BlobStorageArchitecturePolicy,
-  FinalExceptionIdentities,
   SymbolIdentity,
   WorkspaceArchitecture,
 } from "./manifest.ts";
-import {
-  BLOB_STORAGE_ARCHITECTURE_POLICY,
-  FINAL_EXCEPTION_IDENTITIES,
-  PERSISTED_CODEC_FIXTURE_CASES,
-} from "./manifest.ts";
+import { BLOB_STORAGE_ARCHITECTURE_POLICY, PERSISTED_CODEC_FIXTURE_CASES } from "./manifest.ts";
 import { ARCHITECTURE_RULES, type ArchitectureDiagnostic } from "./model.ts";
 import {
   CANONICAL_RECORD_GUARDS,
@@ -81,7 +76,6 @@ export interface AnalysisOptions {
   /** Checkers per workspace, in place of the number that suits its size. */
   readonly checkers?: number;
   readonly cacheFile?: string;
-  readonly finalExceptionIdentities?: FinalExceptionIdentities;
 }
 
 /** Answers in the order of the workspaces. Uses the analyzer as built. */
@@ -167,7 +161,6 @@ function encodeRequest(
       architectureRules: ARCHITECTURE_RULES,
       productionFileExclusions,
       persistedCodecFixtureCases: PERSISTED_CODEC_FIXTURE_CASES,
-      finalExceptionIdentities: options.finalExceptionIdentities ?? FINAL_EXCEPTION_IDENTITIES,
     },
     analyses,
     syntax: scan && {
