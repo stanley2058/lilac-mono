@@ -5,7 +5,7 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { jsonSchema, tool, type ToolSet } from "ai";
 import { z } from "zod";
 
-import { createClaudeCodeToolBridge } from "../claude-code-tools";
+import { createClaudeCodeToolBridgeResult, type ClaudeCodeToolBridge } from "../claude-code-tools";
 
 const closeCallbacks: Array<() => Promise<void>> = [];
 
@@ -13,9 +13,11 @@ afterEach(async () => {
   await Promise.all(closeCallbacks.splice(0).map((close) => close()));
 });
 
-async function connectBridge(
-  bridge: Awaited<ReturnType<typeof createClaudeCodeToolBridge>>,
-): Promise<Client> {
+async function createBridge(options: Parameters<typeof createClaudeCodeToolBridgeResult>[0]) {
+  return (await createClaudeCodeToolBridgeResult(options)).unwrap();
+}
+
+async function connectBridge(bridge: ClaudeCodeToolBridge): Promise<Client> {
   const config = bridge.mcpServers.lilac;
   if (!config || config.type !== "sdk") throw new Error("Expected Lilac SDK MCP server");
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -27,9 +29,7 @@ async function connectBridge(
   return client;
 }
 
-function permissionOptions(
-  toolUseID: string,
-): Parameters<Awaited<ReturnType<typeof createClaudeCodeToolBridge>>["canUseTool"]>[2] {
+function permissionOptions(toolUseID: string): Parameters<ClaudeCodeToolBridge["canUseTool"]>[2] {
   return {
     signal: new AbortController().signal,
     toolUseID,
@@ -46,7 +46,7 @@ describe("Claude Code tool bridge", () => {
       required: ["code"],
       additionalProperties: false,
     };
-    const bridge = await createClaudeCodeToolBridge({
+    const bridge = await createBridge({
       tools: {
         mcp_computer_use_execute: tool({
           inputSchema: jsonSchema<{ code: string }>(schema),
@@ -94,7 +94,7 @@ describe("Claude Code tool bridge", () => {
   it("omits portable find_tools, and preserves input transforms exactly once", async () => {
     let transforms = 0;
     const seen: unknown[] = [];
-    const bridge = await createClaudeCodeToolBridge({
+    const bridge = await createBridge({
       tools: {
         transformed: tool({
           inputSchema: z.object({ value: z.string() }).transform((input) => {
@@ -163,7 +163,7 @@ describe("Claude Code tool bridge", () => {
 
   it("fails closed without valid correlation and supports parallel identical calls", async () => {
     const calls: string[] = [];
-    const bridge = await createClaudeCodeToolBridge({
+    const bridge = await createBridge({
       tools: {
         echo: tool({ inputSchema: z.object({ value: z.string() }), execute: () => "unused" }),
       },
@@ -204,7 +204,7 @@ describe("Claude Code tool bridge", () => {
 
   it("prefers an exact legacy-named MCP tool over the compatibility alias", async () => {
     const called: string[] = [];
-    const bridge = await createClaudeCodeToolBridge({
+    const bridge = await createBridge({
       tools: {
         read: tool({ inputSchema: z.object({}), execute: () => "unused" }),
         read_file: tool({ inputSchema: z.object({}), execute: () => "unused" }),
@@ -233,7 +233,7 @@ describe("Claude Code tool bridge", () => {
   });
 
   it("skips provider-executed tools the model runs itself", async () => {
-    const bridge = await createClaudeCodeToolBridge({
+    const bridge = await createBridge({
       tools: {
         local: tool({ inputSchema: z.object({}), execute: () => "ran" }),
         websearch: {
@@ -247,7 +247,6 @@ describe("Claude Code tool bridge", () => {
     });
     const client = await connectBridge(bridge);
 
-    expect(bridge.exposedToolNames).toEqual(["local"]);
     expect((await client.listTools()).tools.map((entry) => entry.name)).toEqual(["local"]);
     expect(
       await bridge.canUseTool("mcp__lilac__websearch", {}, permissionOptions("toolu_skip")),
@@ -257,30 +256,32 @@ describe("Claude Code tool bridge", () => {
   it("names the tool when a Lilac tool cannot be executed at all", async () => {
     // Not provider-executed, just broken: that is a toolset bug and must not
     // silently remove the tool from the model's reach.
-    await expect(
-      createClaudeCodeToolBridge({
-        tools: { broken: tool({ inputSchema: z.object({}) }) },
-        execute: async () => {
-          throw new Error("unreachable");
-        },
-      }),
-    ).rejects.toThrow("Cannot expose Claude MCP tool 'broken': execute is missing");
+    const created = await createClaudeCodeToolBridgeResult({
+      tools: { broken: tool({ inputSchema: z.object({}) }) },
+      execute: async () => {
+        throw new Error("unreachable");
+      },
+    });
+    if (created.isOk()) throw new Error("Expected the bridge to be rejected");
+    expect(created.error.message).toContain(
+      "Cannot expose Claude MCP tool 'broken': execute is missing",
+    );
   });
 
   it("rejects built-ins outside the vetted set even when typechecking is bypassed", async () => {
-    await expect(
-      createClaudeCodeToolBridge({
-        tools: { local: tool({ inputSchema: z.object({}), execute: () => "ran" }) },
-        execute: async () => {
-          throw new Error("unreachable");
-        },
-        builtInTools: ["Bash"] as unknown as ["WebSearch"],
-      }),
-    ).rejects.toThrow("Claude built-in tool 'Bash' is not supported");
+    const created = await createClaudeCodeToolBridgeResult({
+      tools: { local: tool({ inputSchema: z.object({}), execute: () => "ran" }) },
+      execute: async () => {
+        throw new Error("unreachable");
+      },
+      builtInTools: ["Bash"] as unknown as ["WebSearch"],
+    });
+    if (created.isOk()) throw new Error("Expected the bridge to be rejected");
+    expect(created.error.message).toContain("Claude built-in tool 'Bash' is not supported");
   });
 
   it("allows only exactly allowlisted built-ins and denies every other Claude tool", async () => {
-    const bridge = await createClaudeCodeToolBridge({
+    const bridge = await createBridge({
       tools: { local: tool({ inputSchema: z.object({}), execute: () => "ran" }) },
       execute: async () => {
         throw new Error("unreachable");
@@ -303,7 +304,7 @@ describe("Claude Code tool bridge", () => {
   });
 
   it("denies built-ins when no allowlist is supplied", async () => {
-    const bridge = await createClaudeCodeToolBridge({
+    const bridge = await createBridge({
       tools: { local: tool({ inputSchema: z.object({}), execute: () => "ran" }) },
       execute: async () => {
         throw new Error("unreachable");
@@ -316,7 +317,7 @@ describe("Claude Code tool bridge", () => {
   });
 
   it("marks Lilac built-ins always-load and gives deferred catalog tools search hints", async () => {
-    const bridge = await createClaudeCodeToolBridge({
+    const bridge = await createBridge({
       tools: {
         read: tool({
           description: "Read a workspace file",
@@ -364,6 +365,5 @@ describe("Claude Code tool bridge", () => {
         "Description: Finds escalations using the original account codename marmalade.",
       ].join("\n"),
     });
-    expect(bridge.exposedToolNames).not.toContain("find_tools");
   });
 });
