@@ -34,9 +34,6 @@ import {
 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import type { BridgeLogContext } from "@stanley2058/lilac-surface-contracts/bridge-log";
 
-const TEXT_REPLAY_TOOL_INPUT_CHARS = 20_000;
-const TEXT_REPLAY_TOOL_RESULT_CHARS = 40_000;
-
 function adaptContinuationResultToHost<T, E extends Error>(result: ResultType<T, E>): T {
   return result.match<() => T>({
     ok: (value) => () => value,
@@ -220,7 +217,6 @@ export function prepareCorePrimaryHistoryView(input: {
   readonly replayHistoricalPrefix: boolean;
   readonly sourceProviderState?: HistoryProviderState;
   readonly targetFamily: "claude-code" | "ai-sdk";
-  readonly modelSpecifier: string;
   readonly canonicalStartIndex?: number;
 }): ModelMessage[] {
   if (!input.lineage) {
@@ -264,12 +260,7 @@ export function prepareCorePrimaryHistoryView(input: {
   // lineage boundary classifies the whole transcript as portable history.
   const historicalEnd = structuralToolExchangeStart ?? requestedHistoricalEnd;
   return [
-    ...prepareContextHandoff(input.canonicalMessages.slice(0, historicalEnd), {
-      providerFamily: input.targetFamily,
-      modelSpecifier: input.modelSpecifier,
-      maxToolInputChars: TEXT_REPLAY_TOOL_INPUT_CHARS,
-      maxToolResultChars: TEXT_REPLAY_TOOL_RESULT_CHARS,
-    }),
+    ...prepareContextHandoff(input.canonicalMessages.slice(0, historicalEnd)),
     ...input.canonicalMessages.slice(historicalEnd),
   ];
 }
@@ -589,7 +580,6 @@ export function createCorePrimaryClaudeRuntime(input: {
               targetFamily: "claude-code",
             }),
             targetFamily: "claude-code",
-            modelSpecifier: input.modelSpecifier,
             canonicalStartIndex,
           });
         },
@@ -612,7 +602,6 @@ export function createCorePrimaryClaudeRuntime(input: {
             lineage,
             replayHistoricalPrefix,
             targetFamily: "claude-code",
-            modelSpecifier: input.modelSpecifier,
           });
         },
         inputEstimateFloor: ({ canonicalMessages, overlay, estimateMessagesTokens }) => {

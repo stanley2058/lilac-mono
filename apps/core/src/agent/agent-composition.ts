@@ -269,7 +269,6 @@ export function createCoreAgentComposition(input: {
           targetFamily,
         }),
         targetFamily,
-        modelSpecifier: binding.resolved.spec,
         canonicalStartIndex: context.canonicalStartIndex,
       });
     }
@@ -282,8 +281,6 @@ export function createCoreAgentComposition(input: {
         sourceTranscript: input.sourceTranscript,
         targetFamily,
       }),
-      targetFamily,
-      modelSpecifier: binding.resolved.spec,
     });
   };
   const recoverProtocolFailure = (

@@ -31,9 +31,6 @@ import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-me
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import type { BridgeLogContext } from "@stanley2058/lilac-surface-contracts/bridge-log";
 
-const TEXT_REPLAY_TOOL_INPUT_CHARS = 20_000;
-const TEXT_REPLAY_TOOL_RESULT_CHARS = 40_000;
-
 function decodeStoredContinuationModelMessages(
   messages: readonly StoredMessageV1[],
 ): ModelMessage[] | null {
@@ -122,8 +119,6 @@ export function prepareCoreNamedHistoryView(input: {
   readonly sourceMessages: readonly ModelMessage[];
   readonly currentTurnMessages: readonly ModelMessage[];
   readonly replayHistoricalPrefix: boolean;
-  readonly targetFamily: "claude-code" | "ai-sdk";
-  readonly modelSpecifier: string;
 }): ModelMessage[] {
   if (!input.replayHistoricalPrefix || input.sourceMessages.length === 0) {
     return [...input.canonicalMessages];
@@ -157,12 +152,7 @@ export function prepareCoreNamedHistoryView(input: {
     historicalMessageCount = input.canonicalMessages.length;
   }
   return [
-    ...prepareContextHandoff(input.canonicalMessages.slice(0, historicalMessageCount), {
-      providerFamily: input.targetFamily,
-      modelSpecifier: input.modelSpecifier,
-      maxToolInputChars: TEXT_REPLAY_TOOL_INPUT_CHARS,
-      maxToolResultChars: TEXT_REPLAY_TOOL_RESULT_CHARS,
-    }),
+    ...prepareContextHandoff(input.canonicalMessages.slice(0, historicalMessageCount)),
     ...input.canonicalMessages.slice(historicalMessageCount),
   ];
 }
@@ -497,8 +487,6 @@ export function createCoreNamedClaudeRuntime(input: {
             replayHistoricalPrefix: selected
               ? selected.mode === "full" && selected.fresh && shouldReplayHistoricalPrefix
               : shouldReplayHistoricalPrefix,
-            targetFamily: "claude-code",
-            modelSpecifier: input.modelSpecifier,
           });
         },
         inputEstimateFloor: ({ canonicalMessages, overlay, estimateMessagesTokens }) => {

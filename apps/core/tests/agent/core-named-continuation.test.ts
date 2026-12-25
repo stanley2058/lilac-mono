@@ -1004,8 +1004,6 @@ describe("Core named Claude continuation", () => {
       sourceMessages,
       currentTurnMessages: [current],
       replayHistoricalPrefix: true,
-      targetFamily: "claude-code",
-      modelSpecifier: "claude-code/sonnet",
     });
     expect(replay.at(-1)).toEqual(current);
     expect(replay.some((message) => message.role === "tool")).toBe(false);
@@ -1050,8 +1048,6 @@ describe("Core named Claude continuation", () => {
       sourceMessages,
       currentTurnMessages: [current],
       replayHistoricalPrefix: true,
-      targetFamily: "claude-code",
-      modelSpecifier: "claude-code/sonnet",
     });
 
     expect(replay.at(-1)).toEqual(current);

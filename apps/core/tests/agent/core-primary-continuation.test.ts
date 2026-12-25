@@ -609,7 +609,6 @@ describe("Core primary Claude continuation", () => {
       lineage,
       replayHistoricalPrefix: true,
       targetFamily: "claude-code",
-      modelSpecifier: "claude-code/sonnet",
     });
     expect(prepared.slice(0, 1).every((message) => typeof message.content === "string")).toBe(true);
     expect(prepared.slice(1)).toEqual([...firstCurrent, ...secondCurrent]);
@@ -619,7 +618,6 @@ describe("Core primary Claude continuation", () => {
       lineage,
       replayHistoricalPrefix: true,
       targetFamily: "claude-code",
-      modelSpecifier: "claude-code/sonnet",
       canonicalStartIndex: 1,
     });
     expect(historicalSuffix.every((message) => typeof message.content === "string")).toBe(true);
@@ -629,7 +627,6 @@ describe("Core primary Claude continuation", () => {
       lineage,
       replayHistoricalPrefix: true,
       targetFamily: "claude-code",
-      modelSpecifier: "claude-code/sonnet",
       canonicalStartIndex: historical.length,
     });
     expect(currentSuffix).toEqual([...firstCurrent, ...secondCurrent]);
@@ -673,7 +670,6 @@ describe("Core primary Claude continuation", () => {
       lineage,
       replayHistoricalPrefix: true,
       targetFamily: "ai-sdk",
-      modelSpecifier: "codex/gpt-5.6-sol",
     });
 
     expect(prepared.slice(-2)).toEqual(messages.slice(-2));
@@ -736,7 +732,6 @@ describe("Core primary Claude continuation", () => {
       lineage,
       replayHistoricalPrefix: true,
       targetFamily: "ai-sdk",
-      modelSpecifier: "codex/gpt-5.6-sol",
     });
 
     expect(prepared.slice(1)).toEqual(messages.slice(1));
@@ -1104,7 +1099,6 @@ describe("primary handoffs without Discord lineage", () => {
         lineage: undefined,
         replayHistoricalPrefix: false,
         sourceProviderState: { lastFamily, containsCrossFamilyTurns: false },
-        modelSpecifier: "test/model",
       };
       const targetFamily = lastFamily === "claude-code" ? "ai-sdk" : "claude-code";
       const projected = prepareCorePrimaryHistoryView({ ...input, targetFamily });
@@ -1178,7 +1172,6 @@ describe("primary handoffs without Discord lineage", () => {
         lineage: undefined,
         replayHistoricalPrefix: false,
         targetFamily: "ai-sdk",
-        modelSpecifier: "codex/gpt-6-astra",
       });
       expect(projected[0]?.content).toContain("[Conversation handoff]");
       expect(projected.slice(1)).toEqual(current);
@@ -1212,7 +1205,6 @@ describe("primary handoffs without Discord lineage", () => {
         lineage: undefined,
         replayHistoricalPrefix: false,
         targetFamily: "ai-sdk",
-        modelSpecifier: "codex/gpt-6-astra",
       }),
     ).toEqual(messages);
   });
