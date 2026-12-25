@@ -43,3 +43,15 @@ export function captureExternalCallSync<T>(
 ): ResultType<T, DiscordExternalCallFailed> {
   return settleExternalCall(operation, Result.try({ try: run, catch: captureError }));
 }
+
+/** For a call whose failure the caller answers with a default. A Panic still propagates. */
+export async function callOr<T, F>(run: () => Promise<T>, fallback: F): Promise<T | F> {
+  const attempt = await Result.tryPromise({ try: run, catch: captureError });
+  return attempt.mapError(({ cause }) => preserveSurfacePanic(cause)).unwrapOr(fallback);
+}
+
+/** `callOr` for a synchronous call. */
+export function callSyncOr<T, F>(run: () => Awaited<T>, fallback: F): T | F {
+  const attempt = Result.try({ try: run, catch: captureError });
+  return attempt.mapError(({ cause }) => preserveSurfacePanic(cause)).unwrapOr(fallback);
+}

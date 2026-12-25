@@ -1,30 +1,10 @@
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 import type { Browser, Page } from "playwright";
 import { createLogger } from "@stanley2058/lilac-utils";
 
 import type { MarkdownTableData } from "./markdown-table-renderer";
-import { settleSurfaceFallback } from "@stanley2058/lilac-surface-contracts/adapter";
+import { callOr } from "../discord-external-call";
 
 export const DISCORD_TABLE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
-
-class DiscordTableRenderFailed extends TaggedError("DiscordTableRenderFailed")<{
-  message: string;
-}> {}
-
-async function captureTableRender<T>(
-  operation: () => Promise<T>,
-): Promise<ResultType<T, DiscordTableRenderFailed>> {
-  return settleSurfaceFallback(
-    await Result.tryPromise({
-      try: operation,
-      catch: (cause) => {
-        const fallback = new DiscordTableRenderFailed({ message: "Table image rendering failed" });
-        if (Panic.is(cause)) return { kind: "panic", panic: cause, fallback };
-        return { kind: "fallback", fallback };
-      },
-    }),
-  );
-}
 
 function drawTable(table: MarkdownTableData): void {
   const element = document.createElement("table");
@@ -167,13 +147,12 @@ export class DiscordTableImageRenderer {
         const tableStartedAt = performance.now();
         let layoutMs = 0;
         let screenshotStartedAt: number | null = null;
-        const rendered = await captureTableRender(async () => {
+        const bytes = await callOr(async () => {
           await page.evaluate(drawTable, table);
           screenshotStartedAt = performance.now();
           layoutMs = screenshotStartedAt - tableStartedAt;
           return page.locator("table").screenshot({ type: "png" });
-        });
-        const bytes = rendered.match({ ok: (value) => value, err: () => null });
+        }, null);
         images.push(bytes);
         this.logger.debug("table_image.render.table", {
           ...logContext,
@@ -208,8 +187,7 @@ export class DiscordTableImageRenderer {
     await this.closeBrowser("unavailable");
     const startedAt = performance.now();
     this.logger.debug("table_image.browser.start", { rendererId: this.rendererId });
-    const launched = await captureTableRender(this.launchBrowser);
-    this.browser = launched.match({ ok: (value) => value, err: () => null });
+    this.browser = await callOr(this.launchBrowser, null);
     const launchMs = performance.now() - startedAt;
     if (!this.browser) {
       this.logger.debug("table_image.browser.failed", {
@@ -224,8 +202,7 @@ export class DiscordTableImageRenderer {
       this.logger.debug("table_image.browser.disconnected", { rendererId: this.rendererId });
     });
     const pageStartedAt = performance.now();
-    const opened = await captureTableRender(() => browser.newPage({ deviceScaleFactor: 2 }));
-    this.page = opened.match({ ok: (value) => value, err: () => null });
+    this.page = await callOr(() => browser.newPage({ deviceScaleFactor: 2 }), null);
     const pageMs = performance.now() - pageStartedAt;
     if (!this.page) {
       this.logger.debug("table_image.browser.failed", {
@@ -242,12 +219,11 @@ export class DiscordTableImageRenderer {
       this.logger.debug("table_image.page.crashed", { rendererId: this.rendererId });
     });
     const warmupStartedAt = performance.now();
-    const warmed = await captureTableRender(async () => {
+    const ready = await callOr(async () => {
       await page.evaluate(drawTable, { rows: [[{ runs: [{ text: "Table" }] }]], align: [] });
       await page.locator("table").screenshot({ type: "png" });
       return true;
-    });
-    const ready = warmed.match({ ok: (value) => value, err: () => false });
+    }, false);
     if (!ready) {
       this.logger.debug("table_image.browser.failed", {
         rendererId: this.rendererId,
@@ -274,12 +250,15 @@ export class DiscordTableImageRenderer {
     if (!browser) return;
     const startedAt = performance.now();
     this.logger.debug("table_image.browser.close", { rendererId: this.rendererId, reason });
-    const closed = await captureTableRender(() => browser.close());
+    const success = await callOr(async () => {
+      await browser.close();
+      return true;
+    }, false);
     this.logger.debug("table_image.browser.closed", {
       rendererId: this.rendererId,
       reason,
       durationMs: performance.now() - startedAt,
-      success: closed.match({ ok: () => true, err: () => false }),
+      success,
     });
   }
 }

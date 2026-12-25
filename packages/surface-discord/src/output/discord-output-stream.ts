@@ -38,7 +38,6 @@ import {
   SurfacePlatformMismatch,
   SurfaceOperationPartiallyCompleted,
   SurfaceUnavailable,
-  settleSurfaceFallback,
   surfaceRetryAfterMs,
   type SurfaceOperation,
   type SurfaceOperationError,
@@ -82,6 +81,7 @@ import { buildCancelCustomId } from "../discord-cancel";
 import { renderDiscordTableImages } from "./discord-table-image-renderer";
 import { buildDiscordTableChunks, type DiscordPlainChunk } from "./discord-table-chunks";
 import { isTextSendableChannel, type SendableDiscordChannel } from "../discord-channel-guards";
+import { callOr, callSyncOr } from "../discord-external-call";
 import { captureDiscordSurfaceError, classifyDiscordSurfaceError } from "../discord-adapter";
 
 const outputLogger = createLogger({ module: "surface:discord:output" });
@@ -877,15 +877,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   private notifyCreated(msgRef: MsgRef) {
-    settleSurfaceFallback(
-      Result.try({
-        try: () => this.deps.opts?.onMessageCreated?.(msgRef),
-        catch: (cause) =>
-          Panic.is(cause)
-            ? { kind: "panic", panic: cause, fallback: undefined }
-            : { kind: "fallback", fallback: undefined },
-      }),
-    );
+    callSyncOr(() => this.deps.opts?.onMessageCreated?.(msgRef), null);
   }
 
   private isPreviewMode(): boolean {
@@ -1029,15 +1021,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   private async deleteMessageRef(ref: MsgRef): Promise<void> {
     const msg = await this.fetchMessageRef(ref);
     if (!msg) return;
-    settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => msg.delete(),
-        catch: (cause) =>
-          Panic.is(cause)
-            ? { kind: "panic", panic: cause, fallback: undefined }
-            : { kind: "fallback", fallback: undefined },
-      }),
-    );
+    await callOr(() => msg.delete(), null);
   }
 
   private async removeUnfetchedCancelButton(): Promise<void> {
@@ -1050,30 +1034,9 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const { client } = this.deps;
     if (ref.platform !== "discord") return null;
 
-    const fetchedChannel = settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => client.channels.fetch(ref.channelId),
-        catch: (cause) =>
-          Panic.is(cause)
-            ? { kind: "panic", panic: cause, fallback: null }
-            : { kind: "fallback", fallback: null },
-      }),
-    );
-    const channel = fetchedChannel.match({ ok: (value) => value, err: () => null });
-    if (!channel || !("messages" in channel) || !channel.messages?.fetch) {
-      return null;
-    }
-
-    const fetchedMessage = settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => channel.messages.fetch(ref.messageId),
-        catch: (cause) =>
-          Panic.is(cause)
-            ? { kind: "panic", panic: cause, fallback: null }
-            : { kind: "fallback", fallback: null },
-      }),
-    );
-    return fetchedMessage.match({ ok: (value) => value, err: () => null });
+    const channel = await callOr(() => client.channels.fetch(ref.channelId), null);
+    if (!channel || !("messages" in channel) || !channel.messages?.fetch) return null;
+    return await callOr(() => channel.messages.fetch(ref.messageId), null);
   }
 
   private shouldShowProgressTitle(): boolean {

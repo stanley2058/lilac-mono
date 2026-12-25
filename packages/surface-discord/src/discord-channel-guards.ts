@@ -8,9 +8,8 @@ import {
   type PartialGroupDMChannel,
   type RepliableInteraction,
 } from "discord.js";
-import { Panic, Result } from "better-result";
 
-import { settleSurfaceFallback } from "@stanley2058/lilac-surface-contracts/adapter";
+import { callOr } from "./discord-external-call";
 
 /** Threads only: a regular channel's `parentId` is its category, which must not grant access. */
 export function threadParentId(channel: Channel | PartialGroupDMChannel | null): string | null {
@@ -30,16 +29,7 @@ export async function resolveTextSendableChannel(
   client: Client,
   channelId: string,
 ): Promise<SendableDiscordChannel | null> {
-  const fetched = settleSurfaceFallback(
-    await Result.tryPromise({
-      try: () => client.channels.fetch(channelId),
-      catch: (cause) =>
-        Panic.is(cause)
-          ? { kind: "panic", panic: cause, fallback: null }
-          : { kind: "fallback", fallback: null },
-    }),
-  );
-  const channel = fetched.unwrapOr(null);
+  const channel = await callOr(() => client.channels.fetch(channelId), null);
   return isTextSendableChannel(channel) ? channel : null;
 }
 
@@ -80,30 +70,14 @@ export async function tryReplyEphemeral(
   interaction: RepliableInteraction<CacheType>,
   content: string,
 ): Promise<void> {
-  settleSurfaceFallback(
-    await Result.tryPromise({
-      try: () => replyEphemeral(interaction, content),
-      catch: (cause) =>
-        Panic.is(cause)
-          ? { kind: "panic", panic: cause, fallback: undefined }
-          : { kind: "fallback", fallback: undefined },
-    }),
-  );
+  await callOr(() => replyEphemeral(interaction, content), null);
 }
 
 export async function tryEditOrReplyEphemeral(
   interaction: RepliableInteraction<CacheType>,
   content: string,
 ): Promise<void> {
-  settleSurfaceFallback(
-    await Result.tryPromise({
-      try: () => editOrReplyEphemeral(interaction, content),
-      catch: (cause) =>
-        Panic.is(cause)
-          ? { kind: "panic", panic: cause, fallback: undefined }
-          : { kind: "fallback", fallback: undefined },
-    }),
-  );
+  await callOr(() => editOrReplyEphemeral(interaction, content), null);
 }
 
 export function isRoutableDiscordUserMessage(msg: Message): boolean {

@@ -81,11 +81,7 @@ import {
   type StartTypingOpts,
   type SurfaceAdapter,
 } from "@stanley2058/lilac-surface-contracts/adapter";
-import {
-  settleSurfaceFallback,
-  type SurfaceChannelScope,
-  type SurfaceFallbackCapture,
-} from "@stanley2058/lilac-surface-contracts/adapter";
+import type { SurfaceChannelScope } from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   createDiscordEntityMapper,
   type EntityMapper,
@@ -99,6 +95,8 @@ import { DiscordOutputStream, sendDiscordStyledMessage } from "./output/discord-
 import { DiscordTableImageRenderer } from "./output/discord-table-image-renderer";
 import { parseCancelCustomId } from "./discord-cancel";
 import {
+  callOr,
+  callSyncOr,
   captureExternalCall,
   captureExternalCallSync,
   discordExternalCallFailure,
@@ -538,18 +536,6 @@ async function removeDiscordReaction(
   return removed.map(() => undefined);
 }
 
-function captureNullSurfaceFallback(cause: unknown): SurfaceFallbackCapture<null> {
-  return Panic.is(cause)
-    ? { kind: "panic", panic: cause, fallback: null }
-    : { kind: "fallback", fallback: null };
-}
-
-function captureUndefinedSurfaceFallback(cause: unknown): SurfaceFallbackCapture<undefined> {
-  return Panic.is(cause)
-    ? { kind: "panic", panic: cause, fallback: undefined }
-    : { kind: "fallback", fallback: undefined };
-}
-
 function asDiscordSessionRef(input: {
   channelId: string;
   guildId?: string | null;
@@ -976,15 +962,7 @@ export class DiscordAdapter
 
     client.on("messageUpdate", (_old, next) => {
       this.superviseDiscordCallback("messageUpdate", async () => {
-        const fetched = next.partial
-          ? settleSurfaceFallback(
-              await Result.tryPromise({
-                try: () => next.fetch(),
-                catch: captureNullSurfaceFallback,
-              }),
-            )
-          : Result.ok(next);
-        const msg = fetched.unwrapOr(null);
+        const msg = next.partial ? await callOr(() => next.fetch(), null) : next;
         if (!msg) return;
         await this.onMessageUpdate(msg);
       });
@@ -992,30 +970,14 @@ export class DiscordAdapter
 
     client.on("messageDelete", (deleted) => {
       this.superviseDiscordCallback("messageDelete", async () => {
-        const fetched = deleted.partial
-          ? settleSurfaceFallback(
-              await Result.tryPromise({
-                try: () => deleted.fetch(),
-                catch: captureNullSurfaceFallback,
-              }),
-            )
-          : Result.ok(deleted);
-        const msg = fetched.unwrapOr(null);
+        const msg = deleted.partial ? await callOr(() => deleted.fetch(), null) : deleted;
         await this.onMessageDelete(msg, deleted.id, deleted.channelId);
       });
     });
 
     client.on("messageReactionAdd", (reaction, user) => {
       this.superviseDiscordCallback("messageReactionAdd", async () => {
-        const fetched = reaction.partial
-          ? settleSurfaceFallback(
-              await Result.tryPromise({
-                try: () => reaction.fetch(),
-                catch: captureNullSurfaceFallback,
-              }),
-            )
-          : Result.ok(reaction);
-        const r = fetched.unwrapOr(null);
+        const r = reaction.partial ? await callOr(() => reaction.fetch(), null) : reaction;
         if (!r) return;
         await this.onReactionAdd(
           r.message,
@@ -1028,15 +990,7 @@ export class DiscordAdapter
 
     client.on("messageReactionRemove", (reaction, user) => {
       this.superviseDiscordCallback("messageReactionRemove", async () => {
-        const fetched = reaction.partial
-          ? settleSurfaceFallback(
-              await Result.tryPromise({
-                try: () => reaction.fetch(),
-                catch: captureNullSurfaceFallback,
-              }),
-            )
-          : Result.ok(reaction);
-        const r = fetched.unwrapOr(null);
+        const r = reaction.partial ? await callOr(() => reaction.fetch(), null) : reaction;
         if (!r) return;
         await this.onReactionRemove(
           r.message,
@@ -1215,30 +1169,24 @@ export class DiscordAdapter
     )
       return;
 
-    const applied = settleSurfaceFallback(
-      Result.try({
-        try: () => {
-          if (statusMessage) {
-            user.setPresence({
-              activities: [
-                {
-                  name: statusMessage,
-                  state: statusMessage,
-                  type: ActivityType.Custom,
-                },
-              ],
-              status,
-            });
-          } else {
-            user.setPresence({ activities: [], status });
-          }
-          this.appliedStatusMessage = statusMessage;
-          this.appliedPresenceStatus = status;
-        },
-        catch: captureUndefinedSurfaceFallback,
-      }),
-    );
-    void applied;
+    callSyncOr(() => {
+      if (statusMessage) {
+        user.setPresence({
+          activities: [
+            {
+              name: statusMessage,
+              state: statusMessage,
+              type: ActivityType.Custom,
+            },
+          ],
+          status,
+        });
+      } else {
+        user.setPresence({ activities: [], status });
+      }
+      this.appliedStatusMessage = statusMessage;
+      this.appliedPresenceStatus = status;
+    }, null);
   }
 
   async burstCache(input: {
@@ -1260,13 +1208,8 @@ export class DiscordAdapter
     const channelId = fromMsg ?? fromSession;
     if (!channelId) return;
 
-    const fetched = settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => client.channels.fetch(channelId),
-        catch: captureNullSurfaceFallback,
-      }),
-    );
-    const ch = client.channels.cache.get(channelId) ?? fetched.unwrapOr(null);
+    const fetched = await callOr(() => client.channels.fetch(channelId), null);
+    const ch = client.channels.cache.get(channelId) ?? fetched;
     if (!ch || !("messages" in ch) || !ch.messages?.cache) return;
 
     if (input.msgRef && input.msgRef.platform === "discord") {
@@ -1296,13 +1239,7 @@ export class DiscordAdapter
       throw new DiscordAdapterUnavailable({ message: "DiscordAdapter not connected" });
     }
 
-    const fetched = settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => client.channels.fetch(channelId),
-        catch: captureNullSurfaceFallback,
-      }),
-    );
-    const ch = fetched.unwrapOr(null);
+    const ch = await callOr(() => client.channels.fetch(channelId), null);
     if (!ch) return null;
 
     return { guildId: "guildId" in ch ? ch.guildId : null, parentChannelId: threadParentId(ch) };
@@ -3198,12 +3135,7 @@ export class DiscordAdapter
     if (!app) return;
 
     // discord.js sometimes lazily loads the application.
-    settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => app.fetch(),
-        catch: captureNullSurfaceFallback,
-      }),
-    );
+    await callOr(() => app.fetch(), null);
 
     const customOptions = (this.opts?.customCommands?.list() ?? []).map((cmd) => ({
       type: ApplicationCommandOptionType.Subcommand as const,
@@ -3385,13 +3317,7 @@ export class DiscordAdapter
       return;
     }
 
-    const subcommand = settleSurfaceFallback(
-      Result.try({
-        try: () => interaction.options.getSubcommand(),
-        catch: captureNullSurfaceFallback,
-      }),
-    );
-    const sub = subcommand.unwrapOr(null);
+    const sub = callSyncOr(() => interaction.options.getSubcommand(), null);
 
     if (sub === "divider") {
       const label = interaction.options.getString("label");
@@ -3403,12 +3329,7 @@ export class DiscordAdapter
       });
 
       // Defer immediately to avoid the 3s interaction timeout.
-      settleSurfaceFallback(
-        await Result.tryPromise({
-          try: () => interaction.deferReply({ flags: MessageFlags.Ephemeral }),
-          catch: captureUndefinedSurfaceFallback,
-        }),
-      );
+      await callOr(() => interaction.deferReply({ flags: MessageFlags.Ephemeral }), null);
 
       const ch = await resolveTextSendableChannel(client, channelId);
       if (!ch) {
@@ -3551,12 +3472,7 @@ export class DiscordAdapter
       return;
     }
 
-    settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => interaction.deferReply({ flags: MessageFlags.Ephemeral }),
-        catch: captureUndefinedSurfaceFallback,
-      }),
-    );
+    await callOr(() => interaction.deferReply({ flags: MessageFlags.Ephemeral }), null);
 
     const parentChannelId = this.getParentChannelIdFromInteractionChannel(interaction);
     const report = await contextReport({
@@ -3596,14 +3512,11 @@ export class DiscordAdapter
     const embed = new EmbedBuilder()
       .setColor(presentation.accentColor)
       .setDescription(presentation.text);
-    const edited = settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => interaction.editReply({ embeds: [embed] }),
-        catch: captureUndefinedSurfaceFallback,
-      }),
-    );
-    const editFailed = edited.match({ ok: () => false, err: () => true });
-    if (editFailed) {
+    const edited = await callOr(async () => {
+      await interaction.editReply({ embeds: [embed] });
+      return true;
+    }, false);
+    if (!edited) {
       this.logger.warn("context report reply failed", {
         source: "rest",
         sessionId: channelId,
@@ -3621,12 +3534,7 @@ export class DiscordAdapter
       !sessionId ||
       !this.isAllowedChannel(cfg, { channelId: sessionId, guildId, channel })
     ) {
-      settleSurfaceFallback(
-        await Result.tryPromise({
-          try: () => interaction.respond([]),
-          catch: captureUndefinedSurfaceFallback,
-        }),
-      );
+      await callOr(() => interaction.respond([]), null);
       return;
     }
 
@@ -3640,12 +3548,7 @@ export class DiscordAdapter
     const query = `${focusedValue}`.trim().toLowerCase();
     const aliases = Object.keys(cfg.models.def ?? {}).sort((a, b) => a.localeCompare(b));
     if (aliases.length === 0) {
-      settleSurfaceFallback(
-        await Result.tryPromise({
-          try: () => interaction.respond([]),
-          catch: captureUndefinedSurfaceFallback,
-        }),
-      );
+      await callOr(() => interaction.respond([]), null);
       return;
     }
 
@@ -3667,12 +3570,7 @@ export class DiscordAdapter
       if (choices.length >= 25) break;
     }
 
-    settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => interaction.respond(choices.slice(0, 25)),
-        catch: captureUndefinedSurfaceFallback,
-      }),
-    );
+    await callOr(() => interaction.respond(choices.slice(0, 25)), null);
   }
 
   private async onModelCommand(
@@ -4038,13 +3936,7 @@ export class DiscordAdapter
 
   private async onMessageCreate(msg: Message | PartialMessage, receivedAt: number = Date.now()) {
     if (msg.partial) {
-      const fetched = settleSurfaceFallback(
-        await Result.tryPromise({
-          try: () => msg.fetch(),
-          catch: captureNullSurfaceFallback,
-        }),
-      );
-      const full = fetched.unwrapOr(null);
+      const full = await callOr(() => msg.fetch(), null);
       if (!full) return;
       await this.onMessageCreate(full, receivedAt);
       return;
@@ -4286,25 +4178,16 @@ export class DiscordAdapter
     if (!channel?.messages?.fetch) return false;
     const cached = channel.messages.cache.get(replyRef.messageId);
     if (cached) return cached.author?.id === botUserId;
-    const fetched = settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () =>
-          channel.messages.fetch({ message: replyRef.messageId, cache: false, force: true }),
-        catch: captureNullSurfaceFallback,
-      }),
+    const fetched = await callOr(
+      () => channel.messages.fetch({ message: replyRef.messageId, cache: false, force: true }),
+      null,
     );
-    return fetched.match({ ok: (value) => value?.author?.id === botUserId, err: () => false });
+    return fetched?.author?.id === botUserId;
   }
 
   private async onMessageUpdate(msg: Message | PartialMessage) {
     if (msg.partial) {
-      const fetched = settleSurfaceFallback(
-        await Result.tryPromise({
-          try: () => msg.fetch(),
-          catch: captureNullSurfaceFallback,
-        }),
-      );
-      const full = fetched.unwrapOr(null);
+      const full = await callOr(() => msg.fetch(), null);
       if (!full) return;
       await this.onMessageUpdate(full);
       return;
@@ -4436,15 +4319,7 @@ export class DiscordAdapter
 
     if (!guildId) {
       const client = this.client;
-      const fetched = client
-        ? settleSurfaceFallback(
-            await Result.tryPromise({
-              try: () => client.channels.fetch(channelId),
-              catch: captureNullSurfaceFallback,
-            }),
-          )
-        : Result.ok(null);
-      const ch = fetched.unwrapOr(null);
+      const ch = client ? await callOr(() => client.channels.fetch(channelId), null) : null;
       guildId = ch && "guildId" in ch ? ch.guildId : null;
       channel = ch;
     }
@@ -4483,13 +4358,7 @@ export class DiscordAdapter
     userName?: string,
   ) {
     if (msg.partial) {
-      const fetched = settleSurfaceFallback(
-        await Result.tryPromise({
-          try: () => msg.fetch(),
-          catch: captureNullSurfaceFallback,
-        }),
-      );
-      const full = fetched.unwrapOr(null);
+      const full = await callOr(() => msg.fetch(), null);
       if (!full) return;
       await this.onReactionAdd(full, reaction, userId, userName);
       return;
@@ -4539,13 +4408,7 @@ export class DiscordAdapter
     userName?: string,
   ) {
     if (msg.partial) {
-      const fetched = settleSurfaceFallback(
-        await Result.tryPromise({
-          try: () => msg.fetch(),
-          catch: captureNullSurfaceFallback,
-        }),
-      );
-      const full = fetched.unwrapOr(null);
+      const full = await callOr(() => msg.fetch(), null);
       if (!full) return;
       await this.onReactionRemove(full, reaction, userId, userName);
       return;
