@@ -156,17 +156,6 @@ import {
   type DiscordContextReportProvider,
 } from "./discord-context-command";
 
-function continueResult<T, E, ROk, RErr>(
-  result: ResultType<T, E>,
-  branches: { ok: (value: T) => ROk; err: (error: E) => RErr },
-): ROk | RErr {
-  const continuation = result.match<() => ROk | RErr>({
-    ok: (value) => () => branches.ok(value),
-    err: (error) => () => branches.err(error),
-  });
-  return continuation();
-}
-
 export type DiscordRequestCompositionFailurePolicy = {
   readonly disposition:
     | "drop-integrity-failure"
@@ -893,12 +882,8 @@ export async function startDiscordRequestRouter(
   params: StartDiscordRequestRouterInput,
 ): Promise<DiscordRequestRouterStartOutcome> {
   const selfLookup = await adaptRouterSelfLookup(() => params.adapter.getSelf());
-  const selfOrFailure = continueResult(selfLookup, {
-    err: (error) => finishRouterSubscriptionStartFailure(error, []),
-    ok: (self) => self,
-  });
-  if (selfOrFailure instanceof Promise) return selfOrFailure;
-  const self = selfOrFailure;
+  if (selfLookup.isErr()) return finishRouterSubscriptionStartFailure(selfLookup.error, []);
+  const self = selfLookup.value;
   const { adapter, bus, subscriptionId, customCommands } = params;
   if (self.platform !== "discord") signalDiscordRequestRouterPlatformMismatch(self.platform);
 
@@ -1035,13 +1020,13 @@ export async function startDiscordRequestRouter(
       },
       { replyTo: input.ingressMessage.ref, silent: true },
     );
-    const sendError = sent.match({ ok: () => null, err: (error) => error });
-    if (!sendError) return;
-    logger.warn("context report reply failed", {
-      source: "snapshot",
-      sessionId: input.ingressMessage.session.channelId,
-      ...formatTaggedErrorForLog(sendError),
-    });
+    if (sent.isErr()) {
+      logger.warn("context report reply failed", {
+        source: "snapshot",
+        sessionId: input.ingressMessage.session.channelId,
+        ...formatTaggedErrorForLog(sent.error),
+      });
+    }
   }
 
   async function reportContextTextCommand(input: {
@@ -1089,12 +1074,11 @@ export async function startDiscordRequestRouter(
     if (!composition) return;
 
     const cleanup = await deleteRequestBlobHandles(params.blobStore, composition.inputHandles);
-    const cleanupError = cleanup.match({ ok: () => null, err: (error) => error });
-    if (cleanupError) {
+    if (cleanup.isErr()) {
       logger.warn("context snapshot input cleanup failed", {
         sessionId: input.sessionId,
         requestId,
-        ...formatTaggedErrorForLog(cleanupError),
+        ...formatTaggedErrorForLog(cleanup.error),
       });
     }
 
@@ -1354,14 +1338,10 @@ export async function startDiscordRequestRouter(
       lifecycleDeliveryPolicy,
     ),
   );
-  const lifecycleStartFailure = continueResult(lifecycleStarted, {
-    err: (error) => finishRouterSubscriptionStartFailure(error, startedSubscriptions),
-    ok: (subscription) => {
-      startedSubscriptions.push(subscription);
-      return null;
-    },
-  });
-  if (lifecycleStartFailure) return lifecycleStartFailure;
+  if (lifecycleStarted.isErr()) {
+    return finishRouterSubscriptionStartFailure(lifecycleStarted.error, startedSubscriptions);
+  }
+  startedSubscriptions.push(lifecycleStarted.value);
 
   const surfaceStarted = await adaptRouterSubscriptionStart(
     bus.subscribeTopic(
@@ -1428,14 +1408,10 @@ export async function startDiscordRequestRouter(
       surfaceDeliveryPolicy,
     ),
   );
-  const surfaceStartFailure = continueResult(surfaceStarted, {
-    err: (error) => finishRouterSubscriptionStartFailure(error, startedSubscriptions),
-    ok: (subscription) => {
-      startedSubscriptions.push(subscription);
-      return null;
-    },
-  });
-  if (surfaceStartFailure) return surfaceStartFailure;
+  if (surfaceStarted.isErr()) {
+    return finishRouterSubscriptionStartFailure(surfaceStarted.error, startedSubscriptions);
+  }
+  startedSubscriptions.push(surfaceStarted.value);
 
   const adapterStarted = await adaptRouterSubscriptionStart(
     bus.subscribeTopic(
@@ -1640,8 +1616,7 @@ export async function startDiscordRequestRouter(
                 sessionMode: mode,
                 modelOverride,
               });
-              const publishError = published.match({ ok: () => null, err: (error) => error });
-              if (publishError) return Result.err(publishError);
+              if (published.isErr()) return Result.err(published.error);
             }
 
             await reportContextTextCommand({
@@ -1865,14 +1840,10 @@ export async function startDiscordRequestRouter(
       adapterDeliveryPolicy,
     ),
   );
-  const adapterStartFailure = continueResult(adapterStarted, {
-    err: (error) => finishRouterSubscriptionStartFailure(error, startedSubscriptions),
-    ok: (subscription) => {
-      startedSubscriptions.unshift(subscription);
-      return null;
-    },
-  });
-  if (adapterStartFailure) return adapterStartFailure;
+  if (adapterStarted.isErr()) {
+    return finishRouterSubscriptionStartFailure(adapterStarted.error, startedSubscriptions);
+  }
+  startedSubscriptions.unshift(adapterStarted.value);
 
   /** Resolves to true when the user was asked to send the message again. */
   async function reportUnansweredMessage(
@@ -1936,8 +1907,7 @@ export async function startDiscordRequestRouter(
         sessionId: input.sessionId,
         sourceRequestId: existing.sourceRequestId,
       });
-      const flushError = flushed.match({ ok: () => null, err: (error) => error });
-      if (flushError) return Result.err(flushError);
+      if (flushed.isErr()) return Result.err(flushed.error);
     }
     enqueuePendingMentionReplyBatchImpl({
       pendingMentionReplyBatchBySession,
@@ -1976,17 +1946,14 @@ export async function startDiscordRequestRouter(
       channelId: input.sessionId,
       messageId: input.originMessageId,
     };
-    const origin = (await adapter.readMsg(originRef)).match({
-      ok: (message) => message,
-      err: () => null,
-    });
+    const origin = (await adapter.readMsg(originRef)).unwrapOr(null);
     if (origin?.session.platform !== "discord") return Result.ok("unavailable");
     const { parentChannelId, guildId } = origin.session;
 
     const transcript = params.transcriptStore?.getLatestTranscriptBySession?.({
       sessionId: input.sessionId,
     });
-    const history = transcript?.match({ ok: (value) => value, err: () => null });
+    const history = transcript?.unwrapOr(null);
     const skip = discordSkippedReply(
       params.transcriptStore,
       input.sessionId,
@@ -2006,7 +1973,7 @@ export async function startDiscordRequestRouter(
           messageId: input.originMessageId,
           projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
         })
-        .match({ ok: (value) => value, err: () => null });
+        .unwrapOr(null);
       wakeHistory.push(
         ...(projection?.canonicalMessages ?? [{ role: "user" as const, content: origin.text }]),
         ...skip.messages,
@@ -2016,7 +1983,7 @@ export async function startDiscordRequestRouter(
       blobStore: params.blobStore,
       messages: [...wakeHistory, { role: "user", content: input.promptText }],
     });
-    const bus = prepared.match({ ok: (value) => value, err: () => null });
+    const bus = prepared.unwrapOr(null);
     if (!bus) return Result.ok("unavailable");
 
     const isDm = guildId === undefined;
@@ -2073,10 +2040,7 @@ export async function startDiscordRequestRouter(
         modelOverride: batch.modelOverride,
         transformUserText: transformPendingUserText(item),
       });
-      const publishError = published.match({ ok: () => null, err: (error) => error });
-      if (publishError) {
-        return Result.err(publishError);
-      }
+      if (published.isErr()) return Result.err(published.error);
       batch.items.shift();
     }
 
@@ -2104,17 +2068,11 @@ export async function startDiscordRequestRouter(
       ref: last.msgRef,
       ingressMessages: last.ingressMessage ? [last.ingressMessage] : undefined,
     });
-    const { originMessage, originError } = originResult.match<{
-      originMessage: SurfaceMessage | null;
-      originError: RequestCompositionError | null;
-    }>({
-      ok: (message) => ({ originMessage: message, originError: null }),
-      err: (error) => ({ originMessage: null, originError: error }),
-    });
-    if (originError) {
+    if (originResult.isErr()) {
       restoreBatch();
-      return Result.err(requestPublishRoutingError(originError));
+      return Result.err(requestPublishRoutingError(originResult.error));
     }
+    const originMessage = originResult.value;
     const requestId = formatDiscordMessageRequestId({
       channelId: input.sessionId,
       messageId: last.msgRef.messageId,
@@ -2327,8 +2285,7 @@ export async function startDiscordRequestRouter(
         },
       },
     });
-    const publishError = published.match({ ok: () => null, err: (error) => error });
-    if (publishError) restoreBatch();
+    if (published.isErr()) restoreBatch();
     return published;
   }
 
@@ -3230,8 +3187,7 @@ export async function startDiscordRequestRouter(
               : undefined,
           ),
         });
-        const publishError = published.match({ ok: () => null, err: (error) => error });
-        if (publishError) return Result.err(publishError);
+        if (published.isErr()) return Result.err(published.error);
 
         // A failure must not repeat this event, because the steer went through. What stays in the
         // batch starts when the request ends.
@@ -3355,10 +3311,9 @@ export async function startDiscordRequestRouter(
       logger,
       input: requestInput,
     });
-    const publishError = published.match({ ok: () => null, err: (error) => error });
-    if (publishError) {
-      logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, publishError);
-      return Result.err(requestPublishRoutingError(publishError));
+    if (published.isErr()) {
+      logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, published.error);
+      return Result.err(requestPublishRoutingError(published.error));
     }
     if (markActive) {
       activeBySession.set(input.sessionId, {

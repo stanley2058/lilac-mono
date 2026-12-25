@@ -396,22 +396,6 @@ export class DiscordInvariantViolation extends TaggedError("DiscordInvariantViol
   readonly message: string;
 }> {}
 
-function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  const select = result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => adaptToolResultToHost(Result.err(error)),
-  });
-  return select();
-}
-
-function selectResultValueOr<T, E>(result: ResultType<T, E>, fallback: T): T {
-  const select = result.match<() => T>({
-    ok: (value) => () => value,
-    err: () => () => fallback,
-  });
-  return select();
-}
-
 function discordSessionRefResult(
   operation: SurfaceOperation,
   sessionRef: SessionRef,
@@ -494,9 +478,8 @@ function prepareDiscordSendResult(
   opts?: SendOpts,
 ): SurfaceOperationResult<DiscordSessionRef> {
   const discordRefResult = discordSessionRefResult("send-message", sessionRef);
-  const refError = discordRefResult.match({ ok: () => null, err: (error) => error });
-  if (refError) return Result.err(refError);
-  const discordRef = selectResultValue(discordRefResult);
+  if (discordRefResult.isErr()) return Result.err(discordRefResult.error);
+  const discordRef = discordRefResult.value;
   if (opts?.replyTo) {
     const nestedRef = discordNestedMsgRefResult({
       operation: "send-message",
@@ -504,8 +487,7 @@ function prepareDiscordSendResult(
       msgRef: opts.replyTo,
       refRole: "replyTo",
     });
-    const nestedRefError = nestedRef.match({ ok: () => null, err: (error) => error });
-    if (nestedRefError) return Result.err(nestedRefError);
+    if (nestedRef.isErr()) return Result.err(nestedRef.error);
   }
   const hasText = Boolean(input.text?.trim());
   if (!hasText && input.attachmentCount === 0 && input.actionCount === 0) {
@@ -995,7 +977,7 @@ export class DiscordAdapter
               }),
             )
           : Result.ok(next);
-        const msg = selectResultValueOr(fetched, null);
+        const msg = fetched.unwrapOr(null);
         if (!msg) return;
         await this.onMessageUpdate(msg);
       });
@@ -1011,7 +993,7 @@ export class DiscordAdapter
               }),
             )
           : Result.ok(deleted);
-        const msg = selectResultValueOr(fetched, null);
+        const msg = fetched.unwrapOr(null);
         await this.onMessageDelete(msg, deleted.id, deleted.channelId);
       });
     });
@@ -1026,7 +1008,7 @@ export class DiscordAdapter
               }),
             )
           : Result.ok(reaction);
-        const r = selectResultValueOr(fetched, null);
+        const r = fetched.unwrapOr(null);
         if (!r) return;
         await this.onReactionAdd(
           r.message,
@@ -1047,7 +1029,7 @@ export class DiscordAdapter
               }),
             )
           : Result.ok(reaction);
-        const r = selectResultValueOr(fetched, null);
+        const r = fetched.unwrapOr(null);
         if (!r) return;
         await this.onReactionRemove(
           r.message,
@@ -1151,17 +1133,16 @@ export class DiscordAdapter
 
   async listSessions(opts?: { limit?: number }): Promise<SurfaceOperationResult<SurfaceSession[]>> {
     const storeResult = this.storeResult();
-    const storeError = storeResult.match({ ok: () => null, err: (error) => error });
-    if (storeError) {
+    if (storeResult.isErr()) {
       return Result.err(
         new SurfaceUnavailable({
           platform: "discord",
           operation: "list-sessions",
-          message: storeError.message,
+          message: storeResult.error.message,
         }),
       );
     }
-    const store = selectResultValue(storeResult);
+    const store = storeResult.value;
     const sessions = store.listSessions(opts?.limit);
     return Result.ok(
       sessions.map((s) => ({
@@ -1286,7 +1267,7 @@ export class DiscordAdapter
         catch: captureNullSurfaceFallback,
       }),
     );
-    const ch = client.channels.cache.get(channelId) ?? selectResultValueOr(fetched, null);
+    const ch = client.channels.cache.get(channelId) ?? fetched.unwrapOr(null);
     if (!ch || !("messages" in ch) || !ch.messages?.cache) return;
 
     if (input.msgRef && input.msgRef.platform === "discord") {
@@ -1322,7 +1303,7 @@ export class DiscordAdapter
         catch: captureNullSurfaceFallback,
       }),
     );
-    const ch = selectResultValueOr(fetched, null);
+    const ch = fetched.unwrapOr(null);
     if (!ch) return null;
 
     return { guildId: "guildId" in ch ? ch.guildId : null, parentChannelId: threadParentId(ch) };
@@ -1337,9 +1318,8 @@ export class DiscordAdapter
     >
   > {
     const refResult = discordSessionRefResult("start-output", sessionRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
-    const discordRef = selectResultValue(refResult);
+    if (refResult.isErr()) return Result.err(refResult.error);
+    const discordRef = refResult.value;
     if (opts?.replyTo) {
       const reply = discordNestedMsgRefResult({
         operation: "start-output",
@@ -1347,8 +1327,7 @@ export class DiscordAdapter
         msgRef: opts.replyTo,
         refRole: "replyTo",
       });
-      const replyError = reply.match({ ok: () => null, err: (error) => error });
-      if (replyError) return Result.err(replyError);
+      if (reply.isErr()) return Result.err(reply.error);
     }
     if (opts?.resumeAt) {
       const resume = discordNestedMsgRefResult({
@@ -1357,22 +1336,20 @@ export class DiscordAdapter
         msgRef: opts.resumeAt,
         refRole: "resumeAt",
       });
-      const resumeError = resume.match({ ok: () => null, err: (error) => error });
-      if (resumeError) return Result.err(resumeError);
+      if (resume.isErr()) return Result.err(resume.error);
     }
     const cfg = this.cfg;
     const clientResult = this.clientResult();
-    const clientError = clientResult.match({ ok: () => null, err: (error) => error });
-    if (clientError) {
+    if (clientResult.isErr()) {
       return Result.err(
         new SurfaceUnavailable({
           platform: "discord",
           operation: "start-output",
-          message: clientError.message,
+          message: clientResult.error.message,
         }),
       );
     }
-    const client = selectResultValue(clientResult);
+    const client = clientResult.value;
     if (!cfg) {
       return Result.err(
         new SurfaceUnavailable({
@@ -1421,21 +1398,19 @@ export class DiscordAdapter
     >
   > {
     const refResult = discordSessionRefResult("start-typing", sessionRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
+    if (refResult.isErr()) return Result.err(refResult.error);
     const clientResult = this.clientResult();
-    const clientError = clientResult.match({ ok: () => null, err: (error) => error });
-    if (clientError) {
+    if (clientResult.isErr()) {
       return Result.err(
         new SurfaceUnavailable({
           platform: "discord",
           operation: "start-typing",
-          message: clientError.message,
+          message: clientResult.error.message,
         }),
       );
     }
-    const client = selectResultValue(clientResult);
-    const discordRef = selectResultValue(refResult);
+    const client = clientResult.value;
+    const discordRef = refResult.value;
 
     // Discord typing indicators last ~10s; refresh a bit earlier.
     const REFRESH_MS = 8000;
@@ -1457,17 +1432,16 @@ export class DiscordAdapter
       const fetched = await captureDiscordOperation("start-typing", () =>
         client.channels.fetch(discordRef.channelId),
       );
-      const fetchError = fetched.match({ ok: () => null, err: (error) => error });
-      if (fetchError) {
+      if (fetched.isErr()) {
         this.logger.warn(
           "surface typing indicator unavailable",
-          formatTaggedErrorForLog(fetchError),
+          formatTaggedErrorForLog(fetched.error),
         );
         return;
       }
       if (stopped) return;
 
-      const ch = selectResultValue(fetched);
+      const ch = fetched.value;
       const sendTyping = ch && "sendTyping" in ch ? ch.sendTyping : null;
       if (!sendTyping) {
         this.logger.warn("surface typing indicator unavailable", {
@@ -1493,11 +1467,10 @@ export class DiscordAdapter
       };
 
       const initial = await captureDiscordOperation("start-typing", () => sendTyping.call(ch));
-      const initialError = initial.match({ ok: () => null, err: (error) => error });
-      if (initialError) {
+      if (initial.isErr()) {
         this.logger.warn(
           "surface typing indicator unavailable",
-          formatTaggedErrorForLog(initialError),
+          formatTaggedErrorForLog(initial.error),
         );
         return;
       }
@@ -1531,8 +1504,7 @@ export class DiscordAdapter
     opts?: SendOpts,
   ): Promise<SurfaceOperationResult<MsgRef>> {
     const color = discordAccentColorResult("send-message", content.accentColor);
-    const colorError = color.match({ ok: () => null, err: (error) => error });
-    if (colorError) return Result.err(colorError);
+    if (color.isErr()) return Result.err(color.error);
     const prepared = prepareDiscordSendResult(
       sessionRef,
       {
@@ -1542,24 +1514,22 @@ export class DiscordAdapter
       },
       opts,
     );
-    const prepareError = prepared.match({ ok: () => null, err: (error) => error });
-    if (prepareError) return Result.err(prepareError);
-    const discordRef = selectResultValue(prepared);
+    if (prepared.isErr()) return Result.err(prepared.error);
+    const discordRef = prepared.value;
     await this.reloadCoreConfigIfNeeded();
 
     const cfg = this.cfg;
     const clientResult = this.clientResult();
-    const clientError = clientResult.match({ ok: () => null, err: (error) => error });
-    if (clientError) {
+    if (clientResult.isErr()) {
       return Result.err(
         new SurfaceUnavailable({
           platform: "discord",
           operation: "send-message",
-          message: clientError.message,
+          message: clientResult.error.message,
         }),
       );
     }
-    const client = selectResultValue(clientResult);
+    const client = clientResult.value;
     const markdownTableRender = resolveMarkdownTableRenderOptions(cfg);
     const markdownMathRender = resolveMarkdownMathRenderOptions(cfg);
 
@@ -1569,9 +1539,8 @@ export class DiscordAdapter
       const fetched = await captureDiscordOperation("send-message", () =>
         client.channels.fetch(discordRef.channelId),
       );
-      const fetchError = fetched.match({ ok: () => null, err: (error) => error });
-      if (fetchError) return Result.err(fetchError);
-      const channel = selectResultValue(fetched);
+      if (fetched.isErr()) return Result.err(fetched.error);
+      const channel = fetched.value;
       if (!channel || !("send" in channel)) {
         return Result.err(
           new SurfaceMessageNotFound({
@@ -1582,14 +1551,13 @@ export class DiscordAdapter
         );
       }
       const components = buildDiscordActionComponentsResult(content.actions);
-      const componentError = components.match({ ok: () => null, err: (error) => error });
-      if (componentError) {
+      if (components.isErr()) {
         return Result.err(
           new SurfaceInvalidInput({
             platform: "discord",
             operation: "send-message",
             field: "content.actions",
-            message: componentError.message,
+            message: components.error.message,
           }),
         );
       }
@@ -1601,7 +1569,7 @@ export class DiscordAdapter
       const sent = await captureDiscordOperation("send-message", async () =>
         channel.send({
           embeds: [embed],
-          components: selectResultValue(components),
+          components: components.value,
           files: content.attachments?.map((attachment) => ({
             attachment: Buffer.from(attachment.bytes),
             name: attachment.filename,
@@ -1795,9 +1763,8 @@ export class DiscordAdapter
 
   async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
     const refResult = discordMsgRefResult("read-message", msgRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
-    const discordRef = selectResultValue(refResult);
+    if (refResult.isErr()) return Result.err(refResult.error);
+    const discordRef = refResult.value;
 
     const fetched = await captureDiscordOperation("read-message", () =>
       this.fetchRequestScopedDiscordMessage({
@@ -1805,24 +1772,22 @@ export class DiscordAdapter
         messageId: discordRef.messageId,
       }),
     );
-    const fetchError = fetched.match({ ok: () => null, err: (error) => error });
-    if (fetchError) return Result.err(fetchError);
-    const msg = selectResultValue(fetched);
+    if (fetched.isErr()) return Result.err(fetched.error);
+    const msg = fetched.value;
 
     if (!msg) return Result.ok(null);
 
     const projected = this.toSurfaceMessageFromDiscordMessageResult(msg);
-    const projectionError = projected.match({ ok: () => null, err: (error) => error });
-    if (projectionError) {
+    if (projected.isErr()) {
       return Result.err(
         new SurfaceUnavailable({
           platform: "discord",
           operation: "read-message",
-          message: projectionError.message,
+          message: projected.error.message,
         }),
       );
     }
-    return Result.ok(selectResultValue(projected));
+    return Result.ok(projected.value);
   }
 
   async listMsg(
@@ -1830,9 +1795,8 @@ export class DiscordAdapter
     opts?: LimitOpts,
   ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
     const refResult = discordSessionRefResult("list-messages", sessionRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
-    const discordRef = selectResultValue(refResult);
+    if (refResult.isErr()) return Result.err(refResult.error);
+    const discordRef = refResult.value;
 
     const limit = Math.min(200, Math.max(1, opts?.limit ?? 50));
 
@@ -1844,48 +1808,43 @@ export class DiscordAdapter
         afterMessageId: opts?.afterMessageId,
       }),
     );
-    const listError = listed.match({ ok: () => null, err: (error) => error });
-    if (listError) return Result.err(listError);
-    const messages = selectResultValue(listed);
+    if (listed.isErr()) return Result.err(listed.error);
+    const messages = listed.value;
 
     const projected: SurfaceMessage[] = [];
     for (const message of messages) {
       const result = this.toSurfaceMessageFromDiscordMessageResult(message);
-      const projectionError = result.match({ ok: () => null, err: (error) => error });
-      if (projectionError) {
+      if (result.isErr()) {
         return Result.err(
           new SurfaceUnavailable({
             platform: "discord",
             operation: "list-messages",
-            message: projectionError.message,
+            message: result.error.message,
           }),
         );
       }
-      projected.push(selectResultValue(result));
+      projected.push(result.value);
     }
     return Result.ok(projected);
   }
 
   async editMsg(msgRef: MsgRef, content: ContentOpts): Promise<SurfaceOperationResult<void>> {
     const color = discordAccentColorResult("edit-message", content.accentColor);
-    const colorError = color.match({ ok: () => null, err: (error) => error });
-    if (colorError) return Result.err(colorError);
+    if (color.isErr()) return Result.err(color.error);
     const refResult = discordMsgRefResult("edit-message", msgRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
+    if (refResult.isErr()) return Result.err(refResult.error);
     const clientResult = this.clientResult();
-    const clientError = clientResult.match({ ok: () => null, err: (error) => error });
-    if (clientError) {
+    if (clientResult.isErr()) {
       return Result.err(
         new SurfaceUnavailable({
           platform: "discord",
           operation: "edit-message",
-          message: clientError.message,
+          message: clientResult.error.message,
         }),
       );
     }
-    const client = selectResultValue(clientResult);
-    const discordRef = selectResultValue(refResult);
+    const client = clientResult.value;
+    const discordRef = refResult.value;
     if (!client.user) {
       return Result.err(
         new SurfaceUnavailable({
@@ -1899,9 +1858,8 @@ export class DiscordAdapter
     const channelResult = await captureDiscordOperation("edit-message", () =>
       client.channels.fetch(discordRef.channelId),
     );
-    const channelError = channelResult.match({ ok: () => null, err: (error) => error });
-    if (channelError) return Result.err(channelError);
-    const channel = selectResultValue(channelResult);
+    if (channelResult.isErr()) return Result.err(channelResult.error);
+    const channel = channelResult.value;
     if (!channel || !("messages" in channel) || !channel.messages?.fetch) {
       return Result.err(
         new SurfaceMessageNotFound({
@@ -1916,9 +1874,8 @@ export class DiscordAdapter
     const messageResult = await captureDiscordOperation("edit-message", () =>
       channel.messages.fetch({ message: discordRef.messageId }),
     );
-    const messageError = messageResult.match({ ok: () => null, err: (error) => error });
-    if (messageError) return Result.err(messageError);
-    const msg = selectResultValue(messageResult);
+    if (messageResult.isErr()) return Result.err(messageResult.error);
+    const msg = messageResult.value;
 
     const raw = content.text ?? "";
     const rewritten = this.entityMapper?.rewriteOutgoingText(raw) ?? raw;
@@ -1928,33 +1885,31 @@ export class DiscordAdapter
       embedCount: msg.embeds.length,
       content: msg.content,
     });
-    const editTargetError = editTarget.match({ ok: () => null, err: (error) => error });
-    if (editTargetError) {
+    if (editTarget.isErr()) {
       return Result.err(
         new SurfacePermissionDenied({
           platform: "discord",
           operation: "edit-message",
-          message: editTargetError.message,
+          message: editTarget.error.message,
         }),
       );
     }
 
     const componentsResult =
       content.actions === undefined
-        ? undefined
+        ? Result.ok(undefined)
         : buildDiscordActionComponentsResult(content.actions);
-    const componentError = componentsResult?.match({ ok: () => null, err: (error) => error });
-    if (componentError) {
+    if (componentsResult.isErr()) {
       return Result.err(
         new SurfaceInvalidInput({
           platform: "discord",
           operation: "edit-message",
           field: "content.actions",
-          message: componentError.message,
+          message: componentsResult.error.message,
         }),
       );
     }
-    const components = componentsResult ? selectResultValue(componentsResult) : undefined;
+    const components = componentsResult.value;
     const attachmentEdit =
       content.attachments === undefined
         ? {}
@@ -1966,7 +1921,7 @@ export class DiscordAdapter
             })),
           };
 
-    if (selectResultValue(editTarget) === "content") {
+    if (editTarget.value === "content") {
       const edited = await captureDiscordOperation("edit-message", () =>
         msg.edit({ content: rewritten, components, ...attachmentEdit }),
       );
@@ -1998,28 +1953,25 @@ export class DiscordAdapter
 
   async deleteMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<void>> {
     const refResult = discordMsgRefResult("delete-message", msgRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
+    if (refResult.isErr()) return Result.err(refResult.error);
     const clientResult = this.clientResult();
-    const clientError = clientResult.match({ ok: () => null, err: (error) => error });
-    if (clientError) {
+    if (clientResult.isErr()) {
       return Result.err(
         new SurfaceUnavailable({
           platform: "discord",
           operation: "delete-message",
-          message: clientError.message,
+          message: clientResult.error.message,
         }),
       );
     }
-    const client = selectResultValue(clientResult);
-    const discordRef = selectResultValue(refResult);
+    const client = clientResult.value;
+    const discordRef = refResult.value;
 
     const fetched = await captureDiscordOperation("delete-message", () =>
       client.channels.fetch(discordRef.channelId),
     );
-    const fetchError = fetched.match({ ok: () => null, err: (error) => error });
-    if (fetchError) return Result.err(fetchError);
-    const channel = selectResultValue(fetched);
+    if (fetched.isErr()) return Result.err(fetched.error);
+    const channel = fetched.value;
     if (!channel || !("messages" in channel) || !channel.messages?.delete) {
       return Result.err(
         new SurfaceMessageNotFound({
@@ -2041,9 +1993,8 @@ export class DiscordAdapter
     opts?: LimitOpts,
   ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
     const refResult = discordMsgRefResult("get-reply-context", msgRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
-    const discordRef = selectResultValue(refResult);
+    if (refResult.isErr()) return Result.err(refResult.error);
+    const discordRef = refResult.value;
 
     const limit = Math.min(100, Math.max(1, opts?.limit ?? 20));
 
@@ -2054,24 +2005,22 @@ export class DiscordAdapter
         aroundMessageId: discordRef.messageId,
       }),
     );
-    const listError = listed.match({ ok: () => null, err: (error) => error });
-    if (listError) return Result.err(listError);
-    const messages = selectResultValue(listed);
+    if (listed.isErr()) return Result.err(listed.error);
+    const messages = listed.value;
 
     const projected: SurfaceMessage[] = [];
     for (const message of messages) {
       const result = this.toSurfaceMessageFromDiscordMessageResult(message);
-      const projectionError = result.match({ ok: () => null, err: (error) => error });
-      if (projectionError) {
+      if (result.isErr()) {
         return Result.err(
           new SurfaceUnavailable({
             platform: "discord",
             operation: "get-reply-context",
-            message: projectionError.message,
+            message: result.error.message,
           }),
         );
       }
-      projected.push(selectResultValue(result));
+      projected.push(result.value);
     }
     return Result.ok(
       projected.sort((a, b) => {
@@ -2086,9 +2035,8 @@ export class DiscordAdapter
     opts?: SurfaceReplyChainPlanOptions,
   ): Promise<SurfaceOperationResult<readonly MsgRef[]>> {
     const refResult = discordMsgRefResult("plan-reply-chain", msgRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
-    msgRef = selectResultValue(refResult);
+    if (refResult.isErr()) return Result.err(refResult.error);
+    msgRef = refResult.value;
 
     const maxDepth = Math.min(100, Math.max(1, Math.floor(opts?.maxDepth ?? 20)));
 
@@ -2108,9 +2056,8 @@ export class DiscordAdapter
         channelId: currentChannelId,
         messageId: currentMessageId,
       });
-      const relationError = relation.match({ ok: () => null, err: (error) => error });
-      if (relationError) return Result.err(relationError);
-      const rel = selectResultValue(relation);
+      if (relation.isErr()) return Result.err(relation.error);
+      const rel = relation.value;
 
       if (!rel) {
         if (depth === 0) {
@@ -2146,16 +2093,14 @@ export class DiscordAdapter
     opts?: SurfaceMergeBlockPlanOptions,
   ): Promise<SurfaceOperationResult<readonly MsgRef[]>> {
     const refResult = discordMsgRefResult("plan-merge-block", msgRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
-    msgRef = selectResultValue(refResult);
+    if (refResult.isErr()) return Result.err(refResult.error);
+    msgRef = refResult.value;
 
     const lookbackLimit = Math.min(200, Math.max(5, Math.floor(opts?.lookbackLimit ?? 50)));
 
     const relationResult = await this.ensureMessageRelation("plan-merge-block", msgRef);
-    const relationError = relationResult.match({ ok: () => null, err: (error) => error });
-    if (relationError) return Result.err(relationError);
-    const relation = selectResultValue(relationResult);
+    if (relationResult.isErr()) return Result.err(relationResult.error);
+    const relation = relationResult.value;
     if (!relation) return Result.ok([msgRef]);
     const store = this.store;
     if (!store) {
@@ -2226,8 +2171,7 @@ export class DiscordAdapter
 
   async addReaction(msgRef: MsgRef, reaction: string): Promise<SurfaceOperationResult<void>> {
     const refResult = discordMsgRefResult("add-reaction", msgRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
+    if (refResult.isErr()) return Result.err(refResult.error);
     if (!reaction.trim()) {
       return Result.err(
         new SurfaceInvalidInput({
@@ -2239,25 +2183,23 @@ export class DiscordAdapter
       );
     }
     const clientResult = this.clientResult();
-    const clientError = clientResult.match({ ok: () => null, err: (error) => error });
-    if (clientError) {
+    if (clientResult.isErr()) {
       return Result.err(
         new SurfaceUnavailable({
           platform: "discord",
           operation: "add-reaction",
-          message: clientError.message,
+          message: clientResult.error.message,
         }),
       );
     }
-    const client = selectResultValue(clientResult);
-    const discordRef = selectResultValue(refResult);
+    const client = clientResult.value;
+    const discordRef = refResult.value;
 
     const fetched = await captureDiscordOperation("add-reaction", () =>
       client.channels.fetch(discordRef.channelId),
     );
-    const fetchError = fetched.match({ ok: () => null, err: (error) => error });
-    if (fetchError) return Result.err(fetchError);
-    const channel = selectResultValue(fetched);
+    if (fetched.isErr()) return Result.err(fetched.error);
+    const channel = fetched.value;
     if (!channel || !("messages" in channel) || !channel.messages?.react) {
       return Result.err(
         new SurfaceMessageNotFound({
@@ -2275,8 +2217,7 @@ export class DiscordAdapter
 
   async removeReaction(msgRef: MsgRef, reaction: string): Promise<SurfaceOperationResult<void>> {
     const refResult = discordMsgRefResult("remove-reaction", msgRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
+    if (refResult.isErr()) return Result.err(refResult.error);
     if (!reaction.trim()) {
       return Result.err(
         new SurfaceInvalidInput({
@@ -2288,25 +2229,23 @@ export class DiscordAdapter
       );
     }
     const clientResult = this.clientResult();
-    const clientError = clientResult.match({ ok: () => null, err: (error) => error });
-    if (clientError) {
+    if (clientResult.isErr()) {
       return Result.err(
         new SurfaceUnavailable({
           platform: "discord",
           operation: "remove-reaction",
-          message: clientError.message,
+          message: clientResult.error.message,
         }),
       );
     }
-    const client = selectResultValue(clientResult);
-    const discordRef = selectResultValue(refResult);
+    const client = clientResult.value;
+    const discordRef = refResult.value;
 
     const fetched = await captureDiscordOperation("remove-reaction", () =>
       client.channels.fetch(discordRef.channelId),
     );
-    const fetchError = fetched.match({ ok: () => null, err: (error) => error });
-    if (fetchError) return Result.err(fetchError);
-    const channel = selectResultValue(fetched);
+    if (fetched.isErr()) return Result.err(fetched.error);
+    const channel = fetched.value;
     if (!channel || !("messages" in channel) || !channel.messages?.fetch) {
       return Result.err(
         new SurfaceMessageNotFound({
@@ -2319,27 +2258,24 @@ export class DiscordAdapter
     const message = await captureDiscordOperation("remove-reaction", () =>
       channel.messages.fetch({ message: discordRef.messageId }),
     );
-    const messageError = message.match({ ok: () => null, err: (error) => error });
-    if (messageError) return Result.err(messageError);
-    const cachedReaction = selectResultValue(message).reactions.resolve(reaction);
+    if (message.isErr()) return Result.err(message.error);
+    const cachedReaction = message.value.reactions.resolve(reaction);
     if (cachedReaction) return removeDiscordReaction(cachedReaction);
     // A REST reaction add leaves the cached message unchanged until the gateway event lands,
     // so only a fresh read can show the reaction is really absent.
     const refreshed = await captureDiscordOperation("remove-reaction", () =>
       channel.messages.fetch({ message: discordRef.messageId, force: true }),
     );
-    const refreshError = refreshed.match({ ok: () => null, err: (error) => error });
-    if (refreshError) return Result.err(refreshError);
-    const refreshedReaction = selectResultValue(refreshed).reactions.resolve(reaction);
+    if (refreshed.isErr()) return Result.err(refreshed.error);
+    const refreshedReaction = refreshed.value.reactions.resolve(reaction);
     if (!refreshedReaction) return Result.ok(undefined);
     return removeDiscordReaction(refreshedReaction);
   }
 
   async listReactions(msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>> {
     const refResult = discordMsgRefResult("list-reactions", msgRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
-    const discordRef = selectResultValue(refResult);
+    if (refResult.isErr()) return Result.err(refResult.error);
+    const discordRef = refResult.value;
 
     const fetched = await captureDiscordOperation("list-reactions", () =>
       this.fetchRequestScopedDiscordMessage({
@@ -2347,9 +2283,8 @@ export class DiscordAdapter
         messageId: discordRef.messageId,
       }),
     );
-    const fetchError = fetched.match({ ok: () => null, err: (error) => error });
-    if (fetchError) return Result.err(fetchError);
-    const msg = selectResultValue(fetched);
+    if (fetched.isErr()) return Result.err(fetched.error);
+    const msg = fetched.value;
     if (!msg) {
       return Result.err(
         new SurfaceMessageNotFound({
@@ -2371,21 +2306,19 @@ export class DiscordAdapter
     msgRef: MsgRef,
   ): Promise<SurfaceOperationResult<SurfaceReactionDetail[]>> {
     const refResult = discordMsgRefResult("list-reaction-details", msgRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
+    if (refResult.isErr()) return Result.err(refResult.error);
     const storeResult = this.storeResult();
-    const storeError = storeResult.match({ ok: () => null, err: (error) => error });
-    if (storeError) {
+    if (storeResult.isErr()) {
       return Result.err(
         new SurfaceUnavailable({
           platform: "discord",
           operation: "list-reaction-details",
-          message: storeError.message,
+          message: storeResult.error.message,
         }),
       );
     }
-    const discordRef = selectResultValue(refResult);
-    const store = selectResultValue(storeResult);
+    const discordRef = refResult.value;
+    const store = storeResult.value;
 
     const fetched = await captureDiscordOperation("list-reaction-details", () =>
       this.fetchDiscordMessage({
@@ -2393,9 +2326,8 @@ export class DiscordAdapter
         messageId: discordRef.messageId,
       }),
     );
-    const fetchError = fetched.match({ ok: () => null, err: (error) => error });
-    if (fetchError) return Result.err(fetchError);
-    const msg = selectResultValue(fetched);
+    if (fetched.isErr()) return Result.err(fetched.error);
+    const msg = fetched.value;
     if (!msg) {
       return Result.err(
         new SurfaceMessageNotFound({
@@ -2417,10 +2349,9 @@ export class DiscordAdapter
       const users = await this.fetchAllReactionUsers("list-reaction-details", reaction, {
         maxUsers: 1000,
       });
-      const userError = users.match({ ok: () => null, err: (error) => error });
-      if (userError) return Result.err(userError);
+      if (users.isErr()) return Result.err(users.error);
 
-      const list = [...selectResultValue(users).values()]
+      const list = [...users.value.values()]
         .map((u) => {
           const cached = store.getUserName(u.id);
           const cachedName =
@@ -2460,9 +2391,8 @@ export class DiscordAdapter
     opts?: { limit?: number },
   ): Promise<SurfaceOperationResult<SurfaceSessionParticipantsResult>> {
     const refResult = discordSessionRefResult("list-session-participants", sessionRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
-    const discordRef = selectResultValue(refResult);
+    if (refResult.isErr()) return Result.err(refResult.error);
+    const discordRef = refResult.value;
 
     const cfg = this.cfg;
     const client = this.client;
@@ -2480,9 +2410,8 @@ export class DiscordAdapter
     const fetched = await captureDiscordOperation("list-session-participants", () =>
       client.channels.fetch(discordRef.channelId),
     );
-    const fetchError = fetched.match({ ok: () => null, err: (error) => error });
-    if (fetchError) return Result.err(fetchError);
-    const ch = selectResultValue(fetched);
+    if (fetched.isErr()) return Result.err(fetched.error);
+    const ch = fetched.value;
     if (!ch) {
       return Result.err(
         new SurfaceMessageNotFound({
@@ -2519,9 +2448,8 @@ export class DiscordAdapter
             cache: false,
           }),
         );
-        const memberError = fetchedMembers.match({ ok: () => null, err: (error) => error });
-        if (memberError) return Result.err(memberError);
-        const members = selectResultValue(fetchedMembers);
+        if (fetchedMembers.isErr()) return Result.err(fetchedMembers.error);
+        const members = fetchedMembers.value;
         if (members.size === 0) break;
 
         for (const threadMember of members.values()) {
@@ -2568,9 +2496,8 @@ export class DiscordAdapter
       const listed = await captureDiscordOperation("list-session-participants", () =>
         guild.members.list({ limit: pageLimit, ...(after ? { after } : {}), cache: false }),
       );
-      const listError = listed.match({ ok: () => null, err: (error) => error });
-      if (listError) return Result.err(listError);
-      const page = selectResultValue(listed);
+      if (listed.isErr()) return Result.err(listed.error);
+      const page = listed.value;
 
       if (page.size === 0) {
         exhausted = true;
@@ -2694,9 +2621,8 @@ export class DiscordAdapter
       const fetched = await captureDiscordOperation(operation, () =>
         reaction.users.fetch({ limit: pageLimit, ...(after ? { after } : {}) }),
       );
-      const fetchError = fetched.match({ ok: () => null, err: (error) => error });
-      if (fetchError) return Result.err(fetchError);
-      const res = selectResultValue(fetched);
+      if (fetched.isErr()) return Result.err(fetched.error);
+      const res = fetched.value;
       if (res.size === 0) break;
 
       for (const u of res.values()) {
@@ -2743,9 +2669,8 @@ export class DiscordAdapter
     upToMsgRef?: MsgRef,
   ): Promise<SurfaceOperationResult<void>> {
     const refResult = discordSessionRefResult("mark-read", sessionRef);
-    const refError = refResult.match({ ok: () => null, err: (error) => error });
-    if (refError) return Result.err(refError);
-    const discordRef = selectResultValue(refResult);
+    if (refResult.isErr()) return Result.err(refResult.error);
+    const discordRef = refResult.value;
     let discordUpToRef: DiscordMsgRef | undefined;
     if (upToMsgRef) {
       const upToResult = discordNestedMsgRefResult({
@@ -2754,22 +2679,20 @@ export class DiscordAdapter
         msgRef: upToMsgRef,
         refRole: "upToMsgRef",
       });
-      const upToError = upToResult.match({ ok: () => null, err: (error) => error });
-      if (upToError) return Result.err(upToError);
-      discordUpToRef = selectResultValue(upToResult);
+      if (upToResult.isErr()) return Result.err(upToResult.error);
+      discordUpToRef = upToResult.value;
     }
     const storeResult = this.storeResult();
-    const storeError = storeResult.match({ ok: () => null, err: (error) => error });
-    if (storeError) {
+    if (storeResult.isErr()) {
       return Result.err(
         new SurfaceUnavailable({
           platform: "discord",
           operation: "mark-read",
-          message: storeError.message,
+          message: storeResult.error.message,
         }),
       );
     }
-    const store = selectResultValue(storeResult);
+    const store = storeResult.value;
 
     if (discordUpToRef) {
       const fetched = await captureDiscordOperation("mark-read", () =>
@@ -2778,9 +2701,8 @@ export class DiscordAdapter
           messageId: discordUpToRef.messageId,
         }),
       );
-      const fetchError = fetched.match({ ok: () => null, err: (error) => error });
-      if (fetchError) return Result.err(fetchError);
-      const msg = selectResultValue(fetched);
+      if (fetched.isErr()) return Result.err(fetched.error);
+      const msg = fetched.value;
 
       if (!msg) {
         return Result.err(
@@ -2803,9 +2725,8 @@ export class DiscordAdapter
     const fetchedLatest = await captureDiscordOperation("mark-read", () =>
       this.fetchLatestDiscordMessage(discordRef.channelId),
     );
-    const fetchLatestError = fetchedLatest.match({ ok: () => null, err: (error) => error });
-    if (fetchLatestError) return Result.err(fetchLatestError);
-    const latest = selectResultValue(fetchedLatest);
+    if (fetchedLatest.isErr()) return Result.err(fetchedLatest.error);
+    const latest = fetchedLatest.value;
     if (!latest) return Result.ok(undefined);
     store.setReadState({
       channelId: discordRef.channelId,
@@ -2856,8 +2777,7 @@ export class DiscordAdapter
     if (existing) return Result.ok(existing);
 
     const read = await this.readMsg(msgRef);
-    const readError = read.match({ ok: () => null, err: (error) => error });
-    if (readError) return Result.err(readError);
+    if (read.isErr()) return Result.err(read.error);
 
     return Result.ok(store.getMessageRelation(msgRef.channelId, msgRef.messageId));
   }
@@ -3036,17 +2956,13 @@ export class DiscordAdapter
   ): Promise<SurfaceOperationResult<void>> {
     const content = discordQuestionInteractionContent(update);
     const componentsResult = buildDiscordActionComponentsResult(content.actions ?? []);
-    const componentError = componentsResult.match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (componentError) {
+    if (componentsResult.isErr()) {
       return Result.err(
         new SurfaceInvalidInput({
           platform: "discord",
           operation: "edit-message",
           field: "content.actions",
-          message: componentError.message,
+          message: componentsResult.error.message,
         }),
       );
     }
@@ -3059,7 +2975,7 @@ export class DiscordAdapter
     const updated = await captureDiscordOperation("edit-message", () =>
       interaction.update({
         embeds: [embed],
-        components: selectResultValue(componentsResult),
+        components: componentsResult.value,
       }),
     );
     return updated.map(() => undefined);
@@ -3508,11 +3424,10 @@ export class DiscordAdapter
     const globalSync = await captureExternalCall("application.commands.set", () =>
       app.commands.set(desired),
     );
-    const globalSyncError = globalSync.match({ ok: () => null, err: (error) => error });
-    if (globalSyncError) {
+    if (globalSync.isErr()) {
       syncFailed = true;
       this.logger.error("slash command sync failed", {
-        ...formatTaggedErrorForLog(globalSyncError),
+        ...formatTaggedErrorForLog(globalSync.error),
       });
     } else {
       this.logger.debug("slash command scope synced", {
@@ -3525,39 +3440,36 @@ export class DiscordAdapter
     const fetchedGuilds = await captureExternalCall("client.guilds.fetch", () =>
       client.guilds.fetch(),
     );
-    const fetchGuildsError = fetchedGuilds.match({ ok: () => null, err: (error) => error });
-    if (fetchGuildsError) {
+    if (fetchedGuilds.isErr()) {
       syncFailed = true;
       this.logger.error("guild slash command discovery failed", {
-        ...formatTaggedErrorForLog(fetchGuildsError),
+        ...formatTaggedErrorForLog(fetchedGuilds.error),
       });
     }
-    const guilds = selectResultValueOr(fetchedGuilds, null);
+    const guilds = fetchedGuilds.unwrapOr(null);
     const guildIds = guilds ? [...guilds.keys()] : [];
     for (const guildId of guildIds) {
       const fetchedGuild = await captureExternalCall("client.guilds.fetch", () =>
         client.guilds.fetch(guildId),
       );
-      const fetchGuildError = fetchedGuild.match({ ok: () => null, err: (error) => error });
-      if (fetchGuildError) {
+      if (fetchedGuild.isErr()) {
         syncFailed = true;
         this.logger.error("guild slash command sync failed", {
           guildId,
-          ...formatTaggedErrorForLog(fetchGuildError),
+          ...formatTaggedErrorForLog(fetchedGuild.error),
         });
         continue;
       }
-      const guild = selectResultValue(fetchedGuild);
+      const guild = fetchedGuild.value;
 
       const guildSync = await captureExternalCall("guild.commands.set", () =>
         guild.commands.set([]),
       );
-      const guildSyncError = guildSync.match({ ok: () => null, err: (error) => error });
-      if (guildSyncError) {
+      if (guildSync.isErr()) {
         syncFailed = true;
         this.logger.error("guild slash command sync failed", {
           guildId,
-          ...formatTaggedErrorForLog(guildSyncError),
+          ...formatTaggedErrorForLog(guildSync.error),
         });
       } else {
         this.logger.debug("slash command scope synced", {
@@ -3621,7 +3533,7 @@ export class DiscordAdapter
         catch: captureNullSurfaceFallback,
       }),
     );
-    const sub = selectResultValueOr(subcommand, null);
+    const sub = subcommand.unwrapOr(null);
 
     if (sub === "divider") {
       const label = interaction.options.getString("label");
@@ -3650,11 +3562,10 @@ export class DiscordAdapter
         "channel.send-divider",
         async () => await ch.send({ content, allowedMentions: { parse: [] } }),
       );
-      const sendError = sent.match({ ok: () => null, err: (error) => error });
-      if (sendError) {
+      if (sent.isErr()) {
         await tryEditOrReplyEphemeral(
           interaction,
-          `Failed to insert divider: ${sendError.message}`,
+          `Failed to insert divider: ${sent.error.message}`,
         );
         return;
       }
@@ -3683,29 +3594,27 @@ export class DiscordAdapter
       ),
       prompt: interaction.options.getString(CUSTOM_COMMAND_PROMPT_ARG_KEY),
     }));
-    const prepareError = preparedArgs.match({ ok: () => null, err: (error) => error });
-    if (prepareError) {
+    if (preparedArgs.isErr()) {
       await tryEditOrReplyEphemeral(
         interaction,
-        `Failed to run custom command: ${prepareError.message}`,
+        `Failed to run custom command: ${preparedArgs.error.message}`,
       );
       return;
     }
-    const args = selectResultValue(preparedArgs);
+    const args = preparedArgs.value;
     const parsedResult = customCommands.parseSlash({
       name: custom.def.name,
       rawArgs: args.rawArgs,
       prompt: args.prompt,
     });
-    const parseError = parsedResult.match({ ok: () => null, err: (error) => error });
-    if (parseError) {
+    if (parsedResult.isErr()) {
       await tryEditOrReplyEphemeral(
         interaction,
-        `Failed to run custom command: ${customCommandInvocationErrorText(parseError)}`,
+        `Failed to run custom command: ${customCommandInvocationErrorText(parsedResult.error)}`,
       );
       return;
     }
-    const parsed = selectResultValue(parsedResult);
+    const parsed = parsedResult.value;
     const preview = customCommands.formatPreview(parsed);
     const parentChannelId = this.getParentChannelIdFromInteractionChannel(interaction);
     const sessionMode = getSessionMode(cfg, channelId, parentChannelId, guildId ?? undefined);
@@ -3726,11 +3635,10 @@ export class DiscordAdapter
       const replied = await captureExternalCall("interaction.reply", () =>
         interaction.reply({ content: preview, allowedMentions: { parse: [] } }),
       );
-      const replyError = replied.match({ ok: () => null, err: (error) => error });
-      if (replyError) {
+      if (replied.isErr()) {
         await tryEditOrReplyEphemeral(
           interaction,
-          `Failed to acknowledge custom command: ${replyError.message}`,
+          `Failed to acknowledge custom command: ${replied.error.message}`,
         );
       }
     });
@@ -3958,15 +3866,14 @@ export class DiscordAdapter
       { model: trimmedModelInput },
       "surface.discord.slash.model.override",
     );
-    const resolveError = resolved.match({ ok: () => null, err: (error) => error });
-    if (resolveError) {
-      switch (resolveError._tag) {
+    if (resolved.isErr()) {
+      switch (resolved.error._tag) {
         case "ModelResolutionFailed":
-          await tryReplyEphemeral(interaction, `Invalid model: ${resolveError.message}`);
+          await tryReplyEphemeral(interaction, `Invalid model: ${resolved.error.message}`);
           return;
       }
     }
-    const resolvedSpec = selectResultValue(resolved).spec;
+    const resolvedSpec = resolved.value.spec;
 
     this.sessionModelOverrides.set(channelId, trimmedModelInput);
 
@@ -4280,7 +4187,7 @@ export class DiscordAdapter
           catch: captureNullSurfaceFallback,
         }),
       );
-      const full = selectResultValueOr(fetched, null);
+      const full = fetched.unwrapOr(null);
       if (!full) return;
       await this.onMessageCreate(full, receivedAt);
       return;
@@ -4540,7 +4447,7 @@ export class DiscordAdapter
           catch: captureNullSurfaceFallback,
         }),
       );
-      const full = selectResultValueOr(fetched, null);
+      const full = fetched.unwrapOr(null);
       if (!full) return;
       await this.onMessageUpdate(full);
       return;
@@ -4680,7 +4587,7 @@ export class DiscordAdapter
             }),
           )
         : Result.ok(null);
-      const ch = selectResultValueOr(fetched, null);
+      const ch = fetched.unwrapOr(null);
       guildId = ch && "guildId" in ch ? ch.guildId : null;
       channel = ch;
     }
@@ -4725,7 +4632,7 @@ export class DiscordAdapter
           catch: captureNullSurfaceFallback,
         }),
       );
-      const full = selectResultValueOr(fetched, null);
+      const full = fetched.unwrapOr(null);
       if (!full) return;
       await this.onReactionAdd(full, reaction, userId, userName);
       return;
@@ -4781,7 +4688,7 @@ export class DiscordAdapter
           catch: captureNullSurfaceFallback,
         }),
       );
-      const full = selectResultValueOr(fetched, null);
+      const full = fetched.unwrapOr(null);
       if (!full) return;
       await this.onReactionRemove(full, reaction, userId, userName);
       return;
