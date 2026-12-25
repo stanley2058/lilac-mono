@@ -63,12 +63,11 @@ import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contr
 
 function isStructurallyAllowed(
   specName: string,
-  contribution: import("@stanley2058/lilac-plugin-runtime").Level1ContributionInfo | undefined,
+  contribution: Level1ContributionInfo,
   params: Pick<BuildLevel1ToolsetParams, "runProfile">,
   config: CoreConfig,
 ): boolean {
   if (params.runProfile === "primary") return true;
-  if (!contribution) return false;
   const profile = resolveSubagentPermissionProfile(config, params.runProfile);
   // `job` lists, reads, and stops the background commands that `bash` starts, so it follows `bash`.
   // Only the built-in tool does; an external plugin's tool named `job` keeps its own allowlists.
@@ -312,22 +311,6 @@ export function createCoreToolPluginManager(params: {
     const contributionInfo = generation.level1ContributionInfo;
     const level1Capabilities = generation.level1Capabilities;
     const level1Specs = generation.level1;
-    for (const spec of level1Specs) {
-      if (!level1Capabilities.has(spec)) {
-        return Result.err(
-          new Level1ToolsetInvariantViolation({
-            message: "Missing captured Level 1 plugin capability",
-          }),
-        );
-      }
-      if (!contributionInfo.has(spec)) {
-        return Result.err(
-          new Level1ToolsetInvariantViolation({
-            message: "Missing captured Level 1 contribution identity",
-          }),
-        );
-      }
-    }
     const capabilityForSpec = (
       spec: CoreLevel1ToolSpec,
     ): Level1ToolSpecCapabilitySnapshot<CoreToolPluginRuntime> => level1Capabilities.get(spec)!;
