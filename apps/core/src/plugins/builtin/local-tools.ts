@@ -81,7 +81,6 @@ function isAgentActivityHandler(value: unknown): value is AgentActivityHandler {
 
 const coreToolRequestMetadataSchema = z
   .object({
-    readFileDirectAttachmentSupported: z.boolean().optional(),
     readFileDirectImageSupported: z.boolean().optional(),
     readFileDirectPdfSupported: z.boolean().optional(),
     readFileDirectAudioSupported: z.boolean().optional(),
@@ -107,10 +106,9 @@ function getReadFileDirectMediaSupport(context: CoreToolBuildContext): {
   readonly video: boolean;
 } {
   const metadata = decodeCoreToolRequestMetadata(context.requestContext?.metadata);
-  const legacy = metadata.readFileDirectAttachmentSupported === true;
   return {
-    image: metadata.readFileDirectImageSupported ?? legacy,
-    pdf: metadata.readFileDirectPdfSupported ?? legacy,
+    image: metadata.readFileDirectImageSupported === true,
+    pdf: metadata.readFileDirectPdfSupported === true,
     audio: metadata.readFileDirectAudioSupported === true,
     video: metadata.readFileDirectVideoSupported === true,
   };

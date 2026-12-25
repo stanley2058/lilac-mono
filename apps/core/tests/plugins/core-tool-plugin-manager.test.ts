@@ -317,7 +317,6 @@ describe("core tool plugin manager", () => {
     const onActivity = () => {};
 
     const decoded = decodeCoreToolRequestMetadata({
-      readFileDirectAttachmentSupported: false,
       readFileDirectImageSupported: true,
       readFileDirectPdfSupported: false,
       controlCapability: "level-2-control-capability",
@@ -325,7 +324,6 @@ describe("core tool plugin manager", () => {
       onActivity,
     });
 
-    expect(decoded.readFileDirectAttachmentSupported).toBe(false);
     expect(decoded.readFileDirectImageSupported).toBe(true);
     expect(decoded.readFileDirectPdfSupported).toBe(false);
     expect(decoded.controlCapability).toBe("level-2-control-capability");
@@ -844,7 +842,6 @@ describe("core tool plugin manager", () => {
       subagentDepth: 0,
       subagentProfile: "primary" as const,
       metadata: {
-        readFileDirectAttachmentSupported: false,
         controlCapability: "level-2-control-capability",
         onSubagentDelegate: async () => {
           delegationCount += 1;
