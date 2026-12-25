@@ -62,12 +62,13 @@ update the digest.
 
 ### Path-routed registrations
 
-Boundary decoders, opaque values, capability predicates, persisted codecs and their consumers, operational
-Result APIs, and registrations of code that started in Core name their module from the repository root, such as
-`packages/execution/src/jobs/job-store.ts`. `registration-routing.ts` gives each workspace the registrations
-below its root and removes the prefix. To move a file, replace its path in the registrations, and add a new
-workspace to `ACTIVE_WORKSPACES`. A path outside every active workspace fails. Moving an exception adapter
-also changes the approved digest. The other registrations name modules relative to their workspace.
+Boundary decoders, Result decoders, open-protocol adapters, opaque values, capability predicates, persisted
+codecs and their consumers, operational Result APIs, and registrations of code that started in Core name their
+module from the repository root, such as `packages/execution/src/jobs/job-store.ts`. `registration-routing.ts`
+gives each workspace the registrations below its root and removes the prefix. To move a file, replace its path
+in the registrations, and add a new workspace to `ACTIVE_WORKSPACES`. A path outside every active workspace
+fails. Moving an exception adapter also changes the approved digest. The other registrations name modules
+relative to their workspace.
 
 References inside a registration follow the file they name:
 

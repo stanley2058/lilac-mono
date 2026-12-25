@@ -137,7 +137,6 @@ export interface EventCodecRegistryRegistration {
 
 export interface ResultDecoderRegistration {
   readonly identity: SymbolIdentity;
-  readonly category: BoundaryCategory;
   readonly inputParameter: number;
 }
 
@@ -402,24 +401,19 @@ const OPAQUE_UNKNOWN_REGISTRATIONS = reasonedSymbols(OPAQUE_UNKNOWN);
 
 const CAPABILITY_PREDICATE_REGISTRATIONS = reasonedSymbols(CAPABILITY_PREDICATES);
 
-const INTEGRATED_OPEN_PROTOCOL_ADAPTERS = new Map<string, readonly OpenProtocolAdapter[]>([
-  [
-    "packages/agent",
-    [
-      {
-        identity: {
-          module: "adapters/ai-sdk/support.ts",
-          exportName: "projectAiSdkTextStreamPart",
-        },
-        externalProtocol: { package: "ai", exportName: "TextStreamPart" },
-        protocolParameter: 0,
-        fallbackVariant: { discriminant: "kind", value: "unsupported" },
-        reason:
-          "Projects generic AI SDK TextStreamPart tool instantiations into a closed agent stream union.",
-      },
-    ],
-  ],
-]);
+const OPEN_PROTOCOL_ADAPTERS: readonly OpenProtocolAdapter[] = [
+  {
+    identity: {
+      module: "packages/agent/adapters/ai-sdk/support.ts",
+      exportName: "projectAiSdkTextStreamPart",
+    },
+    externalProtocol: { package: "ai", exportName: "TextStreamPart" },
+    protocolParameter: 0,
+    fallbackVariant: { discriminant: "kind", value: "unsupported" },
+    reason:
+      "Projects generic AI SDK TextStreamPart tool instantiations into a closed agent stream union.",
+  },
+];
 
 const EVENT_BUS_CODEC_REGISTRY: EventCodecRegistryRegistration = {
   identity: {
@@ -437,45 +431,17 @@ const EVENT_BUS_CODEC_REGISTRY: EventCodecRegistryRegistration = {
   },
 };
 
-const WAVE_2_RESULT_DECODERS = new Map<string, readonly ResultDecoderRegistration[]>([
-  [
-    "packages/claude-code-bridge",
-    [
-      {
-        identity: {
-          module: "claude-code-run.ts",
-          exportName: "decodeClaudeContextUsage",
-        },
-        category: "plugin",
-        inputParameter: 0,
-      },
-      {
-        identity: {
-          module: "claude-code-run.ts",
-          exportName: "decodeClaudeStopHookInput",
-        },
-        category: "plugin",
-        inputParameter: 0,
-      },
-      {
-        identity: {
-          module: "claude-code-run.ts",
-          exportName: "decodeClaudeSessionInfo",
-        },
-        category: "plugin",
-        inputParameter: 0,
-      },
-    ],
+const RESULT_DECODERS = symbolsByModule({
+  "packages/claude-code-bridge/claude-code-run.ts": [
+    "decodeClaudeContextUsage",
+    "decodeClaudeStopHookInput",
+    "decodeClaudeSessionInfo",
   ],
-  [
-    "packages/utils",
-    ["parseFriendlyByteSizeResult", "parseFriendlyDurationMsResult"].map((exportName) => ({
-      identity: { module: "friendly-units.ts", exportName },
-      category: "request" as const,
-      inputParameter: 0,
-    })),
+  "packages/utils/friendly-units.ts": [
+    "parseFriendlyByteSizeResult",
+    "parseFriendlyDurationMsResult",
   ],
-]);
+}).map((identity): ResultDecoderRegistration => ({ identity, inputParameter: 0 }));
 
 /** The fixture catalog of each codec, and the provenances it returns besides `current`. */
 type PersistedCodecs = Readonly<
@@ -928,7 +894,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
   const registrations = {
     ...EMPTY_POLICY,
     eventCodecRegistries: root === "packages/event-bus" ? [EVENT_BUS_CODEC_REGISTRY] : [],
-    resultDecoders: WAVE_2_RESULT_DECODERS.get(root) ?? [],
+    resultDecoders: routeRegistrations(root, RESULT_DECODERS),
     persistedCodecs: routeRegistrations(root, PERSISTED_CODECS),
     persistedStoreConsumers: routeRegistrations(root, PERSISTED_STORE_CONSUMER_REGISTRATIONS),
     sqliteTransactionAdapters:
@@ -1013,7 +979,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
     ),
     compatibilityOutputs: registrationRouter.routeSinks(root, CORE_COMPATIBILITY_OUTPUTS),
     boundaryDecoders: routeRegistrations(root, BOUNDARY_DECODER_REGISTRATIONS),
-    openProtocolAdapters: INTEGRATED_OPEN_PROTOCOL_ADAPTERS.get(root) ?? [],
+    openProtocolAdapters: routeRegistrations(root, OPEN_PROTOCOL_ADAPTERS),
     opaqueUnknown: routeRegistrations(root, OPAQUE_UNKNOWN_REGISTRATIONS),
     capabilityPredicates: routeRegistrations(root, CAPABILITY_PREDICATE_REGISTRATIONS),
     exceptionAdapters: [

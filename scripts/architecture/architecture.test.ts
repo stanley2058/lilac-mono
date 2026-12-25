@@ -434,7 +434,6 @@ function fixtureDeliveryApi(exportName: string, deliveryPolicy: string) {
 function fixtureResultDecoder(exportName: string): ResultDecoderRegistration {
   return {
     identity: { module: "stage5-tools.ts", exportName },
-    category: "projection",
     inputParameter: 0,
   };
 }
@@ -2152,7 +2151,6 @@ describe.concurrent("real declaration integration", () => {
   test("recursively rejects unknown error payloads through real better-result declarations", async () => {
     const resultDecoder = (exportName: string): ResultDecoderRegistration => ({
       identity: { module: "fixture.ts", exportName },
-      category: "projection",
       inputParameter: 0,
     });
     const findings = await analyze({
