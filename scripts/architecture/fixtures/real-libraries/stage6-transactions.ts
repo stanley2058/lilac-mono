@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { Panic, Result, TaggedError, type Err, type Result as ResultType } from "better-result";
 
 class FixtureOperationFailed extends TaggedError("FixtureOperationFailed")<{
   readonly message: string;
@@ -11,7 +11,7 @@ class FixtureDriverFailed extends TaggedError("FixtureDriverFailed")<{
 }> {}
 
 class FixtureRollback<T, E> {
-  constructor(readonly result: ResultType<T, E> & { readonly status: "error" }) {}
+  constructor(readonly result: Err<T, E>) {}
 }
 
 export class ExportedFixtureRollback<T, E> {
@@ -37,7 +37,7 @@ export function runFixtureSqliteTransaction<T, E>(
           const result = operation();
           const inspectAdapterOwnedStatus = (): string => result.status;
           void inspectAdapterOwnedStatus;
-          if (result.status === "error") {
+          if (result.isErr()) {
             rollbackSentinel = new FixtureRollback(result);
             throw rollbackSentinel;
           }

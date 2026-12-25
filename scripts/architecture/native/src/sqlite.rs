@@ -23,9 +23,14 @@ struct Transaction {
     callback_state: Set<Symbol>,
 }
 
+struct StoredSentinel {
+    creation: Node,
+    err_branch: Node,
+}
+
 #[derive(Default)]
 struct Evidence {
-    stored_sentinels: Set<Symbol>,
+    stored_sentinels: Vec<StoredSentinel>,
     panic_classifier_calls: Vec<Node>,
     driver_classifier_calls: Vec<Node>,
     /// Where the adapter first treats the captured cause as an ordinary failure.
@@ -103,6 +108,16 @@ fn enclosing_within(node: Node, boundary: Node, accepts: fn(Node) -> bool) -> Op
 fn plain_first_argument(call: Node) -> Option<Node> {
     let argument = call.arguments().first().copied()?;
     (!is_spread_element(argument)).then_some(argument)
+}
+
+/// Whether the inline driver callback itself holds the node, not a function nested in it.
+fn is_run_by_driver(node: Node, transaction: &Transaction) -> bool {
+    let callback = transaction
+        .call
+        .and_then(plain_first_argument)
+        .map(unwrap_expression);
+    let holder = node.ancestors().find(|owner| is_function_like(*owner));
+    holder.is_some() && holder == callback
 }
 
 fn branch_guarantees_throw(branch: Node, thrown: Node) -> bool {
@@ -317,21 +332,30 @@ impl Cx<'_> {
         if !is_identifier(thrown) {
             return;
         }
-        let Some(symbol) = self.canonical_symbol_at(thrown) else {
-            return;
-        };
-        let in_callback = transaction
-            .callback
-            .is_some_and(|callback| node_is_within(node, callback));
-        evidence.sentinel_thrown |= in_callback && evidence.stored_sentinels.contains(&symbol);
+        evidence.sentinel_thrown |= is_run_by_driver(node, transaction)
+            && self.throws_stored_sentinel(node, &evidence.stored_sentinels);
         evidence.unknown_rethrown |= self.is_captured_cause(thrown, transaction);
     }
 
-    fn stored_sentinel(&mut self, assignment: Node, transaction: &Transaction) -> Option<Symbol> {
-        let callback = transaction.callback?;
+    fn throws_stored_sentinel(&mut self, node: Node, stored: &[StoredSentinel]) -> bool {
+        let thrown = unwrap_expression(node.inner());
+        let source = self
+            .symbol_at(thrown)
+            .and_then(|symbol| self.latest_symbol_source(symbol, thrown))
+            .map(unwrap_expression);
+        stored.iter().any(|sentinel| {
+            source == Some(sentinel.creation) && node_is_within(node, sentinel.err_branch)
+        })
+    }
+
+    fn stored_sentinel(
+        &mut self,
+        assignment: Node,
+        transaction: &Transaction,
+    ) -> Option<StoredSentinel> {
         let stored = unwrap_expression(left(assignment));
         let created = unwrap_expression(right(assignment));
-        if !node_is_within(assignment, callback)
+        if !is_run_by_driver(assignment, transaction)
             || !is_identifier(stored)
             || !is_new_expression(created)
             || !self.names_sentinel(created.inner(), transaction)
@@ -347,8 +371,12 @@ impl Cx<'_> {
         if !self.calls_operation(unwrap_expression(source), transaction) {
             return None;
         }
-        let condition = enclosing_within(assignment, callback, is_if_statement)?.inner();
-        if !condition.source_text().contains("\"error\"")
+        let guard = enclosing_within(assignment, transaction.callback?, is_if_statement)?;
+        let err_branch = guard.as_if_statement().then_statement;
+        let condition = unwrap_expression(guard.inner());
+        if !node_is_within(assignment, err_branch)
+            || !is_call_expression(condition)
+            || !self.is_immutable_local_result_err_guard(condition)
             || !self.expression_derives_from_symbols(
                 condition,
                 &Set::from_iter([symbol]),
@@ -357,7 +385,10 @@ impl Cx<'_> {
         {
             return None;
         }
-        self.canonical_symbol_at(stored)
+        Some(StoredSentinel {
+            creation: created,
+            err_branch,
+        })
     }
 
     fn calls_operation(&mut self, value: Node, transaction: &Transaction) -> bool {

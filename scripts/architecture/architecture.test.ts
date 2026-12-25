@@ -1752,6 +1752,8 @@ describe.concurrent("Stage 6 persistence and SQLite architecture", () => {
 
   test("requires exact captured-cause, thrown Panic, and callback-state SQLite proofs", async () => {
     const source = readFileSync(path.join(realRoot, "stage6-transactions.ts"), "utf8");
+    const errBranch =
+      "if (result.isErr()) {\n            rollbackSentinel = new FixtureRollback(result);\n            throw rollbackSentinel;\n          }";
     const mutations = [
       [
         "const driverFailure = classifyFixtureSqliteDriverError(cause);",
@@ -1801,6 +1803,41 @@ describe.concurrent("Stage 6 persistence and SQLite architecture", () => {
       [
         "throw rollbackSentinel;",
         "throw new FixtureRollback(result);",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
+        "if (result.isErr()) {",
+        "if (result.isErr() && callbackCompleted) {",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
+        errBranch,
+        "if (result.isErr()) {\n            void 0;\n          } else {\n            rollbackSentinel = new FixtureRollback(result);\n            throw rollbackSentinel;\n          }",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
+        errBranch,
+        "if (result.isErr()) {\n            rollbackSentinel = new FixtureRollback(result);\n          }\n          if (callbackCompleted) throw rollbackSentinel;",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
+        errBranch,
+        "if (result.isErr()) {\n            rollbackSentinel = new FixtureRollback(result);\n          } else {\n            throw rollbackSentinel;\n          }",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
+        errBranch,
+        "if (result.isErr()) {\n            const rollBack = () => {\n              rollbackSentinel = new FixtureRollback(result);\n              throw rollbackSentinel;\n            };\n            void rollBack;\n          }",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
+        errBranch,
+        "if (result.isErr()) {\n            rollbackSentinel = new FixtureRollback(result);\n            const rollBack = () => {\n              throw rollbackSentinel;\n            };\n            void rollBack;\n          }",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
+        errBranch,
+        "if (result.isErr()) {\n            rollbackSentinel = new FixtureRollback(result);\n            rollbackSentinel = undefined;\n            throw rollbackSentinel;\n          }",
         "raw driver callback does not throw the rollback sentinel",
       ],
       [

@@ -110,7 +110,7 @@ export function runBunSqliteTransaction<T, TOperationError, TDriverError extends
       value: database
         .transaction((): T => {
           const result = operation();
-          if (result.status === "error") {
+          if (result.isErr()) {
             rollbackSentinel = new BunSqliteRollbackSentinel(result);
             throw rollbackSentinel;
           }

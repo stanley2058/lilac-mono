@@ -187,18 +187,14 @@ Each `sqliteTransactionAdapters` registration names the adapter, database and op
 rollback sentinel, Panic classifier, and SQLite driver classifier. The adapter must:
 
 - accept a real `bun:sqlite` `Database` and a callback returning a direct Result;
-- invoke `Database.transaction` with a callback that returns a plain value;
-- throw one exact non-exported sentinel when the logical callback returns Err and recover only that
-  sentinel from an object-form `Result.try` captured outcome outside the driver callback;
+- invoke `Database.transaction` with an inline callback that returns a plain value;
+- create and throw one exact non-exported sentinel in the then branch of `if (result.isErr())` on the callback
+  Result, outside nested functions, and recover only that sentinel from an object-form `Result.try` captured
+  outcome outside the driver callback;
 - take a positive branch controlled only by exact `better-result#Panic.is` classification of the captured
   cause and rethrow that same cause before ordinary driver classification;
 - return only failures recognized by the exact registered SQLite driver classifier; and
 - rethrow every unrecognized thrown value as a defect.
-
-The direct Err discriminator required inside that exact driver callback is the only registered exception
-to declarative Result handling. The analyzer derives it from the SQLite adapter registration and verifies
-that the branch throws the registered private rollback sentinel; registration does not exempt other Result
-branching in the adapter.
 
 `architecture/no-result-err-in-sqlite-callback` resolves the actual `bun:sqlite` callback and
 `better-result` declarations. It rejects inline `Result.err` and named callbacks whose return type
