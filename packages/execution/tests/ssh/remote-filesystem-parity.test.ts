@@ -70,6 +70,7 @@ async function writeTree(root: string) {
     await writeFile(path.join(root, relativePath), content);
   }
   await symlink("src", path.join(root, "linked"));
+  await symlink("missing", path.join(root, "src/broken.ts"));
 }
 
 beforeAll(async () => {
@@ -251,6 +252,9 @@ describe("remote filesystem parity", () => {
         { patterns: ["build/*.ts"] },
         { patterns: ["build/**"] },
         { patterns: [".git/**"] },
+        { patterns: ["./src/*.ts"] },
+        { patterns: [".//src/**", "!./src/lib/**"] },
+        { patterns: ["./src/lib"] },
       ];
       const compareGlob = async (input: (typeof cases)[number]) => {
         const expected = withoutBackend(

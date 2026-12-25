@@ -57,7 +57,7 @@ function normalizeGlobPatternForBase(
   resolvedBaseDir: string,
   home: string,
 ): string {
-  const expanded = expandTilde(pattern, home);
+  const expanded = expandTilde(pattern, home).replace(/^(?:\.\/+)+/u, "");
   if (!isAbsolute(expanded)) return expanded.split(sep).join("/");
 
   const rel = relative(resolvedBaseDir, expanded);
@@ -1814,6 +1814,7 @@ export class FileSystem {
       cwd: canonicalBaseDir,
       patterns: normalizedPatterns,
       maxEntries,
+      withStats: mode !== "default",
       denyPaths: this.denyPaths,
       dangerouslyAllow,
       signal: opts.signal,
