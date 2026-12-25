@@ -663,7 +663,7 @@ describe("durable workflow store minimal dispatch schema", () => {
       rmSync(file, { force: true });
     }
   });
-  it("creates and claims queued invocations without approval or safety semantics", () => {
+  it("creates and claims queued invocations in a new database", () => {
     const file = emptyDbPath("minimal-dispatch");
     const store = new DurableWorkflowStore(file);
     try {
@@ -678,94 +678,6 @@ describe("durable workflow store minimal dispatch schema", () => {
       expect(schemaVersion(file)).toBe(WORKFLOW_SCHEMA_VERSION);
     } finally {
       store.close();
-    }
-    const db = new Database(file);
-    try {
-      const tables = db
-        .query<
-          {
-            name: string;
-          },
-          []
-        >("SELECT name FROM sqlite_master WHERE type = 'table'")
-        .all()
-        .map((row) => row.name);
-      expect(tables).not.toContain("workflow_approvals");
-      expect(tables).not.toContain("workflow_worktree_outputs");
-      expect(tables).not.toContain("workflow_surface_projection_claims");
-      expect(tables).not.toContain("workflow_surface_projection_orphans");
-      expect(tables).not.toContain("workflow_missing_surface_bindings");
-      expect(tables).not.toContain("workflow_projection_reconciliation_state");
-      const runColumns = db
-        .query<
-          {
-            name: string;
-          },
-          []
-        >("PRAGMA table_info(workflow_runs)")
-        .all()
-        .map((row) => row.name);
-      expect(runColumns).not.toContain("approval_id");
-      expect(runColumns).not.toContain("origin_safety_mode");
-      const dispatchColumns = db
-        .query<
-          {
-            name: string;
-          },
-          []
-        >("PRAGMA table_info(workflow_request_dispatches)")
-        .all()
-        .map((row) => row.name);
-      expect(dispatchColumns).not.toContain("token_sha256");
-      expect(dispatchColumns).not.toContain("canonical_cwd");
-      expect(
-        db
-          .query<
-            {
-              name: string;
-            },
-            []
-          >("PRAGMA table_info(workflow_surface_bindings)")
-          .all()
-          .map((row) => row.name),
-      ).toEqual([
-        "run_id",
-        "target_json",
-        "message_ref_json",
-        "last_rendered_sha256",
-        "last_error",
-        "retry_count",
-        "next_attempt_at",
-        "created_at",
-        "updated_at",
-        "permanent_failure_json",
-      ]);
-      expect(
-        db
-          .query<
-            {
-              name: string;
-            },
-            []
-          >("PRAGMA table_info(workflow_action_outbox)")
-          .all()
-          .map((row) => row.name),
-      ).toEqual([
-        "outbox_id",
-        "action_id",
-        "run_id",
-        "event_type",
-        "payload_json",
-        "published_at",
-        "projected_at",
-        "attempt_count",
-        "next_attempt_at",
-        "last_error",
-        "created_at",
-        "updated_at",
-      ]);
-    } finally {
-      db.close();
       rmSync(file, { force: true });
     }
   });

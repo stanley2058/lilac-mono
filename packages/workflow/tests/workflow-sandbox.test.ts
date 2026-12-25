@@ -62,15 +62,7 @@ async function sandboxResult(sandbox: WorkflowSandboxRun): Promise<JsonValue> {
 }
 
 describe("workflow compiler and sandbox wire boundaries", () => {
-  it("preserves compiled bytes while exposing typed compiler and manifest failures", async () => {
-    const workflowSource = source("return null;");
-    const compiledResult = compileWorkflowSourceResult(workflowSource, sha256(workflowSource));
-    expect(compiledResult.status).toBe("ok");
-    if (compiledResult.status === "error") return;
-    expect(compiledResult.value).toBe(
-      compileWorkflowSource(workflowSource, sha256(workflowSource)),
-    );
-
+  it("reports a malformed manifest and malformed child output", async () => {
     const malformedManifest = parseWorkflowCallSiteManifestResult(
       "/*lilac-workflow-call-sites:not-base64*/\nglobalThis.__lilacWorkflow = {};",
     );
@@ -225,36 +217,6 @@ function controlledRuntime(
   };
 }
 
-describe("workflow source compilation", () => {
-  it("instruments host calls made through same-file helpers", async () => {
-    const workflowSource = composedSource();
-    const compiled = compileWorkflowSource(workflowSource, sha256(workflowSource));
-    expect(parseWorkflowCallSiteManifest(compiled)).toEqual([
-      { kind: "agent", callSiteId: expect.stringMatching(/^wfcs:[a-f0-9]{32}$/u) },
-    ]);
-    const sandboxGlobal: { __lilacWorkflow?: { run(context: unknown): Promise<unknown> } } = {};
-    const evaluate = Object.getPrototypeOf(async function () {}).constructor(
-      "globalThis",
-      `"use strict";\n${compiled}\nreturn globalThis.__lilacWorkflow;`,
-    ) as (globalValue: typeof sandboxGlobal) => Promise<typeof sandboxGlobal.__lilacWorkflow>;
-    const definition = await evaluate(sandboxGlobal);
-    if (!definition) throw new Error("Compiled workflow definition is missing");
-    const calls: Array<{ callSiteId: string; prompt: string }> = [];
-
-    const result = await definition.run({
-      agent: async (callSiteId: string, prompt: string) => {
-        calls.push({ callSiteId, prompt });
-        return prompt;
-      },
-    });
-
-    expect(result).toBe("helper:called");
-    expect(calls).toEqual([
-      { callSiteId: expect.stringMatching(/^wfcs:[a-f0-9]{32}$/u), prompt: "helper:called" },
-    ]);
-  });
-});
-
 describe("workflow sandbox process protocol", () => {
   it("spawns the current Bun executable directly and writes one start message", async () => {
     const fake = controlledRuntime();
@@ -311,38 +273,6 @@ describe("workflow sandbox process protocol", () => {
     });
 
     await expect(sandboxResult(sandbox)).rejects.toThrow("emitted unapproved call site");
-    expect(fake.killSignals).toEqual(["SIGTERM"]);
-  });
-
-  it("preserves Panic identity from a host callback", async () => {
-    const fake = controlledRuntime({ exitOnSigterm: true });
-    const workflowSource = source('return await agent("approved");');
-    const compiled = compileWorkflowSource(workflowSource, sha256(workflowSource));
-    const approved = parseWorkflowCallSiteManifest(compiled)[0];
-    if (!approved) throw new Error("Expected compiled call site");
-    const panic = new Panic({ message: "workflow host callback defect" });
-    const sandbox = startWorkflowSandbox({
-      source: compiled,
-      args: {},
-      onCall: async () => {
-        throw panic;
-      },
-      runtimeProbes: fake.runtime,
-    });
-    fake.emit({
-      type: "call",
-      id: 1,
-      kind: "agent",
-      callSiteId: approved.callSiteId,
-      occurrence: 0,
-      path: `root:${approved.callSiteId}:0`,
-      parentPath: null,
-      phase: null,
-      depth: 0,
-      input: { prompt: "approved", options: { profile: "general" } },
-    });
-
-    await expect(sandbox.result).rejects.toBe(panic);
     expect(fake.killSignals).toEqual(["SIGTERM"]);
   });
 

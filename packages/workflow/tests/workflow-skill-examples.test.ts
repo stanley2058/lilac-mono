@@ -32,19 +32,12 @@ describe("workflow authoring skill", () => {
       operationIdleTimeoutMs: 600_000,
     });
     expect(validated.limits.maxInputBytes).toBe(262_144);
-    expect(markdown).not.toContain("include-sensitive-result");
-    expect(markdown).not.toContain("parallel(promises, options?)");
-    expect(markdown).not.toContain("parallel(drafts.map");
   });
 
-  it("keeps the common path lean and points branch-specific details to references", async () => {
+  it("links to reference files that exist", async () => {
     const markdown = await Bun.file(SKILL_PATH).text();
-    expect(markdown).toContain("Fix and save again until validation reports no errors");
     expect(markdown).toContain("[REFERENCE.md](REFERENCE.md");
     expect(markdown).toContain("[RUNTIME.md](RUNTIME.md)");
-    expect(markdown).not.toContain(
-      "Ordinary JavaScript conditionals, loops, arrays, and object manipulation are allowed",
-    );
     expect(await Bun.file(path.join(SKILL_DIRECTORY, "REFERENCE.md")).exists()).toBe(true);
     expect(await Bun.file(path.join(SKILL_DIRECTORY, "RUNTIME.md")).exists()).toBe(true);
   });

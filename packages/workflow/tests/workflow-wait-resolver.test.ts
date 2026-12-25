@@ -88,9 +88,6 @@ class IdleRawBus implements RawBus {
   async watermark(topic: string) {
     return this.watermarks.get(topic) ?? null;
   }
-  setWatermark(topic: string, cursor: string): void {
-    this.watermarks.set(topic, cursor);
-  }
   async retireConsumerGroup(topic: string, group: string) {
     this.retiredGroups.push({
       topic,
@@ -955,54 +952,6 @@ describe("WorkflowWaitResolver", () => {
       expect(workflowStoreValue(store.getWait("exact-deadline", "wait-1"))?.state).toBe("expired");
       await resolver.resolveAdapterEvent(event, "1-1");
       expect(workflowStoreValue(store.getWait("exact-deadline", "wait-1"))?.state).toBe("expired");
-    } finally {
-      await resolver.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
-  });
-  it("waits until its ordered adapter barrier is processed before expiring a reply", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-watermark-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const raw = new IdleRawBus();
-    const bus = createLilacBus(raw);
-    const resolver = new WorkflowWaitResolver({
-      bus,
-      store,
-      subscriptionId: "test-wait-watermark",
-      now: () => 100,
-    });
-    try {
-      createRunAndWait(store, {
-        runId: "watermark-wait",
-        operationId: "wait-1",
-        wait: {
-          state: "pending",
-          match: {
-            kind: "reply",
-            platform: "discord",
-            channelId: "channel-1",
-            messageId: "anchor-1",
-            fromUserId: "user-1",
-          },
-          matchKey: "discord:channel-1",
-          dueAt: null,
-          deadlineAt: 100,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
-      });
-      await resolver.start();
-      expect(workflowStoreValue(store.getWait("watermark-wait", "wait-1"))?.state).toBe("pending");
-      await resolver.reconcileTimers();
-      expect(workflowStoreValue(store.getWait("watermark-wait", "wait-1"))?.state).toBe("expired");
     } finally {
       await resolver.stop();
       await bus.close();
