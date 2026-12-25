@@ -55,7 +55,7 @@ describe("workflow sandbox wire boundary", () => {
     const malformedOutput = await decodeWorkflowSandboxOutputLine('{"type":"result"');
     expect(malformedOutput.status).toBe("error");
     if (malformedOutput.status === "error") {
-      expect(malformedOutput.error._tag).toBe("WorkflowSandboxOutputInvalid");
+      expect(malformedOutput.error.message).toBe("Workflow sandbox emitted malformed JSON");
     }
   });
 });
@@ -442,7 +442,8 @@ describe("workflow sandbox cancellation", () => {
     await expect(first).resolves.toMatchObject({ status: "ok" });
     const cancelled = await sandbox.result;
     expect(cancelled.status).toBe("error");
-    if (cancelled.status === "error") expect(cancelled.error._tag).toBe("WorkflowSandboxCancelled");
+    if (cancelled.status === "error")
+      expect(cancelled.error.message).toBe("Workflow sandbox cancelled");
     expect(fake.spawnCount).toBe(0);
     expect(fake.killSignals).toHaveLength(0);
   });

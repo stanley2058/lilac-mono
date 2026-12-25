@@ -59,7 +59,7 @@ import {
   startWorkflowSandbox,
   type WorkflowSandboxCall,
   type WorkflowSandboxRun,
-  type WorkflowSandboxTerminationFailed,
+  type WorkflowSandboxFailed,
 } from "./workflow-sandbox";
 import {
   compileWorkflowSourceResult,
@@ -87,7 +87,7 @@ const WORKFLOW_REQUEST_LEASE_STALE_MS = 30_000;
 const USAGE_PUBLICATION_INTERVAL_MS = 1_000;
 
 async function cancelWorkflowSandboxForEngineHost(sandbox: WorkflowSandboxRun): Promise<void> {
-  const cancelled: ResultType<void, WorkflowSandboxTerminationFailed> = await sandbox.cancel();
+  const cancelled: ResultType<void, WorkflowSandboxFailed> = await sandbox.cancel();
   adaptToolResultToHost(cancelled);
 }
 
@@ -183,9 +183,6 @@ export function applyWorkflowEventDeliveryPolicy(
 }
 
 class WorkflowReconciliationFetchFailed extends TaggedError("WorkflowReconciliationFetchFailed")<{
-  readonly kind: "transport" | "contract";
-  readonly topic: string;
-  readonly cursor?: string;
   readonly message: string;
 }> {}
 
@@ -195,7 +192,6 @@ export class WorkflowTimerTickFailed extends TaggedError("WorkflowTimerTickFaile
 }> {}
 
 class WorkflowTerminalReceiptMissing extends TaggedError("WorkflowTerminalReceiptMissing")<{
-  readonly requestId: string;
   readonly message: string;
 }> {}
 
@@ -225,15 +221,10 @@ function toWorkflowReconciliationFetchFailed(
   switch (error._tag) {
     case "EventFetchTransportFailed":
       return new WorkflowReconciliationFetchFailed({
-        kind: "transport",
-        topic: error.topic,
         message: `Workflow reconciliation could not fetch ${error.topic}`,
       });
     case "EventFetchContractInvalid":
       return new WorkflowReconciliationFetchFailed({
-        kind: "contract",
-        topic: error.topic,
-        cursor: error.cursor,
         message: `Workflow reconciliation rejected an invalid ${error.topic} event at ${error.cursor}`,
       });
   }
@@ -315,7 +306,6 @@ function fetchWorkflowTerminalReceipt(
       ? Result.ok(receipt)
       : Result.err(
           new WorkflowTerminalReceiptMissing({
-            requestId,
             message: "Workflow prompt publication was rejected without a terminal receipt",
           }),
         ),

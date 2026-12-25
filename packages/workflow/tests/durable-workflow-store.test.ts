@@ -361,8 +361,8 @@ describe("durable workflow store minimal dispatch schema", () => {
       expect(migrated.status).toBe("error");
       if (migrated.status === "error") {
         expect(migrated.error).toMatchObject({
-          _tag: "WorkflowMigrationUnsupportedVersion",
-          version: futureVersion,
+          _tag: "WorkflowMigrationFailed",
+          message: `Workflow database migration ${futureVersion} is newer than this runtime`,
         });
       }
     } finally {

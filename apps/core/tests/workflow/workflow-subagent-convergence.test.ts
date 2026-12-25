@@ -399,7 +399,6 @@ describe("workflow subagent convergence", () => {
       applyWorkflowLiveParentDeliveryPolicy(
         new WorkflowLiveParentRunEventFailed({
           cause: undefined,
-          runId: "run:1",
           message: "run event failed",
         }),
       ),
@@ -408,8 +407,6 @@ describe("workflow subagent convergence", () => {
       applyWorkflowLiveParentDeliveryPolicy(
         new WorkflowLiveParentChildActivityFailed({
           cause: undefined,
-          runId: "run:1",
-          childRequestId: "child:1",
           message: "child activity failed",
         }),
       ),

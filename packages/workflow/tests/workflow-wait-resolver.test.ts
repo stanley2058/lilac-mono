@@ -402,7 +402,7 @@ describe("WorkflowWaitResolver", () => {
     const logged = spyOn(console, "error").mockImplementation(() => {});
     try {
       await expect(resolver.start()).rejects.toMatchObject({
-        _tag: "WorkflowWaitResolverConsumerGroupRetirementFailed",
+        message: "Workflow wait resolver consumer-group retirement failed",
       });
       expect(raw.subscriptionStops).toBe(1);
       expect(store.resolverLeaseReleases).toBe(1);

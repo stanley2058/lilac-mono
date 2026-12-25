@@ -44,37 +44,18 @@ const sandboxOutputSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("error"), error: z.string().max(16_384) }),
 ]);
 
-export class WorkflowSandboxOutputInvalid extends TaggedError("WorkflowSandboxOutputInvalid")<{
+export class WorkflowSandboxFailed extends TaggedError("WorkflowSandboxFailed")<{
   readonly message: string;
 }> {}
-
-export class WorkflowSandboxCancelled extends TaggedError("WorkflowSandboxCancelled")<{
-  readonly message: string;
-}> {}
-
-export class WorkflowSandboxExecutionFailed extends TaggedError("WorkflowSandboxExecutionFailed")<{
-  readonly message: string;
-}> {}
-
-export class WorkflowSandboxTerminationFailed extends TaggedError(
-  "WorkflowSandboxTerminationFailed",
-)<{
-  readonly message: string;
-}> {}
-
-export type WorkflowSandboxError =
-  | WorkflowSandboxCancelled
-  | WorkflowSandboxExecutionFailed
-  | WorkflowSandboxTerminationFailed;
 
 export async function decodeWorkflowSandboxOutputLine(
   line: string,
-): Promise<ResultType<z.output<typeof sandboxOutputSchema>, WorkflowSandboxOutputInvalid>> {
+): Promise<ResultType<z.output<typeof sandboxOutputSchema>, WorkflowSandboxFailed>> {
   const parsed = await settleSandboxExternal(() => JSON.parse(line));
   return parsed
     .mapError(
       () =>
-        new WorkflowSandboxOutputInvalid({
+        new WorkflowSandboxFailed({
           message: "Workflow sandbox emitted malformed JSON",
         }),
     )
@@ -82,7 +63,7 @@ export async function decodeWorkflowSandboxOutputLine(
       const decoded = nestsTooDeeply(value) ? null : sandboxOutputSchema.safeParse(value);
       if (!decoded?.success) {
         return Result.err(
-          new WorkflowSandboxOutputInvalid({
+          new WorkflowSandboxFailed({
             message: "Workflow sandbox emitted an invalid protocol message",
           }),
         );
@@ -102,11 +83,11 @@ function nestsTooDeeply(value: JsonValue): boolean {
   return true;
 }
 
-function boundedJsonLine(value: JsonObject): ResultType<string, WorkflowSandboxExecutionFailed> {
+function boundedJsonLine(value: JsonObject): ResultType<string, WorkflowSandboxFailed> {
   const line = `${JSON.stringify(value)}\n`;
   if (Buffer.byteLength(line, "utf8") > MAX_PROTOCOL_BYTES) {
     return Result.err(
-      new WorkflowSandboxExecutionFailed({
+      new WorkflowSandboxFailed({
         message: "Workflow sandbox protocol message exceeds limit",
       }),
     );
@@ -138,8 +119,8 @@ const defaultRuntimeProbes: WorkflowSandboxRuntimeProbes = {
 };
 
 export type WorkflowSandboxRun = {
-  result: Promise<ResultType<JsonValue, WorkflowSandboxError>>;
-  cancel(): Promise<ResultType<void, WorkflowSandboxTerminationFailed>>;
+  result: Promise<ResultType<JsonValue, WorkflowSandboxFailed>>;
+  cancel(): Promise<ResultType<void, WorkflowSandboxFailed>>;
 };
 
 type LauncherExit = { type: "exit"; exitCode: number } | { type: "error"; error: unknown };
@@ -150,15 +131,17 @@ function errorFrom(value: unknown): Error {
     : new Error(opaqueErrorMessage(value, "Opaque workflow sandbox failure"));
 }
 
+function sandboxFailure({ message }: Error): WorkflowSandboxFailed {
+  return new WorkflowSandboxFailed({ message });
+}
+
 async function settleSandboxExternal<T>(
   effect: () => T | Promise<T>,
-): Promise<ResultType<T, WorkflowSandboxExecutionFailed>> {
+): Promise<ResultType<T, WorkflowSandboxFailed>> {
   const [settled] = await Promise.allSettled([Promise.resolve().then(effect)]);
   if (settled.status === "rejected") {
     if (Panic.is(settled.reason)) preserveToolPanic(settled.reason);
-    return Result.err(
-      new WorkflowSandboxExecutionFailed({ message: errorFrom(settled.reason).message }),
-    );
+    return Result.err(sandboxFailure(errorFrom(settled.reason)));
   }
   return Result.ok(settled.value);
 }
@@ -172,11 +155,12 @@ export function startWorkflowSandbox(input: {
   runtimeProbes?: WorkflowSandboxRuntimeProbes;
 }): WorkflowSandboxRun {
   if (input.signal?.aborted) {
-    const result: Promise<ResultType<JsonValue, WorkflowSandboxError>> = Promise.resolve(
-      Result.err(new WorkflowSandboxCancelled({ message: "Workflow sandbox cancelled" })),
+    const result: Promise<ResultType<JsonValue, WorkflowSandboxFailed>> = Promise.resolve(
+      Result.err(new WorkflowSandboxFailed({ message: "Workflow sandbox cancelled" })),
     );
-    const cancelPromise: Promise<ResultType<void, WorkflowSandboxTerminationFailed>> =
-      Promise.resolve(Result.ok(undefined));
+    const cancelPromise: Promise<ResultType<void, WorkflowSandboxFailed>> = Promise.resolve(
+      Result.ok(undefined),
+    );
     return { result, cancel: () => cancelPromise };
   }
   const allowedCallSites = new Map(input.callSites.map((entry) => [entry.callSiteId, entry.kind]));
@@ -194,7 +178,7 @@ export function startWorkflowSandbox(input: {
   });
 
   let terminationError: Error | null = null;
-  let terminationPromise: Promise<ResultType<void, WorkflowSandboxTerminationFailed>> | null = null;
+  let terminationPromise: Promise<ResultType<void, WorkflowSandboxFailed>> | null = null;
   const termination = Promise.withResolvers<{ type: "termination"; error: Error }>();
   let firstHostDefect: Error | undefined;
   let hostPanic: Panic | undefined;
@@ -203,9 +187,7 @@ export function startWorkflowSandbox(input: {
   const exitsWithin = (ms: number): Promise<boolean> =>
     Promise.race([launcherExited.then(() => true), runtime.sleep(ms).then(() => false)]);
 
-  const performTermination = async (): Promise<
-    ResultType<void, WorkflowSandboxTerminationFailed>
-  > => {
+  const performTermination = async (): Promise<ResultType<void, WorkflowSandboxFailed>> => {
     // The child can have closed its end of the pipe, which makes this fail with EPIPE.
     void settleSandboxExternal(() => subprocess.stdin.end());
     subprocess.kill("SIGTERM");
@@ -213,13 +195,13 @@ export function startWorkflowSandbox(input: {
     subprocess.kill("SIGKILL");
     if (await exitsWithin(KILL_EXIT_TIMEOUT_MS)) return Result.ok(undefined);
     return Result.err(
-      new WorkflowSandboxTerminationFailed({
+      new WorkflowSandboxFailed({
         message: `Workflow sandbox process did not exit within ${KILL_EXIT_TIMEOUT_MS}ms after SIGKILL`,
       }),
     );
   };
 
-  const terminate = (cause: Error): Promise<ResultType<void, WorkflowSandboxTerminationFailed>> => {
+  const terminate = (cause: Error): Promise<ResultType<void, WorkflowSandboxFailed>> => {
     if (terminationPromise) return terminationPromise;
     if (processExited) return Promise.resolve(Result.ok(undefined));
     terminationError = cause;
@@ -232,20 +214,14 @@ export function startWorkflowSandbox(input: {
     );
     return terminationPromise;
   };
-  const cancellationError = new Error("Workflow sandbox cancelled");
-  const terminationFailure = (error: Error): WorkflowSandboxError => {
-    const { message } = error;
-    if (error instanceof WorkflowSandboxTerminationFailed) return error;
-    if (error === cancellationError) return new WorkflowSandboxCancelled({ message });
-    return new WorkflowSandboxExecutionFailed({ message });
-  };
-  const cancel = () => terminate(cancellationError);
+  const cancel = () =>
+    terminate(new WorkflowSandboxFailed({ message: "Workflow sandbox cancelled" }));
   const abort = (): void => void cancel();
   input.signal?.addEventListener("abort", abort, { once: true });
 
   const respondToHostCall = async (
     message: WorkflowSandboxCall,
-  ): Promise<ResultType<void, WorkflowSandboxExecutionFailed>> => {
+  ): Promise<ResultType<void, WorkflowSandboxFailed>> => {
     let response!: ResultType<JsonValue, Error>;
     {
       const attempt = await Result.tryPromise({
@@ -287,19 +263,19 @@ export function startWorkflowSandbox(input: {
     await terminate(failure);
   };
 
-  const executionResult = (async (): Promise<ResultType<JsonValue, WorkflowSandboxError>> => {
-    const stderrPromise = (async (): Promise<
-      ResultType<string, WorkflowSandboxExecutionFailed>
-    > => {
+  const executionResult = (async (): Promise<ResultType<JsonValue, WorkflowSandboxFailed>> => {
+    const stderrPromise = (async (): Promise<ResultType<string, WorkflowSandboxFailed>> => {
       const decoder = new TextDecoder();
       let text = "";
       let bytes = 0;
       for await (const chunk of subprocess.stderr) {
         bytes += chunk.byteLength;
         if (bytes > MAX_STDERR_BYTES) {
-          const error = new Error("Workflow sandbox stderr exceeded limit");
+          const error = new WorkflowSandboxFailed({
+            message: "Workflow sandbox stderr exceeded limit",
+          });
           await terminate(error);
-          return Result.err(new WorkflowSandboxExecutionFailed({ message: error.message }));
+          return Result.err(error);
         }
         text += decoder.decode(chunk, { stream: true });
       }
@@ -314,7 +290,7 @@ export function startWorkflowSandbox(input: {
     });
     const startOutcome = startLine.match<
       | { readonly kind: "ok"; readonly line: string }
-      | { readonly kind: "error"; readonly error: WorkflowSandboxExecutionFailed }
+      | { readonly kind: "error"; readonly error: WorkflowSandboxFailed }
     >({
       ok: (line) => ({ kind: "ok", line }),
       err: (error) => ({ kind: "error", error }),
@@ -335,7 +311,7 @@ export function startWorkflowSandbox(input: {
         const newline = buffered.indexOf("\n");
         const line = newline < 0 ? buffered : buffered.slice(0, newline);
         if (Buffer.byteLength(line, "utf8") > MAX_PROTOCOL_BYTES) {
-          const failure = new WorkflowSandboxExecutionFailed({
+          const failure = new WorkflowSandboxFailed({
             message: "Workflow sandbox stdout exceeded limit",
           });
           await terminate(failure);
@@ -347,21 +323,19 @@ export function startWorkflowSandbox(input: {
         const decoded = await decodeWorkflowSandboxOutputLine(line);
         const decodedOutcome = decoded.match<
           | { readonly kind: "ok"; readonly message: z.output<typeof sandboxOutputSchema> }
-          | { readonly kind: "error"; readonly error: WorkflowSandboxOutputInvalid }
+          | { readonly kind: "error"; readonly error: WorkflowSandboxFailed }
         >({
           ok: (message) => ({ kind: "ok", message }),
           err: (error) => ({ kind: "error", error }),
         });
         if (decodedOutcome.kind === "error") {
           await terminate(decodedOutcome.error);
-          return Result.err(
-            new WorkflowSandboxExecutionFailed({ message: decodedOutcome.error.message }),
-          );
+          return Result.err(decodedOutcome.error);
         }
         const message = decodedOutcome.message;
         if (message.type === "call") {
           if (allowedCallSites.get(message.callSiteId) !== message.kind) {
-            const failure = new WorkflowSandboxExecutionFailed({
+            const failure = new WorkflowSandboxFailed({
               message: `Workflow sandbox emitted unapproved call site ${message.kind}:${message.callSiteId}`,
             });
             await terminate(failure);
@@ -384,7 +358,7 @@ export function startWorkflowSandbox(input: {
     buffered += decoder.decode();
     if (buffered.length > 0) {
       return Result.err(
-        new WorkflowSandboxExecutionFailed({
+        new WorkflowSandboxFailed({
           message: "Workflow sandbox emitted an incomplete protocol message",
         }),
       );
@@ -393,33 +367,33 @@ export function startWorkflowSandbox(input: {
     const stderrResult = await stderrPromise;
     const stderrOutcome = stderrResult.match<
       | { readonly kind: "ok"; readonly stderr: string }
-      | { readonly kind: "error"; readonly error: WorkflowSandboxExecutionFailed }
+      | { readonly kind: "error"; readonly error: WorkflowSandboxFailed }
     >({
       ok: (stderr) => ({ kind: "ok", stderr: stderr.trim() }),
       err: (error) => ({ kind: "error", error }),
     });
     if (stderrOutcome.kind === "error") return Result.err(stderrOutcome.error);
     const stderr = stderrOutcome.stderr;
-    if (terminationError) return Result.err(terminationFailure(terminationError));
+    if (terminationError) return Result.err(sandboxFailure(terminationError));
     if (exit.type === "error") {
       return Result.err(
-        new WorkflowSandboxExecutionFailed({
+        new WorkflowSandboxFailed({
           message: `Workflow sandbox process failed: ${errorFrom(exit.error).message}`,
         }),
       );
     }
     if (sandboxError) {
-      return Result.err(new WorkflowSandboxExecutionFailed({ message: sandboxError }));
+      return Result.err(new WorkflowSandboxFailed({ message: sandboxError }));
     }
     if (receivedResult && exit.exitCode === 0) return Result.ok(resolvedResult ?? null);
     return Result.err(
-      new WorkflowSandboxExecutionFailed({
+      new WorkflowSandboxFailed({
         message: `Workflow sandbox exited with code ${exit.exitCode}${stderr ? `: ${stderr}` : ""}`,
       }),
     );
   })();
 
-  const result = (async (): Promise<ResultType<JsonValue, WorkflowSandboxError>> => {
+  const result = (async (): Promise<ResultType<JsonValue, WorkflowSandboxFailed>> => {
     const outcome = await Result.tryPromise({
       try: () =>
         Promise.race([
@@ -431,15 +405,15 @@ export function startWorkflowSandbox(input: {
     if (outcome.isErr()) {
       const { cause } = outcome.error;
       preserveToolPanic(cause);
-      return Result.err(new WorkflowSandboxExecutionFailed({ message: cause.message }));
+      return Result.err(sandboxFailure(cause));
     }
     while (hostCallsInFlight.size > 0) await Promise.allSettled(hostCallsInFlight);
     if (hostPanic) preserveToolPanic(hostPanic);
     if (firstHostDefect) {
-      return Result.err(new WorkflowSandboxExecutionFailed({ message: firstHostDefect.message }));
+      return Result.err(sandboxFailure(firstHostDefect));
     }
     if (outcome.value.type === "execution") return outcome.value.execution;
-    return Result.err(terminationFailure(outcome.value.error));
+    return Result.err(sandboxFailure(outcome.value.error));
   })();
 
   return { result, cancel };

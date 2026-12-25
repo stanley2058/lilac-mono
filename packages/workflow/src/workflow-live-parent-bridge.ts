@@ -90,7 +90,6 @@ export class WorkflowLiveParentRunEventFailed extends TaggedError(
   "WorkflowLiveParentRunEventFailed",
 )<{
   readonly cause: unknown;
-  readonly runId: string;
   readonly message: string;
 }> {}
 
@@ -98,8 +97,6 @@ export class WorkflowLiveParentChildActivityFailed extends TaggedError(
   "WorkflowLiveParentChildActivityFailed",
 )<{
   readonly cause: unknown;
-  readonly runId: string;
-  readonly childRequestId: string;
   readonly message: string;
 }> {}
 
@@ -107,7 +104,6 @@ export class WorkflowLiveParentSubscriptionStartFailed extends TaggedError(
   "WorkflowLiveParentSubscriptionStartFailed",
 )<{
   readonly cause: EventDeliveryStartFailed;
-  readonly runId: string;
   readonly message: string;
 }> {}
 
@@ -128,7 +124,6 @@ export function applyWorkflowLiveParentDeliveryPolicy(
 }
 
 async function captureRunEvent(
-  runId: string,
   handle: () => Promise<void | ResultType<void, WorkflowLiveParentTopicError>>,
 ): Promise<
   ResultType<void, WorkflowLiveParentRunEventFailed | WorkflowLiveParentSubscriptionStartFailed>
@@ -143,7 +138,6 @@ async function captureRunEvent(
             (cause) =>
               new WorkflowLiveParentRunEventFailed({
                 cause,
-                runId,
                 message: "Live-parent workflow event handling failed",
               }),
           );
@@ -160,7 +154,6 @@ async function captureRunEvent(
       return Result.err(
         new WorkflowLiveParentSubscriptionStartFailed({
           cause,
-          runId,
           message: "Live-parent child output subscription failed",
         }),
       );
@@ -168,7 +161,6 @@ async function captureRunEvent(
     return Result.err(
       new WorkflowLiveParentRunEventFailed({
         cause,
-        runId,
         message: "Live-parent workflow event handling failed",
       }),
     );
@@ -177,8 +169,6 @@ async function captureRunEvent(
 }
 
 async function captureChildActivity(
-  runId: string,
-  childRequestId: string,
   handle: () => Promise<void>,
 ): Promise<ResultType<void, WorkflowLiveParentChildActivityFailed>> {
   const attempt = await Result.tryPromise({
@@ -195,8 +185,6 @@ async function captureChildActivity(
     return Result.err(
       new WorkflowLiveParentChildActivityFailed({
         cause,
-        runId,
-        childRequestId,
         message: "Live-parent child activity handling failed",
       }),
     );
@@ -266,7 +254,6 @@ function toCompletionIdentity(
       Result.err(
         new WorkflowLiveParentRunEventFailed({
           cause: null,
-          runId: run.runId,
           message: `Workflow run ${run.runId} has no live-parent completion target`,
         }),
       ),
@@ -304,7 +291,6 @@ async function toCompletion(
       Result.err(
         new WorkflowLiveParentRunEventFailed({
           cause: null,
-          runId: run.runId,
           message: `Workflow run ${run.runId} has no live-parent completion target`,
         }),
       ),
@@ -370,7 +356,7 @@ export class WorkflowLiveParentBridge {
           message.type === lilacEventTypes.EvtWorkflowOperationChanged ||
           message.type === lilacEventTypes.EvtWorkflowRunChanged
         ) {
-          return await captureRunEvent(message.data.runId, async () => {
+          return await captureRunEvent(async () => {
             return await this.handleRunEvent(message.data.runId);
           });
         }
@@ -500,7 +486,6 @@ export class WorkflowLiveParentBridge {
                   Result.err(
                     new WorkflowLiveParentRunEventFailed({
                       cause: reconciliationError,
-                      runId: run.runId,
                       message: "Live-parent terminal child activity reconciliation failed",
                     }),
                   ),
@@ -818,7 +803,6 @@ export class WorkflowLiveParentBridge {
         Result.err(
           new WorkflowLiveParentRunEventFailed({
             cause: null,
-            runId: run.runId,
             message: `Workflow run ${run.runId} has no live-parent completion target`,
           }),
         ),
@@ -856,7 +840,7 @@ export class WorkflowLiveParentBridge {
         outReqTopic(childRequestId),
         { mode: "tail", offset: { type: "begin" }, batch: { maxWaitMs: 250 } },
         async (message) =>
-          await captureChildActivity(forwarding.runId, childRequestId, async () => {
+          await captureChildActivity(async () => {
             await this.handleChildActivity(forwarding, target, signal, childRequestId, message);
           }),
         applyWorkflowLiveParentDeliveryPolicy,

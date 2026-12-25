@@ -1566,31 +1566,7 @@ export const WORKFLOW_MIGRATION_VERSIONS: readonly number[] = WORKFLOW_MIGRATION
   (migration) => migration.version,
 );
 
-export class WorkflowMigrationUnsupportedVersion extends TaggedError(
-  "WorkflowMigrationUnsupportedVersion",
-)<{
-  readonly version: number;
-  readonly message: string;
-}> {}
-
-export class WorkflowMigrationNameMismatch extends TaggedError("WorkflowMigrationNameMismatch")<{
-  readonly version: number;
-  readonly expectedName: string;
-  readonly storedName: string;
-  readonly message: string;
-}> {}
-
-export class WorkflowMigrationSqliteDriverFailure extends TaggedError(
-  "WorkflowMigrationSqliteDriverFailure",
-)<{
-  readonly operation: string;
-  readonly code: string;
-  readonly message: string;
-}> {}
-
-export class WorkflowMigrationInvalidTimestamp extends TaggedError(
-  "WorkflowMigrationInvalidTimestamp",
-)<{
+export class WorkflowMigrationFailed extends TaggedError("WorkflowMigrationFailed")<{
   readonly message: string;
 }> {}
 
@@ -1602,20 +1578,15 @@ export class WorkflowBlobStorageMigrationRequired extends TaggedError(
   readonly message: string;
 }> {}
 
-export type WorkflowMigrationError =
-  | WorkflowMigrationUnsupportedVersion
-  | WorkflowMigrationNameMismatch
-  | WorkflowMigrationInvalidTimestamp
-  | WorkflowBlobStorageMigrationRequired
-  | WorkflowMigrationSqliteDriverFailure;
+export type WorkflowMigrationError = WorkflowMigrationFailed | WorkflowBlobStorageMigrationRequired;
 
 function captureWorkflowMigrationTimestamp(
   now: () => number,
-): ResultType<number, WorkflowMigrationInvalidTimestamp> {
+): ResultType<number, WorkflowMigrationFailed> {
   const timestamp = now();
   if (!Number.isInteger(timestamp) || timestamp < 0) {
     return Result.err(
-      new WorkflowMigrationInvalidTimestamp({
+      new WorkflowMigrationFailed({
         message: "Workflow migration timestamp must be a non-negative integer",
       }),
     );
@@ -1623,15 +1594,9 @@ function captureWorkflowMigrationTimestamp(
   return Result.ok(timestamp);
 }
 
-function classifyMigrationDriverFailure(
-  operation: string,
-  cause: Error,
-): WorkflowMigrationSqliteDriverFailure | undefined {
-  const sqliteError = classifyBunSqliteError(cause);
-  if (sqliteError === undefined) return undefined;
-  return new WorkflowMigrationSqliteDriverFailure({
-    operation,
-    code: sqliteError.code,
+function classifyMigrationDriverFailure(cause: Error): WorkflowMigrationFailed | undefined {
+  if (classifyBunSqliteError(cause) === undefined) return undefined;
+  return new WorkflowMigrationFailed({
     message: "Workflow schema migration SQLite operation failed",
   });
 }
@@ -1643,8 +1608,7 @@ export function applyWorkflowSchemaMigrations(
 ): ResultType<void, WorkflowMigrationError> {
   if (!WORKFLOW_MIGRATION_VERSIONS.includes(throughVersion)) {
     return Result.err(
-      new WorkflowMigrationUnsupportedVersion({
-        version: throughVersion,
+      new WorkflowMigrationFailed({
         message: `Workflow migration prefix v${throughVersion} is not supported`,
       }),
     );
@@ -1656,7 +1620,7 @@ export function applyWorkflowSchemaMigrations(
   return runBunSqliteTransaction(
     db,
     () => applyPendingWorkflowMigrations(db, timestamp.value, throughVersion),
-    (cause) => classifyMigrationDriverFailure("apply", cause),
+    classifyMigrationDriverFailure,
   );
 }
 
@@ -1686,8 +1650,7 @@ function applyPendingWorkflowMigrations(
   for (const version of applied.keys()) {
     if (WORKFLOW_MIGRATION_VERSIONS.includes(version)) continue;
     return Result.err(
-      new WorkflowMigrationUnsupportedVersion({
-        version,
+      new WorkflowMigrationFailed({
         message: `Workflow database migration ${version} is newer than this runtime`,
       }),
     );
@@ -1715,10 +1678,7 @@ function applyPendingWorkflowMigrations(
     if (appliedName === migration.name) continue;
     if (appliedName !== undefined) {
       return Result.err(
-        new WorkflowMigrationNameMismatch({
-          version: migration.version,
-          expectedName: migration.name,
-          storedName: appliedName,
+        new WorkflowMigrationFailed({
           message: `Workflow migration ${migration.version} name mismatch`,
         }),
       );
