@@ -141,7 +141,6 @@ import {
   type RequestIdentitySourceMissing,
   type RequestMessageCache,
   type RequestMessageCacheAdmissionError,
-  type RequestMessageCacheAliasOwner,
   type RequestMessageCacheOwner,
 } from "../../tool-server/request-message-cache";
 import {
@@ -326,6 +325,7 @@ import {
   projectBusAgentRunnerError,
   rethrowBusAgentRunnerPanic,
   signalBusAgentRunnerHostFailure,
+  unwrapOrSignalHostFailure,
   startBusAgentRunnerTerminalCleanup,
 } from "./bus-agent-runner/errors";
 import {
@@ -467,10 +467,7 @@ export async function projectTranscriptMessagesForPersistence(input: {
             }),
         ),
   });
-  const projection = projected.match({
-    ok: (value) => () => value,
-    err: (error) => () => signalBusAgentRunnerHostFailure(error),
-  })();
+  const projection = unwrapOrSignalHostFailure(projected);
   return projection.messages;
 }
 
@@ -832,14 +829,13 @@ export function persistHeartbeatSurfaceHandoffs(params: {
       finalText: handoff.finalText,
       modelLabel: params.modelLabel,
     });
-    const saveError = saved.match({ ok: () => null, err: (error) => error });
-    if (saveError) {
+    if (saved.isErr()) {
       params.logger.warn(
         "heartbeat handoff transcript persistence failed",
         formatBridgeLogContext({
           requestId: handoffRequestId,
-          errorTag: saveError.name,
-          errorMessage: saveError.message,
+          errorTag: saved.error.name,
+          errorMessage: saved.error.message,
         }),
       );
       continue;
@@ -1027,10 +1023,7 @@ export function resolveAgentRunModel(params: {
   resolvedModelRequest?: DurableResolvedModelRequest;
 }): ResolvedModelPlan {
   const resolved = resolveAgentRunModelResult(params);
-  return resolved.match({
-    ok: (value) => () => value,
-    err: (error) => () => signalBusAgentRunnerHostFailure(error),
-  })();
+  return unwrapOrSignalHostFailure(resolved);
 }
 
 type AgentRunFallbackSource = {
@@ -1847,23 +1840,15 @@ export async function startBusAgentRunner(params: {
     const projectedRequest = (params.projectAuthenticatedRequest ?? projectAuthenticatedRequest)(
       msg,
     );
-    let projectionFailure: BusAgentRunnerAuthenticationProjectionInvalid | null = null;
-    const selectRequestProjection = projectedRequest.match<
-      () => AuthenticatedRequestProjection | undefined
-    >({
-      err: (error) => () => {
-        projectionFailure = new BusAgentRunnerAuthenticationProjectionInvalid({
-          cause: error,
+    if (projectedRequest.isErr()) {
+      return reconcileAcceptedProjectionFailure(
+        new BusAgentRunnerAuthenticationProjectionInvalid({
+          cause: projectedRequest.error,
           message: "cmd.request.message authentication projection is invalid",
-        });
-        return undefined;
-      },
-      ok: (projection) => () => projection,
-    });
-    const requestProjection = selectRequestProjection();
-    if (projectionFailure) {
-      return reconcileAcceptedProjectionFailure(projectionFailure);
+        }),
+      );
     }
+    const requestProjection = projectedRequest.value;
     if (!requestProjection) {
       if (acceptedRecord) {
         return reconcileAcceptedProjectionFailure(
@@ -2085,16 +2070,12 @@ export async function startBusAgentRunner(params: {
                     detail,
                   }),
               );
-              const publishError = published.match({
-                ok: () => null,
-                err: (error) => error,
-              });
-              if (publishError) {
+              if (published.isErr()) {
                 removeQueuedEntriesByReference(state.queue, [queuedEntry]);
                 if (queuedEntry.identityOwner) {
                   requestMessageCache.releaseOwner(queuedEntry.identityOwner);
                 }
-                return Result.err(publishError);
+                return Result.err(published.error);
               }
               return Result.ok(undefined);
             };
@@ -2113,19 +2094,17 @@ export async function startBusAgentRunner(params: {
                 outcome,
                 transportCommitRequired: true,
               });
-              const terminalError = terminalized.match({
-                ok: () => null,
-                err: (error) => error,
-              });
-              if (!terminalError) return true;
-              intakeError = new BusAgentRunnerOperationFailed({
-                cause: terminalError,
-                operation: "request delivery projection terminalization",
-                failureKind: "other",
-                displayMessage: terminalError.message,
-                message: "Applied request delivery could not be terminalized",
-              });
-              return false;
+              if (terminalized.isErr()) {
+                intakeError = new BusAgentRunnerOperationFailed({
+                  cause: terminalized.error,
+                  operation: "request delivery projection terminalization",
+                  failureKind: "other",
+                  displayMessage: terminalized.error.message,
+                  message: "Applied request delivery could not be terminalized",
+                });
+                return false;
+              }
+              return true;
             };
             const retainProjectedDeliveryUntilRunTerminal = (
               kind: "completed" | "cancelled" | "abandoned",
@@ -2265,16 +2244,11 @@ export async function startBusAgentRunner(params: {
 
               const queueDepthBefore = state.queue.length;
               const owner = requestMessageCache.acquireOwner(requestId);
-              const selectOwner = owner.match<() => RequestMessageCacheOwner | null>({
-                err: (error) => () => {
-                  identityError = error;
-                  return null;
-                },
-                ok: (identityOwner) => () => identityOwner,
-              });
-              const identityOwner = selectOwner();
-              if (!identityOwner) return;
-              entry.identityOwner = identityOwner;
+              if (owner.isErr()) {
+                identityError = owner.error;
+                return;
+              }
+              entry.identityOwner = owner.value;
               state.queue.push(entry);
               logQueueTransition({
                 action: "enqueue",
@@ -2309,23 +2283,14 @@ export async function startBusAgentRunner(params: {
 
               const queueDepthBefore = state.queue.length;
               const owner = requestMessageCache.acquireOwner(requestId);
-              const selectOwner = owner.match<() => RequestMessageCacheOwner | null>({
-                err: (error) => () => {
-                  identityError = error;
-                  return null;
-                },
-                ok: (identityOwner) => () => identityOwner,
-              });
-              const identityOwner = selectOwner();
-              if (!identityOwner) return;
-              entry.identityOwner = identityOwner;
+              if (owner.isErr()) {
+                identityError = owner.error;
+                return;
+              }
+              entry.identityOwner = owner.value;
               const enqueued = await enqueueWithLifecycle(entry, "queued behind active request");
-              const enqueueError = enqueued.match({
-                ok: () => null,
-                err: (error) => error,
-              });
-              if (enqueueError) {
-                intakeError = enqueueError;
+              if (enqueued.isErr()) {
+                intakeError = enqueued.error;
                 return;
               }
 
@@ -2554,15 +2519,11 @@ export async function startBusAgentRunner(params: {
                     requestClient,
                     sessionId,
                   });
-                  const selectAlias = aliased.match<() => RequestMessageCacheAliasOwner | null>({
-                    err: (error) => () => {
-                      identityError = error;
-                      return null;
-                    },
-                    ok: (aliasOwner) => () => aliasOwner,
-                  });
-                  const alias = selectAlias();
-                  if (!alias) return;
+                  if (aliased.isErr()) {
+                    identityError = aliased.error;
+                    return;
+                  }
+                  const alias = aliased.value;
                   const aliasProjection = alias.projection;
                   const queuedEntry: Enqueued = {
                     ...entry,
@@ -2623,12 +2584,8 @@ export async function startBusAgentRunner(params: {
                     queuedEntry,
                     "queued for incompatible model or reasoning selection",
                   );
-                  const enqueueError = enqueued.match({
-                    ok: () => null,
-                    err: (error) => error,
-                  });
-                  if (enqueueError) {
-                    intakeError = enqueueError;
+                  if (enqueued.isErr()) {
+                    intakeError = enqueued.error;
                     return;
                   }
                   logQueueTransition({
@@ -2851,10 +2808,8 @@ export async function startBusAgentRunner(params: {
         });
       }
     });
-    return intakeResult.match<() => Promise<ResultType<void, BusAgentRunnerDeliveryError>>>({
-      ok: () => async () => Result.ok(undefined),
-      err: (error) => () => reconcileAcceptedProjectionFailure(error),
-    })();
+    if (intakeResult.isErr()) return reconcileAcceptedProjectionFailure(intakeResult.error);
+    return Result.ok(undefined);
   }
 
   let stopStartedSubscription: (() => Promise<void>) | null = null;
@@ -2907,10 +2862,7 @@ export async function startBusAgentRunner(params: {
         },
         busAgentRunnerDeliveryDisposition,
       );
-      const sub = startedSubscription.match({
-        ok: (subscription) => () => subscription,
-        err: (error) => () => signalBusAgentRunnerHostFailure(error),
-      })();
+      const sub = unwrapOrSignalHostFailure(startedSubscription);
       const subscriptionDone = sub.done.then((done) => {
         done.match({
           ok: () => () => undefined,
@@ -2937,10 +2889,7 @@ export async function startBusAgentRunner(params: {
       }
       stopStartedSubscription = async () => {
         const stopped = await sub.stop();
-        stopped.match({
-          ok: () => () => undefined,
-          err: (error) => () => signalBusAgentRunnerHostFailure(error),
-        })();
+        unwrapOrSignalHostFailure(stopped);
         const done = await sub.done;
         done.match({
           ok: () => () => undefined,
@@ -3645,10 +3594,7 @@ export async function startBusAgentRunner(params: {
     };
     const waitForRunAtHost = async <T>(promise: Promise<T>): Promise<T> => {
       const waited = await waitForRun(promise);
-      return waited.match({
-        ok: (value) => () => value,
-        err: (error) => () => signalBusAgentRunnerHostFailure(error),
-      })();
+      return unwrapOrSignalHostFailure(waited);
     };
     const getActiveRunOperation = (): Promise<unknown> | null => activeRunOperation;
     const waitForPreAgent = <T>(promise: Promise<T>): Promise<T> =>
@@ -3904,12 +3850,11 @@ export async function startBusAgentRunner(params: {
         kind
       ];
       const result = await nativeOutput.terminal(state);
-      const failure = result.match({ ok: () => null, err: (error) => error });
-      if (failure) {
+      if (result.isErr()) {
         shouldTerminalizeRequest = false;
         logger.error(
           "native output prevented request terminalization",
-          formatBridgeTaggedErrorForLog(failure, {
+          formatBridgeTaggedErrorForLog(result.error, {
             requestId: next.requestId,
             sessionId: next.sessionId,
           }),
@@ -4076,20 +4021,16 @@ export async function startBusAgentRunner(params: {
           }
           if (workflowPolicy) {
             const validatedPolicy = assertWorkflowDispatchPolicy(workflowPolicy, subagentMeta);
-            validatedPolicy.match({
-              ok: () => () => undefined,
-              err: (error) => () => signalBusAgentRunnerHostFailure(error),
-            })();
+            unwrapOrSignalHostFailure(validatedPolicy);
           }
           const resolvedStableNamedContinuation = resolveCoreStableNamedContinuation({
             runProfile,
             sessionId: next.sessionId,
             workflowPolicy,
           });
-          const stableNamedContinuation = resolvedStableNamedContinuation.match({
-            ok: (value) => () => value,
-            err: (error) => () => signalBusAgentRunnerHostFailure(error),
-          })();
+          const stableNamedContinuation = unwrapOrSignalHostFailure(
+            resolvedStableNamedContinuation,
+          );
           const maxSubagentDepth = subagents.maxDepth;
           if (subagentMeta.depth > maxSubagentDepth) {
             const detail = `subagent depth ${subagentMeta.depth} exceeds maxDepth=${maxSubagentDepth}`;
@@ -4133,10 +4074,7 @@ export async function startBusAgentRunner(params: {
             {},
             { headers },
           );
-          replyPublished.match({
-            ok: () => () => undefined,
-            err: (error) => () => signalBusAgentRunnerHostFailure(error),
-          })();
+          unwrapOrSignalHostFailure(replyPublished);
 
           if (parsedCustomCommand) {
             if (runProfile === "primary" && next.requestClient === "discord") {
@@ -4292,18 +4230,14 @@ export async function startBusAgentRunner(params: {
                     loadedCatalogIds: toolAuthority.snapshot(),
                   }),
                 );
-                const persistError = persisted.match({
-                  ok: () => null,
-                  err: (error) => error,
-                });
-                if (persistError) {
+                if (persisted.isErr()) {
                   logger.error(
                     "failed to persist transcript after custom command error",
                     formatBridgeLogContext({
                       requestId: headers.request_id,
                       sessionId: headers.session_id,
-                      errorTag: persistError.name,
-                      errorMessage: persistError.message,
+                      errorTag: persisted.error.name,
+                      errorMessage: persisted.error.message,
                     }),
                   );
                 }
@@ -4351,10 +4285,7 @@ export async function startBusAgentRunner(params: {
             resolvedModelRequest:
               workflowPolicy?.resolvedModelRequest ?? next.nativeResolvedModelRequest,
           });
-          const modelPlan = resolvedModelPlan.match({
-            ok: (value) => () => value,
-            err: (error) => () => signalBusAgentRunnerHostFailure(error),
-          })();
+          const modelPlan = unwrapOrSignalHostFailure(resolvedModelPlan);
           const initialResolvedModel = modelPlan.head;
           nativeOutput?.model(initialResolvedModel.spec, initialResolvedModel.reasoning);
           resolvedModelLabel = initialResolvedModel.modelId;
@@ -4531,47 +4462,43 @@ export async function startBusAgentRunner(params: {
                       sessionId: next.sessionId,
                     }),
             );
-            const applyLoadedTranscript = loadedTranscript.match<() => void>({
-              err: (loadError) => () => {
-                logger.warn(
-                  "failed to load subagent continuation transcript",
-                  formatBridgeTaggedErrorForLog(loadError, {
-                    requestId: next.requestId,
-                    sessionId: next.sessionId,
-                  }),
-                );
-              },
-              ok: (transcript) => () => {
-                const applyDecodedTranscript = transcript?.match<() => void>({
-                  ok: (latest) => () => {
-                    if (!latest || latest.messages.length === 0) return;
-                    seededStoredMessages = [...latest.messages];
-                    seededSessionTranscript = latest;
-                    seededToolState.loadedCatalogIds = [...(latest.loadedCatalogIds ?? [])];
-                    logger.info(
-                      "subagent continuation seeded from transcript",
-                      formatBridgeLogContext({
-                        requestId: next.requestId,
-                        sessionId: next.sessionId,
-                        fromRequestId: latest.requestId,
-                        messagesSeeded: latest.messages.length,
-                      }),
-                    );
-                  },
-                  err: (error) => () => {
-                    logger.warn(
-                      "failed to decode subagent continuation transcript",
-                      formatBridgeTaggedErrorForLog(error, {
-                        requestId: next.requestId,
-                        sessionId: next.sessionId,
-                      }),
-                    );
-                  },
-                });
-                applyDecodedTranscript?.();
-              },
-            });
-            applyLoadedTranscript();
+            if (loadedTranscript.isErr()) {
+              logger.warn(
+                "failed to load subagent continuation transcript",
+                formatBridgeTaggedErrorForLog(loadedTranscript.error, {
+                  requestId: next.requestId,
+                  sessionId: next.sessionId,
+                }),
+              );
+            } else {
+              const applyDecodedTranscript = loadedTranscript.value?.match<() => void>({
+                ok: (latest) => () => {
+                  if (!latest || latest.messages.length === 0) return;
+                  seededStoredMessages = [...latest.messages];
+                  seededSessionTranscript = latest;
+                  seededToolState.loadedCatalogIds = [...(latest.loadedCatalogIds ?? [])];
+                  logger.info(
+                    "subagent continuation seeded from transcript",
+                    formatBridgeLogContext({
+                      requestId: next.requestId,
+                      sessionId: next.sessionId,
+                      fromRequestId: latest.requestId,
+                      messagesSeeded: latest.messages.length,
+                    }),
+                  );
+                },
+                err: (error) => () => {
+                  logger.warn(
+                    "failed to decode subagent continuation transcript",
+                    formatBridgeTaggedErrorForLog(error, {
+                      requestId: next.requestId,
+                      sessionId: next.sessionId,
+                    }),
+                  );
+                },
+              });
+              applyDecodedTranscript?.();
+            }
             if (seededStoredMessages.length > 0) {
               const materialized = await materializeStoredMessagesV1({
                 messages: seededStoredMessages,
@@ -4613,24 +4540,18 @@ export async function startBusAgentRunner(params: {
               "model capability resolution",
               () => waitForPreAgent(modelCapability.resolve(resolved.spec)),
             );
-            const applyCapability = capability.match<() => BusAgentRunnerOperationFailed | null>({
-              ok: (resolvedCapability) => () => {
-                capabilityInfo = resolvedCapability;
-                if (resolvedCapability.cost) {
-                  bindingCostEstimateStatus = "estimated";
-                } else {
-                  bindingCostEstimateReason = "model_cost_missing";
-                }
-                return null;
-              },
-              err: (error) => () => error,
-            });
-            const capabilityError = applyCapability();
-            if (capabilityError) {
-              if (capabilityError.failureKind === "pre-agent-cancelled") {
-                return Result.err(capabilityError);
+            if (capability.isErr()) {
+              if (capability.error.failureKind === "pre-agent-cancelled") {
+                return Result.err(capability.error);
               }
-              bindingCostEstimateReason = `capability_resolve_failed:${capabilityError.message}`;
+              bindingCostEstimateReason = `capability_resolve_failed:${capability.error.message}`;
+            } else {
+              capabilityInfo = capability.value;
+              if (capabilityInfo.cost) {
+                bindingCostEstimateStatus = "estimated";
+              } else {
+                bindingCostEstimateReason = "model_cost_missing";
+              }
             }
 
             const editingToolMode = resolveEditingToolMode({
@@ -4766,10 +4687,7 @@ export async function startBusAgentRunner(params: {
 
           const initialBinding: ResultType<BuiltModelBinding, BuildModelBindingError> =
             await waitForPreAgent(buildModelBinding(initialResolvedModel));
-          let activeBinding = initialBinding.match({
-            ok: (value) => () => value,
-            err: (error) => () => signalBusAgentRunnerHostFailure(error),
-          })();
+          let activeBinding = unwrapOrSignalHostFailure(initialBinding);
           // A complete lineage always has messages, so an empty projection degrades it to fresh-only.
           const projectLineageMessages = (messages: readonly ModelMessage[]): StoredMessageV1[] =>
             storedMessageIdentity.project(messages).unwrapOr([]);
@@ -4800,12 +4718,7 @@ export async function startBusAgentRunner(params: {
                   provider: binding.resolved.provider,
                   capability: binding.capabilityInfo,
                 }),
-            }).then((materialized) =>
-              materialized.match({
-                ok: (messages) => () => messages,
-                err: (error) => () => signalBusAgentRunnerHostFailure(error),
-              })(),
-            );
+            }).then(unwrapOrSignalHostFailure);
           next.messages = await materializeForBinding(next.storedMessages, activeBinding);
           if (next.recovery && next.storedRecoveryCheckpoint) {
             next.recovery.checkpointMessages = await materializeForBinding(
@@ -4864,16 +4777,10 @@ export async function startBusAgentRunner(params: {
 
             const builtNextBinding: ResultType<BuiltModelBinding, BuildModelBindingError> =
               await buildModelBinding(nextFallback.candidate);
-            const nextBinding = builtNextBinding.match({
-              ok: (value) => () => value,
-              err: (error) => () => signalBusAgentRunnerHostFailure(error),
-            })();
-            const storedCanonicalMessages = storedMessageIdentity
-              .project(agent.state.messages)
-              .match({
-                ok: (messages) => () => messages,
-                err: (error) => () => signalBusAgentRunnerHostFailure(error),
-              })();
+            const nextBinding = unwrapOrSignalHostFailure(builtNextBinding);
+            const storedCanonicalMessages = unwrapOrSignalHostFailure(
+              storedMessageIdentity.project(agent.state.messages),
+            );
             const reboundMessages = await materializeForBinding(
               storedCanonicalMessages,
               nextBinding,
@@ -5504,26 +5411,15 @@ export async function startBusAgentRunner(params: {
               "workflow subagent completion query",
               () => parentSession.listPendingSettledAsync(),
             );
-            let queryError: BusAgentRunnerOperationFailed | null = null;
-            let settled: Awaited<ReturnType<typeof parentSession.listPendingSettledAsync>> = [];
-            const applyQuery = queried.match<() => void>({
-              ok: (results) => () => {
-                settled = results;
-              },
-              err: (error) => () => {
-                queryError = error;
-              },
-            });
-            applyQuery();
-            if (queryError) {
+            if (queried.isErr()) {
               logger.warn(
                 "workflow subagent completion query failed; delivery remains pending",
-                formatBridgeTaggedErrorForLog(queryError, {
+                formatBridgeTaggedErrorForLog(queried.error, {
                   requestId: headers.request_id,
                   sessionId: headers.session_id,
                 }),
               );
-              return Result.err(queryError);
+              return Result.err(queried.error);
             }
 
             if (input.abortSignal?.aborted) {
@@ -5531,7 +5427,7 @@ export async function startBusAgentRunner(params: {
             }
 
             const completions: WorkflowLiveParentCompletion[] = [];
-            for (const result of settled) {
+            for (const result of queried.value) {
               let completion: WorkflowLiveParentCompletion | null = null;
               let materializationError: BusAgentRunnerErrorProjection | undefined;
               if (result.loaded) {
@@ -5669,17 +5565,6 @@ export async function startBusAgentRunner(params: {
               forceNextTurn: finalPlan.forceNextTurn,
             });
           };
-          const adaptDeferredDrainToHost = (
-            drained: Awaited<ReturnType<typeof drainDeferredCompletions>>,
-          ): { append: ModelMessage[]; forceNextTurn: boolean } => {
-            const selectDrain = drained.match<
-              () => { append: ModelMessage[]; forceNextTurn: boolean }
-            >({
-              ok: (plan) => () => plan,
-              err: () => () => ({ append: [], forceNextTurn: false }),
-            });
-            return selectDrain();
-          };
           const drainJobEvents = async (
             modelInputMessages: readonly ModelMessage[],
           ): Promise<{ append: ModelMessage[]; forceNextTurn: boolean }> => {
@@ -5762,7 +5647,7 @@ export async function startBusAgentRunner(params: {
               modelInputMessages: context.modelInputMessages,
               abortSignal: context.abortSignal,
             });
-            const decision = adaptDeferredDrainToHost(drained);
+            const decision = drained.unwrapOr({ append: [], forceNextTurn: false });
             const jobEvents = await drainJobEvents(context.modelInputMessages);
             const answers = questionContinuation.drain(
               deferredQuestions(),
@@ -6838,7 +6723,7 @@ export async function startBusAgentRunner(params: {
               const drained = await drainDeferredCompletions({
                 modelInputMessages: lastBoundaryModelInputMessages,
               });
-              const decision = adaptDeferredDrainToHost(drained);
+              const decision = drained.unwrapOr({ append: [], forceNextTurn: false });
               if (decision.append.length > 0) agent.appendMessages(decision.append);
               if (cancelledByRequestId.has(headers.request_id)) break;
               if (decision.append.length > 0 || decision.forceNextTurn) {
@@ -7076,11 +6961,7 @@ export async function startBusAgentRunner(params: {
                       }
                     : {}),
                 });
-                const saveError = savedTranscript.match({
-                  ok: () => null,
-                  err: (error) => error,
-                });
-                if (saveError) {
+                if (savedTranscript.isErr()) {
                   coreNamedClaudeRuntime?.markTerminalFailure(false);
                   corePrimaryClaudeRuntime?.markTerminalFailure(false);
                   logger.error(
@@ -7088,11 +6969,11 @@ export async function startBusAgentRunner(params: {
                     formatBridgeLogContext({
                       requestId: headers.request_id,
                       sessionId: headers.session_id,
-                      errorTag: saveError.name,
-                      errorMessage: saveError.message,
+                      errorTag: savedTranscript.error.name,
+                      errorMessage: savedTranscript.error.message,
                     }),
                   );
-                  return signalBusAgentRunnerHostFailure(saveError);
+                  return signalBusAgentRunnerHostFailure(savedTranscript.error);
                 }
                 if (coreNamedClaudeRuntime && !isCancelled) {
                   if (!providerState) {
@@ -7122,12 +7003,7 @@ export async function startBusAgentRunner(params: {
                     messages: persistedMessages,
                     blobStore: params.blobStore,
                     identityProjection: storedMessageIdentity,
-                  }).then((result) =>
-                    result.match({
-                      ok: (messages) => () => messages,
-                      err: (error) => () => signalBusAgentRunnerHostFailure(error),
-                    })(),
-                  );
+                  }).then(unwrapOrSignalHostFailure);
                   const promoted = await coreNamedClaudeRuntime.finalize({
                     terminalTranscript: verifiedTranscript,
                     canonicalMessages,
@@ -7215,21 +7091,17 @@ export async function startBusAgentRunner(params: {
                 }
               },
             );
-            const persistError = persistedTranscript.match({
-              ok: () => null,
-              err: (error) => error,
-            });
-            if (persistError) {
+            if (persistedTranscript.isErr()) {
               coreNamedClaudeRuntime?.markTerminalFailure(false);
               corePrimaryClaudeRuntime?.markTerminalFailure(false);
               logger.error(
                 "failed to persist transcript",
-                formatBridgeTaggedErrorForLog(persistError, {
+                formatBridgeTaggedErrorForLog(persistedTranscript.error, {
                   requestId: headers.request_id,
                   sessionId: headers.session_id,
                 }),
               );
-              return signalBusAgentRunnerHostFailure(persistError);
+              return signalBusAgentRunnerHostFailure(persistedTranscript.error);
             }
           }
           if (corePrimaryClaudeRuntime && shouldSkipSurfaceReply) {
@@ -7258,14 +7130,10 @@ export async function startBusAgentRunner(params: {
                   responseMessages,
                 }),
             );
-            const handoffError = persistedHandoffs.match({
-              ok: () => null,
-              err: (error) => error,
-            });
-            if (handoffError) {
+            if (persistedHandoffs.isErr()) {
               logger.error(
                 "failed to persist heartbeat handoff transcripts",
-                formatBridgeTaggedErrorForLog(handoffError, {
+                formatBridgeTaggedErrorForLog(persistedHandoffs.error, {
                   requestId: headers.request_id,
                   sessionId: headers.session_id,
                 }),
@@ -7373,16 +7241,12 @@ export async function startBusAgentRunner(params: {
           terminalPanic = panic;
         },
       );
-      const runFailure = runResult.match({
-        ok: () => null,
-        err: (error) => error,
-      });
-      if (runFailure) {
+      if (runResult.isErr()) {
         if (requiresAgentRecovery()) {
           shouldTerminalizeRequest = false;
           preserveWorkflowClaim = true;
         }
-        const failure = runFailure;
+        const failure = runResult.error;
         const failedCoreNamedRuntime = getCoreNamedClaudeRuntime();
         const failedCorePrimaryRuntime = getCorePrimaryClaudeRuntime();
         runIdleWatchdog?.stop();
@@ -7566,14 +7430,10 @@ export async function startBusAgentRunner(params: {
             "deferred subagent cancellation after parent failure",
             () => liveParentSession?.cancelAll(`parent run failed: ${msg}`),
           );
-          const cancellationError = cancelledSubagents.match({
-            ok: () => null,
-            err: (error) => error,
-          });
-          if (cancellationError) {
+          if (cancelledSubagents.isErr()) {
             logger.warn(
               "failed to cancel deferred subagents after parent failure",
-              formatBridgeTaggedErrorForLog(cancellationError, {
+              formatBridgeTaggedErrorForLog(cancelledSubagents.error, {
                 requestId: headers.request_id,
                 sessionId: headers.session_id,
               }),
@@ -7602,14 +7462,10 @@ export async function startBusAgentRunner(params: {
               });
             },
           );
-          const handoffError = persistedFailureHandoffs.match({
-            ok: () => null,
-            err: (error) => error,
-          });
-          if (handoffError) {
+          if (persistedFailureHandoffs.isErr()) {
             logger.error(
               "failed to persist heartbeat handoff transcripts after error",
-              formatBridgeTaggedErrorForLog(handoffError, {
+              formatBridgeTaggedErrorForLog(persistedFailureHandoffs.error, {
                 requestId: headers.request_id,
                 sessionId: headers.session_id,
               }),
@@ -7937,14 +7793,10 @@ export async function startBusAgentRunner(params: {
               }),
           transportCommitRequired: true,
         });
-        const terminalError = terminalized.match({
-          ok: () => null,
-          err: (error) => error,
-        });
-        if (terminalError) {
+        if (terminalized.isErr()) {
           logger.error(
             "request delivery terminalization failed",
-            formatBridgeTaggedErrorForLog(terminalError, {
+            formatBridgeTaggedErrorForLog(terminalized.error, {
               requestId: headers.request_id,
               sessionId: headers.session_id,
               requestDeliveryId: next.requestDeliveryId,
@@ -8181,11 +8033,10 @@ export async function startBusAgentRunner(params: {
     const announced = await captureBusAgentRunnerOperation("request intake failure notice", () =>
       announceFailedIntake(msg, headers, kind),
     );
-    const announceError = announced.match({ ok: () => null, err: (failure) => failure });
-    if (announceError) {
+    if (announced.isErr()) {
       logger.error(
         "request intake failure notice failed",
-        formatBridgeTaggedErrorForLog(announceError, context),
+        formatBridgeTaggedErrorForLog(announced.error, context),
       );
       return Result.err(error);
     }
@@ -8252,10 +8103,7 @@ export async function startBusAgentRunner(params: {
         });
       case "request": {
         const replied = await bus.publish(lilacEventTypes.EvtRequestReply, {}, { headers });
-        replied.match({
-          ok: () => () => undefined,
-          err: (error) => () => signalBusAgentRunnerHostFailure(error),
-        })();
+        unwrapOrSignalHostFailure(replied);
         recordFailedWorkflowIntake(msg, headers.request_id);
         await publishLifecycle({ bus, headers, state: "failed", detail: INTAKE_FAILED_TEXT });
         return output.publishResponseText({ finalText: `Error: ${INTAKE_FAILED_TEXT}` });
@@ -8305,10 +8153,7 @@ export async function startBusAgentRunner(params: {
         });
         output.textDelta("terminal", `Error: ${INTAKE_FAILED_TEXT}`);
         const terminal = await output.terminal("failed");
-        terminal.match({
-          ok: () => () => undefined,
-          err: (error) => () => signalBusAgentRunnerHostFailure(error),
-        })();
+        unwrapOrSignalHostFailure(terminal);
       },
     );
     const failure = published.match({ ok: () => null, err: (error) => error });
@@ -8406,10 +8251,9 @@ export async function startBusAgentRunner(params: {
         entry.requestDeliveryId ?? "",
         new Error("Native session canceled"),
       );
-      const failure = rejected.match({ ok: () => null, err: (error) => error });
-      if (failure) {
+      if (rejected.isErr()) {
         nativeBlockedSessions.delete(sessionId);
-        return Result.err(failure);
+        return Result.err(rejected.error);
       }
       if (entry.identityOwner) requestMessageCache.releaseOwner(entry.identityOwner);
       reservedQueueEntries.delete(entry);
@@ -8820,10 +8664,7 @@ async function publishLifecycle(params: {
     { state: params.state, detail: params.detail, ts: Date.now() },
     { headers: params.headers },
   );
-  published.match({
-    ok: () => () => undefined,
-    err: (error) => () => signalBusAgentRunnerHostFailure(error),
-  })();
+  unwrapOrSignalHostFailure(published);
 }
 
 /** A recovered Discord skip keeps the work after its triggering input, not only the skip pair. */

@@ -116,6 +116,11 @@ export function signalBusAgentRunnerHostFailure(
   throw failure instanceof BusAgentRunnerOperationFailed ? failure.cause : failure;
 }
 
+export function unwrapOrSignalHostFailure<T, E extends Error>(result: ResultType<T, E>): T {
+  if (result.isErr()) return signalBusAgentRunnerHostFailure(result.error);
+  return result.value;
+}
+
 export type BusAgentRunnerErrorProjection = {
   readonly message: string;
   readonly details?: ReturnType<typeof extractAiErrorLogDetails>;
