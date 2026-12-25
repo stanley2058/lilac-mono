@@ -177,16 +177,36 @@ describe("native LLM wire traces", () => {
   });
 });
 
+function traceCompleted(): Promise<void> {
+  const completed = Promise.withResolvers<void>();
+  const appendFile = fs.appendFile.bind(fs);
+  const append = spyOn(fs, "appendFile").mockImplementation(async (...args) => {
+    await appendFile(...args);
+    if (JSON.parse(String(args[1])).event === "response.complete") completed.resolve();
+  });
+  restore.push(() => append.mockRestore());
+  return completed.promise;
+}
+
+async function traceSseExchange(requestBody: string, sse: string) {
+  const completed = traceCompleted();
+  const fetchFn = (async () =>
+    new Response(sse, {
+      headers: { "content-type": "text/event-stream" },
+    })) as unknown as typeof fetch;
+  const response = await withLlmWireDebugFetch({ provider: "openai", fetchFn })(
+    "https://provider.invalid/v1/responses",
+    { method: "POST", body: requestBody },
+  );
+  await response.text();
+  await completed;
+  return readTrace();
+}
+
 describe("legacy fetch LLM wire traces", () => {
   it("retains request/header/SSE/completion event shapes and leaves the response readable", async () => {
     Object.assign(env.debug.llmWire, { maxEvents: 1 });
-    const completed = Promise.withResolvers<void>();
-    const appendFile = fs.appendFile.bind(fs);
-    const append = spyOn(fs, "appendFile").mockImplementation(async (...args) => {
-      await appendFile(...args);
-      if (JSON.parse(String(args[1])).event === "response.complete") completed.resolve();
-    });
-    restore.push(() => append.mockRestore());
+    const completed = traceCompleted();
     const sse = 'data: {"type":"response.created","token":"fake-token"}\n\ndata: [DONE]\n\n';
     const requestBody = JSON.stringify({ model: "example-model", api_key: "fake-key" });
     const fetchFn = (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -200,7 +220,7 @@ describe("legacy fetch LLM wire traces", () => {
       { method: "POST", headers: { authorization: "Bearer fake-auth" }, body: requestBody },
     );
     expect(await response.text()).toBe(sse);
-    await completed.promise;
+    await completed;
     const { text, entries } = await readTrace();
     expect(entries.map((entry) => entry.event)).toEqual([
       "request",
@@ -221,5 +241,48 @@ describe("legacy fetch LLM wire traces", () => {
     });
     expect(entries[4].data).toMatchObject({ transport: "sse", eventCount: 2 });
     expect(text).not.toContain("fake-");
+  });
+
+  it("redacts a body over the size limit before truncating it", async () => {
+    Object.assign(env.debug.llmWire, { maxBodyBytes: 200 });
+    const { text, entries } = await traceSseExchange(
+      JSON.stringify({
+        password: "fake-pw",
+        input: `key sk-fakefakefake12345 ${"a ".repeat(200)}`,
+      }),
+      "data: [DONE]\n\n",
+    );
+    expect(entries[0].data.body).toMatchObject({ kind: "json", truncated: true });
+    expect(entries[0].data.body.value).toStartWith(
+      '{"password":"<redacted>","input":"key <redacted>',
+    );
+    expect(text).not.toContain("fake");
+  });
+
+  it("redacts text that is not JSON", async () => {
+    const { entries } = await traceSseExchange(
+      "input key sk-fakefakefake12345",
+      "data: failed for sk-fakefakefake12345\n\n",
+    );
+    expect(entries[0].data.body).toEqual({
+      kind: "text",
+      truncated: false,
+      value: "input key <redacted>",
+    });
+    expect(entries[2].data.payload).toBe("failed for <redacted>");
+  });
+
+  it("keeps token counts readable", async () => {
+    const usage = {
+      input_tokens: 5,
+      output_tokens: 6,
+      input_tokens_details: { cached_tokens: 4 },
+    };
+    const { entries } = await traceSseExchange(
+      JSON.stringify({ max_output_tokens: null, tokens: "fake-token" }),
+      `data: ${JSON.stringify({ usage })}\n\n`,
+    );
+    expect(entries[0].data.body.value).toEqual({ max_output_tokens: null, tokens: "<redacted>" });
+    expect(entries[2].data.payload).toEqual({ usage });
   });
 });

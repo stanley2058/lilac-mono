@@ -30,6 +30,7 @@ type WireDebugEvent = {
 };
 
 const SENSITIVE_KEY_RE = /(authorization|api[_-]?key|token|secret|password|cookie|turn[_-]state)/i;
+const TOKEN_COUNT_KEY_RE = /tokens(_?details)?$/i;
 const PREVIEW_TEXT_LIMIT = 2_000;
 
 class JsonlWriter {
@@ -475,7 +476,7 @@ async function consumeSseDebugStream(input: {
           data: {
             index: eventCount,
             eventType: projectWireDebugEventType(isRecord(parsed) ? parsed : null),
-            payload: parsed ? redactValue(parsed) : previewText(data, maxBodyBytes),
+            payload: parsed ? redactValue(parsed) : redactedPreview(data, maxBodyBytes),
           },
         });
       }
@@ -562,20 +563,22 @@ function projectWireDebugEventType(value: Record<string, unknown> | null): strin
 function toRedactedBodyPreview(body: string | undefined, maxBytes: number): unknown {
   if (!body) return null;
 
-  const truncated = truncateUtf8(body, maxBytes);
-  const parsed = safeParseJson(truncated.text);
+  const parsed = safeParseJson(body);
   if (parsed !== null) {
+    const value = redactValue(parsed);
+    const preview = truncateUtf8(JSON.stringify(value), maxBytes);
     return {
       kind: "json",
-      truncated: truncated.truncated,
-      value: redactValue(parsed),
+      truncated: preview.truncated,
+      value: preview.truncated ? preview.text : value,
     };
   }
 
+  const truncated = truncateUtf8(body, maxBytes);
   return {
     kind: "text",
     truncated: truncated.truncated,
-    value: previewText(truncated.text, PREVIEW_TEXT_LIMIT),
+    value: redactedPreview(truncated.text, PREVIEW_TEXT_LIMIT),
   };
 }
 
@@ -594,7 +597,7 @@ function redactValue(value: unknown, depth = 0): unknown {
 
   if (typeof value === "string") {
     if (looksSensitiveText(value)) return "<redacted>";
-    return previewText(redactErrorTextForLog(value, value.length), PREVIEW_TEXT_LIMIT);
+    return redactedPreview(value, PREVIEW_TEXT_LIMIT);
   }
 
   if (typeof value === "number" || typeof value === "boolean") return value;
@@ -606,7 +609,9 @@ function redactValue(value: unknown, depth = 0): unknown {
   if (isRecord(value)) {
     const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
-      if (SENSITIVE_KEY_RE.test(key)) {
+      const isTokenCount =
+        TOKEN_COUNT_KEY_RE.test(key) && typeof item !== "string" && !Array.isArray(item);
+      if (SENSITIVE_KEY_RE.test(key) && !isTokenCount) {
         out[key] = "<redacted>";
       } else {
         out[key] = redactValue(item, depth + 1);
@@ -628,9 +633,10 @@ function looksSensitiveText(value: string): boolean {
   return false;
 }
 
-function previewText(text: string, limit: number): string {
-  if (text.length <= limit) return text;
-  return `${text.slice(0, limit)}...<truncated>`;
+function redactedPreview(text: string, limit: number): string {
+  const redacted = redactErrorTextForLog(text, text.length);
+  if (redacted.length <= limit) return redacted;
+  return `${redacted.slice(0, limit)}...<truncated>`;
 }
 
 function truncateUtf8(text: string, maxBytes: number): { text: string; truncated: boolean } {
