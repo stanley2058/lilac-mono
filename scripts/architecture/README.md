@@ -210,10 +210,6 @@ every public or operational Result consumer. Run `bun run test:architecture`,
 `bun run typecheck:architecture`, the architecture runner, `bun run lint`, and `bun run fmt:check` after
 changing these registrations.
 
-The real-library fixtures use installed `better-result` 3.0 and `bun:sqlite` to exercise all six
-persistence outcomes plus commit, logical-Err rollback, recognized driver failure mapping, and exact
-Panic identity propagation against in-memory SQLite.
-
 ## Implementation
 
 The policy is TypeScript and the analysis is Rust. `runner.ts check` validates the workspace inventory and

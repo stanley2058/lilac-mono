@@ -91,19 +91,9 @@ export function rawDriverCallbackReturningErr(database: Database) {
     .immediate();
 }
 
-export function createFixtureDatabase(): Database {
-  const database = new Database(":memory:");
-  database.run("CREATE TABLE fixture_values (value TEXT NOT NULL)");
-  return database;
-}
-
 export function fixtureRowCount(database: Database): number {
   const row = database
     .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM fixture_values")
     .get();
   return row?.count ?? 0;
-}
-
-export function fixturePanic(): Panic {
-  return new Panic({ message: "fixture panic" });
 }

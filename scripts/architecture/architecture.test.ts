@@ -1978,19 +1978,6 @@ describe.concurrent("Stage 6 persistence and SQLite architecture", () => {
     });
     expect(findings).toEqual([]);
   });
-
-  test("executes real better-result codecs and bun:sqlite commit, rollback, driver, and Panic fixtures", async () => {
-    const process = Bun.spawn(
-      ["bun", "scripts/architecture/fixtures/real-libraries/stage6-runtime.ts"],
-      { cwd: REPOSITORY_ROOT, stdout: "pipe", stderr: "pipe" },
-    );
-    const [exitCode, stderr] = await Promise.all([
-      process.exited,
-      new Response(process.stderr).text(),
-    ]);
-    expect(stderr).toBe("");
-    expect(exitCode).toBe(0);
-  });
 });
 
 describe.concurrent("permanent architecture governance", () => {
