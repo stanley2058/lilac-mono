@@ -368,7 +368,6 @@ export async function resolveMcpValueSourceMap(
 }
 
 const INVALID_HEADER_NAME = /[^!#$%&'*+\-.^_`|~0-9A-Za-z]/;
-// eslint-disable-next-line no-control-regex
 const INVALID_HEADER_VALUE = /[\0\r\n]/;
 
 export function validateHttpHeaders(
