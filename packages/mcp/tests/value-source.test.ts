@@ -113,7 +113,7 @@ describe("MCP value sources", () => {
     );
     expect(result.status).toBe("error");
     if (result.status === "error") {
-      expect(result.error._tag).toBe("McpValueMapResolutionError");
+      expect(result.error._tag).toBe("McpValueResolutionError");
       expect(result.error.message).toBe("BAD: environment variable MISSING is not set");
     }
     expect(JSON.stringify(result)).not.toContain("secret-good");
@@ -159,7 +159,7 @@ describe("MCP value sources", () => {
     expect(result.status).toBe("error");
     if (result.status === "error") {
       expect(formatTaggedErrorForLog(result.error)).toEqual({
-        errorTag: "McpValueFileReadError",
+        errorTag: "McpValueResolutionError",
         errorMessage: "failed to read token.txt: token=<redacted>",
       });
     }

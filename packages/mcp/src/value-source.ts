@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import { isRecord } from "@stanley2058/lilac-utils";
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
@@ -16,63 +16,13 @@ type JsonValue =
   | readonly JsonValue[]
   | { readonly [key: string]: JsonValue };
 
-export class McpEnvironmentValueMissingError extends TaggedError(
-  "McpEnvironmentValueMissingError",
-)<{
-  readonly variable: string;
+export class McpValueResolutionError extends TaggedError("McpValueResolutionError")<{
   readonly message: string;
+  readonly cause?: unknown;
 }> {}
 
-export class McpValueFileReadError extends TaggedError("McpValueFileReadError")<{
-  readonly source: string;
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-export class McpValueJsonParseError extends TaggedError("McpValueJsonParseError")<{
-  readonly source: string;
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-export class McpJsonPointerError extends TaggedError("McpJsonPointerError")<{
-  readonly pointer: string;
-  readonly message: string;
-}> {}
-
-export class McpValuePointerError extends TaggedError("McpValuePointerError")<{
-  readonly source: string;
-  readonly pointer: string;
-  readonly cause: McpJsonPointerError;
-  readonly message: string;
-}> {}
-
-export class McpValueNotStringError extends TaggedError("McpValueNotStringError")<{
-  readonly source: string;
-  readonly pointer: string;
-  readonly message: string;
-}> {}
-
-export class McpValueMapResolutionError extends TaggedError("McpValueMapResolutionError")<{
-  readonly key: string;
-  readonly cause: McpValueSourceError;
-  readonly message: string;
-}> {}
-
-export class McpInvalidHttpHeaderError extends TaggedError("McpInvalidHttpHeaderError")<{
-  readonly headerName: string;
-  readonly message: string;
-}> {}
-
-export type McpValueSourceError =
-  | McpEnvironmentValueMissingError
-  | McpValueFileReadError
-  | McpValueJsonParseError
-  | McpValuePointerError
-  | McpValueNotStringError;
-
-export type McpValueResolution = ResultType<string, McpValueSourceError>;
-export type McpValueMapResolution = ResultType<Record<string, string>, McpValueMapResolutionError>;
+export type McpValueResolution = ResultType<string, McpValueResolutionError>;
+export type McpValueMapResolution = ResultType<Record<string, string>, McpValueResolutionError>;
 
 export type McpValueResolutionContext = {
   /** Relative file sources resolve from the directory containing mcp-config.yaml. */
@@ -96,14 +46,10 @@ function quoteJsonPointerSegment(segment: string): string {
   return JSON.stringify(segment);
 }
 
-function decodeJsonPointerSegment(
-  segment: string,
-  pointer: string,
-): ResultType<string, McpJsonPointerError> {
+function decodeJsonPointerSegment(segment: string): ResultType<string, McpValueResolutionError> {
   if (/~(?:[^01]|$)/.test(segment)) {
     return Result.err(
-      new McpJsonPointerError({
-        pointer,
+      new McpValueResolutionError({
         message: `JSON pointer segment ${JSON.stringify(segment)} has invalid escaping`,
       }),
     );
@@ -114,12 +60,11 @@ function decodeJsonPointerSegment(
 export function resolveJsonPointer(
   document: JsonValue,
   pointer: string,
-): ResultType<JsonValue, McpJsonPointerError> {
+): ResultType<JsonValue, McpValueResolutionError> {
   if (pointer === "") return Result.ok(document);
   if (!pointer.startsWith("/")) {
     return Result.err(
-      new McpJsonPointerError({
-        pointer,
+      new McpValueResolutionError({
         message: `JSON pointer must be empty or start with '/': ${JSON.stringify(pointer)}`,
       }),
     );
@@ -129,18 +74,19 @@ export function resolveJsonPointer(
   const resolveAt = (
     current: JsonValue,
     segmentIndex: number,
-  ): ResultType<JsonValue, McpJsonPointerError> => {
+  ): ResultType<JsonValue, McpValueResolutionError> => {
     const rawSegment = rawSegments[segmentIndex];
     if (rawSegment === undefined) return Result.ok(current);
-    const decodedSegment = decodeJsonPointerSegment(rawSegment, pointer);
-    const continueSegment = decodedSegment.match<() => ResultType<JsonValue, McpJsonPointerError>>({
+    const decodedSegment = decodeJsonPointerSegment(rawSegment);
+    const continueSegment = decodedSegment.match<
+      () => ResultType<JsonValue, McpValueResolutionError>
+    >({
       err: (error) => () => Result.err(error),
       ok: (segment) => () => {
         if (Array.isArray(current)) {
           if (!/^(0|[1-9][0-9]*)$/.test(segment)) {
             return Result.err(
-              new McpJsonPointerError({
-                pointer,
+              new McpValueResolutionError({
                 message: `JSON pointer segment ${quoteJsonPointerSegment(segment)} is not an array index`,
               }),
             );
@@ -149,8 +95,7 @@ export function resolveJsonPointer(
           const value = current[index];
           if (index >= current.length || value === undefined) {
             return Result.err(
-              new McpJsonPointerError({
-                pointer,
+              new McpValueResolutionError({
                 message: `JSON pointer array index ${segment} is out of bounds`,
               }),
             );
@@ -161,8 +106,7 @@ export function resolveJsonPointer(
           const value = current[segment];
           if (!Object.hasOwn(current, segment) || value === undefined) {
             return Result.err(
-              new McpJsonPointerError({
-                pointer,
+              new McpValueResolutionError({
                 message: `JSON pointer segment ${quoteJsonPointerSegment(segment)} does not exist`,
               }),
             );
@@ -170,8 +114,7 @@ export function resolveJsonPointer(
           return resolveAt(value, segmentIndex + 1);
         }
         return Result.err(
-          new McpJsonPointerError({
-            pointer,
+          new McpValueResolutionError({
             message: `JSON pointer segment ${quoteJsonPointerSegment(segment)} has no parent object`,
           }),
         );
@@ -186,94 +129,46 @@ async function captureTextFileRead(
   filePath: string,
   source: string,
   context: McpValueResolutionContext,
-): Promise<ResultType<string, McpValueFileReadError>> {
+): Promise<McpValueResolution> {
   const captured = await Result.tryPromise({
     try: () => (context.readTextFile ? context.readTextFile(filePath) : Bun.file(filePath).text()),
-    catch: (cause) => {
-      if (Panic.is(cause)) return { kind: "panic", panic: cause } as const;
-      if (cause instanceof Error) return { kind: "error", cause } as const;
-      return {
-        kind: "failure",
-        error: new McpValueFileReadError({
-          source,
-          cause,
-          message: `failed to read ${source}: Unknown error`,
-        }),
-      } as const;
-    },
+    catch: (cause) => captureError(cause, "Unknown error"),
   });
-  return captured.match<() => ResultType<string, McpValueFileReadError>>({
-    ok: (text) => () => Result.ok(text),
-    err: (failure) => () => {
-      if (failure.kind === "panic") {
-        rethrowPanic(failure.panic);
-        return Result.err(
-          new McpValueFileReadError({
-            source,
-            cause: failure.panic,
-            message: `failed to read ${source}`,
-          }),
-        );
-      }
-      if (failure.kind === "failure") return Result.err(failure.error);
-      const cause = failure.cause;
-      rethrowPanic(cause);
-      return Result.err(
-        new McpValueFileReadError({
-          source,
-          cause,
-          message: `failed to read ${source}: ${opaqueErrorMessage(cause)}`,
-        }),
-      );
-    },
-  })();
+  if (captured.isErr()) {
+    const { cause } = captured.error;
+    rethrowPanic(cause);
+    return Result.err(
+      new McpValueResolutionError({
+        cause,
+        message: `failed to read ${source}: ${opaqueErrorMessage(cause)}`,
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 function decodeJsonValue(
   source: string,
   text: string,
-): ResultType<JsonValue, McpValueJsonParseError> {
+): ResultType<JsonValue, McpValueResolutionError> {
   const json = Result.try({
-    try: () => JSON.parse(text),
-    catch: (cause) =>
-      Panic.is(cause)
-        ? ({ kind: "panic", panic: cause } as const)
-        : ({
-            kind: "failure",
-            ...captureError(cause, `failed to parse ${source}`),
-          } as const),
-  }).match<
-    | { readonly kind: "success"; readonly value: unknown }
-    | { readonly kind: "panic"; readonly panic: Panic }
-    | { readonly kind: "failure"; readonly cause: Error; readonly captured: unknown }
-  >({
-    ok: (value) => ({ kind: "success", value }),
-    err: (failure) => failure,
+    try: (): unknown => JSON.parse(text),
+    catch: (cause) => captureError(cause, `failed to parse ${source}`),
   });
-  if (json.kind === "panic") {
-    rethrowPanic(json.panic);
+  if (json.isErr()) {
+    const { cause } = json.error;
+    rethrowPanic(cause);
     return Result.err(
-      new McpValueJsonParseError({
-        source,
-        cause: json.panic,
-        message: `failed to parse ${source}`,
-      }),
-    );
-  }
-  if (json.kind === "failure") {
-    return Result.err(
-      new McpValueJsonParseError({
-        source,
-        cause: json.cause,
-        message: `failed to parse ${source} as JSON: ${opaqueErrorMessage(json.cause)}`,
+      new McpValueResolutionError({
+        cause,
+        message: `failed to parse ${source} as JSON: ${opaqueErrorMessage(cause)}`,
       }),
     );
   }
   const parsed = jsonValueSchema.safeParse(json.value);
   if (!parsed.success) {
     return Result.err(
-      new McpValueJsonParseError({
-        source,
+      new McpValueResolutionError({
         cause: parsed.error,
         message: `failed to parse ${source} as JSON: ${parsed.error.message}`,
       }),
@@ -292,8 +187,7 @@ export async function resolveMcpValueSource(
     const value = context.env[source.env];
     return value === undefined
       ? Result.err(
-          new McpEnvironmentValueMissingError({
-            variable: source.env,
+          new McpValueResolutionError({
             message: `environment variable ${source.env} is not set`,
           }),
         )
@@ -304,52 +198,28 @@ export async function resolveMcpValueSource(
     ? source.file
     : path.resolve(context.baseDir, source.file);
   const read = await captureTextFileRead(filePath, source.file, context);
-  return read.match<() => Promise<McpValueResolution>>({
-    err: (error) => async () => Result.err(error),
-    ok: (text) => async () => {
-      if (source.pointer === undefined) return Result.ok(`${source.prefix ?? ""}${text.trim()}`);
-      const pointer = source.pointer;
-      return decodeJsonValue(source.file, text).andThen((document) =>
-        resolveJsonPointer(document, pointer)
-          .mapError(
-            (error) =>
-              new McpValuePointerError({
-                source: source.file,
-                pointer,
-                cause: error,
-                message: `${source.file}: ${error.message}`,
-              }),
-          )
-          .andThen((resolved) =>
-            typeof resolved === "string"
-              ? Result.ok(`${source.prefix ?? ""}${resolved}`)
-              : Result.err(
-                  new McpValueNotStringError({
-                    source: source.file,
-                    pointer,
-                    message: `${source.file}: pointer ${pointer} did not resolve to a string`,
-                  }),
-                ),
-          ),
-      );
-    },
-  })();
-}
-
-async function resolveMcpValueSourceEntry(
-  key: string,
-  source: McpValueSource,
-  context: McpValueResolutionContext,
-): Promise<ResultType<string, McpValueMapResolutionError>> {
-  const resolution = await resolveMcpValueSource(source, context);
-  return resolution.mapError(
-    (error) =>
-      new McpValueMapResolutionError({
-        key,
-        cause: error,
-        message: `${key}: ${error.message}`,
+  if (read.isErr()) return Result.err(read.error);
+  const { pointer } = source;
+  if (pointer === undefined) return Result.ok(`${source.prefix ?? ""}${read.value.trim()}`);
+  const document = decodeJsonValue(source.file, read.value);
+  if (document.isErr()) return Result.err(document.error);
+  const resolved = resolveJsonPointer(document.value, pointer);
+  if (resolved.isErr()) {
+    return Result.err(
+      new McpValueResolutionError({
+        cause: resolved.error,
+        message: `${source.file}: ${resolved.error.message}`,
       }),
-  );
+    );
+  }
+  if (typeof resolved.value !== "string") {
+    return Result.err(
+      new McpValueResolutionError({
+        message: `${source.file}: pointer ${pointer} did not resolve to a string`,
+      }),
+    );
+  }
+  return Result.ok(`${source.prefix ?? ""}${resolved.value}`);
 }
 
 export async function resolveMcpValueSourceMap(
@@ -360,8 +230,15 @@ export async function resolveMcpValueSourceMap(
   for (const key of Object.keys(sources).sort()) {
     const source = sources[key];
     if (source === undefined) continue;
-    const resolved = await resolveMcpValueSourceEntry(key, source, context);
-    if (resolved.isErr()) return Result.err(resolved.error);
+    const resolved = await resolveMcpValueSource(source, context);
+    if (resolved.isErr()) {
+      return Result.err(
+        new McpValueResolutionError({
+          cause: resolved.error,
+          message: `${key}: ${resolved.error.message}`,
+        }),
+      );
+    }
     values[key] = resolved.value;
   }
   return Result.ok(values);
@@ -372,20 +249,18 @@ const INVALID_HEADER_VALUE = /[\0\r\n]/;
 
 export function validateHttpHeaders(
   headers: Readonly<Record<string, string>>,
-): ResultType<void, McpInvalidHttpHeaderError> {
+): ResultType<void, McpValueResolutionError> {
   for (const [name, value] of Object.entries(headers)) {
     if (name.length === 0 || INVALID_HEADER_NAME.test(name)) {
       return Result.err(
-        new McpInvalidHttpHeaderError({
-          headerName: name,
+        new McpValueResolutionError({
           message: `header name ${JSON.stringify(name)} is not a valid HTTP token`,
         }),
       );
     }
     if (INVALID_HEADER_VALUE.test(value)) {
       return Result.err(
-        new McpInvalidHttpHeaderError({
-          headerName: name,
+        new McpValueResolutionError({
           message: `header ${name} contains characters that are not valid in an HTTP header value`,
         }),
       );

@@ -168,11 +168,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "signal",
   ],
   [
-    "packages/mcp/src/credential-file.ts",
-    "updateMcpOAuthCredentialFileResult.ok.<callback>.then.<callback@1>@1",
-    "signal",
-  ],
-  [
     "packages/mcp/src/oauth-provider.ts",
     "McpOAuthProvider.providerForAttempt.attemptProvider.redirectToAuthorization",
     "signal",
