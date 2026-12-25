@@ -12,9 +12,6 @@ describe("core config retention", () => {
         maxAgeMs: { kind: "bounded", value: 30 * 24 * 60 * 60 * 1000 },
         maxRequests: { kind: "bounded", value: 10_000 },
       });
-      expect(parsed.surface.discord.attachmentCache).toEqual({
-        ttlMs: { kind: "bounded", value: 30 * 24 * 60 * 60 * 1000 },
-      });
     }
   });
 
@@ -24,15 +21,10 @@ describe("core config retention", () => {
       agent: {
         transcriptRetention: { maxAge: "12mo", maxRequests: 25_000 },
       },
-      surface: { discord: { attachmentCache: { ttl: "6w" } } },
     });
     expect(bounded.agent.transcriptRetention).toEqual({
       maxAgeMs: { kind: "bounded", value: 12 * 30 * 24 * 60 * 60 * 1000 },
       maxRequests: { kind: "bounded", value: 25_000 },
-    });
-    expect(bounded.surface.discord.attachmentCache.ttlMs).toEqual({
-      kind: "bounded",
-      value: 6 * 7 * 24 * 60 * 60 * 1000,
     });
 
     const unlimited = parseCoreConfigV2ToUniversal({
@@ -40,13 +32,23 @@ describe("core config retention", () => {
       agent: {
         transcriptRetention: { maxAge: "unlimited", maxRequests: "unlimited" },
       },
-      surface: { discord: { attachmentCache: { ttl: "unlimited" } } },
     });
     expect(unlimited.agent.transcriptRetention).toEqual({
       maxAgeMs: { kind: "unlimited" },
       maxRequests: { kind: "unlimited" },
     });
-    expect(unlimited.surface.discord.attachmentCache.ttlMs).toEqual({ kind: "unlimited" });
+  });
+
+  it("accepts the ignored attachment cache lifetime and keeps it out of the runtime config", () => {
+    for (const ttl of ["6w", "unlimited"]) {
+      const unknownKeys: Array<readonly (string | number)[]> = [];
+      const parsed = parseCoreConfigV2ToUniversal(
+        { configVersion: 2, surface: { discord: { attachmentCache: { ttl } } } },
+        { onUnknownKey: (path) => unknownKeys.push(path) },
+      );
+      expect(unknownKeys).toEqual([]);
+      expect(parsed.surface.discord).not.toHaveProperty("attachmentCache");
+    }
   });
 
   it("rejects invalid v2 retention limits", () => {
@@ -77,10 +79,6 @@ describe("core config retention", () => {
       ["surface", "discord", "attachmentCache"],
     ]);
     expect(parsed.agent.transcriptRetention.maxAgeMs).toEqual({
-      kind: "bounded",
-      value: 30 * 24 * 60 * 60 * 1000,
-    });
-    expect(parsed.surface.discord.attachmentCache.ttlMs).toEqual({
       kind: "bounded",
       value: 30 * 24 * 60 * 60 * 1000,
     });

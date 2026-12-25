@@ -16,7 +16,6 @@ import type {
 import {
   defaultNativeSurfaceConfig,
   discordOutputPreviewDelayMs,
-  DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS,
   DEFAULT_DISCORD_OUTPUT_PREVIEW_DELAY_SECONDS,
   DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS,
   DEFAULT_TRANSCRIPT_RETENTION_MAX_REQUESTS,
@@ -1026,9 +1025,6 @@ function coreConfigV1ToUniversal(
       native: defaultNativeSurfaceConfig(),
       discord: {
         ...discordRest,
-        attachmentCache: {
-          ttlMs: { kind: "bounded", value: DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS },
-        },
         outputPreviewModeFinalStyle: previewFinalOutputStyle,
         outputPreviewModeFinalText: "reply-chain",
         outputPreviewDelayMs: discordOutputPreviewDelayMs(

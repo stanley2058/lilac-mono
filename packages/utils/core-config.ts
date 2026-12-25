@@ -39,7 +39,6 @@ import type {
 
 export { parseCoreConfigV1ToUniversal, parseCoreConfigV2ToUniversal, parseCoreConfigV3ToUniversal };
 export {
-  DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS,
   DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS,
   DEFAULT_TRANSCRIPT_RETENTION_MAX_REQUESTS,
   MODEL_REASONING_EFFORTS,

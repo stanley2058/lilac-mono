@@ -328,9 +328,6 @@ export type UniversalCoreConfig = {
       outputPreviewDelayMs: DiscordOutputPreviewDelayMs;
       outputNotification?: boolean;
       workingIndicators: string[];
-      attachmentCache: {
-        ttlMs: RetentionLimit;
-      };
       markdownTableRender: {
         enabled: boolean;
         style: "unicode" | "ascii" | "image";

@@ -1589,7 +1589,11 @@ export function coreConfigV2ShapeToUniversal<
   } = isolated.conversation.thread;
   const { artifactTtl, ...output } = tools.output;
   const { firecrawl, ...web } = isolated.tools.web;
-  const { attachmentCache, outputPreviewDelay, ...discord } = isolated.surface.discord;
+  const {
+    attachmentCache: _attachmentCache,
+    outputPreviewDelay,
+    ...discord
+  } = isolated.surface.discord;
   const { transcriptRetention, ...agent } = isolated.agent;
 
   const retentionLimit = (value: number | "unlimited"): RetentionLimit =>
@@ -1621,9 +1625,6 @@ export function coreConfigV2ShapeToUniversal<
       discord: {
         ...discord,
         workingIndicators: discord.workingIndicators ?? isolated.surface.workingIndicators,
-        attachmentCache: {
-          ttlMs: retentionLimit(attachmentCache.ttl),
-        },
         outputPreviewDelayMs: discordOutputPreviewDelayMs(outputPreviewDelay),
       },
     },

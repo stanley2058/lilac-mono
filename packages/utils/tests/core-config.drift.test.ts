@@ -96,10 +96,6 @@ describe("core config drift coverage", () => {
     expect(cfg.surface.discord.outputPreviewModeFinalStyle).toBe("plain");
     expect(cfg.surface.discord.outputPreviewModeFinalText).toBe("flat");
     expect(cfg.surface.discord.outputNotification).toBe(true);
-    expect(cfg.surface.discord.attachmentCache.ttlMs).toEqual({
-      kind: "bounded",
-      value: 30 * 24 * 60 * 60 * 1000,
-    });
     expect(cfg.surface.discord.markdownTableRender).toEqual({
       enabled: true,
       style: "unicode",
