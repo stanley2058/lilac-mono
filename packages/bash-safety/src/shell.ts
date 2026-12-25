@@ -110,26 +110,13 @@ export function stripWrappersWithInfo(tokens: string[]): WrapperStrippingResult 
       break;
     }
 
-    if (head === "sudo") {
-      const sudoResult = stripSudo(result);
-      result = sudoResult.tokens;
-      childCwdUnknown ||= sudoResult.childCwdUnknown;
-      if (sudoResult.childCwd !== undefined) {
+    if (head === "sudo" || head === "env") {
+      const options = stripOptions(result, head === "sudo" ? SUDO_OPTIONS : ENV_OPTIONS);
+      result = options.tokens;
+      childCwdUnknown ||= options.childCwdUnknown;
+      if (options.childCwd !== undefined) {
         if (childCwd !== undefined) childCwdUnknown = true;
-        childCwd = sudoResult.childCwd;
-      }
-    }
-
-    if (head === "env") {
-      const envResult = stripEnvWithInfo(result);
-      result = envResult.tokens;
-      childCwdUnknown ||= envResult.childCwdUnknown;
-      if (envResult.childCwd !== undefined) {
-        if (childCwd !== undefined) childCwdUnknown = true;
-        childCwd = envResult.childCwd;
-      }
-      for (const [k, v] of envResult.envAssignments) {
-        allEnvAssignments.set(k, v);
+        childCwd = options.childCwd;
       }
     }
 
@@ -161,158 +148,47 @@ export function stripWrappersWithInfo(tokens: string[]): WrapperStrippingResult 
   };
 }
 
-const SUDO_OPTS_WITH_VALUE = new Set([
-  "-u",
-  "-g",
-  "-C",
-  "-D",
-  "-h",
-  "-p",
-  "-r",
-  "-t",
-  "-T",
-  "-U",
-  "--chdir",
-]);
-
-interface ChildCwdStrippingResult {
-  tokens: string[];
-  childCwdUnknown: boolean;
-  childCwd: string | undefined;
+interface WrapperOptions {
+  readonly withValue: ReadonlySet<string>;
+  readonly cwd: ReadonlySet<string>;
+  /** Captures a directory that is written in the same token as its option. */
+  readonly attachedCwd: RegExp;
 }
 
-function stripSudo(tokens: string[]): ChildCwdStrippingResult {
-  let i = 1;
+const SUDO_OPTIONS: WrapperOptions = {
+  withValue: new Set(["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U", "--chdir"]),
+  cwd: new Set(["-D", "--chdir"]),
+  attachedCwd: /^(?:--chdir=|-D)(.*)$/su,
+};
+const ENV_OPTIONS: WrapperOptions = {
+  withValue: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-P"]),
+  cwd: new Set(["-C", "--chdir"]),
+  attachedCwd: /^(?:--chdir=|-C=?)(.*)$/su,
+};
+
+function stripOptions(
+  tokens: string[],
+  options: WrapperOptions,
+): { tokens: string[]; childCwdUnknown: boolean; childCwd: string | undefined } {
   let childCwdUnknown = false;
   let childCwd: string | undefined;
-  while (i < tokens.length) {
-    const token = tokens[i];
-    if (!token) break;
-
+  let i = 1;
+  for (; tokens[i]?.startsWith("-"); i++) {
+    const token = tokens[i] ?? "";
     if (token === "--") {
-      return { tokens: tokens.slice(i + 1), childCwdUnknown, childCwd };
-    }
-
-    if (!token.startsWith("-")) {
+      i++;
       break;
     }
 
-    if (SUDO_OPTS_WITH_VALUE.has(token)) {
-      if (token === "-D" || token === "--chdir") {
-        const value = tokens[i + 1];
-        if (!value || hasDynamicExpansion(value)) childCwdUnknown = true;
-        else childCwd = value;
-      }
-      i += 2;
-      continue;
-    }
-
-    if (token.startsWith("--chdir=")) {
-      const value = token.slice("--chdir=".length);
-      if (!value || hasDynamicExpansion(value)) childCwdUnknown = true;
-      else childCwd = value;
-      i++;
-      continue;
-    }
-
-    if (token.startsWith("-D") && token.length > 2) {
-      const value = token.slice(2);
-      if (hasDynamicExpansion(value)) childCwdUnknown = true;
-      else childCwd = value;
-      i++;
-      continue;
-    }
-
-    i++;
+    if (options.withValue.has(token)) i++;
+    const isCwdOption = options.cwd.has(token);
+    const directory = isCwdOption ? tokens[i] : options.attachedCwd.exec(token)?.[1];
+    if (!isCwdOption && directory === undefined) continue;
+    if (!directory || hasDynamicExpansion(directory)) childCwdUnknown = true;
+    else childCwd = directory;
   }
 
   return { tokens: tokens.slice(i), childCwdUnknown, childCwd };
-}
-
-const ENV_OPTS_NO_VALUE = new Set(["-i", "-0", "--null"]);
-const ENV_OPTS_WITH_VALUE = new Set([
-  "-u",
-  "--unset",
-  "-C",
-  "--chdir",
-  "-S",
-  "--split-string",
-  "-P",
-]);
-
-function stripEnvWithInfo(tokens: string[]): EnvStrippingResult & {
-  childCwdUnknown: boolean;
-  childCwd: string | undefined;
-} {
-  const envAssignments = new Map<string, string>();
-  let childCwdUnknown = false;
-  let childCwd: string | undefined;
-  let i = 1;
-
-  while (i < tokens.length) {
-    const token = tokens[i];
-    if (!token) break;
-
-    if (token === "--") {
-      return { tokens: tokens.slice(i + 1), envAssignments, childCwdUnknown, childCwd };
-    }
-
-    if (ENV_OPTS_NO_VALUE.has(token)) {
-      i++;
-      continue;
-    }
-
-    if (ENV_OPTS_WITH_VALUE.has(token)) {
-      if (token === "-C" || token === "--chdir") {
-        const value = tokens[i + 1];
-        if (!value || hasDynamicExpansion(value)) childCwdUnknown = true;
-        else childCwd = value;
-      }
-      i += 2;
-      continue;
-    }
-
-    if (token.startsWith("-u=") || token.startsWith("--unset=")) {
-      i++;
-      continue;
-    }
-
-    if (token.startsWith("-C=") || token.startsWith("--chdir=")) {
-      const value = token.slice(token.indexOf("=") + 1);
-      if (!value || hasDynamicExpansion(value)) childCwdUnknown = true;
-      else childCwd = value;
-      i++;
-      continue;
-    }
-
-    if (token.startsWith("-C") && token.length > 2) {
-      const value = token.slice(2);
-      if (hasDynamicExpansion(value)) childCwdUnknown = true;
-      else childCwd = value;
-      i++;
-      continue;
-    }
-
-    if (token.startsWith("-P")) {
-      i++;
-      continue;
-    }
-
-    if (token.startsWith("-")) {
-      i++;
-      continue;
-    }
-
-    const assignment = parseEnvAssignment(token);
-    if (!assignment) {
-      break;
-    }
-
-    envAssignments.set(assignment.name, assignment.value);
-    i++;
-  }
-
-  return { tokens: tokens.slice(i), envAssignments, childCwdUnknown, childCwd };
 }
 
 interface CommandStrippingResult {
