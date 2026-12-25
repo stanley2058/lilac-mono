@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { FileSystem, prewarmFffFinders } from "../src";
+import { canonicalizePathAsFarAsExists, FileSystem, prewarmFffFinders } from "../src";
 
 describe("filesystem deny paths through symlinks", () => {
   let baseDir: string;
@@ -47,6 +47,15 @@ describe("filesystem deny paths through symlinks", () => {
 
     expect(result.success).toBe(false);
     expect(result.success ? undefined : result.error.code).toBe("PERMISSION");
+  });
+
+  it("gives up on a symlink loop that passes through a missing directory", async () => {
+    const cyclicAlias = path.join(baseDir, "cyclic");
+    await symlink("missing/../cyclic", cyclicAlias);
+
+    const canonical = await canonicalizePathAsFarAsExists(path.join(cyclicAlias, "secret.txt"));
+
+    expect(canonical.match({ ok: () => undefined, err: (error) => error.code })).toBe("ELOOP");
   });
 
   it("blocks searches rooted at an alias into a denied directory", async () => {

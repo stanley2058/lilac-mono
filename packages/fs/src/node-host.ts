@@ -27,11 +27,14 @@ function resultOutcome<T, E>(
   });
 }
 
+const MAX_SYMLINK_HOPS = 40;
+
 export async function canonicalizeLocalPathAsFarAsExists(
   inputPath: string,
 ): Promise<ResultType<string, FileSystemOperationFailed>> {
   let current = resolve(inputPath);
   const missingSegments: string[] = [];
+  let symlinkHops = 0;
 
   while (true) {
     const canonical = resultOutcome(
@@ -49,6 +52,16 @@ export async function canonicalizeLocalPathAsFarAsExists(
       return Result.err(stats.error);
     }
     if (stats.ok && stats.value.isSymbolicLink()) {
+      symlinkHops += 1;
+      if (symlinkHops > MAX_SYMLINK_HOPS) {
+        return Result.err(
+          new FileSystemOperationFailed({
+            operation: "canonicalize path",
+            code: "ELOOP",
+            message: `Too many symbolic links resolving '${inputPath}'`,
+          }),
+        );
+      }
       const target = resultOutcome(
         await captureFilesystemOperation("read canonical path symlink", () => fs.readlink(current)),
       );
