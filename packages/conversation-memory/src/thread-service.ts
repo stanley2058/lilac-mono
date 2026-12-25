@@ -1692,7 +1692,7 @@ function resolveGeneratedEntries(
   });
 }
 
-export async function defaultSummarizer(input: {
+async function defaultSummarizer(input: {
   cfg: CoreConfig;
   jobId?: string;
   threadId: string;
@@ -1926,7 +1926,7 @@ function buildQueryAboutnessInstructions(): string {
   ].join("\n");
 }
 
-export function buildAutoInjectQueryPlanInstructions(): string {
+function buildAutoInjectQueryPlanInstructions(): string {
   return [
     "You create retrieval queries for an automatic conversation-memory lookup.",
     "Return exactly one JSON object and nothing else.",
@@ -1945,7 +1945,7 @@ export function buildAutoInjectQueryPlanInstructions(): string {
   ].join("\n");
 }
 
-export function buildThreadSummaryInstructions(): string {
+function buildThreadSummaryInstructions(): string {
   return [
     "You create compact, stable summary entries for a conversation memory index.",
     "",

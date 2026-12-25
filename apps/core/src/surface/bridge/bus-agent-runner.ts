@@ -768,7 +768,7 @@ const COMPACTED_TOOL_CALL_SESSION_LIMIT = 1_000;
 const LIVE_PARENT_RECONCILE_MS = 1_000;
 const NATIVE_STORE_RETRY_MS = 250;
 const SUBAGENT_RESULT_MATERIALIZATION_ATTEMPTS = 3;
-export const WORKFLOW_REQUEST_CLAIM_HEARTBEAT_MS = 10_000;
+const WORKFLOW_REQUEST_CLAIM_HEARTBEAT_MS = 10_000;
 
 export function buildPersistedHeartbeatMessages(finalText: string): StoredMessageV1[] {
   return [{ role: "assistant", content: finalText }];

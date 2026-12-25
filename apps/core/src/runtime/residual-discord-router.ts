@@ -67,7 +67,7 @@ export type CoreResidualDiscordRequestRouterDoneOutcome =
     }
   | { readonly kind: "panic"; readonly panic: Panic };
 
-export function superviseCoreResidualDiscordRequestRouterDone(
+function superviseCoreResidualDiscordRequestRouterDone(
   done: Promise<ResultType<void, EventDeliveryDoneError>>,
 ): Promise<CoreResidualDiscordRequestRouterDoneOutcome> {
   return supervise();

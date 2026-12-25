@@ -319,7 +319,7 @@ function shouldAllowDiscordChannel(
 const DEFAULT_OUTBOUND_MAX_FILE_BYTES = 8 * 1024 * 1024;
 const DEFAULT_OUTBOUND_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 
-export async function loadLocalAttachments(params: {
+async function loadLocalAttachments(params: {
   cwd: string;
   paths: string[];
   filenames?: string[];

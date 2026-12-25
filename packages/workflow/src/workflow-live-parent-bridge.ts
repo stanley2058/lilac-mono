@@ -109,7 +109,7 @@ export type WorkflowLiveParentDeliveryError =
   | WorkflowLiveParentSubscriptionStartFailed
   | WorkflowLiveParentChildActivityFailed;
 
-export function applyWorkflowLiveParentDeliveryPolicy(
+function applyWorkflowLiveParentDeliveryPolicy(
   error: WorkflowLiveParentDeliveryError,
 ): DeliveryDisposition {
   switch (error._tag) {

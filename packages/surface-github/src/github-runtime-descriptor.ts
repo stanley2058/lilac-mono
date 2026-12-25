@@ -40,7 +40,7 @@ import {
 } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 
 // Bump when the declared workflow operation contract or failure policy changes.
-export const GITHUB_WORKFLOW_PROGRESS_CONFIGURATION_REVISION = "github-workflow-progress-v1";
+const GITHUB_WORKFLOW_PROGRESS_CONFIGURATION_REVISION = "github-workflow-progress-v1";
 
 export type GithubWorkflowProgressApi = {
   readonly getGithubWebBaseUrl: typeof getGithubWebBaseUrl;

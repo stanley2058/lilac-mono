@@ -179,7 +179,7 @@ export async function resolveMergeBlockEndingAt(
   return Result.ok(groupEndingAtTrigger.map((m) => m.message));
 }
 
-export function findEarliestReplyAnchor(block: readonly SurfaceMessage[]): SurfaceMessage | null {
+function findEarliestReplyAnchor(block: readonly SurfaceMessage[]): SurfaceMessage | null {
   for (const m of block) {
     const ref = projectDiscordMessage(m).replyReference;
     if (ref?.messageId) return m;

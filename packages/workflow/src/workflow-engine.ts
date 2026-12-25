@@ -170,9 +170,7 @@ export class WorkflowOutputDeliveryFailed extends TaggedError("WorkflowOutputDel
 
 export type WorkflowEventDeliveryError = WorkflowWakeDeliveryFailed | WorkflowOutputDeliveryFailed;
 
-export function applyWorkflowEventDeliveryPolicy(
-  error: WorkflowEventDeliveryError,
-): DeliveryDisposition {
+function applyWorkflowEventDeliveryPolicy(error: WorkflowEventDeliveryError): DeliveryDisposition {
   switch (error._tag) {
     case "WorkflowWakeDeliveryFailed":
     case "WorkflowOutputDeliveryFailed":

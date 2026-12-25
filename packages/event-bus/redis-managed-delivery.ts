@@ -33,7 +33,7 @@ import {
   type DecodedRecoveryResponse,
 } from "./redis-managed-delivery/responses";
 
-export const MANAGED_REDIS_DELIVERY_VERSION = 2 as const;
+const MANAGED_REDIS_DELIVERY_VERSION = 2 as const;
 export const MANAGED_REDIS_LEASE_MS = 60_000 as const;
 export const MANAGED_REDIS_HEARTBEAT_MS = 15_000 as const;
 export const MANAGED_REDIS_MAX_ATTEMPTS = 5 as const;

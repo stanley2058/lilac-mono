@@ -17,7 +17,7 @@ const BunSocket = WebSocket as typeof WebSocket & {
   new (url: URL, options: Bun.WebSocketOptions): WebSocket;
 };
 
-export class TuiRequestError extends TaggedError("TuiRequestError")<{
+class TuiRequestError extends TaggedError("TuiRequestError")<{
   code: "unauthenticated" | "forbidden" | "unavailable" | "incompatible" | "canceled";
   message: string;
 }> {}

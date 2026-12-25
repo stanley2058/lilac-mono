@@ -28,7 +28,7 @@ import type {
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 
 // Bump when the declared workflow operation contract or failure policy changes.
-export const DISCORD_WORKFLOW_PROGRESS_CONFIGURATION_REVISION = "discord-workflow-progress-v1";
+const DISCORD_WORKFLOW_PROGRESS_CONFIGURATION_REVISION = "discord-workflow-progress-v1";
 
 export function createDiscordWorkflowProgressPort(
   adapter: SurfaceAdapter,

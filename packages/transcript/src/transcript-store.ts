@@ -268,7 +268,7 @@ function collectStoredResourceIds(
   return Result.ok([...resourceIds]);
 }
 
-export function collectStoredBlobReferences(
+function collectStoredBlobReferences(
   messages: readonly StoredMessageV1[],
 ): ResultType<readonly CoreOwnedBlobReference[], CoreOwnedBlobIntegrityError> {
   const references = new Map<string, CoreOwnedBlobReference>();

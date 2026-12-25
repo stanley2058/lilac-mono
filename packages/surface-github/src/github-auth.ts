@@ -157,7 +157,7 @@ function toAppAuth(secret: GithubAppSecret, token: string): GithubResolvedAuth {
   };
 }
 
-export async function getGithubUserAuthOrNull(params: {
+async function getGithubUserAuthOrNull(params: {
   dataDir: string;
 }): Promise<GithubResolvedAuth | null> {
   const resolved = await getGithubUserAuthResult(params);
