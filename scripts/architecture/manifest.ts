@@ -2337,10 +2337,6 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
           "Carries the model provider's idle failure opaquely to the configured retry policy.",
       },
       {
-        identity: { module: "ai-sdk-pi-agent.ts", exportName: "AiSdkPiAgent.requestIdleRecovery" },
-        reason: "Forwards the legacy caller's opaque idle failure to the shared executor.",
-      },
-      {
         identity: {
           module: "auto-compaction.ts",
           exportName: "compactCanonicalMessages",
