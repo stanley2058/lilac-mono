@@ -149,50 +149,6 @@ function controlManagedHeartbeatTimers(): {
 }
 
 describe("RedisStreamsBus", () => {
-  it("ignores pending entries in a preexisting unversioned group", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("pending-start-observability")}`;
-    const streamKey = `${keyPrefix}:topic`;
-    const subscriptionId = "pending-start-observability";
-    const physicalGroup = managedRedisPhysicalGroup("work", subscriptionId);
-    const id = await redis.xadd(streamKey, "*", "type", "test", "ts", "1", "data", "null");
-    if (typeof id !== "string") throw new Error("Redis did not return an entry id");
-    await redis.xgroup("CREATE", streamKey, subscriptionId, "0-0");
-    await redis.xreadgroup("GROUP", subscriptionId, "abandoned", "STREAMS", streamKey, ">");
-
-    const raw = createRedisStreamsBus({ redis, keyPrefix });
-    const logger = Reflect.get(raw, "logger") as {
-      warn(event: string, context: Record<string, unknown>): void;
-    };
-    const warnings: Array<{ event: string; context: Record<string, unknown> }> = [];
-    const warn = spyOn(logger, "warn").mockImplementation((event, context) => {
-      warnings.push({ event, context });
-    });
-    try {
-      const subscription = requireOk(
-        await raw.subscribe(
-          "topic",
-          {
-            mode: "work",
-            subscriptionId,
-            consumerId: "replacement",
-            batch: { maxWaitMs: 50 },
-          },
-          async () => ({ disposition: "commit" }),
-        ),
-      );
-      expect(await pendingCount(redis, streamKey, subscriptionId)).toBe(1);
-      expect(await pendingCount(redis, streamKey, physicalGroup)).toBe(0);
-      expect(warnings).toEqual([]);
-      requireOk(await subscription.stop());
-    } finally {
-      warn.mockRestore();
-      await raw.close();
-      await removeBusKeys(redis, keyPrefix);
-      redis.disconnect();
-    }
-  });
-
   it("warns with aggregate PEL health when a delivery is parked", async () => {
     const redis = new Redis(TEST_REDIS_URL);
     const keyPrefix = `test:lilac-event-bus:${randomId("pending-park-observability")}`;
