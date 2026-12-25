@@ -23,6 +23,7 @@ import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
 import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
 import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import { createWorkflowTestBlobStore } from "../../../../packages/workflow/tests/workflow-test-blob-store";
+import { waitFor } from "../../../../packages/workflow/tests/helpers/workflow-wait";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 const blobStore = await createWorkflowTestBlobStore();
@@ -50,15 +51,6 @@ function textStep(text: string) {
       ],
     }),
   };
-}
-
-async function waitFor(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error("Timed out waiting for the subagent");
-    // test-wait-justification: polls durable workflow state written by the engine's own worker loop
-    await Bun.sleep(10);
-  }
 }
 
 it("steers a running subagent, and sends an automatic steer that misses it as a follow-up", async () => {

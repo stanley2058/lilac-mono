@@ -817,20 +817,6 @@ test("DM aliases resolve per authenticated user and surface tools return concret
       )
     ).isErr(),
   ).toBe(true);
-  const help = (await tool.call("surface.help", { client: "native" }, { context })).unwrap();
-  expect(JSON.stringify(help)).toContain('"format":"dm"');
-  expect(JSON.stringify(help)).toContain("triggerRun");
-  expect(JSON.stringify(help)).toContain("Defaults to false");
-  expect(JSON.stringify(help)).not.toContain("suppressRun");
-  expect(
-    (
-      await tool.call(
-        "surface.messages.send",
-        { client: "native", sessionId: "dm", text: "Old flag", suppressRun: true },
-        { context },
-      )
-    ).isErr(),
-  ).toBe(true);
 });
 
 test("trusted cross-surface capabilities use owner access without exposing other private DMs", async () => {

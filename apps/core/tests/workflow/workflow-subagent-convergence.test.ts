@@ -14,17 +14,12 @@ import {
   createLilacBus,
   lilacEventTypes,
   outReqTopic,
-  type Message,
   type PublishOptions,
   type RawBus,
-  type SubscriptionOptions,
 } from "@stanley2058/lilac-event-bus";
 import {
   okResultForTest,
   startResultForTest,
-  subscribeForTest,
-  type TestRawMessageHandler,
-  type TestRawSubscriptionHost,
 } from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import type { TrustedSubagentDelegationRegistration } from "@stanley2058/lilac-workflow/subagent-delegation";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
@@ -45,69 +40,37 @@ import {
   createRealCoreBusFixture,
   withBusDeadline,
 } from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
+import { waitFor } from "../../../../packages/workflow/tests/helpers/workflow-wait";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 const blobStore = await createWorkflowTestBlobStore();
 const roots: string[] = [];
 const AUTHENTICATED_PARENT = { platform: "discord", userId: "user-1" } as const;
-function createInMemoryRawBus(control?: {
-  beforePublish?: (input: { type: string; headers: PublishOptions["headers"] }) => Promise<void>;
-}): RawBus &
-  TestRawSubscriptionHost & {
-    activeSubscriptions(): number;
-  } {
-  const topics = new Map<string, Array<Message<unknown>>>();
-  const subscriptions = new Set<{
-    topic: string;
-    handler: TestRawMessageHandler;
-  }>();
+function createObservedDeliveryBus(
+  beforePublish?: (input: { type: string; headers: PublishOptions["headers"] }) => Promise<void>,
+): RawBus & { activeSubscriptions(): number } {
+  const raw = createInMemoryDeliveryBus();
+  const active = new Set<object>();
   return {
-    publish: async <TData>(message: Omit<Message<TData>, "id" | "ts">, options: PublishOptions) => {
-      await control?.beforePublish?.({ type: options.type, headers: options.headers });
-      const id = crypto.randomUUID();
-      const stored: Message<unknown> = {
-        topic: options.topic,
-        id,
-        type: options.type,
-        ts: Date.now(),
-        key: options.key,
-        headers: options.headers,
-        data: message.data,
-      };
-      const existing = topics.get(options.topic) ?? [];
-      existing.push(stored);
-      topics.set(options.topic, existing);
-      for (const subscription of subscriptions) {
-        if (subscription.topic === options.topic) {
-          await subscription.handler(stored, id);
-        }
-      }
-      return { id, cursor: id };
+    ...raw,
+    publish: async (message, options) => {
+      await beforePublish?.({ type: options.type, headers: options.headers });
+      return await raw.publish(message, options);
     },
-    subscribe: subscribeForTest,
-    openTestSubscription: async (
-      topic: string,
-      _options: SubscriptionOptions,
-      handler: TestRawMessageHandler,
-    ) => {
-      const entry = { topic, handler };
-      subscriptions.add(entry);
-      return {
-        stop: async () => {
-          subscriptions.delete(entry);
-        },
-      };
+    subscribe: async (...args) => {
+      const started = await raw.subscribe(...args);
+      return started.map((subscription) => {
+        active.add(subscription);
+        return {
+          done: subscription.done,
+          stop: async () => {
+            active.delete(subscription);
+            return await subscription.stop();
+          },
+        };
+      });
     },
-    fetch: async (topic: string) => ({
-      messages: (topics.get(topic) ?? []).map((message) => ({
-        msg: message,
-        cursor: message.id,
-      })),
-      next: topics.get(topic)?.at(-1)?.id,
-    }),
-    watermark: async (topic: string) => topics.get(topic)?.at(-1)?.id ?? null,
-    activeSubscriptions: () => subscriptions.size,
-    close: async () => {},
+    activeSubscriptions: () => active.size,
   };
 }
 
@@ -191,20 +154,12 @@ async function createRun(parentRequestId = "parent:1", heartbeat = false) {
   if (!run) throw new Error("generated subagent run not found");
   return { ...setupResult, handle, run };
 }
-async function waitFor(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + 3000;
-  while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error("timed out waiting for workflow state");
-    // test-wait-justification: polls for convergence work performed by independently scheduled workflow consumers
-    await Bun.sleep(5);
-  }
-}
 describe("workflow subagent convergence", () => {
   it.each(["listActiveLiveParentRuns", "listPendingLiveParentCompletions"] as const)(
     "does not retain a parent when %s fails during registration",
     async (operation) => {
       const { store } = await createRun("parent:read-failure");
-      const raw = createInMemoryRawBus();
+      const raw = createObservedDeliveryBus();
       const bus = createLilacBus(raw);
       const bridge = new WorkflowLiveParentBridge({
         bus,
@@ -241,7 +196,7 @@ describe("workflow subagent convergence", () => {
       childSessionId: "sub:channel:1:named:failed",
       parentToolCallId: "tool:failed",
     });
-    const raw = createInMemoryRawBus();
+    const raw = createObservedDeliveryBus();
     const bus = createLilacBus(raw);
     const subscribe = bus.subscribeTopic.bind(bus);
     const subscriptionFailure = new Error("child subscription unavailable");
@@ -658,7 +613,7 @@ describe("workflow subagent convergence", () => {
   });
   it("aggregates distinct child tools without letting non-tool activity erase the tree", async () => {
     const { store } = await createRun("parent:tool-tree");
-    const bus = createLilacBus(createInMemoryRawBus());
+    const bus = createLilacBus(createInMemoryDeliveryBus());
     const updates: Array<{
       toolCallId: string;
       display: string;
@@ -753,19 +708,17 @@ describe("workflow subagent convergence", () => {
     const releaseFirstParentPublish = Promise.withResolvers<void>();
     let blockedFirstParentPublish = false;
     const bus = createLilacBus(
-      createInMemoryRawBus({
-        beforePublish: async ({ type, headers }) => {
-          if (
-            blockedFirstParentPublish ||
-            type !== lilacEventTypes.EvtAgentOutputToolCall ||
-            headers?.request_id !== "parent:activity-coalescing"
-          ) {
-            return;
-          }
-          blockedFirstParentPublish = true;
-          firstParentPublishStarted.resolve();
-          await releaseFirstParentPublish.promise;
-        },
+      createObservedDeliveryBus(async ({ type, headers }) => {
+        if (
+          blockedFirstParentPublish ||
+          type !== lilacEventTypes.EvtAgentOutputToolCall ||
+          headers?.request_id !== "parent:activity-coalescing"
+        ) {
+          return;
+        }
+        blockedFirstParentPublish = true;
+        firstParentPublishStarted.resolve();
+        await releaseFirstParentPublish.promise;
       }),
     );
     const updates: string[] = [];
@@ -824,7 +777,7 @@ describe("workflow subagent convergence", () => {
   });
   it("logs live-parent publication failures with run context and redaction", async () => {
     const { store, run } = await createRun("parent:publication-warning");
-    const bus = createLilacBus(createInMemoryRawBus());
+    const bus = createLilacBus(createInMemoryDeliveryBus());
     const warning = spyOn(Logger.prototype, "warn").mockImplementation(() => {});
     const bridge = new WorkflowLiveParentBridge({
       bus,
@@ -875,7 +828,7 @@ describe("workflow subagent convergence", () => {
       now: 20,
       result: "done",
     });
-    const bus = createLilacBus(createInMemoryRawBus());
+    const bus = createLilacBus(createInMemoryDeliveryBus());
     const childHeaders = {
       request_id: "sub:child:1",
       session_id: "sub:channel:1:named:audit",
@@ -937,7 +890,7 @@ describe("workflow subagent convergence", () => {
     "dispatches the generated agent operation through the workflow engine (heartbeat=%s)",
     async (heartbeat) => {
       const { store, handle, run, dataDir } = await createRun("parent:1", heartbeat);
-      const bus = createLilacBus(createInMemoryRawBus());
+      const bus = createLilacBus(createInMemoryDeliveryBus());
       let childSessionId: string | undefined;
       let childRequestId: string | undefined;
       let hasWorkflowIdentity = false;
@@ -1098,7 +1051,7 @@ describe("workflow subagent convergence", () => {
         now: 20,
         result: "done",
       });
-      const bus = createLilacBus(createInMemoryRawBus());
+      const bus = createLilacBus(createInMemoryDeliveryBus());
       const bridge = new WorkflowLiveParentBridge({
         bus,
         blobStore,
@@ -1144,7 +1097,7 @@ describe("workflow subagent convergence", () => {
       now: 20,
       resultArtifact: workflowValueArtifactReferenceForTest("missing-artifact"),
     });
-    const bus = createLilacBus(createInMemoryRawBus());
+    const bus = createLilacBus(createInMemoryDeliveryBus());
     const bridge = new WorkflowLiveParentBridge({
       bus,
       blobStore,
@@ -1204,7 +1157,7 @@ describe("workflow subagent convergence", () => {
       now: 21,
       result: "available result",
     });
-    const bus = createLilacBus(createInMemoryRawBus());
+    const bus = createLilacBus(createInMemoryDeliveryBus());
     const bridge = new WorkflowLiveParentBridge({
       bus,
       blobStore,
@@ -1266,7 +1219,7 @@ describe("workflow subagent convergence", () => {
       now: 20,
       result: "second",
     });
-    const bus = createLilacBus(createInMemoryRawBus());
+    const bus = createLilacBus(createInMemoryDeliveryBus());
     const bridge = new WorkflowLiveParentBridge({
       bus,
       blobStore,
@@ -1288,7 +1241,7 @@ describe("workflow subagent convergence", () => {
     "cascades parent cancellation to active generated runs (heartbeat=%s)",
     async (heartbeat) => {
       const { store, run } = await createRun("parent:1", heartbeat);
-      const bus = createLilacBus(createInMemoryRawBus());
+      const bus = createLilacBus(createInMemoryDeliveryBus());
       const bridge = new WorkflowLiveParentBridge({
         bus,
         blobStore,
@@ -1311,7 +1264,7 @@ describe("workflow subagent convergence", () => {
   );
   it("cancels an active orphan before the workflow engine can claim it", async () => {
     const { store, run, dataDir } = await createRun("parent:lost");
-    const raw = createInMemoryRawBus();
+    const raw = createObservedDeliveryBus();
     const bus = createLilacBus(raw);
     const bridge = new WorkflowLiveParentBridge({
       bus,
@@ -1355,7 +1308,7 @@ describe("workflow subagent convergence", () => {
   });
   it("releases each child activity subscription across many sequential children", async () => {
     const setupResult = await setup();
-    const raw = createInMemoryRawBus();
+    const raw = createObservedDeliveryBus();
     const bus = createLilacBus(raw);
     const bridge = new WorkflowLiveParentBridge({
       bus,
@@ -1480,7 +1433,7 @@ describe("workflow subagent convergence", () => {
       now: 20,
       result: "restored result",
     });
-    const bus = createLilacBus(createInMemoryRawBus());
+    const bus = createLilacBus(createInMemoryDeliveryBus());
     const bridge = new WorkflowLiveParentBridge({
       bus,
       blobStore,
@@ -1523,7 +1476,7 @@ describe("workflow subagent convergence", () => {
       now: 20,
       result: "orphaned result",
     });
-    const raw = createInMemoryRawBus();
+    const raw = createObservedDeliveryBus();
     const bus = createLilacBus(raw);
     const userVisibleEvents: string[] = [];
     await startResultForTest(

@@ -73,10 +73,10 @@ export function createRunAndWait(
   store.createWait({ ...input.wait, runId: input.runId, operationId: input.operationId }, "engine");
 }
 export async function waitFor(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + 2000;
+  const deadline = Date.now() + 10_000;
   while (!predicate()) {
-    if (Date.now() > deadline) throw new Error("Timed out waiting for resolver");
-    // test-wait-justification: polls for resolver work performed by its independently scheduled bus consumer
+    if (Date.now() > deadline) throw new Error("Timed out waiting for workflow state");
+    // test-wait-justification: polls for state written by independently scheduled workflow and bus workers
     await Bun.sleep(5);
   }
 }

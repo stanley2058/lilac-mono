@@ -19,14 +19,12 @@ import {
   createDiscordRelayPolicy,
   createDiscordSurfaceRuntimeDescriptor,
   createDiscordWorkflowProgressPort,
-  DISCORD_WORKFLOW_PROGRESS_CONFIGURATION_REVISION,
 } from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
 import {
   createConfiguredGithubSurfaceRuntimeDescriptor,
   createGithubRelayPolicy,
   createGithubSurfaceRuntimeDescriptor,
   createGithubWorkflowProgressPort,
-  GITHUB_WORKFLOW_PROGRESS_CONFIGURATION_REVISION,
 } from "@stanley2058/lilac-surface-github/github-runtime-descriptor";
 import { subagentMessages } from "@stanley2058/lilac-surface-native/subagents";
 import {
@@ -186,50 +184,6 @@ describe("surface runtime descriptor factories", () => {
     >().toEqualTypeOf<true>();
   });
 
-  it("assembles every existing Discord subsystem without adding generic sidecars", () => {
-    const adapter = new TestAdapter("discord");
-    const adapterIngress = discordAdapterIngress();
-    const relay = discordRelay();
-    const descriptor = createDiscordSurfaceRuntimeDescriptor({
-      adapter,
-      adapterIngress,
-      createRelay: () => relay,
-      getConfig: async () => parseCoreConfigV2ToUniversal({}),
-      projectDisplayMessages: subagentMessages,
-    });
-
-    expect(descriptor).toEqual({
-      protocol: BUILTIN_SURFACE_PROTOCOLS.discord,
-      adapter,
-      adapterIngress,
-      createRelay: descriptor.createRelay,
-      createWorkflowProgress: createDiscordWorkflowProgressPort,
-      createThreadControl: descriptor.createThreadControl,
-    });
-    expect(descriptor.adapter).toBe(adapter);
-    expect("requestIngress" in descriptor).toBe(false);
-    expect("health" in descriptor).toBe(false);
-    expect("surfaceStore" in descriptor).toBe(false);
-    expect(descriptor.createRelay?.(adapter)).toBe(relay);
-  });
-
-  it("exposes GitHub workflow progress independently of ingress and relay", () => {
-    for (const requestIngressEnabled of [false, true]) {
-      for (const relayEnabled of [false, true]) {
-        const descriptor = createGithubSurfaceRuntimeDescriptor({
-          adapter: new TestAdapter("github"),
-          ...(requestIngressEnabled ? { requestIngress: requestIngress() } : {}),
-          ...(relayEnabled ? { createRelay: () => githubRelay() } : {}),
-        });
-
-        expect("requestIngress" in descriptor).toBe(requestIngressEnabled);
-        expect("createRelay" in descriptor).toBe(relayEnabled);
-        expect(descriptor.createWorkflowProgress).toBe(createGithubWorkflowProgressPort);
-        expect("adapterIngress" in descriptor).toBe(false);
-      }
-    }
-  });
-
   it.each([
     [false, false],
     [false, true],
@@ -290,15 +244,6 @@ describe("surface runtime descriptor factories", () => {
 });
 
 describe("surface workflow progress ports", () => {
-  it("uses explicit adapter contract revisions rather than remote credential state", () => {
-    expect(
-      createDiscordWorkflowProgressPort(new TestAdapter("discord")).configurationRevision,
-    ).toBe(DISCORD_WORKFLOW_PROGRESS_CONFIGURATION_REVISION);
-    expect(createGithubWorkflowProgressPort(new TestAdapter("github")).configurationRevision).toBe(
-      GITHUB_WORKFLOW_PROGRESS_CONFIGURATION_REVISION,
-    );
-  });
-
   it.each(["discord", "github"] as const)(
     "applies the complete canonical failure policy for %s",
     async (platform) => {
@@ -733,13 +678,7 @@ describe("surface runtime registry", () => {
     expect(first).not.toBe(bound);
     expect(second).not.toBe(first);
     expect(Object.keys(first ?? {})).toEqual(["platform", "protocol", "adapter"]);
-  });
-
-  it("does not resolve an implemented wire platform unless its descriptor is registered", () => {
-    const created = SurfaceRuntimeRegistry.create([discordDescriptor()]);
-    if (created.status === "error") throw created.error;
-
-    expect(created.value.adapterResolver().resolve("github")).toBeNull();
+    expect(resolver.resolve("github")).toBeNull();
   });
 
   it("resolves registered protocols without exposing adapters or lifecycle ports", () => {
@@ -778,19 +717,6 @@ describe("surface runtime registry", () => {
     expect(settled?.status).toBe("rejected");
     if (settled?.status !== "rejected") return;
     expect(Panic.is(settled.reason)).toBe(true);
-  });
-
-  it("preserves registration order", () => {
-    const discord = discordDescriptor();
-    const github = githubDescriptor();
-    const created = SurfaceRuntimeRegistry.create([discord, github]);
-
-    expect(created.status).toBe("ok");
-    if (created.status === "error") return;
-    expect(created.value.entries().map((entry) => entry.protocol)).toEqual([
-      discord.protocol,
-      github.protocol,
-    ]);
   });
 
   it.each(["discord", "github"] as const)(

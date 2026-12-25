@@ -146,9 +146,13 @@ describe("v3 retired configuration", () => {
   });
 
   it("uses existing native defaults and retains native admission validation", () => {
-    expect(parseCoreConfig({ configVersion: 3 }).surface.native).toEqual(
-      defaultNativeSurfaceConfig(),
-    );
+    const native = parseCoreConfig({ configVersion: 3 }).surface.native;
+    expect(native).toEqual(defaultNativeSurfaceConfig());
+    expect(native).toMatchObject({
+      titleModel: "fast",
+      outputStreaming: "paragraph",
+      crossThreadSend: { triggerRun: true },
+    });
     expect(() =>
       parseCoreConfig({ configVersion: 3, surface: { native: { enabled: true } } }),
     ).toThrow("Required when the native surface is enabled");

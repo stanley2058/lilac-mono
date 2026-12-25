@@ -7,6 +7,7 @@ import {
   createLilacBus,
   lilacEventTypes,
   outReqTopic,
+  type AdapterPlatform,
   type CoreLineageManifestV2,
   type CorePrimaryLineageV2,
   type EventDeliveryStopFailed,
@@ -35,6 +36,7 @@ import {
   type AcceptedRequestDelivery,
   type CoreAcceptedRequestWork,
 } from "@stanley2058/lilac-request-delivery";
+import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { normalizeDiscordRaw } from "@stanley2058/lilac-discord-store/discord-raw-normalizer";
 import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type {
@@ -195,7 +197,6 @@ export function level1TestToolset(params?: {
   catalogExecute?: () => unknown;
   searchExecute?: () => unknown;
   onCatalogCreate?: () => void;
-  onBatchUpdate?: (activeToolNames: ReadonlySet<string>) => void;
 }): BuiltLevel1Toolset {
   params?.onCatalogCreate?.();
   const catalogTool = level1TestTool(params?.catalogExecute ?? (() => "catalog"));
@@ -448,6 +449,21 @@ export function untilAborted(signal: AbortSignal | undefined): Promise<void> {
   });
 }
 
+/** A job service without jobs or events, except for what `overrides` sets. */
+export function idleJobs(overrides: { [K in keyof JobService]?: unknown } = {}): JobService {
+  return {
+    noteUserInput: () => undefined,
+    subscribe: () => () => undefined,
+    hasPendingEvents: () => false,
+    pendingEvents: async () => [],
+    acknowledgeEvents: () => undefined,
+    hasActiveAwait: () => false,
+    stopAwaitJobs: async () => undefined,
+    onRunSettled: async () => undefined,
+    ...overrides,
+  } as unknown as JobService;
+}
+
 export const originCapability: NonNullable<RunnerParams["issueControlCapability"]> = (input) => ({
   capability: "test-capability",
   principal: input.authenticatedOrigin
@@ -456,6 +472,17 @@ export const originCapability: NonNullable<RunnerParams["issueControlCapability"
   authenticatedOrigin: input.authenticatedOrigin ?? null,
   safetyMode: input.safetyMode,
 });
+
+export function originRaw(
+  platform: AdapterPlatform,
+  userId: string,
+  channelId: string,
+  messageId: string,
+) {
+  return {
+    authenticatedOrigin: { platform, userId, messageRef: { platform, channelId, messageId } },
+  };
+}
 
 export function nativeRaw(requestId: string, requestDeliveryId: string, threadId: string) {
   return {
@@ -482,12 +509,7 @@ export type RunnerTestRawBus = RawBus &
   TestRawSubscriptionHost & {
     redeliverRequest(requestId: string): Promise<void>;
     redeliverRequestEvent(eventId: string): Promise<void>;
-    redeliverRequestEventWithHeaders(
-      eventId: string,
-      headers: Message<unknown>["headers"],
-    ): Promise<void>;
     requestEventIds(requestId: string): readonly string[];
-    suppressNextWorkReplay(): void;
     failNextQueuedLifecycle(): void;
     failCancelledLifecycleAfter(successfulPublications: number): void;
   };
@@ -508,7 +530,6 @@ export function createInMemoryRawBus(
   }>();
   let rejectNextQueuedLifecycle = false;
   let cancelledLifecyclePublicationsBeforeFailure: number | null = null;
-  let suppressNextWorkReplay = false;
   const raw: RunnerTestRawBus = {
     subscribe: subscribeForTest,
     publish: async <TData>(msg: Omit<Message<TData>, "id" | "ts">, opts: PublishOptions) => {
@@ -579,9 +600,7 @@ export function createInMemoryRawBus(
       subs.add(entry);
 
       const offset = opts.mode === "tail" ? opts.offset : undefined;
-      if (suppressNextWorkReplay && topic === "cmd.request" && opts.mode === "work") {
-        suppressNextWorkReplay = false;
-      } else if (offset?.type === "begin" || offset?.type === "cursor") {
+      if (offset?.type === "begin" || offset?.type === "cursor") {
         const existing = topics.get(topic) ?? [];
         const replay =
           offset.type === "cursor"
@@ -645,25 +664,10 @@ export function createInMemoryRawBus(
       }
     },
 
-    redeliverRequestEventWithHeaders: async (eventId, headers) => {
-      const messages = topics.get("cmd.request") ?? [];
-      const message = messages.find((candidate) => candidate.id === eventId);
-      if (!message) throw new Error(`Missing request event for redelivery: ${eventId}`);
-      for (const subscription of subs) {
-        if (subscription.topic === "cmd.request" && subscription.opts.mode === "work") {
-          await subscription.handler({ ...message, headers }, message.id);
-        }
-      }
-    },
-
     requestEventIds: (requestId) =>
       (topics.get("cmd.request") ?? [])
         .filter((message) => message.headers?.request_id === requestId)
         .map((message) => message.id),
-
-    suppressNextWorkReplay: () => {
-      suppressNextWorkReplay = true;
-    },
 
     failNextQueuedLifecycle: () => {
       rejectNextQueuedLifecycle = true;

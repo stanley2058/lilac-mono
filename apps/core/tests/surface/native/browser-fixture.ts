@@ -825,28 +825,3 @@ export async function startNativeBrowserFixture(
     },
   };
 }
-
-if (import.meta.main) {
-  const fixture = await startNativeBrowserFixture();
-  console.info(
-    JSON.stringify(
-      {
-        kind: "native-browser-fixture-ready",
-        url: fixture.url,
-        username: fixture.username,
-        links: fixture.links,
-        historyTurns: fixture.threads.historyTurns,
-      },
-      null,
-      2,
-    ),
-  );
-  let closing = false;
-  const close = () => {
-    if (closing) return;
-    closing = true;
-    void fixture.close().then(() => process.exit(0));
-  };
-  process.once("SIGINT", close);
-  process.once("SIGTERM", close);
-}

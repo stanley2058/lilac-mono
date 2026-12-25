@@ -32,6 +32,7 @@ import { createStoredMessageIdentityProjectionV1 } from "@stanley2058/lilac-tran
 import {
   fictionalModelConfig,
   originCapability,
+  originRaw,
   scriptedModelConfig,
   startScriptedRunner,
   temporaryDirectory,
@@ -151,13 +152,6 @@ describe("startBusAgentRunner production path", () => {
     const { runner } = harness;
     const sessionId = "fallback-concurrent-follow-up";
     const requestId = `discord:${sessionId}:first`;
-    const origin = (userId: string, messageId: string) => ({
-      authenticatedOrigin: {
-        platform: "discord",
-        userId,
-        messageRef: { platform: "discord", channelId: sessionId, messageId },
-      },
-    });
     const lifecycle = await harness.observe(requestId);
     try {
       (
@@ -168,7 +162,7 @@ describe("startBusAgentRunner production path", () => {
             sessionId,
             requestClient: "discord",
             queue: "prompt",
-            raw: origin("user-a", "first"),
+            raw: originRaw("discord", "user-a", sessionId, "first"),
             messages: [
               {
                 role: "user",
@@ -198,7 +192,7 @@ describe("startBusAgentRunner production path", () => {
         requestClient: "discord",
         queue: "followUp",
         text: "second",
-        raw: origin("user-b", "second"),
+        raw: originRaw("discord", "user-b", sessionId, "second"),
       });
       expect(
         await Promise.race([followUpApplied.promise.then(() => "follow-up"), lifecycle.terminal]),
@@ -371,13 +365,7 @@ describe("startBusAgentRunner production path", () => {
     const inputMessage = (messageId: string) => ({
       text: `<LILAC_META:v1>{"platform":"discord","message_id":"${messageId}"}</LILAC_META:v1>
 Alex, can you check?`,
-      raw: {
-        authenticatedOrigin: {
-          platform: "discord",
-          userId: "user",
-          messageRef: { platform: "discord", channelId: "channel", messageId },
-        },
-      },
+      raw: originRaw("discord", "user", "channel", messageId),
     });
     let calls = 0;
     const harness = await startScriptedRunner({
@@ -861,15 +849,7 @@ it.each([
           historyGeneration: 0,
         },
         authenticatedActor: { platform: "native", userId: "starter" },
-        authenticatedOrigin: {
-          platform: "native",
-          userId: "starter",
-          messageRef: {
-            platform: "native",
-            channelId: "thinking-recovery",
-            messageId: "request",
-          },
-        },
+        ...originRaw("native", "starter", "thinking-recovery", "request"),
       };
       const messages: ModelMessage[] = [
         { role: "user", content: "first" },

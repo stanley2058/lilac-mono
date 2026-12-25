@@ -1,15 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Panic, Result } from "better-result";
 
-import {
-  createLilacBus,
-  lilacEventTypes,
-  type FetchOptions,
-  type Message,
-  type PublishOptions,
-  type RawBus,
-  type SubscriptionOptions,
-} from "@stanley2058/lilac-event-bus";
+import { createLilacBus, lilacEventTypes, type Message } from "@stanley2058/lilac-event-bus";
 
 import type {
   AdapterSubscription,
@@ -20,76 +12,9 @@ import { bridgeAdapterToBus } from "../../../src/surface/bridge/publish-to-bus";
 import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
-import {
-  subscribeForTest,
-  type TestRawMessageHandler,
-  type TestRawSubscriptionHost,
-} from "../../../../../packages/event-bus/tests/helpers/result-raw-bus";
+import { createInMemoryDeliveryBus } from "../../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 
 const UUID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
-
-function createInMemoryRawBus(): RawBus & TestRawSubscriptionHost {
-  const topics = new Map<string, Array<Message<unknown>>>();
-  const subs = new Set<{
-    topic: string;
-    handler: TestRawMessageHandler;
-  }>();
-
-  return {
-    subscribe: subscribeForTest,
-    publish: async <TData>(msg: Omit<Message<TData>, "id" | "ts">, opts: PublishOptions) => {
-      const id = `${Date.now()}-${Math.random()}`;
-      const stored: Message<unknown> = {
-        topic: opts.topic,
-        id,
-        type: opts.type,
-        ts: Date.now(),
-        key: opts.key,
-        headers: opts.headers,
-        data: msg.data,
-      };
-
-      const list = topics.get(opts.topic) ?? [];
-      list.push(stored);
-      topics.set(opts.topic, list);
-
-      for (const sub of subs) {
-        if (sub.topic !== opts.topic) continue;
-        await sub.handler(stored, id);
-      }
-
-      return { id, cursor: id };
-    },
-
-    openTestSubscription: async (
-      topic: string,
-      _opts: SubscriptionOptions,
-      handler: TestRawMessageHandler,
-    ) => {
-      const entry = { topic, handler };
-      subs.add(entry);
-
-      return {
-        stop: async () => {
-          subs.delete(entry);
-        },
-      };
-    },
-
-    fetch: async (topic: string, _opts: FetchOptions) => {
-      const existing = topics.get(topic) ?? [];
-      return {
-        messages: existing.map((m) => ({
-          msg: m,
-          cursor: m.id,
-        })),
-        next: existing.length > 0 ? existing[existing.length - 1]!.id : undefined,
-      };
-    },
-
-    close: async () => {},
-  };
-}
 
 class FakeAdapter implements SurfaceAdapterEventSource {
   private readonly handlers = new Set<AdapterEventHandler>();
@@ -114,6 +39,27 @@ class FakeAdapter implements SurfaceAdapterEventSource {
   }
 }
 
+async function startBridge(
+  topic: "evt.adapter" | "cmd.request",
+  transcriptStore?: Parameters<typeof bridgeAdapterToBus>[0]["transcriptStore"],
+) {
+  const bus = createLilacBus(createInMemoryDeliveryBus());
+  const adapter = new FakeAdapter();
+  const published: Message<unknown>[] = [];
+  const subscription = await bus.subscribeTopic(
+    topic,
+    { mode: "fanout", subscriptionId: "test:published", consumerId: "c1" },
+    async (message) => {
+      published.push(message);
+      return Result.ok(undefined);
+    },
+    () => "dead-letter",
+  );
+  if (subscription.status === "error") throw subscription.error;
+  await bridgeAdapterToBus({ eventSource: adapter, platform: "discord", bus, transcriptStore });
+  return { adapter, published };
+}
+
 describe("bridgeAdapterToBus cancel mapping", () => {
   it.each([
     ["inconsistent references", "discord"],
@@ -121,28 +67,7 @@ describe("bridgeAdapterToBus cancel mapping", () => {
   ] as const)(
     "rejects a descriptor-mismatched adapter event before bus publication: %s",
     async (_, platform) => {
-      const bus = createLilacBus(createInMemoryRawBus());
-      const adapter = new FakeAdapter();
-      const published: Array<Message<unknown>> = [];
-      const evtSubResult = await bus.subscribeTopic(
-        "evt.adapter",
-        {
-          mode: "fanout",
-          subscriptionId: "test:invalid-event",
-          consumerId: "invalid-event-consumer",
-        },
-        async (message) => {
-          published.push(message);
-          return Result.ok(undefined);
-        },
-        () => "dead-letter",
-      );
-      if (evtSubResult.status === "error") throw evtSubResult.error;
-      await bridgeAdapterToBus({
-        eventSource: adapter,
-        platform: "discord",
-        bus,
-      });
+      const { adapter, published } = await startBridge("evt.adapter");
 
       const emitted = adapter.emitAndWait({
         type: "adapter.message.created",
@@ -162,14 +87,10 @@ describe("bridgeAdapterToBus cancel mapping", () => {
       if (settled?.status !== "rejected") return;
       expect(Panic.is(settled.reason)).toBe(true);
       expect(published).toEqual([]);
-      const stopped = await evtSubResult.value.stop();
-      if (stopped.status === "error") throw stopped.error;
     },
   );
 
   it("publishes deletion events when transcript unlinking fails", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const adapter = new FakeAdapter();
     const unlinked: Array<{ platform: string; channelId: string; messageId: string }> = [];
     const transcriptStore: TranscriptStore = {
       saveRequestTranscript() {
@@ -185,28 +106,7 @@ describe("bridgeAdapterToBus cancel mapping", () => {
       },
       close() {},
     };
-    const publishedTypes: string[] = [];
-    const evtSubResult = await bus.subscribeTopic(
-      "evt.adapter",
-      {
-        mode: "fanout",
-        subscriptionId: "test:unlink-failure",
-        consumerId: "c1",
-      },
-      async (msg) => {
-        publishedTypes.push(msg.type);
-        return Result.ok(undefined);
-      },
-      () => "dead-letter",
-    );
-    if (evtSubResult.status === "error") throw evtSubResult.error;
-    const evtSub = evtSubResult.value;
-    await bridgeAdapterToBus({
-      eventSource: adapter,
-      platform: "discord",
-      bus,
-      transcriptStore,
-    });
+    const { adapter, published } = await startBridge("evt.adapter", transcriptStore);
 
     await adapter.emitAndWait({
       type: "adapter.message.deleted",
@@ -216,281 +116,77 @@ describe("bridgeAdapterToBus cancel mapping", () => {
       session: { platform: "discord", channelId: "chan" },
     });
     expect(unlinked).toEqual([{ platform: "discord", channelId: "chan", messageId: "m1" }]);
-    expect(publishedTypes).toContain(lilacEventTypes.EvtAdapterMessageDeleted);
-    const stopped = await evtSub.stop();
-    if (stopped.status === "error") throw stopped.error;
+    expect(published.map(({ type }) => type)).toEqual([lilacEventTypes.EvtAdapterMessageDeleted]);
   });
 
-  it("maps adapter message and reaction events to Lilac bus events", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const adapter = new FakeAdapter();
+  it("publishes each adapter event under its own bus event type, in order", async () => {
+    const { adapter, published } = await startBridge("evt.adapter");
+    const session = { platform: "discord", channelId: "chan" } as const;
+    const messageRef = { ...session, messageId: "m1" };
+    const message = { ref: messageRef, session, userId: "u1", text: "hello", ts: 1 };
+    const target = { platform: "discord", ts: 1, messageRef, session } as const;
 
-    await bridgeAdapterToBus({
-      eventSource: adapter,
-      platform: "discord",
-      bus,
-    });
-
-    const published: Array<Message<unknown>> = [];
-    const evtSubResult = await bus.subscribeTopic(
-      "evt.adapter",
-      {
-        mode: "fanout",
-        subscriptionId: "test:evt",
-        consumerId: "c1",
-      },
-      async (msg) => {
-        published.push(msg as Message<unknown>);
-        return Result.ok(undefined);
-      },
-      () => "dead-letter",
-    );
-    if (evtSubResult.status === "error") throw evtSubResult.error;
-    const evtSub = evtSubResult.value;
-
-    const session = { platform: "discord" as const, channelId: "chan" };
-    const message = {
-      ref: { platform: "discord" as const, channelId: "chan", messageId: "m1" },
-      session,
-      userId: "u1",
-      userName: "alice",
-      text: "hello",
-      ts: Date.now(),
-      raw: { discord: { mentionsBot: false } },
-    };
-
-    await adapter.emitAndWait({
-      type: "adapter.message.created",
-      platform: "discord",
-      ts: Date.now(),
-      message,
-    });
-
-    await adapter.emitAndWait({
-      type: "adapter.message.updated",
-      platform: "discord",
-      ts: Date.now(),
-      message: {
-        ...message,
-        text: "hello updated",
-      },
-    });
-
-    await adapter.emitAndWait({
-      type: "adapter.message.deleted",
-      platform: "discord",
-      ts: Date.now(),
-      messageRef: message.ref,
-      session,
-      raw: { reason: "deleted" },
-    });
-
-    await adapter.emitAndWait({
-      type: "adapter.reaction.added",
-      platform: "discord",
-      ts: Date.now(),
-      messageRef: message.ref,
-      session,
-      reaction: "👍",
-      userId: "u2",
-      userName: "bob",
-    });
-
-    await adapter.emitAndWait({
-      type: "adapter.reaction.removed",
-      platform: "discord",
-      ts: Date.now(),
-      messageRef: message.ref,
-      session,
-      reaction: "👍",
-      userId: "u2",
-      userName: "bob",
-    });
-
-    expect(published.map((m) => m.type)).toEqual([
-      lilacEventTypes.EvtAdapterMessageCreated,
-      lilacEventTypes.EvtAdapterMessageUpdated,
-      lilacEventTypes.EvtAdapterMessageDeleted,
-      lilacEventTypes.EvtAdapterReactionAdded,
-      lilacEventTypes.EvtAdapterReactionRemoved,
-    ]);
-    expect(published.map((message) => message.headers)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    ]);
-
-    const created = published[0]!;
-    expect(created.data).toMatchObject({
-      platform: "discord",
-      channelId: "chan",
-      messageId: "m1",
-      userId: "u1",
-      text: "hello",
-    });
-
-    expect(published[1]!.data).toMatchObject({ messageId: "m1", text: "hello updated" });
-    expect(published[2]!.data).toMatchObject({
-      platform: "discord",
-      channelId: "chan",
-      messageId: "m1",
-    });
-    for (const reactionEvent of published.slice(3)) {
-      expect(reactionEvent.data).toMatchObject({
-        platform: "discord",
-        channelId: "chan",
-        messageId: "m1",
-        reaction: "👍",
-        userId: "u2",
-      });
+    for (const event of [
+      { type: "adapter.message.created", platform: "discord", ts: 1, message },
+      { type: "adapter.message.updated", platform: "discord", ts: 1, message },
+      { type: "adapter.message.deleted", ...target },
+      { type: "adapter.reaction.added", ...target, reaction: "+1" },
+      { type: "adapter.reaction.removed", ...target, reaction: "+1" },
+    ] satisfies AdapterEvent[]) {
+      await adapter.emitAndWait(event);
     }
 
-    const stopped = await evtSub.stop();
-    if (stopped.status === "error") throw stopped.error;
+    expect(published.map(({ type, headers }) => ({ type, headers }))).toEqual(
+      [
+        lilacEventTypes.EvtAdapterMessageCreated,
+        lilacEventTypes.EvtAdapterMessageUpdated,
+        lilacEventTypes.EvtAdapterMessageDeleted,
+        lilacEventTypes.EvtAdapterReactionAdded,
+        lilacEventTypes.EvtAdapterReactionRemoved,
+      ].map((type) => ({ type, headers: undefined })),
+    );
   });
 
-  it("defaults active-only cancellation metadata to button", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const adapter = new FakeAdapter();
-
-    await bridgeAdapterToBus({
-      eventSource: adapter,
-      platform: "discord",
-      bus,
-    });
-
-    const published: Array<Message<unknown>> = [];
-    const subResult = await bus.subscribeTopic(
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test:cmd",
-        consumerId: "c1",
-      },
-      async (msg) => {
-        published.push(msg as Message<unknown>);
-        return Result.ok(undefined);
-      },
-      () => "dead-letter",
-    );
-    if (subResult.status === "error") throw subResult.error;
-    const sub = subResult.value;
-
-    await adapter.emitAndWait({
-      type: "adapter.request.cancel",
-      platform: "discord",
-      ts: Date.now(),
-      requestId: "discord:chan:m1",
-      sessionId: "chan",
+  it.each([
+    {
       cancelScope: "active_only",
-    });
-
-    expect(published.length).toBe(1);
-    const msg = published[0]!;
-    expect(msg.type).toBe(lilacEventTypes.CmdRequestMessage);
-    expect(msg.data).toEqual({
-      requestDeliveryId: expect.stringMatching(UUID_V4_PATTERN),
-      queue: "interrupt",
-      messages: [],
-      raw: {
-        cancel: true,
-        cancelQueued: false,
-        requiresActive: true,
-        source: "button",
-      },
-    });
-
-    const stopped = await sub.stop();
-    if (stopped.status === "error") throw stopped.error;
-  });
-
-  it("defaults queue-capable cancellation metadata to context menu", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const adapter = new FakeAdapter();
-
-    await bridgeAdapterToBus({
-      eventSource: adapter,
-      platform: "discord",
-      bus,
-    });
-
-    const published: Array<Message<unknown>> = [];
-    const subResult = await bus.subscribeTopic(
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test:cmd",
-        consumerId: "c1",
-      },
-      async (msg) => {
-        published.push(msg as Message<unknown>);
-        return Result.ok(undefined);
-      },
-      () => "dead-letter",
-    );
-    if (subResult.status === "error") throw subResult.error;
-    const sub = subResult.value;
-
-    await adapter.emitAndWait({
-      type: "adapter.request.cancel",
-      platform: "discord",
-      ts: Date.now(),
-      requestId: "discord:chan:m2",
-      sessionId: "chan",
+      origin: {},
+      raw: { cancelQueued: false, requiresActive: true, source: "button" },
+    },
+    {
       cancelScope: "active_or_queued",
-      userId: "u1",
-      messageId: "m2",
-    });
+      origin: { userId: "u1", messageId: "m2" },
+      raw: { cancelQueued: true, requiresActive: false, source: "context_menu" },
+    },
+  ] as const)(
+    "defaults $cancelScope cancellation metadata to $raw.source",
+    async ({ cancelScope, origin, raw }) => {
+      const { adapter, published } = await startBridge("cmd.request");
 
-    expect(published.length).toBe(1);
-    const msg = published[0]!;
-    expect(msg.type).toBe(lilacEventTypes.CmdRequestMessage);
-    expect(msg.data).toEqual({
-      requestDeliveryId: expect.stringMatching(UUID_V4_PATTERN),
-      queue: "interrupt",
-      messages: [],
-      raw: {
-        cancel: true,
-        cancelQueued: true,
-        requiresActive: false,
-        source: "context_menu",
-        userId: "u1",
-        messageId: "m2",
-      },
-    });
+      await adapter.emitAndWait({
+        type: "adapter.request.cancel",
+        platform: "discord",
+        ts: Date.now(),
+        requestId: "discord:chan:m2",
+        sessionId: "chan",
+        cancelScope,
+        ...origin,
+      });
 
-    const stopped = await sub.stop();
-    if (stopped.status === "error") throw stopped.error;
-  });
+      expect(published.length).toBe(1);
+      const msg = published[0]!;
+      expect(msg.type).toBe(lilacEventTypes.CmdRequestMessage);
+      expect(msg.data).toEqual({
+        requestDeliveryId: expect.stringMatching(UUID_V4_PATTERN),
+        queue: "interrupt",
+        messages: [],
+        raw: { cancel: true, ...raw, ...origin },
+      });
+    },
+  );
 
   it("adds surface metadata when publishing slash-command prompts", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const adapter = new FakeAdapter();
-
-    await bridgeAdapterToBus({
-      eventSource: adapter,
-      platform: "discord",
-      bus,
-    });
-
-    const published: Array<Message<unknown>> = [];
-    const subResult = await bus.subscribeTopic(
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "test:cmd",
-        consumerId: "c1",
-      },
-      async (msg) => {
-        published.push(msg as Message<unknown>);
-        return Result.ok(undefined);
-      },
-      () => "dead-letter",
-    );
-    if (subResult.status === "error") throw subResult.error;
-    const sub = subResult.value;
+    const { adapter, published } = await startBridge("cmd.request");
 
     await adapter.emitAndWait({
       type: "adapter.command.invoked",
@@ -546,8 +242,5 @@ describe("bridgeAdapterToBus cancel mapping", () => {
         },
       },
     });
-
-    const stopped = await sub.stop();
-    if (stopped.status === "error") throw stopped.error;
   });
 });

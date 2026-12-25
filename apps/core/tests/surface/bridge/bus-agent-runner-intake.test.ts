@@ -36,6 +36,7 @@ import {
   fictionalModelConfig,
   nativeRaw,
   originCapability,
+  originRaw,
   scriptedModelConfig,
   startScriptedRunner,
   throwPanic,
@@ -51,7 +52,7 @@ import {
   corePrimaryTestPluginManager,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
-import { waitFor } from "../../../../../packages/workflow/tests/workflow-engine-fixtures";
+import { waitFor } from "../../../../../packages/workflow/tests/helpers/workflow-wait";
 
 useTestBlobStore();
 
@@ -453,17 +454,7 @@ describe("startBusAgentRunner production path", () => {
       }),
       issueControlCapability: (input) => {
         issuedOrigin = input.authenticatedOrigin;
-        return {
-          capability: "identity-capability",
-          principal: input.authenticatedOrigin
-            ? {
-                platform: input.authenticatedOrigin.platform,
-                userId: input.authenticatedOrigin.userId,
-              }
-            : null,
-          authenticatedOrigin: input.authenticatedOrigin ?? null,
-          safetyMode: input.safetyMode,
-        };
+        return originCapability(input);
       },
       doStream: async () => level1TextStep("identity propagated"),
     });
@@ -475,17 +466,7 @@ describe("startBusAgentRunner production path", () => {
       sessionId: "identity-session",
       requestClient: "discord",
       text: "propagate identity",
-      raw: {
-        authenticatedOrigin: {
-          platform: "discord",
-          userId: "identity-user",
-          messageRef: {
-            platform: "discord",
-            channelId: "identity-session",
-            messageId: "identity-message",
-          },
-        },
-      },
+      raw: originRaw("discord", "identity-user", "identity-session", "identity-message"),
     });
     await expect(lifecycle.terminal).resolves.toBe("resolved");
     expect(issuedOrigin).toEqual({
@@ -714,17 +695,7 @@ describe("startBusAgentRunner production path", () => {
           sessionId: "turn-session",
           requestClient: "discord",
           text: "first",
-          raw: {
-            authenticatedOrigin: {
-              platform: "discord",
-              userId: "user-a",
-              messageRef: {
-                platform: "discord",
-                channelId: "turn-session",
-                messageId: "first-message",
-              },
-            },
-          },
+          raw: originRaw("discord", "user-a", "turn-session", "first-message"),
         });
         await firstCallStarted.promise;
         await harness.publish({
@@ -733,17 +704,7 @@ describe("startBusAgentRunner production path", () => {
           requestClient: "discord",
           queue,
           text: "second",
-          raw: {
-            authenticatedOrigin: {
-              platform: "discord",
-              userId: "user-b",
-              messageRef: {
-                platform: "discord",
-                channelId: "turn-session",
-                messageId: "second-message",
-              },
-            },
-          },
+          raw: originRaw("discord", "user-b", "turn-session", "second-message"),
         });
         expect(requestMessageCache.getOrigin(requestId)?.authenticatedOrigin?.userId).toBe(
           "user-a",
@@ -1255,34 +1216,14 @@ describe("startBusAgentRunner production path", () => {
         sessionId: "drain-coalescing",
         requestClient: "discord",
         text: "coalesced first",
-        raw: {
-          authenticatedOrigin: {
-            platform: "discord",
-            userId: "user-a",
-            messageRef: {
-              platform: "discord",
-              channelId: "drain-coalescing",
-              messageId: "first-message",
-            },
-          },
-        },
+        raw: originRaw("discord", "user-a", "drain-coalescing", "first-message"),
       });
       await harness.publish({
         requestId: coalescedRequestId,
         sessionId: "drain-coalescing",
         requestClient: "discord",
         text: "coalesced second",
-        raw: {
-          authenticatedOrigin: {
-            platform: "discord",
-            userId: "user-b",
-            messageRef: {
-              platform: "discord",
-              channelId: "drain-coalescing",
-              messageId: "second-message",
-            },
-          },
-        },
+        raw: originRaw("discord", "user-b", "drain-coalescing", "second-message"),
       });
       expect(requestMessageCache.snapshot(coalescedRequestId)?.ownerCount).toBe(2);
 

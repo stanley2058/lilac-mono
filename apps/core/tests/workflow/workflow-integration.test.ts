@@ -1,4 +1,6 @@
 import { createRealCoreBusFixture } from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
+import { LiveCapturingRawBus } from "../../../../packages/workflow/tests/workflow-engine-fixtures";
+import { waitFor } from "../../../../packages/workflow/tests/helpers/workflow-wait";
 import { createWorkflowTestBlobStore } from "../../../../packages/workflow/tests/workflow-test-blob-store";
 import { afterEach, describe, expect, it } from "bun:test";
 import fs from "node:fs/promises";
@@ -10,23 +12,13 @@ import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import type { ToolSet } from "ai";
 import { AiSdkPiAgent, type AiSdkPiAgentOptions } from "@stanley2058/lilac-agent";
 import { parseCoreConfigV1ToUniversal, toDurableResolvedModelPlan } from "@stanley2058/lilac-utils";
-import {
-  createLilacBus,
-  lilacEventTypes,
-  type FetchOptions,
-  type Message,
-  type PublishOptions,
-  type RawBus,
-  type SubscriptionOptions,
-} from "@stanley2058/lilac-event-bus";
+import { createLilacBus, lilacEventTypes } from "@stanley2058/lilac-event-bus";
 
 const blobStore = await createWorkflowTestBlobStore();
 import {
   okResultForTest,
   startResultForTest,
   stopResultForTest,
-  subscribeForTest,
-  type TestRawMessageHandler,
 } from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import type {
   ContentOpts,
@@ -88,44 +80,6 @@ function workflowProgressPorts(adapter: WorkflowCardAdapter) {
   ]);
 }
 
-class LiveRawBus implements RawBus {
-  subscribe = subscribeForTest;
-  readonly messages: Array<Omit<Message<unknown>, "id" | "ts">> = [];
-  private sequence = 0;
-  private readonly subscriptions = new Set<{
-    topic: string;
-    handler: TestRawMessageHandler;
-  }>();
-  async publish<TData>(message: Omit<Message<TData>, "id" | "ts">, options: PublishOptions) {
-    this.messages.push(message);
-    const id = `${++this.sequence}-0`;
-    const stored: Message<TData> = { ...message, id, ts: Date.now(), topic: options.topic };
-    for (const subscription of this.subscriptions) {
-      if (subscription.topic === options.topic) {
-        await subscription.handler(stored, id);
-      }
-    }
-    return { id, cursor: id };
-  }
-  async openTestSubscription(
-    topic: string,
-    _options: SubscriptionOptions,
-    handler: TestRawMessageHandler,
-  ) {
-    const subscription = { topic, handler };
-    this.subscriptions.add(subscription);
-    return { stop: async () => void this.subscriptions.delete(subscription) };
-  }
-  async fetch(_topic: string, _options: FetchOptions) {
-    return { messages: [] };
-  }
-  async watermark(_topic: string) {
-    return this.sequence ? `${this.sequence}-0` : null;
-  }
-  async close() {
-    this.subscriptions.clear();
-  }
-}
 class WorkflowReceiptTrackingStore extends DurableWorkflowStore {
   readonly requestClaims: Array<{
     requestId: string;
@@ -226,14 +180,6 @@ function workflowAgentTextStep(text: string) {
       ],
     }),
   };
-}
-async function waitFor(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + 10000;
-  while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error("Timed out waiting for workflow integration");
-    // test-wait-justification: polls integration state produced by independently scheduled workflow and bus workers
-    await Bun.sleep(10);
-  }
 }
 describe("unified workflow integration", () => {
   const roots: string[] = [];
@@ -737,7 +683,7 @@ describe("unified workflow integration", () => {
       now: () => 100,
     });
     let journal = new SqliteAgentRunJournal({ dbPath: requestDbPath, now: () => 100 });
-    const raw = new LiveRawBus();
+    const raw = new LiveCapturingRawBus();
     const bus = createLilacBus(raw);
     const tool = new ProgrammaticWorkflow({ blobStore, dataDir, store: workflowStore, bus });
     const config = parseCoreConfigV1ToUniversal({});

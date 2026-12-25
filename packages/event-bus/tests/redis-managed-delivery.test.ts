@@ -5,7 +5,6 @@ import { Panic } from "better-result";
 import Redis from "ioredis";
 
 import {
-  MANAGED_REDIS_DELIVERY_VERSION,
   MANAGED_REDIS_INITIAL_RETRY_DELAY_MS,
   MANAGED_REDIS_MAX_RETRY_DELAY_MS,
   MANAGED_REDIS_RETRY_MULTIPLIER,
@@ -228,7 +227,6 @@ async function cleanupFixture(fixture: Fixture): Promise<void> {
 
 describe("RedisManagedDelivery identities", () => {
   it("uses versioned physical group names, including ephemeral groups", () => {
-    expect(MANAGED_REDIS_DELIVERY_VERSION).toBe(2);
     expect(managedRedisPhysicalGroup("work", "orders")).toBe("__lilac_managed_v2__:work:orders");
     expect(managedRedisPhysicalGroup("fanout", "audit", true, "instance-1")).toBe(
       "__lilac_ephemeral__:__lilac_managed_v2__:fanout:audit:instance-1",

@@ -664,15 +664,7 @@ describe("native runtime integration", () => {
             return;
         }
       })();
-      const receipt = await first.client.inputs.submit({
-        threadId: thread.id,
-        commandId: crypto.randomUUID(),
-        historyGeneration: 0,
-        text: "Hello native",
-        mode: "prompt",
-        attachmentIds: [],
-        skillIds: [],
-      });
+      const receipt = await first.client.inputs.submit(nativePrompt(thread.id, "Hello native"));
       await completed(fixture.store, receipt.inputId);
       await observe;
       expect(committedText).toEqual(["Fixture response.\n\n", "Ready for the next message."]);

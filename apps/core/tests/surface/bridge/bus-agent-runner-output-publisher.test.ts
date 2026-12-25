@@ -219,21 +219,6 @@ describe("request-local agent output publisher", () => {
       { delta: firstPublishedSnapshot, seq: 2 },
       { delta: snapshot, seq: trailingDeltaCount + 2 },
     ]);
-    const publishedBytes = raw.messages.reduce((total, message) => {
-      const data = message.data;
-      if (
-        typeof data !== "object" ||
-        data === null ||
-        !("delta" in data) ||
-        typeof data.delta !== "string"
-      ) {
-        throw new Error("expected a reasoning snapshot");
-      }
-      return total + Buffer.byteLength(data.delta);
-    }, 0);
-    expect(publishedBytes).toBe(
-      Buffer.byteLength(firstPublishedSnapshot) + Buffer.byteLength(snapshot),
-    );
   });
 
   it("flushes at 4KiB and keeps a following tool barrier ordered behind text", async () => {

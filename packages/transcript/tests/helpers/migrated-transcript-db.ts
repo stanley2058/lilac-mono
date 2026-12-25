@@ -22,4 +22,8 @@ export class TemporaryTranscriptStore extends SqliteTranscriptStore {
     super.close();
     rmSync(this.path, { force: true });
   }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
 }
