@@ -23,7 +23,6 @@ import {
   ToolResultArtifactReadCancelled,
   ToolResultArtifactReadTooLarge,
   ToolResultArtifactStorageFailure,
-  ToolResultArtifactTooLargeError,
 } from "../src/tool-result-artifact-store";
 
 describe("blob-backed tool result artifact store", () => {
@@ -619,25 +618,6 @@ describe("blob-backed tool result artifact store", () => {
       expect(completionObserved).toBe(true);
     });
   }
-
-  it("rejects an oversized stream and deletes the completed partial blob", async () => {
-    const artifacts = createBlobBackedToolResultArtifactStore(
-      path.join(baseDir, "metadata"),
-      await memoryStore(),
-    );
-    await artifacts.init();
-    const { content: _content, ...streamParams } = params("unused");
-    const created = await artifacts.createFromStream({
-      ...streamParams,
-      maxArtifactBytes: 5,
-      source: Readable.from(["123", "456"]),
-    });
-
-    expect(created.status === "error" && created.error).toBeInstanceOf(
-      ToolResultArtifactTooLargeError,
-    );
-    expect(await readdir(artifacts.rootDir)).toEqual([]);
-  });
 
   it("maps a failed source and releases serialized artifact operations", async () => {
     const artifacts = createBlobBackedToolResultArtifactStore(

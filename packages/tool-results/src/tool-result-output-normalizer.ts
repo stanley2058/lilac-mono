@@ -55,14 +55,12 @@ export type ToolResultOutputNormalizerConfig = {
   maxInlineBytes: number;
   artifactTtlMs: number;
   maxArtifactBytesPerScope: number;
-  maxArtifactBytes?: number;
 };
 
 export type LegacyToolResultOutputNormalizerConfig = {
   maxPreviewBytes: number;
   artifactTtlMs: number;
   artifactMaxBytesPerSession: number;
-  maxArtifactBytes?: number;
 };
 
 export type ToolResultOutputNormalizerOwner = ({ scopeId: string } | { sessionId: string }) & {
@@ -104,7 +102,6 @@ function resolveConfig(
     maxInlineBytes: config.maxPreviewBytes,
     artifactTtlMs: config.artifactTtlMs,
     maxArtifactBytesPerScope: config.artifactMaxBytesPerSession,
-    ...(config.maxArtifactBytes === undefined ? {} : { maxArtifactBytes: config.maxArtifactBytes }),
   };
 }
 
@@ -161,9 +158,6 @@ export function createOverflowReferenceNormalizer(
       content: value,
       ttlMs: config.artifactTtlMs,
       maxBytesPerScope: config.maxArtifactBytesPerScope,
-      ...(config.maxArtifactBytes === undefined
-        ? {}
-        : { maxArtifactBytes: config.maxArtifactBytes }),
     });
     if (artifact) {
       const outcome = artifact.match<

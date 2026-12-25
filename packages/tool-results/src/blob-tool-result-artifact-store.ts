@@ -36,7 +36,6 @@ import {
   ToolResultArtifactReadCancelled,
   ToolResultArtifactReadTooLarge,
   ToolResultArtifactStorageFailure,
-  ToolResultArtifactTooLargeError,
   ToolResultArtifactUnavailable,
   ToolResultArtifactWriteAndCleanupFailure,
   type CreateToolResultArtifactBaseParams,
@@ -273,30 +272,6 @@ function artifactIdFromUri(uri: string): string | null {
   return /^[0-9a-f-]{36}$/u.test(id) ? id : null;
 }
 
-function validateHardLimit(
-  bytes: number,
-  maxArtifactBytes: number | undefined,
-): ResultType<void, ToolResultArtifactInvalidInput | ToolResultArtifactTooLargeError> {
-  if (
-    maxArtifactBytes !== undefined &&
-    (!Number.isFinite(maxArtifactBytes) || maxArtifactBytes < 0)
-  ) {
-    return Result.err(
-      new ToolResultArtifactInvalidInput({
-        message: "Tool result artifact maxArtifactBytes must be a non-negative finite number",
-      }),
-    );
-  }
-  return maxArtifactBytes !== undefined && bytes > maxArtifactBytes
-    ? Result.err(
-        new ToolResultArtifactTooLargeError({
-          maxArtifactBytes,
-          message: `Tool result artifact exceeds the hard limit of ${maxArtifactBytes} bytes`,
-        }),
-      )
-    : Result.ok(undefined);
-}
-
 function validateReadOptions(
   options: ToolResultArtifactReadOptions,
 ): ResultType<void, ToolResultArtifactInvalidInput> {
@@ -315,8 +290,7 @@ function validateReadOptions(
 
 function encryptedStream(
   source: Readable,
-  maxArtifactBytes: number | undefined,
-  state: { bytes: number; tooLarge?: ToolResultArtifactTooLargeError },
+  state: { bytes: number },
   encryptionKey: Buffer,
 ): BlobSource {
   const nonce = randomBytes(12);
@@ -326,13 +300,6 @@ function encryptedStream(
     for await (const chunk of source) {
       const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       state.bytes += value.byteLength;
-      if (maxArtifactBytes !== undefined && state.bytes > maxArtifactBytes) {
-        state.tooLarge = new ToolResultArtifactTooLargeError({
-          maxArtifactBytes,
-          message: `Tool result artifact exceeds the hard limit of ${maxArtifactBytes} bytes`,
-        });
-        return;
-      }
       const encrypted = cipher.update(value);
       if (encrypted.byteLength > 0) yield encrypted;
     }
@@ -679,7 +646,6 @@ export function createBlobBackedToolResultArtifactStore(
     source: BlobSource,
     expiresAt: number,
     bytes: () => number,
-    tooLarge: () => ToolResultArtifactTooLargeError | undefined,
   ): Promise<
     ResultType<{ ref: BlobRefV1; bytes: number; expiresAt: number }, ToolResultArtifactWriteError>
   > {
@@ -692,27 +658,13 @@ export function createBlobBackedToolResultArtifactStore(
     }
     const completed = outcome(await started.value.completion);
     if (!completed.ok) {
-      const overflow = tooLarge();
       const deleted = outcome(await blobStore.delete(started.value.handle));
-      const primary = overflow ?? failure("write-content");
+      const primary = failure("write-content");
       return deleted.ok
         ? Result.err(primary)
         : Result.err(
             new ToolResultArtifactWriteAndCleanupFailure({
               primaryError: primary,
-              cleanupErrors: [failure("remove-artifact")],
-              message: "Tool result artifact write and cleanup failed",
-            }),
-          );
-    }
-    const overflow = tooLarge();
-    if (overflow !== undefined) {
-      const deleted = outcome(await blobStore.delete(completed.value));
-      return deleted.ok
-        ? Result.err(overflow)
-        : Result.err(
-            new ToolResultArtifactWriteAndCleanupFailure({
-              primaryError: overflow,
               cleanupErrors: [failure("remove-artifact")],
               message: "Tool result artifact write and cleanup failed",
             }),
@@ -975,8 +927,6 @@ export function createBlobBackedToolResultArtifactStore(
       }),
     async create(params) {
       const bytes = Buffer.byteLength(params.content, "utf8");
-      const valid = outcome(validateHardLimit(bytes, params.maxArtifactBytes));
-      if (!valid.ok) return Result.err(valid.error);
       const encrypted = outcome(encrypt(params.content, "write-content"));
       if (!encrypted.ok) return Result.err(encrypted.error);
       const createdAt = Date.now();
@@ -984,57 +934,31 @@ export function createBlobBackedToolResultArtifactStore(
       return createArtifact(
         params,
         createdAt,
-        upload(
-          encrypted.value,
-          expiresAt,
-          () => bytes,
-          () => undefined,
-        ),
+        upload(encrypted.value, expiresAt, () => bytes),
       );
     },
     async createFromFile(params) {
-      const configured = outcome(validateHardLimit(0, params.maxArtifactBytes));
-      if (!configured.ok) return Result.err(configured.error);
       const stated = outcome(await captureFs("write-content", () => fs.stat(params.sourcePath)));
       if (!stated.ok) return Result.err(stated.error);
-      const valid = outcome(validateHardLimit(stated.value.size, params.maxArtifactBytes));
-      if (!valid.ok) return Result.err(valid.error);
-      const state: { bytes: number; tooLarge?: ToolResultArtifactTooLargeError } = { bytes: 0 };
-      const source = encryptedStream(
-        createReadStream(params.sourcePath),
-        params.maxArtifactBytes,
-        state,
-        encryptionKey,
-      );
+      const state = { bytes: 0 };
+      const source = encryptedStream(createReadStream(params.sourcePath), state, encryptionKey);
       const createdAt = Date.now();
       const expiresAt = Math.trunc(createdAt + params.ttlMs);
       return createArtifact(
         params,
         createdAt,
-        upload(
-          source,
-          expiresAt,
-          () => state.bytes,
-          () => state.tooLarge,
-        ),
+        upload(source, expiresAt, () => state.bytes),
       );
     },
     async createFromStream(params) {
-      const valid = outcome(validateHardLimit(0, params.maxArtifactBytes));
-      if (!valid.ok) return Result.err(valid.error);
-      const state: { bytes: number; tooLarge?: ToolResultArtifactTooLargeError } = { bytes: 0 };
-      const source = encryptedStream(params.source, params.maxArtifactBytes, state, encryptionKey);
+      const state = { bytes: 0 };
+      const source = encryptedStream(params.source, state, encryptionKey);
       const createdAt = Date.now();
       const expiresAt = Math.trunc(createdAt + params.ttlMs);
       return createArtifact(
         params,
         createdAt,
-        upload(
-          source,
-          expiresAt,
-          () => state.bytes,
-          () => state.tooLarge,
-        ),
+        upload(source, expiresAt, () => state.bytes),
       );
     },
     read(uri, owner, options = {}) {

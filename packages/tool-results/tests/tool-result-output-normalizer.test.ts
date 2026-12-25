@@ -476,31 +476,6 @@ describe("tool result output normalizer", () => {
     }
   });
 
-  it("returns a bounded failure reference when the captured output exceeds the hard limit", async () => {
-    const artifacts = createBlobBackedToolResultArtifactStore(
-      path.join(baseDir, "tool-results"),
-      blobs,
-    );
-    await artifacts.init();
-    const normalize = createOverflowReferenceNormalizer({
-      artifacts,
-      owner: { requestId: "request-a", scopeId: "scope-a" },
-      getOutputConfig: () => ({ ...outputConfig(), maxArtifactBytes: 5 }),
-    });
-
-    const normalized = await normalize(
-      { type: "text", value: "0123456789abcdefghij" },
-      { toolCallId: "hard-limit", toolName: "plugin" },
-    );
-
-    expect(normalized).toEqual({
-      type: "text",
-      value:
-        "[tool result overflow]\nThe tool completed, but its output exceeded the inline limit.\nThe complete output could not be retained. Narrow the request or re-run the tool.",
-    });
-    expect(await readdir(artifacts.rootDir)).toEqual([]);
-  });
-
   it("preserves success, error, and denial semantics and provider options", async () => {
     const normalize = createOverflowReferenceNormalizer({
       owner: { requestId: "request-a", scopeId: "scope-a" },

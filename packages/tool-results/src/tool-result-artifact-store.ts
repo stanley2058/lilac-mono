@@ -25,7 +25,6 @@ export type CreateToolResultArtifactBaseParams = ToolResultArtifactScope &
     toolCallId: string;
     toolName: string;
     ttlMs: number;
-    maxArtifactBytes?: number;
   };
 
 export type CreateToolResultArtifactParams = CreateToolResultArtifactBaseParams & {
@@ -50,13 +49,6 @@ export type CreatedToolResultArtifact = {
   evicted: number;
   oversized: boolean;
 };
-
-export class ToolResultArtifactTooLargeError extends TaggedError(
-  "ToolResultArtifactTooLargeError",
-)<{
-  readonly maxArtifactBytes: number;
-  readonly message: string;
-}> {}
 
 export class ToolResultArtifactNotRetained extends TaggedError("ToolResultArtifactNotRetained")<{
   readonly maxBytesPerScope: number;
@@ -155,8 +147,7 @@ export type ToolResultArtifactWriteOperationError =
   | ToolResultArtifactMetadataReadError
   | ToolResultArtifactContentMismatch
   | ToolResultArtifactInvalidInput
-  | ToolResultArtifactNotRetained
-  | ToolResultArtifactTooLargeError;
+  | ToolResultArtifactNotRetained;
 
 export type ToolResultArtifactWriteError =
   | ToolResultArtifactWriteOperationError
