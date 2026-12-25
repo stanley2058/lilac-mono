@@ -186,7 +186,6 @@ import {
 
 import type { SurfaceRuntimeRegistry } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { resolveAuthenticatedRequestSafetyMode } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
-import { resolveSessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import type { SurfacePrincipal } from "@stanley2058/lilac-surface-contracts/types";
 import { composeBuiltinSurfaceRuntimes } from "./compose-builtin-surface-runtimes";
 import { ConfigFiles } from "./config-files";
@@ -2348,28 +2347,6 @@ export async function createCoreRuntime(
             canonicalWorkspaceRoot,
             operatorTokenSha256: process.env.LILAC_OPERATOR_TOKEN_SHA256,
             authorizeControlRequest: (input) => requestControlAuthority.authorize(input),
-            resolveServerSafetyMode: async (context) => {
-              if (context.requestClient === "native" && context.sessionId && nativeInstallation) {
-                return nativeInstallation.store
-                  .getThreadRecord(context.sessionId.replace(/^native:/u, ""))
-                  .andThen((thread) => nativeInstallation!.store.getUser(thread.starterId))
-                  .match({
-                    ok: (user) =>
-                      user.toolMode === "full" ? ("trusted" as const) : ("restricted" as const),
-                    err: () => "restricted" as const,
-                  });
-              }
-              if (context.requestClient !== "discord" || !context.sessionId) return "restricted";
-              const config = await getCoreConfig();
-              const session = discordSurfaceStore?.getSession(context.sessionId);
-              if (!session) return "restricted";
-              return resolveSessionSafetyMode(
-                config,
-                context.sessionId,
-                session.parent_channel_id ?? undefined,
-                session.guild_id ?? undefined,
-              );
-            },
           });
 
           await toolServer.init();

@@ -641,7 +641,6 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         "normalizeSuccessfulToolValue",
         "createToolServer.authenticateContext",
         "createToolServer.captureAuthenticationOperation",
-        "createToolServer.resolveSafetyMode",
         "createToolServer.lookupTool",
         "createToolServer.lookupHelpTool",
       ].map((exportName) => ({

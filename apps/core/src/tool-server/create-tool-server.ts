@@ -61,8 +61,6 @@ import type {
   AuthenticatedSurfaceOrigin,
   SurfacePrincipal,
 } from "@stanley2058/lilac-surface-contracts/types";
-import { resolveAuthenticatedRequestSafetyMode } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
-import { resolveSessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import {
   isSensitivePreviewKey,
   redactSecrets,
@@ -224,13 +222,6 @@ class ToolRequestAuthenticationError extends TaggedError("ToolRequestAuthenticat
   readonly message: string;
 }> {}
 
-class ToolSafetyModeResolutionError extends TaggedError("ToolSafetyModeResolutionError")<{
-  readonly source: "server-provider" | "config";
-  readonly sessionId?: string;
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
 class ToolRouteNotFound extends TaggedError("ToolRouteNotFound")<{
   readonly callableId: string;
   readonly message: string;
@@ -276,7 +267,7 @@ function frameworkErrorLogProjection<TError>(error: TError): Readonly<Record<str
 }
 
 function toolServerTaggedErrorLogProjection(
-  error: ToolPluginManagerError | ToolPluginCleanupError | ToolSafetyModeResolutionError,
+  error: ToolPluginManagerError | ToolPluginCleanupError,
   context: Readonly<Record<string, unknown>> = {},
 ): Readonly<Record<string, unknown>> {
   return { ...context, ...formatTaggedErrorForLog(error) };
@@ -364,6 +355,12 @@ function projectPublicHealth({ ok, live, ready }: ToolServerHealthSnapshot) {
 }
 
 type SafetyMode = "trusted" | "restricted";
+
+function requestSafetyMode(ctx: RequestContext): SafetyMode {
+  if (ctx.operator) return "trusted";
+  if (ctx.controlPolicy) return ctx.safetyMode ?? "restricted";
+  return "restricted";
+}
 
 const RESTRICTED_LEVEL2_ALLOWED = new Set([
   "fetch",
@@ -457,7 +454,6 @@ export type ToolServerOptions = {
     canonicalCwd: string;
     safetyMode: SafetyMode;
   } | null;
-  resolveServerSafetyMode?: (context: RequestContext) => Promise<SafetyMode>;
   reportFatalToolCallDefect?: (defect: FatalToolCallDefect) => void;
 };
 
@@ -506,12 +502,6 @@ function adaptToolAuthenticationResultToElysia(
 function adaptToolRequestHeadersResultToElysia(
   result: ResultType<ToolRequestHeaders, ToolRequestHeadersInvalid>,
 ): ToolRequestHeaders {
-  return adaptResultToHost(result, (error) => new Error(error.message));
-}
-
-function adaptSafetyModeResultToElysia(
-  result: ResultType<SafetyMode, ToolSafetyModeResolutionError>,
-): SafetyMode {
   return adaptResultToHost(result, (error) => new Error(error.message));
 }
 
@@ -875,33 +865,6 @@ export function createToolServer(options: ToolServerOptions) {
     );
   }
 
-  async function captureSafetyModeProvider<TValue extends SafetyMode | CoreConfig>(
-    ctx: RequestContext,
-    source: "server-provider" | "config",
-    provider: () => Promise<TValue>,
-  ): Promise<ResultType<TValue, ToolSafetyModeResolutionError>> {
-    const captured = await Result.tryPromise({
-      try: provider,
-      catch: captureError,
-    });
-    return captured.match<() => ResultType<TValue, ToolSafetyModeResolutionError>>({
-      ok: (value) => () => Result.ok(value),
-      err:
-        ({ cause }) =>
-        () => {
-          if (isPanic(cause)) return adaptPanicToToolServerHost(cause);
-          return Result.err(
-            new ToolSafetyModeResolutionError({
-              source,
-              sessionId: ctx.sessionId,
-              cause: safePluginExceptionCause(cause),
-              message: opaquePluginExceptionMessage(cause),
-            }),
-          );
-        },
-    })();
-  }
-
   function captureAuthenticationOperation<TValue>(
     run: () => TValue,
   ): Promise<ResultType<Awaited<TValue>, ToolRequestAuthenticationError>> {
@@ -929,69 +892,9 @@ export function createToolServer(options: ToolServerOptions) {
     }
   }
 
-  async function resolveSafetyMode(
-    ctx: RequestContext,
-    getConfig = options.getConfig,
-  ): Promise<ResultType<SafetyMode, ToolSafetyModeResolutionError>> {
-    if (ctx.operator) return Result.ok("trusted");
-    if (ctx.controlPolicy) return Result.ok(ctx.safetyMode ?? "restricted");
-    if (ctx.safetyMode === "restricted") return Result.ok("restricted");
-    if (!ctx.serverOwnedRequest) return Result.ok("restricted");
-    let assertedSafetyMode: SafetyMode = "restricted";
-    if (ctx.requestClient === "discord") {
-      const serverSafetyModeProvider = options.resolveServerSafetyMode;
-      if (serverSafetyModeProvider) {
-        const resolved = await captureSafetyModeProvider(ctx, "server-provider", () =>
-          serverSafetyModeProvider(ctx),
-        );
-        const resolvedValue = resolved.match({ ok: (value) => value, err: () => null });
-        if (!resolvedValue) return resolved;
-        assertedSafetyMode = resolvedValue;
-      } else {
-        const sessionId = ctx.sessionId;
-        if (!sessionId || !getConfig) return Result.ok("restricted");
-        const loaded = await captureSafetyModeProvider(ctx, "config", getConfig);
-        const loadedValue = loaded.match({ ok: (value) => value, err: () => null });
-        if (!loadedValue) return loaded.map(() => "restricted");
-        assertedSafetyMode = resolveSessionSafetyMode(loadedValue, sessionId);
-      }
-    }
-    return Result.ok(
-      resolveAuthenticatedRequestSafetyMode({
-        projection: {
-          requestClient: ctx.requestClient ?? "unknown",
-          source: "external",
-          verifiedIngress: ctx.serverOwnedRequest,
-        },
-        assertedSafetyMode,
-        correlatedAuthority: true,
-      }),
-    );
-  }
-
-  function resolveSafetyModeFailClosed(
-    result: ResultType<SafetyMode, ToolSafetyModeResolutionError>,
-  ): SafetyMode {
-    return result.match<() => SafetyMode>({
-      ok: (value) => () => value,
-      err: (error) => () => {
-        if (error.source === "server-provider") return adaptSafetyModeResultToElysia(result);
-        logger.warn(
-          "failed to resolve tool request safety mode",
-          toolServerTaggedErrorLogProjection(error),
-        );
-        return "restricted";
-      },
-    })();
-  }
-
   async function listToolsForContext(ctx: RequestContext) {
-    let configPromise: Promise<CoreConfig> | undefined;
-    const getConfig = options.getConfig;
-    const loadConfig = getConfig ? () => (configPromise ??= getConfig()) : undefined;
-    const safetyMode = resolveSafetyModeFailClosed(await resolveSafetyMode(ctx, loadConfig));
-
-    const config = ctx.subagentProfile && loadConfig ? await loadConfig() : undefined;
+    const safetyMode = requestSafetyMode(ctx);
+    const config = ctx.subagentProfile ? await options.getConfig?.() : undefined;
     const visible: Array<{
       callableId: string;
       name: string;
@@ -1383,7 +1286,7 @@ export function createToolServer(options: ToolServerOptions) {
     const { context: ctx } = adaptToolAuthenticationResultToElysia(
       await authenticateContext(decodedHeaders),
     );
-    const safetyMode = resolveSafetyModeFailClosed(await resolveSafetyMode(ctx));
+    const safetyMode = requestSafetyMode(ctx);
     adaptToolRouteResultToElysia(
       await lookupHelpTool({ callableId: params.callableId, context: ctx, safetyMode }),
     );
@@ -1467,38 +1370,7 @@ export function createToolServer(options: ToolServerOptions) {
         };
       }
       const input = decodedInput.value ?? {};
-      const safetyModeResult = await resolveSafetyMode(ctx);
-      const safetyModeOutcome = safetyModeResult.match<
-        { readonly safetyMode: SafetyMode } | { readonly error: ToolSafetyModeResolutionError }
-      >({
-        ok: (value) => ({ safetyMode: value }),
-        err: (error) => ({ error }),
-      });
-      let safetyMode: SafetyMode;
-      if ("error" in safetyModeOutcome) {
-        if (safetyModeOutcome.error.source === "server-provider") {
-          logger.error(
-            "failed to resolve tool request safety mode",
-            toolServerTaggedErrorLogProjection(safetyModeOutcome.error),
-          );
-          return {
-            status: "error" as const,
-            error: serverToolFailure({
-              kind: "internal",
-              code: "safety_mode_resolution_failed",
-              message: "Internal tool server failure",
-              retryable: false,
-            }),
-          };
-        }
-        logger.warn(
-          "failed to resolve tool request safety mode",
-          toolServerTaggedErrorLogProjection(safetyModeOutcome.error),
-        );
-        safetyMode = "restricted";
-      } else {
-        safetyMode = safetyModeOutcome.safetyMode;
-      }
+      const safetyMode = requestSafetyMode(ctx);
       ctx.safetyMode = safetyMode;
       if (
         ctx.controlPolicy?.kind === "heartbeat" &&

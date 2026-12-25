@@ -41,7 +41,6 @@ function createToolServer(options: ToolServerOptions) {
     options.authorizeControlRequest !== undefined ||
     options.requestMessageCache !== undefined ||
     options.getConfig !== undefined ||
-    options.resolveServerSafetyMode !== undefined ||
     options.operatorTokenSha256 !== undefined;
   if (hasExplicitAuthority) return createToolServerImpl(options);
   const server = createToolServerImpl({
@@ -1008,66 +1007,6 @@ describe("createToolServer", () => {
     );
   });
 
-  it("applies verified GitHub and validated Discord safety precedence without inventing principals", async () => {
-    const contexts: RequestContext[] = [];
-    let discordPolicyCalls = 0;
-    const tool = serverTool(
-      "safety-precedence",
-      [toolEntry("workflow.safety-precedence", "safety")],
-      recordContexts(contexts),
-    );
-    await using server = await initToolServer({
-      tools: [tool],
-      requestMessageCache: cachedOrigins((requestId) => {
-        const github = requestId === "github-request";
-        if (github) {
-          return {
-            requestId,
-            requestClient: "github",
-            sessionId: "owner/repo#1",
-            source: "external",
-            platform: "github",
-            sessionRef: { platform: "github", channelId: "owner/repo#1" },
-            authenticationMetadataKind: "github-trigger",
-            verifiedIngress: true,
-          };
-        }
-        return {
-          requestId,
-          requestClient: "discord",
-          sessionId: "channel-1",
-          source: "external",
-          platform: "discord",
-          sessionRef: { platform: "discord", channelId: "channel-1" },
-          authenticationMetadataKind: "origin",
-          verifiedIngress: true,
-        };
-      }),
-      resolveServerSafetyMode: async () => {
-        discordPolicyCalls += 1;
-        return "trusted";
-      },
-    });
-    for (const [requestId, sessionId, requestClient] of [
-      ["github-request", "owner/repo#1", "github"],
-      ["discord-request", "channel-1", "discord"],
-    ] as const) {
-      const response = await callTool(
-        server,
-        "workflow.safety-precedence",
-        {},
-        {
-          "x-lilac-request-id": requestId,
-          "x-lilac-session-id": sessionId,
-          "x-lilac-request-client": requestClient,
-        },
-      );
-      expect(await response.json()).toMatchObject({ status: "ok" });
-    }
-    expect(discordPolicyCalls).toBe(1);
-    expect(contexts.map((context) => context.requestInitiator)).toEqual([undefined, undefined]);
-  });
-
   it("keeps actor-only GitHub principals restricted without verified trigger metadata", async () => {
     const contexts: RequestContext[] = [];
     const tool = serverTool("github-actor-only", [toolEntry("fetch")], recordContexts(contexts));
@@ -1121,7 +1060,6 @@ describe("createToolServer", () => {
       canonicalWorkspaceRoot: "/canonical-workspace",
       operatorTokenSha256: createHash("sha256").update(token).digest("hex"),
       authorizeControlRequest: () => null,
-      resolveServerSafetyMode: async () => "restricted",
     });
     const headers = {
       "x-lilac-operator-token": token,
@@ -1294,7 +1232,7 @@ describe("createToolServer", () => {
 
   it("passes x-lilac request context and cached messages to tool.call", async () => {
     const seen: Parameters<ServerTool["call"]>[] = [];
-    const tool = serverTool("test", [toolEntry("test.echo")], async (...args) => {
+    const tool = serverTool("test", [toolEntry("fetch")], async (...args) => {
       seen.push(args);
       return Result.ok({ ok: true, echo: args[1] });
     });
@@ -1308,11 +1246,10 @@ describe("createToolServer", () => {
             ? discordRequestProjection({ requestId, sessionId: "chan", userId: "user-1" })
             : undefined,
       },
-      resolveServerSafetyMode: async () => "trusted",
     });
     const response = await callTool(
       server,
-      "test.echo",
+      "fetch",
       { hello: "world" },
       {
         "x-lilac-request-id": "req:1",
@@ -1329,7 +1266,7 @@ describe("createToolServer", () => {
     });
     expect(seen).toHaveLength(1);
     const [callableId, input, options] = seen[0]!;
-    expect(callableId).toBe("test.echo");
+    expect(callableId).toBe("fetch");
     expect(input).toEqual({ hello: "world" });
     expect(options?.context).toMatchObject({
       requestId: "req:1",
@@ -1499,7 +1436,7 @@ describe("createToolServer", () => {
     expect(calls).toEqual(["fetch", "discovery.search"]);
   });
 
-  it("fails closed when server-side safety lookup fails for a privileged workflow call", async () => {
+  it("keeps a verified cached request restricted without a control capability", async () => {
     let called = false;
     const tool = serverTool(
       "workflow-test",
@@ -1518,9 +1455,6 @@ describe("createToolServer", () => {
           requestId === "request-1"
             ? discordRequestProjection({ requestId, sessionId: "channel-1", userId: "user-1" })
             : undefined,
-      },
-      getConfig: async () => {
-        throw new Error("configuration unavailable");
       },
     });
     const response = await callTool(
