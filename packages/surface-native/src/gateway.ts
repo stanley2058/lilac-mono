@@ -1,4 +1,5 @@
 import path from "node:path";
+import { realpath, stat } from "node:fs/promises";
 import type { BinaryRelay } from "@stanley2058/lilac-utils/binary-relay";
 import { decodeNativeViewerRequest, type NativeComputer } from "./computer";
 import { RPCHandler } from "@orpc/server/bun-ws";
@@ -257,6 +258,27 @@ function bootstrapInput(url: URL): Result<BootstrapInput, NativeGatewayError> {
   return Result.ok(parsed.data);
 }
 
+function withinStaticRoot(root: string, filePath: string): boolean {
+  const relative = path.relative(root, filePath);
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+async function staticFile(root: string, filePath: string): Promise<Bun.BunFile | undefined> {
+  const resolved = await Result.tryPromise({
+    try: () => realpath(filePath),
+    catch: () => new Error("Static file unavailable"),
+  });
+  if (resolved.isErr()) return undefined;
+  if (!withinStaticRoot(root, resolved.value)) return undefined;
+  const metadata = await Result.tryPromise({
+    try: () => stat(resolved.value),
+    catch: () => new Error("Static file unavailable"),
+  });
+  if (metadata.isErr()) return undefined;
+  if (!metadata.value.isFile()) return undefined;
+  return Bun.file(resolved.value);
+}
+
 async function staticResponse(request: Request, webRoot: string | undefined): Promise<Response> {
   if (!webRoot || request.method !== "GET") return privateJson({ error: "Not found" }, 404);
   const pathname = new URL(request.url).pathname;
@@ -266,12 +288,17 @@ async function staticResponse(request: Request, webRoot: string | undefined): Pr
   }).unwrapOr(undefined);
   if (!decoded || decoded.includes("\0") || decoded.includes("\\"))
     return privateJson({ error: "Not found" }, 404);
-  const root = path.resolve(webRoot);
-  const filePath = path.resolve(root, `.${decoded}`);
-  if (filePath !== root && !filePath.startsWith(`${root}${path.sep}`))
-    return privateJson({ error: "Not found" }, 404);
-  const asset = Bun.file(filePath);
-  if (path.extname(filePath) && (await asset.exists())) {
+  const configuredRoot = path.resolve(webRoot);
+  const filePath = path.resolve(configuredRoot, `.${decoded}`);
+  if (!withinStaticRoot(configuredRoot, filePath)) return privateJson({ error: "Not found" }, 404);
+  const root = await Result.tryPromise({
+    try: () => realpath(configuredRoot),
+    catch: () => new Error("Static root unavailable"),
+  });
+  if (root.isErr()) return privateJson({ error: "Web client is not built" }, 503);
+  if (path.extname(filePath)) {
+    const asset = await staticFile(root.value, filePath);
+    if (!asset) return privateJson({ error: "Not found" }, 404);
     const immutable = pathname.startsWith("/assets/");
     return new Response(asset, {
       headers: {
@@ -280,9 +307,8 @@ async function staticResponse(request: Request, webRoot: string | undefined): Pr
       },
     });
   }
-  if (path.extname(filePath)) return privateJson({ error: "Not found" }, 404);
-  const shell = Bun.file(path.join(root, "index.html"));
-  if (!(await shell.exists())) return privateJson({ error: "Web client is not built" }, 503);
+  const shell = await staticFile(root.value, path.join(root.value, "index.html"));
+  if (!shell) return privateJson({ error: "Web client is not built" }, 503);
   return new Response(shell, {
     headers: { "cache-control": "no-cache", "x-content-type-options": "nosniff" },
   });

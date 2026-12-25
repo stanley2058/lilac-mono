@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createORPCClient } from "@orpc/client";
@@ -710,7 +710,62 @@ describe("native gateway", () => {
     const asset = await fetch(new URL("assets/app-fixture.js", url));
     expect(asset.headers.get("cache-control")).toContain("immutable");
     expect((await fetch(new URL("assets/missing.js", url))).status).toBe(404);
-    expect((await fetch(new URL("%2e%2e%2fsecret.txt", url))).status).toBe(404);
+    for (const pathname of [
+      "%2e%2e%2fsecret.txt",
+      "assets/%2e%2e%2f%2e%2e%2fsecret.txt",
+      "%252e%252e%252fsecret.txt",
+      "%5c..%5csecret.txt",
+      "assets/%00.js",
+      "assets/%ZZ.js",
+    ]) {
+      expect((await fetch(new URL(pathname, url))).status).toBe(404);
+    }
+  });
+
+  test("static assets cannot follow file or directory symlinks outside the build", async () => {
+    const temporary = mkdtempSync(path.join(tmpdir(), "native-gateway-"));
+    cleanup.push(() => rmSync(temporary, { recursive: true, force: true }));
+    const webRoot = path.join(temporary, "web");
+    const outside = path.join(temporary, "web-private");
+    mkdirSync(path.join(webRoot, "assets"), { recursive: true });
+    mkdirSync(outside);
+    writeFileSync(path.join(webRoot, "index.html"), "<main>Lilac</main>");
+    writeFileSync(path.join(outside, "secret.txt"), "private");
+    writeFileSync(path.join(webRoot, "assets", "app.js"), "export {};");
+    symlinkSync(path.join(outside, "secret.txt"), path.join(webRoot, "assets", "leak.txt"));
+    symlinkSync(outside, path.join(webRoot, "assets", "outside"));
+    symlinkSync("app.js", path.join(webRoot, "assets", "inside.js"));
+    symlinkSync("missing.js", path.join(webRoot, "assets", "broken.js"));
+    mkdirSync(path.join(webRoot, "assets", "directory.js"));
+    const { url } = await fixture(webRoot);
+    for (const pathname of [
+      "assets/leak.txt",
+      "assets/outside/secret.txt",
+      "assets/broken.js",
+      "assets/directory.js",
+    ]) {
+      const response = await fetch(new URL(pathname, url));
+      expect(response.status).toBe(404);
+      expect(await response.text()).not.toContain("private");
+    }
+    const internal = await fetch(new URL("assets/inside.js", url));
+    expect(internal.status).toBe(200);
+    expect(await internal.text()).toBe("export {};");
+  });
+
+  test("the SPA fallback cannot follow an index symlink outside the build", async () => {
+    const temporary = mkdtempSync(path.join(tmpdir(), "native-gateway-"));
+    cleanup.push(() => rmSync(temporary, { recursive: true, force: true }));
+    const webRoot = path.join(temporary, "web");
+    mkdirSync(webRoot);
+    writeFileSync(path.join(temporary, "private.html"), "private");
+    symlinkSync(path.join(temporary, "private.html"), path.join(webRoot, "index.html"));
+    const { url } = await fixture(webRoot);
+    for (const pathname of ["", "threads/thread-id", "index.html"]) {
+      const response = await fetch(new URL(pathname, url));
+      expect(response.status).toBe(pathname === "index.html" ? 404 : 503);
+      expect(await response.text()).not.toContain("private");
+    }
   });
 
   test("one socket delivers latest-first replay and deferred hydration", async () => {
