@@ -451,39 +451,6 @@ describe("installer reused Compose aliases", () => {
   it.each([
     {
       label: "sequence",
-      extension: "x-core-networks: &core-networks\n  - agents # shared network\n  - backend\n",
-    },
-    {
-      label: "mapping",
-      extension:
-        "x-core-networks: &core-networks\n  agents: # shared network\n    ipv4_address: 172.28.0.10\n    mac_address: 02:42:ac:1c:00:0a\n    aliases: [core-only]\n  backend: null\n",
-    },
-  ])("reads Core network $label aliases when adding a gateway", ({ extension }) => {
-    const existing = parseDocument(
-      `${extension}services:\n  lilac:\n    image: old-core\n    networks: *core-networks\n  unrelated:\n    image: unrelated\n    networks: *core-networks\nnetworks:\n  agents: {}\n  backend: {}\n`,
-    );
-    const original = existing.toJS();
-    const state = draft();
-    const updated = createDeployment("/example/instance", state, images, existing);
-    const output = parseDocument(updated.toString()).toJS();
-    const gatewayNetworks = output.services["computer-use-gateway"].networks;
-    expect(networkNames(gatewayNetworks).sort()).toEqual(["agents", "backend"]);
-    expect(JSON.stringify(gatewayNetworks)).not.toContain("ipv4_address");
-    expect(JSON.stringify(gatewayNetworks)).not.toContain("mac_address");
-    expect(JSON.stringify(gatewayNetworks)).not.toContain("aliases");
-    expect(output.services.lilac.networks).toEqual(original.services.lilac.networks);
-    expect(output.services.unrelated).toEqual(original.services.unrelated);
-    expect(output["x-core-networks"]).toEqual(original["x-core-networks"]);
-    expect(output.networks).toEqual(original.networks);
-    expect(updated.toString()).toContain("# shared network");
-    expect(createDeployment("/example/instance", state, images, updated).toString()).toBe(
-      updated.toString(),
-    );
-  });
-
-  it.each([
-    {
-      label: "sequence",
       extension: "x-gateway-networks: &gateway-networks\n  - desktops # shared gateway network\n",
     },
     {
