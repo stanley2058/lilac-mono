@@ -47,7 +47,6 @@ const listInputSchema = z.object({
     .int()
     .positive()
     .max(500)
-    .optional()
     .describe("Maximum skills to return (default: 50, max: 500).")
     .default(50),
   sources: z

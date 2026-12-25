@@ -120,14 +120,9 @@ export function decodeGithubInstallationRepositoriesCount(value: unknown): numbe
 
 const bootstrapInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call"),
-  overwriteConfig: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe("Overwrite core-config.yaml if it exists"),
+  overwriteConfig: z.boolean().default(false).describe("Overwrite core-config.yaml if it exists"),
   overwritePrompts: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Overwrite prompt files under dataDir/prompts"),
 });
@@ -135,7 +130,6 @@ const bootstrapInputSchema = z.object({
 const playwrightInputSchema = z.object({
   withDeps: z
     .boolean()
-    .optional()
     .default(false)
     .describe("If true, attempts to install OS deps via Playwright (requires root)."),
 });
@@ -144,25 +138,18 @@ const defaultsInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call"),
   overwriteSkills: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Overwrite default skill templates under DATA_DIR/skills"),
   network: z
     .boolean()
-    .optional()
     .default(true)
     .describe("Allow downloading/installing tools from the network"),
-  strict: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe("If true, fail the whole run on the first error"),
+  strict: z.boolean().default(false).describe("If true, fail the whole run on the first error"),
 });
 
 const reloadConfigInputSchema = z.object({
   mode: z
     .enum(["cache", "restart"])
-    .optional()
     .default("cache")
     .describe("cache: force reload config cache; restart: exit process for supervisor restart"),
 });
@@ -175,7 +162,6 @@ const gitIdentityInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call"),
   mode: z
     .enum(["status", "configure", "test", "clear"])
-    .optional()
     .default("status")
     .describe(
       "status: show git identity; configure: persist identity; test: create a temp repo and commit; clear: remove identity keys",
@@ -184,7 +170,6 @@ const gitIdentityInputSchema = z.object({
   userEmail: z.string().min(1).optional().describe("Git user.email"),
   enableSigning: z
     .boolean()
-    .optional()
     .default(false)
     .describe("If true, configure commit/tag signing via GPG"),
   signingKey: z
@@ -198,7 +183,6 @@ const gnupgInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call"),
   mode: z
     .enum(["status", "generate", "export_public", "clear"])
-    .optional()
     .default("status")
     .describe(
       "status: show key info; generate: create a no-passphrase key; export_public: export ASCII-armored public key; clear: delete GNUPGHOME",
@@ -217,7 +201,6 @@ const githubAppInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call"),
   mode: z
     .enum(["status", "configure", "test", "clear"])
-    .optional()
     .default("status")
     .describe(
       "status: show config; configure: persist GitHub App credentials; test: mint token and call GitHub API; clear: remove stored secret",
@@ -248,7 +231,6 @@ const githubUserTokenInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call"),
   mode: z
     .enum(["status", "configure", "test", "clear"])
-    .optional()
     .default("status")
     .describe(
       "status: show config; configure: persist GitHub user token; test: call GitHub API /user; clear: remove stored token",
@@ -271,27 +253,22 @@ const allInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call."),
   overwriteConfig: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Overwrite existing core-config.yaml (default: false)."),
   overwritePrompts: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Overwrite existing prompt files under DATA_DIR/prompts (default: false)."),
   overwriteSkills: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Overwrite existing default skills under DATA_DIR/skills (default: false)."),
   playwrightWithDeps: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Attempt to install Playwright OS dependencies (requires root; default: false)."),
   restart: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Exit the process at the end so the supervisor restarts it (default: false)."),
 });
