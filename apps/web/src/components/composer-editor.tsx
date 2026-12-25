@@ -103,7 +103,7 @@ import { composerDictation, markEditorDictation, type DictationMark } from "./co
 import { isHeicImage } from "../attachment-image";
 import { displayImageUrl } from "../http";
 import { useImageFailure } from "../image-retry";
-import { useImageThumbnail } from "../image-thumbnail";
+import { useImageThumbnail, type ThumbnailCache } from "../image-thumbnail";
 export {
   composerSubmission,
   remapComposerAttachments,
@@ -186,7 +186,8 @@ const AttachmentContext = createContext<{
   disabled: boolean;
   retry?: (key: string) => void;
   available?: (attachment: Attachment) => boolean;
-}>({ attachments: emptyAttachments, disabled: false });
+  thumbnails: ThumbnailCache;
+}>({ attachments: emptyAttachments, disabled: false, thumbnails: new Map() });
 
 function AttachmentElement(props: NodeViewProps) {
   const workspace = useOptionalWorkspace();
@@ -221,6 +222,7 @@ function AttachmentElement(props: NodeViewProps) {
   };
   const thumbnail = useImageThumbnail(
     ready && attachment?.resourceId && heic ? displayImageUrl(target.href) : attachment?.preview,
+    context.thumbnails,
   );
   return (
     <NodeViewWrapper as="span" className="composer-attachment-node inline">
@@ -497,6 +499,7 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
   const seenAttachments = useRef(new Set<string>());
   const referencedAttachments = useRef(new Set<string>());
   const historyAttachments = useRef(new WeakMap<object, Attachment>());
+  const [thumbnails] = useState<ThumbnailCache>(() => new Map());
   const pasting = useRef(false);
   const attachments = props.attachments ?? emptyAttachments;
   const skills = props.skills ?? emptySkills;
@@ -699,6 +702,7 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
       seenAttachments.current.clear();
       referencedAttachments.current.clear();
       historyAttachments.current = new WeakMap();
+      thumbnails.clear();
       replaceEditorDocument(editor, props.text);
       markEditorSkills(editor, skills);
     } else if (props.text !== lastText.current) {
@@ -827,6 +831,7 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
         disabled: props.disabled,
         retry: props.onRetryAttachment,
         available: props.attachmentAvailable,
+        thumbnails,
       }}
     >
       <CitationEditorContext
