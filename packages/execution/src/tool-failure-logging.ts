@@ -12,15 +12,12 @@ import { redactSecrets } from "@stanley2058/lilac-tool-results/secret-redaction"
 import { bashOutputSchema } from "./bash";
 
 const SENSITIVE_KEYS = new Set([
-  "authorization",
-  "Authorization",
   "apiKey",
   "apikey",
   "token",
   "access",
   "refresh",
   "idToken",
-  "code",
   "pkceVerifier",
   "privateKey",
   "privateKeyPem",
@@ -29,6 +26,12 @@ const SENSITIVE_KEYS = new Set([
   "keyPath",
   "password",
 ]);
+
+export function isSensitiveField(holder: object, key: string): boolean {
+  if (SENSITIVE_KEYS.has(key) || /authorization$/iu.test(key)) return true;
+  // Outside an OAuth exchange, `code` is most often an error code.
+  return key === "code" && "pkceVerifier" in holder;
+}
 
 const DEFAULT_PREVIEW_MAX_CHARS = 4_000;
 
@@ -47,12 +50,13 @@ function getBooleanField(value: unknown, key: string): boolean | undefined {
 }
 
 function toSerializablePreview(value: unknown, maxChars?: number): string {
-  const seen = new WeakSet<object>();
+  const ancestors: object[] = [];
 
   const serialized = Result.try({
     try: () =>
-      JSON.stringify(value, (key, nested) => {
-        if (SENSITIVE_KEYS.has(key)) return "<redacted>";
+      JSON.stringify(value, function (this: object, key, nested) {
+        if (typeof nested === "boolean" || nested === null) return nested;
+        if (isSensitiveField(this, key)) return "<redacted>";
 
         if (nested instanceof Error) {
           return {
@@ -66,9 +70,10 @@ function toSerializablePreview(value: unknown, maxChars?: number): string {
           return nested.toString();
         }
 
-        if (isRecord(nested)) {
-          if (seen.has(nested)) return "<circular>";
-          seen.add(nested);
+        if (typeof nested === "object") {
+          ancestors.length = ancestors.lastIndexOf(this) + 1;
+          if (ancestors.includes(nested)) return "<circular>";
+          ancestors.push(nested);
         }
 
         return nested;
