@@ -3126,28 +3126,6 @@ const CORE_WORKFLOW_ARTIFACT_PERSISTED_CONSUMER = {
   codecs: [CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC.identity],
 } as const satisfies PersistedStoreConsumerRegistration;
 
-const BLOB_TOOL_RESULT_ARTIFACT_METADATA_CODEC = {
-  identity: {
-    module: "src/blob-tool-result-artifact-metadata-codec.ts",
-    exportName: "decodeBlobToolResultArtifactMetadata",
-  },
-  inputParameter: 0,
-  fixtureCatalog: {
-    module: "src/blob-tool-result-artifact-metadata-codec.ts",
-    exportName: "blobToolResultArtifactMetadataCodecCases",
-  },
-  provenance: ["current"],
-  legacyOutcome: "rejected",
-} as const satisfies PersistedCodecRegistration;
-
-const BLOB_TOOL_RESULT_ARTIFACT_METADATA_CONSUMER = {
-  identity: {
-    module: "src/blob-tool-result-artifact-store.ts",
-    exportName: "createBlobBackedToolResultArtifactStore.readMetadata",
-  },
-  codecs: [BLOB_TOOL_RESULT_ARTIFACT_METADATA_CODEC.identity],
-} as const satisfies PersistedStoreConsumerRegistration;
-
 const CORE_AGENT_RUN_OPENED_PERSISTED_CODEC = {
   identity: {
     module: "packages/request-delivery/src/agent-run-journal/index.ts",
@@ -3577,7 +3555,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
     resultDecoders: registrationsOf(WAVE_2_RESULT_DECODERS, root),
     unknownFreeModules: [],
     persistedCodecs: [
-      ...(root === "packages/tool-results" ? [BLOB_TOOL_RESULT_ARTIFACT_METADATA_CODEC] : []),
       ...(root === "packages/utils" ? [UTILS_CODEX_TOKENS_PERSISTED_CODEC] : []),
       ...routeRegistrations<PersistedCodecRegistration>(root, [
         CORE_NATIVE_RECORD_PERSISTED_CODEC,
@@ -3595,7 +3572,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
     ],
     persistedStoreConsumers: [
       ...(root === "apps/installer" ? [INSTALLER_CODEX_TOKENS_PERSISTED_CONSUMER] : []),
-      ...(root === "packages/tool-results" ? [BLOB_TOOL_RESULT_ARTIFACT_METADATA_CONSUMER] : []),
       ...(root === "packages/utils" ? [UTILS_CODEX_TOKENS_PERSISTED_CONSUMER] : []),
       ...routeRegistrations<PersistedStoreConsumerRegistration>(root, [
         ...CORE_NATIVE_RECORD_PERSISTED_CONSUMERS,
@@ -4133,14 +4109,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
                 exportName: "findManagedInlineData",
               },
               category: "wire" as const,
-            },
-          ] satisfies readonly BoundaryDecoder[])
-        : []),
-      ...(root === "packages/tool-results"
-        ? ([
-            {
-              identity: BLOB_TOOL_RESULT_ARTIFACT_METADATA_CODEC.identity,
-              category: "persistence",
             },
           ] satisfies readonly BoundaryDecoder[])
         : []),
@@ -5146,16 +5114,12 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           ]
         : []),
       ...(root === "packages/tool-results"
-        ? [
-            BLOB_TOOL_RESULT_ARTIFACT_METADATA_CODEC.identity,
-            BLOB_TOOL_RESULT_ARTIFACT_METADATA_CONSUMER.identity,
-            ...["init", "create", "createFromStream", "read", "readWindow", "maintain"].map(
-              (method) => ({
-                module: "src/blob-tool-result-artifact-store.ts",
-                exportName: `createBlobBackedToolResultArtifactStore.${method}`,
-              }),
-            ),
-          ]
+        ? ["init", "create", "createFromStream", "read", "readWindow", "maintain"].map(
+            (method) => ({
+              module: "src/blob-tool-result-artifact-store.ts",
+              exportName: `createBlobBackedToolResultArtifactStore.${method}`,
+            }),
+          )
         : []),
       ...(root === "packages/utils"
         ? [{ module: "persistence.ts", exportName: "runBunSqliteTransaction" }]

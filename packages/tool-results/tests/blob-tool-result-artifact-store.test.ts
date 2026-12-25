@@ -82,7 +82,7 @@ describe("blob-backed tool result artifact store", () => {
     };
   }
 
-  it("forgets unlinked metadata when blob deletion fails", async () => {
+  it("forgets an evicted artifact when blob deletion fails", async () => {
     const blobs = await memoryStore();
     const artifacts = createBlobBackedToolResultArtifactStore(baseDir, blobs);
     await artifacts.init();
@@ -157,12 +157,11 @@ describe("blob-backed tool result artifact store", () => {
       expect(timer.mock.calls.some((call) => typeof call[1] === "number" && call[1] >= 1_000)).toBe(
         true,
       );
-      await writeFile(path.join(baseDir, "unrelated.meta"), "invalid metadata");
       expect((await artifacts.create(params("second"))).isOk()).toBe(true);
       const maintained = await artifacts.maintain(Date.now() + 2_000);
       expect(maintained).toMatchObject({
         status: "ok",
-        value: { removedExpired: 2, removedInvalid: 1 },
+        value: { removedExpired: 2 },
       });
       expect(open).not.toHaveBeenCalled();
     } finally {
@@ -184,7 +183,7 @@ describe("blob-backed tool result artifact store", () => {
     const created = await artifacts.create(params("hello"));
     expect(created.status).toBe("ok");
     if (created.status === "error") throw created.error;
-    expect(await readdir(artifacts.rootDir)).toHaveLength(1);
+    expect(await readdir(artifacts.rootDir)).toEqual([]);
     expect(refs).toHaveLength(1);
     expect(refs[0]).toMatchObject({ byteLength: 33, expiresAt: 1_767_225_601_000 });
 
@@ -370,7 +369,6 @@ describe("blob-backed tool result artifact store", () => {
     const artifacts = createBlobBackedToolResultArtifactStore(
       path.join(baseDir, "metadata"),
       observed,
-      { onDiagnostic: () => undefined },
     );
     await artifacts.init();
     const created = await artifacts.create(params("requested page\nlater text"));
@@ -704,38 +702,11 @@ describe("blob-backed tool result artifact store", () => {
     expect(await isReadable(other)).toBe(true);
   });
 
-  it("unlinks evicted metadata before deleting its blob", async () => {
-    const blobs = await memoryStore();
-    const metadataRoot = path.join(baseDir, "metadata");
-    const metadataCountsAtDelete: number[] = [];
-    const observed: BlobStore = {
-      startStagedUpload: (input) => blobs.startStagedUpload(input),
-      adopt: (handle) => blobs.adopt(handle),
-      startUpload: (input) => blobs.startUpload(input),
-      resolve: (handle, options) => blobs.resolve(handle, options),
-      open: (ref) => blobs.open(ref),
-      async delete(target) {
-        metadataCountsAtDelete.push(
-          (await readdir(metadataRoot)).filter((entry) => entry.endsWith(".meta")).length,
-        );
-        return blobs.delete(target);
-      },
-      maintain: (input) => blobs.maintain(input),
-      close: (input) => blobs.close(input),
-    };
-    const artifacts = createBlobBackedToolResultArtifactStore(metadataRoot, observed);
-    await artifacts.init();
-    const first = await artifacts.create(params("first", 5));
-    if (first.status === "error") throw first.error;
-    const second = await artifacts.create({ ...params("last", 5), toolCallId: "call-b" });
-    if (second.status === "error") throw second.error;
-
-    expect(second.value.evicted).toBe(1);
-    expect(metadataCountsAtDelete).toEqual([0]);
-    expect(await artifacts.read(first.value.uri, "scope-a")).toMatchObject({ status: "error" });
-    expect(await artifacts.read(second.value.uri, "scope-a")).toMatchObject({
-      status: "ok",
-      value: { content: "last" },
-    });
+  it("clears the files of an earlier version at start", async () => {
+    await writeFile(path.join(baseDir, "old.meta"), "old metadata");
+    await writeFile(path.join(baseDir, "other.log"), "kept");
+    const artifacts = createBlobBackedToolResultArtifactStore(baseDir, await memoryStore());
+    expect((await artifacts.init()).isOk()).toBe(true);
+    expect(await readdir(baseDir)).toEqual(["other.log"]);
   });
 });

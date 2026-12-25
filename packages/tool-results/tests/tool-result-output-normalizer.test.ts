@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Result } from "better-result";
@@ -247,7 +247,7 @@ describe("tool result output normalizer", () => {
         createFromStream: async () => Result.err(storageFailure()),
         read: async () => Result.err(storageFailure()),
         readWindow: async () => Result.err(storageFailure()),
-        maintain: async () => Result.ok({ removedInvalid: 0, removedExpired: 0 }),
+        maintain: async () => Result.ok({ removedExpired: 0 }),
       },
       owner: { requestId: "request-a", scopeId: "scope-a" },
       getOutputConfig: () => ({ ...outputConfig(), maxInlineBytes: 60 }),
@@ -446,8 +446,8 @@ describe("tool result output normalizer", () => {
       { type: "json", value: { content: "x".repeat(100) } },
       { toolCallId: "external", toolName: "read" },
     );
-    expect(normalized.type).toBe("text");
-    expect(await readdir(artifacts.rootDir)).toHaveLength(1);
+    if (normalized.type !== "text") throw new Error("expected an overflow reference");
+    expect(normalized.value).toContain("Complete captured output: tool-result://");
   });
 
   it("keeps execution success independent when artifact writes fail", async () => {
@@ -459,7 +459,7 @@ describe("tool result output normalizer", () => {
         createFromStream: async () => Result.err(storageFailure()),
         read: async () => Result.err(storageFailure()),
         readWindow: async () => Result.err(storageFailure()),
-        maintain: async () => Result.ok({ removedInvalid: 0, removedExpired: 0 }),
+        maintain: async () => Result.ok({ removedExpired: 0 }),
       },
       owner: { requestId: "request-a", sessionId: "session-a" },
       getOutputConfig: outputConfig,

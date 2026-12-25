@@ -2397,7 +2397,6 @@ describe.concurrent("permanent architecture governance", () => {
 
     for (const required of [
       "packages/workflow/src/workflow-persistence-codec.ts#decodeWorkflowPersistenceRow->packages/workflow/src/workflow-persistence-codec.ts#workflowPersistenceRowCodecCases",
-      "packages/tool-results/src/blob-tool-result-artifact-metadata-codec.ts#decodeBlobToolResultArtifactMetadata->packages/tool-results/src/blob-tool-result-artifact-metadata-codec.ts#blobToolResultArtifactMetadataCodecCases",
       "packages/utils/codex-oauth.ts#decodeCodexTokens->packages/utils/codex-oauth.ts#codexTokensCodecCases",
     ]) {
       expect(registrations).toContain(required);

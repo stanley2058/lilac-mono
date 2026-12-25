@@ -38,7 +38,6 @@
     "@stanley2058/lilac-blob-storage": "workspace:*",
     "@stanley2058/lilac-utils": "workspace:*",
     "ai": "^7.0.130",
-    "better-result": "catalog:",
-    "zod": "^4.3.6"
+    "better-result": "catalog:"
   }
 }

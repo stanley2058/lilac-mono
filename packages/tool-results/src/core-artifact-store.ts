@@ -5,7 +5,6 @@ import {
   type CreatedToolResultArtifact,
   type ToolResultArtifactSteps,
   type ToolResultArtifactStore,
-  type ToolResultArtifactStoreOptions,
 } from "./tool-result-artifact-store";
 
 export * from "./tool-result-artifact-store";
@@ -71,9 +70,8 @@ function adaptCoreToolResultArtifactStore(
 export function createToolResultArtifactStore(
   rootDir: string,
   blobStore: BlobStore,
-  options: ToolResultArtifactStoreOptions = {},
 ): ToolResultArtifactStore & ToolResultArtifactSteps {
   return adaptCoreToolResultArtifactStore(
-    createBlobBackedToolResultArtifactStore(rootDir, blobStore, options),
+    createBlobBackedToolResultArtifactStore(rootDir, blobStore),
   );
 }

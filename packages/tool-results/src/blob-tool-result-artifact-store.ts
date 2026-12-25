@@ -20,17 +20,10 @@ import { errorCode } from "@stanley2058/lilac-utils/runtime-utils";
 import { Panic, Result, type Result as ResultType } from "better-result";
 
 import {
-  decodeBlobToolResultArtifactMetadata,
-  encodeBlobToolResultArtifactMetadata,
-  type BlobToolResultArtifactMetadata,
-  type DecodedBlobToolResultArtifactMetadata,
-} from "./blob-tool-result-artifact-metadata-codec";
-import {
   TOOL_RESULT_URI_PREFIX,
   ToolResultArtifactContentMismatch,
   ToolResultArtifactDecryptAuthenticationFailed,
   ToolResultArtifactInvalidInput,
-  ToolResultArtifactMaintenanceAndCleanupFailure,
   ToolResultArtifactNotRetained,
   ToolResultArtifactReadCancelled,
   ToolResultArtifactReadTooLarge,
@@ -39,41 +32,30 @@ import {
   ToolResultArtifactWriteAndCleanupFailure,
   type CreateToolResultArtifactBaseParams,
   type CreatedToolResultArtifact,
-  type ToolResultArtifactDiagnostic,
   type ToolResultArtifactError,
-  type ToolResultArtifactMaintenanceError,
   type ToolResultArtifactMaintenanceResult,
-  type ToolResultArtifactMetadataReadError,
   type ToolResultArtifactReadOperationError,
   type ToolResultArtifactReadOptions,
   type ToolResultArtifactSteps,
   type ToolResultArtifactStore,
-  type ToolResultArtifactStoreOptions,
   type ToolResultArtifactWriteError,
-  type ToolResultArtifactWriteOperationError,
 } from "./tool-result-artifact-store";
-import {
-  ToolResultArtifactMetadataUnsupportedVersion,
-  type ToolResultArtifactMetadataCodecError,
-} from "./tool-result-artifact-metadata-codec";
-
 import {
   createToolResultWindow,
   type ToolResultWindow,
   type ToolResultWindowOptions,
 } from "./tool-result-window";
 
-type StorageOperation =
-  | "initialize"
-  | "list-metadata"
-  | "read-metadata"
-  | "read-content"
-  | "write-content"
-  | "write-metadata"
-  | "remove-artifact"
-  | "maintenance";
+type StorageOperation = "initialize" | "write-content" | "remove-artifact";
 
-type Metadata = BlobToolResultArtifactMetadata;
+type Metadata = {
+  readonly id: string;
+  readonly scopeId: string;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly bytes: number;
+  readonly blob: BlobRefV1;
+};
 type Scope = { scopeId: string } | { sessionId: string };
 type ScopeLimit = { maxBytesPerScope: number } | { maxBytesPerSession: number };
 
@@ -322,7 +304,6 @@ function encryptedStream(
 export function createBlobBackedToolResultArtifactStore(
   rootDir: string,
   blobStore: BlobStore,
-  options: ToolResultArtifactStoreOptions = {},
 ): ToolResultArtifactStore & ToolResultArtifactSteps {
   const resolvedRoot = path.resolve(rootDir);
   const encryptionKey = randomBytes(32);
@@ -352,28 +333,12 @@ export function createBlobBackedToolResultArtifactStore(
   }
 
   function report(
-    error:
-      | ToolResultArtifactMetadataCodecError
-      | ToolResultArtifactDecryptAuthenticationFailed
-      | ToolResultArtifactContentMismatch,
+    error: ToolResultArtifactDecryptAuthenticationFailed | ToolResultArtifactContentMismatch,
   ): void {
-    let diagnostic: ToolResultArtifactDiagnostic;
-    if (error instanceof ToolResultArtifactMetadataUnsupportedVersion) {
-      diagnostic = {
-        operation: "read-metadata",
-        issueCode: error.issueCode,
-        version: error.version,
-      };
-    } else if (error instanceof ToolResultArtifactDecryptAuthenticationFailed) {
-      diagnostic = {
-        operation: error.target === "metadata" ? "read-metadata" : "read-content",
-        issueCode: error.issueCode,
-      };
-    } else if (error instanceof ToolResultArtifactContentMismatch) {
-      diagnostic = { operation: "read-content", issueCode: error.issueCode };
-    } else diagnostic = { operation: "read-metadata", issueCode: error.issueCode };
-    if (options.onDiagnostic) options.onDiagnostic(diagnostic);
-    else logger.warn("tool.artifact.persistence_invalid", diagnostic);
+    logger.warn("tool.artifact.persistence_invalid", {
+      operation: "read-content",
+      issueCode: error.issueCode,
+    });
   }
 
   function exclusive<T, E>(operation: () => Promise<ResultType<T, E>>): Promise<ResultType<T, E>> {
@@ -391,14 +356,7 @@ export function createBlobBackedToolResultArtifactStore(
     })();
   }
 
-  function metadataPath(storageKey: string): string {
-    return path.join(resolvedRoot, `${storageKey}.meta`);
-  }
-
-  function encrypt(
-    value: string,
-    operation: StorageOperation,
-  ): ResultType<Buffer, ToolResultArtifactStorageFailure> {
+  function encrypt(value: string): ResultType<Buffer, ToolResultArtifactStorageFailure> {
     const encrypted = captureSyncEffect(() => {
       const nonce = randomBytes(12);
       const cipher = createCipheriv("aes-256-gcm", encryptionKey, nonce);
@@ -412,19 +370,17 @@ export function createBlobBackedToolResultArtifactStore(
     if (encrypted.kind === "panic") return rethrowBlobToolResultPanic(encrypted.panic);
     return encrypted.kind === "completed"
       ? Result.ok(encrypted.value)
-      : Result.err(failure(operation, encrypted.error));
+      : Result.err(failure("write-content", encrypted.error));
   }
 
   function decrypt(
     value: Uint8Array,
-    target: "metadata" | "content",
   ): ResultType<string, ToolResultArtifactDecryptAuthenticationFailed> {
     if (value.byteLength < 28) {
       return Result.err(
         new ToolResultArtifactDecryptAuthenticationFailed({
-          target,
           issueCode: "decrypt-auth-failed",
-          message: `Tool result artifact ${target} authentication failed`,
+          message: "Tool result artifact content authentication failed",
         }),
       );
     }
@@ -441,73 +397,10 @@ export function createBlobBackedToolResultArtifactStore(
       ? Result.ok(decrypted.value)
       : Result.err(
           new ToolResultArtifactDecryptAuthenticationFailed({
-            target,
             issueCode: "decrypt-auth-failed",
-            message: `Tool result artifact ${target} authentication failed`,
+            message: "Tool result artifact content authentication failed",
           }),
         );
-  }
-
-  async function writeMetadata(
-    metadata: Metadata,
-  ): Promise<ResultType<void, ToolResultArtifactWriteOperationError>> {
-    const encrypted = outcome(
-      encrypt(encodeBlobToolResultArtifactMetadata(metadata), "write-metadata"),
-    );
-    if (!encrypted.ok) return Result.err(encrypted.error);
-    const destination = metadataPath(metadata.storageKey);
-    const temporary = `${destination}.${randomUUID()}.tmp`;
-    const written = outcome(
-      await captureFs("write-metadata", async () => {
-        await fs.writeFile(temporary, encrypted.value, { mode: 0o600, flag: "wx" });
-        await fs.rename(temporary, destination);
-        await fs.chmod(destination, 0o600);
-      }),
-    );
-    if (written.ok) {
-      metadataIndex.set(metadata.storageKey, metadata);
-      scheduleMaintenance();
-      return Result.ok(undefined);
-    }
-    await captureFs("remove-artifact", () => fs.rm(temporary, { force: true }));
-    return Result.err(written.error);
-  }
-
-  async function readMetadata(
-    storageKey: string,
-  ): Promise<
-    ResultType<DecodedBlobToolResultArtifactMetadata, ToolResultArtifactMetadataReadError>
-  > {
-    const read = await captureEffect(fs.readFile(metadataPath(storageKey)));
-    if (read.kind === "panic") return rethrowBlobToolResultPanic(read.panic);
-    if (read.kind === "defect" && read.error !== undefined && errorCode(read.error) === "ENOENT") {
-      const absent = decodeBlobToolResultArtifactMetadata({
-        serialized: null,
-        expectedStorageKey: storageKey,
-      });
-      const decoded = outcome(absent);
-      if (!decoded.ok) report(decoded.error);
-      return absent;
-    }
-    if (read.kind === "defect") return Result.err(failure("read-metadata", read.error));
-    const decrypted = outcome(decrypt(read.value, "metadata"));
-    if (!decrypted.ok) {
-      report(decrypted.error);
-      return Result.err(decrypted.error);
-    }
-    const decoded = decodeBlobToolResultArtifactMetadata({
-      serialized: decrypted.value,
-      expectedStorageKey: storageKey,
-    });
-    const decodedOutcome = outcome(decoded);
-    if (!decodedOutcome.ok) report(decodedOutcome.error);
-    return decoded;
-  }
-
-  async function listMetadata(
-    ignored?: string,
-  ): Promise<ResultType<Metadata[], ToolResultArtifactMetadataReadError>> {
-    return Result.ok([...metadataIndex.values()].filter((item) => item.storageKey !== ignored));
   }
 
   async function deleteBlob(
@@ -521,13 +414,7 @@ export function createBlobBackedToolResultArtifactStore(
   async function removeArtifact(
     metadata: Metadata,
   ): Promise<ResultType<void, ToolResultArtifactStorageFailure>> {
-    const unlinked = outcome(
-      await captureFs("remove-artifact", () =>
-        fs.rm(metadataPath(metadata.storageKey), { force: true }),
-      ),
-    );
-    if (!unlinked.ok) return Result.err(unlinked.error);
-    metadataIndex.delete(metadata.storageKey);
+    metadataIndex.delete(metadata.id);
     return deleteBlob(metadata.blob);
   }
 
@@ -553,7 +440,7 @@ export function createBlobBackedToolResultArtifactStore(
       report(mismatch);
       return Result.err(mismatch);
     }
-    const decrypted = outcome(decrypt(materialized.value, "content"));
+    const decrypted = outcome(decrypt(materialized.value));
     if (!decrypted.ok) {
       report(decrypted.error);
       return Result.err(decrypted.error);
@@ -634,7 +521,6 @@ export function createBlobBackedToolResultArtifactStore(
     }
     return Result.err(
       new ToolResultArtifactDecryptAuthenticationFailed({
-        target: "content",
         issueCode: "decrypt-auth-failed",
         message: "Tool result artifact content authentication failed",
       }),
@@ -701,29 +587,15 @@ export function createBlobBackedToolResultArtifactStore(
     if (!uploadedOutcome.ok) return Result.err(uploadedOutcome.error);
     return exclusive(async () => {
       const id = randomUUID();
-      const storageKey = randomUUID();
-      const listed = outcome(await listMetadata());
-      if (!listed.ok) {
-        const deleted = outcome(await deleteBlob(uploadedOutcome.value.ref));
-        return deleted.ok
-          ? Result.err(listed.error)
-          : Result.err(
-              new ToolResultArtifactWriteAndCleanupFailure({
-                primaryError: listed.error,
-                cleanupErrors: [deleted.error],
-                message: "Tool result artifact write and cleanup failed",
-              }),
-            );
-      }
       const owner = scopeId(params);
       const limit = scopeLimit(params);
-      const artifacts = listed.value
+      const artifacts = [...metadataIndex.values()]
         .filter((item) => item.expiresAt > createdAt && item.scopeId === owner)
         .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
       let scopeBytes = artifacts.reduce((sum, item) => sum + item.bytes, 0);
       const step = currentSteps.get(params.requestId);
       const stepBytes = artifacts.reduce(
-        (sum, item) => (step?.has(item.storageKey) ? sum + item.bytes : sum),
+        (sum, item) => (step?.has(item.id) ? sum + item.bytes : sum),
         0,
       );
       if (stepBytes > 0 && stepBytes + uploadedOutcome.value.bytes > limit) {
@@ -743,7 +615,7 @@ export function createBlobBackedToolResultArtifactStore(
             );
       }
       let evicted = 0;
-      const victims = artifacts.filter((item) => !step?.has(item.storageKey));
+      const victims = artifacts.filter((item) => !step?.has(item.id));
       while (
         victims.length > 0 &&
         (uploadedOutcome.value.bytes > limit || scopeBytes + uploadedOutcome.value.bytes > limit)
@@ -768,31 +640,15 @@ export function createBlobBackedToolResultArtifactStore(
       }
       const metadata: Metadata = {
         id,
-        storageKey,
         scopeId: owner,
-        requestId: params.requestId,
-        toolCallId: params.toolCallId,
-        toolName: params.toolName,
         createdAt,
         expiresAt: uploadedOutcome.value.expiresAt,
         bytes: uploadedOutcome.value.bytes,
         blob: uploadedOutcome.value.ref,
       };
-      const written = outcome(await writeMetadata(metadata));
-      if (!written.ok) {
-        const deleted = outcome(await deleteBlob(metadata.blob));
-        if (!deleted.ok) {
-          return Result.err(
-            new ToolResultArtifactWriteAndCleanupFailure({
-              primaryError: written.error,
-              cleanupErrors: [deleted.error],
-              message: "Tool result artifact write and cleanup failed",
-            }),
-          );
-        }
-        return Result.err(written.error);
-      }
-      step?.add(storageKey);
+      metadataIndex.set(id, metadata);
+      scheduleMaintenance();
+      step?.add(id);
       const total = scopeBytes + metadata.bytes;
       logger.info("tool.artifact.created", {
         toolName: params.toolName,
@@ -813,10 +669,7 @@ export function createBlobBackedToolResultArtifactStore(
     });
   }
 
-  async function find(
-    uri: string,
-    owner: string,
-  ): Promise<ResultType<Metadata, ToolResultArtifactError>> {
+  function find(uri: string, owner: string): ResultType<Metadata, ToolResultArtifactUnavailable> {
     const id = artifactIdFromUri(uri);
     if (!id)
       return Result.err(
@@ -825,9 +678,7 @@ export function createBlobBackedToolResultArtifactStore(
           message: "Tool result artifact URI is invalid",
         }),
       );
-    const listed = outcome(await listMetadata());
-    if (!listed.ok) return Result.err(listed.error);
-    const metadata = listed.value.find((item) => item.id === id);
+    const metadata = metadataIndex.get(id);
     if (!metadata || metadata.expiresAt <= Date.now()) {
       return Result.err(
         new ToolResultArtifactUnavailable({
@@ -836,8 +687,6 @@ export function createBlobBackedToolResultArtifactStore(
         }),
       );
     }
-    const validated = outcome(await readMetadata(metadata.storageKey));
-    if (!validated.ok) return Result.err(validated.error);
     return metadata.scopeId === owner
       ? Result.ok(metadata)
       : Result.err(
@@ -850,41 +699,15 @@ export function createBlobBackedToolResultArtifactStore(
 
   async function maintainUnlocked(
     now: number,
-  ): Promise<ResultType<ToolResultArtifactMaintenanceResult, ToolResultArtifactMaintenanceError>> {
-    const listed = outcome(await captureFs("maintenance", () => fs.readdir(resolvedRoot)));
-    if (!listed.ok) return Result.err(listed.error);
-    let removedInvalid = 0;
+  ): Promise<ResultType<ToolResultArtifactMaintenanceResult, ToolResultArtifactStorageFailure>> {
     let removedExpired = 0;
-    for (const entry of listed.value.filter((value) => value.endsWith(".meta"))) {
-      const storageKey = entry.slice(0, -5);
-      const decoded = outcome(await readMetadata(storageKey));
-      if (!decoded.ok) {
-        const removed = outcome(
-          await captureFs("remove-artifact", () =>
-            fs.rm(metadataPath(storageKey), { force: true }),
-          ),
-        );
-        if (!removed.ok)
-          return Result.err(
-            new ToolResultArtifactMaintenanceAndCleanupFailure({
-              primaryError: decoded.error,
-              cleanupError: removed.error,
-              message: "Tool result artifact invalidation cleanup failed",
-            }),
-          );
-        metadataIndex.delete(storageKey);
-        removedInvalid += 1;
-        continue;
-      }
-      const metadata = decoded.value.value;
-      if (metadata.expiresAt <= now) {
-        const removed = outcome(await removeArtifact(metadata));
-        if (!removed.ok) return Result.err(removed.error);
-        removedExpired += 1;
-        continue;
-      }
+    for (const metadata of metadataIndex.values()) {
+      if (metadata.expiresAt > now) continue;
+      const removed = outcome(await removeArtifact(metadata));
+      if (!removed.ok) return Result.err(removed.error);
+      removedExpired += 1;
     }
-    return Result.ok({ removedInvalid, removedExpired });
+    return Result.ok({ removedExpired });
   }
 
   function scheduleMaintenance(): void {
@@ -926,7 +749,7 @@ export function createBlobBackedToolResultArtifactStore(
       }),
     async create(params) {
       const bytes = Buffer.byteLength(params.content, "utf8");
-      const encrypted = outcome(encrypt(params.content, "write-content"));
+      const encrypted = outcome(encrypt(params.content));
       if (!encrypted.ok) return Result.err(encrypted.error);
       const createdAt = Date.now();
       const expiresAt = Math.trunc(createdAt + params.ttlMs);
@@ -952,7 +775,7 @@ export function createBlobBackedToolResultArtifactStore(
       if (!validOptions.ok) return Promise.resolve(Result.err(validOptions.error));
       if (options.signal?.aborted) return Promise.resolve(Result.err(cancelledRead()));
       return exclusive(async () => {
-        const metadata = outcome(await find(uri, owner));
+        const metadata = outcome(find(uri, owner));
         if (!metadata.ok) return Result.err(metadata.error);
         if (options.maxBytes !== undefined && metadata.value.bytes > options.maxBytes) {
           return Result.err(
@@ -990,7 +813,7 @@ export function createBlobBackedToolResultArtifactStore(
         );
       }
       return exclusive(async () => {
-        const metadata = outcome(await find(uri, owner));
+        const metadata = outcome(find(uri, owner));
         if (!metadata.ok) return Result.err(metadata.error);
         const window = outcome(await readContentWindow(metadata.value, options));
         if (!window.ok) {
