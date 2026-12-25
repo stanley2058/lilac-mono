@@ -2723,8 +2723,8 @@ it("compaction reserves system and tool tokens and summarizes an oversized answe
     model: new MockLanguageModelV4({ doStream: async () => summaryResponse("answer") }),
     modelSpecifier: "test/main",
     messages: [
-      { role: "user", content: "old ".repeat(4_000) },
-      { role: "assistant", content: "response ".repeat(3_000) },
+      { role: "user", content: "old ".repeat(2_000) },
+      { role: "assistant", content: "response ".repeat(2_000) },
     ],
   });
   const detach = await attachAutoCompaction(agent, {
@@ -2733,7 +2733,6 @@ it("compaction reserves system and tool tokens and summarizes an oversized answe
     enabled: false,
     compactOnStart: true,
     resolveContextLimit: async () => ({ context: 8_000, output: 1_000 }),
-    resolveSummaryContextLimit: async () => 100_000,
     summaryModel: new MockLanguageModelV4({
       doStream: async () => {
         summaries++;

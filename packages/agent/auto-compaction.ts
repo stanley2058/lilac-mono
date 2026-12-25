@@ -952,7 +952,7 @@ const DEFAULT_KEEP_RECENT_TOKEN_FRACTION = 0.25;
 // Try one summary request first; overflow retries split it as needed.
 const DEFAULT_SUMMARY_CHUNK_FRACTION = 1;
 const DEFAULT_SUMMARY_REDUCTION_PASSES = 6;
-const DEFAULT_OVERFLOW_RECOVERY_MAX_ATTEMPTS = 2;
+const OVERFLOW_RECOVERY_MAX_ATTEMPTS = 2;
 const DEFAULT_RESERVED_OUTPUT_FRACTION = 0.2;
 const DEFAULT_RESERVED_OUTPUT_MIN_TOKENS = 1_024;
 const DEFAULT_COMPACTION_MAX_PASSES = 4;
@@ -1119,7 +1119,7 @@ function computeUnknownOverflowCompactionBudget(params: {
   };
 }
 
-const DEFAULT_SUMMARY_SYSTEM =
+const SUMMARY_SYSTEM =
   "You are an anchored context summarization assistant for coding sessions. Summarize only the conversation history you are given. The newest turns may be kept verbatim outside your summary. Output only the requested summary in markdown, do not answer the conversation, and do not mention compaction or summarization.";
 
 const SUMMARY_TEMPLATE = [
@@ -1155,7 +1155,7 @@ const SUMMARY_TEMPLATE = [
   "- Preserve still-relevant details from an existing context-compaction summary.",
 ].join("\n");
 
-const DEFAULT_SUMMARY_PROMPT = (prefix: string) =>
+const buildSummaryPrompt = (prefix: string) =>
   [
     "Create a new anchored summary from the conversation history below.",
     "Recent messages may be retained verbatim after the summary, so focus on older context needed to continue.",
@@ -1167,7 +1167,7 @@ const DEFAULT_SUMMARY_PROMPT = (prefix: string) =>
     "</conversation-history>",
   ].join("\n");
 
-const DEFAULT_SUMMARY_UPDATE_PROMPT = (previousSummary: string, nextTranscript: string) =>
+const buildSummaryUpdatePrompt = (previousSummary: string, nextTranscript: string) =>
   [
     "Update the anchored summary with the new conversation history.",
     "Preserve still-true details, remove stale details, and merge in new facts.",
@@ -1290,16 +1290,6 @@ export type AutoCompactionOptions = {
   /** A factory creates an isolated model for every summary request. */
   summaryModel?: CompactionSummaryModel;
 
-  summarySystem?: string;
-
-  buildSummaryPrompt?: (prefix: string) => string;
-
-  buildSummaryUpdatePrompt?: (previousSummary: string, nextTranscript: string) => string;
-
-  resolveSummaryContextLimit?: (params: {
-    abortSignal?: AbortSignal;
-  }) => Promise<number | undefined> | number | undefined;
-
   /** For mid-run model switches. */
   resolveCurrentModelSpecifier?: () =>
     | ModelSpecifier
@@ -1340,9 +1330,6 @@ export type AutoCompactionOptions = {
 
   /** Chained before overflow recovery logic. */
   baseTurnErrorHandler?: TurnErrorHandler;
-
-  /** Per active run (default: 2). */
-  overflowRecoveryMaxAttempts?: number;
 
   /** Default: true. */
   enabled?: boolean;
@@ -1396,9 +1383,6 @@ type CompactRepairedMessagesOptions = {
   summaryContextLimit: number;
   resolveModel: () => LanguageModel;
   providerOptions?: { [x: string]: JSONObject };
-  summarySystem: string;
-  buildSummaryPrompt: (prefix: string) => string;
-  buildSummaryUpdatePrompt: (previousSummary: string, nextTranscript: string) => string;
   serverCompaction?: ServerCompactionFn;
   serverCompactionEnabled?: () => boolean;
   serverCompactionContext?: TransformMessagesContext;
@@ -1441,12 +1425,12 @@ async function compactRepairedMessages(
     stage: "history",
     summarizeChunk: async (transcriptText, previousSummary, abortSignal, progress) => {
       const prompt = previousSummary
-        ? options.buildSummaryUpdatePrompt(previousSummary, transcriptText)
-        : options.buildSummaryPrompt(transcriptText);
+        ? buildSummaryUpdatePrompt(previousSummary, transcriptText)
+        : buildSummaryPrompt(transcriptText);
       const summarized = resultOutcome(
         await summarizePrompt({
           model: options.resolveModel(),
-          system: options.summarySystem,
+          system: SUMMARY_SYSTEM,
           prompt,
           providerOptions: options.providerOptions,
           abortSignal,
@@ -1546,17 +1530,6 @@ export function buildSummaryProviderOptions(
   return Object.fromEntries(entries);
 }
 
-function pickSummaryContextLimit(params: {
-  summaryContextLimit: number | undefined;
-  fallbackContextLimit: number;
-}): number {
-  const summaryLimit = params.summaryContextLimit;
-  if (typeof summaryLimit === "number" && Number.isFinite(summaryLimit) && summaryLimit > 0) {
-    return Math.max(1, Math.floor(summaryLimit));
-  }
-  return Math.max(1, Math.floor(params.fallbackContextLimit));
-}
-
 async function resolveContextLimit(params: {
   options: AutoCompactionOptions;
   agent: AiSdkPiAgent;
@@ -1641,7 +1614,6 @@ async function chooseCanonicalRetainedTailStart(params: {
   keepRecentTokens: number;
   keepRecentTurns: number;
   minimumStart?: number;
-  canonicalStartIndex?: number;
 }): Promise<number> {
   const tokenCap = Math.max(0, Math.floor(params.keepRecentTokens));
   const turnCap = Math.max(0, Math.floor(params.keepRecentTurns));
@@ -1662,7 +1634,7 @@ async function chooseCanonicalRetainedTailStart(params: {
       params.canonicalMessages.slice(start),
       {
         ...params.context,
-        canonicalStartIndex: (params.canonicalStartIndex ?? 0) + start,
+        canonicalStartIndex: start,
       },
     );
     if (estimateMessagesTokens(preparedSuffix) <= tokenCap) return start;
@@ -1804,9 +1776,6 @@ async function compactCanonicalMessages(options: {
   keepRecentTurns: number;
   keepRecentTokens: number;
   verbatimInput: VerbatimInput;
-  summarySystem: string;
-  buildSummaryPrompt: (prefix: string) => string;
-  buildSummaryUpdatePrompt: (previousSummary: string, nextTranscript: string) => string;
   forceCompaction: boolean;
   serverCompaction?: ServerCompactionFn;
   serverCompactionEnabled?: () => boolean;
@@ -1897,9 +1866,6 @@ async function compactCanonicalMessages(options: {
         summaryContextLimit: options.summaryContextLimit,
         resolveModel: options.resolveModel,
         providerOptions: options.providerOptions,
-        summarySystem: options.summarySystem,
-        buildSummaryPrompt: options.buildSummaryPrompt,
-        buildSummaryUpdatePrompt: options.buildSummaryUpdatePrompt,
         serverCompaction: options.serverCompaction,
         serverCompactionEnabled: options.serverCompactionEnabled,
         serverCompactionContext: options.context,
@@ -1977,12 +1943,6 @@ export async function attachAutoCompaction(
   const keepRecentTurns = options.keepRecentTurns ?? DEFAULT_KEEP_RECENT_TURNS;
   const keepRecentTokens = options.keepRecentTokens ?? DEFAULT_KEEP_RECENT_TOKENS;
   const summaryModel = options.summaryModel ?? "current";
-  const summarySystem = options.summarySystem ?? DEFAULT_SUMMARY_SYSTEM;
-  const buildSummaryPrompt = options.buildSummaryPrompt ?? DEFAULT_SUMMARY_PROMPT;
-  const buildSummaryUpdatePrompt =
-    options.buildSummaryUpdatePrompt ?? DEFAULT_SUMMARY_UPDATE_PROMPT;
-  const overflowRecoveryMaxAttempts =
-    options.overflowRecoveryMaxAttempts ?? DEFAULT_OVERFLOW_RECOVERY_MAX_ATTEMPTS;
 
   let pendingCompactionReason: PendingCompactionReason | null = options.compactOnStart
     ? "manual"
@@ -2105,7 +2065,7 @@ export async function attachAutoCompaction(
     const decision = computeOverflowRecoveryDecision({
       error,
       attempts: overflowRecoveryAttempts,
-      maxAttempts: overflowRecoveryMaxAttempts,
+      maxAttempts: OVERFLOW_RECOVERY_MAX_ATTEMPTS,
       aborted: context.abortSignal?.aborted === true,
     });
 
@@ -2114,7 +2074,7 @@ export async function attachAutoCompaction(
         options.onOverflowRecoveryExhausted?.({
           spec: currentCapability.spec,
           attempts: overflowRecoveryAttempts,
-          maxAttempts: overflowRecoveryMaxAttempts,
+          maxAttempts: OVERFLOW_RECOVERY_MAX_ATTEMPTS,
         });
         return signalAutoCompactionHost(autoCompactionFailure(decision.terminalError));
       }
@@ -2126,7 +2086,7 @@ export async function attachAutoCompaction(
     options.onOverflowRecoveryAttempt?.({
       spec: currentCapability.spec,
       attempt: overflowRecoveryAttempts,
-      maxAttempts: overflowRecoveryMaxAttempts,
+      maxAttempts: OVERFLOW_RECOVERY_MAX_ATTEMPTS,
     });
     scheduleCompaction("overflow");
     return "retry";
@@ -2467,14 +2427,9 @@ export async function attachAutoCompaction(
           inputBudget: budget.inputBudget - trailerTokens,
         };
 
-        const summaryContextLimit = pickSummaryContextLimit({
-          summaryContextLimit: await options.resolveSummaryContextLimit?.({
-            abortSignal: context.abortSignal,
-          }),
-          fallbackContextLimit: latestCapability.known
-            ? latestCapability.contextLimit
-            : Math.max(2_048, Math.floor(budget.inputBudget * 1.5)),
-        });
+        const summaryContextLimit = latestCapability.known
+          ? Math.max(1, Math.floor(latestCapability.contextLimit))
+          : Math.max(2_048, Math.floor(budget.inputBudget * 1.5));
         const compactionResult = await compactCanonicalMessages({
           canonicalMessages: compactableMessages,
           prepareFullModelView: prepareBudgetBase,
@@ -2490,9 +2445,6 @@ export async function attachAutoCompaction(
           keepRecentTurns: turnsToKeep,
           keepRecentTokens,
           verbatimInput: newestInput,
-          summarySystem,
-          buildSummaryPrompt,
-          buildSummaryUpdatePrompt,
           forceCompaction: pendingReason !== "threshold",
           onProgress: options.onProgress,
           onSummaryDelta: options.onSummaryDelta,

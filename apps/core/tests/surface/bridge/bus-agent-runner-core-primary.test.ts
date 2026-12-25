@@ -1798,7 +1798,6 @@ describe("Core-primary local compaction replacement", () => {
         modelCapability: new ModelCapability({ fetch: globalThis.fetch }),
         summaryModel,
         resolveContextLimit: async () => ({ context: 2_000, output: 200 }),
-        resolveSummaryContextLimit: () => 2_000,
         inputEstimateFloor: () => (replacement === undefined ? 2_000 : null),
         thresholdInputSource: "transcript-estimate",
         keepRecentTurns: 2,
