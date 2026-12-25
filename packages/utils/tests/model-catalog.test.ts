@@ -8,12 +8,9 @@ import { projectModelCatalog } from "../model-catalog";
 import { ModelCatalogCache } from "../model-catalog-cache";
 import { modelRuleDefaults } from "../model-rules";
 import { claudeAliasTarget, newestModels } from "../model-catalog-family";
-import {
-  decodeModelsDevRegistry,
-  registryModelCatalog,
-  type ModelsDevRegistry,
-} from "../model-catalog-schema";
+import { decodeModelsDevRegistry, type ModelsDevRegistry } from "../model-catalog-schema";
 import bundledSnapshot from "../model-catalog-snapshot.json.txt" with { type: "text" };
+import { registryModelCatalog } from "./helpers/registry-model-catalog";
 
 const registry: ModelsDevRegistry = {
   anthropic: {

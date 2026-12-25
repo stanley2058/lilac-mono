@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test";
 import type { LanguageModelUsage } from "ai";
 
 import { ModelCapability } from "../model-capability";
-import { decodeModelsDevRegistry, registryModelCatalog } from "../model-catalog-schema";
+import { decodeModelsDevRegistry } from "../model-catalog-schema";
+import { registryModelCatalog } from "./helpers/registry-model-catalog";
 
 function createCatalog(registry: unknown) {
   const decoded = decodeModelsDevRegistry(registry);

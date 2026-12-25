@@ -16,7 +16,7 @@ import { z } from "zod";
 
 import { createLogger } from "@stanley2058/lilac-utils/logging";
 import { ModelCapability } from "@stanley2058/lilac-utils/model-capability";
-import { registryModelCatalog } from "@stanley2058/lilac-utils/model-catalog-schema";
+import type { ModelCatalog } from "@stanley2058/lilac-utils/model-catalog-schema";
 
 import {
   attachAutoCompaction,
@@ -69,7 +69,13 @@ async function chooseBoundary(params: {
   return { suffixStart: await chooseTail(params) };
 }
 
-const emptyCatalog = registryModelCatalog({});
+const emptyCatalog: ModelCatalog = {
+  providerIds: () => [],
+  provider: () => undefined,
+  model: () => undefined,
+  models: () => [],
+  modelIds: () => [],
+};
 
 function fakeModel(): LanguageModel {
   return {} as LanguageModel;
