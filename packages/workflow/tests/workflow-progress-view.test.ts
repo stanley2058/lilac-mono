@@ -23,6 +23,7 @@ import {
   workflowValueArtifactReferenceForTest,
 } from "./workflow-test-blob-store";
 import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
+import { pendingWait, replyMatch } from "./helpers/workflow-wait";
 
 const SOURCE_HASH = "a".repeat(64);
 const SCHEMA_HASH = "b".repeat(64);
@@ -467,29 +468,13 @@ describe("workflow progress view", () => {
       }
       expect(
         store.createWait(
-          {
+          pendingWait({
             runId: "run-internal",
             operationId: "wait",
-            state: "pending",
-            match: {
-              kind: "reply",
-              platform: "discord",
-              channelId: "channel-internal",
-              messageId: null,
-              fromUserId: "user-internal",
-            },
-            matchKey: "discord:channel-internal",
-            dueAt: null,
+            match: replyMatch({ channelId: "channel-internal", fromUserId: "user-internal" }),
             deadlineAt: 50_000,
-            resolverCursor: null,
-            result: null,
-            resolvedBy: null,
-            claimedBy: null,
-            claimedAt: null,
             createdAt: 2_004,
-            updatedAt: 2_004,
-            resolvedAt: null,
-          },
+          }),
           "engine",
         ),
       ).toBe(true);

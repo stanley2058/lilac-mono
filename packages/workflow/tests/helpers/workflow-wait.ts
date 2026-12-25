@@ -4,6 +4,42 @@ import type { WorkflowWait } from "../../src/workflow-domain";
 import { normalizeWorkflowResourcePolicy } from "../workflow-store-test-helpers";
 import { workflowArtifactReferenceForTest } from "../workflow-test-blob-store";
 
+export function replyMatch(
+  overrides: Partial<Extract<WorkflowWait["match"], { kind: "reply" }>> = {},
+): WorkflowWait["match"] {
+  return {
+    kind: "reply",
+    platform: "discord",
+    channelId: "channel-1",
+    messageId: null,
+    fromUserId: "user-1",
+    ...overrides,
+  };
+}
+
+export function pendingWait(
+  overrides: Partial<WorkflowWait> & Pick<WorkflowWait, "match">,
+): WorkflowWait {
+  const { match, dueAt = null, createdAt = 3 } = overrides;
+  return {
+    runId: "run-1",
+    operationId: "wait-1",
+    state: "pending",
+    matchKey: match.kind === "sleep" ? `sleep:${dueAt}` : `${match.platform}:${match.channelId}`,
+    dueAt,
+    deadlineAt: null,
+    resolverCursor: null,
+    result: null,
+    resolvedBy: null,
+    claimedBy: null,
+    claimedAt: null,
+    createdAt,
+    updatedAt: createdAt,
+    resolvedAt: null,
+    ...overrides,
+  };
+}
+
 export function createRunAndWait(
   store: DurableWorkflowStore,
   input: {

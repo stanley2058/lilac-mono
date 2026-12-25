@@ -18,6 +18,7 @@ import {
 import { workflowResolvedModelRequestSchema } from "../src/workflow-request-authority";
 import { workflowSourceArtifactReferenceForTest } from "./workflow-test-blob-store";
 import { operation, revision, run } from "./helpers/workflow-records";
+import { pendingWait } from "./helpers/workflow-wait";
 
 function emptyDbPath(label: string): string {
   return join(tmpdir(), `lilac-workflow-${label}-${crypto.randomUUID()}.sqlite`);
@@ -1245,23 +1246,13 @@ describe("workflow audit recovery invariants", () => {
          VALUES ('request', 'run-1', 'agent', 'session', 'discord', '{}', 1, 20, 20, 'epoch')`,
       );
       store.createWait(
-        {
+        pendingWait({
           runId: "run-1",
           operationId: "sleep",
-          state: "pending",
           match: { kind: "sleep" },
-          matchKey: "sleep:30",
           dueAt: 30,
-          deadlineAt: null,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
           createdAt: 20,
-          updatedAt: 20,
-          resolvedAt: null,
-        },
+        }),
         "ended",
       );
       store.createTrigger({
@@ -1331,23 +1322,13 @@ describe("workflow audit recovery invariants", () => {
       expect(() =>
         store.createOperationAndWait(
           { ...operation("run-1", "sleep"), kind: "wait" },
-          {
+          pendingWait({
             runId: "run-1",
             operationId: "sleep",
-            state: "pending",
             match: { kind: "sleep" },
-            matchKey: "sleep:30",
             dueAt: 30,
-            deadlineAt: null,
-            resolverCursor: null,
-            result: null,
-            resolvedBy: null,
-            claimedBy: null,
-            claimedAt: null,
             createdAt: 20,
-            updatedAt: 20,
-            resolvedAt: null,
-          },
+          }),
           "worker",
         ),
       ).toThrow();

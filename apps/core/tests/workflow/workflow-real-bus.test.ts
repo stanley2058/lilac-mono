@@ -19,6 +19,8 @@ import {
 } from "../../../../packages/workflow/tests/helpers/workflow-trigger";
 import {
   createRunAndWait,
+  pendingWait,
+  replyMatch,
   waitFor,
 } from "../../../../packages/workflow/tests/helpers/workflow-wait";
 import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
@@ -90,27 +92,10 @@ it("resolves a reply from Redis and resumes its persisted cursor after restart",
     createRunAndWait(store, {
       runId: `real-reply-${index}`,
       operationId: "reply",
-      wait: {
-        state: "pending",
-        match: {
-          kind: "reply",
-          platform: "discord",
-          channelId: "channel",
-          messageId: `anchor-${index}`,
-          fromUserId: "user-1",
-        },
-        matchKey: "discord:channel",
-        dueAt: null,
+      wait: pendingWait({
+        match: replyMatch({ messageId: `anchor-${index}`, channelId: "channel" }),
         deadlineAt: 1000,
-        resolverCursor: null,
-        result: null,
-        resolvedBy: null,
-        claimedBy: null,
-        claimedAt: null,
-        createdAt: 3,
-        updatedAt: 3,
-        resolvedAt: null,
-      },
+      }),
     });
   const publishReply = (index: number) =>
     f.bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {

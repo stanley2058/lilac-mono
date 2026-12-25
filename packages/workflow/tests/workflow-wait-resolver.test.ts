@@ -23,7 +23,7 @@ import { DurableWorkflowStore } from "../src/durable-workflow-store";
 import { shouldSuppressRouterForWorkflowReply } from "../src/workflow-router-suppression";
 import { WorkflowWaitResolver } from "../src/workflow-wait-resolver";
 import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
-import { createRunAndWait, waitFor } from "./helpers/workflow-wait";
+import { createRunAndWait, pendingWait, replyMatch, waitFor } from "./helpers/workflow-wait";
 class IdleRawBus implements RawBus {
   readonly subscribe = subscribeForTest;
   readonly retiredGroups: Array<{
@@ -285,21 +285,7 @@ describe("WorkflowWaitResolver", () => {
       createRunAndWait(store, {
         runId: "lease-lost-sleep",
         operationId: "sleep-1",
-        wait: {
-          state: "pending",
-          match: { kind: "sleep" },
-          matchKey: "sleep:100",
-          dueAt: 100,
-          deadlineAt: null,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
+        wait: pendingWait({ match: { kind: "sleep" }, dueAt: 100 }),
       });
       await resolver.start();
       expect(
@@ -479,27 +465,7 @@ describe("WorkflowWaitResolver", () => {
       createRunAndWait(store, {
         runId: "barrier-panic-run",
         operationId: "barrier-panic-wait",
-        wait: {
-          state: "pending",
-          match: {
-            kind: "reply",
-            platform: "discord",
-            channelId: "channel-1",
-            messageId: null,
-            fromUserId: "user-1",
-          },
-          matchKey: "discord:channel-1",
-          dueAt: null,
-          deadlineAt: 100,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
+        wait: pendingWait({ match: replyMatch(), deadlineAt: 100 }),
       });
       await resolver.start();
       now = 100;
@@ -634,27 +600,7 @@ describe("WorkflowWaitResolver", () => {
       createRunAndWait(store, {
         runId: "checkpoint-run",
         operationId: "checkpoint-wait",
-        wait: {
-          state: "pending",
-          match: {
-            kind: "reply",
-            platform: "discord",
-            channelId: "channel-1",
-            messageId: "anchor-1",
-            fromUserId: "user-1",
-          },
-          matchKey: "discord:channel-1",
-          dueAt: null,
-          deadlineAt: 20,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
+        wait: pendingWait({ match: replyMatch({ messageId: "anchor-1" }), deadlineAt: 20 }),
       });
       await first.start();
       await first.stop();
@@ -747,27 +693,7 @@ describe("WorkflowWaitResolver", () => {
       createRunAndWait(store, {
         runId: "reply-wait",
         operationId: "wait-1",
-        wait: {
-          state: "pending",
-          match: {
-            kind: "reply",
-            platform: "discord",
-            channelId: "channel-1",
-            messageId: "anchor-1",
-            fromUserId: "user-1",
-          },
-          matchKey: "discord:channel-1",
-          dueAt: null,
-          deadlineAt: 1000,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
+        wait: pendingWait({ match: replyMatch({ messageId: "anchor-1" }), deadlineAt: 1000 }),
       });
       expect(shouldSuppressRouterForWorkflowReply({ store, event, now: 10 }).suppress).toBe(true);
       const resolver = new WorkflowWaitResolver({
@@ -833,27 +759,7 @@ describe("WorkflowWaitResolver", () => {
       createRunAndWait(store, {
         runId: "exact-deadline",
         operationId: "wait-1",
-        wait: {
-          state: "pending",
-          match: {
-            kind: "reply",
-            platform: "discord",
-            channelId: "channel-1",
-            messageId: "anchor-1",
-            fromUserId: "user-1",
-          },
-          matchKey: "discord:channel-1",
-          dueAt: null,
-          deadlineAt: 100,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
+        wait: pendingWait({ match: replyMatch({ messageId: "anchor-1" }), deadlineAt: 100 }),
       });
       await resolver.start();
       await resolver.resolveAdapterEvent(event, "1-0");
@@ -885,46 +791,12 @@ describe("WorkflowWaitResolver", () => {
       createRunAndWait(store, {
         runId: "sleep-wait",
         operationId: "sleep-1",
-        wait: {
-          state: "pending",
-          match: { kind: "sleep" },
-          matchKey: "sleep:100",
-          dueAt: 100,
-          deadlineAt: null,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
+        wait: pendingWait({ match: { kind: "sleep" }, dueAt: 100 }),
       });
       createRunAndWait(store, {
         runId: "timeout-wait",
         operationId: "reply-2",
-        wait: {
-          state: "pending",
-          match: {
-            kind: "reply",
-            platform: "discord",
-            channelId: "channel-1",
-            messageId: null,
-            fromUserId: "user-1",
-          },
-          matchKey: "discord:channel-1",
-          dueAt: null,
-          deadlineAt: 90,
-          resolverCursor: null,
-          result: null,
-          resolvedBy: null,
-          claimedBy: null,
-          claimedAt: null,
-          createdAt: 3,
-          updatedAt: 3,
-          resolvedAt: null,
-        },
+        wait: pendingWait({ match: replyMatch(), deadlineAt: 90 }),
       });
       await resolver.start();
       await resolver.stop();
