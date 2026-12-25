@@ -186,6 +186,11 @@ return {id, tostring(deadline)}
 const ACQUIRE_REQUEST_PUBLICATION_CLAIM_SCRIPT = `
 local acquired = redis.call("SET", KEYS[1], ARGV[1], "PX", ARGV[2], "NX")
 if acquired then return 1 end
+-- ioredis sends the command again when its answer is lost. The claim then counts from this answer.
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  redis.call("SET", KEYS[1], ARGV[1], "PX", ARGV[2])
+  return 1
+end
 return 0
 `;
 

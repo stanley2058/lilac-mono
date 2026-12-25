@@ -2752,6 +2752,37 @@ describe("RedisStreamsBus", () => {
     await redis.quit();
   });
 
+  it("gives a claim to its owner when the command is repeated after a lost reply", async () => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const keyPrefix = `test:lilac-event-bus:${randomId("claim-repeated")}`;
+    const raw = createRedisStreamsBus({ redis, keyPrefix });
+    const requestDeliveryId = randomId("request-delivery");
+    const claimKey = `${keyPrefix}:v2:request-publication-claim:${requestDeliveryId}`;
+    const evaluate = redis.eval.bind(redis);
+    let replies = 0;
+    Reflect.set(redis, "eval", async (...args: Parameters<Redis["eval"]>) => {
+      await evaluate(...args);
+      replies += 1;
+      await redis.pexpire(claimKey, REQUEST_PUBLICATION_CLAIM_TTL_MS / 2);
+      return evaluate(...args);
+    });
+
+    try {
+      const acquisition = await raw.acquireRequestPublicationClaim(requestDeliveryId);
+      expect(replies).toBe(1);
+      if (acquisition.status !== "acquired") throw new Error("The owner did not get its claim");
+      expect(await redis.get(claimKey)).toBe(acquisition.claim.token);
+      expect(await redis.pttl(claimKey)).toBeGreaterThan(REQUEST_PUBLICATION_CLAIM_TTL_MS / 2);
+      expect(await raw.acquireRequestPublicationClaim(requestDeliveryId)).toEqual({
+        status: "contended",
+      });
+    } finally {
+      await raw.close();
+      await removeBusKeys(redis, keyPrefix);
+      redis.disconnect();
+    }
+  });
+
   it("reports absent and mismatch and only abandons an unpublished exact claim", async () => {
     const redis = new Redis(TEST_REDIS_URL);
     const keyPrefix = `test:lilac-event-bus:${randomId("request-claim-outcomes")}`;
