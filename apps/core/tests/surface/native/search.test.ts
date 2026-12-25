@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import {
   NativeSearchStore,
+  type NativeSearchHitRow,
   type NativeSearchInput,
 } from "@stanley2058/lilac-native-store/store-search";
 import { NativeSearchService } from "@stanley2058/lilac-surface-native/search";
@@ -46,6 +47,16 @@ function thread(userId: string, title: string, text: string) {
     })
     .unwrap();
   return { id: created.id, turnId: input.turnId! };
+}
+
+function readAround(
+  reader: NativeSearchStore,
+  userId: string,
+  hit: NativeSearchHitRow,
+  surrounding = 1,
+) {
+  const { threadId, turnId, messageId, ordinal } = hit;
+  return reader.readThread(userId, threadId, { turnId, messageId, ordinal, surrounding });
 }
 
 describe("native search authority", () => {
@@ -222,9 +233,10 @@ describe("native search authority", () => {
   test("share removal revokes content, metadata, and reads immediately", () => {
     const hidden = thread("alice", "secret", "needle");
     store.shareThread("owner", { threadId: hidden.id, userId: "bob", grant: "read" }).unwrap();
-    expect(messages.readThread("bob", hidden.id).unwrap().total).toBe(1);
+    const [hit] = messages.searchMessages("bob", { query: "needle", limit: 10 }).unwrap();
+    expect(readAround(messages, "bob", hit!).unwrap()).toHaveLength(1);
     store.shareThread("owner", { threadId: hidden.id, userId: "bob", grant: null }).unwrap();
-    expect(messages.readThread("bob", hidden.id).isErr()).toBe(true);
+    expect(readAround(messages, "bob", hit!).isErr()).toBe(true);
     expect(search.userMessages("bob", { query: "needle", limit: 10 }).unwrap()).toEqual([]);
   });
   test("agent data principal remains starter when owner edits", () => {
@@ -247,7 +259,7 @@ describe("native search authority", () => {
   });
   test("search uses current turn projection and excludes removed turns", () => {
     const origin = thread("alice", "origin", "needle");
-    expect(messages.readThread("alice", origin.id).unwrap().total).toBe(1);
+    expect(search.userMessages("alice", { query: "needle", limit: 10 }).unwrap()).toHaveLength(1);
     db.query("DELETE FROM native_records WHERE kind='turn' AND thread_id=?").run(origin.id);
     expect(search.userMessages("alice", { query: "needle", limit: 10 }).unwrap()).toEqual([]);
   });
@@ -322,11 +334,9 @@ describe("native search authority", () => {
     const shortTerms = messages.searchMessages("alice", { query: "go db", limit: 10 }).unwrap();
     expect(shortTerms.map((row) => row.text)).toEqual(["go check db"]);
 
-    const page = messages.readThread("alice", first.id, { offset: 2, limit: 2 }).unwrap();
-    expect(page.total).toBe(5);
-    expect(page.messages.map((row) => row.ordinal)).toEqual([2, 3]);
-    expect(page.startMessageId).toBe(titleOnly.at(-1)?.messageId ?? null);
-    expect(page.endMessageId).toBe(titleOnly[0]?.messageId ?? null);
+    const middle = titleOnly.find((row) => row.ordinal === 2)!;
+    const window = readAround(messages, "alice", middle).unwrap();
+    expect(window.map((row) => row.ordinal)).toEqual([1, 2, 3]);
 
     const disc = search.discovery("alice", { query: "deploy_marker_2", surrounding: 1 }).unwrap();
     expect(disc.groups).toHaveLength(1);
@@ -393,12 +403,12 @@ describe("native search authority", () => {
     expect(found("third_words")).toEqual(["third_words"]);
     expect(found("first_words")).toEqual([]);
     expect(indexed()).toEqual([{ text: "third_words" }]);
+    const [question] = messages.searchMessages("alice", { query: "question", limit: 1 }).unwrap();
     write("third_words", "fourth_words");
     expect(
-      messages
-        .readThread("alice", running.id)
+      readAround(messages, "alice", question!)
         .unwrap()
-        .messages.map((row) => row.text),
+        .map((row) => row.text),
     ).toEqual(["question", "fourth_words"]);
   });
 
@@ -516,7 +526,7 @@ describe("native search authority", () => {
     );
     const coldSearch = new NativeSearchStore({ db, store });
     db.run("DROP TABLE IF EXISTS temp.native_search_meta");
-    expect(coldSearch.readThread("alice", unicodeThread.id).unwrap().messages).toHaveLength(1);
+    expect(readAround(coldSearch, "alice", unicodeHits[0]!).unwrap()).toHaveLength(1);
     expect(
       coldSearch.searchMessages("alice", { query: "unrelated", limit: 10 }).unwrap(),
     ).toHaveLength(1);

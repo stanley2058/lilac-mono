@@ -3933,10 +3933,13 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           identity: { module: "packages/native-store/src/conversation-source.ts", exportName },
           category: "projection" as const,
         })),
-        ...["decodeSearchRows", "decodeSearchCount"].map((exportName) => ({
-          identity: { module: "packages/native-store/src/store-search.ts", exportName },
+        {
+          identity: {
+            module: "packages/native-store/src/store-search.ts",
+            exportName: "decodeSearchRows",
+          },
           category: "projection" as const,
-        })),
+        },
         ...["decodeMetricRequest", "decodeMetricResponse"].map((exportName) => ({
           identity: { module: "packages/surface-native/src/metrics.ts", exportName },
           category: "wire" as const,
@@ -4817,7 +4820,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         })),
         ...[
           "decodeSearchRows",
-          "decodeSearchCount",
           "NativeSearchStore.searchMessages",
           "NativeSearchStore.readThread",
         ].map((exportName) => ({

@@ -3,7 +3,6 @@ import { Result } from "better-result";
 import { z } from "zod";
 import { CorruptPersistedFields } from "@stanley2058/lilac-utils";
 import { NativeStore, nativeStoreTransaction, type NativeStoreResult } from "./store";
-import type { NativeThreadRecord } from "./codec";
 import { nativeFailure } from "./errors";
 
 const searchRowSchema = z.object({
@@ -46,6 +45,13 @@ export type NativeSearchInput = {
 type SearchReader =
   | { readonly kind: "user"; readonly role: string; readonly id: string }
   | { readonly kind: "memory" };
+
+type SearchHitWindow = {
+  readonly turnId: string;
+  readonly messageId: string;
+  readonly ordinal: number;
+  readonly surrounding: number;
+};
 
 type ReaderClause = { readonly sql: string; readonly values: readonly string[] };
 
@@ -417,23 +423,6 @@ function decodeSearchRows<Row>(rows: unknown[], schema: z.ZodType<Row>): NativeS
   return Result.ok(parsed.data);
 }
 
-function decodeSearchCount(row: unknown): NativeStoreResult<{
-  total: number;
-  startMessageId: string | null;
-  endMessageId: string | null;
-}> {
-  const parsed = z
-    .object({
-      total: z.number().int().nonnegative(),
-      startMessageId: z.string().nullable(),
-      endMessageId: z.string().nullable(),
-    })
-    .safeParse(row);
-  if (!parsed.success)
-    return Result.err(nativeFailure("sqlite", "Could not count thread messages"));
-  return Result.ok(parsed.data);
-}
-
 export class NativeSearchStore {
   constructor(private readonly params: { db: Database; store: NativeStore }) {}
 
@@ -462,7 +451,7 @@ export class NativeSearchStore {
 
   private readThreadAround(params: {
     threadId: string;
-    around: { turnId: string; messageId: string; ordinal: number; surrounding: number };
+    around: SearchHitWindow;
   }): NativeStoreResult<NativeSearchMessage[]> {
     const anchor = this.params.db
       .query<{ turn_position: number; msg_index: number }, [string, string, string]>(
@@ -686,25 +675,15 @@ export class NativeSearchStore {
     return decodeSearchRows(rows, searchHitRowSchema);
   }
 
+  /** Reads the messages around one that a search found. */
   readThread(
     userId: string,
     threadId: string,
-    input: {
-      offset?: number;
-      limit?: number;
-      around?: { turnId: string; messageId: string; ordinal: number; surrounding: number };
-      skipBounds?: boolean;
-    } = {},
-  ): NativeStoreResult<{
-    thread: NativeThreadRecord;
-    messages: NativeSearchMessage[];
-    total: number;
-    startMessageId: string | null;
-    endMessageId: string | null;
-  }> {
+    around: SearchHitWindow,
+  ): NativeStoreResult<NativeSearchMessage[]> {
     return nativeStoreTransaction(this.params.db, () =>
       Result.gen(function* () {
-        const thread = yield* this.params.store.authorizeThread(userId, threadId);
+        yield* this.params.store.authorizeThread(userId, threadId);
         const user = yield* this.params.store.getUser(userId);
         this.ensureSearchIndex();
 
@@ -713,77 +692,8 @@ export class NativeSearchStore {
             `SELECT 1 AS found FROM temp.native_search_threads t WHERE t.thread_id = ? AND ${THREAD_VISIBILITY_SQL} LIMIT 1`,
           )
           .get(threadId, user.role, user.id, user.id);
-
-        if (!visibleThread) {
-          return Result.ok({
-            thread,
-            messages: [],
-            total: 0,
-            startMessageId: null,
-            endMessageId: null,
-          });
-        }
-
-        const messages = input.around
-          ? yield* this.readThreadAround({ threadId, around: input.around })
-          : yield* decodeSearchRows(
-              this.params.db
-                .query(
-                  `SELECT
-                    page.threadId,
-                    page.title,
-                    page.turnId,
-                    page.messageId,
-                    page.text,
-                    page.authorId,
-                    page.createdAt,
-                    ? + row_number() OVER () - 1 AS ordinal
-                  FROM (
-                    SELECT
-                      s.thread_id AS threadId,
-                      t.title AS title,
-                      s.turn_id AS turnId,
-                      s.message_id AS messageId,
-                      s.text AS text,
-                      ${AUTHOR_EXPR_SQL} AS authorId,
-                      ${CREATED_AT_EXPR_SQL} AS createdAt
-                    FROM temp.native_search_messages s
-                    JOIN temp.native_search_threads t ON t.thread_id = s.thread_id
-                    WHERE s.thread_id = ?
-                    ORDER BY s.turn_position ASC, s.msg_index ASC
-                    LIMIT ? OFFSET ?
-                  ) page`,
-                )
-                .all(
-                  Math.max(0, input.offset ?? 0),
-                  threadId,
-                  Math.min(200, Math.max(1, input.limit ?? 50)),
-                  Math.max(0, input.offset ?? 0),
-                ),
-              searchRowSchema,
-            );
-
-        if (input.skipBounds) {
-          return Result.ok({
-            thread,
-            messages,
-            total: 0,
-            startMessageId: null,
-            endMessageId: null,
-          });
-        }
-
-        const bounds = yield* decodeSearchCount(
-          this.params.db
-            .query(
-              `SELECT
-                (SELECT COUNT(*) FROM temp.native_search_messages WHERE thread_id = ?) AS total,
-                (SELECT message_id FROM temp.native_search_messages WHERE thread_id = ? ORDER BY turn_position ASC, msg_index ASC LIMIT 1) AS startMessageId,
-                (SELECT message_id FROM temp.native_search_messages WHERE thread_id = ? ORDER BY turn_position DESC, msg_index DESC LIMIT 1) AS endMessageId`,
-            )
-            .get(threadId, threadId, threadId),
-        );
-        return Result.ok({ thread, messages, ...bounds });
+        if (!visibleThread) return Result.ok([]);
+        return this.readThreadAround({ threadId, around });
       }, this),
     );
   }

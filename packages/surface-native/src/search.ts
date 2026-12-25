@@ -215,17 +215,12 @@ export class NativeSearchService {
           };
           const context =
             groupBy === "origin" && surrounding > 0
-              ? (yield* this.params.searchStore.readThread(userId, row.threadId, {
-                  offset: Math.max(0, row.ordinal - surrounding),
-                  limit: surrounding * 2 + 1,
-                  around: {
-                    turnId: row.turnId,
-                    messageId: row.messageId,
-                    ordinal: row.ordinal,
-                    surrounding,
-                  },
-                  skipBounds: true,
-                })).messages
+              ? yield* this.params.searchStore.readThread(userId, row.threadId, {
+                  turnId: row.turnId,
+                  messageId: row.messageId,
+                  ordinal: row.ordinal,
+                  surrounding,
+                })
               : [row];
           const entries: DiscoverySearchResult["groups"][number]["entries"][number] = [];
           for (const message of context) {
