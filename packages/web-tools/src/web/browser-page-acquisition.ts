@@ -168,6 +168,9 @@ export class DefaultBrowserPageAcquisition implements BrowserPageAcquisition {
     this.browserInit = this.launchBrowser()
       .then((context) => {
         this.browserContext = context;
+        context.browser.once("disconnected", () => {
+          if (this.browserContext === context) this.browserContext = null;
+        });
         return context;
       })
       .finally(() => {
