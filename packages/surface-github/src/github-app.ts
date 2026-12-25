@@ -190,13 +190,3 @@ export async function readGithubAppPrivateKeyPemResult(
     return Result.ok(raw);
   });
 }
-
-export async function readGithubAppPrivateKeyPem(secret: GithubAppSecret): Promise<string> {
-  const loaded = await readGithubAppPrivateKeyPemResult(secret);
-  return loaded.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
-}

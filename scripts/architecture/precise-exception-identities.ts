@@ -40,28 +40,8 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["packages/surface-github/src/github-api.ts", "captureGithubApiExternal", "signal"],
   ["packages/surface-github/src/github-app-token.ts", "captureGithubAppAuth", "signal"],
   ["packages/surface-github/src/github-app.ts", "captureGithubAppFs", "signal"],
-  [
-    "packages/surface-github/src/github-app.ts",
-    "readGithubAppPrivateKeyPem.err.<callback>",
-    "signal",
-  ],
   ["packages/surface-github/src/github-app.ts", "readGithubAppSecret.err.<callback>", "signal"],
   ["packages/surface-github/src/github-auth.ts", "captureGithubAuthExternal", "signal"],
-  [
-    "packages/surface-github/src/github-auth.ts",
-    "getGithubViewerLoginOrThrow.err.<callback>",
-    "signal",
-  ],
-  [
-    "packages/surface-github/src/github-auth.ts",
-    "getPreferredGithubAuthOrThrow.err.<callback>",
-    "signal",
-  ],
-  [
-    "packages/surface-github/src/github-auth.ts",
-    "getPreferredGithubAuthOrThrow.ok.<callback>",
-    "signal",
-  ],
   ["packages/surface-contracts/src/github/github-ids.ts", "parseGithubSessionId", "signal"],
   ["packages/surface-github/src/github-user-token.ts", "captureGithubUserTokenFs", "signal"],
   [

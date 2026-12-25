@@ -22,7 +22,7 @@ const viewerLoginPending = new Map<string, Promise<ResultType<string, GithubAuth
 const githubViewerSchema = z.object({ login: z.string().min(1) });
 
 export class GithubAuthFailed extends TaggedError("GithubAuthFailed")<{
-  readonly operation: "read-user" | "read-app" | "mint-app-token" | "viewer" | "resolve";
+  readonly operation: "read-user" | "read-app" | "mint-app-token" | "viewer";
   readonly cause?: unknown;
   readonly message: string;
 }> {}
@@ -149,19 +149,6 @@ export async function getGithubViewerLoginResult(input: {
   });
 }
 
-export async function getGithubViewerLoginOrThrow(input: {
-  apiBaseUrl: string;
-  token: string;
-}): Promise<string> {
-  const resolved = await getGithubViewerLoginResult(input);
-  return resolved.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
-}
-
 export async function getGithubViewerLoginOrNull(input: {
   apiBaseUrl: string;
   token: string;
@@ -267,25 +254,6 @@ export async function getPreferredGithubAuthOrNull(params: {
 }): Promise<GithubResolvedAuth | null> {
   const resolved = await getPreferredGithubAuthResult(params);
   return resolved.match({ ok: (value) => value, err: () => null });
-}
-
-export async function getPreferredGithubAuthOrThrow(params: {
-  dataDir: string;
-}): Promise<GithubResolvedAuth> {
-  const resolved = await getPreferredGithubAuthResult(params);
-  return resolved.match({
-    err: (error) => () => {
-      throw error;
-    },
-    ok: (value) => () => {
-      if (value) return value;
-      throw new GithubAuthFailed({
-        operation: "resolve",
-        message:
-          "GitHub auth not configured. Configure outbound user auth (onboarding.github_user_token mode=configure) or GitHub App auth (onboarding.github_app mode=configure).",
-      });
-    },
-  })();
 }
 
 export async function getGithubUserLoginOrNull(params: {

@@ -593,10 +593,6 @@ export async function getGithubUserLoginOrNull(): Promise<string | null> {
   return await getGithubUserLoginFromAuth({ dataDir: env.dataDir });
 }
 
-export async function getConfiguredGithubAppIdOrNull(): Promise<number | null> {
-  return (await readGithubAppSecret(env.dataDir))?.appId ?? null;
-}
-
 export async function getPreferredGithubActorLoginOrNull(): Promise<string | null> {
   const auth = await getPreferredGithubAuthOrNull({ dataDir: env.dataDir });
   if (!auth) return null;

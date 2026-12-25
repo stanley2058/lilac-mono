@@ -3,7 +3,7 @@ import fs, { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { getGithubEnvForBash, getGithubViewerLoginOrThrow } from "../src/github-auth";
+import { getGithubEnvForBash, getGithubViewerLoginOrNull } from "../src/github-auth";
 import { writeGithubAppSecret } from "../src/github-app";
 import {
   clearGithubUserTokenSecret,
@@ -153,10 +153,10 @@ describe("github user token secret", () => {
       });
 
       await expect(
-        getGithubViewerLoginOrThrow({ apiBaseUrl: "https://api.github.test", token }),
-      ).rejects.toThrow();
+        getGithubViewerLoginOrNull({ apiBaseUrl: "https://api.github.test", token }),
+      ).resolves.toBeNull();
       await expect(
-        getGithubViewerLoginOrThrow({ apiBaseUrl: "https://api.github.test", token }),
+        getGithubViewerLoginOrNull({ apiBaseUrl: "https://api.github.test", token }),
       ).resolves.toBe("Recovered-Owner");
       expect(calls).toBe(2);
     }
