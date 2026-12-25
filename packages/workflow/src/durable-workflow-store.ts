@@ -334,7 +334,6 @@ export type OrphanedLiveParentRun = {
 
 export type DurableWorkflowStoreOptions = {
   readonly onPersistenceDiagnostic?: (diagnostic: WorkflowPersistenceDiagnostic) => void;
-  readonly deferStartupRecovery?: boolean;
   readonly testHooks?: {
     readonly afterSurfaceActionStateChange?: () => void;
   };
@@ -358,7 +357,6 @@ export class DurableWorkflowStore {
   private readonly options: DurableWorkflowStoreOptions;
   private readonly pendingPersistenceDiagnostics: WorkflowPersistenceDiagnostic[] = [];
   private persistenceDiagnosticFlushQueued = false;
-  private startupRecoveryInitialized = false;
 
   constructor(dbPath?: string, options: DurableWorkflowStoreOptions = {}) {
     this.options = options;
@@ -366,13 +364,6 @@ export class DurableWorkflowStore {
     configureSqliteConnection(this.db);
     this.db.run("PRAGMA foreign_keys = ON");
     adaptWorkflowMigrationResultToStartupHost(applyWorkflowSchemaMigrations(this.db));
-    if (options.deferStartupRecovery !== true) this.initializeStartupRecovery();
-  }
-
-  initializeStartupRecovery(): void {
-    if (this.startupRecoveryInitialized) return;
-    this.quarantineAndPauseLegacyResolvedReceipts(Date.now());
-    this.startupRecoveryInitialized = true;
   }
 
   /**
@@ -681,60 +672,6 @@ export class DurableWorkflowStore {
         this.db.run("DELETE FROM workflow_artifacts WHERE artifact_id = ?", [artifactId]);
         return Result.ok(reference);
       });
-    });
-  }
-
-  private quarantineAndPauseLegacyResolvedReceipts(now: number): void {
-    runWorkflowTransactionForStoreHost(this.db, "quarantine-legacy-receipts", () => {
-      this.db.run(
-        `INSERT OR IGNORE INTO workflow_request_terminal_receipt_quarantine (
-           request_id, run_id, operation_id, dispatch_epoch, state, detail, created_at,
-           quarantine_reason, quarantined_at
-         )
-         SELECT request_id, run_id, operation_id, dispatch_epoch, state, detail, created_at,
-           'legacy_resolved_receipt_missing_payload', ?
-         FROM workflow_request_terminal_receipts
-         WHERE state = 'resolved' AND output_json IS NULL AND result_artifact_id IS NULL`,
-        [now],
-      );
-      this.db.run(
-        `DELETE FROM workflow_request_terminal_receipts
-         WHERE state = 'resolved' AND output_json IS NULL AND result_artifact_id IS NULL`,
-      );
-      this.db.run(
-        `UPDATE workflow_operations
-         SET state = 'blocked', error = ?,
-            claimed_by = NULL, claimed_at = NULL, updated_at = ?
-         WHERE state IN ('queued', 'dispatched', 'running')
-           AND EXISTS (
-             SELECT 1 FROM workflow_request_terminal_receipt_quarantine quarantine
-             WHERE quarantine.run_id = workflow_operations.run_id
-               AND quarantine.operation_id = workflow_operations.operation_id
-           )`,
-        [WORKFLOW_MANUAL_RECONCILIATION_DETAIL, now],
-      );
-      this.db.run(
-        `UPDATE workflow_request_dispatches
-         SET active = 0, updated_at = ?
-         WHERE active = 1 AND EXISTS (
-           SELECT 1 FROM workflow_request_terminal_receipt_quarantine quarantine
-           WHERE quarantine.run_id = workflow_request_dispatches.run_id
-             AND quarantine.operation_id = workflow_request_dispatches.operation_id
-         )`,
-        [now],
-      );
-      this.db.run(
-        `UPDATE workflow_runs
-         SET state = 'paused',
-            terminal_detail = ?,
-            claimed_by = NULL, claimed_at = NULL, updated_at = ?
-         WHERE state NOT IN ('paused', 'succeeded', 'failed', 'rejected', 'cancelled')
-           AND EXISTS (
-             SELECT 1 FROM workflow_request_terminal_receipt_quarantine quarantine
-             WHERE quarantine.run_id = workflow_runs.run_id
-           )`,
-        [WORKFLOW_MANUAL_RECONCILIATION_DETAIL, now],
-      );
     });
   }
 
@@ -2260,13 +2197,6 @@ export class DurableWorkflowStore {
       return null;
     }
     return runWorkflowTransactionForStoreHost(this.db, "authorize-agent-dispatch", () => {
-      const quarantined = this.db
-        .query(
-          `SELECT 1 FROM workflow_request_terminal_receipt_quarantine
-           WHERE run_id = ? AND operation_id = ? LIMIT 1`,
-        )
-        .get(input.runId, input.operationId);
-      if (quarantined) return null;
       const terminalReceipt = this.db
         .query(
           `SELECT 1 FROM workflow_request_terminal_receipts
@@ -2658,11 +2588,6 @@ export class DurableWorkflowStore {
             AND NOT EXISTS (
               SELECT 1 FROM workflow_request_terminal_receipts
               WHERE workflow_request_terminal_receipts.request_id = workflow_request_dispatches.request_id
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM workflow_request_terminal_receipt_quarantine quarantine
-              WHERE quarantine.run_id = workflow_request_dispatches.run_id
-                AND quarantine.operation_id = workflow_request_dispatches.operation_id
             )
            AND EXISTS (
              SELECT 1 FROM workflow_runs

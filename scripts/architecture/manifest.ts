@@ -2903,7 +2903,8 @@ const CORE_THREAD_PERSISTED_CODECS = [
       module: "packages/conversation-memory/src/thread-summary-persistence-codec.ts",
       exportName: "conversationThreadSummaryRowCodecCases",
     },
-    provenance: ["current", "migrated", "missing-defaulted"],
+    provenance: ["current", "missing-defaulted"],
+    legacyOutcome: "rejected",
   },
 ] as const satisfies readonly PersistedCodecRegistration[];
 
@@ -3316,13 +3317,8 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     module: "packages/workflow/src/workflow-migrations.ts",
     exportName: "applyWorkflowSchemaMigrations",
   },
-  {
-    module: "packages/workflow/src/workflow-migrations.ts",
-    exportName: "applyWorkflowBlobStorageSchema26Migration",
-  },
   ...[
     "SqliteQuestionStore.create",
-    "SqliteQuestionStore.migrateDiscordSchema",
     "SqliteQuestionStore.replaceTokens",
     "SqliteQuestionStore.applyAnswer",
     "SqliteQuestionStore.interruptPending",
@@ -3330,15 +3326,12 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     module: "packages/request-delivery/src/question-store.ts",
     exportName,
   })),
-  ...[
-    "SqliteJobStore.migratePlatformSchema",
-    "SqliteJobStore.reserve",
-    "SqliteJobStore.finish",
-    "SqliteJobStore.claimWake",
-  ].map((exportName) => ({
-    module: "packages/execution/src/jobs/job-store.ts",
-    exportName,
-  })),
+  ...["SqliteJobStore.reserve", "SqliteJobStore.finish", "SqliteJobStore.claimWake"].map(
+    (exportName) => ({
+      module: "packages/execution/src/jobs/job-store.ts",
+      exportName,
+    }),
+  ),
 ].map((identity): SqliteTransactionConsumerRegistration => ({
   identity,
   adapter: UTILS_SQLITE_TRANSACTION_ADAPTER_IDENTITY,
@@ -4265,13 +4258,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           },
           category: "persistence" as const,
         })),
-        {
-          identity: {
-            module: "packages/workflow/src/workflow-migrations.ts",
-            exportName: "decodeStagedWorkflowArtifactReference",
-          },
-          category: "persistence",
-        },
         {
           identity: {
             module: "packages/mcp/src/config-file.ts",
@@ -5248,7 +5234,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "acquireLeaseResult",
           "startWorkflowWaitSubscriptionResult",
           "captureWorkflowWaitResolverTrim",
-          "captureWorkflowWaitResolverConsumerGroupRetirement",
           "failWorkflowWaitResolverActivation",
           "activateSubscriptionResult",
           "recoverSubscriptionResult",
@@ -5421,7 +5406,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "004c50eab5554de3d37d1f77d0ca012e06453a48344f4d159636f00c1ab181d0";
+  "01b5d40f6cde2a7f555cebf8fb7dbd89a670e8d4e3a5794db9bded58c8c91c43";
 
 export const architectureManifest = {
   version: 1,

@@ -1156,18 +1156,6 @@ export class ConversationThreadStore {
     return this.hasSurfaceDb;
   }
 
-  private tableHasColumn(
-    tableName:
-      | "conversation_index_v3"
-      | "conversation_threads"
-      | "conversation_thread_summaries"
-      | "conversation_thread_facets",
-    columnName: string,
-  ): boolean {
-    const rows = this.db.query(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
-    return rows.some((row) => row.name === columnName);
-  }
-
   private reportPersistenceError(error: PersistedDataError): void {
     this.onPersistenceDiagnostic({
       table: "conversation_thread_summaries",
@@ -1181,11 +1169,14 @@ export class ConversationThreadStore {
   private migrate(): void {
     const reset = this.db.transaction(() => {
       const current = this.db
-        .query("SELECT name FROM sqlite_master WHERE name='conversation_index_v3'")
+        .query(
+          "SELECT 1 FROM pragma_table_info('conversation_index_v3') WHERE name='discord_rebuild_pending'",
+        )
         .get();
       if (current) return;
       for (const table of [
         "conversation_index_v2",
+        "conversation_index_v3",
         "conversation_thread_facets_fts",
         "conversation_thread_embeddings",
         "conversation_thread_facets",
@@ -1200,13 +1191,6 @@ export class ConversationThreadStore {
       this.db.run("INSERT INTO conversation_index_v3 VALUES (3, 1)");
     });
     reset();
-    // A marker written before the rebuild flag existed belongs to an index that was never rebuilt.
-    if (!this.tableHasColumn("conversation_index_v3", "discord_rebuild_pending")) {
-      this.db.run(
-        "ALTER TABLE conversation_index_v3 ADD COLUMN discord_rebuild_pending INTEGER NOT NULL DEFAULT 1",
-      );
-    }
-
     this.db.run(`
       CREATE TABLE IF NOT EXISTS conversation_threads (
         thread_id TEXT PRIMARY KEY,
@@ -1241,27 +1225,6 @@ export class ConversationThreadStore {
       CREATE INDEX IF NOT EXISTS idx_conversation_threads_updated_at
       ON conversation_threads(updated_at ASC);
     `);
-
-    if (!this.tableHasColumn("conversation_threads", "summary_prompt_context_hash")) {
-      this.db.run(`
-        ALTER TABLE conversation_threads
-        ADD COLUMN summary_prompt_context_hash TEXT;
-      `);
-    }
-
-    if (!this.tableHasColumn("conversation_threads", "maintenance_attempted_at")) {
-      this.db.run(`
-        ALTER TABLE conversation_threads
-        ADD COLUMN maintenance_attempted_at INTEGER;
-      `);
-    }
-
-    if (!this.tableHasColumn("conversation_threads", "maintenance_retry_after")) {
-      this.db.run(`
-        ALTER TABLE conversation_threads
-        ADD COLUMN maintenance_retry_after INTEGER;
-      `);
-    }
 
     this.db.run(`
       CREATE TABLE IF NOT EXISTS conversation_thread_messages (
@@ -1303,41 +1266,6 @@ export class ConversationThreadStore {
       );
     `);
 
-    if (!this.tableHasColumn("conversation_thread_summaries", "summary_format_version")) {
-      this.db.run(`
-        ALTER TABLE conversation_thread_summaries
-        ADD COLUMN summary_format_version INTEGER;
-      `);
-    }
-
-    if (!this.tableHasColumn("conversation_thread_summaries", "importance")) {
-      this.db.run(`
-        ALTER TABLE conversation_thread_summaries
-        ADD COLUMN importance TEXT NOT NULL DEFAULT 'medium';
-      `);
-    }
-
-    if (!this.tableHasColumn("conversation_thread_summaries", "retrieval_hints_json")) {
-      this.db.run(`
-        ALTER TABLE conversation_thread_summaries
-        ADD COLUMN retrieval_hints_json TEXT NOT NULL DEFAULT '[]';
-      `);
-    }
-
-    if (!this.tableHasColumn("conversation_thread_summaries", "importance_reasons_json")) {
-      this.db.run(`
-        ALTER TABLE conversation_thread_summaries
-        ADD COLUMN importance_reasons_json TEXT NOT NULL DEFAULT '[]';
-      `);
-    }
-
-    if (!this.tableHasColumn("conversation_thread_summaries", "aboutness_json")) {
-      this.db.run(`
-        ALTER TABLE conversation_thread_summaries
-        ADD COLUMN aboutness_json TEXT NOT NULL DEFAULT '{}';
-      `);
-    }
-
     this.db.run(`
       CREATE TABLE IF NOT EXISTS conversation_thread_facets (
         thread_id TEXT NOT NULL,
@@ -1348,13 +1276,6 @@ export class ConversationThreadStore {
         PRIMARY KEY (thread_id, entry_ordinal, facet)
       );
     `);
-
-    if (this.tableHasColumn("conversation_thread_facets", "weight")) {
-      this.db.run(`
-        ALTER TABLE conversation_thread_facets
-        DROP COLUMN weight;
-      `);
-    }
 
     this.db.run(`
       CREATE VIRTUAL TABLE IF NOT EXISTS conversation_thread_facets_fts

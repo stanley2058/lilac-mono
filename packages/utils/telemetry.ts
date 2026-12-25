@@ -279,7 +279,6 @@ const ALLOWED_ERROR_IDENTIFIERS: ReadonlySet<string> = new Set([
   "ConversationThreadSummarizationRuntimeError",
   "ConversationThreadSummarizationTransportError",
   "AttachmentOutputLifecycleError",
-  "AgentRunJournalMigrationFailure",
   "OpenObserveTimeout",
   "OpenObserveRequestFailed",
   "OpenObserveHttpFailed",

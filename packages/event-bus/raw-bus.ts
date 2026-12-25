@@ -89,11 +89,5 @@ export interface RawBus {
   /** Reclaim entries older than a durable tail checkpoint and every durable group frontier. */
   trimBeforeCheckpoint?(topic: Topic, checkpoint: Cursor, safetyMargin: number): Promise<number>;
 
-  retireConsumerGroup?(
-    topic: Topic,
-    group: string,
-    confirmSingleVersionRollout: boolean,
-  ): Promise<"absent" | "destroyed">;
-
   close(): Promise<void>;
 }

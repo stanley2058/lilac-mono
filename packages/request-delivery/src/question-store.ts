@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { classifyBunSqliteError, runBunSqliteTransaction } from "@stanley2058/lilac-utils";
+import { requireSupportedTable } from "@stanley2058/lilac-utils/sqlite";
 import { Result, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
@@ -213,7 +214,13 @@ export class SqliteQuestionStore {
       CREATE INDEX IF NOT EXISTS agent_question_tokens_call_idx
         ON agent_question_tokens(question_call_id, question_index);
     `);
-    adaptToolResultToHost(this.migrateDiscordSchema());
+    adaptToolResultToHost(
+      requireSupportedTable(this.#database, {
+        file: "request-delivery.db",
+        table: "agent_question_calls",
+        definition: "platform IN ('discord', 'native')",
+      }),
+    );
     this.#database.run(
       "CREATE INDEX IF NOT EXISTS agent_question_calls_request_idx ON agent_question_calls(request_id, mode)",
     );
@@ -228,62 +235,6 @@ export class SqliteQuestionStore {
         .all(requestId),
     );
     return rows.andThen((values) => Result.all(values.map(decodeQuestionCallRow)));
-  }
-
-  private migrateDiscordSchema(): ResultType<void, QuestionStoreError> {
-    return runBunSqliteTransaction(
-      this.#database,
-      () => {
-        const schema = this.#database
-          .query<{ sql: string }, []>(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name='agent_question_calls'",
-          )
-          .get();
-        if (!schema || !schema.sql.includes("platform = 'discord'")) return Result.ok(undefined);
-        this.#database.run(
-          "CREATE TEMP TABLE question_tokens_backup AS SELECT * FROM agent_question_tokens",
-        );
-        this.#database.run("DROP TABLE agent_question_tokens");
-        this.#database.run(
-          "ALTER TABLE agent_question_calls RENAME TO agent_question_calls_legacy",
-        );
-        this.#database.run(
-          schema.sql
-            .replace("platform = 'discord'", "platform IN ('discord', 'native')")
-            .replace("'cancelled', 'interrupted'", "'cancelled', 'interrupted', 'expired'"),
-        );
-        this.#database.run(
-          "INSERT INTO agent_question_calls SELECT * FROM agent_question_calls_legacy",
-        );
-        this.#database.run(
-          "ALTER TABLE agent_question_calls ADD COLUMN mode TEXT NOT NULL DEFAULT 'sync' CHECK (mode IN ('sync', 'deferred'))",
-        );
-        this.#database.run("DROP TABLE agent_question_calls_legacy");
-        this.#database.run(`CREATE TABLE agent_question_tokens (
-        token_sha256 TEXT PRIMARY KEY NOT NULL,
-        question_call_id TEXT NOT NULL REFERENCES agent_question_calls(question_call_id) ON DELETE CASCADE,
-        question_index INTEGER NOT NULL,
-        kind TEXT NOT NULL CHECK (kind IN ('option', 'custom')),
-        option_index INTEGER,
-        created_at INTEGER NOT NULL
-      ) STRICT`);
-        this.#database.run(
-          `INSERT INTO agent_question_tokens (
-            token_sha256, question_call_id, question_index, kind, option_index, created_at
-          ) SELECT token_sha256, question_call_id, question_index, kind, option_index, created_at
-            FROM question_tokens_backup`,
-        );
-        this.#database.run("DROP TABLE question_tokens_backup");
-        this.#database.run(
-          "CREATE INDEX agent_question_calls_pending_idx ON agent_question_calls(state, created_at)",
-        );
-        this.#database.run(
-          "CREATE INDEX agent_question_tokens_call_idx ON agent_question_tokens(question_call_id, question_index)",
-        );
-        return Result.ok(undefined);
-      },
-      (cause) => storeFailure("migrate-discord-schema", cause),
-    );
   }
 
   close(): void {

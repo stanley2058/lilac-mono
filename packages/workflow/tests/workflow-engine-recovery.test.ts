@@ -1538,7 +1538,6 @@ describe("WorkflowEngine", () => {
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "test-engine-waits",
       now: () => now,
       pollMs: 1000000,
     });
@@ -1624,7 +1623,6 @@ describe("WorkflowEngine", () => {
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "test-reply-restart-resolver",
       now: () => 20,
       pollMs: 5,
     });

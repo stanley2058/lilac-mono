@@ -732,83 +732,14 @@ function buildDeferredSubagentDisplay(completion: WorkflowLiveParentCompletion):
   return `subagent (${completion.profile}; ${completion.status})`;
 }
 
-function hasToolResult(messages: readonly ModelMessage[], toolCallId: string): boolean {
-  return messages.some(
-    (message) =>
-      message.role === "tool" &&
-      message.content.some((part) => part.type === "tool-result" && part.toolCallId === toolCallId),
-  );
-}
-
 function hasDeferredSubagentWorkflowResult(
   messages: readonly ModelMessage[],
   workflowRunId: string,
 ): boolean {
-  for (const message of messages) {
+  return messages.some((message) => {
     const generated = generatedMessageMetadata(message);
-    if (generated?.kind === "subagent_completion" && generated.id === workflowRunId) return true;
-    if (message.role !== "tool") continue;
-    for (const part of message.content) {
-      if (
-        part.type === "tool-result" &&
-        part.toolName === "subagent_result" &&
-        part.output.type === "json" &&
-        isRecord(part.output.value) &&
-        part.output.value["workflowRunId"] === workflowRunId
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function hasConsumedDeferredSubagentResult(
-  messages: readonly ModelMessage[],
-  completion: Pick<WorkflowLiveParentCompletion, "runId">,
-): boolean {
-  return hasDeferredSubagentWorkflowResult(messages, completion.runId);
-}
-
-export function hasDeferredSubagentResult(
-  messages: readonly ModelMessage[],
-  completion: Pick<WorkflowLiveParentCompletion, "runId" | "childRequestId">,
-): boolean {
-  return (
-    hasDeferredSubagentWorkflowResult(messages, completion.runId) ||
-    hasToolResult(messages, buildSubagentResultToolCallId(completion.runId)) ||
-    hasToolResult(messages, buildSubagentResultToolCallId(completion.childRequestId))
-  );
-}
-
-function closeLegacyDeferredSubagentCalls(
-  messages: readonly ModelMessage[],
-  runId: string,
-): ModelMessage[] {
-  const closures: ModelMessage[] = [];
-  for (const message of messages) {
-    if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
-    for (const part of message.content) {
-      if (part.type !== "tool-call" || part.toolName !== "subagent_result") continue;
-      if (!isRecord(part.input) || part.input["workflowRunId"] !== runId) continue;
-      if (hasToolResult(messages, part.toolCallId)) continue;
-      closures.push({
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolName: part.toolName,
-            toolCallId: part.toolCallId,
-            output: {
-              type: "text",
-              value: "Completion delivered in the following generated user message.",
-            },
-          },
-        ],
-      });
-    }
-  }
-  return closures;
+    return generated?.kind === "subagent_completion" && generated.id === workflowRunId;
+  });
 }
 
 export function planDeferredSubagentBoundary(input: {
@@ -821,16 +752,15 @@ export function planDeferredSubagentBoundary(input: {
   forceNextTurn: boolean;
 } {
   const consumedRunIds = input.completions
-    .filter((completion) => hasConsumedDeferredSubagentResult(input.modelInputMessages, completion))
+    .filter((completion) =>
+      hasDeferredSubagentWorkflowResult(input.modelInputMessages, completion.runId),
+    )
     .map((completion) => completion.runId);
   const consumed = new Set(consumedRunIds);
   const unconsumed = input.completions.filter((completion) => !consumed.has(completion.runId));
   const append = unconsumed.flatMap((completion) => {
     if (hasDeferredSubagentWorkflowResult(input.canonicalMessages, completion.runId)) return [];
-    return [
-      ...closeLegacyDeferredSubagentCalls(input.canonicalMessages, completion.runId),
-      ...buildDeferredSubagentResultMessages(completion),
-    ];
+    return buildDeferredSubagentResultMessages(completion);
   });
 
   return {
@@ -5645,7 +5575,7 @@ export async function startBusAgentRunner(params: {
             const pendingIdentities = parentSession.listPendingIdentities();
             const consumedBeforeMaterialization = pendingIdentities
               .filter((identity) =>
-                hasConsumedDeferredSubagentResult(input.modelInputMessages, identity),
+                hasDeferredSubagentWorkflowResult(input.modelInputMessages, identity.runId),
               )
               .map((identity) => identity.runId);
             if (consumedBeforeMaterialization.length > 0) {

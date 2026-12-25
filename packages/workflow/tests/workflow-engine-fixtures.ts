@@ -103,9 +103,6 @@ export class CapturingRawBus implements RawBus {
   async trimBeforeCheckpoint() {
     return 0;
   }
-  async retireConsumerGroup() {
-    return "absent" as const;
-  }
   async close() {}
 }
 export class LiveCapturingRawBus implements RawBus {
@@ -146,9 +143,6 @@ export class LiveCapturingRawBus implements RawBus {
   }
   async trimBeforeCheckpoint() {
     return 0;
-  }
-  async retireConsumerGroup() {
-    return "absent" as const;
   }
   async close() {
     this.subscriptions.clear();

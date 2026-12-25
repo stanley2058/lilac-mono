@@ -1441,13 +1441,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   }
 
   private migrate() {
-    migrateTranscriptSchema(this.db, {
-      reportPersistenceError: (error) => this.reportPersistenceError(error),
-      findCorePrimaryTerminalRequestId: (binding) => this.findCorePrimaryTerminalRequestId(binding),
-      ensureTranscriptOwnedBlob: (reference) => this.ensureTranscriptOwnedBlob(reference),
-      replaceTranscriptBlobReferences: (requestId, references) =>
-        this.replaceTranscriptBlobReferences(requestId, references),
-    });
+    migrateTranscriptSchema(this.db, (error) => this.reportPersistenceError(error));
   }
 
   saveRequestTranscript(input: {
@@ -5420,68 +5414,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       }
       return Result.ok(transcript);
     }, this);
-  }
-
-  private findCorePrimaryTerminalRequestId(binding: CorePrimaryClaudeBindingRow): string | null {
-    const decodedBindingResult = decodeCorePrimaryClaudeBinding({
-      ...binding,
-      terminal_request_id: binding.terminal_request_id ?? "legacy-terminal-candidate",
-    });
-    const decodedBinding = decodedBindingResult.match({ ok: (value) => value, err: () => null });
-    if (!decodedBinding) return null;
-    const candidates = new Set<string>();
-    const attemptRows = this.db
-      .query<
-        { terminal_request_id: string },
-        [string, string, string, string, number, number, string, number]
-      >(
-        `SELECT terminal_request_id FROM core_primary_claude_attempts
-         WHERE request_client = ? AND session_id = ? AND provider_id = ?
-           AND state = 'succeeded' AND terminal_request_id IS NOT NULL
-           AND candidate_session_id = ? AND terminal_lineage_version = ?
-           AND terminal_atom_count = ? AND terminal_prefix_digest = ?
-           AND terminal_canonical_message_count = ?
-         ORDER BY updated_ts DESC, rowid DESC`,
-      )
-      .all(
-        binding.request_client,
-        binding.session_id,
-        binding.provider_id,
-        binding.claude_session_id,
-        binding.lineage_version,
-        binding.atom_count,
-        binding.prefix_digest,
-        binding.canonical_message_count,
-      );
-    for (const row of attemptRows) candidates.add(row.terminal_request_id);
-
-    const durableRows = this.db
-      .query<{ request_id: string }, [string, string]>(
-        `SELECT transcript.request_id
-         FROM request_transcripts AS transcript
-         JOIN core_primary_lineage_manifests AS manifest
-           ON manifest.request_id = transcript.request_id
-         WHERE transcript.request_client = ? AND transcript.session_id = ?
-           AND transcript.provider_state_json IS NOT NULL
-           AND transcript.context_meta_json IS NULL
-         ORDER BY transcript.updated_ts DESC, transcript.created_ts DESC, transcript.rowid DESC`,
-      )
-      .all(binding.request_client, binding.session_id);
-    for (const row of durableRows) candidates.add(row.request_id);
-
-    for (const terminalRequestId of candidates) {
-      const verified = this.assertVerifiedCorePrimaryTerminal({
-        requestClient: decodedBinding.requestClient,
-        lilacSessionId: decodedBinding.lilacSessionId,
-        terminalRequestId,
-        terminalLineageVersion: decodedBinding.lineageVersion,
-        terminalAtomCount: decodedBinding.atomCount,
-        terminalPrefixDigest: decodedBinding.prefixDigest,
-        terminalCanonicalMessageCount: decodedBinding.canonicalMessageCount,
-      });
-      if (verified.match({ ok: () => true, err: () => false })) return terminalRequestId;
-    }
-    return null;
   }
 
   private parseVerifiedCorePrimaryBinding(

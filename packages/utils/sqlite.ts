@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 export const SQLITE_BUSY_TIMEOUT_MS = 10_000;
 
@@ -6,6 +7,31 @@ export function configureSqliteConnection(db: Database): void {
   db.run(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
   // In the default rollback journal, any open read blocks a commit, and each commit syncs four times.
   db.run("PRAGMA journal_mode = WAL");
+}
+
+export class StoredSchemaTooOld extends TaggedError("StoredSchemaTooOld")<{
+  readonly message: string;
+}> {}
+
+export function storedSchemaTooOld(file: string): StoredSchemaTooOld {
+  return new StoredSchemaTooOld({
+    message:
+      `${file} was written by a Lilac release from before 2026-11-30. Start release ` +
+      "build-36f8bfddc577-46383573740-1 once with this data, then start this build. " +
+      "See MIGRATIONS.md.",
+  });
+}
+
+/** Finds a layout that only a release from before the oldest supported one could leave behind. */
+export function requireSupportedTable(
+  db: Database,
+  input: { readonly file: string; readonly table: string; readonly definition: string },
+): ResultType<void, StoredSchemaTooOld> {
+  const table = db
+    .query<{ sql: string }, [string]>("SELECT sql FROM sqlite_master WHERE type='table' AND name=?")
+    .get(input.table);
+  if (table?.sql.includes(input.definition)) return Result.ok(undefined);
+  return Result.err(storedSchemaTooOld(input.file));
 }
 
 const INCREMENTAL_AUTO_VACUUM = 2;

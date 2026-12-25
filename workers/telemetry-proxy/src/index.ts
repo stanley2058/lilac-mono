@@ -165,7 +165,6 @@ const ALLOWED_ERROR_IDENTIFIERS = new Set([
   "ConversationThreadSummarizationRuntimeError",
   "ConversationThreadSummarizationTransportError",
   "AttachmentOutputLifecycleError",
-  "AgentRunJournalMigrationFailure",
   "OpenObserveTimeout",
   "OpenObserveRequestFailed",
   "OpenObserveHttpFailed",

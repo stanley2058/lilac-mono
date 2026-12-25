@@ -15,21 +15,13 @@ const SUMMARY_TABLE = "conversation_thread_summaries";
 
 const importanceSchema = z.enum(["low", "medium", "high"]);
 const stringArraySchema = z.array(z.string());
-const currentAboutnessSchema = z.object({
+const aboutnessSchema = z.object({
   domains: stringArraySchema,
   situations: stringArraySchema,
   complaintTargets: stringArraySchema,
   entities: stringArraySchema,
   userWouldAskForThisAs: stringArraySchema,
 });
-const legacyAboutnessSchema = z.object({
-  domains: stringArraySchema.optional(),
-  situations: stringArraySchema.optional(),
-  complaintTargets: stringArraySchema.optional(),
-  entities: stringArraySchema.optional(),
-  userWouldAskForThisAs: stringArraySchema.optional(),
-});
-
 export type ConversationThreadImportance = z.output<typeof importanceSchema>;
 
 export type ConversationThreadAboutness = {
@@ -51,6 +43,11 @@ export type DecodedConversationThreadSummaryRow = {
   readonly importanceReasons: string[];
   readonly createdAt: number;
   readonly updatedAt: number;
+};
+
+type DecodedSummaryRow = {
+  readonly value: DecodedConversationThreadSummaryRow;
+  readonly provenance: "current" | "missing-defaulted";
 };
 
 export type PersistedSqliteValue = string | number | bigint | Uint8Array | null;
@@ -96,11 +93,6 @@ export type ConversationThreadStringArrayCodecInput = VersionedFieldInput & {
 export type ConversationThreadAboutnessCodecInput = VersionedFieldInput;
 export type ConversationThreadImportanceCodecInput = VersionedFieldInput;
 
-type DecodedSummaryVersion = {
-  readonly version: 0 | 1;
-  readonly provenance: "current" | "migrated";
-};
-
 function storageContext(input: {
   readonly field: SummaryField;
   readonly version: number;
@@ -129,11 +121,8 @@ function corrupt(input: {
 function decodeSummaryVersion(
   raw: PersistedSqliteValue,
   recordId: string,
-): ResultType<DecodedSummaryVersion, UnsupportedVersion | CorruptPersistedFields> {
-  if (raw === null || raw === 0) return Result.ok({ version: 0, provenance: "migrated" });
-  if (raw === CONVERSATION_THREAD_SUMMARY_FORMAT_VERSION) {
-    return Result.ok({ version: 1, provenance: "current" });
-  }
+): ResultType<number, UnsupportedVersion | CorruptPersistedFields> {
+  if (raw === CONVERSATION_THREAD_SUMMARY_FORMAT_VERSION) return Result.ok(raw);
   if (typeof raw === "number" && Number.isInteger(raw)) {
     return Result.err(
       new UnsupportedVersion(
@@ -204,7 +193,7 @@ export function decodeConversationThreadStringArray(
         return Result.err(
           corrupt({
             field: input.field,
-            version: version.version,
+            version,
             issueCode: "missing-required-field",
             recordId: input.recordId,
           }),
@@ -219,7 +208,7 @@ export function decodeConversationThreadStringArray(
       return Result.err(
         corrupt({
           field: input.field,
-          version: version.version,
+          version,
           issueCode: "invalid-string-array",
           recordId: input.recordId,
         }),
@@ -228,7 +217,7 @@ export function decodeConversationThreadStringArray(
     const parsed = parseJson({
       raw: input.raw,
       field: input.field,
-      version: version.version,
+      version,
       recordId: input.recordId,
     });
     return continuePersisted(parsed, (parsedValue) => {
@@ -236,13 +225,13 @@ export function decodeConversationThreadStringArray(
       if (decoded.success) {
         return Result.ok<DecodedPersistedValue<string[]>>({
           value: nonEmptyStrings(decoded.data),
-          provenance: version.provenance,
+          provenance: "current",
         });
       }
       return Result.err(
         corrupt({
           field: input.field,
-          version: version.version,
+          version,
           issueCode: Array.isArray(parsedValue) ? "mixed-string-array" : "invalid-string-array",
           recordId: input.recordId,
         }),
@@ -266,7 +255,7 @@ export function decodeConversationThreadImportance(
       return Result.err(
         corrupt({
           field: "importance",
-          version: version.version,
+          version,
           issueCode: "invalid-importance",
           recordId: input.recordId,
         }),
@@ -274,7 +263,7 @@ export function decodeConversationThreadImportance(
     }
     return Result.ok<DecodedPersistedValue<ConversationThreadImportance>>({
       value: decoded.data,
-      provenance: version.provenance,
+      provenance: "current",
     });
   });
 }
@@ -301,7 +290,7 @@ export function decodeConversationThreadAboutness(
       return Result.err(
         corrupt({
           field: "aboutness_json",
-          version: version.version,
+          version,
           issueCode: "invalid-aboutness",
           recordId: input.recordId,
         }),
@@ -310,19 +299,16 @@ export function decodeConversationThreadAboutness(
     const parsed = parseJson({
       raw: input.raw,
       field: "aboutness_json",
-      version: version.version,
+      version,
       recordId: input.recordId,
     });
     return continuePersisted(parsed, (parsedValue) => {
-      const decoded =
-        version.version === 0
-          ? legacyAboutnessSchema.safeParse(parsedValue)
-          : currentAboutnessSchema.safeParse(parsedValue);
+      const decoded = aboutnessSchema.safeParse(parsedValue);
       if (!decoded.success) {
         return Result.err(
           corrupt({
             field: "aboutness_json",
-            version: version.version,
+            version,
             issueCode: "invalid-aboutness",
             recordId: input.recordId,
           }),
@@ -330,13 +316,13 @@ export function decodeConversationThreadAboutness(
       }
       return Result.ok<DecodedPersistedValue<ConversationThreadAboutness>>({
         value: {
-          domains: nonEmptyStrings(decoded.data.domains ?? []),
-          situations: nonEmptyStrings(decoded.data.situations ?? []),
-          complaintTargets: nonEmptyStrings(decoded.data.complaintTargets ?? []),
-          entities: nonEmptyStrings(decoded.data.entities ?? []),
-          userWouldAskForThisAs: nonEmptyStrings(decoded.data.userWouldAskForThisAs ?? []),
+          domains: nonEmptyStrings(decoded.data.domains),
+          situations: nonEmptyStrings(decoded.data.situations),
+          complaintTargets: nonEmptyStrings(decoded.data.complaintTargets),
+          entities: nonEmptyStrings(decoded.data.entities),
+          userWouldAskForThisAs: nonEmptyStrings(decoded.data.userWouldAskForThisAs),
         },
-        provenance: version.provenance,
+        provenance: "current",
       });
     });
   });
@@ -378,12 +364,12 @@ function requiredTimestamp(input: {
 
 export function decodeConversationThreadSummaryRow(
   row: PersistedConversationThreadSummaryRow,
-): ResultType<DecodedPersistedValue<DecodedConversationThreadSummaryRow>, PersistedDataError> {
+): ResultType<DecodedSummaryRow, PersistedDataError> {
   const recordId = typeof row.thread_id === "string" ? row.thread_id : "unknown-record";
   return Result.gen(function* () {
     const version = yield* decodeSummaryVersion(row.summary_format_version, recordId);
     const required = (raw: PersistedSqliteValue, field: SummaryField) =>
-      requiredString({ raw, field, version: version.version, recordId });
+      requiredString({ raw, field, version, recordId });
     const threadId = yield* required(row.thread_id, "thread_id");
     const title = yield* required(row.title, "title");
     const brief = yield* required(row.brief, "brief");
@@ -418,25 +404,19 @@ export function decodeConversationThreadSummaryRow(
     const createdAt = yield* requiredTimestamp({
       raw: row.created_at,
       field: "created_at",
-      version: version.version,
+      version,
       recordId,
     });
     const updatedAt = yield* requiredTimestamp({
       raw: row.updated_at,
       field: "updated_at",
-      version: version.version,
+      version,
       recordId,
     });
     const defaulted = [topics, retrievalHints, aboutness, importance, importanceReasons].some(
       (decoded) => decoded.provenance === "missing-defaulted",
     );
-    let provenance: "current" | "migrated" | "missing-defaulted" = "current";
-    if (version.provenance === "migrated") {
-      provenance = "migrated";
-    } else if (defaulted) {
-      provenance = "missing-defaulted";
-    }
-    return Result.ok({
+    return Result.ok<DecodedSummaryRow>({
       value: {
         threadId,
         title,
@@ -449,7 +429,7 @@ export function decodeConversationThreadSummaryRow(
         createdAt,
         updatedAt,
       },
-      provenance,
+      provenance: defaulted ? "missing-defaulted" : "current",
     });
   });
 }
@@ -473,8 +453,9 @@ export const conversationThreadSummaryRowCodecCases = {
   current: { input: fixtureCurrentRow, outcome: "ok", provenance: "current" },
   legacy: {
     input: { ...fixtureCurrentRow, thread_id: "thread-legacy", summary_format_version: null },
-    outcome: "ok",
-    provenance: "migrated",
+    outcome: "error",
+    errorTag: "CorruptPersistedFields",
+    issueCode: "invalid-row-version",
   },
   "missing-defaulted": {
     input: { ...fixtureCurrentRow, thread_id: "thread-missing", retrieval_hints_json: null },

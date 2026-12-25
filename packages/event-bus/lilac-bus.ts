@@ -422,15 +422,6 @@ export interface LilacBus {
     safetyMargin: number,
   ): Promise<ResultType<number, EventTopicOperationUnsupported | EventTopicOperationFailed>>;
 
-  /** Remove a retired durable consumer group after checking for registered old-version consumers. */
-  retireTopicConsumerGroup(
-    topic: LilacTopic,
-    group: string,
-    confirmSingleVersionRollout?: boolean,
-  ): Promise<
-    ResultType<"absent" | "destroyed", EventTopicOperationUnsupported | EventTopicOperationFailed>
-  >;
-
   close(): Promise<ResultType<void, EventBusCloseFailed>>;
 }
 
@@ -951,35 +942,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
           operation: "trim",
           topic,
           message: "Event topic checkpoint trim failed",
-        }),
-      );
-    },
-
-    retireTopicConsumerGroup: async (topic, group, confirmSingleVersionRollout = false) => {
-      if (!raw.retireConsumerGroup) {
-        return Result.err(
-          new EventTopicOperationUnsupported({
-            operation: "retire-consumer-group",
-            topic,
-            message: "The configured event bus does not expose consumer-group retirement",
-          }),
-        );
-      }
-      const captured = settleLilacBusCapture(
-        await Result.tryPromise({
-          try: () => raw.retireConsumerGroup!(topic, group, confirmSingleVersionRollout),
-          catch: captureLilacBusFailure,
-        }),
-      );
-      const outcome = lilacBusOutcome(captured);
-      if (outcome.kind === "ok") return Result.ok(outcome.value);
-      if (outcome.error.kind === "panic") throw outcome.error.panic;
-      return Result.err(
-        new EventTopicOperationFailed({
-          cause: outcome.error.restoreCause(),
-          operation: "retire-consumer-group",
-          topic,
-          message: "Event topic consumer-group retirement failed",
         }),
       );
     },

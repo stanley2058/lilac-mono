@@ -1058,9 +1058,7 @@ describe("Core runtime startup", () => {
           openConversationThread: () => undefined,
           openDiscovery: () => undefined,
           openWorkflow: () => {
-            new DurableWorkflowStore(workflowPath, {
-              deferStartupRecovery: true,
-            });
+            new DurableWorkflowStore(workflowPath);
           },
         }),
       ).toThrow("requires offline blob migration");

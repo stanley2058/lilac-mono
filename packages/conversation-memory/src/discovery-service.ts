@@ -951,20 +951,6 @@ class SqliteDiscoveryStore {
       END;
     `);
 
-    const existingFtsUpdateTrigger = this.db
-      .query<{ sql: string | null }, [string]>(
-        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
-      )
-      .get("discovery_documents_au");
-    const hasContentSensitiveFtsUpdateTrigger =
-      existingFtsUpdateTrigger?.sql?.includes("AFTER UPDATE OF title, text") === true &&
-      existingFtsUpdateTrigger.sql?.includes(
-        "WHEN old.title IS NOT new.title OR old.text IS NOT new.text",
-      ) === true;
-    if (!hasContentSensitiveFtsUpdateTrigger) {
-      this.db.run("DROP TRIGGER IF EXISTS discovery_documents_au");
-    }
-
     this.db.run(`
       CREATE TRIGGER IF NOT EXISTS discovery_documents_au
       AFTER UPDATE OF title, text ON discovery_documents

@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { classifyBunSqliteError, runBunSqliteTransaction } from "@stanley2058/lilac-utils";
+import { requireSupportedTable } from "@stanley2058/lilac-utils/sqlite";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import {
@@ -217,7 +218,13 @@ export class SqliteJobStore {
         consecutive_wakes INTEGER NOT NULL
       ) STRICT;
     `);
-    adaptToolResultToHost(this.migratePlatformSchema());
+    adaptToolResultToHost(
+      requireSupportedTable(this.#database, {
+        file: "background-jobs.db",
+        table: "background_jobs",
+        definition: "platform IN ('discord', 'native', 'github', 'unknown')",
+      }),
+    );
     this.#database.run(`
       CREATE INDEX IF NOT EXISTS background_jobs_session_idx
         ON background_jobs(session_id, created_at);
@@ -226,31 +233,6 @@ export class SqliteJobStore {
       CREATE INDEX IF NOT EXISTS background_jobs_delivery_idx
         ON background_jobs(delivery, session_id);
     `);
-  }
-
-  /** Widens the platform check of a table created before GitHub and heartbeat runs could own jobs. */
-  private migratePlatformSchema(): ResultType<void, JobStoreError> {
-    return runBunSqliteTransaction(
-      this.#database,
-      () => {
-        const schema = this.#database
-          .query<{ sql: string }, []>(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name='background_jobs'",
-          )
-          .get();
-        const legacyCheck = "platform IN ('discord', 'native')";
-        if (!schema || !schema.sql.includes(legacyCheck)) return Result.ok(undefined);
-        // The renamed table keeps its indexes, so dropping it drops them; the caller recreates them.
-        this.#database.run("ALTER TABLE background_jobs RENAME TO background_jobs_legacy");
-        this.#database.run(
-          schema.sql.replace(legacyCheck, "platform IN ('discord', 'native', 'github', 'unknown')"),
-        );
-        this.#database.run("INSERT INTO background_jobs SELECT * FROM background_jobs_legacy");
-        this.#database.run("DROP TABLE background_jobs_legacy");
-        return Result.ok(undefined);
-      },
-      (cause) => storeFailure("migrate-platform-schema", cause),
-    );
   }
 
   close(): void {

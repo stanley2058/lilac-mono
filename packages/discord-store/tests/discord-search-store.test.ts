@@ -56,6 +56,27 @@ describe("discord search store", () => {
     }
   });
 
+  it("refuses the index of a release that knew no attachment hashes", () => {
+    const directory = mkdtempSync(join(tmpdir(), "lilac-old-search-"));
+    const file = join(directory, "search.db");
+    const older = new Database(file);
+    older.run("CREATE TABLE discord_search_messages (channel_id TEXT, message_id TEXT)");
+    older.close();
+    expect(() => new DiscordSearchStore(file)).toThrow("See MIGRATIONS.md");
+    rmSync(directory, { recursive: true });
+  });
+
+  it("refuses the index of a release that cached no attachments", () => {
+    const directory = mkdtempSync(join(tmpdir(), "lilac-old-search-"));
+    const file = join(directory, "search.db");
+    new DiscordSearchStore(file).close();
+    const older = new Database(file);
+    older.run("ALTER TABLE discord_search_message_attachments DROP COLUMN blob_cached_at");
+    older.close();
+    expect(() => new DiscordSearchStore(file)).toThrow("See MIGRATIONS.md");
+    rmSync(directory, { recursive: true });
+  });
+
   it("persists an expiring attachment cache reference without changing message freshness", () => {
     const originalDateNow = Date.now;
     let now = 1_000;

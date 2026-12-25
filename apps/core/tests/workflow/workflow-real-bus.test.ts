@@ -81,7 +81,6 @@ it("resolves a reply from Redis, publishes progress, and resumes its persisted c
     new WorkflowWaitResolver({
       bus: f.bus,
       store,
-      subscriptionId: "real-reply-resolver",
       now: () => 10,
       pollMs: 60_000,
     });

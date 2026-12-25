@@ -18,7 +18,6 @@ import { MockLanguageModelV4 } from "ai/test";
 import { Panic, Result, TaggedError } from "better-result";
 import {
   AiSdkPiAgent,
-  buildSyntheticToolCallId,
   createAgentRunIdleWatchdog,
   hashCanonicalMessagesV1,
   RetryBackoffAborted,
@@ -38,7 +37,6 @@ import {
   formatClaudeLifecycleLogFields,
   formatAutoCompactionToolDisplay,
   buildDeferredSubagentResultMessages,
-  hasDeferredSubagentResult,
   planDeferredSubagentBoundary,
   persistHeartbeatSurfaceHandoffs,
   corePrimaryLineageHasCompactionCheckpoint,
@@ -327,50 +325,6 @@ describe("deferred subagent result", () => {
     expect(JSON.stringify(messages)).not.toContain("synthetic-child-request");
   });
 
-  it("deduplicates a recovered legacy child-request result while emitting only the run ID form", () => {
-    const completion = {
-      runId: "wfrun:subagent:recovered-run",
-      parentToolCallId: "delegate-call",
-      childRequestId: "sub:legacy-child-request",
-      profile: "explore" as const,
-      sessionName: "recovered-audit",
-      status: "resolved" as const,
-      ok: true,
-      finalText: "recovered",
-    };
-    const legacyToolCallId = buildSyntheticToolCallId({
-      prefix: "subagent_result",
-      seed: completion.childRequestId,
-    });
-    const checkpointMessages: ModelMessage[] = [
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: legacyToolCallId,
-            toolName: "subagent_result",
-            output: { type: "json", value: { status: "resolved" } },
-          },
-        ],
-      },
-    ];
-
-    expect(hasDeferredSubagentResult(checkpointMessages, completion)).toBe(true);
-
-    const emitted = buildDeferredSubagentResultMessages(completion);
-    expect(generatedMessageMetadata(emitted[0]!)?.id).toBe(completion.runId);
-    expect(hasDeferredSubagentResult(emitted, completion)).toBe(true);
-
-    const upgrade = planDeferredSubagentBoundary({
-      canonicalMessages: checkpointMessages,
-      modelInputMessages: [],
-      completions: [completion],
-    });
-    expect(upgrade.append).toEqual(emitted);
-    expect(upgrade.forceNextTurn).toBe(true);
-  });
-
   it("keeps appended results pending until they appear in a model input", () => {
     const completion = {
       runId: "wfrun:subagent:boundary-run",
@@ -409,94 +363,6 @@ describe("deferred subagent result", () => {
     expect(consumed.append).toEqual([]);
     expect(consumed.consumedRunIds).toEqual([completion.runId]);
     expect(consumed.forceNextTurn).toBe(false);
-  });
-
-  it("recognizes consumption after provider tool-call ID normalization", () => {
-    const completion = {
-      runId: "wfrun:subagent:normalized-run",
-      parentToolCallId: "delegate-call",
-      childRequestId: "sub:normalized-child",
-      profile: "explore" as const,
-      sessionName: "normalized-audit",
-      status: "resolved" as const,
-      ok: true,
-      finalText: "normalized result",
-    };
-    const normalizedModelInput: ModelMessage[] = [
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "subagentr",
-            toolName: "subagent_result",
-            input: { workflowRunId: completion.runId, status: "resolved" },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "subagentr",
-            toolName: "subagent_result",
-            output: {
-              type: "json",
-              value: {
-                workflowRunId: completion.runId,
-                finalText: "normalized result",
-              },
-            },
-          },
-        ],
-      },
-    ];
-
-    const consumed = planDeferredSubagentBoundary({
-      canonicalMessages: buildDeferredSubagentResultMessages(completion),
-      modelInputMessages: normalizedModelInput,
-      completions: [completion],
-    });
-
-    expect(consumed.consumedRunIds).toEqual([completion.runId]);
-    expect(consumed.forceNextTurn).toBe(false);
-
-    const assistantOnly = planDeferredSubagentBoundary({
-      canonicalMessages: buildDeferredSubagentResultMessages(completion),
-      modelInputMessages: [normalizedModelInput[0]!],
-      completions: [completion],
-    });
-    expect(assistantOnly.consumedRunIds).toEqual([]);
-    expect(assistantOnly.forceNextTurn).toBe(true);
-
-    const missingResult = planDeferredSubagentBoundary({
-      canonicalMessages: [normalizedModelInput[0]!],
-      modelInputMessages: [],
-      completions: [completion],
-    });
-    expect(missingResult.append.map((message) => message.role)).toEqual(["tool", "user"]);
-    expect(missingResult.append[0]).toMatchObject({
-      content: [{ type: "tool-result", toolCallId: "subagentr" }],
-    });
-    expect(missingResult.append[1]).toEqual(buildDeferredSubagentResultMessages(completion)[0]);
-    const restartedResult: ModelMessage = {
-      role: "tool",
-      content: [
-        {
-          type: "tool-result",
-          toolName: "subagent_result",
-          toolCallId: "subagentr",
-          output: { type: "error-text", value: "server restarted" },
-        },
-      ],
-    };
-    const restarted = planDeferredSubagentBoundary({
-      canonicalMessages: [normalizedModelInput[0]!, restartedResult],
-      modelInputMessages: [],
-      completions: [completion],
-    });
-    expect(restarted.append).toEqual(buildDeferredSubagentResultMessages(completion));
   });
 });
 

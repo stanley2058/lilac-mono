@@ -122,8 +122,6 @@ export function createDurableCoreRequestBus(input: {
     getTopicWatermark: (topic) => input.transportBus.getTopicWatermark(topic),
     trimTopicBeforeCheckpoint: (topic, checkpoint, safetyMargin) =>
       input.transportBus.trimTopicBeforeCheckpoint(topic, checkpoint, safetyMargin),
-    retireTopicConsumerGroup: (topic, group, confirmSingleVersionRollout) =>
-      input.transportBus.retireTopicConsumerGroup(topic, group, confirmSingleVersionRollout),
     close: () => input.transportBus.close(),
   };
   return bus;

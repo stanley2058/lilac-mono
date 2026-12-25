@@ -33,7 +33,7 @@ describe("conversation thread summary persistence codecs", () => {
     }
   });
 
-  it("decodes current v1 and both implicit and explicit v0 rows", () => {
+  it("decodes current rows and rejects version 0", () => {
     const current = decodeConversationThreadSummaryRow(
       conversationThreadSummaryRowCodecCases.current.input,
     );
@@ -43,18 +43,14 @@ describe("conversation thread summary persistence codecs", () => {
       expect(current.value.value.topics).toEqual(["runtime"]);
     }
 
-    const unversioned = decodeConversationThreadSummaryRow(
-      conversationThreadSummaryRowCodecCases.legacy.input,
-    );
-    expect(unversioned.status).toBe("ok");
-    if (unversioned.status === "ok") expect(unversioned.value.provenance).toBe("migrated");
-
     const explicitV0 = decodeConversationThreadSummaryRow({
       ...conversationThreadSummaryRowCodecCases.legacy.input,
       summary_format_version: 0,
     });
-    expect(explicitV0.status).toBe("ok");
-    if (explicitV0.status === "ok") expect(explicitV0.value.provenance).toBe("migrated");
+    expect(explicitV0.status).toBe("error");
+    if (explicitV0.status === "error") {
+      expect(explicitV0.error._tag).toBe("UnsupportedVersion");
+    }
   });
 
   it("defaults only contractually optional persisted fields", () => {
@@ -115,24 +111,7 @@ describe("conversation thread summary persistence codecs", () => {
     }
   });
 
-  it("supports legacy partial aboutness without accepting mixed arrays", () => {
-    const legacy = decodeConversationThreadAboutness({
-      raw: '{"domains":["runtime"]}',
-      version: null,
-      recordId: "legacy-aboutness",
-    });
-    expect(legacy.status).toBe("ok");
-    if (legacy.status === "ok") {
-      expect(legacy.value.provenance).toBe("migrated");
-      expect(legacy.value.value).toEqual({
-        domains: ["runtime"],
-        situations: [],
-        complaintTargets: [],
-        entities: [],
-        userWouldAskForThisAs: [],
-      });
-    }
-
+  it("rejects mixed arrays in aboutness", () => {
     const corrupt = decodeConversationThreadAboutness({
       raw: '{"domains":["runtime",1],"situations":[],"complaintTargets":[],"entities":[],"userWouldAskForThisAs":[]}',
       version: 1,
