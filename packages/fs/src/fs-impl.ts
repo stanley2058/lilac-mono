@@ -540,24 +540,8 @@ export type GrepOpts = {
   signal?: AbortSignal;
 };
 
-export type FileSystemEventType = "readFile" | "writeFile" | "editFile" | "deleteFile";
-export type FileSystemEvent =
-  | {
-      type: "readFile" | "writeFile" | "deleteFile";
-      path: string;
-      accessAt: number;
-    }
-  | {
-      type: "editFile";
-      path: string;
-      accessAt: number;
-      operations: FileEdit["type"][];
-    };
-export type Listener = (event: FileSystemEvent) => void;
-
 export class FileSystem {
-  private readonly fileAccessRecord = new Map<string, { lastAccess: number; fileHash: string }>();
-  private readonly listeners = new Set<Listener>();
+  private readonly fileAccessRecord = new Map<string, string>();
 
   private readonly denyPaths: readonly string[];
   private readonly fsBackend: FsBackend;
@@ -618,11 +602,6 @@ export class FileSystem {
     const base = cwd ?? this.root;
     const expandedBase = resolve(expandTilde(base, home));
     return resolve(expandedBase, expandedInput);
-  }
-
-  on(listener: Listener) {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
   }
 
   async readFile(
@@ -808,16 +787,7 @@ export class FileSystem {
         }
       }
 
-      this.fileAccessRecord.set(resolvedPath, {
-        lastAccess: Date.now(),
-        fileHash,
-      });
-
-      this.fireEvent({
-        type: "readFile",
-        path: resolvedPath,
-        accessAt: Date.now(),
-      });
+      this.fileAccessRecord.set(resolvedPath, fileHash);
 
       const base: ReadFileSuccessBase = {
         success: true,
@@ -924,16 +894,7 @@ export class FileSystem {
       const bytes = read.value;
       const fileHash = this.hash(bytes);
 
-      this.fileAccessRecord.set(resolvedPath, {
-        lastAccess: Date.now(),
-        fileHash,
-      });
-
-      this.fireEvent({
-        type: "readFile",
-        path: resolvedPath,
-        accessAt: Date.now(),
-      });
+      this.fileAccessRecord.set(resolvedPath, fileHash);
 
       return Result.ok<ReadFileBytesResult>({
         success: true,
@@ -1023,16 +984,7 @@ export class FileSystem {
       if (!written.ok) return Result.err(written.error);
       const fileHash = this.hash(content);
 
-      this.fileAccessRecord.set(resolvedPath, {
-        lastAccess: Date.now(),
-        fileHash,
-      });
-
-      this.fireEvent({
-        type: "writeFile",
-        path: resolvedPath,
-        accessAt: Date.now(),
-      });
+      this.fileAccessRecord.set(resolvedPath, fileHash);
 
       return Result.ok<WriteFileResult>({
         success: true as const,
@@ -1062,7 +1014,7 @@ export class FileSystem {
     cwd?: string,
   ): Promise<EditFileResult> {
     const resolvedPath = this.resolvePath(path, cwd);
-    const lastAccess = this.fileAccessRecord.get(resolvedPath);
+    const lastSeenHash = this.fileAccessRecord.get(resolvedPath);
     const prepared = await (async (): Promise<
       ResultType<{ canonicalPath: string; file: string }, FileSystemOperationFailed>
     > => {
@@ -1098,7 +1050,7 @@ export class FileSystem {
         };
       }
     } else {
-      if (!lastAccess) {
+      if (lastSeenHash === undefined) {
         return {
           success: false as const,
           resolvedPath,
@@ -1110,7 +1062,7 @@ export class FileSystem {
         };
       }
 
-      if (lastAccess.fileHash !== oldHash) {
+      if (lastSeenHash !== oldHash) {
         return {
           success: false as const,
           resolvedPath,
@@ -1286,7 +1238,6 @@ export class FileSystem {
       endings.splice(start, count, ...next);
     };
     let lines = file.replace(/\r\n/g, "\n").split("\n");
-    const succeededOperations: FileEdit["type"][] = [];
     let replacementsMade = 0;
 
     for (let editIndex = 0; editIndex < edits.length; editIndex++) {
@@ -1544,8 +1495,6 @@ export class FileSystem {
           break;
         }
       }
-
-      succeededOperations.push(edit.type);
     }
 
     const nextContent = lines
@@ -1562,17 +1511,7 @@ export class FileSystem {
       if (!writeOutcome.ok) return this.editFilesystemFailure(resolvedPath, writeOutcome.error);
     }
 
-    this.fileAccessRecord.set(resolvedPath, {
-      lastAccess: Date.now(),
-      fileHash: newHash,
-    });
-
-    this.fireEvent({
-      type: "editFile",
-      path: resolvedPath,
-      accessAt: Date.now(),
-      operations: succeededOperations,
-    });
+    this.fileAccessRecord.set(resolvedPath, newHash);
 
     return {
       success: true as const,
@@ -1599,7 +1538,7 @@ export class FileSystem {
     cwd?: string,
   ): Promise<EditFileResult> {
     const resolvedPath = this.resolvePath(path, cwd);
-    const lastAccess = this.fileAccessRecord.get(resolvedPath);
+    const lastSeenHash = this.fileAccessRecord.get(resolvedPath);
     const prepared = await (async (): Promise<
       ResultType<{ canonicalPath: string; file: string }, FileSystemOperationFailed>
     > => {
@@ -1636,7 +1575,7 @@ export class FileSystem {
         };
       }
     } else {
-      if (!lastAccess) {
+      if (lastSeenHash === undefined) {
         return {
           success: false,
           resolvedPath,
@@ -1648,7 +1587,7 @@ export class FileSystem {
         };
       }
 
-      if (lastAccess.fileHash !== oldHash) {
+      if (lastSeenHash !== oldHash) {
         return {
           success: false,
           resolvedPath,
@@ -1684,17 +1623,7 @@ export class FileSystem {
       }
     }
 
-    this.fileAccessRecord.set(resolvedPath, {
-      lastAccess: Date.now(),
-      fileHash: newHash,
-    });
-
-    this.fireEvent({
-      type: "editFile",
-      path: resolvedPath,
-      accessAt: Date.now(),
-      operations: ["replace_snippet"],
-    });
+    this.fileAccessRecord.set(resolvedPath, newHash);
 
     return {
       success: true,
@@ -2042,9 +1971,8 @@ export class FileSystem {
         const fileHash = fileHashes.get(resolvedMatchPath) ?? "";
         if (!recordedHashes.has(resolvedMatchPath)) {
           recordedHashes.add(resolvedMatchPath);
-          const access = { lastAccess: Date.now(), fileHash };
-          this.fileAccessRecord.set(resolvedMatchPath, access);
-          if (isFileTarget) this.fileAccessRecord.set(resolvedBaseDir, access);
+          this.fileAccessRecord.set(resolvedMatchPath, fileHash);
+          if (isFileTarget) this.fileAccessRecord.set(resolvedBaseDir, fileHash);
         }
 
         hashlineResults.push({
@@ -2177,12 +2105,6 @@ export class FileSystem {
         return { mode, truncated: false, results: [], error: message };
       case "hashline":
         return { mode, truncated: false, results: [], error: message };
-    }
-  }
-
-  private fireEvent(event: FileSystemEvent) {
-    for (const listener of this.listeners) {
-      listener(event);
     }
   }
 }
