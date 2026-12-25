@@ -1,5 +1,3 @@
-import fs from "node:fs/promises";
-
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { isAlias, isMap, isScalar, parseDocument, type Document } from "yaml";
 
@@ -12,11 +10,6 @@ export type ConfigDocument = Document.Parsed;
 export type ConfigPath = readonly (string | number)[];
 
 export class InstallerConfigInvalid extends TaggedError("InstallerConfigInvalid")<{
-  readonly message: string;
-}> {}
-
-export class InstallerConfigIoFailed extends TaggedError("InstallerConfigIoFailed")<{
-  readonly operation: "read";
   readonly message: string;
 }> {}
 
@@ -82,43 +75,6 @@ export function parseConfigDocument(
 ): ResultType<ConfigDocument, InstallerConfigInvalid> {
   const document = parseDocument(source, { prettyErrors: false, merge: true });
   return validateConfigDocument(document).map(() => document);
-}
-
-export async function readConfigDocument(
-  filePath: string,
-): Promise<
-  ResultType<
-    { document: ConfigDocument; exists: boolean },
-    InstallerConfigInvalid | InstallerConfigIoFailed
-  >
-> {
-  const captured = await Result.tryPromise({
-    try: () => fs.readFile(filePath, "utf8"),
-    catch: (cause) => {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") {
-        return { kind: "missing" as const };
-      }
-      return { kind: "failed" as const };
-    },
-  });
-  const source = captured.match<
-    { kind: "found"; text: string } | { kind: "missing" } | { kind: "failed" }
-  >({
-    ok: (text) => ({ kind: "found", text }),
-    err: (failure) => failure,
-  });
-  if (source.kind === "missing") {
-    return Result.ok({ document: createConfigDocument(), exists: false });
-  }
-  if (source.kind === "failed") {
-    return Result.err(
-      new InstallerConfigIoFailed({
-        operation: "read",
-        message: "Could not read the existing configuration. Check file permissions.",
-      }),
-    );
-  }
-  return parseConfigDocument(source.text).map((document) => ({ document, exists: true }));
 }
 
 export function getConfigValue(

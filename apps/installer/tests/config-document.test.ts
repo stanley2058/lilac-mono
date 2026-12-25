@@ -1,7 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 
 import {
   createConfigDocument,
@@ -10,7 +7,6 @@ import {
   deleteConfigValue,
   getConfigValue,
   parseConfigDocument,
-  readConfigDocument,
   serializeConfigDocument,
   setConfigValue,
   validateConfigDocument,
@@ -169,22 +165,6 @@ agent:
         err: () => 0,
       }),
     ).toBe(1);
-  });
-
-  it("distinguishes a missing file from an existing malformed configuration", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "lilac-installer-config-"));
-    const filePath = path.join(directory, "core-config.yaml");
-    try {
-      const missing = await readConfigDocument(filePath);
-      expect(missing.match({ ok: (result) => result.exists, err: () => true })).toBe(false);
-      await writeFile(filePath, "configVersion: 77\n");
-      expect((await readConfigDocument(filePath)).status).toBe("error");
-      await writeFile(filePath, "configVersion: 2\n");
-      const existing = await readConfigDocument(filePath);
-      expect(existing.match({ ok: (result) => result.exists, err: () => false })).toBe(true);
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
   });
 
   it("never includes YAML contents in syntax error messages", () => {

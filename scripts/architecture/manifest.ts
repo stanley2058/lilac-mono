@@ -496,12 +496,10 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
   [
     "apps/installer",
     [
-      ...["validateConfigDocument", "parseConfigDocument", "readConfigDocument"].map(
-        (exportName) => ({
-          module: "src/config-document.ts",
-          exportName,
-        }),
-      ),
+      ...["validateConfigDocument", "parseConfigDocument"].map((exportName) => ({
+        module: "src/config-document.ts",
+        exportName,
+      })),
       ...["readExistingCodexLogin", "validateProvider"].map((exportName) => ({
         module: "src/providers.ts",
         exportName,
@@ -1128,7 +1126,6 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
       ...[
         "validateConfigDocument",
         "parseConfigDocument",
-        "readConfigDocument",
         "getConfigValue",
         "expandMergedParent",
       ].map((exportName) => ({
