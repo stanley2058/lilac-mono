@@ -10,6 +10,7 @@ import {
   subagentTranscripts,
   toolActivities,
   workflowProgress,
+  type WorkflowSample,
 } from "./generated/tool-activities";
 
 type Activity = Extract<DisplayPart, { type: "data-activity" }>;
@@ -119,13 +120,13 @@ export function workflowActionFrame(
   }
   const message = frame.messages.find((item) => item.id === "demo_workflow");
   const text = message?.parts.find((part) => part.type === "text")?.text;
-  const sample = Object.values(workflowProgress).find(
+  const sample = Object.values<WorkflowSample>(workflowProgress).find(
     (progress) =>
       progress.text === text ||
       Object.values(progress.transitions).some((transition) => transition.text === text),
   );
   if (!sample) return;
-  let transition: keyof typeof sample.transitions;
+  let transition: keyof WorkflowSample["transitions"];
   switch (actionId) {
     case "demo_workflow_pause":
       transition = "paused";
@@ -139,7 +140,7 @@ export function workflowActionFrame(
     default:
       return;
   }
-  return workflowCardFrame(sample.transitions[transition]);
+  return workflowCardFrame(sample.transitions[transition] ?? sample);
 }
 
 const workflowExamples: {

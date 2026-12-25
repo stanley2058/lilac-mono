@@ -369,18 +369,29 @@ export function designWorkflowProgress() {
         agents: { ...view.agents, active: 0, queued: 0 },
         availableActions: [],
       };
-      return [
-        key,
-        {
-          ...render(view),
-          transitions: {
-            paused: render({ ...paused, availableActions: [...paused.availableActions] }),
-            resumed: render({ ...resumed, availableActions: [...resumed.availableActions] }),
-            cancelled: render(cancelled),
-          },
-        },
-      ];
+      const base = render(view);
+      const pausable = view.availableActions.some((action) => action !== "cancel");
+      const transitions = {
+        ...(pausable
+          ? {
+              paused: render({ ...paused, availableActions: [...paused.availableActions] }),
+              resumed: render({ ...resumed, availableActions: [...resumed.availableActions] }),
+            }
+          : {}),
+        ...(view.availableActions.length ? { cancelled: render(cancelled) } : {}),
+      };
+      return [key, { ...base, transitions: changedCards(base, transitions) }];
     }),
+  );
+}
+
+/** The demo shows the base card for a transition that is left out. */
+function changedCards(
+  base: ReturnType<typeof render>,
+  transitions: Record<string, ReturnType<typeof render>>,
+) {
+  return Object.fromEntries(
+    Object.entries(transitions).filter(([, card]) => !Bun.deepEquals(card, base)),
   );
 }
 

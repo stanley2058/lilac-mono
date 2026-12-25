@@ -387,8 +387,9 @@ export const subagentActivities = ${JSON.stringify(subagents)} as const satisfie
 
 export const subagentTranscripts: Record<keyof typeof subagentActivities, { running: DisplayMessage[]; complete: DisplayMessage[] }> = ${JSON.stringify(transcripts)};
 
-type WorkflowCardContent = { text: string; actions: Extract<DisplayPart, { type: "data-actions" }>["data"]["actions"]; attachments: []; workflow: WorkflowCard };
-export const workflowProgress = ${JSON.stringify(workflows)} as const satisfies Record<string, WorkflowCardContent & { transitions: Record<"paused" | "resumed" | "cancelled", WorkflowCardContent> }>;
+export type WorkflowCardContent = { text: string; actions: Extract<DisplayPart, { type: "data-actions" }>["data"]["actions"]; attachments: []; workflow: WorkflowCard };
+export type WorkflowSample = WorkflowCardContent & { transitions: Partial<Record<"paused" | "resumed" | "cancelled", WorkflowCardContent>> };
+export const workflowProgress = ${JSON.stringify(workflows)} as const satisfies Record<string, WorkflowSample>;
 `;
   const formatted = Bun.spawnSync(["bunx", "oxfmt", "--stdin-filepath", OUTPUT_PATH], {
     cwd: ROOT_DIR,
