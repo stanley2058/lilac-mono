@@ -31,7 +31,6 @@ export class BenchmarkArgumentError extends TaggedError("BenchmarkArgumentError"
 }> {}
 
 export class BenchmarkSearchError extends TaggedError("BenchmarkSearchError")<{
-  readonly operation: "glob" | "grep";
   readonly message: string;
 }> {}
 
@@ -137,7 +136,7 @@ function countGlobResult(
   result: Awaited<ReturnType<FileSystem["glob"]>>,
 ): ResultType<number, BenchmarkSearchError> {
   if (result.error) {
-    return Result.err(new BenchmarkSearchError({ operation: "glob", message: result.error }));
+    return Result.err(new BenchmarkSearchError({ message: result.error }));
   }
   return Result.ok(result.mode === "default" ? result.paths.length : result.entries.length);
 }
@@ -146,7 +145,7 @@ function countGrepResult(
   result: Awaited<ReturnType<FileSystem["grep"]>>,
 ): ResultType<number, BenchmarkSearchError> {
   if (result.error) {
-    return Result.err(new BenchmarkSearchError({ operation: "grep", message: result.error }));
+    return Result.err(new BenchmarkSearchError({ message: result.error }));
   }
   return Result.ok(result.results.length);
 }

@@ -5,7 +5,6 @@ import { captureError, type CapturedError } from "@stanley2058/lilac-utils/error
 import { redactErrorTextForLog } from "@stanley2058/lilac-utils";
 
 export class DiscordExternalCallFailed extends TaggedError("DiscordExternalCallFailed")<{
-  readonly operation: string;
   readonly message: string;
 }> {}
 
@@ -15,7 +14,6 @@ export function discordExternalCallFailure(
 ): DiscordExternalCallFailed {
   const reason = redactErrorTextForLog(cause.message);
   return new DiscordExternalCallFailed({
-    operation,
     message: `Discord SDK call failed: ${operation}: ${reason}`,
   });
 }

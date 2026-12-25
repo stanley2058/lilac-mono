@@ -67,7 +67,6 @@ class CmdRequestCancelFailed extends TaggedError("CmdRequestCancelFailed")<{
 }> {}
 
 class RelayEventCorrelationInvalid extends TaggedError("RelayEventCorrelationInvalid")<{
-  readonly messageType: string;
   readonly message: string;
 }> {}
 
@@ -481,10 +480,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   const failIngress = (error: Error) => {
     if (!ingressStopped) params.reportFatalError(error);
   };
-  const correlationError = (messageType: string) =>
+  const correlationError = () =>
     Result.err(
       new RelayEventCorrelationInvalid({
-        messageType,
         message: "Relay event platform or session does not match its request correlation",
       }),
     );
@@ -507,7 +505,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const requestClient = msg.headers?.request_client;
 
       if (!requestId || !sessionId || !requestClient) {
-        if (requestId && activeRelays.has(requestId)) return correlationError(msg.type);
+        if (requestId && activeRelays.has(requestId)) return correlationError();
         logger.warn("relay.event.rejected", {
           requestId,
           sessionId,
@@ -525,7 +523,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
       if (requestClient !== platform) {
         const relay = activeRelays.get(requestId);
-        if (relay) return correlationError(msg.type);
+        if (relay) return correlationError();
         return Result.ok(undefined);
       }
 
@@ -546,7 +544,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         });
         return Result.ok(undefined);
       }
-      if (relay.sessionId !== sessionId) return correlationError(msg.type);
+      if (relay.sessionId !== sessionId) return correlationError();
 
       const cancelled = await captureBusToAdapterEffect("cancel-active-relay", () =>
         relay.cancel(),
@@ -589,7 +587,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const sessionId = msg.headers?.session_id;
       const requestClient = msg.headers?.request_client;
       if (!requestId || !sessionId || !requestClient) {
-        if (requestId && activeRelays.has(requestId)) return correlationError(msg.type);
+        if (requestId && activeRelays.has(requestId)) return correlationError();
         return Result.err(
           new CmdSurfaceRequiredHeadersMissing({
             message:
@@ -600,7 +598,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
       if (requestClient !== platform) {
         const relay = activeRelays.get(requestId);
-        if (relay) return correlationError(msg.type);
+        if (relay) return correlationError();
         return Result.ok(undefined);
       }
 
@@ -615,7 +613,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         });
         return Result.ok(undefined);
       }
-      if (relay.sessionId !== sessionId) return correlationError(msg.type);
+      if (relay.sessionId !== sessionId) return correlationError();
 
       let replyTo: MsgRef | undefined;
       if (msg.data.replyTo) {
@@ -702,7 +700,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           requestId &&
           (activeRelays.has(requestId) || terminalLifecycleByRequestId.has(requestId))
         ) {
-          return correlationError(msg.type);
+          return correlationError();
         }
         // Do not ack malformed messages: they need investigation.
         logger.error("relay.event.rejected", {
@@ -722,7 +720,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
       if (requestClient !== platform) {
         if (activeRelays.has(requestId) || terminalLifecycleByRequestId.has(requestId)) {
-          return correlationError(msg.type);
+          return correlationError();
         }
         return Result.ok(undefined);
       }
@@ -731,11 +729,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
       const activeRelay = activeRelays.get(requestId);
       if (activeRelay && activeRelay.sessionId !== sessionId) {
-        return correlationError(msg.type);
+        return correlationError();
       }
       const terminalLifecycle = terminalLifecycleByRequestId.get(requestId);
       if (terminalLifecycle && terminalLifecycle.sessionId !== sessionId) {
-        return correlationError(msg.type);
+        return correlationError();
       }
 
       if (msg.type === lilacEventTypes.EvtRequestLifecycleChanged) {
@@ -1518,7 +1516,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           outMsg.headers?.session_id !== sessionId ||
           outMsg.headers?.request_client !== platform
         ) {
-          return correlationError(outMsg.type);
+          return correlationError();
         }
         if (stopped) return Result.ok(undefined);
         await startTyping();

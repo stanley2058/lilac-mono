@@ -67,14 +67,11 @@ export class ToolEnvInvalidError extends TaggedError("ToolEnvInvalidError")<{
 }> {}
 
 export class ToolEnvFileOperationError extends TaggedError("ToolEnvFileOperationError")<{
-  readonly filePath: string;
-  readonly operation: "inspect" | "read" | "parse";
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
 async function captureToolEnvFileOperation<T>(params: {
-  readonly filePath: string;
   readonly operation: "inspect" | "read";
   readonly run: () => Promise<T>;
 }): Promise<ResultType<T, ToolEnvFileOperationError>> {
@@ -89,8 +86,6 @@ async function captureToolEnvFileOperation<T>(params: {
       const cause = preserveToolPanic(error);
       return Result.err(
         new ToolEnvFileOperationError({
-          filePath: params.filePath,
-          operation: params.operation,
           cause,
           message: `Failed to ${params.operation} tool environment file`,
         }),
@@ -175,7 +170,6 @@ export async function loadToolEnv(dataDir: string): Promise<Record<string, strin
   const filePath = path.join(dataDir, "secret", "tool-env.jsonc");
 
   const inspected = await captureToolEnvFileOperation({
-    filePath,
     operation: "inspect",
     run: () => fs.stat(filePath),
   });
@@ -210,7 +204,6 @@ export async function loadToolEnv(dataDir: string): Promise<Record<string, strin
   }
 
   const content = await captureToolEnvFileOperation({
-    filePath,
     operation: "read",
     run: () => fs.readFile(filePath, "utf8"),
   });
@@ -234,8 +227,6 @@ export async function loadToolEnv(dataDir: string): Promise<Record<string, strin
   if (json.isErr()) {
     const cause = preserveToolPanic(json.error);
     const parseError = new ToolEnvFileOperationError({
-      filePath,
-      operation: "parse",
       cause,
       message: "Failed to parse tool environment file",
     });

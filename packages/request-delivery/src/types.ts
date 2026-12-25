@@ -105,39 +105,31 @@ export interface RequestDeliveryValueCodec<T> {
 }
 
 export class RequestDeliverySqliteFailure extends TaggedError("RequestDeliverySqliteFailure")<{
-  readonly operation: string;
   readonly code: string;
   readonly message: string;
 }> {}
 
 export class RequestDeliveryCodecFailure extends TaggedError("RequestDeliveryCodecFailure")<{
-  readonly field: string;
   readonly message: string;
 }> {}
 
 export class RequestDeliveryConflict extends TaggedError("RequestDeliveryConflict")<{
-  readonly requestDeliveryId: string;
   readonly message: string;
 }> {}
 
 export class RequestDeliveryNotFound extends TaggedError("RequestDeliveryNotFound")<{
-  readonly requestDeliveryId: string;
   readonly message: string;
 }> {}
 
 export class RequestDeliveryInvalidTransition extends TaggedError(
   "RequestDeliveryInvalidTransition",
 )<{
-  readonly requestDeliveryId: string;
-  readonly from: string;
-  readonly to: string;
   readonly message: string;
 }> {}
 
 export class RequestDeliveryResolutionFailed extends TaggedError(
   "RequestDeliveryResolutionFailed",
 )<{
-  readonly requestDeliveryId: string;
   readonly objectId: string;
   readonly resolutionError: BlobResolveError;
   readonly message: string;
@@ -146,15 +138,12 @@ export class RequestDeliveryResolutionFailed extends TaggedError(
 export class RequestDeliveryAdmissionRejected extends TaggedError(
   "RequestDeliveryAdmissionRejected",
 )<{
-  readonly requestDeliveryId: string;
   readonly disposition: "park" | "terminal";
   readonly code: string;
   readonly message: string;
 }> {}
 
 export class RequestDeliveryDeleteFailed extends TaggedError("RequestDeliveryDeleteFailed")<{
-  readonly requestDeliveryId: string;
-  readonly objectId: string;
   readonly message: string;
 }> {}
 
@@ -221,7 +210,6 @@ export type RequestPublicationAbandonOutcome = "abandoned" | "absent" | "fenced"
 export class RequestDeliveryPublicationFenceRejected extends TaggedError(
   "RequestDeliveryPublicationFenceRejected",
 )<{
-  readonly requestDeliveryId: string;
   readonly stage: "claim" | "confirmation";
   readonly outcome: string;
   readonly message: string;

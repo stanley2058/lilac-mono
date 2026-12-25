@@ -41,7 +41,6 @@ export type SshExecResult = {
 };
 
 class SshStdinError extends TaggedError("SshStdinError")<{
-  readonly operation: "close_stdin" | "write_stdin";
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -333,7 +332,6 @@ function closeJobStdin(child: ReturnType<typeof Bun.spawn> | null): void {
     fallback: "Opaque SSH stdin close failure",
     mapError: (cause) =>
       new SshStdinError({
-        operation: "close_stdin",
         cause,
         message: "Failed to close SSH stdin",
       }),
@@ -352,7 +350,6 @@ function writeJobRequest(
   if (!stdin || typeof stdin === "number") {
     return Result.err(
       new SshStdinError({
-        operation: "write_stdin",
         cause: undefined,
         message: "SSH stdin is not a pipe",
       }),
@@ -366,7 +363,6 @@ function writeJobRequest(
     fallback: "Opaque SSH stdin write failure",
     mapError: (cause) =>
       new SshStdinError({
-        operation: "write_stdin",
         cause,
         message: "Failed to send the remote command",
       }),

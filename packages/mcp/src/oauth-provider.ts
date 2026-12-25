@@ -106,7 +106,6 @@ export type McpOAuthStartResult =
     };
 
 export class McpOAuthProviderError extends TaggedError("McpOAuthProviderError")<{
-  readonly serverId: string;
   readonly operation: "start" | "complete" | "credentials";
   readonly cause?: unknown;
   readonly message: string;
@@ -169,8 +168,6 @@ async function captureOAuthAttempt<T>(options: {
 export class McpOAuthCredentialResolutionError extends TaggedError(
   "McpOAuthCredentialResolutionError",
 )<{
-  readonly serverId: string;
-  readonly field: "client_id" | "client_secret";
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -427,8 +424,6 @@ export class McpOAuthProvider implements OAuthClientProvider {
     return resolved.mapError(
       (error) =>
         new McpOAuthCredentialResolutionError({
-          serverId: this.serverId,
-          field,
           cause: error,
           message: `Could not resolve OAuth ${field === "client_id" ? "client ID" : "client secret"} for MCP server ${JSON.stringify(this.serverId)}`,
         }),

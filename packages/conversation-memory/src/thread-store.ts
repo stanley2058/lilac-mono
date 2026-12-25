@@ -341,23 +341,16 @@ export type ConversationThreadPersistenceDiagnostic = {
 export class ConversationThreadSqliteDriverFailure extends TaggedError(
   "ConversationThreadSqliteDriverFailure",
 )<{
-  readonly operation:
-    | "attach-surface-db"
-    | "inspect-surface-db"
-    | "load-vector-extension"
-    | "upsert-summary";
   readonly code: string;
   readonly message: string;
 }> {}
 
 function classifyConversationThreadSqliteDriverFailure(
   cause: Error,
-  operation: ConversationThreadSqliteDriverFailure["operation"] = "upsert-summary",
 ): ConversationThreadSqliteDriverFailure | undefined {
   const sqliteError = classifyBunSqliteError(cause);
   if (sqliteError === undefined) return undefined;
   return new ConversationThreadSqliteDriverFailure({
-    operation,
     code: sqliteError.code,
     message: "Conversation thread summary SQLite write failed",
   });
@@ -1083,10 +1076,7 @@ export class ConversationThreadStore {
       },
       err: (error) => () => {
         if (!(error instanceof Error)) return signalConversationThreadStoreDefect(error);
-        const sqliteFailure = classifyConversationThreadSqliteDriverFailure(
-          error,
-          "load-vector-extension",
-        );
+        const sqliteFailure = classifyConversationThreadSqliteDriverFailure(error);
         if (!sqliteFailure) return signalConversationThreadStoreDefect(error);
         this.vectorLoaded = false;
         this.vectorLoadError = sqliteFailure.message;
@@ -1112,7 +1102,7 @@ export class ConversationThreadStore {
       ok: (value) => () => value,
       err: (error) => () => {
         if (!(error instanceof Error)) return signalConversationThreadStoreDefect(error);
-        if (!classifyConversationThreadSqliteDriverFailure(error, "attach-surface-db")) {
+        if (!classifyConversationThreadSqliteDriverFailure(error)) {
           return signalConversationThreadStoreDefect(error);
         }
         return false;
@@ -1141,7 +1131,7 @@ export class ConversationThreadStore {
       ok: (value) => () => value,
       err: (error) => () => {
         if (!(error instanceof Error)) return signalConversationThreadStoreDefect(error);
-        if (!classifyConversationThreadSqliteDriverFailure(error, "inspect-surface-db")) {
+        if (!classifyConversationThreadSqliteDriverFailure(error)) {
           return signalConversationThreadStoreDefect(error);
         }
         return false;

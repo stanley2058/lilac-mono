@@ -40,11 +40,7 @@ function endableBus() {
         done: done.promise,
         // A reader that stops in the middle of an event can report the stop as an error.
         stop: async () => {
-          done.resolve(
-            Result.err(
-              new EventDeliveryStopped({ reason: "requested", topic, cursor: "1-0", message: "" }),
-            ),
-          );
+          done.resolve(Result.err(new EventDeliveryStopped({ reason: "requested", message: "" })));
           return Result.ok(undefined);
         },
       });
@@ -146,7 +142,6 @@ test.each([
     const failure = new EventDeliveryTransportFailed({
       cause: new Error("closed"),
       operation: "read",
-      topic,
       message: "The subscription ended",
     });
     failed.ends.get(topic)!(failure);

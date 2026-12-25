@@ -510,7 +510,6 @@ export class LocalBlobBackend implements BlobBackend {
       if (failure.kind === "exists") return Result.ok(false);
       return Result.err(
         new BlobAdapterFailure({
-          adapter: this.kind,
           kind: "io",
           operation,
           message: `local blob storage failed to ${operation}`,
@@ -545,7 +544,6 @@ export class LocalBlobBackend implements BlobBackend {
       if (failure.kind === "missing") return Result.ok(null);
       return Result.err(
         new BlobAdapterFailure({
-          adapter: this.kind,
           kind: "io",
           operation,
           message: `local blob storage failed to ${operation}`,
@@ -581,7 +579,6 @@ export class LocalBlobBackend implements BlobBackend {
         if (failure.kind === "missing") return Result.ok(false);
         return Result.err(
           new BlobAdapterFailure({
-            adapter: this.kind,
             kind: "io",
             operation,
             message: `local blob storage failed to ${operation}`,

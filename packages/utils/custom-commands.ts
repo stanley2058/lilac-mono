@@ -138,13 +138,11 @@ export type CustomCommandDiscovery =
 export class CustomCommandDirectoryReadError extends TaggedError(
   "CustomCommandDirectoryReadError",
 )<{
-  readonly directoryPath: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
 export class CustomCommandDefinitionInvalid extends TaggedError("CustomCommandDefinitionInvalid")<{
-  readonly defPath: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -179,7 +177,6 @@ export async function readCustomCommandDefinition(params: {
   const invalid = (cause: unknown, fallback: string) =>
     Result.err(
       new CustomCommandDefinitionInvalid({
-        defPath: params.defPath,
         cause,
         message: opaqueErrorMessage(cause, fallback),
       }),
@@ -266,7 +263,6 @@ export async function discoverCustomCommands(params: {
     if (errorCode(cause) === "ENOENT") return Result.ok([]);
     return Result.err(
       new CustomCommandDirectoryReadError({
-        directoryPath: root,
         cause,
         message: opaqueErrorMessage(cause, "Opaque custom-command discovery failure"),
       }),

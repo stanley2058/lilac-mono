@@ -101,7 +101,6 @@ export class McpOAuthCredentialError extends TaggedError("McpOAuthCredentialErro
 export class McpOAuthCredentialWriteAndCleanupError extends TaggedError(
   "McpOAuthCredentialWriteAndCleanupError",
 )<{
-  readonly credentialPath: string;
   readonly primary: McpOAuthCredentialError | McpOAuthCredentialWriteAndCleanupError;
   readonly cleanup: McpOAuthCredentialError;
   readonly message: string;
@@ -125,12 +124,10 @@ function credentialError(
 }
 
 function combineCredentialWriteFailures(
-  credentialPath: string,
   primary: McpOAuthCredentialWriteError,
   cleanup: McpOAuthCredentialError,
 ): McpOAuthCredentialWriteAndCleanupError {
   return new McpOAuthCredentialWriteAndCleanupError({
-    credentialPath,
     primary,
     cleanup,
     message: `${primary.message}; cleanup also failed: ${cleanup.message}`,
@@ -247,7 +244,7 @@ export async function writeMcpOAuthCredentialFileAtomicResult(options: {
           return;
         }
         const next = credentialError(credentialPath, operation, cause);
-        failure = failure ? combineCredentialWriteFailures(credentialPath, failure, next) : next;
+        failure = failure ? combineCredentialWriteFailures(failure, next) : next;
       };
       const finish = (): ResultType<void, McpOAuthCredentialWriteError> => {
         if (panic) throw panic;

@@ -460,8 +460,6 @@ function discordNestedMsgRefResult(input: {
           new SurfaceSessionMismatch({
             operation: input.operation,
             refRole: input.refRole,
-            expectedSessionId: input.sessionRef.channelId,
-            receivedSessionId: value.channelId,
             message: `Discord ${input.refRole} belongs to session '${value.channelId}'`,
           }),
         ),

@@ -61,8 +61,6 @@ export function resolveBuiltinSurfaceRequestMessageRef<P extends RegisteredSurfa
         kind: "invalid",
         error: new SurfaceReplyTargetInvalid({
           reason: "platform-mismatch",
-          expectedPlatform: input.protocol.platform,
-          expectedSessionId: input.sessionRef.channelId,
           message: `${owner.displayName} request ID cannot target ${input.protocol.displayName} output`,
         }),
       }

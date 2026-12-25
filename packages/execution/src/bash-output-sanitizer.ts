@@ -579,7 +579,6 @@ export class BashOutputStreamError extends TaggedError("BashOutputStreamError")<
 }> {}
 
 export class BashOutputCleanupError extends TaggedError("BashOutputCleanupError")<{
-  readonly failures: readonly BashOutputStreamError[];
   readonly message: string;
 }> {}
 
@@ -958,7 +957,6 @@ export async function readSanitizedStreamTextCappedResult(
     const cleanupError =
       cleanupFailures.length > 0
         ? new BashOutputCleanupError({
-            failures: cleanupFailures,
             message: "Bash output temporary spill cleanup failed",
           })
         : undefined;

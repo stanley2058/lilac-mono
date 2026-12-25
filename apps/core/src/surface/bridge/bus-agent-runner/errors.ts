@@ -28,14 +28,12 @@ export function rethrowBusAgentRunnerPanic(
 export class BusAgentRunnerRequestHeadersInvalid extends TaggedError(
   "BusAgentRunnerRequestHeadersInvalid",
 )<{
-  readonly missing: readonly ("request_id" | "session_id")[];
   readonly message: string;
 }> {}
 
 export class BusAgentRunnerQueueAttemptRouteInvalid extends TaggedError(
   "BusAgentRunnerQueueAttemptRouteInvalid",
 )<{
-  readonly eventId: string;
   readonly message: string;
 }> {}
 
@@ -60,7 +58,6 @@ export class BusAgentRunnerAuthenticationProjectionInvalid extends TaggedError(
 }> {}
 
 export class BusAgentRunnerOperationFailed extends TaggedError("BusAgentRunnerOperationFailed")<{
-  readonly operation: string;
   readonly cause: unknown;
   readonly failureKind: "idle-timeout" | "pre-agent-cancelled" | "shutdown-draining" | "other";
   readonly displayMessage: string;
@@ -94,7 +91,6 @@ export async function captureBusAgentRunnerOperation<T>(
     if (cause instanceof ShutdownDrainingAbort) failureKind = "shutdown-draining";
     return Result.err(
       new BusAgentRunnerOperationFailed({
-        operation,
         cause,
         failureKind,
         displayMessage: formatUnknownErrorForDisplay(cause),

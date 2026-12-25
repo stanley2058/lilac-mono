@@ -144,18 +144,11 @@ export type ThreadSummarizationWorkerMessage =
 
 export class ThreadSummarizationParentMessageDecodeError extends TaggedError(
   "ThreadSummarizationParentMessageDecodeError",
-)<{ readonly issues: readonly string[]; readonly message: string }> {}
+)<{ readonly message: string }> {}
 
 export class ThreadSummarizationWorkerMessageDecodeError extends TaggedError(
   "ThreadSummarizationWorkerMessageDecodeError",
-)<{ readonly issues: readonly string[]; readonly message: string }> {}
-
-function formatIssues(error: z.ZodError): readonly string[] {
-  return error.issues.map((issue) => {
-    const path = issue.path.length > 0 ? issue.path.join(".") : "<root>";
-    return `${path}: ${issue.message}`;
-  });
-}
+)<{ readonly message: string }> {}
 
 export function decodeThreadSummarizationParentMessage(
   input: unknown,
@@ -166,7 +159,6 @@ export function decodeThreadSummarizationParentMessage(
   if (parsed.success) return Result.ok(parsed.data);
   return Result.err(
     new ThreadSummarizationParentMessageDecodeError({
-      issues: formatIssues(parsed.error),
       message: "Invalid conversation thread summarization parent message",
     }),
   );
@@ -186,7 +178,6 @@ export function decodeThreadSummarizationWorkerMessage(
   if (parsed.success) return Result.ok(parsed.data);
   return Result.err(
     new ThreadSummarizationWorkerMessageDecodeError({
-      issues: formatIssues(parsed.error),
       message: "Invalid conversation thread summarization worker message",
     }),
   );

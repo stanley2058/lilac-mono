@@ -141,9 +141,7 @@ export async function collectLocalGlobMatches(
       return Result.ok(undefined);
     }
 
-    const stats = resultOutcome(
-      await captureFilesystemOperation("stat glob match", () => fs.stat(abs)),
-    );
+    const stats = resultOutcome(await captureFilesystemOperation(() => fs.stat(abs)));
     if (!stats.ok) {
       return isSkippableTraversalError(stats.error)
         ? Result.ok(undefined)
@@ -171,9 +169,7 @@ export async function collectLocalGlobMatches(
       if (truncated) return Result.ok(undefined);
     }
 
-    const opened = resultOutcome(
-      await captureFilesystemOperation("open glob directory", () => fs.opendir(absDir)),
-    );
+    const opened = resultOutcome(await captureFilesystemOperation(() => fs.opendir(absDir)));
     if (!opened.ok) {
       return isSkippableTraversalError(opened.error)
         ? Result.ok(undefined)
@@ -182,7 +178,7 @@ export async function collectLocalGlobMatches(
 
     let iterationError: FileSystemOperationFailed | undefined;
     const iterated = resultOutcome(
-      await captureFilesystemOperation("iterate glob directory", async () => {
+      await captureFilesystemOperation(async () => {
         for await (const dirent of opened.value) {
           if (truncated) break;
 

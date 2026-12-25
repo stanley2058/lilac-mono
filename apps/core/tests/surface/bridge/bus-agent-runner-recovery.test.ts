@@ -1140,11 +1140,10 @@ describe("durable accepted runner recovery", () => {
           calls.open += 1;
           return base.openRun(owner);
         },
-        writeCheckpoint: (handle) => {
+        writeCheckpoint: () => {
           calls.checkpoint += 1;
           return Result.err(
             new AgentRunJournalConflict({
-              runId: handle.runId,
               message: "injected checkpoint failure",
             }),
           );
@@ -1200,10 +1199,9 @@ describe("durable accepted runner recovery", () => {
 
   it("stops checkpoint writes for each run after a conflict and still marks it terminal", async () => {
     const calls = await runWithConflictedCheckpoints({
-      resetRun: (runId) =>
+      resetRun: () =>
         Result.err(
           new AgentRunJournalSqliteFailure({
-            operation: `reset ${runId}`,
             code: "SQLITE_IOERR",
             message: "injected reset failure",
           }),
@@ -1221,7 +1219,6 @@ describe("durable accepted runner recovery", () => {
         if (opens !== 2) return openJournalRun(owner);
         return Result.err(
           new AgentRunJournalConflict({
-            runId: owner.requestDeliveryId,
             message: "injected journal reopen failure",
           }),
         );

@@ -84,10 +84,7 @@ import {
   parseLeadingContinueDirective,
   stripLeadingContinueDirective,
 } from "@stanley2058/lilac-discord-store/directives";
-import {
-  deleteRequestBlobHandles,
-  type DiscordRequestBlobCleanupFailed,
-} from "@stanley2058/lilac-request-delivery/request-blob-handles";
+import { deleteRequestBlobHandles } from "@stanley2058/lilac-request-delivery/request-blob-handles";
 import { normalizeAssistantContextText } from "@stanley2058/lilac-transcript/assistant-text-history";
 
 export type {
@@ -107,8 +104,6 @@ export type RequestCompositionPrimaryError =
 export class DiscordRequestCompositionAndCleanupFailed extends TaggedError(
   "DiscordRequestCompositionAndCleanupFailed",
 )<{
-  readonly primary: RequestCompositionError;
-  readonly cleanup: DiscordRequestBlobCleanupFailed;
   readonly message: string;
 }> {}
 
@@ -1007,11 +1002,9 @@ async function composeSelectedDiscordChain(input: {
         const cleanup = await deleteRequestBlobHandles(input.blobStore, inputHandles);
         return cleanup.match<ResultType<never, RequestCompositionError>>({
           ok: () => Result.err(error),
-          err: (cleanupError) =>
+          err: () =>
             Result.err(
               new DiscordRequestCompositionAndCleanupFailed({
-                primary: error,
-                cleanup: cleanupError,
                 message: "Discord request composition and input handle cleanup failed",
               }),
             ),

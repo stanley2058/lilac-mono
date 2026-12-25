@@ -138,7 +138,6 @@ export async function captureAdapterOperation<T>(input: {
       if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
       return Result.err(
         new BlobAdapterFailure({
-          adapter: input.adapter,
           kind: failureKind(failure.kind === "error" ? failure.error : null),
           operation: input.operation,
           message: `${input.adapter} blob storage failed to ${input.operation}`,

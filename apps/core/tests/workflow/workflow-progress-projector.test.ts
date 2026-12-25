@@ -1711,7 +1711,6 @@ describe("WorkflowProgressProjector", () => {
     const applied = spyOn(store, "applySurfaceAction").mockImplementationOnce(() =>
       Result.err(
         new DurableWorkflowSqliteDriverFailure({
-          operation: "apply-surface-action",
           code: "SQLITE_BUSY",
           message: "database is locked",
         }),
@@ -1755,7 +1754,6 @@ describe("WorkflowProgressProjector", () => {
     const applied = spyOn(store, "applySurfaceAction").mockImplementation(() =>
       Result.err(
         new DurableWorkflowSqliteDriverFailure({
-          operation: "apply-surface-action",
           code: "SQLITE_BUSY",
           message: "database is locked",
         }),

@@ -66,8 +66,6 @@ export class SurfacePlatformMismatch extends TaggedError("SurfacePlatformMismatc
 export class SurfaceSessionMismatch extends TaggedError("SurfaceSessionMismatch")<{
   readonly operation: SurfaceOperation;
   readonly refRole: string;
-  readonly expectedSessionId: string;
-  readonly receivedSessionId: string;
   readonly message: string;
 }> {}
 

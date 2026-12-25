@@ -89,14 +89,12 @@ export async function preflightLocalBlobStore(
     if (failure.kind === "not-directory") {
       return Result.err(
         new BlobAdapterLayoutInvalid({
-          adapter: "local",
           message: "Local blob storage root traverses a non-directory path",
         }),
       );
     }
     return Result.err(
       new BlobAdapterFailure({
-        adapter: "local",
         kind: "io",
         operation: "preflight layout",
         message: "Local blob storage preflight failed",
@@ -106,7 +104,6 @@ export async function preflightLocalBlobStore(
   if (inspected.value.isSymbolicLink() || !inspected.value.isDirectory()) {
     return Result.err(
       new BlobAdapterLayoutInvalid({
-        adapter: "local",
         message: "Local blob storage root is not a real directory",
       }),
     );
@@ -123,7 +120,6 @@ export async function preflightLocalBlobStore(
         ? Result.ok({ status: "absent" as const })
         : Result.err(
             new BlobAdapterLayoutInvalid({
-              adapter: "local",
               message: "Existing local blob storage root is nonempty and has no layout marker",
             }),
           ),
@@ -138,7 +134,6 @@ export async function preflightLocalBlobStore(
     if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
     return Result.err(
       new BlobAdapterFailure({
-        adapter: "local",
         kind: "io",
         operation: "preflight layout marker",
         message: "Local blob storage preflight could not inspect its marker",
@@ -148,7 +143,6 @@ export async function preflightLocalBlobStore(
   if (markerInspection.value.isSymbolicLink() || !markerInspection.value.isFile()) {
     return Result.err(
       new BlobAdapterLayoutInvalid({
-        adapter: "local",
         message: "Local blob storage layout marker is not a regular file",
       }),
     );
@@ -162,7 +156,6 @@ export async function preflightLocalBlobStore(
   if (markerRead.value !== LAYOUT_MARKER) {
     return Result.err(
       new BlobAdapterLayoutInvalid({
-        adapter: "local",
         message: "Local blob storage layout marker is unsupported",
       }),
     );
@@ -211,7 +204,6 @@ export async function preflightS3BlobStore(
       ? Result.ok({ status })
       : Result.err(
           new BlobAdapterLayoutInvalid({
-            adapter: "s3",
             message:
               status === "invalid-marker"
                 ? "S3 blob storage layout marker is unsupported"
@@ -242,7 +234,6 @@ function validateLocalOptions(
     ? Result.ok(undefined)
     : Result.err(
         new BlobInvalidConfiguration({
-          issues,
           message: "Local blob storage configuration is invalid",
         }),
       );
@@ -274,7 +265,6 @@ function validateS3Options(
     ? Result.ok(undefined)
     : Result.err(
         new BlobInvalidConfiguration({
-          issues,
           message: "S3 blob storage configuration is invalid",
         }),
       );
@@ -300,14 +290,12 @@ async function validateExistingLocalPathComponents(
       if (failure.kind === "not-directory") {
         return Result.err(
           new BlobAdapterLayoutInvalid({
-            adapter: "local",
             message: "Local blob storage root traverses a non-directory path",
           }),
         );
       }
       return Result.err(
         new BlobAdapterFailure({
-          adapter: "local",
           kind: "io",
           operation: "preflight path components",
           message: "Local blob storage preflight could not inspect path components",
@@ -317,7 +305,6 @@ async function validateExistingLocalPathComponents(
     if (inspected.value.isSymbolicLink() || !inspected.value.isDirectory()) {
       return Result.err(
         new BlobAdapterLayoutInvalid({
-          adapter: "local",
           message: "Local blob storage root traverses an unsafe existing path",
         }),
       );
@@ -347,14 +334,12 @@ async function validateExistingLocalLayout(
       if (failure.kind === "missing" || failure.kind === "not-directory") {
         return Result.err(
           new BlobAdapterLayoutInvalid({
-            adapter: "local",
             message: `Local blob storage layout directory ${relative} is absent or unsafe`,
           }),
         );
       }
       return Result.err(
         new BlobAdapterFailure({
-          adapter: "local",
           kind: "io",
           operation: "preflight layout directories",
           message: "Local blob storage preflight could not inspect its layout",
@@ -364,7 +349,6 @@ async function validateExistingLocalLayout(
     if (inspected.value.isSymbolicLink() || !inspected.value.isDirectory()) {
       return Result.err(
         new BlobAdapterLayoutInvalid({
-          adapter: "local",
           message: `Local blob storage layout directory ${relative} is unsafe`,
         }),
       );

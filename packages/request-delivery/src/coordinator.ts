@@ -146,7 +146,6 @@ export class RequestDeliveryCoordinator<
     if (existing.isErr()) {
       if (existing.error.name !== "RequestDeliveryNotFound") return Result.err(prepareError);
       const cleanupFailures = await this.#deleteUnownedHandles({
-        requestDeliveryId: input.requestDeliveryId,
         handles: input.inputHandles,
       });
       if (cleanupFailures.length === 0) return Result.err(prepareError);
@@ -179,7 +178,6 @@ export class RequestDeliveryCoordinator<
         status: "ambiguous",
         record: sourceRecord,
         publicationError: new RequestDeliveryPublicationFenceRejected({
-          requestDeliveryId: sourceRecord.requestDeliveryId,
           stage: "claim",
           outcome: "contended",
           message: "Another producer owns the live request publication claim",
@@ -209,7 +207,6 @@ export class RequestDeliveryCoordinator<
         status: "ambiguous",
         record,
         publicationError: new RequestDeliveryPublicationFenceRejected({
-          requestDeliveryId: record.requestDeliveryId,
           stage: "claim",
           outcome: `record-${record.state}-without-publication`,
           message: "Request publication claim observed a non-prepared record without a receipt",
@@ -341,7 +338,6 @@ export class RequestDeliveryCoordinator<
               status: "ambiguous" as const,
               record: input.record,
               publicationError: new RequestDeliveryPublicationFenceRejected({
-                requestDeliveryId: input.record.requestDeliveryId,
                 stage: "confirmation",
                 outcome,
                 message: "Request publication confirmation did not match the live fenced claim",
@@ -579,8 +575,6 @@ export class RequestDeliveryCoordinator<
       if (deleted.isErr()) {
         failures.push(
           new RequestDeliveryDeleteFailed({
-            requestDeliveryId: output.requestDeliveryId,
-            objectId: output.target.blob.objectId,
             message: `Output blob deletion failed: ${taggedErrorName(deleted.error)}`,
           }),
         );
@@ -637,7 +631,6 @@ export class RequestDeliveryCoordinator<
         return result.mapError(
           (resolutionError) =>
             new RequestDeliveryResolutionFailed({
-              requestDeliveryId: record.requestDeliveryId,
               objectId: handle.objectId,
               resolutionError,
               message: "Request input blob did not resolve before durable admission",
@@ -728,8 +721,6 @@ export class RequestDeliveryCoordinator<
       if (result.isErr()) {
         failures.push(
           new RequestDeliveryDeleteFailed({
-            requestDeliveryId: record.requestDeliveryId,
-            objectId: target.blob.objectId,
             message: `Request input blob deletion failed: ${taggedErrorName(result.error)}`,
           }),
         );
@@ -742,8 +733,6 @@ export class RequestDeliveryCoordinator<
       if (marked.isErr()) {
         failures.push(
           new RequestDeliveryDeleteFailed({
-            requestDeliveryId: record.requestDeliveryId,
-            objectId: target.blob.objectId,
             message: `Request input cleanup acknowledgement failed: ${taggedErrorName(marked.error)}`,
           }),
         );
@@ -755,7 +744,6 @@ export class RequestDeliveryCoordinator<
   }
 
   async #deleteUnownedHandles(input: {
-    readonly requestDeliveryId: string;
     readonly handles: readonly BlobHandleV1[];
   }): Promise<readonly RequestDeliveryDeleteFailed[]> {
     const failures: RequestDeliveryDeleteFailed[] = [];
@@ -769,8 +757,6 @@ export class RequestDeliveryCoordinator<
         err: (error) =>
           failures.push(
             new RequestDeliveryDeleteFailed({
-              requestDeliveryId: input.requestDeliveryId,
-              objectId: handle.objectId,
               message: `Unowned request input deletion failed: ${taggedErrorName(error)}`,
             }),
           ),

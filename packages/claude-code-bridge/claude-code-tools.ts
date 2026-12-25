@@ -59,14 +59,12 @@ export type ClaudeCodeToolBridge = {
 export class ClaudeCodeBuiltInToolUnsupported extends TaggedError(
   "ClaudeCodeBuiltInToolUnsupported",
 )<{
-  readonly toolName: string;
   readonly message: string;
 }> {}
 
 export class ClaudeCodeToolBridgeConfigurationFailed extends TaggedError(
   "ClaudeCodeToolBridgeConfigurationFailed",
 )<{
-  readonly toolName: string;
   readonly cause?: unknown;
   readonly message: string;
 }> {}
@@ -74,13 +72,11 @@ export class ClaudeCodeToolBridgeConfigurationFailed extends TaggedError(
 export class ClaudeCodeToolOutputMappingFailed extends TaggedError(
   "ClaudeCodeToolOutputMappingFailed",
 )<{
-  readonly outputType: string;
   readonly cause?: unknown;
   readonly message: string;
 }> {}
 
 export class ClaudeCodeToolExecutionFailed extends TaggedError("ClaudeCodeToolExecutionFailed")<{
-  readonly toolName: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -88,7 +84,6 @@ export class ClaudeCodeToolExecutionFailed extends TaggedError("ClaudeCodeToolEx
 export class ClaudeCodeToolExecutionCancelled extends TaggedError(
   "ClaudeCodeToolExecutionCancelled",
 )<{
-  readonly toolName: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -159,7 +154,6 @@ export function validateClaudeCodeBuiltInToolsResult(
     if (!SUPPORTED_BUILT_IN_TOOLS.has(name)) {
       return Result.err(
         new ClaudeCodeBuiltInToolUnsupported({
-          toolName: name,
           message: `Claude built-in tool '${name}' is not supported; allowed: ${CLAUDE_CODE_BUILT_IN_TOOLS.join(", ")}`,
         }),
       );
@@ -182,7 +176,6 @@ function stringifyJson(value: unknown): ResultType<string, ClaudeCodeToolOutputM
   if (Panic.is(serialized.error)) throw serialized.error;
   return Result.err(
     new ClaudeCodeToolOutputMappingFailed({
-      outputType: "json",
       cause: serialized.error,
       message: `Tool output is not JSON-serializable: ${opaqueErrorMessage(serialized.error, "opaque serialization failure")}`,
     }),
@@ -289,7 +282,6 @@ function mapContentOutput(
           case "reference":
             return Result.err(
               new ClaudeCodeToolOutputMappingFailed({
-                outputType: "file-reference",
                 message: "Claude MCP cannot represent provider file references",
               }),
             );
@@ -314,7 +306,6 @@ function mapContentOutput(
       case "custom":
         return Result.err(
           new ClaudeCodeToolOutputMappingFailed({
-            outputType: part.type,
             message: `Claude MCP cannot represent tool output content type '${part.type}'`,
           }),
         );
@@ -417,7 +408,6 @@ export async function createClaudeCodeToolBridgeResult(options: {
     if (typeof definition.execute !== "function") {
       return Result.err(
         new ClaudeCodeToolBridgeConfigurationFailed({
-          toolName,
           message: `Cannot expose Claude MCP tool '${toolName}': execute is missing`,
         }),
       );
@@ -444,7 +434,6 @@ export async function createClaudeCodeToolBridgeResult(options: {
       if (Panic.is(declared.error)) throw declared.error;
       return Result.err(
         new ClaudeCodeToolBridgeConfigurationFailed({
-          toolName,
           cause: declared.error,
           message: `Cannot expose Claude MCP tool '${toolName}': ${opaqueErrorMessage(declared.error, "opaque schema failure")}`,
         }),
@@ -515,7 +504,6 @@ export async function createClaudeCodeToolBridgeResult(options: {
       if (Panic.is(executed.error)) throw executed.error;
       const error = extra.signal.aborted
         ? new ClaudeCodeToolExecutionCancelled({
-            toolName,
             cause: capturedClaudeToolError(
               executed.error,
               `Lilac tool '${toolName}' was cancelled`,
@@ -526,7 +514,6 @@ export async function createClaudeCodeToolBridgeResult(options: {
             ),
           })
         : new ClaudeCodeToolExecutionFailed({
-            toolName,
             cause: capturedClaudeToolError(
               executed.error,
               `Lilac tool '${toolName}' execution failed`,

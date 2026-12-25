@@ -49,8 +49,6 @@ function decodeNativeMessageRef(input: {
     return Result.err(
       new SurfaceRefInvalid({
         reason: "platform-mismatch",
-        expectedPlatform: "native",
-        expectedSessionId: input.expectedSessionId,
         message: "Expected a native message reference",
       }),
     );
@@ -58,8 +56,6 @@ function decodeNativeMessageRef(input: {
     return Result.err(
       new SurfaceRefInvalid({
         reason: "session-mismatch",
-        expectedPlatform: "native",
-        expectedSessionId: input.expectedSessionId,
         message: "Native message reference belongs to another thread",
       }),
     );
@@ -114,8 +110,6 @@ export const nativeSurfaceProtocol = {
           kind: "invalid",
           error: new SurfaceReplyTargetInvalid({
             reason: parsed ? "session-mismatch" : "malformed",
-            expectedPlatform: "native",
-            expectedSessionId: nativeSessionId(sessionRef.channelId),
             message: "Native request does not identify a message in this thread",
           }),
         };

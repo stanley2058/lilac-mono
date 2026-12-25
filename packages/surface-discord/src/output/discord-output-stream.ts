@@ -133,7 +133,6 @@ class DiscordOutputPlatformUnsupported extends TaggedError("DiscordOutputPlatfor
 }> {}
 
 class DiscordOutputChannelUnavailable extends TaggedError("DiscordOutputChannelUnavailable")<{
-  readonly channelId: string;
   readonly message: string;
 }> {}
 
@@ -698,7 +697,6 @@ async function fetchTextChannelResult(
   if (!isTextSendableChannel(ch)) {
     return Result.err(
       new DiscordOutputChannelUnavailable({
-        channelId,
         message: `Discord channel not found or not text-based: ${channelId}`,
       }),
     );

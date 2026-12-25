@@ -188,7 +188,6 @@ describe("workflow artifact publication recovery", () => {
     stores.blobStore.delete = async () =>
       Result.err(
         new BlobAdapterFailure({
-          adapter: "local",
           kind: "io",
           operation: "delete",
           message: "injected cleanup failure",

@@ -379,7 +379,6 @@ function createInMemoryRawBus(): TestRawBus {
       if (startRejections.has(topic)) throw startRejections.get(topic);
       if (startFailures.has(topic)) {
         const failure = new EventDeliveryStartFailed({
-          topic,
           cause: startFailures.get(topic),
           message: "forced start failure",
         });
@@ -410,7 +409,6 @@ function createInMemoryRawBus(): TestRawBus {
               return Promise.resolve(
                 Result.err(
                   new EventDeliveryStopFailed({
-                    topic,
                     cause: stopFailures.get(topic),
                     message: "forced stop failure",
                   }),
@@ -3760,7 +3758,6 @@ describe("startBusRequestRouter", () => {
       primary: new DiscordRequestDeliveryFailed({ message: "invalid envelope" }),
       cleanup: new DiscordRequestBlobCleanupFailed({
         failures: [],
-        objectIds: [],
         message: "cleanup failed",
       }),
       message: "publication and cleanup failed",

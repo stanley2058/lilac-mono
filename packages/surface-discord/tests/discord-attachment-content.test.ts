@@ -410,7 +410,6 @@ describe("Discord request attachment blob composition", () => {
     const readableRef = blobRef(1);
     const absentRef = blobRef(2);
     const cleanupFailure = new BlobInvalidReference({
-      issues: ["forced cleanup failure"],
       message: "forced cleanup failure",
     });
     const blobs = createBlobStore({

@@ -1,4 +1,4 @@
-import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { captureError, OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import { constants } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
@@ -25,30 +25,11 @@ export type CoreDeadLetterKeyOperation =
   | "remove-temporary-key";
 
 export class CoreDeadLetterKeyAccessFailed extends TaggedError("CoreDeadLetterKeyAccessFailed")<{
-  readonly operation: CoreDeadLetterKeyOperation;
-  readonly keyPath: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
-export class CoreDeadLetterKeyCleanupFailed extends TaggedError("CoreDeadLetterKeyCleanupFailed")<{
-  readonly keyPath: string;
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-export class CoreDeadLetterKeyAccessAndCleanupFailed extends TaggedError(
-  "CoreDeadLetterKeyAccessAndCleanupFailed",
-)<{
-  readonly access: CoreDeadLetterKeyAccessFailed;
-  readonly cleanup: CoreDeadLetterKeyCleanupFailed;
-  readonly message: string;
-}> {}
-
-export type CoreDeadLetterKeyError =
-  | CoreDeadLetterKeyAccessFailed
-  | CoreDeadLetterKeyCleanupFailed
-  | CoreDeadLetterKeyAccessAndCleanupFailed;
+export type CoreDeadLetterKeyError = CoreDeadLetterKeyAccessFailed | OperationAndCleanupFailed;
 
 export function resolveCoreDeadLetterKeyPath(dataDir: string): string {
   return path.join(dataDir, "secret", CORE_DEAD_LETTER_KEY_FILE);
@@ -207,24 +188,11 @@ export async function loadOrCreateCoreDeadLetterKey(options: {
 
       if (Panic.is(cause)) preserveToolPanic(cause);
       if (cleanupCause !== undefined && Panic.is(cleanupCause)) preserveToolPanic(cleanupCause);
-      const access = new CoreDeadLetterKeyAccessFailed({
-        operation,
-        keyPath,
-        cause,
-        message: `Core dead-letter key access failed during ${operation}`,
-      });
-      if (cleanupCause === undefined) return Result.err(access);
-      const cleanup = new CoreDeadLetterKeyCleanupFailed({
-        keyPath,
-        cause: cleanupCause,
-        message: "Core dead-letter temporary key cleanup failed",
-      });
+      const message = `Core dead-letter key access failed during ${operation}`;
       return Result.err(
-        new CoreDeadLetterKeyAccessAndCleanupFailed({
-          access,
-          cleanup,
-          message: `${access.message}; cleanup also failed`,
-        }),
+        cleanupCause === undefined
+          ? new CoreDeadLetterKeyAccessFailed({ cause, message })
+          : new OperationAndCleanupFailed({ message: `${message}; cleanup also failed` }),
       );
     }
     return captured.value;

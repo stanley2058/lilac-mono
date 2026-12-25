@@ -56,13 +56,11 @@ export type JobRow = {
 };
 
 export class JobStoreFailed extends TaggedError("JobStoreFailed")<{
-  readonly operation: string;
   readonly code: string;
   readonly message: string;
 }> {}
 
 export class JobStoreCorrupt extends TaggedError("JobStoreCorrupt")<{
-  readonly jobId: string;
   readonly message: string;
 }> {}
 
@@ -72,7 +70,6 @@ function storeFailure(operation: string, cause: Error): JobStoreFailed | undefin
   const classified = classifyBunSqliteError(cause);
   if (!classified) return undefined;
   return new JobStoreFailed({
-    operation,
     code: classified.code,
     message: `Job store SQLite ${operation} failed`,
   });
@@ -113,9 +110,7 @@ export function decodeJobRow(row: JobRow): ResultType<JobRecord, JobStoreCorrupt
     !delivery.success ||
     stopReason?.success === false
   ) {
-    return Result.err(
-      new JobStoreCorrupt({ jobId: row.job_id, message: "Stored job record is invalid" }),
-    );
+    return Result.err(new JobStoreCorrupt({ message: "Stored job record is invalid" }));
   }
   return Result.ok({
     jobId: row.job_id,
@@ -530,7 +525,7 @@ export class SqliteJobStore {
     return this.get(jobId).andThen((job) =>
       job
         ? Result.ok(job)
-        : Result.err(new JobStoreCorrupt({ jobId, message: "Stored job record disappeared" })),
+        : Result.err(new JobStoreCorrupt({ message: "Stored job record disappeared" })),
     );
   }
 

@@ -62,7 +62,6 @@ export type RefreshTokenResponse = z.infer<typeof refreshTokenResponseSchema>;
 
 export class CodexTokensReadFailed extends TaggedError("CodexTokensReadFailed")<{
   readonly operation: "inspect" | "read";
-  readonly storagePath: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -72,19 +71,16 @@ export class CodexTokensInvalid extends TaggedError("CodexTokensInvalid")<{
 }> {}
 
 export class CodexTokensWriteInvalid extends TaggedError("CodexTokensWriteInvalid")<{
-  readonly storagePath: string;
   readonly cause: z.ZodError;
   readonly message: string;
 }> {}
 
 export class CodexTokensWriteFailed extends TaggedError("CodexTokensWriteFailed")<{
-  readonly storagePath: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
 export class CodexTokensCleanupFailed extends TaggedError("CodexTokensCleanupFailed")<{
-  readonly storagePath: string;
   readonly causes: readonly unknown[];
   readonly message: string;
 }> {}
@@ -92,7 +88,6 @@ export class CodexTokensCleanupFailed extends TaggedError("CodexTokensCleanupFai
 export class CodexTokensWriteAndCleanupFailed extends TaggedError(
   "CodexTokensWriteAndCleanupFailed",
 )<{
-  readonly storagePath: string;
   readonly writeError: CodexTokensWriteFailed;
   readonly cleanupError: CodexTokensCleanupFailed;
   readonly message: string;
@@ -106,7 +101,6 @@ export class CodexOAuthRequestFailed extends TaggedError("CodexOAuthRequestFaile
 }> {}
 
 export class CodexOAuthResponseInvalid extends TaggedError("CodexOAuthResponseInvalid")<{
-  readonly operation: "exchange" | "refresh";
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -380,21 +374,18 @@ export async function writeSecretFileResult(
   const cleanupError =
     cleanupCauses.length > 0
       ? new CodexTokensCleanupFailed({
-          storagePath,
           causes: cleanupCauses,
           message: `Failed to clean up resources after writing Codex OAuth tokens to '${storagePath}'`,
         })
       : undefined;
   if (writeFailed) {
     const writeError = new CodexTokensWriteFailed({
-      storagePath,
       cause: writeCause,
       message: `Failed to write Codex OAuth tokens to '${storagePath}': ${opaqueErrorMessage(writeCause, "Unknown write failure")}`,
     });
     return cleanupError
       ? Result.err(
           new CodexTokensWriteAndCleanupFailed({
-            storagePath,
             writeError,
             cleanupError,
             message: `Failed to write Codex OAuth tokens to '${storagePath}' and clean up resources`,
@@ -420,7 +411,6 @@ export async function readCodexTokensResult(
     return Result.err(
       new CodexTokensReadFailed({
         operation: "inspect",
-        storagePath,
         cause: inspectOutcome.restoreCause(),
         message: `Failed to inspect Codex OAuth tokens at '${storagePath}'`,
       }),
@@ -435,7 +425,6 @@ export async function readCodexTokensResult(
     return Result.err(
       new CodexTokensReadFailed({
         operation: "read",
-        storagePath,
         cause: readOutcome.restoreCause(),
         message: `Failed to read Codex OAuth tokens at '${storagePath}'`,
       }),
@@ -506,7 +495,6 @@ async function writeValidatedCodexTokens(
   if (!validated.success) {
     return Result.err(
       new CodexTokensWriteInvalid({
-        storagePath,
         cause: validated.error,
         message: `Refusing to write invalid Codex OAuth tokens to '${storagePath}'`,
       }),
@@ -547,7 +535,6 @@ export async function clearCodexTokensResult(
     return Result.err(
       new CodexTokensReadFailed({
         operation: "inspect",
-        storagePath,
         cause: inspectOutcome.restoreCause(),
         message: `Failed to inspect Codex OAuth tokens at '${storagePath}'`,
       }),
@@ -664,7 +651,6 @@ export async function exchangeCodeForTokensResult(options: {
   if (!decodedOutcome.ok) {
     return Result.err(
       new CodexOAuthResponseInvalid({
-        operation: "exchange",
         cause: decodedOutcome.error,
         message: "Token exchange response was not valid JSON",
       }),
@@ -676,7 +662,6 @@ export async function exchangeCodeForTokensResult(options: {
     ? Result.ok(parsed.data)
     : Result.err(
         new CodexOAuthResponseInvalid({
-          operation: "exchange",
           cause: parsed.error,
           message: "Token exchange response has invalid fields",
         }),
@@ -769,7 +754,6 @@ async function exchangeRefreshToken(
     logOAuthFailure({ provider: "codex" }, "invalid_response");
     return Result.err(
       new CodexOAuthResponseInvalid({
-        operation: "refresh",
         cause: responseStarted.restoreCause(),
         message: "Token refresh response was not valid JSON",
       }),
@@ -781,7 +765,6 @@ async function exchangeRefreshToken(
     logOAuthFailure({ provider: "codex" }, "invalid_response");
     return Result.err(
       new CodexOAuthResponseInvalid({
-        operation: "refresh",
         cause:
           responseOutcome.kind === "failure"
             ? responseOutcome.restoreCause()
@@ -796,7 +779,6 @@ async function exchangeRefreshToken(
     ? Result.ok(parsed.data)
     : Result.err(
         new CodexOAuthResponseInvalid({
-          operation: "refresh",
           cause: parsed.error,
           message: "Token refresh response has invalid fields",
         }),

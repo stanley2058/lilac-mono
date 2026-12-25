@@ -22,13 +22,11 @@ const viewerLoginPending = new Map<string, Promise<ResultType<string, GithubAuth
 const githubViewerSchema = z.object({ login: z.string().min(1) });
 
 export class GithubAuthFailed extends TaggedError("GithubAuthFailed")<{
-  readonly operation: "read-user" | "read-app" | "mint-app-token" | "viewer";
   readonly cause?: unknown;
   readonly message: string;
 }> {}
 
 async function captureGithubAuthExternal<T>(
-  operation: GithubAuthFailed["operation"],
   message: string,
   run: () => Promise<T>,
 ): Promise<ResultType<T, GithubAuthFailed>> {
@@ -47,7 +45,7 @@ async function captureGithubAuthExternal<T>(
   if (captured.kind === "success") return Result.ok(captured.value);
   const cause = captured.failure;
   if (Panic.is(cause)) throw cause;
-  return Result.err(new GithubAuthFailed({ operation, cause, message }));
+  return Result.err(new GithubAuthFailed({ cause, message }));
 }
 
 function tokenCacheKey(input: { apiBaseUrl: string; token: string }): string {
@@ -59,25 +57,21 @@ async function fetchViewerLoginFromGithub(input: {
   token: string;
 }): Promise<ResultType<string, GithubAuthFailed>> {
   const path = "/user";
-  const response = await captureGithubAuthExternal(
-    "viewer",
-    "GitHub authenticated user request failed",
-    () =>
-      fetch(`${input.apiBaseUrl.replace(/\/$/u, "")}/user`, {
-        signal: AbortSignal.timeout(GITHUB_LOGIN_TIMEOUT_MS),
-        headers: {
-          "User-Agent": "lilac",
-          Accept: "application/vnd.github+json",
-          "X-GitHub-Api-Version": "2022-11-28",
-          Authorization: `token ${input.token}`,
-        },
-      }),
+  const response = await captureGithubAuthExternal("GitHub authenticated user request failed", () =>
+    fetch(`${input.apiBaseUrl.replace(/\/$/u, "")}/user`, {
+      signal: AbortSignal.timeout(GITHUB_LOGIN_TIMEOUT_MS),
+      headers: {
+        "User-Agent": "lilac",
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        Authorization: `token ${input.token}`,
+      },
+    }),
   );
   if (response.isErr()) return Result.err(response.error);
   const res = response.value;
   if (!res.ok) {
     const body = await captureGithubAuthExternal(
-      "viewer",
       "GitHub authenticated user error response was unreadable",
       () => res.text(),
     );
@@ -85,7 +79,6 @@ async function fetchViewerLoginFromGithub(input: {
       err: (error) => () =>
         Result.err(
           new GithubAuthFailed({
-            operation: "viewer",
             cause: error,
             message: `GitHub API error (${res.status} ${res.statusText}) at ${path}`,
           }),
@@ -93,7 +86,6 @@ async function fetchViewerLoginFromGithub(input: {
       ok: (value) => () =>
         Result.err(
           new GithubAuthFailed({
-            operation: "viewer",
             message: `GitHub API error (${res.status} ${res.statusText}) at ${path}${value ? `: ${value}` : ""}`,
           }),
         ),
@@ -102,7 +94,6 @@ async function fetchViewerLoginFromGithub(input: {
   }
 
   const body = await captureGithubAuthExternal(
-    "viewer",
     "GitHub authenticated user response was unreadable",
     async (): Promise<unknown> => await res.json(),
   );
@@ -112,7 +103,6 @@ async function fetchViewerLoginFromGithub(input: {
   if (!parsed.success) {
     return Result.err(
       new GithubAuthFailed({
-        operation: "viewer",
         cause: parsed.error,
         message: "GitHub API returned an invalid authenticated user response at /user",
       }),
@@ -191,7 +181,6 @@ export async function getGithubUserAuthResult(params: {
     .mapError(
       (error) =>
         new GithubAuthFailed({
-          operation: "read-user",
           cause: error,
           message: error.message,
         }),
@@ -219,7 +208,6 @@ export async function getGithubAppAuthResult(params: {
   if (loaded.isErr()) {
     return Result.err(
       new GithubAuthFailed({
-        operation: "read-app",
         cause: loaded.error,
         message: loaded.error.message,
       }),
@@ -231,7 +219,6 @@ export async function getGithubAppAuthResult(params: {
   if (token.isErr()) {
     return Result.err(
       new GithubAuthFailed({
-        operation: "mint-app-token",
         cause: token.error,
         message: token.error.message,
       }),

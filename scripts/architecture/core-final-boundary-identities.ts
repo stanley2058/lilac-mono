@@ -381,7 +381,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["apps/core/src/agent/core-named-continuation.ts", "hashCoreNamedExecutionScope"],
   [
     "packages/workflow/src/durable-workflow-store.ts",
-    "DurableWorkflowStore.recordLiveParentCompletionMaterializationFailure.runWorkflowTransactionForStoreHost.<callback@3>",
+    "DurableWorkflowStore.recordLiveParentCompletionMaterializationFailure.runWorkflowTransactionForStoreHost.<callback@2>",
   ],
   [
     "packages/workflow/src/durable-workflow-store.ts",

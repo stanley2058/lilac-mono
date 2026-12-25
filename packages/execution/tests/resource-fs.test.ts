@@ -76,10 +76,8 @@ function resourceFixture(params: {
       if (params.bytes.byteLength > options.maxBytes) {
         return Result.err(
           new ResourceTooLarge({
-            uri: URI,
             limit: options.maxBytes,
             limitKind: "operation",
-            reportedBytes: params.bytes.byteLength,
             message: `Resource exceeds the ${options.maxBytes}-byte limit`,
           }),
         );
@@ -115,7 +113,6 @@ function resourceFixture(params: {
     async materialize(): Promise<ResultType<MaterializedResource, ResourceAccessError>> {
       return Result.err(
         new ResourceCacheUnavailable({
-          uri: URI,
           retryable: false,
           message: "not used by this test",
         }),
@@ -615,8 +612,6 @@ describe("resource-aware filesystem tools", () => {
   it("reports terminal resource verification failures as read failures", async () => {
     const fixture = textFixture("untrusted", {
       terminalError: new ResourceIntegrityFailure({
-        uri: URI,
-        reason: "digest mismatch",
         message: "Resource bytes failed terminal verification",
       }),
     });
@@ -676,8 +671,6 @@ describe("resource-aware filesystem tools", () => {
   it("cleans resource grep staging after terminal verification failure", async () => {
     const fixture = textFixture("needle\n", {
       terminalError: new ResourceIntegrityFailure({
-        uri: URI,
-        reason: "digest mismatch",
         message: "Resource bytes failed terminal verification",
       }),
     });
@@ -701,7 +694,6 @@ describe("resource-aware filesystem tools", () => {
   it("cleans resource grep staging after cancellation", async () => {
     const fixture = textFixture("needle\n", {
       terminalError: new ResourceCancelled({
-        uri: URI,
         message: "Resource read was cancelled",
       }),
     });

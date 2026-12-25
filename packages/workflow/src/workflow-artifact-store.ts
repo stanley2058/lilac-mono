@@ -53,26 +53,19 @@ export class WorkflowArtifactInvalidId extends TaggedError("WorkflowArtifactInva
 }> {}
 
 export class WorkflowArtifactAbsent extends TaggedError("WorkflowArtifactAbsent")<{
-  readonly artifactId: string;
   readonly message: string;
 }> {}
 
 export class WorkflowArtifactIoFailed extends TaggedError("WorkflowArtifactIoFailed")<{
-  readonly artifactId: string;
-  readonly operation: WorkflowArtifactIoOperation;
   readonly code: string;
   readonly message: string;
 }> {}
 
 export class WorkflowArtifactFileTooLarge extends TaggedError("WorkflowArtifactFileTooLarge")<{
-  readonly artifactId: string;
-  readonly maxBytes: number;
   readonly message: string;
 }> {}
 
 export class WorkflowArtifactValueTooLarge extends TaggedError("WorkflowArtifactValueTooLarge")<{
-  readonly artifactId: string;
-  readonly maxBytes: number;
   readonly message: string;
 }> {}
 
@@ -125,13 +118,10 @@ type BlobFailure =
   | DurableWorkflowInvariantViolation;
 
 function ioFailure(
-  artifactId: string,
   operation: WorkflowArtifactIoOperation,
   error: BlobFailure,
 ): WorkflowArtifactIoFailed {
   return new WorkflowArtifactIoFailed({
-    artifactId,
-    operation,
     code: error._tag,
     message: `Workflow artifact ${operation} failed`,
   });
@@ -145,18 +135,16 @@ async function readArtifactBytes(input: {
   if (input.reference.blobRef.byteLength > input.maxBytes) {
     return Result.err(
       new WorkflowArtifactFileTooLarge({
-        artifactId: input.reference.artifactId,
-        maxBytes: input.maxBytes,
         message: "Workflow artifact exceeds its bounded size",
       }),
     );
   }
   const opened = await input.blobStore.open(input.reference.blobRef);
   return opened
-    .mapError((error) => ioFailure(input.reference.artifactId, "open-artifact", error))
+    .mapError((error) => ioFailure("open-artifact", error))
     .andThenAsync(async function materialize(read) {
       return (await materializeBlobRead(read)).mapError((error) =>
-        ioFailure(input.reference.artifactId, "read-artifact", error),
+        ioFailure("read-artifact", error),
       );
     });
 }
@@ -198,13 +186,11 @@ async function discardPublication(
     yield* Result.await(
       input.blobStore
         .delete({ version: 1, objectId: reference.blobRef.objectId })
-        .then((deleted) =>
-          deleted.mapError((error) => ioFailure(reference.artifactId, "delete-artifact", error)),
-        ),
+        .then((deleted) => deleted.mapError((error) => ioFailure("delete-artifact", error))),
     );
     return input.workflowStore
       .removeWorkflowArtifactPublication(reference)
-      .mapError((error) => ioFailure(reference.artifactId, "remove-publication", error));
+      .mapError((error) => ioFailure("remove-publication", error));
   });
 }
 
@@ -217,7 +203,7 @@ async function finishCanonicalPublication(
     return input.workflowStore
       .removeWorkflowArtifactPublication(candidate)
       .map(() => canonical)
-      .mapError((error) => ioFailure(candidate.artifactId, "remove-publication", error));
+      .mapError((error) => ioFailure("remove-publication", error));
   }
   return (await discardPublication(input, candidate)).map(() => canonical);
 }
@@ -241,7 +227,7 @@ async function commitAdoptedPublication(
     yield* Result.await(verifyPublication(input.blobStore, reference));
     const canonical = yield* input.workflowStore
       .completeWorkflowArtifactPublication(reference, Date.now())
-      .mapError((error) => ioFailure(reference.artifactId, "complete-publication", error));
+      .mapError((error) => ioFailure("complete-publication", error));
     return await finishCanonicalPublication(input, reference, canonical);
   });
   async function useConcurrentCanonical(
@@ -250,7 +236,7 @@ async function commitAdoptedPublication(
     return Result.gen(async function* () {
       const canonical = yield* input.workflowStore
         .getWorkflowArtifact(reference.artifactId)
-        .mapError((error) => ioFailure(reference.artifactId, "lookup-artifact", error));
+        .mapError((error) => ioFailure("lookup-artifact", error));
       if (canonical === null) return Result.err(failure);
       return await finishCanonicalPublication(input, reference, canonical);
     });
@@ -265,7 +251,7 @@ async function reconcilePublication(
   return Result.gen(async function* () {
     const existing = yield* input.workflowStore
       .getWorkflowArtifact(reference.artifactId)
-      .mapError((error) => ioFailure(reference.artifactId, "lookup-artifact", error));
+      .mapError((error) => ioFailure("lookup-artifact", error));
     if (existing !== null) return await finishCanonicalPublication(input, reference, existing);
 
     const adopted = await input.blobStore.adopt({
@@ -277,11 +263,11 @@ async function reconcilePublication(
         !(adopted.error instanceof BlobObjectAbsent) &&
         !(adopted.error instanceof BlobObjectExpired)
       ) {
-        return Result.err(ioFailure(reference.artifactId, "adopt-upload", adopted.error));
+        return Result.err(ioFailure("adopt-upload", adopted.error));
       }
       const canonical = yield* input.workflowStore
         .getWorkflowArtifact(reference.artifactId)
-        .mapError((error) => ioFailure(reference.artifactId, "lookup-artifact", error));
+        .mapError((error) => ioFailure("lookup-artifact", error));
       if (canonical !== null) return await finishCanonicalPublication(input, reference, canonical);
       yield* Result.await(discardPublication(input, reference));
       return Result.ok(null);
@@ -290,8 +276,6 @@ async function reconcilePublication(
     if (!sameArtifactReference(reference, adoptedReference)) {
       return Result.err(
         new WorkflowArtifactIoFailed({
-          artifactId: reference.artifactId,
-          operation: "adopt-upload",
           code: "WORKFLOW_PUBLICATION_REFERENCE_MISMATCH",
           message: "Workflow artifact publication does not match its staged upload",
         }),
@@ -312,7 +296,7 @@ export async function maintainWorkflowArtifactPublications(
   return Result.gen(async function* () {
     const publications = yield* input.workflowStore
       .listWorkflowArtifactPublications(input.limit ?? 100)
-      .mapError((error) => ioFailure("workflow-publications", "lookup-artifact", error));
+      .mapError((error) => ioFailure("lookup-artifact", error));
     let recovered = 0;
     let discarded = 0;
     let firstFailure: WorkflowArtifactReadError | undefined;
@@ -346,7 +330,7 @@ async function publishArtifact(
   return Result.gen(async function* () {
     const existing = yield* input.workflowStore
       .getWorkflowArtifact(input.artifactId)
-      .mapError((error) => ioFailure(input.artifactId, "lookup-artifact", error));
+      .mapError((error) => ioFailure("lookup-artifact", error));
     if (existing !== null) return (await input.verify(existing)).map(() => existing);
 
     const upload = yield* Result.await(
@@ -357,13 +341,11 @@ async function publishArtifact(
           expectedSha256: sha256(input.bytes),
           expectedByteLength: input.bytes.byteLength,
         })
-        .then((started) =>
-          started.mapError((error) => ioFailure(input.artifactId, "start-upload", error)),
-        ),
+        .then((started) => started.mapError((error) => ioFailure("start-upload", error))),
     );
     const blobRef = yield* Result.await(
       upload.completion.then((completed) =>
-        completed.mapError((error) => ioFailure(input.artifactId, "complete-upload", error)),
+        completed.mapError((error) => ioFailure("complete-upload", error)),
       ),
     );
     const reference = { artifactId: input.artifactId, blobRef };
@@ -375,14 +357,13 @@ async function publishArtifact(
       return await deleteUploadedAfterFailure({
         blobStore: input.blobStore,
         reference,
-        primary: ioFailure(input.artifactId, "record-publication", recorded.error),
+        primary: ioFailure("record-publication", recorded.error),
       });
     }
     const canonical = yield* Result.await(reconcilePublication(input, reference));
     if (canonical === null) {
       return Result.err(
         new WorkflowArtifactAbsent({
-          artifactId: input.artifactId,
           message: "Workflow artifact staging expired before publication",
         }),
       );
@@ -403,8 +384,6 @@ export async function writeWorkflowValueArtifact(input: {
   if (encoded.payloadBytes > input.maxBytes) {
     return Result.err(
       new WorkflowArtifactValueTooLarge({
-        artifactId,
-        maxBytes: input.maxBytes,
         message: `Workflow value exceeds ${input.maxBytes} bytes`,
       }),
     );
@@ -465,8 +444,6 @@ export async function writeWorkflowSourceArtifact(input: {
   if (bytes.byteLength > input.maxBytes) {
     return Result.err(
       new WorkflowArtifactValueTooLarge({
-        artifactId,
-        maxBytes: input.maxBytes,
         message: `Workflow source exceeds ${input.maxBytes} bytes`,
       }),
     );
@@ -502,8 +479,6 @@ export async function readWorkflowSourceArtifact(input: {
         ? Result.ok(source)
         : Result.err(
             new WorkflowArtifactIoFailed({
-              artifactId: input.reference.artifactId,
-              operation: "read-artifact",
               code: "WORKFLOW_HASH_MISMATCH",
               message: "Workflow source artifact hash does not match its identity",
             }),

@@ -495,8 +495,6 @@ export class WorkflowMigrationFailed extends TaggedError("WorkflowMigrationFaile
 export class WorkflowBlobStorageMigrationRequired extends TaggedError(
   "WorkflowBlobStorageMigrationRequired",
 )<{
-  readonly version: number;
-  readonly command: string;
   readonly message: string;
 }> {}
 
@@ -585,8 +583,6 @@ function applyPendingWorkflowMigrations(
     const legacyVersion = Math.max(0, ...applied.keys());
     return Result.err(
       new WorkflowBlobStorageMigrationRequired({
-        version: legacyVersion,
-        command: WORKFLOW_BLOB_MIGRATION_COMMAND,
         message:
           `Workflow database schema ${legacyVersion} requires offline blob migration. ` +
           `Run: ${WORKFLOW_BLOB_MIGRATION_COMMAND}`,

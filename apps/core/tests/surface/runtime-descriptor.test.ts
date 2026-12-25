@@ -446,8 +446,6 @@ describe("surface workflow progress ports", () => {
           new SurfaceSessionMismatch({
             operation: "send-message",
             refRole: "replyTo",
-            expectedSessionId: "channel",
-            receivedSessionId: "other",
             message: "session mismatch",
           }),
           "permanent",

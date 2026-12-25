@@ -211,7 +211,6 @@ describe("native execution admission", () => {
             ? new EventPublishTransportFailed({
                 cause: new Error("offline"),
                 eventType: lilacEventTypes.CmdRequestMessage,
-                topic: "cmd.request",
                 message: "publication uncertain",
               })
             : new EventPublishContractInvalid({
@@ -224,9 +223,7 @@ describe("native execution admission", () => {
           deletion.mockResolvedValue(
             Result.err(
               new BlobDeleteFailed({
-                objectId: ref.objectId,
                 failure: new BlobAdapterFailure({
-                  adapter: "memory",
                   kind: "io",
                   operation: "delete",
                   message: "delete failed",
@@ -440,7 +437,6 @@ describe("native execution admission", () => {
       const failure = new EventPublishTransportFailed({
         cause: new Error("offline"),
         eventType: lilacEventTypes.CmdRequestMessage,
-        topic: "cmd.request",
         message: "publication uncertain",
       });
       let offline: string | undefined;
@@ -491,7 +487,6 @@ describe("native execution admission", () => {
       const failure = new EventPublishTransportFailed({
         cause: new Error("offline"),
         eventType: lilacEventTypes.CmdRequestMessage,
-        topic: "cmd.request",
         message: "publication uncertain",
       });
       f.failPublication(failure);
@@ -531,7 +526,6 @@ describe("native execution admission", () => {
       const failure = new EventPublishTransportFailed({
         cause: new Error("offline"),
         eventType: lilacEventTypes.CmdRequestMessage,
-        topic: "cmd.request",
         message: "publication uncertain",
       });
       f.failPublication(failure);

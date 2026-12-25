@@ -323,13 +323,11 @@ describe("tool-server resource", () => {
       const tool = new Resource({
         access: fakeAccess(async (uri, options) => {
           if (uri === URIS[1]) {
-            return Result.err(new ResourceInvalidUri({ uri, message: "invalid resource URI" }));
+            return Result.err(new ResourceInvalidUri({ message: "invalid resource URI" }));
           }
           if (uri === URIS[3]) {
             return Result.err(
               new ResourceAlreadyExists({
-                uri,
-                path: path.join(options.targetDirectory, "exists.txt"),
                 message: "resource destination already exists",
               }),
             );
@@ -368,7 +366,6 @@ describe("tool-server resource", () => {
           if (uri === URIS[1]) {
             return Result.err(
               new ResourceTooLarge({
-                uri,
                 limit: options.maxBytes,
                 limitKind: "operation",
                 observedBytes: options.maxBytes + 1,
@@ -518,7 +515,7 @@ describe("tool-server resource", () => {
         access: fakeAccess(async (uri) => {
           calls.push(uri);
           controller.abort();
-          return Result.err(new ResourceCancelled({ uri, message: "cancelled" }));
+          return Result.err(new ResourceCancelled({ message: "cancelled" }));
         }),
       });
 

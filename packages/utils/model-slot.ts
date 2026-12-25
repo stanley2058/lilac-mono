@@ -69,7 +69,6 @@ export class ModelResolutionFailed extends TaggedError("ModelResolutionFailed")<
     | "unknown-provider"
     | "provider-not-configured"
     | "invalid-server-compaction-option";
-  readonly source: string;
   readonly message: string;
 }> {}
 
@@ -163,7 +162,6 @@ export function fromDurableResolvedModelRequestResult(
     return Result.err(
       new ModelResolutionFailed({
         issue: "invalid-spec",
-        source: "durable model request",
         message: parsed.error.message,
       }),
     );
@@ -172,7 +170,6 @@ export function fromDurableResolvedModelRequestResult(
     return Result.err(
       new ModelResolutionFailed({
         issue: "durable-mismatch",
-        source: "durable model request",
         message: "Durable model request does not match its canonical model spec",
       }),
     );
@@ -185,7 +182,6 @@ export function fromDurableResolvedModelRequestResult(
     return Result.err(
       new ModelResolutionFailed({
         issue: "unsupported-compaction-provider",
-        source: "durable model request",
         message: "Durable OpenAI server compaction is supported only by openai and codex providers",
       }),
     );
@@ -193,7 +189,6 @@ export function fromDurableResolvedModelRequestResult(
   const model = createProviderModelResult(
     request.provider,
     request.modelId,
-    "durable model request",
     `Provider '${request.provider}' is not configured for durable dispatch`,
     openAICompatibleServers,
   );
@@ -349,7 +344,6 @@ function buildProviderOptionsResult(params: { provider: string; options?: JSONOb
       return Result.err(
         new ModelResolutionFailed({
           issue: "invalid-server-compaction-option",
-          source: "model options",
           message: "Model option 'openai_server_compaction' must be literal boolean true",
         }),
       );
@@ -358,7 +352,6 @@ function buildProviderOptionsResult(params: { provider: string; options?: JSONOb
       return Result.err(
         new ModelResolutionFailed({
           issue: "unsupported-compaction-provider",
-          source: "model options",
           message:
             "Model option 'openai_server_compaction' is supported only by openai and codex providers",
         }),
@@ -427,7 +420,6 @@ function resolveModelSpecFromRawResult(
     return Result.err(
       new ModelResolutionFailed({
         issue: "unknown-alias",
-        source,
         message: `Unknown model alias '${alias}' (${source}).${hint}`,
       }),
     );
@@ -437,7 +429,6 @@ function resolveModelSpecFromRawResult(
     return Result.err(
       new ModelResolutionFailed({
         issue: "invalid-alias-target",
-        source,
         message: `Invalid models.def.${alias}.model: expected provider/model format (got '${preset.model}')`,
       }),
     );
@@ -458,7 +449,6 @@ export function openAICompatibleServersOf(cfg: CoreConfig): OpenAICompatibleServ
 function createProviderModelResult(
   provider: string,
   modelId: string,
-  source: string,
   notConfiguredMessage: string,
   openAICompatibleServers?: OpenAICompatibleServers,
 ): ResultType<LanguageModel, ModelResolutionFailed> {
@@ -469,10 +459,9 @@ function createProviderModelResult(
       )
       .mapError((error) =>
         error.reason === "no-model"
-          ? new ModelResolutionFailed({ issue: "invalid-spec", source, message: error.message })
+          ? new ModelResolutionFailed({ issue: "invalid-spec", message: error.message })
           : new ModelResolutionFailed({
               issue: "provider-not-configured",
-              source,
               message: `${notConfiguredMessage}: ${error.message}`,
             }),
       );
@@ -484,7 +473,6 @@ function createProviderModelResult(
     return Result.err(
       new ModelResolutionFailed({
         issue: "provider-not-configured",
-        source,
         message: notConfiguredMessage,
       }),
     );
@@ -505,7 +493,6 @@ function resolveModelResult(params: {
     return Result.err(
       new ModelResolutionFailed({
         issue: "invalid-spec",
-        source: params.source,
         message: parsed.error.message,
       }),
     );
@@ -524,7 +511,6 @@ function resolveModelResult(params: {
     return Result.err(
       new ModelResolutionFailed({
         issue: "unknown-provider",
-        source: params.source,
         message: `Unknown provider '${provider}' (${params.source}='${params.alias ?? params.spec}')`,
       }),
     );
@@ -532,7 +518,6 @@ function resolveModelResult(params: {
   const model = createProviderModelResult(
     provider,
     modelId,
-    params.source,
     `Provider '${provider}' is not configured (${params.source}='${params.alias ?? params.spec}')`,
     params.openAICompatibleServers,
   );

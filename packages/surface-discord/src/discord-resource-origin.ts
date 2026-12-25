@@ -1,7 +1,6 @@
 import { Result, type Result as ResultType } from "better-result";
 
 import {
-  formatResourceUri,
   type DiscordResourceOriginV1,
   type ResourceRecordV1,
 } from "@stanley2058/lilac-transcript/resource/contracts";
@@ -27,13 +26,8 @@ type DiscordResourceRecord = ResourceRecordV1 & {
   readonly origin: DiscordResourceOriginV1;
 };
 
-function unavailable(
-  record: DiscordResourceRecord,
-  retryable: boolean,
-  message: string,
-): ResourceOriginUnavailable {
+function unavailable(retryable: boolean, message: string): ResourceOriginUnavailable {
   return new ResourceOriginUnavailable({
-    uri: formatResourceUri(record.resourceId),
     retryable,
     message,
   });
@@ -72,25 +66,22 @@ function verifyAttachmentIdentity(
   if (attachmentId !== undefined) {
     return attachment.id === attachmentId
       ? Result.ok(undefined)
-      : Result.err(unavailable(record, false, "The Discord attachment identity no longer matches"));
+      : Result.err(unavailable(false, "The Discord attachment identity no longer matches"));
   }
   return Result.ok(undefined);
 }
 
 function parseDiscordAttachmentUrl(
-  record: DiscordResourceRecord,
   attachment: DiscordAttachmentMeta,
 ): ResultType<URL, ResourceOriginUnavailable> {
   const parsed = Result.try({
     try: () => new URL(attachment.url),
-    catch: () => unavailable(record, false, "Discord returned an invalid attachment location"),
+    catch: () => unavailable(false, "Discord returned an invalid attachment location"),
   });
   return parsed.andThen((url) =>
     url.protocol === "https:" && DISCORD_ATTACHMENT_HOSTS.has(url.hostname)
       ? Result.ok(url)
-      : Result.err(
-          unavailable(record, false, "Discord returned an unsupported attachment location"),
-        ),
+      : Result.err(unavailable(false, "Discord returned an unsupported attachment location")),
   );
 }
 
@@ -112,7 +103,6 @@ export function createDiscordResourceOriginAdapter(
             .then((read) =>
               read.mapError((error) =>
                 unavailable(
-                  record,
                   isRetryableReadFailure(error),
                   "Discord could not reread the resource origin message",
                 ),
@@ -121,7 +111,7 @@ export function createDiscordResourceOriginAdapter(
         );
         if (message === null) {
           return Result.err(
-            unavailable(record, false, "The Discord resource origin message is unavailable"),
+            unavailable(false, "The Discord resource origin message is unavailable"),
           );
         }
 
@@ -129,12 +119,12 @@ export function createDiscordResourceOriginAdapter(
         const attachment = attachments[record.origin.ordinal];
         if (attachment === undefined) {
           return Result.err(
-            unavailable(record, false, "The Discord resource origin attachment is unavailable"),
+            unavailable(false, "The Discord resource origin attachment is unavailable"),
           );
         }
 
         yield* verifyAttachmentIdentity(record, attachment);
-        const url = yield* parseDiscordAttachmentUrl(record, attachment);
+        const url = yield* parseDiscordAttachmentUrl(attachment);
         return Result.ok({
           url,
           ...(attachment.filename === undefined ? {} : { filename: attachment.filename }),

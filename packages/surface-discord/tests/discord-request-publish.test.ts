@@ -210,7 +210,6 @@ describe("Discord prepared request publication", () => {
     }
 
     const cleanupFailure = new BlobInvalidReference({
-      issues: ["forced cleanup failure"],
       message: "forced cleanup failure",
     });
     deleteBlob.mockResolvedValue(Result.err(cleanupFailure));

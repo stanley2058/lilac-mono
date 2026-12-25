@@ -494,7 +494,6 @@ function createOpenAICompatibleClient(baseURL: string, apiKey: string | undefine
 export type OpenAICompatibleRoute = { provider: OpenAICompatibleProvider; modelId: string };
 
 export class OpenAICompatibleModelUnrouted extends TaggedError("OpenAICompatibleModelUnrouted")<{
-  readonly modelId: string;
   readonly reason: "no-server" | "no-model";
   readonly message: string;
 }> {}
@@ -510,7 +509,6 @@ export function routeOpenAICompatibleModel(
   if (server && !serverModelId) {
     return Result.err(
       new OpenAICompatibleModelUnrouted({
-        modelId,
         reason: "no-model",
         message: `'${modelId}' names OpenAI-compatible server '${name}' without a model`,
       }),
@@ -526,7 +524,6 @@ export function routeOpenAICompatibleModel(
   if (legacy) return Result.ok({ provider: legacy, modelId });
   return Result.err(
     new OpenAICompatibleModelUnrouted({
-      modelId,
       reason: "no-server",
       message: `No OpenAI-compatible server for '${modelId}': name a server from models.providers.openaiCompatible or set OPENAI_COMPATIBLE_BASE_URL`,
     }),

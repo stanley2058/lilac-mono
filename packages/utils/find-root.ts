@@ -6,13 +6,11 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { settleSyncResult } from "./runtime-utils";
 
 export class WorkspaceRootAccessFailed extends TaggedError("WorkspaceRootAccessFailed")<{
-  readonly path: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
 export class WorkspaceRootNotFound extends TaggedError("WorkspaceRootNotFound")<{
-  readonly startDir: string;
   readonly message: string;
 }> {}
 
@@ -29,7 +27,6 @@ export function hasWorkspacesFieldResult(
   if (outcome.kind === "panic") throw outcome.panic;
   return Result.err(
     new WorkspaceRootAccessFailed({
-      path: pkgJsonPath,
       cause: outcome.restoreCause(),
       message: `Failed to inspect workspace manifest at ${pkgJsonPath}`,
     }),
@@ -57,7 +54,6 @@ export function findWorkspaceRootResult(
     if (parent === dir) {
       return Result.err(
         new WorkspaceRootNotFound({
-          startDir,
           message: `Workspace root not found from: ${startDir} (no package.json with workspaces)`,
         }),
       );

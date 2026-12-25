@@ -2310,7 +2310,6 @@ it("rejects a failed transcript replacement before reporting compaction success"
   const replace = spyOn(agent, "replaceMessages").mockReturnValue(
     Result.err(
       new AgentStateTransitionFailed({
-        operation: "replace-messages",
         message: "replacement rejected",
       }),
     ),

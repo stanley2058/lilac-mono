@@ -370,7 +370,6 @@ describe("Core runtime startup", () => {
       const resetCalls: string[] = [];
       const removeCalls: string[] = [];
       const resetFailure = new AgentRunJournalSqliteFailure({
-        operation: "reset-run",
         code: "SQLITE_IOERR",
         message: "injected startup reset failure",
       });
@@ -1283,7 +1282,6 @@ describe("Core runtime startup", () => {
     const stopFailure = new ResidualDiscordRequestRouterStopFailed({
       failures: [
         new EventDeliveryStopFailed({
-          topic: "evt.request",
           cause: new Error("cleanup failed"),
           message: "forced cleanup failure",
         }),
@@ -1361,9 +1359,7 @@ describe("Core runtime startup", () => {
 
   it("records an in-time residual done Result error", async () => {
     const failure = new EventDeliveryTransportFailed({
-      topic: "evt.request",
       operation: "ack",
-      cursor: "8-0",
       cause: new Error("Redis connection closed"),
       message: "Redis delivery acknowledgement failed",
     });
@@ -1395,7 +1391,6 @@ describe("Core runtime startup", () => {
     const ordinaryFailure = new ResidualDiscordRequestRouterStopFailed({
       failures: [
         new EventDeliveryStopFailed({
-          topic: "evt.surface",
           cause: new Error("surface cleanup failed"),
           message: "forced surface cleanup failure",
         }),
@@ -1456,7 +1451,6 @@ describe("Core runtime startup", () => {
     const stopFailure = new ResidualDiscordRequestRouterStopFailed({
       failures: [
         new EventDeliveryStopFailed({
-          topic: "evt.request",
           cause: new Error("replacement remained live"),
           message: "forced replacement cleanup failure",
         }),
@@ -1578,7 +1572,6 @@ describe("Core runtime startup", () => {
       new ResidualDiscordRequestRouterStopFailed({
         failures: [
           new EventDeliveryStopFailed({
-            topic: "evt.request",
             cause: new Error("initial residual stop failed"),
             message: "initial residual stop failed",
           }),
@@ -1588,7 +1581,6 @@ describe("Core runtime startup", () => {
       new ResidualDiscordRequestRouterStopFailed({
         failures: [
           new EventDeliveryStopFailed({
-            topic: "evt.request",
             cause: new Error("residual retry failed"),
             message: "residual retry failed",
           }),
@@ -1850,9 +1842,7 @@ describe("Core runtime event delivery", () => {
       fatalObserved.resolve();
     });
     const transportFailure = new EventDeliveryTransportFailed({
-      topic: "evt.request",
       operation: "ack",
-      cursor: "7-0",
       cause: new Error("Redis connection closed"),
       message: "Redis delivery acknowledgement failed",
     });

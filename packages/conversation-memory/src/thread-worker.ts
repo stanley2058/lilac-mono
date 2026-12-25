@@ -104,7 +104,6 @@ export type ConversationThreadSummarizationRuntimeOperation =
 export class ConversationThreadSummarizationRuntimeError extends TaggedError(
   "ConversationThreadSummarizationRuntimeError",
 )<{
-  readonly operation: ConversationThreadSummarizationRuntimeOperation;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -318,7 +317,6 @@ export function startConversationThreadSummarizationWorker(params: {
     if (!adapter)
       return Result.err(
         new ConversationThreadOperationFailed({
-          operation: "summarize-thread",
           message: "surface adapter unavailable",
         }),
       );
@@ -331,7 +329,6 @@ export function startConversationThreadSummarizationWorker(params: {
         if (ref.surface === "native")
           return Result.err(
             new ConversationThreadOperationFailed({
-              operation: "summarize-thread",
               message: "native attachment hydrator unavailable",
             }),
           );
@@ -342,7 +339,6 @@ export function startConversationThreadSummarizationWorker(params: {
               result.mapError(
                 (error) =>
                   new ConversationThreadOperationFailed({
-                    operation: "summarize-thread",
                     message: error.message,
                   }),
               ),
@@ -351,7 +347,6 @@ export function startConversationThreadSummarizationWorker(params: {
         if (!message)
           return Result.err(
             new ConversationThreadOperationFailed({
-              operation: "summarize-thread",
               message: "surface message not found",
             }),
           );
@@ -690,7 +685,6 @@ export function startConversationThreadWorker(params: {
               "conversation thread summarization tick failed",
               formatTaggedErrorForLog(
                 new ConversationThreadSummarizationRuntimeError({
-                  operation: "in-process",
                   cause: error,
                   message: opaqueErrorMessage(error, "Opaque conversation thread worker failure"),
                 }),

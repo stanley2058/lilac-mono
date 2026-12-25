@@ -10,12 +10,11 @@ import { captureFilesystemOperation, FileSystemOperationFailed } from "./filesys
  * A directory passes, so that the operation reports its own error for it.
  */
 export async function withRegularFile<T>(
-  operation: string,
   path: string,
   flags: number,
   use: (handle: FileHandle) => Promise<T>,
 ): Promise<ResultType<T, FileSystemOperationFailed>> {
-  const stats = await captureFilesystemOperation("stat path", () => fs.stat(path));
+  const stats = await captureFilesystemOperation(() => fs.stat(path));
   const isSpecialFile = stats.match({
     ok: (value) => !value.isFile() && !value.isDirectory(),
     err: () => false,
@@ -23,13 +22,12 @@ export async function withRegularFile<T>(
   if (isSpecialFile) {
     return Result.err(
       new FileSystemOperationFailed({
-        operation,
         code: "EFTYPE",
         message: `EFTYPE: not a regular file, open '${path}'`,
       }),
     );
   }
-  return captureFilesystemOperation(operation, async () => {
+  return captureFilesystemOperation(async () => {
     // A pipe that took the file's place after the check must not block the open.
     await using handle = await fs.open(path, flags | constants.O_NONBLOCK);
     return await use(handle);

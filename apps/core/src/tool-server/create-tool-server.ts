@@ -223,7 +223,6 @@ class ToolRequestAuthenticationError extends TaggedError("ToolRequestAuthenticat
 }> {}
 
 class ToolRouteNotFound extends TaggedError("ToolRouteNotFound")<{
-  readonly callableId: string;
   readonly message: string;
 }> {}
 
@@ -1098,7 +1097,6 @@ export function createToolServer(options: ToolServerOptions) {
     if (tool) return Result.ok(tool);
     return Result.err(
       new ToolRouteNotFound({
-        callableId,
         message: `Unknown callable ID '${callableId}'`,
       }),
     );
@@ -1117,7 +1115,6 @@ export function createToolServer(options: ToolServerOptions) {
     ) {
       return Result.err(
         new ToolRouteNotFound({
-          callableId: params.callableId,
           message: `Unknown callable ID '${params.callableId}'`,
         }),
       );
@@ -1286,7 +1283,6 @@ export function createToolServer(options: ToolServerOptions) {
       return adaptToolRouteResultToElysia(
         Result.err(
           new ToolRouteNotFound({
-            callableId: params.callableId,
             message: `Unknown callable ID '${params.callableId}'`,
           }),
         ),

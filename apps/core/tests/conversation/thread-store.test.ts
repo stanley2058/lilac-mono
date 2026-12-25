@@ -1449,7 +1449,6 @@ describe("conversation thread store", () => {
       summarizer: async ({ threadId }) => {
         attemptedThreadIds.push(threadId);
         throw new ConversationThreadOperationFailed({
-          operation: "summarize-thread",
           message: "model rejected request",
         });
       },
@@ -1487,7 +1486,6 @@ describe("conversation thread store", () => {
         started.resolve();
         await release.promise;
         throw new ConversationThreadOperationFailed({
-          operation: "summarize-thread",
           message: "stale attempt failed",
         });
       },
@@ -1675,7 +1673,9 @@ describe("conversation thread store", () => {
       summarizer: async ({ threadId }) => {
         attemptedThreadIds.push(threadId);
         if (threadId === "discord:channel:c1:a1") {
-          throw new ConversationThreadSummaryParseError("JSON Parse error: Unterminated string");
+          throw new ConversationThreadSummaryParseError({
+            message: "JSON Parse error: Unterminated string",
+          });
         }
         return {
           title: "Recovered thread",
@@ -2446,7 +2446,6 @@ describe("conversation thread store", () => {
       getEmbeddingAdapter: async () => equalEmbeddingAdapter,
       queryAboutnessSummarizer: async () => {
         throw new ConversationThreadOperationFailed({
-          operation: "capture-query-aboutness",
           message: "query capture unavailable",
         });
       },
@@ -2488,7 +2487,6 @@ describe("conversation thread store", () => {
         ...equalEmbeddingAdapter,
         embed: async () => {
           throw new ConversationThreadOperationFailed({
-            operation: "search-embedding",
             message: "embedding server unavailable",
           });
         },

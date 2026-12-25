@@ -46,7 +46,6 @@ type HeartbeatLifecycleSubscription = {
 const DEFAULT_HEARTBEAT_CRON = "*/30 * * * *";
 
 export class HeartbeatLifecycleEventInvalid extends TaggedError("HeartbeatLifecycleEventInvalid")<{
-  readonly missingHeaders: readonly ("request_id" | "session_id")[];
   readonly message: string;
 }> {}
 
@@ -68,13 +67,11 @@ class HeartbeatConfigReloadError extends TaggedError("HeartbeatConfigReloadError
 }> {}
 
 class HeartbeatCronInvalidError extends TaggedError("HeartbeatCronInvalidError")<{
-  readonly cron: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
 export class HeartbeatServiceStopFailed extends TaggedError("HeartbeatServiceStopFailed")<{
-  readonly phase: "lifecycle" | "tick";
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -132,7 +129,6 @@ function computeHeartbeatCronAtMs(
     if (isPanic(caught)) preserveToolPanic(caught);
     return Result.err(
       new HeartbeatCronInvalidError({
-        cron,
         cause: opaqueErrorCause(caught, "Opaque heartbeat cron failure"),
         message: safeRuntimeErrorText(caught, "Heartbeat cron is invalid"),
       }),
@@ -409,7 +405,6 @@ export async function startHeartbeatServiceResult(params: {
           if (!sessionId) missingHeaders.push("session_id");
           return Result.err(
             new HeartbeatLifecycleEventInvalid({
-              missingHeaders,
               message: `evt.request.lifecycle.changed missing required headers: ${missingHeaders.join(", ")}`,
             }),
           );
@@ -512,7 +507,6 @@ export async function startHeartbeatServiceResult(params: {
         kind: "result",
         result: Result.err(
           new HeartbeatServiceStopFailed({
-            phase: "lifecycle",
             cause: opaqueErrorCause(
               lifecycleStop.reason,
               "Opaque heartbeat lifecycle stop failure",
@@ -532,7 +526,6 @@ export async function startHeartbeatServiceResult(params: {
         kind: "result",
         result: Result.err(
           new HeartbeatServiceStopFailed({
-            phase: "tick",
             cause: opaqueErrorCause(tickSettled.reason, "Opaque heartbeat tick failure"),
             message: "Heartbeat tick failed while stopping",
           }),

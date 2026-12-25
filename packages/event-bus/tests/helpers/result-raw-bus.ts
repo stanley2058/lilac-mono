@@ -102,8 +102,6 @@ export const subscribeForTest: RawBus["subscribe"] = async function (
                     Result.err(
                       new EventDeliveryStopped({
                         reason: "tail-cannot-park",
-                        topic,
-                        cursor,
                         message:
                           "Tail delivery stopped because retry is not supported in tail mode",
                       }),
@@ -117,8 +115,6 @@ export const subscribeForTest: RawBus["subscribe"] = async function (
                           "Test delivery retry exhausted without a dead-letter store",
                         ),
                         operation: "ack",
-                        topic,
-                        cursor,
                         message: "Test delivery could not terminalize an exhausted retry",
                       }),
                     ),
@@ -133,8 +129,6 @@ export const subscribeForTest: RawBus["subscribe"] = async function (
                   Result.err(
                     new EventDeliveryStopped({
                       reason: action.disposition === "stop" ? "requested" : "tail-cannot-park",
-                      topic,
-                      cursor,
                       message: "Test delivery stopped by policy",
                     }),
                   ),
@@ -157,7 +151,6 @@ export const subscribeForTest: RawBus["subscribe"] = async function (
             new EventDeliveryTransportFailed({
               cause,
               operation: "read",
-              topic,
               message: "Test subscription failed",
             }),
           ),
@@ -176,7 +169,6 @@ export const subscribeForTest: RawBus["subscribe"] = async function (
           return Result.err(
             new EventDeliveryStopFailed({
               cause,
-              topic,
               message: "Test subscription stop failed",
             }),
           );
@@ -186,7 +178,7 @@ export const subscribeForTest: RawBus["subscribe"] = async function (
   } catch (cause) {
     if (Panic.is(cause)) throw cause;
     return Result.err(
-      new EventDeliveryStartFailed({ cause, topic, message: "Test subscription start failed" }),
+      new EventDeliveryStartFailed({ cause, message: "Test subscription start failed" }),
     );
   }
 };

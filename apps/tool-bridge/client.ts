@@ -68,19 +68,16 @@ export class BridgeArgumentInvalid extends TaggedError("BridgeArgumentInvalid")<
 }> {}
 
 export class BridgeExternalOperationFailed extends TaggedError("BridgeExternalOperationFailed")<{
-  readonly operation: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
 export class BridgeRequestCancelled extends TaggedError("BridgeRequestCancelled")<{
-  readonly operation: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
 export class BridgeResponseInvalid extends TaggedError("BridgeResponseInvalid")<{
-  readonly boundary: string;
   readonly cause: z.ZodError;
   readonly message: string;
 }> {}
@@ -92,7 +89,6 @@ export class BridgeJsonInvalid extends TaggedError("BridgeJsonInvalid")<{
 }> {}
 
 export class BridgeHttpFailed extends TaggedError("BridgeHttpFailed")<{
-  readonly action: string;
   readonly status: number;
   readonly message: string;
 }> {}
@@ -102,7 +98,6 @@ export class BridgeInternalFailure extends TaggedError("BridgeInternalFailure")<
 }> {}
 
 export class BridgeCleanupFailed extends TaggedError("BridgeCleanupFailed")<{
-  readonly operation: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -111,7 +106,6 @@ export class BridgeOperationAndCleanupFailed extends TaggedError(
   "BridgeOperationAndCleanupFailed",
 )<{
   readonly operationError: BridgeClientError;
-  readonly cleanupError: BridgeCleanupFailed;
   readonly message: string;
 }> {}
 
@@ -228,7 +222,6 @@ async function readFileText(
     (cause) =>
       new BridgeExternalOperationFailed({
         cause,
-        operation,
         message: `${operation} failed`,
       }),
   );
@@ -267,7 +260,6 @@ export async function warmCliWorker(): Promise<void> {
 
 function invalidResponse(boundary: string, cause: z.ZodError): BridgeResponseInvalid {
   return new BridgeResponseInvalid({
-    boundary,
     cause,
     message: `Backend returned an invalid ${boundary} response`,
   });
@@ -397,13 +389,11 @@ async function fetchRequest(
       if (request.signal.aborted) {
         return new BridgeRequestCancelled({
           cause,
-          operation,
           message: `${operation} was cancelled`,
         });
       }
       return new BridgeExternalOperationFailed({
         cause,
-        operation,
         message: `${operation} failed`,
       });
     },
@@ -479,7 +469,6 @@ async function readResponseText(
     (cause) =>
       new BridgeExternalOperationFailed({
         cause,
-        operation,
         message: `${operation} failed`,
       }),
   );
@@ -640,7 +629,6 @@ async function listTools(): Promise<
     const detail = await readHttpErrorMessage(res);
     return Result.err(
       new BridgeHttpFailed({
-        action: "fetch tools list",
         status: res.status,
         message: formatHttpFailure("fetch tools list", res, detail),
       }),
@@ -686,7 +674,6 @@ async function toolHelp(
     const detail = await readHttpErrorMessage(res);
     return Result.err(
       new BridgeHttpFailed({
-        action: "fetch tool help",
         status: res.status,
         message: await buildCallableIdErrorMessage({
           action: "fetch tool help",
@@ -724,7 +711,6 @@ async function callTool(
     const detail = await readHttpErrorMessage(res);
     return Result.err(
       new BridgeHttpFailed({
-        action: "call tool",
         status: res.status,
         message: await buildCallableIdErrorMessage({
           action: "call tool",
@@ -1629,7 +1615,6 @@ async function openPromptInterface(): Promise<
     return Result.err(
       new BridgeExternalOperationFailed({
         cause: new Error("Interactive prompts are unavailable through the resident worker"),
-        operation: "open onboarding prompt",
         message: "Interactive onboarding must run in the foreground",
       }),
     );
@@ -1642,7 +1627,6 @@ async function openPromptInterface(): Promise<
     (cause) =>
       new BridgeExternalOperationFailed({
         cause,
-        operation: "open onboarding prompt",
         message: "Failed to open onboarding prompt",
       }),
   );
@@ -1657,7 +1641,6 @@ async function askPrompt(
     (cause) =>
       new BridgeExternalOperationFailed({
         cause,
-        operation: "read onboarding prompt",
         message: "Failed to read onboarding prompt",
       }),
   );
@@ -1669,7 +1652,6 @@ function closePrompt(prompt: PromptInterface): ResultType<void, BridgeCleanupFai
     (cause) =>
       new BridgeCleanupFailed({
         cause,
-        operation: "close onboarding prompt",
         message: "Failed to close onboarding prompt",
       }),
   );
@@ -1851,7 +1833,6 @@ async function runOnboardingWizard(
   return Result.err(
     new BridgeOperationAndCleanupFailed({
       operationError: operationOutcome.error,
-      cleanupError: cleanup.error,
       message: "Onboarding and prompt cleanup both failed",
     }),
   );
@@ -1918,7 +1899,6 @@ async function readStdinText(): Promise<ResultType<string, BridgeExternalOperati
     (cause) =>
       new BridgeExternalOperationFailed({
         cause,
-        operation: "read stdin",
         message: "Failed to read stdin",
       }),
   );

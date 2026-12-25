@@ -33,8 +33,6 @@ interface RmContext {
 }
 
 class RmPathResolutionFailed extends TaggedError("RmPathResolutionFailed")<{
-  readonly cwd: string;
-  readonly target: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -62,8 +60,6 @@ function resolveRmPaths(
   if (Panic.is(outcome.cause)) throw outcome.cause;
   return Result.err(
     new RmPathResolutionFailed({
-      cwd,
-      target,
       cause: outcome.cause,
       message: "rm target paths could not be resolved",
     }),

@@ -4,7 +4,6 @@ import { z } from "zod";
 const filesystemFailureSchema = z.object({ code: z.string() }).loose();
 
 export class FileSystemOperationFailed extends TaggedError("FileSystemOperationFailed")<{
-  readonly operation: string;
   readonly code: string;
   readonly message: string;
 }> {}
@@ -27,7 +26,6 @@ export function decodeFilesystemFailure(cause: unknown): FilesystemFailureProjec
 }
 
 export async function captureFilesystemOperation<T>(
-  operation: string,
   effect: () => Promise<T>,
 ): Promise<ResultType<T, FileSystemOperationFailed>> {
   const captured = await Result.tryPromise({
@@ -47,7 +45,6 @@ export async function captureFilesystemOperation<T>(
   if (failure.kind === "unrecognized") throw failure.restoreCause();
   return Result.err(
     new FileSystemOperationFailed({
-      operation,
       code: failure.code,
       message: failure.message,
     }),
@@ -55,7 +52,6 @@ export async function captureFilesystemOperation<T>(
 }
 
 export function captureFilesystemOperationSync<T>(
-  operation: string,
   effect: () => T,
 ): ResultType<T, FileSystemOperationFailed> {
   const captured = Result.try({
@@ -75,7 +71,6 @@ export function captureFilesystemOperationSync<T>(
   if (failure.kind === "unrecognized") throw failure.restoreCause();
   return Result.err(
     new FileSystemOperationFailed({
-      operation,
       code: failure.code,
       message: failure.message,
     }),

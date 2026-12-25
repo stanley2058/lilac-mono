@@ -4174,8 +4174,8 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             },
             ...[
               "decodeReservation",
-              "referenceIssues",
-              "handleIssues",
+              "SupervisedBlobStore.adopt",
+              "SupervisedBlobStore.resolve",
               "SupervisedBlobStore.startStagedUpload",
               "SupervisedBlobStore.#startUpload",
               "SupervisedBlobStore.open",

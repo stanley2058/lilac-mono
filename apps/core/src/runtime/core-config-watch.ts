@@ -26,7 +26,6 @@ export type HandleCoreConfigWatchEventParams = {
 };
 
 export class CoreConfigWatchReadFailed extends TaggedError("CoreConfigWatchReadFailed")<{
-  readonly configPath: string;
   readonly code?: string;
   readonly cause: unknown;
   readonly message: string;
@@ -39,7 +38,6 @@ function normalizeWatchFilename(filename: string | Buffer | null, fallback: stri
 }
 
 async function captureCoreConfigWatchRead(
-  configPath: string,
   read: () => Promise<string>,
 ): Promise<ResultType<string, CoreConfigWatchReadFailed>> {
   const captured = await Result.tryPromise({
@@ -54,7 +52,6 @@ async function captureCoreConfigWatchRead(
     if (Panic.is(cause)) throw cause;
     return Result.err(
       new CoreConfigWatchReadFailed({
-        configPath,
         code: errorCode(cause),
         cause,
         message: safeRuntimeErrorText(cause, "Core config watcher read failed"),
@@ -70,9 +67,7 @@ export async function handleCoreConfigWatchEvent(
   const readFile = params.readFile ?? fs.readFile;
   const changed = normalizeWatchFilename(params.filename, params.configFileName);
 
-  const read = await captureCoreConfigWatchRead(params.configPath, () =>
-    readFile(params.configPath, "utf8"),
-  );
+  const read = await captureCoreConfigWatchRead(() => readFile(params.configPath, "utf8"));
   read.match({
     ok: (current) => {
       if (current === params.state.lastContent) return;

@@ -267,7 +267,6 @@ async function settleDeployment(params: {
         result: Result.err({
           kind: "command",
           error: new SshCommandError({
-            operation: "spawn",
             cause: failure,
             message: failure.message,
           }),

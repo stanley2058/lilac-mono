@@ -149,7 +149,6 @@ export type BuiltLevel1Toolset = {
 };
 
 export class Level1ToolsetBuildFailed extends TaggedError("Level1ToolsetBuildFailed")<{
-  readonly operation: string;
   readonly cause: import("@stanley2058/lilac-plugin-runtime").ToolPluginManagerError;
   readonly message: string;
 }> {}
@@ -218,7 +217,6 @@ export function createCoreToolPluginManager(params: {
     error: import("@stanley2058/lilac-plugin-runtime").ToolPluginManagerError,
   ): Level1ToolsetBuildFailed =>
     new Level1ToolsetBuildFailed({
-      operation,
       cause: error,
       message: logPluginOperation(operation, error),
     });

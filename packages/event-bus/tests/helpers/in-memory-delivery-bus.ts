@@ -106,8 +106,6 @@ export function createInMemoryDeliveryBus(
             Result.err(
               new EventDeliveryStopped({
                 reason: "tail-cannot-park",
-                topic: subscription.topic,
-                cursor: message.id,
                 message: "Tail delivery stopped because retry is not supported in tail mode",
               }),
             ),
@@ -118,8 +116,6 @@ export function createInMemoryDeliveryBus(
               new EventDeliveryTransportFailed({
                 cause: new Error("In-memory delivery retry exhausted without a dead-letter store"),
                 operation: "ack",
-                topic: subscription.topic,
-                cursor: message.id,
                 message: "In-memory delivery could not terminalize an exhausted retry",
               }),
             ),
@@ -136,8 +132,6 @@ export function createInMemoryDeliveryBus(
           Result.err(
             new EventDeliveryStopped({
               reason: action.disposition === "stop" ? "requested" : "tail-cannot-park",
-              topic: subscription.topic,
-              cursor: message.id,
               message: "In-memory delivery stopped",
             }),
           ),
@@ -199,7 +193,6 @@ export function createInMemoryDeliveryBus(
       if (failStartForTopic?.(topic)) {
         return Result.err(
           new EventDeliveryStartFailed({
-            topic,
             cause: new Error("forced subscription start failure"),
             message: "Forced subscription start failure",
           }),

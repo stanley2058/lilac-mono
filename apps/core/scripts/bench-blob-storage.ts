@@ -44,8 +44,6 @@ export class BlobStorageBenchmarkFailed extends TaggedError("BlobStorageBenchmar
 export class BlobStorageBenchmarkTargetMissed extends TaggedError(
   "BlobStorageBenchmarkTargetMissed",
 )<{
-  readonly targetMs: number;
-  readonly maximumMs: number;
   readonly message: string;
 }> {}
 
@@ -290,8 +288,6 @@ export async function runBlobStorageBenchmark(
   if (maximumMs >= options.targetMs) {
     return Result.err(
       new BlobStorageBenchmarkTargetMissed({
-        targetMs: options.targetMs,
-        maximumMs,
         message: `Blob storage benchmark exceeded ${options.targetMs.toFixed(2)} ms`,
       }),
     );

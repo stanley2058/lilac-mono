@@ -68,27 +68,22 @@ export class ApplyPatchCancelled extends TaggedError("ApplyPatchCancelled")<{
 }> {}
 
 export class ApplyPatchContentMismatch extends TaggedError("ApplyPatchContentMismatch")<{
-  readonly filePath: string;
   readonly message: string;
 }> {}
 
 export class ApplyPatchAccessDenied extends TaggedError("ApplyPatchAccessDenied")<{
-  readonly resolvedPath: string;
-  readonly operation: string;
   readonly message: string;
 }> {}
 
 export class ApplyPatchDirectoryDeleteDenied extends TaggedError(
   "ApplyPatchDirectoryDeleteDenied",
 )<{
-  readonly filePath: string;
   readonly message: string;
 }> {}
 
 export class ApplyPatchSpecialFileDeleteDenied extends TaggedError(
   "ApplyPatchSpecialFileDeleteDenied",
 )<{
-  readonly filePath: string;
   readonly message: string;
 }> {}
 
@@ -226,7 +221,6 @@ function computeReplacements(
       if (contextIdx === -1) {
         return Result.err(
           new ApplyPatchContentMismatch({
-            filePath,
             message: `Failed to find context '${chunk.changeContext}' in ${filePath}`,
           }),
         );
@@ -258,7 +252,6 @@ function computeReplacements(
     if (found === -1) {
       return Result.err(
         new ApplyPatchContentMismatch({
-          filePath,
           message: `Failed to find expected lines in ${filePath}:\n${chunk.oldLines.join("\n")}`,
         }),
       );
@@ -365,14 +358,12 @@ function assertDeletable(
   if (type === "directory") {
     return Result.err(
       new ApplyPatchDirectoryDeleteDenied({
-        filePath,
         message: `Refusing to delete directory: ${filePath}`,
       }),
     );
   }
   return Result.err(
     new ApplyPatchSpecialFileDeleteDenied({
-      filePath,
       message: `Refusing to delete a path that is not a regular file: ${filePath}`,
     }),
   );
@@ -409,8 +400,6 @@ async function assertAllowed(
   }
   return Result.err(
     new ApplyPatchAccessDenied({
-      resolvedPath,
-      operation,
       message: `Access denied: '${resolvedPath}' is blocked for ${operation}`,
     }),
   );
@@ -464,7 +453,6 @@ async function editableFileKeys(
   if (!isLink || !plan.removedLinkTargets.has(keys.content)) return Result.ok(keys);
   return Result.err(
     new ApplyPatchContentMismatch({
-      filePath,
       message: `Failed to update ${filePath}: it is a link, and an earlier hunk of this patch deletes or moves another link to the same file`,
     }),
   );
@@ -581,7 +569,6 @@ async function readPlannedText(
   if (planned === null) {
     return Result.err(
       new ApplyPatchContentMismatch({
-        filePath,
         message: `Failed to update ${filePath}: an earlier hunk of this patch deletes or moves it`,
       }),
     );

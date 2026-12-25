@@ -181,7 +181,6 @@ function decodeStoredMessages(
     ? Result.ok(decoded.data)
     : Result.err(
         new RequestDeliveryAdmissionRejected({
-          requestDeliveryId: "unknown",
           disposition: "terminal",
           code: "resolved-message-invalid",
           message: "Resolved request messages failed the durable message codec",
@@ -200,7 +199,6 @@ export function createCoreRequestDeliveryAdmission(
       if (expectedHandles.length !== input.inputReferences.length) {
         return Result.err(
           new RequestDeliveryAdmissionRejected({
-            requestDeliveryId: input.requestDeliveryId,
             disposition: "terminal",
             code: "resolved-handle-count-mismatch",
             message: "Resolved request input references do not match the prepared handle set",
@@ -213,7 +211,6 @@ export function createCoreRequestDeliveryAdmission(
         if (!reference || reference.objectId !== handle.objectId) {
           return Result.err(
             new RequestDeliveryAdmissionRejected({
-              requestDeliveryId: input.requestDeliveryId,
               disposition: "terminal",
               code: "resolved-handle-identity-mismatch",
               message: "Resolved request input changed a blob object identity",
@@ -224,7 +221,6 @@ export function createCoreRequestDeliveryAdmission(
         if (!strictReference.success) {
           return Result.err(
             new RequestDeliveryAdmissionRejected({
-              requestDeliveryId: input.requestDeliveryId,
               disposition: "terminal",
               code: "resolved-reference-invalid",
               message: "Resolved request input reference failed its strict codec",
@@ -242,7 +238,6 @@ export function createCoreRequestDeliveryAdmission(
       const decodedMessages = decodeStoredMessages(resolvedMessagesValue).mapError(
         (error) =>
           new RequestDeliveryAdmissionRejected({
-            requestDeliveryId: input.requestDeliveryId,
             disposition: error.disposition,
             code: error.code,
             message: error.message,
@@ -258,7 +253,6 @@ export function createCoreRequestDeliveryAdmission(
             verified.mapError(
               (error) =>
                 new RequestDeliveryAdmissionRejected({
-                  requestDeliveryId: input.requestDeliveryId,
                   disposition: "terminal",
                   code: "resolved-reference-unreadable",
                   message: `Resolved request blob failed verified read at ${error.stage}`,
@@ -273,7 +267,6 @@ export function createCoreRequestDeliveryAdmission(
           ? decodeCorePrimaryLineageV2(resolvedLineageValue, messages).mapError(
               () =>
                 new RequestDeliveryAdmissionRejected({
-                  requestDeliveryId: input.requestDeliveryId,
                   disposition: "terminal",
                   code: "resolved-lineage-invalid",
                   message: "Content-dependent request lineage validation failed",
@@ -298,7 +291,6 @@ export function createCoreRequestDeliveryAdmission(
           ? Result.ok(work.data)
           : Result.err(
               new RequestDeliveryAdmissionRejected({
-                requestDeliveryId: input.requestDeliveryId,
                 disposition: "terminal",
                 code: "accepted-work-invalid",
                 message: "Resolved request failed its durable accepted-work codec",
@@ -390,8 +382,6 @@ export function createRequestDeliveryPostCommitObserver(input: {
           return Result.err(
             new EventPostCommitObservationFailed({
               cause,
-              topic: message.topic,
-              cursor: context.cursor,
               message: "Could not durably observe the committed Core request delivery",
             }),
           );

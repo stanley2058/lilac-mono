@@ -85,8 +85,6 @@ describe("Core dead-letter encryption key", () => {
       return "OK";
     });
     const keyError = new CoreDeadLetterKeyAccessFailed({
-      operation: "read-key",
-      keyPath: resolveCoreDeadLetterKeyPath(root),
       cause: new Error("denied"),
       message: "Core dead-letter key access failed during read-key",
     });

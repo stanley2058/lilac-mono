@@ -161,7 +161,6 @@ describe("subagent permission profile prompts", () => {
 
   it("keeps the thread id when the workflow store cannot be read", () => {
     const failure = new DurableWorkflowSqliteDriverFailure({
-      operation: "get-run",
       code: "SQLITE_BUSY",
       message: "database is locked",
     });

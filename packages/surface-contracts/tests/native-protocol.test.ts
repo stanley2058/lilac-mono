@@ -128,15 +128,12 @@ describe("native surface references and authority projection", () => {
     );
     if (first.status !== "ok" || next.status !== "ok" || !first.value || !next.value)
       throw new Error("fixture must project");
-    expect(latchAuthenticatedRequest(first.value, next.value, "cmd.request.message").status).toBe(
-      "ok",
-    );
+    expect(latchAuthenticatedRequest(first.value, next.value).status).toBe("ok");
     expect(
-      latchAuthenticatedRequest(
-        first.value,
-        { ...next.value, native: { ...next.value.native!, historyGeneration: 1 } },
-        "cmd.request.message",
-      ).status,
+      latchAuthenticatedRequest(first.value, {
+        ...next.value,
+        native: { ...next.value.native!, historyGeneration: 1 },
+      }).status,
     ).toBe("error");
   });
 });

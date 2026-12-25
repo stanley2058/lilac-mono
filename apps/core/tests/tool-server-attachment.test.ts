@@ -417,13 +417,11 @@ describe("tool-server attachment", () => {
     const raw = createInMemoryRawBus(() => {
       publishCount += 1;
     });
-    const resourceAccess = fakeOpenResourceAccess(async (inputUri, options) =>
+    const resourceAccess = fakeOpenResourceAccess(async (_inputUri, options) =>
       Result.err(
         new ResourceTooLarge({
-          uri: inputUri,
           limit: options.maxBytes,
           limitKind: "operation",
-          reportedBytes: options.maxBytes + 1,
           message: `Resource exceeds the ${options.maxBytes}-byte limit`,
         }),
       ),

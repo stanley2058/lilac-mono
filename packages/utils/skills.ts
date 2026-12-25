@@ -55,8 +55,6 @@ const MAX_NAME_LENGTH = 64;
 const MAX_DESCRIPTION_LENGTH = 1024;
 
 export class SkillFilesystemError extends TaggedError("SkillFilesystemError")<{
-  readonly operation: "access" | "open-directory" | "open-file" | "read-file" | "close-file";
-  readonly path: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -76,8 +74,6 @@ export async function readTextPrefixResult(
   if (opened.kind === "failure") {
     return Result.err(
       new SkillFilesystemError({
-        operation: "open-file",
-        path: filePath,
         cause: opened.restoreCause(),
         message: `Failed to open skill file '${filePath}'`,
       }),
@@ -98,8 +94,6 @@ export async function readTextPrefixResult(
   const readError =
     read.kind === "failure"
       ? new SkillFilesystemError({
-          operation: "read-file",
-          path: filePath,
           cause: read.restoreCause(),
           message: `Failed to read skill file '${filePath}'`,
         })
@@ -107,8 +101,6 @@ export async function readTextPrefixResult(
   const cleanupError =
     cleanup.kind === "failure"
       ? new SkillFilesystemError({
-          operation: "close-file",
-          path: filePath,
           cause: cleanup.restoreCause(),
           message: `Failed to close skill file '${filePath}'`,
         })

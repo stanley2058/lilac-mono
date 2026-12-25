@@ -21,7 +21,6 @@ export function hydrateNativeConversationAttachments(
 ) {
   const failure = () =>
     new ConversationThreadOperationFailed({
-      operation: "summarize-thread",
       message: "Native conversation attachment is unavailable",
     });
   return Result.gen(async function* () {

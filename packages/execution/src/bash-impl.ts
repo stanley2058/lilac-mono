@@ -174,14 +174,12 @@ export type BashToolOutput = {
 };
 
 class BashAdapterError extends TaggedError("BashAdapterError")<{
-  readonly operation: string;
   readonly cause: unknown;
   readonly errno?: BashSpawnErrno;
   readonly message: string;
 }> {}
 
 export class BashSpillCleanupError extends TaggedError("BashSpillCleanupError")<{
-  readonly failures: readonly BashAdapterError[];
   readonly message: string;
 }> {}
 
@@ -209,7 +207,6 @@ function mapCapturedBashExecutionFailure(
       break;
   }
   return new BashAdapterError({
-    operation: "execute",
     cause: caught,
     errno,
     message: "Bash execution failed",
@@ -251,7 +248,6 @@ async function cleanupBashSpills(
       }
       failures.push(
         new BashAdapterError({
-          operation: "remove_temporary_spill",
           cause: attempt.reason,
           message: "Failed to remove temporary Bash output spill",
         }),
@@ -264,7 +260,6 @@ async function cleanupBashSpills(
     ? Result.ok()
     : Result.err(
         new BashSpillCleanupError({
-          failures,
           message: "Bash temporary output cleanup failed",
         }),
       );
@@ -589,7 +584,6 @@ async function readOverflowTail(
   if (openError) {
     return Result.err(
       new BashAdapterError({
-        operation: "open_overflow",
         cause: preserveToolPanic(openError),
         message: "Failed to open Bash overflow output",
       }),
@@ -620,7 +614,6 @@ async function readOverflowTail(
     if (!closeCause) {
       return Result.err(
         new BashAdapterError({
-          operation: "read_overflow",
           cause: readCause,
           message: "Failed to read Bash overflow output",
         }),
@@ -634,7 +627,6 @@ async function readOverflowTail(
   if (closeCause) {
     return Result.err(
       new BashAdapterError({
-        operation: "close_overflow",
         cause: closeCause,
         message: "Failed to close Bash overflow output",
       }),
@@ -843,7 +835,6 @@ async function persistTruncatedOutput(params: {
       toolName: "bash",
       ...formatTaggedErrorForLog(
         new BashAdapterError({
-          operation: "persist_artifact",
           cause,
           message: "Failed to persist Bash output artifact",
         }),

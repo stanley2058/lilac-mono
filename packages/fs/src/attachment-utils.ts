@@ -14,7 +14,6 @@ type ToolPathRequestContext = {
 };
 
 export class RestrictedToolPathError extends TaggedError("RestrictedToolPathError")<{
-  readonly reason: "session-required" | "outside-tmp";
   readonly message: string;
 }> {}
 
@@ -51,7 +50,6 @@ export function resolveToolPathForRequestContextResult(params: {
   if (!params.context.sessionId) {
     return Result.err(
       new RestrictedToolPathError({
-        reason: "session-required",
         message: "Restricted mode file paths require a session id.",
       }),
     );
@@ -60,7 +58,6 @@ export function resolveToolPathForRequestContextResult(params: {
   if (params.inputPath.startsWith("~")) {
     return Result.err(
       new RestrictedToolPathError({
-        reason: "outside-tmp",
         message: "Restricted mode only allows file paths under /tmp.",
       }),
     );
@@ -76,7 +73,6 @@ export function resolveToolPathForRequestContextResult(params: {
   if (virtualPath !== RESTRICTED_TMP_MOUNT && !virtualPath.startsWith(`${RESTRICTED_TMP_MOUNT}/`)) {
     return Result.err(
       new RestrictedToolPathError({
-        reason: "outside-tmp",
         message: "Restricted mode only allows file paths under /tmp.",
       }),
     );
@@ -88,7 +84,6 @@ export function resolveToolPathForRequestContextResult(params: {
   if (!isPathInside(tmpRoot, resolved)) {
     return Result.err(
       new RestrictedToolPathError({
-        reason: "outside-tmp",
         message: "Restricted mode only allows file paths under /tmp.",
       }),
     );

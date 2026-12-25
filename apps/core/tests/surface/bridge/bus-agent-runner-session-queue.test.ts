@@ -453,7 +453,6 @@ describe("session queue admission", () => {
           (await failTerminalize(input.outcome.code))
             ? Result.err(
                 new RequestDeliverySqliteFailure({
-                  operation: "terminalize",
                   code: "SQLITE_BUSY",
                   message: "database is locked",
                 }),
@@ -970,10 +969,10 @@ describe("session queue admission", () => {
     const resourceAccess = {
       describe: (uri: string) =>
         Result.ok({ uri, detectedMediaType: "image/png", declaredMediaType: "image/png" }),
-      open: async (uri: string) => {
+      open: async () => {
         controlLoading.resolve(undefined);
         await releaseControl.promise;
-        return Result.err(new ResourceNotFound({ uri, message: "gone" }));
+        return Result.err(new ResourceNotFound({ message: "gone" }));
       },
     } as unknown as Pick<ResourceAccess, "describe" | "open">;
     await using harness = await startScriptedRunner({

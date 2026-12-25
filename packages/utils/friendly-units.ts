@@ -22,7 +22,6 @@ const DURATION_MULTIPLIERS_MS = {
 } as const;
 
 export class FriendlyUnitInvalid extends TaggedError("FriendlyUnitInvalid")<{
-  readonly expected: string;
   readonly message: string;
 }> {}
 
@@ -35,7 +34,6 @@ function parseFriendlyUnitResult(
     if (Number.isSafeInteger(value) && value >= 0) return Result.ok(value);
     return Result.err(
       new FriendlyUnitInvalid({
-        expected,
         message: `${expected} must be a non-negative safe integer`,
       }),
     );
@@ -44,7 +42,6 @@ function parseFriendlyUnitResult(
   if (typeof value !== "string") {
     return Result.err(
       new FriendlyUnitInvalid({
-        expected,
         message: `${expected} must be a number or friendly unit string`,
       }),
     );
@@ -52,16 +49,13 @@ function parseFriendlyUnitResult(
 
   const match = /^(0|[1-9]\d*)(?:\.(\d+))?([A-Za-z]+)$/u.exec(value);
   if (!match) {
-    return Result.err(
-      new FriendlyUnitInvalid({ expected, message: `Invalid ${expected}: ${value}` }),
-    );
+    return Result.err(new FriendlyUnitInvalid({ message: `Invalid ${expected}: ${value}` }));
   }
 
   const multiplier = multipliers[match[3] ?? ""];
   if (multiplier === undefined) {
     return Result.err(
       new FriendlyUnitInvalid({
-        expected,
         message: `Unsupported ${expected} unit: ${match[3]}`,
       }),
     );
@@ -72,7 +66,6 @@ function parseFriendlyUnitResult(
   if (!Number.isSafeInteger(normalized) || normalized < 0) {
     return Result.err(
       new FriendlyUnitInvalid({
-        expected,
         message: `${expected} must normalize to a non-negative safe integer`,
       }),
     );

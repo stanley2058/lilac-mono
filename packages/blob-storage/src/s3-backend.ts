@@ -576,7 +576,6 @@ export class S3BlobBackend implements BlobBackend {
               state.kind === "failure"
                 ? state.failure
                 : new BlobAdapterFailure({
-                    adapter: this.kind,
                     kind: "io",
                     operation,
                     message: `s3 blob storage failed to ${operation}`,

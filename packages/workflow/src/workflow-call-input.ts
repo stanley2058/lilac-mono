@@ -22,7 +22,6 @@ export type DecodedWorkflowCallInput =
   | { readonly kind: "sleep"; readonly input: z.output<typeof sleepInputSchema> };
 
 class WorkflowCallInputInvalid extends TaggedError("WorkflowCallInputInvalid")<{
-  readonly kind: WorkflowSandboxCall["kind"];
   readonly message: string;
 }> {}
 
@@ -42,7 +41,6 @@ export function decodeWorkflowCallInput(input: {
   const invalid = (message: string) =>
     Result.err(
       new WorkflowCallInputInvalid({
-        kind: input.call.kind,
         message,
       }),
     );

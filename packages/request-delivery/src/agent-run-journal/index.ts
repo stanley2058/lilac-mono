@@ -202,19 +202,15 @@ export interface AgentRunJournal {
 }
 
 export class AgentRunJournalSqliteFailure extends TaggedError("AgentRunJournalSqliteFailure")<{
-  readonly operation: string;
   readonly code: string;
   readonly message: string;
 }> {}
 
 export class AgentRunJournalCodecFailure extends TaggedError("AgentRunJournalCodecFailure")<{
-  readonly runId: string;
-  readonly field: string;
   readonly message: string;
 }> {}
 
 export class AgentRunJournalConflict extends TaggedError("AgentRunJournalConflict")<{
-  readonly runId: string;
   readonly message: string;
 }> {}
 
@@ -227,7 +223,6 @@ function sqliteFailure(operation: string, cause: Error): AgentRunJournalSqliteFa
   const classified = classifyBunSqliteError(cause);
   if (!classified) return undefined;
   return new AgentRunJournalSqliteFailure({
-    operation,
     code: classified.code,
     message: `Agent run journal SQLite ${operation} failed`,
   });
@@ -241,24 +236,17 @@ function transaction<T, TError extends Error>(
   return runBunSqliteTransaction(database, callback, (cause) => sqliteFailure(operation, cause));
 }
 
-function serialize<T>(
-  runId: string,
-  field: string,
-  value: T,
-): ResultType<string, AgentRunJournalCodecFailure> {
+function serialize<T>(field: string, value: T): ResultType<string, AgentRunJournalCodecFailure> {
   return Result.try({
     try: () => SuperJSON.stringify(value),
     catch: () =>
       new AgentRunJournalCodecFailure({
-        runId,
-        field,
         message: `Agent run journal ${field} is not serializable`,
       }),
   });
 }
 
 function deserialize<T>(
-  runId: string,
   field: string,
   schema: z.ZodType<T>,
   value: string,
@@ -267,8 +255,6 @@ function deserialize<T>(
     try: () => SuperJSON.parse(value) as unknown,
     catch: () =>
       new AgentRunJournalCodecFailure({
-        runId,
-        field,
         message: `Persisted agent run journal ${field} is not decodable`,
       }),
   }).andThen((decoded) => {
@@ -277,8 +263,6 @@ function deserialize<T>(
       ? Result.ok(validated.data)
       : Result.err(
           new AgentRunJournalCodecFailure({
-            runId,
-            field,
             message: `Persisted agent run journal ${field} failed validation`,
           }),
         );
@@ -287,12 +271,11 @@ function deserialize<T>(
 
 export function decodeAgentRunCheckpointPayload(
   payloadJson: string,
-  runId = "agent-run-checkpoint",
 ): ResultType<
   { readonly value: AgentRunCheckpointV1; readonly provenance: "current" },
   AgentRunJournalCodecFailure
 > {
-  return deserialize(runId, "checkpoint", agentRunCheckpointV1Schema, payloadJson).map((value) => ({
+  return deserialize("checkpoint", agentRunCheckpointV1Schema, payloadJson).map((value) => ({
     value,
     provenance: "current" as const,
   }));
@@ -300,12 +283,11 @@ export function decodeAgentRunCheckpointPayload(
 
 export function decodeAgentRunOpenedPayload(
   payloadJson: string,
-  runId = "agent-run-opened",
 ): ResultType<
   { readonly value: z.output<typeof openedPayloadSchema>; readonly provenance: "current" },
   AgentRunJournalCodecFailure
 > {
-  return deserialize(runId, "opened", openedPayloadSchema, payloadJson).map((value) => ({
+  return deserialize("opened", openedPayloadSchema, payloadJson).map((value) => ({
     value,
     provenance: "current" as const,
   }));
@@ -313,12 +295,11 @@ export function decodeAgentRunOpenedPayload(
 
 export function decodeAgentRunTerminalPayload(
   payloadJson: string,
-  runId = "agent-run-terminal",
 ): ResultType<
   { readonly value: z.output<typeof terminalPayloadSchema>; readonly provenance: "current" },
   AgentRunJournalCodecFailure
 > {
-  return deserialize(runId, "terminalOutcome", terminalPayloadSchema, payloadJson).map((value) => ({
+  return deserialize("terminalOutcome", terminalPayloadSchema, payloadJson).map((value) => ({
     value,
     provenance: "current" as const,
   }));
@@ -332,10 +313,8 @@ function positiveSafeInteger(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
 }
 
-function invalidHead(row: JournalHeadRow, message: string): AgentRunJournalCodecFailure {
+function invalidHead(message: string): AgentRunJournalCodecFailure {
   return new AgentRunJournalCodecFailure({
-    runId: row.request_delivery_id,
-    field: "head",
     message,
   });
 }
@@ -346,30 +325,26 @@ function expectedLatestEventKind(row: JournalHeadRow): "opened" | "checkpoint" |
   return "checkpoint";
 }
 
-function openedPayload(runId: string): ResultType<string, AgentRunJournalCodecFailure> {
-  return serialize(runId, "opened", { version: 1 }).andThen((payload) =>
-    decodeAgentRunOpenedPayload(payload, runId).map(() => payload),
+function openedPayload(): ResultType<string, AgentRunJournalCodecFailure> {
+  return serialize("opened", { version: 1 }).andThen((payload) =>
+    decodeAgentRunOpenedPayload(payload).map(() => payload),
   );
 }
 
 // Checkpoints can hold a whole transcript, so the write skips the decode round trip;
 // recovery still validates the payload and resets the run when it does not decode.
 function checkpointPayload(
-  runId: string,
   checkpoint: AgentRunCheckpointV1,
 ): ResultType<string, AgentRunJournalCodecFailure> {
-  return serialize(runId, "checkpoint", checkpoint);
+  return serialize("checkpoint", checkpoint);
 }
 
-function terminalPayload(
-  runId: string,
-  terminal: {
-    readonly outcome: RequestDeliveryTerminalOutcome;
-    readonly finalReplayDeadline?: number;
-  },
-): ResultType<string, AgentRunJournalCodecFailure> {
-  return serialize(runId, "terminalOutcome", { version: 1, ...terminal }).andThen((payload) =>
-    decodeAgentRunTerminalPayload(payload, runId).map(() => payload),
+function terminalPayload(terminal: {
+  readonly outcome: RequestDeliveryTerminalOutcome;
+  readonly finalReplayDeadline?: number;
+}): ResultType<string, AgentRunJournalCodecFailure> {
+  return serialize("terminalOutcome", { version: 1, ...terminal }).andThen((payload) =>
+    decodeAgentRunTerminalPayload(payload).map(() => payload),
   );
 }
 
@@ -399,18 +374,17 @@ function sharedMessagePrefix(
 
 export function decodeAgentRunCheckpointDelta(
   payloadJson: string,
-  runId = "agent-run-checkpoint-delta",
 ): ResultType<
   { readonly value: AgentRunCheckpointDelta; readonly provenance: "current" },
   AgentRunJournalCodecFailure
 > {
-  return deserialize(runId, "checkpoint", agentRunCheckpointDeltaSchema, payloadJson).map(
-    (value) => ({ value, provenance: "current" as const }),
-  );
+  return deserialize("checkpoint", agentRunCheckpointDeltaSchema, payloadJson).map((value) => ({
+    value,
+    provenance: "current" as const,
+  }));
 }
 
 function applyCheckpointDelta(
-  runId: string,
   base: AgentRunCheckpointV1,
   delta: AgentRunCheckpointDelta,
 ): ResultType<AgentRunCheckpointV1, AgentRunJournalCodecFailure> {
@@ -423,8 +397,6 @@ function applyCheckpointDelta(
   if (keep > base.messages.length || !validMcpImageCheckpointReferences(checkpoint)) {
     return Result.err(
       new AgentRunJournalCodecFailure({
-        runId,
-        field: "checkpoint",
         message: "Persisted agent run journal checkpoint delta does not fit its base",
       }),
     );
@@ -456,7 +428,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
       try: () => this.#createTables(),
       catch: () =>
         new AgentRunJournalSqliteFailure({
-          operation: "initialize",
           code: "SQLITE_SCHEMA",
           message: "Agent run journal schema initialization failed",
         }),
@@ -565,8 +536,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     if (events[0]?.delta !== 0 || events.at(-1)?.sequence !== row.checkpoint_sequence) {
       return Result.err(
         new AgentRunJournalCodecFailure({
-          runId,
-          field: "checkpoint",
           message: "Persisted agent run journal checkpoints do not start with a snapshot",
         }),
       );
@@ -578,10 +547,10 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
       const base = latest;
       const decoded =
         event.delta === 1 && base
-          ? decodeAgentRunCheckpointDelta(event.payload_json, runId).andThen(({ value }) =>
-              applyCheckpointDelta(runId, base, value),
+          ? decodeAgentRunCheckpointDelta(event.payload_json).andThen(({ value }) =>
+              applyCheckpointDelta(base, value),
             )
-          : decodeAgentRunCheckpointPayload(event.payload_json, runId).map(({ value }) => value);
+          : decodeAgentRunCheckpointPayload(event.payload_json).map(({ value }) => value);
       if (decoded.isErr()) return Result.err(decoded.error);
       previous = latest;
       latest = decoded.value;
@@ -596,7 +565,7 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
 
   openRun(work: AgentRunJournalOwner): ResultType<AgentRunJournalHandle, AgentRunJournalError> {
     const runId = work.requestDeliveryId;
-    return openedPayload(runId).andThen((payload) =>
+    return openedPayload().andThen((payload) =>
       transaction(
         this.#database,
         "open-run",
@@ -609,7 +578,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
           if (!owner || owner.state !== "accepted") {
             return Result.err(
               new AgentRunJournalConflict({
-                runId,
                 message: "Agent run journal requires an accepted request delivery owner",
               }),
             );
@@ -617,7 +585,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
           if (owner.request_id !== work.requestId) {
             return Result.err(
               new AgentRunJournalConflict({
-                runId,
                 message: "Agent run journal owner has a different request identity",
               }),
             );
@@ -631,7 +598,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
             ) {
               return Result.err(
                 new AgentRunJournalConflict({
-                  runId,
                   message: "Agent run journal is already bound to incompatible run state",
                 }),
               );
@@ -642,8 +608,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
           if (!nonnegativeSafeInteger(now)) {
             return Result.err(
               new AgentRunJournalCodecFailure({
-                runId,
-                field: "timestamp",
                 message: "Agent run journal clock returned an invalid timestamp",
               }),
             );
@@ -678,7 +642,7 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     checkpoint: AgentRunCheckpointV1,
   ): ResultType<AgentRunJournalHandle, AgentRunJournalError> {
     const metadata = checkpointMetadata(checkpoint);
-    return serialize(handle.runId, "checkpoint", metadata).andThen((metadataPayload) =>
+    return serialize("checkpoint", metadata).andThen((metadataPayload) =>
       transaction(
         this.#database,
         "write-checkpoint",
@@ -695,7 +659,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
           ) {
             return Result.err(
               new AgentRunJournalConflict({
-                runId: handle.runId,
                 message: "Agent run checkpoint used a stale or incompatible journal handle",
               }),
             );
@@ -714,13 +677,13 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
           const appendsDelta =
             latest !== null && keep > 0 && latest.deltasSinceSnapshot < MAX_CHECKPOINT_DELTA_CHAIN;
           const payload = appendsDelta
-            ? serialize(handle.runId, "checkpoint", {
+            ? serialize("checkpoint", {
                 ...metadata,
                 version: 2,
                 keep,
                 append: checkpoint.messages.slice(keep),
               } satisfies AgentRunCheckpointDelta)
-            : serialize(handle.runId, "checkpoint", checkpoint);
+            : serialize("checkpoint", checkpoint);
           if (payload.isErr()) return Result.err(payload.error);
           const payloadJson = payload.value;
           const sequence = handle.sequence + 1;
@@ -728,8 +691,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
           if (!nonnegativeSafeInteger(observedNow)) {
             return Result.err(
               new AgentRunJournalCodecFailure({
-                runId: handle.runId,
-                field: "timestamp",
                 message: "Agent run journal clock returned an invalid timestamp",
               }),
             );
@@ -776,7 +737,7 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     handle: AgentRunJournalHandle,
     checkpoint: AgentRunCheckpointV1,
   ): ResultType<AgentRunJournalHandle, AgentRunJournalError> {
-    return checkpointPayload(handle.runId, checkpoint).andThen((payload) =>
+    return checkpointPayload(checkpoint).andThen((payload) =>
       transaction(
         this.#database,
         "promote-previous-checkpoint",
@@ -793,7 +754,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
           ) {
             return Result.err(
               new AgentRunJournalConflict({
-                runId: handle.runId,
                 message: "Agent run fallback used a stale or incompatible journal handle",
               }),
             );
@@ -804,7 +764,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
           if (!previous || SuperJSON.stringify(previous) !== payload) {
             return Result.err(
               new AgentRunJournalConflict({
-                runId: handle.runId,
                 message: "Agent run fallback checkpoint is no longer the retained predecessor",
               }),
             );
@@ -814,8 +773,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
           if (!nonnegativeSafeInteger(observedNow)) {
             return Result.err(
               new AgentRunJournalCodecFailure({
-                runId: handle.runId,
-                field: "timestamp",
                 message: "Agent run journal clock returned an invalid timestamp",
               }),
             );
@@ -857,7 +814,7 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
       readonly finalReplayDeadline?: number;
     },
   ): ResultType<AgentRunJournalHandle, AgentRunJournalError> {
-    return terminalPayload(handle.runId, terminal).andThen((payload) =>
+    return terminalPayload(terminal).andThen((payload) =>
       transaction(
         this.#database,
         "mark-terminal",
@@ -874,7 +831,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
           ) {
             return Result.err(
               new AgentRunJournalConflict({
-                runId: handle.runId,
                 message: "Agent run terminal marker used a stale or inactive journal handle",
               }),
             );
@@ -884,8 +840,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
           if (!nonnegativeSafeInteger(observedNow)) {
             return Result.err(
               new AgentRunJournalCodecFailure({
-                runId: handle.runId,
-                field: "timestamp",
                 message: "Agent run journal clock returned an invalid timestamp",
               }),
             );
@@ -916,23 +870,19 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
       !nonnegativeSafeInteger(row.updated_at) ||
       (row.checkpoint_sequence !== null && !positiveSafeInteger(row.checkpoint_sequence))
     ) {
-      return Result.err(
-        invalidHead(row, "Persisted agent run journal head has invalid numeric fields"),
-      );
+      return Result.err(invalidHead("Persisted agent run journal head has invalid numeric fields"));
     }
     if (row.updated_at < row.created_at) {
-      return Result.err(
-        invalidHead(row, "Persisted agent run journal head has incoherent timestamps"),
-      );
+      return Result.err(invalidHead("Persisted agent run journal head has incoherent timestamps"));
     }
     if (row.checkpoint_json !== null) {
       return Result.err(
-        invalidHead(row, "Persisted agent run journal head duplicates its checkpoint payload"),
+        invalidHead("Persisted agent run journal head duplicates its checkpoint payload"),
       );
     }
     if (row.checkpoint_sequence !== null && row.checkpoint_sequence > row.latest_sequence) {
       return Result.err(
-        invalidHead(row, "Persisted agent run journal checkpoint is newer than its head"),
+        invalidHead("Persisted agent run journal checkpoint is newer than its head"),
       );
     }
     const handle = handleFromRow(row);
@@ -940,8 +890,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
       if (row.terminal_outcome_json !== null) {
         return Result.err(
           new AgentRunJournalCodecFailure({
-            runId: row.request_delivery_id,
-            field: "head",
             message: "Active agent run journal head has a terminal outcome",
           }),
         );
@@ -960,16 +908,11 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     if (row.state !== "terminal" || row.terminal_outcome_json === null) {
       return Result.err(
         new AgentRunJournalCodecFailure({
-          runId: row.request_delivery_id,
-          field: "head",
           message: "Persisted agent run journal head has an invalid state",
         }),
       );
     }
-    return decodeAgentRunTerminalPayload(
-      row.terminal_outcome_json,
-      row.request_delivery_id,
-    ).andThen(({ value: terminal }) =>
+    return decodeAgentRunTerminalPayload(row.terminal_outcome_json).andThen(({ value: terminal }) =>
       this.#validateHeadEvents(row).andThen(() =>
         this.#decodeCheckpointChain(row).map(({ latest, previous }) => ({
           handle,
@@ -1014,7 +957,7 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     const openedEvent = events[0];
     if (!openedEvent) {
       return Result.err(
-        invalidHead(row, "Persisted agent run journal events do not match their recovery head"),
+        invalidHead("Persisted agent run journal events do not match their recovery head"),
       );
     }
     const openedEventIsCoherent =
@@ -1045,12 +988,10 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
       !terminalEventIsCoherent
     ) {
       return Result.err(
-        invalidHead(row, "Persisted agent run journal events do not match their recovery head"),
+        invalidHead("Persisted agent run journal events do not match their recovery head"),
       );
     }
-    return decodeAgentRunOpenedPayload(openedEvent.payload_json, row.request_delivery_id).map(
-      () => undefined,
-    );
+    return decodeAgentRunOpenedPayload(openedEvent.payload_json).map(() => undefined);
   }
 
   loadRecoveryHeads(): ResultType<AgentRunJournalLoad, AgentRunJournalSqliteFailure> {

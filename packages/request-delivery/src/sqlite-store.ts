@@ -88,7 +88,6 @@ export type InputCleanupRow = {
 
 function invalidState(): RequestDeliveryCodecFailure {
   return new RequestDeliveryCodecFailure({
-    field: "state",
     message: "Persisted request delivery state is invalid",
   });
 }
@@ -97,7 +96,6 @@ function sqliteFailure(operation: string, cause: Error): RequestDeliverySqliteFa
   const classified = classifyBunSqliteError(cause);
   if (!classified) return undefined;
   return new RequestDeliverySqliteFailure({
-    operation,
     code: classified.code,
     message: `Request delivery SQLite ${operation} failed`,
   });
@@ -120,7 +118,6 @@ function encodeJson<T>(
     return codec.serialize(value).mapError(
       () =>
         new RequestDeliveryCodecFailure({
-          field,
           message: `Request delivery ${field} is not serializable`,
         }),
     );
@@ -130,7 +127,6 @@ function encodeJson<T>(
     .mapError(
       () =>
         new RequestDeliveryCodecFailure({
-          field,
           message: `Request delivery ${field} failed codec validation`,
         }),
     )
@@ -139,14 +135,12 @@ function encodeJson<T>(
         try: () => JSON.stringify(decoded),
         catch: () =>
           new RequestDeliveryCodecFailure({
-            field,
             message: `Request delivery ${field} is not JSON serializable`,
           }),
       }).andThen((json) =>
         json === undefined
           ? Result.err(
               new RequestDeliveryCodecFailure({
-                field,
                 message: `Request delivery ${field} is not JSON serializable`,
               }),
             )
@@ -164,7 +158,6 @@ function decodeJson<T>(
     return codec.deserialize(json).mapError(
       () =>
         new RequestDeliveryCodecFailure({
-          field,
           message: `Persisted request delivery ${field} failed codec validation`,
         }),
     );
@@ -173,7 +166,6 @@ function decodeJson<T>(
     try: () => JSON.parse(json) as RequestDeliverySerializedValue,
     catch: () =>
       new RequestDeliveryCodecFailure({
-        field,
         message: `Persisted request delivery ${field} is not valid JSON`,
       }),
   })
@@ -182,7 +174,6 @@ function decodeJson<T>(
       codec.decode(value).mapError(
         () =>
           new RequestDeliveryCodecFailure({
-            field,
             message: `Persisted request delivery ${field} failed codec validation`,
           }),
       ),
@@ -302,7 +293,6 @@ function publicationFromRow(
   ) {
     return Result.err(
       new RequestDeliveryCodecFailure({
-        field: "publication",
         message: "Persisted request delivery publication is incomplete",
       }),
     );
@@ -385,7 +375,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     if (!requiredString(input.requestDeliveryId) || !requiredString(input.requestId)) {
       return Result.err(
         new RequestDeliveryConflict({
-          requestDeliveryId: input.requestDeliveryId,
           message: "Request delivery IDs must be non-empty",
         }),
       );
@@ -393,7 +382,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     if (!requiredTimestamp(input.createdAt)) {
       return Result.err(
         new RequestDeliveryConflict({
-          requestDeliveryId: input.requestDeliveryId,
           message: "Request delivery createdAt must be a non-negative safe integer",
         }),
       );
@@ -424,7 +412,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
             ) {
               return Result.err(
                 new RequestDeliveryConflict({
-                  requestDeliveryId: input.requestDeliveryId,
                   message: "Request delivery ID is already bound to different durable work",
                 }),
               );
@@ -465,7 +452,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
           ? this.#decodeRow(row)
           : Result.err(
               new RequestDeliveryNotFound({
-                requestDeliveryId,
                 message: "Request delivery record was not found",
               }),
             );
@@ -487,7 +473,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
         if (!row)
           return Result.err(
             new RequestDeliveryNotFound({
-              requestDeliveryId,
               message: "Request delivery record was not found",
             }),
           );
@@ -517,7 +502,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
         if (!row) {
           return Result.err(
             new RequestDeliveryNotFound({
-              requestDeliveryId: input.requestDeliveryId,
               message: "Cannot record publication for a missing request delivery",
             }),
           );
@@ -525,7 +509,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
         if (row.publication_stream_id !== null && row.publication_stream_id !== input.streamId) {
           return Result.err(
             new RequestDeliveryConflict({
-              requestDeliveryId: input.requestDeliveryId,
               message: "Request delivery publication resolved to a different Redis stream entry",
             }),
           );
@@ -539,9 +522,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
         );
         this.#recordReceipt(input.requestDeliveryId, input.recordedAt);
         const updated = this.#selectRow(input.requestDeliveryId);
-        return updated
-          ? this.#decodeRow(updated)
-          : Result.err(this.#missing(input.requestDeliveryId));
+        return updated ? this.#decodeRow(updated) : Result.err(this.#missing());
       },
     );
   }
@@ -567,7 +548,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       "accept",
       (): ResultType<RequestDeliveryAcceptanceResult<TWork>, RequestDeliveryStoreError> => {
         const row = this.#selectRow(input.requestDeliveryId);
-        if (!row) return Result.err(this.#missing(input.requestDeliveryId));
+        if (!row) return Result.err(this.#missing());
         if (row.state === "accepted") {
           return this.#decodeAccepted(row).andThen((record) =>
             isDeepStrictEqual(record.work, input.work) &&
@@ -575,7 +556,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
               ? Result.ok({ status: "already-accepted", record } as const)
               : Result.err(
                   new RequestDeliveryConflict({
-                    requestDeliveryId: input.requestDeliveryId,
                     message: "Accepted request delivery is bound to different durable work",
                   }),
                 ),
@@ -584,9 +564,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
         if (row.state !== "prepared") {
           return Result.err(
             new RequestDeliveryInvalidTransition({
-              requestDeliveryId: input.requestDeliveryId,
-              from: row.state,
-              to: "accepted",
               message: "Only a prepared request delivery can be accepted",
             }),
           );
@@ -600,7 +577,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
         );
         this.#recordReceipt(input.requestDeliveryId, input.acceptedAt);
         const updated = this.#selectRow(input.requestDeliveryId);
-        if (!updated) return Result.err(this.#missing(input.requestDeliveryId));
+        if (!updated) return Result.err(this.#missing());
         return this.#decodeAccepted(updated).map((record) => ({
           status: "accepted",
           record,
@@ -617,7 +594,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     if (input.requestId.length === 0) {
       return Result.err(
         new RequestDeliveryConflict({
-          requestDeliveryId: input.requestDeliveryId,
           message: "Projected durable work must retain a non-empty request identity",
         }),
       );
@@ -630,13 +606,10 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       "replace-accepted-work",
       (): ResultType<AcceptedRequestDelivery<TWork>, RequestDeliveryStoreError> => {
         const row = this.#selectRow(input.requestDeliveryId);
-        if (!row) return Result.err(this.#missing(input.requestDeliveryId));
+        if (!row) return Result.err(this.#missing());
         if (row.state !== "accepted") {
           return Result.err(
             new RequestDeliveryInvalidTransition({
-              requestDeliveryId: input.requestDeliveryId,
-              from: row.state,
-              to: "accepted-work-replaced",
               message: "Only accepted durable work can record projected queue facts",
             }),
           );
@@ -654,9 +627,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
           [input.requestId, input.requestDeliveryId],
         );
         const updated = this.#selectRow(input.requestDeliveryId);
-        return updated
-          ? this.#decodeAccepted(updated)
-          : Result.err(this.#missing(input.requestDeliveryId));
+        return updated ? this.#decodeAccepted(updated) : Result.err(this.#missing());
       },
     );
   }
@@ -674,7 +645,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     ) {
       return Result.err(
         new RequestDeliveryConflict({
-          requestDeliveryId: input.requestDeliveryId,
           message: "Request terminal and replay timestamps must be non-negative safe integers",
         }),
       );
@@ -687,7 +657,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       "terminalize",
       (): ResultType<RequestDeliveryTerminalizeResult, RequestDeliveryStoreError> => {
         const row = this.#selectRow(input.requestDeliveryId);
-        if (!row) return Result.err(this.#missing(input.requestDeliveryId));
+        if (!row) return Result.err(this.#missing());
         if (row.state === "terminal") {
           return this.#decodeTerminal(row).andThen((record) =>
             isDeepStrictEqual(record.outcome, input.outcome) &&
@@ -695,7 +665,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
               ? Result.ok({ status: "already-terminal", record } as const)
               : Result.err(
                   new RequestDeliveryConflict({
-                    requestDeliveryId: input.requestDeliveryId,
                     message: "Terminal request delivery has a different outcome or replay deadline",
                   }),
                 ),
@@ -727,7 +696,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
         if (outputCount > 0 && input.finalReplayDeadline === undefined) {
           return Result.err(
             new RequestDeliveryConflict({
-              requestDeliveryId: input.requestDeliveryId,
               message:
                 "A request with output blobs needs a Redis replay deadline before terminalization",
             }),
@@ -759,7 +727,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
           );
         }
         const updated = this.#selectRow(input.requestDeliveryId);
-        if (!updated) return Result.err(this.#missing(input.requestDeliveryId));
+        if (!updated) return Result.err(this.#missing());
         return this.#decodeTerminal(updated).map((record) => ({
           status: "terminalized" as const,
           record,
@@ -778,7 +746,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       "observe-transport-commit",
       (): ResultType<void, RequestDeliveryStoreError> => {
         const row = this.#selectRow(input.requestDeliveryId);
-        if (!row) return Result.err(this.#missing(input.requestDeliveryId));
+        if (!row) return Result.err(this.#missing());
         if (
           input.streamId !== undefined &&
           row.publication_stream_id !== null &&
@@ -786,7 +754,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
         ) {
           return Result.err(
             new RequestDeliveryConflict({
-              requestDeliveryId: input.requestDeliveryId,
               message: "Transport commit references a different Redis stream entry",
             }),
           );
@@ -837,7 +804,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
         if (!owner) {
           return Result.err(
             new RequestDeliveryNotFound({
-              requestDeliveryId: input.requestDeliveryId,
               message: "No request delivery owns the output lifecycle registration",
             }),
           );
@@ -845,9 +811,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
         if (owner.state !== "accepted") {
           return Result.err(
             new RequestDeliveryInvalidTransition({
-              requestDeliveryId: owner.request_delivery_id,
-              from: owner.state,
-              to: "output-registered",
               message: "Only an accepted request can register output",
             }),
           );
@@ -861,7 +824,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
               ? Result.ok(record)
               : Result.err(
                   new RequestDeliveryConflict({
-                    requestDeliveryId: owner.request_delivery_id,
                     message: "Output object is already owned by another lifecycle record",
                   }),
                 ),
@@ -1025,13 +987,10 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       "mark-input-deleted",
       (): ResultType<void, RequestDeliveryStoreError> => {
         const row = this.#selectRow(input.requestDeliveryId);
-        if (!row) return Result.err(this.#missing(input.requestDeliveryId));
+        if (!row) return Result.err(this.#missing());
         if (row.state !== "terminal") {
           return Result.err(
             new RequestDeliveryInvalidTransition({
-              requestDeliveryId: input.requestDeliveryId,
-              from: row.state,
-              to: "input-cleaned",
               message: "Input ownership can be detached only from a terminal request",
             }),
           );
@@ -1208,9 +1167,8 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       .get(objectId);
   }
 
-  #missing(requestDeliveryId: string): RequestDeliveryNotFound {
+  #missing(): RequestDeliveryNotFound {
     return new RequestDeliveryNotFound({
-      requestDeliveryId,
       message: "Request delivery record disappeared during its transaction",
     });
   }
@@ -1238,7 +1196,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       if (!requiredTimestamp(row.created_at)) {
         return yield* Result.err(
           new RequestDeliveryCodecFailure({
-            field: "createdAt",
             message: "Persisted prepared request delivery has an invalid creation timestamp",
           }),
         );
@@ -1273,7 +1230,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       if (!requiredTimestamp(row.created_at) || !requiredTimestamp(row.accepted_at)) {
         return yield* Result.err(
           new RequestDeliveryCodecFailure({
-            field: "acceptedAt",
             message: "Persisted accepted request delivery has invalid timestamps",
           }),
         );
@@ -1312,7 +1268,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       if (!requiredTimestamp(row.created_at) || !requiredTimestamp(row.terminal_at)) {
         return yield* Result.err(
           new RequestDeliveryCodecFailure({
-            field: "terminalAt",
             message: "Persisted terminal request delivery has invalid timestamps",
           }),
         );
@@ -1358,7 +1313,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       if (target.blob.objectId !== row.object_id) {
         return yield* Result.err(
           new RequestDeliveryCodecFailure({
-            field: "outputTarget",
             message: "Persisted output lifecycle object ID does not match its target",
           }),
         );

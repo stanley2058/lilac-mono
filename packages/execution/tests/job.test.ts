@@ -308,9 +308,7 @@ describe("bash background and the job tool", () => {
       const refused = Promise.withResolvers<void>();
       using _get = spyOn(store, "get").mockImplementation(() => {
         refused.resolve();
-        return Result.err(
-          new JobStoreFailed({ operation: "get", code: "SQLITE_BUSY", message: "busy" }),
-        );
+        return Result.err(new JobStoreFailed({ code: "SQLITE_BUSY", message: "busy" }));
       });
       const slow = bash({ command: `${waitForGate}; echo done` }, { detachAfterMs: 20 });
       await refused.promise;

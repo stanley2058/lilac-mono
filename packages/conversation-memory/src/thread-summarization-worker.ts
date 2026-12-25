@@ -79,7 +79,6 @@ const hydrateAttachments: ConversationThreadAttachmentHydrator = async ({ refs }
   if (response.results.length !== pendingRefs.length) {
     return Result.err(
       new ConversationThreadOperationFailed({
-        operation: "summarize-thread",
         message: "Attachment hydration returned an unexpected result count",
       }),
     );
@@ -105,7 +104,6 @@ const hydrateAttachments: ConversationThreadAttachmentHydrator = async ({ refs }
     ) {
       return Result.err(
         new ConversationThreadOperationFailed({
-          operation: "summarize-thread",
           message: "Attachment hydration returned mismatched message references",
         }),
       );
@@ -113,7 +111,6 @@ const hydrateAttachments: ConversationThreadAttachmentHydrator = async ({ refs }
     if (!result.ok) {
       return Result.err(
         new ConversationThreadOperationFailed({
-          operation: "summarize-thread",
           message: result.error,
         }),
       );
