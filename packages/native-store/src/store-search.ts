@@ -55,40 +55,10 @@ const THREAD_VISIBILITY_SQL =
 /** Matches the threads conversation memory indexes. */
 const MEMORY_VISIBILITY_SQL = "t.deleted = 0 AND t.ephemeral IS NULL AND t.mutation_pending = 0";
 
-const LEGACY_VISIBILITY_SQL =
-  "((?='owner' AND json_extract(t.data_json,'$.value.kind') IS NULL) OR json_extract(t.data_json,'$.value.starterId')=? OR (json_extract(t.data_json,'$.value.kind') IS NULL AND EXISTS(SELECT 1 FROM native_grants g WHERE g.thread_id=t.id AND g.user_id=?)))";
-
 function visibility(reader: SearchReader): ReaderClause {
   if (reader.kind === "memory") return { sql: MEMORY_VISIBILITY_SQL, values: [] };
   return { sql: THREAD_VISIBILITY_SQL, values: [reader.role, reader.id, reader.id] };
 }
-
-function legacyMessageProjection(reader: SearchReader): ReaderClause {
-  if (reader.kind === "memory")
-    return {
-      sql: legacyMessageProjectionSql("json_extract(t.data_json,'$.value.mutationPending')=0"),
-      values: [],
-    };
-  return {
-    sql: legacyMessageProjectionSql(LEGACY_VISIBILITY_SQL),
-    values: [reader.role, reader.id, reader.id],
-  };
-}
-
-const legacyMessageProjectionSql = (visibilitySql: string) => `WITH messages AS (
-  SELECT t.id AS threadId, json_extract(t.data_json,'$.value.title') AS title,
-    json_extract(r.data_json,'$.value.turnId') AS turnId,
-    json_extract(m.value,'$.id') AS messageId,
-    COALESCE((SELECT group_concat(json_extract(p.value,'$.text'), char(10)) FROM json_each(m.value,'$.parts') p WHERE json_extract(p.value,'$.type')='text'), '') AS text,
-    COALESCE(json_extract(m.value,'$.metadata.authorId'), CASE json_extract(m.value,'$.role') WHEN 'assistant' THEN 'lilac' ELSE json_extract(t.data_json,'$.value.starterId') END) AS authorId,
-    COALESCE(json_extract(m.value,'$.metadata.createdAt'), json_extract(t.data_json,'$.value.createdAt')) AS createdAt,
-    row_number() OVER (PARTITION BY t.id ORDER BY r.position, CAST(m.key AS INTEGER)) - 1 AS ordinal,
-    r.position AS turnPosition
-  FROM native_records t JOIN native_records r ON r.thread_id=t.id AND r.kind='turn'
-  JOIN json_each(r.data_json,'$.value.messages') m
-  WHERE t.kind='thread' AND json_extract(t.data_json,'$.value.deleted')=0 AND json_extract(t.data_json,'$.value.ephemeral') IS NULL
-    AND ${visibilitySql}
-)`;
 
 const AUTHOR_EXPR_SQL =
   "COALESCE(s.author_id, CASE s.role WHEN 'assistant' THEN 'lilac' ELSE t.starter_id END)";
@@ -220,27 +190,20 @@ function createSearchIndexTriggers(db: Database): void {
     CREATE TEMP TRIGGER IF NOT EXISTS native_search_thread_ai
     AFTER INSERT ON main.native_records WHEN new.kind = 'thread'
     BEGIN
-      DELETE FROM temp.native_search_invalid_records WHERE kind = 'thread' AND record_id = new.id;
       ${threadInsertValid};
-      INSERT OR REPLACE INTO temp.native_search_invalid_records(kind, record_id, thread_id)
-      SELECT 'thread', new.id, new.thread_id WHERE NOT json_valid(new.data_json);
     END;
 
     CREATE TEMP TRIGGER IF NOT EXISTS native_search_thread_au
     AFTER UPDATE ON main.native_records WHEN old.kind = 'thread' OR new.kind = 'thread'
     BEGIN
       DELETE FROM temp.native_search_threads WHERE thread_id = old.id;
-      DELETE FROM temp.native_search_invalid_records WHERE kind = 'thread' AND record_id = old.id;
       ${threadInsertValid};
-      INSERT OR REPLACE INTO temp.native_search_invalid_records(kind, record_id, thread_id)
-      SELECT 'thread', new.id, new.thread_id WHERE new.kind = 'thread' AND NOT json_valid(new.data_json);
     END;
 
     CREATE TEMP TRIGGER IF NOT EXISTS native_search_thread_ad
     AFTER DELETE ON main.native_records WHEN old.kind = 'thread'
     BEGIN
       DELETE FROM temp.native_search_threads WHERE thread_id = old.id;
-      DELETE FROM temp.native_search_invalid_records WHERE kind = 'thread' AND record_id = old.id;
     END;
 
     CREATE TEMP TRIGGER IF NOT EXISTS native_search_turn_ai
@@ -279,11 +242,6 @@ function indexTurnsSql(recordFilter: string): string {
     whereClause: "m.type = 'object'",
   });
   return `
-    INSERT INTO temp.native_search_invalid_records(kind, record_id, thread_id)
-    SELECT 'turn', id, thread_id
-    FROM main.native_records
-    WHERE kind = 'turn' AND thread_id IS NOT NULL AND ${recordFilter} AND NOT ${turnValid};
-
     ${turnInsert};
   `;
 }
@@ -295,7 +253,6 @@ function indexChangedTurns(db: Database): void {
   const changedIds = "(SELECT record_id FROM temp.native_search_changed_turns)";
   db.run(`
     DELETE FROM temp.native_search_messages WHERE record_id IN ${changedIds};
-    DELETE FROM temp.native_search_invalid_records WHERE kind = 'turn' AND record_id IN ${changedIds};
     ${indexTurnsSql(`id IN ${changedIds}`)}
     DELETE FROM temp.native_search_changed_turns;
   `);
@@ -314,12 +271,6 @@ function rebuildSearchIndex(db: Database, dataVersion: number): void {
     CREATE TEMP TABLE IF NOT EXISTS native_search_meta (
       id INTEGER PRIMARY KEY CHECK(id = 1),
       data_version INTEGER NOT NULL
-    );
-    CREATE TEMP TABLE IF NOT EXISTS native_search_invalid_records (
-      kind TEXT NOT NULL,
-      record_id TEXT NOT NULL,
-      thread_id TEXT,
-      PRIMARY KEY(kind, record_id)
     );
     CREATE TEMP TABLE IF NOT EXISTS native_search_changed_turns (record_id TEXT PRIMARY KEY);
     CREATE TEMP TABLE IF NOT EXISTS native_search_threads (
@@ -354,15 +305,9 @@ function rebuildSearchIndex(db: Database, dataVersion: number): void {
     CREATE VIRTUAL TABLE IF NOT EXISTS temp.native_search_messages_fts
       USING fts5(text, content='native_search_messages', content_rowid='id', tokenize='trigram');
 
-    DELETE FROM temp.native_search_invalid_records;
     DELETE FROM temp.native_search_changed_turns;
     DELETE FROM temp.native_search_threads;
     DELETE FROM temp.native_search_messages;
-
-    INSERT INTO temp.native_search_invalid_records(kind, record_id, thread_id)
-    SELECT kind, id, thread_id
-    FROM main.native_records
-    WHERE kind = 'thread' AND NOT json_valid(data_json);
 
     ${threadBackfill};
     ${indexTurnsSql("TRUE")}
@@ -456,46 +401,6 @@ function selectSearchCandidateSource(params: {
   };
 }
 
-function hasVisibleInvalidRecords(params: {
-  db: Database;
-  reader: SearchReader;
-  threadId?: string;
-}): boolean {
-  const anyInvalid = params.db
-    .query("SELECT 1 FROM temp.native_search_invalid_records LIMIT 1")
-    .get();
-  if (!anyInvalid) return false;
-
-  if (params.threadId) {
-    return (
-      params.db
-        .query<{ found: number }, [string, string]>(
-          `SELECT 1 AS found
-           FROM temp.native_search_invalid_records
-           WHERE thread_id = ? OR (kind = 'thread' AND record_id = ?)
-           LIMIT 1`,
-        )
-        .get(params.threadId, params.threadId) !== null
-    );
-  }
-
-  const visible = visibility(params.reader);
-  return (
-    params.db
-      .query<{ found: number }, string[]>(
-        `SELECT 1 AS found
-         FROM temp.native_search_invalid_records inv
-         WHERE inv.kind = 'thread'
-            OR (inv.kind = 'turn' AND EXISTS (
-              SELECT 1 FROM temp.native_search_threads t
-              WHERE t.thread_id = inv.thread_id AND ${visible.sql}
-            ))
-         LIMIT 1`,
-      )
-      .get(...visible.values) !== null
-  );
-}
-
 function decodeSearchRows<Row>(rows: unknown[], schema: z.ZodType<Row>): NativeStoreResult<Row[]> {
   const parsed = z.array(schema).safeParse(rows);
   if (!parsed.success)
@@ -553,50 +458,6 @@ export class NativeSearchStore {
     }
 
     rebuildSearchIndex(this.params.db, currentDataVersion);
-  }
-
-  private searchMessagesLegacy(params: {
-    reader: SearchReader;
-    terms: readonly string[];
-    input: NativeSearchInput;
-  }): NativeStoreResult<NativeSearchHitRow[]> {
-    const projection = legacyMessageProjection(params.reader);
-    const filters: string[] = [];
-    const values: (string | number)[] = [...projection.values];
-    for (const term of params.terms) {
-      filters.push("(instr(lower(text),lower(?))>0 OR instr(lower(title),lower(?))>0)");
-      values.push(term, term);
-    }
-    if (params.input.threadId) {
-      filters.push("threadId=?");
-      values.push(params.input.threadId);
-    }
-    if (params.input.authorId) {
-      filters.push("authorId=?");
-      values.push(params.input.authorId);
-    }
-    if (params.input.afterTs !== undefined) {
-      filters.push("createdAt>=?");
-      values.push(params.input.afterTs);
-    }
-    if (params.input.beforeTs !== undefined) {
-      filters.push("createdAt<=?");
-      values.push(params.input.beforeTs);
-    }
-    const phrase = phraseMatch(params.terms, params.input);
-    values.push(
-      ...phrase.values,
-      Math.min(500, Math.max(1, params.input.limit)),
-      Math.max(0, params.input.offset ?? 0),
-    );
-    return decodeSearchRows(
-      this.params.db
-        .query(
-          `${projection.sql} SELECT * FROM messages WHERE ${filters.join(" AND ")} ORDER BY ${phrase.sql} DESC, createdAt ${params.input.direction === "asc" ? "ASC" : "DESC"}, threadId, ordinal DESC LIMIT ? OFFSET ?`,
-        )
-        .all(...values),
-      searchHitRowSchema,
-    );
   }
 
   private readThreadAround(params: {
@@ -683,45 +544,6 @@ export class NativeSearchStore {
     return decodeSearchRows(rows, searchRowSchema);
   }
 
-  private readThreadLegacy(params: {
-    thread: NativeThreadRecord;
-    reader: SearchReader;
-    threadId: string;
-    offset?: number;
-    limit?: number;
-  }): NativeStoreResult<{
-    thread: NativeThreadRecord;
-    messages: NativeSearchMessage[];
-    total: number;
-    startMessageId: string | null;
-    endMessageId: string | null;
-  }> {
-    return Result.gen(function* () {
-      const projection = legacyMessageProjection(params.reader);
-      const messages = yield* decodeSearchRows(
-        this.params.db
-          .query(
-            `${projection.sql} SELECT * FROM messages WHERE threadId=? ORDER BY ordinal LIMIT ? OFFSET ?`,
-          )
-          .all(
-            ...projection.values,
-            params.threadId,
-            Math.min(200, Math.max(1, params.limit ?? 50)),
-            Math.max(0, params.offset ?? 0),
-          ),
-        searchRowSchema,
-      );
-      const bounds = yield* decodeSearchCount(
-        this.params.db
-          .query(
-            `${projection.sql} SELECT count(*) AS total, (SELECT messageId FROM messages WHERE threadId=? ORDER BY ordinal LIMIT 1) AS startMessageId, (SELECT messageId FROM messages WHERE threadId=? ORDER BY ordinal DESC LIMIT 1) AS endMessageId FROM messages WHERE threadId=?`,
-          )
-          .get(...projection.values, params.threadId, params.threadId, params.threadId),
-      );
-      return Result.ok({ thread: params.thread, messages, ...bounds });
-    }, this);
-  }
-
   searchMessages(
     userId: string,
     input: NativeSearchInput,
@@ -751,8 +573,6 @@ export class NativeSearchStore {
     if (terms.length === 0) return Result.err(nativeFailure("invalid", "Search query is required"));
 
     this.ensureSearchIndex();
-    if (hasVisibleInvalidRecords({ db: this.params.db, reader, threadId: input.threadId }))
-      return this.searchMessagesLegacy({ reader, terms, input });
 
     const trigramTerms = terms.filter(isTrigramEligible);
     const source = selectSearchCandidateSource({
@@ -886,18 +706,7 @@ export class NativeSearchStore {
       Result.gen(function* () {
         const thread = yield* this.params.store.authorizeThread(userId, threadId);
         const user = yield* this.params.store.getUser(userId);
-        const reader: SearchReader = { kind: "user", role: user.role, id: user.id };
         this.ensureSearchIndex();
-
-        if (hasVisibleInvalidRecords({ db: this.params.db, reader, threadId })) {
-          return this.readThreadLegacy({
-            thread,
-            reader,
-            threadId,
-            offset: input.offset,
-            limit: input.limit,
-          });
-        }
 
         const visibleThread = this.params.db
           .query<{ found: number }, [string, string, string, string]>(

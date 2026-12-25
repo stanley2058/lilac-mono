@@ -76,7 +76,7 @@ describe("native search authority", () => {
     expect(messages.searchMessages("alice", { query: "needle", limit: 10 }).unwrap()).toEqual([
       expect.objectContaining(location),
     ]);
-    // A malformed visible turn sends the query through the legacy projection.
+    // A malformed visible turn is left out, and the search still finds the rest.
     db.query("INSERT INTO native_records VALUES ('turn', 'turn_bad', ?, 2, 1002, 1, ?)").run(
       created.id,
       JSON.stringify({
@@ -84,6 +84,10 @@ describe("native search authority", () => {
         value: { turnId: "turn_bad", messages: [{ id: "m_bad", role: "user", parts: [1] }] },
       }),
     );
+    expect(messages.searchMessages("alice", { query: "needle", limit: 10 }).unwrap()).toEqual([
+      expect.objectContaining(location),
+    ]);
+    db.query("UPDATE native_records SET data_json = '{malformed' WHERE id = 'turn_bad'").run();
     expect(messages.searchMessages("alice", { query: "needle", limit: 10 }).unwrap()).toEqual([
       expect.objectContaining(location),
     ]);
@@ -128,7 +132,7 @@ describe("native search authority", () => {
     expect(texts({ phraseFirst: true, limit: 2, offset: 1 })).toEqual(byPhrase.slice(1, 3));
     expect(texts({ phraseFirst: true, perThread: 1 })).toEqual(["you know it"]);
 
-    // A malformed visible turn sends the query through the legacy projection.
+    // A malformed visible turn is left out, and the search still finds the rest.
     db.query("INSERT INTO native_records VALUES ('turn', 'turn_bad', ?, 2, 1002, 1, ?)").run(
       created.id,
       JSON.stringify({
@@ -204,7 +208,7 @@ describe("native search authority", () => {
     expect(search.userMessages("alice", { query: "needle", limit: 10 }).unwrap()).toHaveLength(1);
     expect(search.canRead("alice", theirs.id)).toBe(false);
 
-    // A malformed turn sends the query through the projection that reads stored JSON directly.
+    // A malformed turn is left out, whoever can read its thread.
     db.query("INSERT INTO native_records VALUES ('turn', 'turn_bad', ?, 2, 1002, 1, ?)").run(
       mine.id,
       JSON.stringify({
