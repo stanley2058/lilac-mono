@@ -203,6 +203,9 @@ describe("Claude native session lifecycle", () => {
     expect(agentSettings.resume).toBeUndefined();
     expect(agentSettings.forkSession).toBeUndefined();
     expect(run.continuationModel).toBeDefined();
+    expect(settings[1]).toMatchObject({ persistSession: true, resume: CANDIDATE_ID });
+    expect(settings[1]?.sessionId).toBeUndefined();
+    expect(settings[1]?.forkSession).toBeUndefined();
     expect(agentSettings.hooks?.Stop).toHaveLength(1);
     expect(agentSettings.onSdkMessage).toBeFunction();
 
