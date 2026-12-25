@@ -53,7 +53,7 @@ The fail-closed workspace inventory is `ACTIVE_WORKSPACES` in `scripts/architect
   native input delivery, attempt settlement, and continuation metadata.
 - `packages/client-protocol`: versioned native display/replay schemas and typed oRPC contracts.
 - `packages/client`: framework-independent native socket, replay, receipt and cache coordination.
-- `packages/coding-tools`: shared coding-tool schemas and implementations, patch/edit behavior, instruction discovery, and tool guardrails.
+- `packages/coding-tools`: shared coding-tool schemas and implementations, patch/edit behavior, and instruction discovery.
 - `packages/computer-use-runner`: pinned CUA desktop image, Chromium seccomp profile, persistent Python runtime, and runner checks.
 - `packages/conversation-memory`: indexing, summaries, embeddings, search, automatic recall, and discovery over Discord and native conversations, with their SQLite workers.
 - `packages/discord-store`: Discord message cache, search store, and relay records, with the text, embed, and attachment projections that read them.

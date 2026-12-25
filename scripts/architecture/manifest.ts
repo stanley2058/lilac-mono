@@ -668,22 +668,6 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         module: "packages/request-delivery/src/durable-request-bus.ts",
         exportName: "createDurableCoreRequestBus.bus.publish",
       },
-      ...[
-        "readStreamChunk",
-        "readResponseBody",
-        "openOverflowSink",
-        "writeOverflowSink",
-        "closeOverflowSink",
-        "abortOverflowSink",
-        "removeOverflowFile",
-        "cleanupOverflowCapture",
-        "writeOverflowChunk",
-        "activateOverflowCapture",
-        "readReadableStreamTextCapped",
-        "readBodyTextCapped",
-        "readStreamTextCapped",
-        "waitForSshExit",
-      ].map((exportName) => ({ module: "packages/execution/src/ssh/ssh-exec.ts", exportName })),
     ],
   ],
   [
@@ -697,7 +681,7 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         module: "src/filesystem-operation.ts",
         exportName: "captureFilesystemOperationSync",
       },
-      { module: "src/fs-impl.ts", exportName: "canonicalizePathAsFarAsExists" },
+      { module: "src/node-host.ts", exportName: "canonicalizeLocalPathAsFarAsExists" },
       { module: "src/fs-impl.ts", exportName: "compileEditRegex" },
       { module: "src/hashline.ts", exportName: "applyHashlineEdits" },
       { module: "src/ripgrep.ts", exportName: "decodeRipgrepMatchLine" },
@@ -718,13 +702,7 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
       },
     ],
   ],
-  [
-    "packages/coding-tools",
-    [
-      { module: "src/apply-patch.ts", exportName: "parsePatchResult" },
-      { module: "src/guardrails.ts", exportName: "validateLocalCwd" },
-    ],
-  ],
+  ["packages/coding-tools", [{ module: "src/apply-patch.ts", exportName: "parsePatchResult" }]],
   [
     "packages/event-bus",
     [
@@ -4821,10 +4799,10 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           module: "apps/core/src/shared/tool-server-context.ts",
           exportName: "decodeToolServerHeaders",
         },
-        ...["resolveToolPathForRequestContextResult", "decodeDataUrlResult"].map((exportName) => ({
+        {
           module: "packages/fs/src/attachment-utils.ts",
-          exportName,
-        })),
+          exportName: "resolveToolPathForRequestContextResult",
+        },
         ...["readConfiguredSshHostsResult", "requireConfiguredSshHostResult"].map((exportName) => ({
           module: "packages/execution/src/ssh/ssh-config.ts",
           exportName,
@@ -5243,7 +5221,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "a76c068eb14f81dc51e8b2e4126db690d50d948a5bc01ff95a3ba7811ff2c629";
+  "2246be0bc5eb0e3701fceecb984c1f2279fef74f0a1db1135c84d1a5d4069702";
 
 export const architectureManifest = {
   version: 1,

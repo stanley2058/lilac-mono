@@ -27,14 +27,15 @@ function resultOutcome<T, E>(
   });
 }
 
-const MAX_SYMLINK_HOPS = 40;
+/** The limit of Linux. `realpath` does not see a cycle that passes through a missing directory. */
+const MAX_FOLLOWED_SYMLINKS = 40;
 
 export async function canonicalizeLocalPathAsFarAsExists(
   inputPath: string,
 ): Promise<ResultType<string, FileSystemOperationFailed>> {
   let current = resolve(inputPath);
   const missingSegments: string[] = [];
-  let symlinkHops = 0;
+  let followedSymlinks = 0;
 
   while (true) {
     const canonical = resultOutcome(
@@ -52,13 +53,13 @@ export async function canonicalizeLocalPathAsFarAsExists(
       return Result.err(stats.error);
     }
     if (stats.ok && stats.value.isSymbolicLink()) {
-      symlinkHops += 1;
-      if (symlinkHops > MAX_SYMLINK_HOPS) {
+      followedSymlinks += 1;
+      if (followedSymlinks > MAX_FOLLOWED_SYMLINKS) {
         return Result.err(
           new FileSystemOperationFailed({
             operation: "canonicalize path",
             code: "ELOOP",
-            message: `Too many symbolic links resolving '${inputPath}'`,
+            message: `ELOOP: too many symbolic links encountered, realpath '${inputPath}'`,
           }),
         );
       }

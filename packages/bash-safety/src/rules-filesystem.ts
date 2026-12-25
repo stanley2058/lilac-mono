@@ -272,9 +272,9 @@ function extractWriterArguments(
   return { positionals, targetDirectories };
 }
 
-function extractPositionals(
+export function extractPositionals(
   tokens: readonly string[],
-  optionsWithValue: ReadonlySet<string>,
+  optionsWithValue: ReadonlySet<string> = new Set(),
 ): string[] {
   const positionals: string[] = [];
   let pastDoubleDash = false;

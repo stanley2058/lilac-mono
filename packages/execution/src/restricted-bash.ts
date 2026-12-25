@@ -72,7 +72,7 @@ import {
 
 const WORKSPACE_MOUNT = "/workspace";
 const TMP_MOUNT = "/tmp";
-export const RESTRICTED_BASH_WALL_TIMEOUT_MS = 3 * 60 * 1000;
+const RESTRICTED_BASH_WALL_TIMEOUT_MS = 3 * 60 * 1000;
 const MAX_RESTRICTED_FILE_READ_BYTES = 10 * 1024 * 1024;
 const TOOL_SERVER_BACKEND_URL = process.env.TOOL_SERVER_BACKEND_URL || "http://localhost:8080";
 const logger = createLogger({ module: "restricted-bash" });
@@ -197,18 +197,18 @@ export type RestrictedBashContext = {
   subagentProfile?: string;
 };
 
-type RestrictedBashFsCacheEntry = {
-  bash: Bash;
+type WorkspaceOverlayCacheEntry = {
+  overlay: OverlayFs;
   lastAccess: number;
 };
 
-const restrictedBashByRequest = new Map<string, RestrictedBashFsCacheEntry>();
-const RESTRICTED_BASH_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const workspaceOverlayByRequest = new Map<string, WorkspaceOverlayCacheEntry>();
+const WORKSPACE_OVERLAY_TTL_MS = 2 * 60 * 60 * 1000;
 
-function pruneRestrictedBashCache(now: number): void {
-  for (const [key, entry] of restrictedBashByRequest) {
-    if (now - entry.lastAccess > RESTRICTED_BASH_CACHE_TTL_MS) {
-      restrictedBashByRequest.delete(key);
+function pruneWorkspaceOverlays(now: number): void {
+  for (const [key, entry] of workspaceOverlayByRequest) {
+    if (now - entry.lastAccess > WORKSPACE_OVERLAY_TTL_MS) {
+      workspaceOverlayByRequest.delete(key);
     }
   }
 }
@@ -821,7 +821,15 @@ async function buildNestedToolInput(params: {
   signal?: AbortSignal;
   classifyTermination: RestrictedBashTerminationClassifier;
 }): Promise<ToolClientJsonObject> {
-  let input: ToolClientJsonObject = {};
+  let baseInput: ToolClientJsonObject | undefined;
+  const flagInput: ToolClientJsonObject = {};
+  const assertNoBaseInput = () => {
+    if (!baseInput) return;
+    signalNestedToolsInputFailure(
+      "CONFLICTING_TOOL_INPUT",
+      "Only one of --stdin/--input may be provided",
+    );
+  };
   const positionals: string[] = [];
   const bareBooleanFlags: string[] = [];
 
@@ -830,7 +838,8 @@ async function buildNestedToolInput(params: {
     if (arg === "--stdin" || arg.startsWith("--stdin=")) {
       const value = arg === "--stdin" ? true : parseBooleanLike(arg.slice("--stdin=".length));
       if (value === false) continue;
-      input = adaptToolResultToHost(
+      assertNoBaseInput();
+      baseInput = adaptToolResultToHost(
         decodeNestedToolInput(
           adaptToolResultToHost(decodeRestrictedJson(decodeBytesToUtf8(params.ctx.stdin))),
         ),
@@ -845,7 +854,10 @@ async function buildNestedToolInput(params: {
     }
     if (arg.startsWith("--input=")) {
       const value = arg.slice("--input=".length);
-      input = adaptToolResultToHost(decodeNestedToolInput(await readJsonSource(value, params.ctx)));
+      assertNoBaseInput();
+      baseInput = adaptToolResultToHost(
+        decodeNestedToolInput(await readJsonSource(value, params.ctx)),
+      );
       continue;
     }
     if (arg === "--") {
@@ -871,18 +883,19 @@ async function buildNestedToolInput(params: {
           `--${field}:json requires a value`,
         );
       }
-      input[field] = await readJsonSource(rawValue, params.ctx);
+      flagInput[field] = await readJsonSource(rawValue, params.ctx);
       continue;
     }
 
     if (eq === -1) {
       bareBooleanFlags.push(rawKey);
-      input[field] = true;
+      flagInput[field] = true;
     } else {
-      input[field] = parseBooleanLike(rawValue) ?? rawValue;
+      flagInput[field] = parseBooleanLike(rawValue) ?? rawValue;
     }
   }
 
+  const input = { ...baseInput, ...flagInput };
   if (positionals.length > 0) {
     const help = await fetchToolHelp(
       params.callableId,
@@ -1079,12 +1092,7 @@ async function createRestrictedBash(params: {
           maxFileReadSize: MAX_RESTRICTED_FILE_READ_BYTES,
           allowSymlinks: false,
         })
-      : new OverlayFs({
-          root: params.workspaceRoot,
-          mountPoint: "/",
-          maxFileReadSize: MAX_RESTRICTED_FILE_READ_BYTES,
-          allowSymlinks: false,
-        }),
+      : getWorkspaceOverlay(params),
     false,
     params.workspaceRoot,
   );
@@ -1142,42 +1150,33 @@ async function initializeRestrictedFileHandles(): Promise<void> {
   await using _handle = await fs.open(process.execPath, "r");
 }
 
-async function getRestrictedBash(params: {
-  requestId?: string;
+/** The workspace writes of a request stay visible to its later Bash calls. */
+function getWorkspaceOverlay(params: {
   workspaceRoot: string;
-  sessionTmpDir: string;
   context: RestrictedBashContext;
-  classifyTermination: RestrictedBashTerminationClassifier;
-}): Promise<Bash> {
+}): OverlayFs {
   const now = Date.now();
-  pruneRestrictedBashCache(now);
-
-  if (!params.requestId) {
-    return await createRestrictedBash(params);
-  }
-  const cacheKey = JSON.stringify([
-    params.context.sessionId ?? "",
-    params.requestId,
-    params.context.requestDeliveryId ?? "",
-    params.workspaceRoot,
-    params.context.toolCallId ?? "",
-    params.context.currentTurnUserId ?? "",
-    params.context.workspaceWritable ? "write" : "read",
-  ]);
-
-  const cached = restrictedBashByRequest.get(cacheKey);
+  pruneWorkspaceOverlays(now);
+  const { requestId, sessionId } = params.context;
+  const cacheKey = JSON.stringify([sessionId ?? "", requestId, params.workspaceRoot]);
+  const cached = requestId ? workspaceOverlayByRequest.get(cacheKey) : undefined;
   if (cached) {
     cached.lastAccess = now;
-    return cached.bash;
+    return cached.overlay;
   }
 
-  const bash = await createRestrictedBash(params);
-  restrictedBashByRequest.set(cacheKey, { bash, lastAccess: now });
-  return bash;
+  const overlay = new OverlayFs({
+    root: params.workspaceRoot,
+    mountPoint: "/",
+    maxFileReadSize: MAX_RESTRICTED_FILE_READ_BYTES,
+    allowSymlinks: false,
+  });
+  if (requestId) workspaceOverlayByRequest.set(cacheKey, { overlay, lastAccess: now });
+  return overlay;
 }
 
 export async function executeRestrictedBash(
-  { command, cwd, timeoutMs, stdinMode }: BashToolInput,
+  { command, cwd, timeoutMs }: BashToolInput,
   options: {
     workspaceRoot?: string;
     context?: RestrictedBashContext;
@@ -1187,10 +1186,6 @@ export async function executeRestrictedBash(
     outputConfig?: CoreConfig["tools"]["output"];
   } = {},
 ): Promise<BashToolOutput> {
-  if (stdinMode === "eof") {
-    // just-bash commands see empty stdin by default; keep accepting this compatibility flag.
-  }
-
   const context = { ...options.context, toolCallId: options.toolCallId };
   const workspaceRoot = path.resolve(expandTilde(options.workspaceRoot ?? process.cwd()));
   const sessionTmpDir = resolveRestrictedSessionTmpDir(context.sessionId);
@@ -1244,8 +1239,7 @@ export async function executeRestrictedBash(
       operation: "initialize_result_adapter",
       run: () => Promise.resolve(),
     });
-    const bash = await getRestrictedBash({
-      requestId: context.requestId,
+    const bash = await createRestrictedBash({
       workspaceRoot,
       sessionTmpDir,
       context,
@@ -1400,8 +1394,7 @@ export function prepareRestrictedBackgroundLaunch(
           operation: "initialize_result_adapter",
           run: () => Promise.resolve(),
         });
-        const bash = await getRestrictedBash({
-          requestId: context.requestId,
+        const bash = await createRestrictedBash({
           workspaceRoot,
           sessionTmpDir,
           context,

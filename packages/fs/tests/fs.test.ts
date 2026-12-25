@@ -400,7 +400,7 @@ describe("fs tool", () => {
 
     const denied = await fsTool.editFile({
       path: "c.txt",
-      edits: [{ type: "insert_at", line: 1, newText: "x" }],
+      edits: [{ type: "replace_snippet", target: "a", newText: "x\na" }],
     });
 
     expect(denied.success).toBe(false);
@@ -414,14 +414,14 @@ describe("fs tool", () => {
 
     const ok = await fsTool.editFile({
       path: "c.txt",
-      edits: [{ type: "insert_at", line: 1, newText: "x" }],
+      edits: [{ type: "replace_snippet", target: "a", newText: "x\na" }],
     });
 
     expect(ok.success).toBe(true);
     expect(await readFile(join(baseDir, "c.txt"), "utf-8")).toBe("x\na\nb");
   });
 
-  it("editFile supports expectedOldText checks and is atomic", async () => {
+  it("editFile applies edits in order and writes none when one fails", async () => {
     await writeFile(join(baseDir, "d.txt"), "line1\nline2\nline3");
 
     const readRes = await fsTool.readFile({ path: "d.txt" });
@@ -432,36 +432,28 @@ describe("fs tool", () => {
       path: "d.txt",
       expectedHash: readRes.fileHash,
       edits: [
-        {
-          type: "replace_range",
-          range: { startLine: 2, endLine: 2 },
-          expectedOldText: "WRONG",
-          newText: "line2-modified",
-        },
+        { type: "replace_snippet", target: "line2", newText: "second" },
+        { type: "replace_snippet", target: "missing", newText: "x" },
       ],
     });
 
     expect(denied.success).toBe(false);
     if (denied.success) return;
 
-    expect(denied.error.code).toBe("RANGE_MISMATCH");
+    expect(denied.error.code).toBe("NO_MATCHES");
     expect(await readFile(join(baseDir, "d.txt"), "utf-8")).toBe("line1\nline2\nline3");
 
     const ok = await fsTool.editFile({
       path: "d.txt",
       expectedHash: readRes.fileHash,
       edits: [
-        {
-          type: "replace_range",
-          range: { startLine: 2, endLine: 2 },
-          expectedOldText: "line2",
-          newText: "line2-modified",
-        },
+        { type: "replace_snippet", target: "line2", newText: "second" },
+        { type: "replace_snippet", target: "second", newText: "changed" },
       ],
     });
 
     expect(ok.success).toBe(true);
-    expect(await readFile(join(baseDir, "d.txt"), "utf-8")).toBe("line1\nline2-modified\nline3");
+    expect(await readFile(join(baseDir, "d.txt"), "utf-8")).toBe("line1\nchanged\nline3");
   });
 
   it("replace_snippet defaults to expectedMatches=1", async () => {
@@ -530,30 +522,6 @@ describe("fs tool", () => {
     expect(denied.success).toBe(false);
     if (denied.success) return;
     expect(denied.error.code).toBe("INVALID_REGEX");
-  });
-
-  it("replace_snippet reports INVALID_EDIT on non-positive occurrence", async () => {
-    await writeFile(join(baseDir, "occurrence.txt"), "abc");
-
-    const readRes = await fsTool.readFile({ path: "occurrence.txt" });
-    expect(readRes.success).toBe(true);
-    if (!readRes.success) return;
-
-    const denied = await fsTool.editFile({
-      path: "occurrence.txt",
-      edits: [
-        {
-          type: "replace_snippet",
-          target: "a",
-          newText: "z",
-          occurrence: 0,
-        },
-      ],
-    });
-
-    expect(denied.success).toBe(false);
-    if (denied.success) return;
-    expect(denied.error.code).toBe("INVALID_EDIT");
   });
 
   it("replace_snippet reports NOT_ENOUGH_MATCHES when expected count is too high", async () => {

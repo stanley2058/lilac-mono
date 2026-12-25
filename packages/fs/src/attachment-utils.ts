@@ -18,10 +18,6 @@ export class RestrictedToolPathError extends TaggedError("RestrictedToolPathErro
   readonly message: string;
 }> {}
 
-export class DataUrlInvalidError extends TaggedError("DataUrlInvalidError")<{
-  readonly message: string;
-}> {}
-
 export function resolveToolPath(toolRoot: string, inputPath: string): string {
   const expanded = expandTilde(inputPath);
   const root = resolve(expandTilde(toolRoot));
@@ -205,48 +201,4 @@ export function inferExtensionFromMimeType(mimeType: string): string {
     default:
       return "";
   }
-}
-
-export function looksLikeHttpUrl(s: string): boolean {
-  return s.startsWith("https://") || s.startsWith("http://");
-}
-
-export function looksLikeDataUrl(s: string): boolean {
-  return s.startsWith("data:");
-}
-
-export function decodeDataUrlResult(
-  s: string,
-): ResultType<{ bytes: Buffer; mimeType?: string }, DataUrlInvalidError> {
-  const comma = s.indexOf(",");
-  if (comma < 0) {
-    return Result.err(new DataUrlInvalidError({ message: "Invalid data URL" }));
-  }
-
-  const meta = s.slice(5, comma);
-  const data = s.slice(comma + 1);
-
-  const metaParts = meta.split(";");
-  const mimeType = metaParts[0] ? metaParts[0] : undefined;
-  const isBase64 = metaParts.includes("base64");
-
-  const bytes = isBase64 ? Buffer.from(data, "base64") : Buffer.from(data, "utf8");
-  return Result.ok({ bytes, mimeType });
-}
-
-export function decodeDataUrl(s: string): { bytes: Buffer; mimeType?: string } {
-  return decodeDataUrlResult(s).match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
-}
-
-export function sanitizeExtension(ext: string): string {
-  if (!ext) return "";
-  const normalized = ext.startsWith(".") ? ext : `.${ext}`;
-  if (!/^\.[a-z0-9]+$/u.test(normalized)) return "";
-  if (normalized.length > 10) return "";
-  return normalized;
 }

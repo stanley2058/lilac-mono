@@ -1,10 +1,14 @@
-import fs from "node:fs/promises";
 import { normalizeRemoteCwd } from "./ssh-cwd";
 
-import { BufferedFileSink } from "@stanley2058/lilac-coding-tools/buffered-file-sink";
-import { createLogger, formatTaggedErrorForLog, isPanic } from "@stanley2058/lilac-utils";
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
 
+import {
+  readSanitizedStreamTextCappedResult,
+  type BashOutputReadError,
+  type BashOutputSanitizer,
+  type SanitizedStreamTextResult,
+} from "../bash-output-sanitizer";
 import {
   invalidateRemoteRunner,
   REMOTE_RUNNER_MISSING_MARKER,
@@ -17,29 +21,12 @@ import {
   buildSshChildEnv,
   killProcessGroupBestEffort,
   observeBestEffortProcessCleanup,
+  waitForCommandExit,
 } from "./ssh-command";
 import { requireConfiguredSshHost, requireConfiguredSshHostResult } from "./ssh-config";
-import {
-  captureRuntimeError,
-  projectCapturedRuntimeError,
-} from "@stanley2058/lilac-utils/runtime-error-format";
-import {
-  captureToolOperation,
-  captureToolPromise,
-  preserveToolPanic,
-} from "@stanley2058/lilac-utils/tool-result-adapters";
+import { captureToolOperation } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const logger = createLogger({ module: "ssh-exec" });
-
-export type SshBashStdinMode = "error" | "eof";
-
-export type SshExecOptions = {
-  timeoutMs?: number;
-  signal?: AbortSignal;
-  /** Per stream. */
-  maxOutputChars: number;
-  overflowOutputPath?: string;
-};
 
 export type SshExecResult = {
   stdout: string;
@@ -53,581 +40,39 @@ export type SshExecResult = {
   errors?: { stdoutRead?: string; stderrRead?: string; exitRead?: string };
 };
 
-export class SshStreamReadError extends TaggedError("SshStreamReadError")<{
-  readonly detail?: string;
-  readonly operation: "acquire_reader" | "read_chunk" | "read_body" | "report_activity";
+class SshStdinError extends TaggedError("SshStdinError")<{
+  readonly operation: "close_stdin" | "write_stdin";
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
-export class SshStreamCleanupError extends TaggedError("SshStreamCleanupError")<{
-  readonly operation: "release_reader" | "cancel_reader" | "close_stdin" | "write_stdin";
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-export class SshStreamReadAndCleanupError extends TaggedError("SshStreamReadAndCleanupError")<{
-  readonly primary: SshStreamReadError;
-  readonly cleanup: SshStreamCleanupError;
-  readonly message: string;
-}> {}
-
-class SshOverflowOperationError extends TaggedError("SshOverflowOperationError")<{
-  readonly operation: "open" | "write" | "close" | "abort" | "remove";
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-class SshOverflowCleanupError extends TaggedError("SshOverflowCleanupError")<{
-  readonly failures: readonly SshOverflowOperationError[];
-  readonly message: string;
-}> {}
-
-class SshExitWaitError extends TaggedError("SshExitWaitError")<{
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-export type StreamTextResult = {
-  text: string;
-  totalChars: number;
-  capped: boolean;
-  overflowFilePath?: string;
-};
-
-export type SshStreamTextError =
-  | SshStreamReadError
-  | SshStreamCleanupError
-  | SshStreamReadAndCleanupError;
-
-export type SshStreamTextSource =
-  | ReadableStream<Uint8Array>
-  | XMLHttpRequestBodyInit
-  | number
-  | null
-  | undefined;
-
-type OverflowCapture = {
-  readonly target: string;
-  readonly bufferedRawChunks: Buffer[];
-  sink?: BufferedFileSink;
-  fileCreated: boolean;
-  disabled: boolean;
-};
-
-type SshStreamReadChunk = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
-
-type SshOverflowCleanupOutcome = {
-  readonly result: ResultType<void, SshOverflowCleanupError>;
-  readonly panic?: Panic;
-};
-
-function acquireStreamReader(
-  stream: ReadableStream<Uint8Array>,
-): ResultType<ReadableStreamDefaultReader<Uint8Array>, SshStreamReadError> {
-  return captureToolOperation({
-    run: () => stream.getReader(),
-    fallback: "Opaque SSH stream reader acquisition failure",
-    mapError: (cause) =>
-      new SshStreamReadError({
-        detail: `${cause.name}: ${cause.message}`,
-        operation: "acquire_reader",
-        cause,
-        message: "Failed to acquire the SSH output stream reader",
-      }),
-  });
-}
-
-function readStreamChunk(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-): Promise<ResultType<SshStreamReadChunk, SshStreamReadError>> {
-  return captureToolPromise({
-    run: () => reader.read(),
-    fallback: "Opaque SSH stream read failure",
-    mapError: (cause) =>
-      new SshStreamReadError({
-        detail: `${cause.name}: ${cause.message}`,
-        operation: "read_chunk",
-        cause,
-        message: "Failed to read SSH output",
-      }),
-  });
-}
-
-function releaseStreamReader(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-): ResultType<void, SshStreamCleanupError> {
-  return captureToolOperation({
-    run: () => reader.releaseLock(),
-    fallback: "Opaque SSH stream reader release failure",
-    mapError: (cause) =>
-      new SshStreamCleanupError({
-        operation: "release_reader",
-        cause,
-        message: "Failed to release the SSH output stream reader",
-      }),
-  });
-}
-
-function cancelStreamReader(reader: ReadableStreamDefaultReader<Uint8Array>): void {
-  void captureToolPromise({
-    run: () => reader.cancel(),
-    fallback: "Opaque SSH stream reader cancellation failure",
-    mapError: (cause) =>
-      new SshStreamCleanupError({
-        operation: "cancel_reader",
-        cause,
-        message: "Failed to cancel the SSH output stream reader",
-      }),
-  }).then((cancelled) =>
-    cancelled.match({
-      ok: () => undefined,
-      err: (error) =>
-        logger.debug("SSH stream reader cancellation failed", formatTaggedErrorForLog(error)),
-    }),
-  );
-}
-
-function reportStreamActivity(onActivity: () => void): ResultType<void, SshStreamReadError> {
-  return captureToolOperation({
-    run: onActivity,
-    fallback: "Opaque SSH output activity callback failure",
-    mapError: (cause) =>
-      new SshStreamReadError({
-        detail: `${cause.name}: ${cause.message}`,
-        operation: "report_activity",
-        cause,
-        message: "SSH output activity callback failed",
-      }),
-  });
-}
-
-function readResponseBody(
-  body: XMLHttpRequestBodyInit,
-): Promise<ResultType<Buffer, SshStreamReadError>> {
-  return captureToolPromise({
-    run: async () => Buffer.from(await new Response(body).arrayBuffer()),
-    fallback: "Opaque SSH output body read failure",
-    mapError: (cause) =>
-      new SshStreamReadError({
-        detail: `${cause.name}: ${cause.message}`,
-        operation: "read_body",
-        cause,
-        message: "Failed to read the SSH output body",
-      }),
-  });
-}
-
-function openOverflowSink(
-  target: string,
-): Promise<ResultType<BufferedFileSink, SshOverflowOperationError>> {
-  return captureToolPromise({
-    run: () => BufferedFileSink.open(target, { flags: "wx", mode: 0o600 }),
-    fallback: "Opaque SSH overflow output open failure",
-    mapError: (cause) =>
-      new SshOverflowOperationError({
-        operation: "open",
-        cause,
-        message: "Failed to open SSH overflow output",
-      }),
-  });
-}
-
-function writeOverflowSink(
-  sink: BufferedFileSink,
-  chunk: Uint8Array,
-): Promise<ResultType<void, SshOverflowOperationError>> {
-  return captureToolPromise({
-    run: () => sink.write(chunk),
-    fallback: "Opaque SSH overflow output write failure",
-    mapError: (cause) =>
-      new SshOverflowOperationError({
-        operation: "write",
-        cause,
-        message: "Failed to write SSH overflow output",
-      }),
-  });
-}
-
-function closeOverflowSink(
-  sink: BufferedFileSink,
-): Promise<ResultType<void, SshOverflowOperationError>> {
-  return captureToolPromise({
-    run: () => sink.close(),
-    fallback: "Opaque SSH overflow output close failure",
-    mapError: (cause) =>
-      new SshOverflowOperationError({
-        operation: "close",
-        cause,
-        message: "Failed to close SSH overflow output",
-      }),
-  });
-}
-
-function abortOverflowSink(
-  sink: BufferedFileSink,
-): Promise<ResultType<void, SshOverflowOperationError>> {
-  return captureToolPromise({
-    run: () => sink.abort(),
-    fallback: "Opaque SSH overflow output abort failure",
-    mapError: (cause) =>
-      new SshOverflowOperationError({
-        operation: "abort",
-        cause,
-        message: "Failed to abort SSH overflow output",
-      }),
-  });
-}
-
-function removeOverflowFile(target: string): Promise<ResultType<void, SshOverflowOperationError>> {
-  return captureToolPromise({
-    run: () => fs.rm(target, { force: true }),
-    fallback: "Opaque SSH overflow output removal failure",
-    mapError: (cause) =>
-      new SshOverflowOperationError({
-        operation: "remove",
-        cause,
-        message: "Failed to remove incomplete SSH overflow output",
-      }),
-  });
-}
-
-async function settleOverflowOperation<T>(
-  run: () => Promise<ResultType<T, SshOverflowOperationError>>,
-): Promise<ResultType<ResultType<T, SshOverflowOperationError>, Panic>> {
-  const settled = (await Result.tryPromise({ try: run, catch: captureRuntimeError })).mapError(
-    (captured) => projectCapturedRuntimeError(captured, "Opaque SSH overflow Result rejection"),
-  );
-  return settled.mapError((error) =>
-    isPanic(error)
-      ? error
-      : new Panic({ message: "SSH overflow Result API rejected with an ordinary error" }),
-  );
-}
-
-async function cleanupOverflowCaptureOutcome(
-  capture: OverflowCapture,
-): Promise<SshOverflowCleanupOutcome> {
-  const failures: SshOverflowOperationError[] = [];
-  let deferredPanic: Panic | undefined;
-  const sink = capture.sink;
-  capture.sink = undefined;
-  if (sink) {
-    const aborted = await settleOverflowOperation(() => abortOverflowSink(sink));
-    aborted.match({
-      err: (panic) => {
-        deferredPanic = panic;
-      },
-      ok: (result) =>
-        result.match({
-          ok: () => undefined,
-          err: (error) => {
-            failures.push(error);
-          },
-        }),
-    });
-  }
-  if (capture.fileCreated) {
-    const removed = await settleOverflowOperation(() => removeOverflowFile(capture.target));
-    removed.match({
-      err: (panic) => {
-        deferredPanic ??= panic;
-      },
-      ok: (result) =>
-        result.match({
-          ok: () => undefined,
-          err: (error) => {
-            failures.push(error);
-          },
-        }),
-    });
-  }
-  capture.fileCreated = false;
-  capture.bufferedRawChunks.length = 0;
+/** The caller redacts, so this only decodes. Unlike `StringDecoder`, it drops a byte order mark. */
+function createPlainOutputDecoder(): BashOutputSanitizer {
+  const decoder = new TextDecoder();
   return {
-    result:
-      failures.length === 0
-        ? Result.ok()
-        : Result.err(
-            new SshOverflowCleanupError({
-              failures,
-              message: "Failed to clean up incomplete SSH overflow output",
-            }),
-          ),
-    ...(deferredPanic ? { panic: deferredPanic } : {}),
+    write: (chunk) => decoder.decode(chunk, { stream: true }),
+    end: () => decoder.decode(),
   };
 }
 
-async function cleanupOverflowCapture(
-  capture: OverflowCapture,
-): Promise<ResultType<void, SshOverflowCleanupError>> {
-  const outcome = await cleanupOverflowCaptureOutcome(capture);
-  if (outcome.panic) preserveToolPanic(outcome.panic);
-  return outcome.result;
-}
-
-async function propagateOverflowPanic(capture: OverflowCapture, panic: Panic): Promise<never> {
-  await cleanupOverflowCaptureOutcome(capture);
-  return preserveToolPanic(panic);
-}
-
-async function disableOverflowCapture(
-  capture: OverflowCapture,
-  failure: SshOverflowOperationError,
-): Promise<void> {
-  capture.disabled = true;
-  logger.debug("SSH overflow retention unavailable", formatTaggedErrorForLog(failure));
-  const cleanup = await cleanupOverflowCapture(capture);
-  cleanup.match({
-    ok: () => undefined,
-    err: (error) => logger.debug("SSH overflow cleanup incomplete", formatTaggedErrorForLog(error)),
-  });
-}
-
-/** Returns whether the overflow file is complete. */
-async function closeOverflowCapture(capture: OverflowCapture): Promise<boolean> {
-  const sink = capture.sink;
-  if (!sink) return false;
-  const closed = await settleOverflowOperation(() => closeOverflowSink(sink));
-  if (closed.isErr()) return propagateOverflowPanic(capture, closed.error);
-  const closeResult = closed.value;
-  if (closeResult.isErr()) {
-    await disableOverflowCapture(capture, closeResult.error);
-    return false;
-  }
-  capture.sink = undefined;
-  return true;
-}
-
-async function writeOverflowChunk(
-  capture: OverflowCapture,
-  chunk: Uint8Array,
-): Promise<ResultType<void, SshOverflowOperationError>> {
-  if (chunk.byteLength === 0 || capture.disabled) return Result.ok();
-  if (!capture.sink) {
-    const opened = await settleOverflowOperation(() => openOverflowSink(capture.target));
-    if (opened.isErr()) return propagateOverflowPanic(capture, opened.error);
-    const openResult = opened.value;
-    if (openResult.isErr()) return Result.err(openResult.error);
-    capture.sink = openResult.value;
-    capture.fileCreated = true;
-  }
-  const sink = capture.sink;
-  const written = await settleOverflowOperation(() => writeOverflowSink(sink, chunk));
-  return written.match({
-    err: (panic) => async () => propagateOverflowPanic(capture, panic),
-    ok: (result) => async () => result,
-  })();
-}
-
-async function activateOverflowCapture(
-  capture: OverflowCapture,
-): Promise<ResultType<void, SshOverflowOperationError>> {
-  for (const chunk of capture.bufferedRawChunks) {
-    const written = await writeOverflowChunk(capture, chunk);
-    const failure = written.match({ ok: () => null, err: (error) => Result.err(error) });
-    if (failure) return failure;
-  }
-  capture.bufferedRawChunks.length = 0;
-  return Result.ok();
-}
-
-function combineStreamReadAndCleanup(
-  primary: ResultType<StreamTextResult, SshStreamReadError>,
-  cleanup: ResultType<void, SshStreamCleanupError>,
-): ResultType<StreamTextResult, SshStreamTextError> {
-  return primary.match<ResultType<StreamTextResult, SshStreamTextError>>({
-    ok: (value) => cleanup.map(() => value),
-    err: (primaryError) =>
-      cleanup.match<ResultType<StreamTextResult, SshStreamTextError>>({
-        ok: () => Result.err(primaryError),
-        err: (cleanupError) =>
-          Result.err(
-            new SshStreamReadAndCleanupError({
-              primary: primaryError,
-              cleanup: cleanupError,
-              message: `${primaryError.message}; cleanup also failed: ${cleanupError.message}`,
-            }),
-          ),
-      }),
-  });
-}
-
-async function readReadableStreamTextCapped(
-  stream: ReadableStream<Uint8Array>,
+export function readStreamTextCapped(
+  stream: Parameters<typeof readSanitizedStreamTextCappedResult>[0],
   maxChars: number,
   options?: { overflowFilePath?: string; onActivity?: () => void; stopSignal?: AbortSignal },
-): Promise<ResultType<StreamTextResult, SshStreamTextError>> {
-  const acquired = acquireStreamReader(stream);
-  if (acquired.isErr()) return Result.err(acquired.error);
-  const reader = acquired.value;
-  let releaseAttempted = false;
-  // A cancelled reader resolves its pending read as done, so the captured prefix is returned.
-  const stopReading = () => cancelStreamReader(reader);
-  if (options?.stopSignal?.aborted) stopReading();
-  options?.stopSignal?.addEventListener("abort", stopReading, { once: true });
-
-  const outcome = await (async () => {
-    const decoder = new TextDecoder();
-    let text = "";
-    let totalChars = 0;
-    let capped = false;
-    let overflowFilePath: string | undefined;
-    const overflowCapture: OverflowCapture | undefined = options?.overflowFilePath
-      ? {
-          target: options.overflowFilePath,
-          bufferedRawChunks: [],
-          fileCreated: false,
-          disabled: false,
-        }
-      : undefined;
-
-    const consumeChunkText = async (
-      chunkText: string,
-    ): Promise<ResultType<void, SshOverflowOperationError>> => {
-      if (chunkText.length === 0) return Result.ok();
-      totalChars += chunkText.length;
-      if (capped) return Result.ok();
-
-      const previousText = text;
-      const nextLen = previousText.length + chunkText.length;
-      if (nextLen <= maxChars) {
-        text = previousText + chunkText;
-        return Result.ok();
-      }
-
-      capped = true;
-      const remaining = Math.max(0, maxChars - previousText.length);
-      text = previousText + chunkText.slice(0, remaining);
-      if (!overflowCapture) return Result.ok();
-      return activateOverflowCapture(overflowCapture);
-    };
-
-    let primary: ResultType<StreamTextResult, SshStreamReadError>;
-    while (true) {
-      const read = await readStreamChunk(reader);
-      if (read.isErr()) {
-        if (overflowCapture) {
-          const cleanup = await cleanupOverflowCapture(overflowCapture);
-          cleanup.match({
-            ok: () => undefined,
-            err: (error) =>
-              logger.debug("SSH overflow cleanup incomplete", formatTaggedErrorForLog(error)),
-          });
-        }
-        primary = Result.err(read.error);
-        break;
-      }
-      const { done, value } = read.value;
-      if (done) {
-        const tail = decoder.decode();
-        if (tail.length > 0) {
-          const consumed = await consumeChunkText(tail);
-          const failure = consumed.match({ ok: () => null, err: (error) => error });
-          if (failure && overflowCapture) await disableOverflowCapture(overflowCapture, failure);
-        }
-        if (overflowCapture && (await closeOverflowCapture(overflowCapture))) {
-          overflowFilePath = overflowCapture.target;
-        }
-        primary = Result.ok({ text, totalChars, capped, overflowFilePath });
-        break;
-      }
-      if (!value || value.byteLength === 0) continue;
-
-      if (options?.onActivity) {
-        const activity = reportStreamActivity(options.onActivity);
-        const activityFailure = activity.match({ ok: () => null, err: (error) => error });
-        if (activityFailure) {
-          if (overflowCapture) {
-            const cleanup = await cleanupOverflowCapture(overflowCapture);
-            cleanup.match({
-              ok: () => undefined,
-              err: (error) =>
-                logger.debug("SSH overflow cleanup incomplete", formatTaggedErrorForLog(error)),
-            });
-          }
-          primary = Result.err(activityFailure);
-          break;
-        }
-      }
-      if (capped && overflowCapture) {
-        const written = await writeOverflowChunk(overflowCapture, value);
-        const failure = written.match({ ok: () => null, err: (error) => error });
-        if (failure) await disableOverflowCapture(overflowCapture, failure);
-      } else if (overflowCapture) {
-        overflowCapture.bufferedRawChunks.push(Buffer.from(value));
-      }
-      const consumed = await consumeChunkText(decoder.decode(value, { stream: true }));
-      const failure = consumed.match({ ok: () => null, err: (error) => error });
-      if (failure && overflowCapture) await disableOverflowCapture(overflowCapture, failure);
-    }
-
-    releaseAttempted = true;
-    return {
-      status: "return",
-      value: combineStreamReadAndCleanup(primary, releaseStreamReader(reader)),
-    } as const;
-  })().finally(() => {
-    options?.stopSignal?.removeEventListener("abort", stopReading);
-    if (!releaseAttempted) {
-      const released = releaseStreamReader(reader);
-      released.match({
-        ok: () => undefined,
-        err: (error) =>
-          logger.debug("SSH stream reader cleanup failed", formatTaggedErrorForLog(error)),
-      });
-    }
-  });
-  return outcome.value;
-}
-
-async function readBodyTextCapped(
-  body: XMLHttpRequestBodyInit,
-  maxChars: number,
-  overflowFilePath?: string,
-): Promise<ResultType<StreamTextResult, SshStreamReadError>> {
-  const read = await readResponseBody(body);
-  if (read.isErr()) return Result.err(read.error);
-  const fullBytes = read.value;
-  const full = new TextDecoder().decode(fullBytes);
-  const capped = full.length > maxChars;
-  let retainedOverflowPath: string | undefined;
-  if (capped && overflowFilePath) {
-    const capture: OverflowCapture = {
-      target: overflowFilePath,
-      bufferedRawChunks: [],
-      fileCreated: false,
-      disabled: false,
-    };
-    const written = await writeOverflowChunk(capture, fullBytes);
-    const writeFailure = written.match({ ok: () => null, err: (error) => error });
-    if (writeFailure) {
-      await disableOverflowCapture(capture, writeFailure);
-    } else if (await closeOverflowCapture(capture)) {
-      retainedOverflowPath = overflowFilePath;
-    }
-  }
-
-  return Result.ok({
-    text: full.length > maxChars ? full.slice(0, maxChars) : full,
-    totalChars: full.length,
-    capped,
-    overflowFilePath: retainedOverflowPath,
+): Promise<ResultType<SanitizedStreamTextResult, BashOutputReadError>> {
+  return readSanitizedStreamTextCappedResult(stream, maxChars, {
+    ...options,
+    sanitizer: createPlainOutputDecoder(),
+    onSpillFailure: (error) =>
+      logger.debug("SSH overflow retention unavailable", formatTaggedErrorForLog(error)),
   });
 }
 
-export async function readStreamTextCapped(
-  stream: SshStreamTextSource,
-  maxChars: number,
-  options?: { overflowFilePath?: string; onActivity?: () => void; stopSignal?: AbortSignal },
-): Promise<ResultType<StreamTextResult, SshStreamTextError>> {
-  if (stream === null || stream === undefined || typeof stream === "number") {
-    return Result.ok({ text: "", totalChars: 0, capped: false });
-  }
-  if (stream instanceof ReadableStream) {
-    return readReadableStreamTextCapped(stream, maxChars, options);
-  }
-  return readBodyTextCapped(stream, maxChars, options?.overflowFilePath);
+function describeReadFailure(error: BashOutputReadError): string {
+  const failure = error._tag === "BashOutputStreamAndCleanupError" ? error.primary : error;
+  return failure._tag === "BashOutputStreamError"
+    ? (failure.detail ?? failure.message)
+    : failure.message;
 }
 
 function inferTransportError(
@@ -692,27 +137,15 @@ exit "$CODE"
 `;
 }
 
-function waitForSshExit(exit: Promise<number>): Promise<ResultType<number, SshExitWaitError>> {
-  return captureToolPromise({
-    run: () => exit,
-    fallback: "Opaque SSH subprocess exit wait failure",
-    mapError: (cause) =>
-      new SshExitWaitError({
-        cause,
-        message: "Failed while waiting for the SSH subprocess to exit",
-      }),
-  });
-}
-
 function projectStreamCapture(
   streamName: "stdout" | "stderr",
-  captured: ResultType<StreamTextResult, SshStreamTextError>,
-): StreamTextResult {
+  captured: ResultType<SanitizedStreamTextResult, BashOutputReadError>,
+): SanitizedStreamTextResult {
   return captured.match({
     ok: (value) => value,
     err: (error) => {
       logger.debug(`SSH ${streamName} capture failed`, formatTaggedErrorForLog(error));
-      return { text: "", totalChars: 0, capped: false };
+      return { text: "", totalChars: 0, totalBytes: 0, capped: false };
     },
   });
 }
@@ -721,8 +154,6 @@ type SshExecBashParams = {
   host: string;
   cmd: string;
   cwd?: string;
-  /** Accepted for parity with local bash. Remote commands always read an empty stdin. */
-  stdinMode?: SshBashStdinMode;
   timeoutMs?: number;
   signal?: AbortSignal;
   maxOutputChars: number;
@@ -904,7 +335,7 @@ function closeJobStdin(child: ReturnType<typeof Bun.spawn> | null): void {
     },
     fallback: "Opaque SSH stdin close failure",
     mapError: (cause) =>
-      new SshStreamCleanupError({
+      new SshStdinError({
         operation: "close_stdin",
         cause,
         message: "Failed to close SSH stdin",
@@ -919,11 +350,11 @@ function closeJobStdin(child: ReturnType<typeof Bun.spawn> | null): void {
 function writeJobRequest(
   child: ReturnType<typeof Bun.spawn>,
   text: string,
-): ResultType<void, SshStreamCleanupError> {
+): ResultType<void, SshStdinError> {
   const stdin = child.stdin;
   if (!stdin || typeof stdin === "number") {
     return Result.err(
-      new SshStreamCleanupError({
+      new SshStdinError({
         operation: "write_stdin",
         cause: undefined,
         message: "SSH stdin is not a pipe",
@@ -937,7 +368,7 @@ function writeJobRequest(
     },
     fallback: "Opaque SSH stdin write failure",
     mapError: (cause) =>
-      new SshStreamCleanupError({
+      new SshStdinError({
         operation: "write_stdin",
         cause,
         message: "Failed to send the remote command",
@@ -1016,7 +447,7 @@ async function runRemoteJob(
     for (const timer of timers) clearTimeout(timer);
   };
 
-  const outcome = await (async () => {
+  return (async () => {
     const sshArgs = await buildSshArgs(params.host, invocation.remoteArgs);
 
     child = Bun.spawn(["ssh", ...sshArgs], {
@@ -1048,7 +479,7 @@ async function runRemoteJob(
         onActivity: params.onActivity,
         stopSignal: outputStop.signal,
       }),
-      waitForSshExit(child.exited).then((exit) => {
+      waitForCommandExit(child.exited).then((exit) => {
         childExited = true;
         scheduleOutputStop();
         return exit;
@@ -1073,41 +504,29 @@ async function runRemoteJob(
     const transportError = exitCode === 255 ? inferTransportError(stderr) : undefined;
 
     return {
-      status: "return",
-      value: {
-        stdout,
-        stderr,
-        exitCode,
-        durationMs: Date.now() - startedAt,
-        timedOut: termination === "timeout",
-        aborted: termination === "aborted",
-        capped: {
-          stdout: stdoutResult.capped,
-          stderr: stderrResult.capped,
-        },
-        overflowPaths: {
-          stdout: stdoutResult.overflowFilePath,
-          stderr: stderrResult.overflowFilePath,
-        },
-        transportError,
-        errors: {
-          stdoutRead: stdoutCapture.match({
-            ok: () => undefined,
-            err: (error) =>
-              error._tag === "SshStreamReadError" ? (error.detail ?? error.message) : error.message,
-          }),
-          stderrRead: stderrCapture.match({
-            ok: () => undefined,
-            err: (error) =>
-              error._tag === "SshStreamReadError" ? (error.detail ?? error.message) : error.message,
-          }),
-          exitRead: exit.readFailure,
-        },
+      stdout,
+      stderr,
+      exitCode,
+      durationMs: Date.now() - startedAt,
+      timedOut: termination === "timeout",
+      aborted: termination === "aborted",
+      capped: {
+        stdout: stdoutResult.capped,
+        stderr: stderrResult.capped,
       },
-    } as const;
+      overflowPaths: {
+        stdout: stdoutResult.overflowFilePath,
+        stderr: stderrResult.overflowFilePath,
+      },
+      transportError,
+      errors: {
+        stdoutRead: stdoutCapture.match({ ok: () => undefined, err: describeReadFailure }),
+        stderrRead: stderrCapture.match({ ok: () => undefined, err: describeReadFailure }),
+        exitRead: exit.readFailure,
+      },
+    };
   })().finally(() => {
     stopWatchingExecution();
     for (const timer of timers) clearTimeout(timer);
   });
-  return outcome.value;
 }

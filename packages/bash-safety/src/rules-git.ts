@@ -450,16 +450,8 @@ function analyzeGitReflog(tokens: readonly string[]): string | null {
 }
 
 function analyzeGitStash(tokens: readonly string[]): string | null {
-  for (const token of tokens) {
-    if (token === "drop") {
-      return REASON_STASH_DROP;
-    }
-
-    if (token === "clear") {
-      return REASON_STASH_CLEAR;
-    }
-  }
-
+  if (tokens[0] === "drop") return REASON_STASH_DROP;
+  if (tokens[0] === "clear") return REASON_STASH_CLEAR;
   return null;
 }
 

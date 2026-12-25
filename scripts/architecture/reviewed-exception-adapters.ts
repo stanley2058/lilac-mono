@@ -195,19 +195,6 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "packages/fs/src/attachment-utils.ts",
-      exportName: "decodeDataUrl.err.<callback>",
-    },
-    category: "result-to-framework",
-    externalApi: {
-      package: "@stanley2058/lilac-core",
-      exportName: "decodeDataUrlResult",
-    },
-    direction: "signal-host",
-    reason: "Adapts one typed validation Result to the preserved caller exception contract.",
-  },
-  {
-    identity: {
       module: "packages/execution/src/ssh/ssh-config.ts",
       exportName: "requireConfiguredSshHost.err.<callback>",
     },

@@ -140,9 +140,8 @@ export async function readConfiguredSshHosts(
 
 export async function requireConfiguredSshHostResult(
   host: string,
-  dependencies: SshConfigReadDependencies = DEFAULT_SSH_CONFIG_READ_DEPENDENCIES,
 ): Promise<ResultType<void, SshHostRequirementError>> {
-  const configured = await readConfiguredSshHostsResult(dependencies);
+  const configured = await readConfiguredSshHostsResult();
   return configured.andThen((value) => {
     if (value.hosts.length === 0) {
       return Result.err(
@@ -166,11 +165,8 @@ export async function requireConfiguredSshHostResult(
   });
 }
 
-export async function requireConfiguredSshHost(
-  host: string,
-  dependencies: SshConfigReadDependencies = DEFAULT_SSH_CONFIG_READ_DEPENDENCIES,
-): Promise<void> {
-  const required = await requireConfiguredSshHostResult(host, dependencies);
+export async function requireConfiguredSshHost(host: string): Promise<void> {
+  const required = await requireConfiguredSshHostResult(host);
   required.match({
     ok: () => () => undefined,
     err: (error) => () => {

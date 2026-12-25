@@ -1,7 +1,13 @@
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { isTempTarget } from "../rules-rm";
-import { getBasename, stripExpansionMarkers, stripWrappers } from "../shell";
+import {
+  DYNAMIC_EXPANSION_MARKER,
+  getBasename,
+  hasUnknownPathRoot,
+  stripExpansionMarkers,
+  stripWrappers,
+} from "../shell";
 import { bashSafetyViolation, type BashSafetyViolation } from "../types";
 
 const REASON_FIND_DELETE = "find -delete permanently removes files. Use -print first to preview.";
@@ -119,7 +125,7 @@ function hasUnsafeRoot(tokens: readonly string[], options: AnalyzeFindOptions): 
   for (; index < tokens.length; index++) {
     const token = tokens[index]!;
     if (token.startsWith("-") || token === "(" || token === "!") break;
-    roots.push(stripExpansionMarkers(token));
+    roots.push(token);
   }
   if (roots.length === 0) roots.push(".");
   const filters = new Set(["-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-type"]);
@@ -134,11 +140,16 @@ function hasUnsafeRoot(tokens: readonly string[], options: AnalyzeFindOptions): 
       i++;
     }
   }
-  return roots.some((root) => {
+  return roots.some((rawRoot) => {
+    const root = stripExpansionMarkers(rawRoot);
+    // An empty `$dir` turns `$dir/` into `/`, and find does not refuse it as rm does.
+    const isRootWhenEmpty =
+      rawRoot.lastIndexOf(DYNAMIC_EXPANSION_MARKER) === 0 && /^\/[/.]*$/u.test(root);
+    if (hasUnknownPathRoot(rawRoot) && !isRootWhenEmpty) return false;
     const expanded = root.replace(/^~(?=\/|$)/, home).replace(/^\$(?:HOME|\{HOME\})(?=\/|$)/, home);
     if (/^\$(?:TMPDIR|\{TMPDIR\})(?=\/|$)/.test(expanded)) return !(options.allowTmpdirVar ?? true);
     if (isTempTarget(expanded, options.allowTmpdirVar ?? true)) return false;
-    if (expanded.includes("$") || expanded.includes("__LILAC_DYNAMIC")) return false;
+    if (expanded.includes("$")) return false;
     const path = resolveFindRoot(expanded, options.cwd);
     if (!path) return !filtered && (root === "." || root === "..");
     if (path === "/" || path === resolve(home)) return true;

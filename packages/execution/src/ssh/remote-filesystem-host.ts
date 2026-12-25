@@ -228,7 +228,7 @@ function remoteSearchBackend(context: CallContext): SearchBackend {
           maxEntries: options.maxEntries,
           denyPaths: [...options.denyPaths],
           dangerouslyAllow: options.dangerouslyAllow,
-          withStats: true,
+          withStats: options.withStats,
         },
         globSchema,
       );

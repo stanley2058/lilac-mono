@@ -20,7 +20,7 @@ import {
   type JobCaptureOutcome,
   type JobWakeDelivery,
 } from "../../src/jobs/job-service";
-import { SqliteJobStore } from "../../src/jobs/job-store";
+import { JobStoreFailed, SqliteJobStore } from "../../src/jobs/job-store";
 
 const owner: JobOwner = {
   requestId: "request-1",
@@ -434,6 +434,47 @@ describe("JobService", () => {
     const denied = await service.stop("native:other", job.jobId);
     expect(denied.match({ ok: () => "ok", err: (error) => error._tag })).toBe("JobNotFound");
     expect(ok<JobRecord | null>(store.get(job.jobId))?.status).toBe("running");
+  });
+
+  it("ends a job whose start could not be recorded", async () => {
+    const failOnce = () =>
+      spyOn(store, "markRunning").mockImplementationOnce(() =>
+        Result.err(
+          new JobStoreFailed({
+            operation: "mark-running",
+            code: "SQLITE_FULL",
+            message: "disk full",
+          }),
+        ),
+      );
+    using _process = failOnce();
+    expect((await start(service, "sleep 60")).isErr()).toBe(true);
+    expect(service.hasActiveAwait(owner.requestId)).toBe(false);
+
+    using _inProcess = failOnce();
+    const started = await service.start({
+      owner,
+      toolCallId: "in-process",
+      mode: "await",
+      label: "test job",
+      launch: {
+        kind: "in-process",
+        cwd: "/workspace",
+        redactedCommand: "true",
+        run: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
+      },
+    });
+    expect(started.isErr()).toBe(true);
+    expect(service.hasActiveAwait(owner.requestId)).toBe(false);
+  });
+
+  it("tells the agent when a job's output cannot be read", async () => {
+    const job = ok<JobRecord>(await start(service, "echo FAILED 3 tests; exit 1"));
+    await untilEnded(service, job.jobId);
+    rmSync(path.join(dir, "logs", `${job.jobId}.log`));
+    expect(await service.pendingEvents(owner.sessionId)).toMatchObject([
+      { outputTail: "[Job output could not be read]", outputTailTruncated: true },
+    ]);
   });
 
   it("enforces the per-session running limit", async () => {

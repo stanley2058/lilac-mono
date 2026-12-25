@@ -56,6 +56,7 @@ describe("analyzeBashCommand", () => {
   it("allows benign commands and workspace-contained cleanup", () => {
     const cwd = "/tmp/lilac-project";
 
+    expect(analyzeBashCommand("echo hello")).toBeNull();
     expect(analyzeBashCommand("git status", { cwd })).toBeNull();
     expect(analyzeBashCommand("rm -rf build", { cwd })).toBeNull();
     expect(analyzeBashCommand("rm -rf /tmp/lilac-cache", { cwd })).toBeNull();
@@ -64,8 +65,9 @@ describe("analyzeBashCommand", () => {
   it("blocks destructive commands and expansion-sensitive deletion", () => {
     const cwd = "/tmp/lilac-project";
 
-    expect(analyzeBashCommand("git reset --hard", { cwd })).not.toBeNull();
-    expect(analyzeBashCommand("rm -rf /", { cwd })).not.toBeNull();
+    expect(analyzeBashCommand("git reset --hard", { cwd })?.reason).toContain("git reset --hard");
+    expect(analyzeBashCommand("rm -rf /", { cwd })?.reason).toContain("root");
+    expect(analyzeBashCommand("find . -delete")?.reason).toContain("find -delete");
     expect(analyzeBashCommand('rm -rf "$target"', { cwd })).toMatchObject({
       code: "dynamic_recursive_delete",
       reason: expect.stringContaining("dynamic target"),
@@ -89,7 +91,7 @@ describe("analyzeBashCommand", () => {
   });
 
   it("analyzes nested static commands", () => {
-    expect(analyzeBashCommand("bash -c 'git reset --hard'")).not.toBeNull();
+    expect(analyzeBashCommand("bash -c 'git reset --hard'")?.reason).toContain("git reset --hard");
     expect(analyzeBashCommand("find . -exec rm -rf {} \\;")).not.toBeNull();
     expect(analyzeBashCommand("xargs -I{} rm -rf {}")).not.toBeNull();
   });
@@ -237,6 +239,7 @@ describe("analyzeBashCommand", () => {
       "git switch -f main",
       "git switch --disc main",
       "git push --mirror origin",
+      "git push --mir origin",
       "git push --del origin old",
       "git push -d origin old",
       "git push origin :old",
@@ -275,6 +278,7 @@ describe("analyzeBashCommand", () => {
       "watch git reset --hard",
       "watch -n 2 'git push origin :old'",
       "watch --interval=1 -- rm -r /",
+      "watch -n 2 git reset --hard",
       "watch --inter 1 git reset --hard",
       "watch --inter=1 git reset --hard",
       "watch -q 3 git reset --hard",
@@ -300,9 +304,12 @@ describe("analyzeBashCommand", () => {
       "watch git status",
       "watch -n 2 -- printf ok",
       "watch -q 3 git status",
+      "watch -q3 git status",
       "watch --equexit=3 git status",
       "watch --inter 1 git status",
+      "watch --inter=2 git status",
       "watch --equ=3 git status",
+      "watch --equ 3 git status",
       "watch -s /tmp git status",
       "watch --shotsdir=/tmp git status",
       "watch --shot /tmp git status",
@@ -331,6 +338,7 @@ describe("analyzeBashCommand", () => {
       "git checkout --for main &&",
       "git push --mir origin &&",
       "git push -d origin old &&",
+      "git push origin :old &&",
       "git push origin +main:main &&",
       "git tag --del v1 &&",
     ];
@@ -338,6 +346,7 @@ describe("analyzeBashCommand", () => {
       "rm -r build &&",
       'rm -r "$target" &&',
       "dd if=/dev/zero of=disk.img &&",
+      'dd if=/dev/zero of="$target" &&',
       'shred "$target" &&',
       "git push --force-with-lease origin main &&",
       "git push origin main:main &&",
@@ -578,4 +587,119 @@ describe("resolved deletion scopes", () => {
     ).not.toBeNull();
     expect(analyzeBashCommand("find $TMPDIR -delete", { cwd, allowTmpdirVar: true })).toBeNull();
   });
+});
+
+describe("paths that start with an unknown expansion", () => {
+  const cwd = "/workspace/project";
+  it.each([
+    'rm -r "$dir/sub"',
+    'rm -r -- "$PWD/build" dist',
+    'rm -r "$dir/"',
+    'for d in a b; do rm -r "$d/dist"; done',
+    'd=$(mktemp -d); rm -r "$d/x"',
+    'find "$dir" -delete',
+    'find "$(pwd)/build" -name x -delete',
+    'd=$(mktemp -d); find "$d" -delete',
+    "find packages -name dist -exec rm -r '{}/cache' \\;",
+    'find "$dir/$name" -delete',
+    'rm -r "$dir"/{a,b}',
+    "rm -r packages/{a,b}/dist",
+  ])("allows %s", (command) => {
+    expect(analyzeBashCommand(command, { cwd })).toBeNull();
+  });
+  it.each([
+    'rm -r "$dir"/*',
+    'rm -r "$dir/*"',
+    'rm -r "$HOME"',
+    'rm -r "$HOME/$dir"',
+    'rm -r "/etc/$dir"',
+    'rm -r "../$dir"',
+    'rm -r "$dir/sub" /etc',
+    'rm -rf "$dir/sub"',
+    'TMPDIR= rm -r "$TMPDIR/x"',
+    'find "$dir"/* -delete',
+    'find "$HOME/x" -delete',
+    'find "$HOME/$dir" -delete',
+    'find "/etc/$dir" -name x -delete',
+    'find "$dir" /etc -delete',
+    'rm -r "$dir"/**',
+    'rm -r "$dir"/.*',
+    'rm -r "$dir"/?*',
+    'rm -r "$dir"/[a-z]*',
+    'rm -r "$dir"/{*,.*}',
+    "rm -r {/etc,b}/x",
+    'find "$dir/" -delete',
+    'find $BUILD_DIR/ -name "*.o" -delete',
+    'find "$dir"/.* -delete',
+    "find {/etc,/usr} -delete",
+  ])("blocks %s", (command) => {
+    expect(analyzeBashCommand(command, { cwd })).not.toBeNull();
+  });
+});
+
+describe("wrapper directories", () => {
+  const cwd = "/workspace/project";
+  it.each([
+    "env -C .. rm -rf project/build",
+    "sudo -D .. rm -rf project/build",
+    "env -C .. timeout 5 rm -rf project/build",
+    "env -C .. bash -c 'rm -rf project/build'",
+    "env -C sub rm -rf dist",
+  ])("allows %s", (command) => {
+    expect(analyzeBashCommand(command, { cwd })).toBeNull();
+  });
+  it.each([
+    "env -C .. rm -rf build",
+    "sudo -D .. rm -rf build",
+    "env -C sub rm -rf ..",
+    "env -C .. bash <<< 'rm -rf build'",
+  ])("blocks %s", (command) => {
+    expect(analyzeBashCommand(command, { cwd })).not.toBeNull();
+  });
+});
+
+describe("wrappers with a dynamic option value", () => {
+  it.each([
+    'timeout "$T" git reset --hard',
+    'timeout -k "$K" 5 git reset --hard',
+    'timeout -s "$S" 5 rm -rf /',
+    'nice -n "$N" rm -rf /',
+    'for i in $(seq 3); do timeout "$T" git clean -fd; done',
+  ])("blocks %s", (command) => {
+    expect(analyzeBashCommand(command)).not.toBeNull();
+  });
+  it.each(['timeout "$T" bun test', 'timeout "$T" "$CMD" x', 'nohup "$X" git reset --hard'])(
+    "allows %s",
+    (command) => {
+      expect(analyzeBashCommand(command)).toBeNull();
+    },
+  );
+});
+
+describe("git stash", () => {
+  it.each([
+    "git stash push -m drop",
+    "git stash push -m clear -- a",
+    "git stash push -- drop",
+    "git stash save drop",
+    "git stash -m drop",
+  ])("allows %s", (command) => {
+    expect(analyzeBashCommand(command)).toBeNull();
+  });
+  it.each(["git stash drop", "git stash drop stash@{1}", "git -C sub stash clear"])(
+    "blocks %s",
+    (command) => {
+      expect(analyzeBashCommand(command)).not.toBeNull();
+    },
+  );
+});
+
+it("analyzes nested function definitions in linear time", () => {
+  const depth = 21;
+  const nested = (body: string) =>
+    `${Array.from({ length: depth }, (_, i) => `f${i}(){ `).join("")}${body}${"; }".repeat(depth)}`;
+  const started = performance.now();
+  expect(analyzeBashCommand(nested("true"))).toBeNull();
+  expect(analyzeBashCommand(nested("rm -rf /"))).not.toBeNull();
+  expect(performance.now() - started).toBeLessThan(2_000);
 });

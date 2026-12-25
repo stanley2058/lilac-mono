@@ -15,9 +15,9 @@ import {
   type EffectiveSearchBackend,
   type FileEdit,
   type FsBackend,
+  type FuzzySearchResult,
   type GrepMode,
-  type HashlineEdit,
-  type HashlineWarning,
+  type ReadFileBytesResult,
   type ReadFileStart,
 } from "@stanley2058/lilac-fs";
 import { createLogger, env } from "@stanley2058/lilac-utils";
@@ -31,11 +31,8 @@ import {
   createEditFileInputSchema,
   createGrepInputSchema,
   createReadFileInputSchema,
-  editFileInputSchema as sharedEditFileInputSchema,
-  fuzzySearchInputSchema as sharedFuzzySearchInputSchema,
-  globInputSchema as sharedGlobInputSchema,
-  grepInputSchema as sharedGrepInputSchema,
-  readFileInputSchema as sharedReadFileInputSchema,
+  fuzzySearchInputSchema,
+  globInputSchema,
 } from "@stanley2058/lilac-coding-tools/schemas";
 import { fileTypeFromBuffer } from "file-type";
 import { createHash } from "node:crypto";
@@ -81,7 +78,6 @@ import {
   remoteReadFileBytes,
   remoteReadTextFile,
   toRemoteDebugPath,
-  type RemoteFuzzySearchOutput,
 } from "./remote-fs";
 
 const readErrorCodeSchema = z.enum(READ_ERROR_CODES);
@@ -139,16 +135,9 @@ function resolveRemoteDenyPaths(dangerouslyAllow?: boolean): readonly string[] {
   return dangerouslyAllow === true ? [] : DEFAULT_FS_DENY_PATHS;
 }
 
-export const readFileInputZod = sharedReadFileInputSchema;
-
-type ReadFileInput = {
-  path: string;
-  cwd?: string;
-  start?: ReadFileStart;
-  maxLines?: number;
-  maxCharacters?: number;
+// The inferred type of the shared schemas loses the hashline choice.
+type ReadFileInput = Omit<z.infer<ReturnType<typeof createReadFileInputSchema>>, "format"> & {
   format?: "raw" | "numbered" | "hashline";
-  dangerouslyAllow?: boolean;
 };
 
 const globEntryTypeSchema = z.enum([
@@ -162,9 +151,7 @@ const globEntryTypeSchema = z.enum([
   "unknown",
 ]);
 
-export const globInputZod = sharedGlobInputSchema;
-
-type GlobInput = z.infer<typeof globInputZod>;
+type GlobInput = z.infer<typeof globInputSchema>;
 
 const globOutputZod = z.discriminatedUnion("mode", [
   z.object({
@@ -191,9 +178,7 @@ const globOutputZod = z.discriminatedUnion("mode", [
 
 type GlobOutput = z.infer<typeof globOutputZod>;
 
-export const fuzzySearchInputZod = sharedFuzzySearchInputSchema;
-
-type FuzzySearchInput = z.infer<typeof fuzzySearchInputZod>;
+type FuzzySearchInput = z.infer<typeof fuzzySearchInputSchema>;
 
 const fuzzySearchOutputZod = z.object({
   results: z.array(
@@ -215,16 +200,8 @@ const fuzzySearchOutputZod = z.object({
 
 type FuzzySearchOutput = z.infer<typeof fuzzySearchOutputZod>;
 
-export const grepInputZod = sharedGrepInputSchema;
-
-type GrepInput = {
-  pattern: string;
-  path?: string;
-  regex?: boolean;
-  maxResults?: number;
-  fileExtensions?: string[];
+type GrepInput = Omit<z.infer<ReturnType<typeof createGrepInputSchema>>, "mode"> & {
   mode?: GrepMode;
-  dangerouslyAllow?: boolean;
 };
 
 const grepOutputBase = z.object({
@@ -298,74 +275,10 @@ function buildGrepOutputZod(hashlineEnabled: boolean) {
   ]);
 }
 
-type GrepOutput =
-  | {
-      mode: "default";
-      truncated: boolean;
-      warnings?: HashlineWarning[];
-      degradedFromHashline?: boolean;
-      results: { file: string; line: number; text: string }[];
-      error?: string;
-      truncationHint?: string;
-    }
-  | {
-      mode: "detailed";
-      truncated: boolean;
-      warnings?: HashlineWarning[];
-      degradedFromHashline?: boolean;
-      results: {
-        file: string;
-        line: number;
-        column: number;
-        text: string;
-        submatches?: { match: string; start: number; end: number }[];
-      }[];
-      error?: string;
-      truncationHint?: string;
-    }
-  | {
-      mode: "hashline";
-      truncated: boolean;
-      warnings?: HashlineWarning[];
-      degradedFromHashline?: boolean;
-      results: {
-        file: string;
-        resolvedPath: string;
-        fileHash: string;
-        line: number;
-        text: string;
-      }[];
-      error?: string;
-      truncationHint?: string;
-    };
+type GrepOutput = z.infer<ReturnType<typeof buildGrepOutputZod>>;
 
-export const editFileInputZod = sharedEditFileInputSchema;
-
-type LegacyEditFileInput = {
-  path: string;
-  cwd?: string;
-  oldText: string;
-  newText: string;
-  matching?: "exact" | "regex";
-  replaceAll?: boolean;
-  expectedMatches?: "any" | number;
-  expectedHash?: string;
-  dangerouslyAllow?: boolean;
-};
-
-type HashlineEditFileInput = {
-  path: string;
-  cwd?: string;
-  edits: HashlineEdit[];
-  expectedHash?: string;
-  dangerouslyAllow?: boolean;
-};
-
-type EditFileInput = LegacyEditFileInput | HashlineEditFileInput;
-
-function isLegacyEditFileInput(input: EditFileInput): input is LegacyEditFileInput {
-  return "oldText" in input;
-}
+type EditFileInput = z.infer<ReturnType<typeof createEditFileInputSchema>>;
+type LegacyEditFileInput = Extract<EditFileInput, { oldText: string }>;
 
 const editFileOutputZod = z.union([
   z.object({
@@ -676,78 +589,7 @@ function buildReadFileOutputZod(hashlineEnabled: boolean) {
   ]);
 }
 
-type InstructionFields = {
-  loadedInstructions?: string[];
-  instructionsText?: string;
-  warnings?: HashlineWarning[];
-  degradedFromHashline?: boolean;
-};
-
-type ReadFileOutput =
-  | {
-      success: true;
-      kind: "artifact";
-      resolvedPath: string;
-      content: string;
-      startOffset: number;
-      endOffset: number;
-      totalCharacters: number;
-      nextStart?: ReadFileStart;
-      hasMore: boolean;
-    }
-  | ({
-      success: true;
-      resolvedPath: string;
-      fileHash: string;
-      startLine: number;
-      endLine: number;
-      totalLines: number;
-      hasMoreLines: boolean;
-      truncatedByChars: boolean;
-      nextStart?: ReadFileStart;
-      format: "raw";
-      content: string;
-    } & InstructionFields)
-  | ({
-      success: true;
-      resolvedPath: string;
-      fileHash: string;
-      startLine: number;
-      endLine: number;
-      totalLines: number;
-      hasMoreLines: boolean;
-      truncatedByChars: boolean;
-      nextStart?: ReadFileStart;
-      format: "numbered";
-      numberedContent: string;
-    } & InstructionFields)
-  | ({
-      success: true;
-      resolvedPath: string;
-      fileHash: string;
-      startLine: number;
-      endLine: number;
-      totalLines: number;
-      hasMoreLines: boolean;
-      truncatedByChars: boolean;
-      nextStart?: ReadFileStart;
-      format: "hashline";
-      hashlineContent: string;
-    } & InstructionFields)
-  | ({
-      success: true;
-      kind: "attachment";
-      resolvedPath: string;
-      fileHash: string;
-      filename: string;
-      mimeType: string;
-      bytes: number;
-    } & InstructionFields)
-  | {
-      success: false;
-      resolvedPath: string;
-      error: { code: (typeof READ_ERROR_CODES)[number]; message: string };
-    };
+type ReadFileOutput = z.infer<ReturnType<typeof buildReadFileOutputZod>>;
 
 type ReadFileAttachmentOutput = Extract<ReadFileOutput, { success: true; kind: "attachment" }>;
 type ReadFileFailureOutput = Extract<ReadFileOutput, { success: false }>;
@@ -943,6 +785,17 @@ async function writeResourceChunk(
 function resolveExpectedMatches(input: LegacyEditFileInput): "any" | number {
   if (input.expectedMatches !== undefined) return input.expectedMatches;
   return input.replaceAll ? "any" : 1;
+}
+
+function legacyFileEdit(input: LegacyEditFileInput): FileEdit {
+  return {
+    type: "replace_snippet",
+    target: input.oldText,
+    matching: input.matching,
+    newText: input.newText,
+    occurrence: input.replaceAll ? "all" : "first",
+    expectedMatches: resolveExpectedMatches(input),
+  };
 }
 
 function normalizeEditOutput(output: {
@@ -1694,7 +1547,7 @@ export function fsTool(
     host: string;
     remoteCwd: string;
     inputPath: string;
-  }): { resolvedPath: string; hash: string } | null {
+  }): string | undefined {
     const resolvedPath = remoteResolvedPathByLookup.get(
       remoteLookupKey(
         params.host,
@@ -1702,14 +1555,8 @@ export function fsTool(
         normalizeRemoteLookupInputPath(params.inputPath),
       ),
     );
-    if (!resolvedPath) return null;
-
-    const hash = remoteFileAccessByResolvedPath.get(
-      remoteResolvedPathKey(params.host, resolvedPath),
-    );
-    if (!hash) return null;
-
-    return { resolvedPath, hash };
+    if (!resolvedPath) return undefined;
+    return remoteFileAccessByResolvedPath.get(remoteResolvedPathKey(params.host, resolvedPath));
   }
 
   const baseTools = {
@@ -1835,111 +1682,78 @@ export function fsTool(
               };
             }
             if (wantsAttachment) {
+              const maxBytes = inlineMediaMaxBytes(ext);
+              let bytesRes: ReadFileBytesResult;
               if (cwdTarget.kind === "ssh") {
-                const bytesRes = await remoteReadFileBytes({
+                const remoteRes = await remoteReadFileBytes({
                   host: cwdTarget.host,
                   cwd: cwdTarget.cwd,
                   filePath: input.path,
                   denyPaths: remoteDenyPaths,
-                  maxBytes: inlineMediaMaxBytes(ext),
+                  maxBytes,
                   signal: options.abortSignal,
                 });
-                const bytesError = bytesRes.match({ ok: () => null, err: (error) => error });
-                if (bytesError) {
+                if (remoteRes.isErr()) {
                   return {
                     success: false,
                     resolvedPath: toRemoteDebugPath(cwdTarget.host, input.path),
-                    error: { code: "UNKNOWN", message: bytesError.message },
+                    error: { code: "UNKNOWN", message: remoteRes.error.message },
                   };
                 }
-                const bytesOutput = selectResultValue(bytesRes);
-                if (!bytesOutput.ok) {
-                  const filename = path.basename(input.path);
-                  const mimeType = inferMimeTypeFromFilename(filename);
-                  const message =
-                    bytesOutput.errorCode === "MEDIA_TOO_LARGE"
+                bytesRes = remoteRes.value;
+              } else {
+                bytesRes = await fileSystem.readFileBytes(
+                  { path: input.path, dangerouslyAllow, maxBytes },
+                  opCwd,
+                );
+              }
+              const filename = path.basename(bytesRes.resolvedPath);
+              if (!bytesRes.success) {
+                const { code, message } = bytesRes.error;
+                const tooLarge = code === "MEDIA_TOO_LARGE";
+                return {
+                  success: false,
+                  resolvedPath:
+                    cwdTarget.kind === "ssh"
+                      ? toRemoteDebugPath(cwdTarget.host, input.path)
+                      : bytesRes.resolvedPath,
+                  error: {
+                    code: tooLarge || cwdTarget.kind === "ssh" ? "UNKNOWN" : code,
+                    message: tooLarge
                       ? buildInlineMediaLimitMessage({
                           filename,
-                          mimeType,
-                          maxBytes: inlineMediaMaxBytes(ext),
-                          detail: bytesOutput.error,
+                          mimeType: inferMimeTypeFromFilename(filename),
+                          maxBytes,
+                          detail: message,
                         })
-                      : bytesOutput.error;
-                  return {
-                    success: false as const,
-                    resolvedPath: toRemoteDebugPath(cwdTarget.host, input.path),
-                    error: {
-                      code: "UNKNOWN" as const,
-                      message,
-                    },
-                  };
-                }
+                      : message,
+                  },
+                };
+              }
 
-                const bytes = Buffer.from(bytesOutput.base64, "base64");
-                const remoteResolvedPath = toRemoteDebugPath(
-                  cwdTarget.host,
-                  bytesOutput.resolvedPath,
-                );
+              const { resolvedPath, fileHash } = bytesRes;
+              if (cwdTarget.kind === "ssh") {
                 recordRemoteFileAccess({
                   host: cwdTarget.host,
                   remoteCwd: cwdTarget.cwd,
                   inputPath: input.path,
-                  resolvedPath: bytesOutput.resolvedPath,
-                  fileHash: bytesOutput.fileHash,
-                });
-                const filename = path.basename(bytesOutput.resolvedPath);
-                return await finalizeAttachmentRead({
-                  source: "file",
-                  resolvedPath: remoteResolvedPath,
-                  filename,
-                  bytes,
-                  fileHash: bytesOutput.fileHash,
-                  reportedBytes: bytesOutput.bytesLength,
-                  toolCallId: options.toolCallId,
+                  resolvedPath,
+                  fileHash,
                 });
               }
-
-              const bytesRes = await fileSystem.readFileBytes(
-                {
-                  path: input.path,
-                  dangerouslyAllow,
-                  maxBytes: inlineMediaMaxBytes(ext),
-                },
-                opCwd,
-              );
-              if (!bytesRes.success) {
-                if (bytesRes.error.code === "MEDIA_TOO_LARGE") {
-                  const filename = path.basename(bytesRes.resolvedPath);
-                  const mimeType = inferMimeTypeFromFilename(filename);
-                  return {
-                    ...bytesRes,
-                    error: {
-                      ...bytesRes.error,
-                      code: "UNKNOWN" as const,
-                      message: buildInlineMediaLimitMessage({
-                        filename,
-                        mimeType,
-                        maxBytes: inlineMediaMaxBytes(ext),
-                        detail: bytesRes.error.message,
-                      }),
-                    },
-                  };
-                }
-                return { ...bytesRes, error: { ...bytesRes.error, code: bytesRes.error.code } };
-              }
-
-              const resolvedPath = bytesRes.resolvedPath;
-              const filename = path.basename(resolvedPath);
               const attachment = await finalizeAttachmentRead({
                 source: "file",
-                resolvedPath,
+                resolvedPath:
+                  cwdTarget.kind === "ssh"
+                    ? toRemoteDebugPath(cwdTarget.host, resolvedPath)
+                    : resolvedPath,
                 filename,
                 bytes: bytesRes.bytes,
-                fileHash: bytesRes.fileHash,
+                fileHash,
                 reportedBytes: bytesRes.bytesLength,
                 toolCallId: options.toolCallId,
               });
-              if (!attachment.success) return attachment;
+              if (!attachment.success || cwdTarget.kind === "ssh") return attachment;
 
               const instructions = await loadReadFileInstructions({
                 resolvedPath,
@@ -2173,7 +1987,7 @@ export function fsTool(
     glob: tool({
       description:
         "Match paths by glob (supports '!' negation). Includes hidden files, skips .git; file patterns respect .gitignore while directory patterns like 'build/**' list ignored trees.",
-      inputSchema: globInputZod,
+      inputSchema: globInputSchema,
       outputSchema: globOutputZod,
       execute: async ({ cwd: opCwd, dangerouslyAllow, ...input }: GlobInput, options) => {
         const mode = input.mode ?? "default";
@@ -2249,7 +2063,7 @@ export function fsTool(
       ? {
           fuzzy_search: tool({
             description: "Rank files by approximate name or path fragment (not contents).",
-            inputSchema: fuzzySearchInputZod,
+            inputSchema: fuzzySearchInputSchema,
             outputSchema: fuzzySearchOutputZod,
             execute: async (
               { cwd: opCwd, dangerouslyAllow, ...input }: FuzzySearchInput,
@@ -2277,7 +2091,7 @@ export function fsTool(
                   denyPaths: remoteDenyPaths,
                   signal: options.abortSignal,
                 });
-                const res = remoteResult.match<RemoteFuzzySearchOutput>({
+                const res = remoteResult.match<FuzzySearchResult>({
                   ok: (value) => value,
                   err: (error) => ({
                     results: [],
@@ -2510,7 +2324,7 @@ export function fsTool(
       ) => {
         const cwdTarget = parseSshCwdTarget(opCwd);
         const remoteDenyPaths = resolveRemoteDenyPaths(dangerouslyAllow);
-        const isLegacy = isLegacyEditFileInput(input);
+        const isLegacy = "oldText" in input;
 
         logger.info("fs.editFile", {
           path: input.path,
@@ -2525,193 +2339,68 @@ export function fsTool(
           dangerouslyAllow: dangerouslyAllow === true,
         });
 
-        const res = hashlineEnabled
-          ? await (async () => {
-              const hashlineInput = input as HashlineEditFileInput;
-              if (cwdTarget.kind === "ssh") {
-                let expectedHash = hashlineInput.expectedHash;
-                let resolvedPathHint: string | undefined;
+        const { path: filePath } = input;
+        if (cwdTarget.kind === "ssh") {
+          const { host, cwd: remoteCwd } = cwdTarget;
+          const debugPath = toRemoteDebugPath(host, filePath);
+          const expectedHash =
+            input.expectedHash || lookupRemoteReadHash({ host, remoteCwd, inputPath: filePath });
+          if (!expectedHash) {
+            return {
+              success: false as const,
+              resolvedPath: debugPath,
+              error: {
+                code: "NOT_READ" as const,
+                message: `File must be read before editing: ${debugPath}`,
+              },
+            };
+          }
 
-                if (!expectedHash) {
-                  const prior = lookupRemoteReadHash({
-                    host: cwdTarget.host,
-                    remoteCwd: cwdTarget.cwd,
-                    inputPath: hashlineInput.path,
-                  });
-                  if (!prior) {
-                    return {
-                      success: false as const,
-                      resolvedPath: toRemoteDebugPath(cwdTarget.host, hashlineInput.path),
-                      error: {
-                        code: "NOT_READ" as const,
-                        message: `File must be read before editing: ${toRemoteDebugPath(cwdTarget.host, hashlineInput.path)}`,
-                      },
-                    };
-                  }
-                  expectedHash = prior.hash;
-                  resolvedPathHint = prior.resolvedPath;
-                }
+          const remoteRes = await remoteEditFile({
+            host,
+            cwd: remoteCwd,
+            input: isLegacy
+              ? { path: filePath, edits: [legacyFileEdit(input)], expectedHash, mode: "legacy" }
+              : { path: filePath, edits: input.edits, expectedHash, mode: "hashline" },
+            denyPaths: remoteDenyPaths,
+            signal: options.abortSignal,
+          });
+          const remoteError = remoteRes.match({ ok: () => null, err: (error) => error });
+          if (remoteError) {
+            return normalizeEditOutput({
+              success: false,
+              resolvedPath: debugPath,
+              error: { code: "UNKNOWN", message: remoteError.message },
+            });
+          }
+          const remoteOutput = selectResultValue(remoteRes);
+          if (remoteOutput.success) {
+            recordRemoteFileAccess({
+              host,
+              remoteCwd,
+              inputPath: filePath,
+              resolvedPath: remoteOutput.resolvedPath,
+              fileHash: remoteOutput.newHash,
+            });
+          }
+          return normalizeEditOutput({
+            ...remoteOutput,
+            resolvedPath: toRemoteDebugPath(host, remoteOutput.resolvedPath),
+          });
+        }
 
-                const remoteRes = await remoteEditFile({
-                  host: cwdTarget.host,
-                  cwd: cwdTarget.cwd,
-                  input: {
-                    path: hashlineInput.path,
-                    edits: hashlineInput.edits,
-                    mode: "hashline",
-                    expectedHash,
-                  },
-                  denyPaths: remoteDenyPaths,
-                  signal: options.abortSignal,
-                });
-                const remoteError = remoteRes.match({ ok: () => null, err: (error) => error });
-                if (remoteError) {
-                  if (resolvedPathHint) {
-                    remoteResolvedPathByLookup.set(
-                      remoteLookupKey(cwdTarget.host, cwdTarget.cwd, hashlineInput.path),
-                      resolvedPathHint,
-                    );
-                  }
-                  return normalizeEditOutput({
-                    success: false,
-                    resolvedPath: toRemoteDebugPath(cwdTarget.host, hashlineInput.path),
-                    error: { code: "UNKNOWN", message: remoteError.message },
-                  });
-                }
-                const remoteOutput = selectResultValue(remoteRes);
-                if (remoteOutput.success) {
-                  recordRemoteFileAccess({
-                    host: cwdTarget.host,
-                    remoteCwd: cwdTarget.cwd,
-                    inputPath: hashlineInput.path,
-                    resolvedPath: remoteOutput.resolvedPath,
-                    fileHash: remoteOutput.newHash,
-                  });
-                } else if (resolvedPathHint) {
-                  remoteResolvedPathByLookup.set(
-                    remoteLookupKey(cwdTarget.host, cwdTarget.cwd, hashlineInput.path),
-                    resolvedPathHint,
-                  );
-                }
-                return normalizeEditOutput({
-                  ...remoteOutput,
-                  resolvedPath: toRemoteDebugPath(cwdTarget.host, remoteOutput.resolvedPath),
-                });
-              }
-
-              return normalizeEditOutput(
-                await fileSystem.hashlineEditFile(
-                  {
-                    path: hashlineInput.path,
-                    edits: hashlineInput.edits,
-                    expectedHash: hashlineInput.expectedHash,
-                    dangerouslyAllow,
-                  },
-                  opCwd,
-                ),
-              );
-            })()
-          : await (async () => {
-              const legacyInput = input as LegacyEditFileInput;
-              const occurrence: "all" | "first" = legacyInput.replaceAll ? "all" : "first";
-              const editPayload: {
-                path: string;
-                edits: FileEdit[];
-                expectedHash?: string;
-              } = {
-                path: legacyInput.path,
-                edits: [
-                  {
-                    type: "replace_snippet",
-                    target: legacyInput.oldText,
-                    matching: legacyInput.matching,
-                    newText: legacyInput.newText,
-                    occurrence,
-                    expectedMatches: resolveExpectedMatches(legacyInput),
-                  },
-                ],
-                expectedHash: legacyInput.expectedHash,
-              };
-
-              if (cwdTarget.kind === "ssh") {
-                let expectedHash = legacyInput.expectedHash;
-                let resolvedPathHint: string | undefined;
-
-                if (!expectedHash) {
-                  const prior = lookupRemoteReadHash({
-                    host: cwdTarget.host,
-                    remoteCwd: cwdTarget.cwd,
-                    inputPath: legacyInput.path,
-                  });
-                  if (!prior) {
-                    return {
-                      success: false as const,
-                      resolvedPath: toRemoteDebugPath(cwdTarget.host, legacyInput.path),
-                      error: {
-                        code: "NOT_READ" as const,
-                        message: `File must be read before editing: ${toRemoteDebugPath(cwdTarget.host, legacyInput.path)}`,
-                      },
-                    };
-                  }
-                  expectedHash = prior.hash;
-                  resolvedPathHint = prior.resolvedPath;
-                }
-
-                const remoteRes = await remoteEditFile({
-                  host: cwdTarget.host,
-                  cwd: cwdTarget.cwd,
-                  input: {
-                    path: editPayload.path,
-                    edits: editPayload.edits,
-                    expectedHash,
-                    mode: "legacy",
-                  },
-                  denyPaths: remoteDenyPaths,
-                  signal: options.abortSignal,
-                });
-                const remoteError = remoteRes.match({ ok: () => null, err: (error) => error });
-                if (remoteError) {
-                  if (resolvedPathHint) {
-                    remoteResolvedPathByLookup.set(
-                      remoteLookupKey(cwdTarget.host, cwdTarget.cwd, legacyInput.path),
-                      resolvedPathHint,
-                    );
-                  }
-                  return normalizeEditOutput({
-                    success: false,
-                    resolvedPath: toRemoteDebugPath(cwdTarget.host, legacyInput.path),
-                    error: { code: "UNKNOWN", message: remoteError.message },
-                  });
-                }
-                const remoteOutput = selectResultValue(remoteRes);
-
-                if (remoteOutput.success) {
-                  recordRemoteFileAccess({
-                    host: cwdTarget.host,
-                    remoteCwd: cwdTarget.cwd,
-                    inputPath: legacyInput.path,
-                    resolvedPath: remoteOutput.resolvedPath,
-                    fileHash: remoteOutput.newHash,
-                  });
-                } else if (resolvedPathHint) {
-                  remoteResolvedPathByLookup.set(
-                    remoteLookupKey(cwdTarget.host, cwdTarget.cwd, legacyInput.path),
-                    resolvedPathHint,
-                  );
-                }
-
-                return normalizeEditOutput({
-                  ...remoteOutput,
-                  resolvedPath: toRemoteDebugPath(cwdTarget.host, remoteOutput.resolvedPath),
-                });
-              }
-
-              return normalizeEditOutput(
-                await fileSystem.editFile({ ...editPayload, dangerouslyAllow }, opCwd),
-              );
-            })();
-
-        return res;
+        const { expectedHash } = input;
+        return normalizeEditOutput(
+          isLegacy
+            ? await fileSystem.editFile(
+                { path: filePath, edits: [legacyFileEdit(input)], expectedHash, dangerouslyAllow },
+                opCwd,
+              )
+            : await fileSystem.hashlineEditFile(
+                { path: filePath, edits: input.edits, expectedHash, dangerouslyAllow },
+                opCwd,
+              ),
+        );
       },
     }),
   };

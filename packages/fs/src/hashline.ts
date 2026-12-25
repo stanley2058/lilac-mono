@@ -91,19 +91,6 @@ export function buildHashlineWarning(line: number, actualLength: number): Hashli
   };
 }
 
-export function findFirstHashlineOverflow(params: {
-  lines: readonly string[];
-  startLine: number;
-}): HashlineWarning | null {
-  for (let i = 0; i < params.lines.length; i++) {
-    const line = params.lines[i] ?? "";
-    if (line.length > HASHLINE_MAX_LINE_CHARS) {
-      return buildHashlineWarning(params.startLine + i, line.length);
-    }
-  }
-  return null;
-}
-
 export function formatHashlineWindow(lines: readonly string[], startLine: number): string {
   return lines.map((line, index) => formatHashlineLine(startLine + index, line)).join("\n");
 }

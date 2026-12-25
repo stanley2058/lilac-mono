@@ -708,6 +708,37 @@ describe("bash output sanitizer stream", () => {
     expect(calls).toEqual(["open", "write", "close", "abort", "remove"]);
   });
 
+  it("keeps the captured text and reports the failure when the caller accepts a lost spill", async () => {
+    const failures: string[] = [];
+    const result = await readSanitizedStreamTextCappedResult(
+      streamFromStrings(["output beyond cap"]),
+      4,
+      {
+        overflowFilePath: "/private/raw-spill",
+        overflowOperations: {
+          open: async () => ({
+            write: async () => {
+              throw new Error("write failed");
+            },
+            close: async () => undefined,
+            abort: async () => {
+              throw new Error("abort failed");
+            },
+          }),
+          remove: async () => undefined,
+        },
+        onSpillFailure: (error) => failures.push(error._tag),
+      },
+    );
+
+    expect(result.status).toBe("ok");
+    if (result.status === "error") throw new Error(result.error.message);
+    expect(result.value.text).toBe("outp");
+    expect(result.value.capped).toBe(true);
+    expect(result.value.overflowFilePath).toBeUndefined();
+    expect(failures).toEqual(["BashOutputStreamAndCleanupError"]);
+  });
+
   it("preserves spill operation and every cleanup failure", async () => {
     const calls: string[] = [];
     const result = await readSanitizedStreamTextCappedResult(

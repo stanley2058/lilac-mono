@@ -1,10 +1,15 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { existsSync, watch } from "node:fs";
-import fs, { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import fs, { chmod, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { canonicalizePathAsFarAsExists, decodeRipgrepMatchLine, FileSystem, ripgrep } from "../src";
+import {
+  canonicalizeLocalPathAsFarAsExists,
+  decodeRipgrepMatchLine,
+  FileSystem,
+  ripgrep,
+} from "../src";
 
 describe("filesystem operational Results", () => {
   it("fails closed on canonicalization permission errors", async () => {
@@ -13,7 +18,7 @@ describe("filesystem operational Results", () => {
         Object.assign(new Error(code), { code }),
       );
       try {
-        const result = await canonicalizePathAsFarAsExists("/permission-fixture/child");
+        const result = await canonicalizeLocalPathAsFarAsExists("/permission-fixture/child");
         expect(result).toMatchObject({
           status: "error",
           error: { _tag: "FileSystemOperationFailed", code },
@@ -21,6 +26,20 @@ describe("filesystem operational Results", () => {
       } finally {
         realpath.mockRestore();
       }
+    }
+  });
+
+  it("stops at a symlink cycle that passes through a missing directory", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lilac-fs-symlink-cycle-"));
+    try {
+      await symlink("missing/../cycle", path.join(root, "cycle"));
+      const result = await canonicalizeLocalPathAsFarAsExists(path.join(root, "cycle", "file"));
+      expect(result).toMatchObject({
+        status: "error",
+        error: { _tag: "FileSystemOperationFailed", code: "ELOOP" },
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

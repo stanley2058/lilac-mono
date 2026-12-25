@@ -4,7 +4,7 @@ import { redactLiteralSecrets, REDACTION_PLACEHOLDER } from "./literal-redactor"
 export { redactLiteralSecrets } from "./literal-redactor";
 
 const SENSITIVE_PREVIEW_KEY =
-  /^(?:authorization|access|refresh|code|pkceverifier|pem|keypath)$|(?:apikey|token|secret|password|passphrase|privatekey|privatekeypem|cookie|credentials?)$/;
+  /^(?:access|refresh|code|pkceverifier|pem|keypath)$|(?:authorization|apikey|token|secret|password|passphrase|privatekey|privatekeypem|cookie|credentials?)$/;
 
 /** Whether a log preview must mask the value stored under this object key. */
 export function isSensitivePreviewKey(key: string): boolean {

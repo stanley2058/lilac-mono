@@ -15,6 +15,7 @@ import {
 } from "@stanley2058/lilac-utils/runtime-error-format";
 import { formatRemoteDisplayPath, parseSshCwdTarget } from "./ssh/ssh-cwd";
 import { bashInputSchema } from "./bash";
+import { isSensitiveField } from "./tool-failure-logging";
 import { redactSecrets } from "@stanley2058/lilac-tool-results/secret-redaction";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
@@ -341,7 +342,17 @@ export function formatToolArgsForDisplayWithSpecs(
   }
   if (maxLength !== undefined) {
     const serialized = Result.try({
-      try: () => JSON.stringify(value),
+      try: () =>
+        // Works on single values, because web clients parse the label's JSON.
+        JSON.stringify(value, function (this: object, key, nested) {
+          if (typeof nested === "boolean" || nested === null) return nested;
+          if (isSensitiveField(this, key)) return "<redacted>";
+          if (typeof nested === "string") return redactSecrets(nested);
+          if (typeof nested !== "object" || Array.isArray(nested)) return nested;
+          return Object.fromEntries(
+            Object.entries(nested).map(([name, field]) => [redactSecrets(name), field]),
+          );
+        }),
       catch: captureRuntimeError,
     });
     if (serialized.isErr()) {

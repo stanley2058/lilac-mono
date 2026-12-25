@@ -113,3 +113,61 @@ test("a bash activity label never shows a secret from the command", () => {
   expect(label).toStartWith("bash ");
   expect(label).not.toContain("ghp_aaaa");
 });
+
+test("an activity label never shows a secret from the arguments of another tool", () => {
+  const token = `ghp_${"a".repeat(36)}`;
+  const label = (toolName: string, args: unknown) =>
+    nativeToolActivityLabel({ toolName, event: { args } });
+  const edit = label("edit_file", { path: ".env", newText: `API_TOKEN=${token}\nMODE="dev"` });
+  expect(edit).not.toContain("ghp_");
+  expect(JSON.parse(edit.slice("edit_file ".length))).toEqual({
+    path: ".env",
+    newText: 'API_TOKEN=<redacted>\nMODE="dev"',
+  });
+  const headers = { authorization: `Bearer ${"b".repeat(20)}` };
+  expect(label("custom", { url: "https://example.com", headers })).toBe(
+    'custom {"url":"https://example.com","headers":{"authorization":"<redacted>"}}',
+  );
+  for (const name of ["Proxy-Authorization", "X-Authorization", "AUTHORIZATION"]) {
+    expect(label("custom", { headers: { [name]: "Basic dXNlcjpwYXNzd29yZA==" } })).toBe(
+      `custom {"headers":{"${name}":"<redacted>"}}`,
+    );
+  }
+  expect(label("custom", { list: [{ [`API_KEY=${token}`]: 1 }] })).toBe(
+    'custom {"list":[{"API_KEY=<redacted>":1}]}',
+  );
+  expect(label("custom", { refresh: true, token: null })).toBe(
+    'custom {"refresh":true,"token":null}',
+  );
+  const patchText = `*** Begin Patch\n*** Add File: .env\n+KEY=${token}\n*** End Patch`;
+  expect(label("apply_patch", { patchText })).not.toContain("ghp_");
+  const padded = { text: `${"x".repeat(8170)} ${token}` };
+  expect(label("custom", padded)).not.toContain("ghp_");
+});
+
+test("result previews keep error codes and mark only real cycles", () => {
+  const shared = { k: 1 };
+  const cyclic: Record<string, unknown> = { items: [] };
+  (cyclic["items"] as unknown[]).push(cyclic);
+  const cases: readonly (readonly [unknown, unknown])[] = [
+    [
+      { success: false, error: { code: "HASH_MISMATCH", message: "changed" } },
+      { success: false, error: { code: "HASH_MISMATCH", message: "changed" } },
+    ],
+    [
+      { a: shared, b: [shared], c: shared },
+      { a: { k: 1 }, b: [{ k: 1 }], c: { k: 1 } },
+    ],
+    [
+      { state: "closed", code: "x" },
+      { state: "closed", code: "x" },
+    ],
+    [cyclic, { items: ["<circular>"] }],
+    [
+      { code: "abc", state: "s", pkceVerifier: "v" },
+      { code: "<redacted>", state: "s", pkceVerifier: "<redacted>" },
+    ],
+  ];
+  for (const [value, expected] of cases)
+    expect(JSON.parse(activityResult("edit_file", value).output!)).toEqual(expected);
+});

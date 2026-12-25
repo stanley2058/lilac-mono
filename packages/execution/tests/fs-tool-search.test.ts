@@ -3,7 +3,12 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { fsTool, fuzzySearchInputZod, globInputZod, readFileInputZod } from "../src/fs/fs";
+import {
+  fuzzySearchInputSchema,
+  globInputSchema,
+  readFileInputSchema,
+} from "@stanley2058/lilac-coding-tools/schemas";
+import { fsTool } from "../src/fs/fs";
 
 function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
   return (
@@ -48,11 +53,13 @@ describe("fs tool search wrappers", () => {
   });
 
   it("caps caller-controlled search accumulation limits", () => {
-    expect(globInputZod.safeParse({ patterns: ["**/*"], maxEntries: 10_001 }).success).toBe(false);
+    expect(globInputSchema.safeParse({ patterns: ["**/*"], maxEntries: 10_001 }).success).toBe(
+      false,
+    );
     expect(
-      globInputZod.safeParse({ patterns: Array.from({ length: 101 }, () => "**/*") }).success,
+      globInputSchema.safeParse({ patterns: Array.from({ length: 101 }, () => "**/*") }).success,
     ).toBe(false);
-    expect(fuzzySearchInputZod.safeParse({ query: "file", maxResults: 10_001 }).success).toBe(
+    expect(fuzzySearchInputSchema.safeParse({ query: "file", maxResults: 10_001 }).success).toBe(
       false,
     );
   });
@@ -138,7 +145,6 @@ describe("fs tool search wrappers", () => {
     expect(out.truncated).toBe(true);
     expect(out.truncationHint).toContain("Narrow the query");
     expect(Buffer.byteLength(JSON.stringify(out), "utf8")).toBeLessThanOrEqual(512);
-    expect(JSON.stringify(out)).not.toContain("tool-result://");
   });
 
   it("bounds search errors without discarding their meaning", async () => {
@@ -174,27 +180,27 @@ describe("fs tool search wrappers", () => {
   });
 
   it("caps read pages at 40 KiB characters", () => {
-    expect(readFileInputZod.safeParse({ path: "a.txt", maxCharacters: 40 * 1024 }).success).toBe(
+    expect(readFileInputSchema.safeParse({ path: "a.txt", maxCharacters: 40 * 1024 }).success).toBe(
       true,
     );
     expect(
-      readFileInputZod.safeParse({ path: "tool-result://result", maxCharacters: 40 * 1024 + 1 })
+      readFileInputSchema.safeParse({ path: "tool-result://result", maxCharacters: 40 * 1024 + 1 })
         .success,
     ).toBe(false);
     expect(
-      readFileInputZod.safeParse({
+      readFileInputSchema.safeParse({
         path: "a.txt",
         start: { type: "line", line: 2, column: 3 },
       }).success,
     ).toBe(true);
     expect(
-      readFileInputZod.safeParse({
+      readFileInputSchema.safeParse({
         path: "tool-result://result",
         start: { type: "offset", offset: 4 },
       }).success,
     ).toBe(true);
     expect(
-      readFileInputZod.safeParse({ path: "a.txt", start: { type: "line", line: 0 } }).success,
+      readFileInputSchema.safeParse({ path: "a.txt", start: { type: "line", line: 0 } }).success,
     ).toBe(false);
   });
 

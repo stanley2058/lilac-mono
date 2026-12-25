@@ -13,7 +13,6 @@ export async function remoteApplyPatch(params: {
   host: string;
   cwd: string;
   patchText: string;
-  timeoutMs?: number;
   signal?: AbortSignal;
   dangerouslyAllow?: boolean;
 }): Promise<{ ok: true; output: string } | { ok: false; error: string }> {
@@ -25,7 +24,7 @@ export async function remoteApplyPatch(params: {
   const created = await createRemoteFileSystemHost({
     host: params.host,
     denyPaths,
-    timeoutMs: params.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
     signal: params.signal,
   });
   if (created.isErr()) return { ok: false, error: created.error.message };

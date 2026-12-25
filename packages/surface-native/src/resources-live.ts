@@ -314,15 +314,14 @@ export class NativeLiveFileService {
             result.mapError(() => nativeFailure("not-found", "File is missing or unreadable")),
           ),
         );
-        if (!read.ok)
+        if (!read.success)
           return Result.err(nativeFailure("not-found", "File is missing or unreadable"));
-        const bytes = Buffer.from(read.base64, "base64");
-        if (bytes.byteLength > RESOURCE_MAX_BYTES)
+        if (read.bytes.byteLength > RESOURCE_MAX_BYTES)
           return Result.err(nativeFailure("invalid", "File exceeds the preview size limit"));
         yield* this.dependencies.native.readPublishedPath(actorId, pathId);
         return Result.ok({
-          bytes,
-          byteLength: read.totalBytes ?? bytes.byteLength,
+          bytes: read.bytes,
+          byteLength: read.totalBytes ?? read.bytes.byteLength,
           filename: basename(reference.path),
           mediaType: inferMimeTypeFromFilename(reference.path),
         });

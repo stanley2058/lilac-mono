@@ -6,11 +6,10 @@ import { StringDecoder } from "node:string_decoder";
 import { Result, type Result as ResultType } from "better-result";
 
 import { captureFilesystemOperation, type FileSystemOperationFailed } from "./filesystem-operation";
-import { HASHLINE_MAX_LINE_CHARS } from "./hashline";
 import { withRegularFile } from "./regular-file";
+import { createTextWindowTracker } from "./text-window-tracker";
 
 const BUFFERED_LINE_READ_MAX_BYTES = 16 * 1024 * 1024;
-const BUFFERED_LINE_ARRAY_MAX_UTF16 = 64 * 1024;
 
 /** Positions count Unicode code points after CRLF normalization, and lines are numbered from 1. */
 export type TextScanRequest = {
@@ -51,128 +50,9 @@ export async function scanLocalTextFile(
   request: TextScanRequest,
 ): Promise<ResultType<TextScan, FileSystemOperationFailed>> {
   const { start } = request;
-  const requestedStartLine = start.type === "line" ? start.line : 1;
-  const requestedStartColumn = start.type === "line" ? start.column : 0;
-  const requestedStartOffset = start.type === "offset" ? start.offset : undefined;
-  const requestedMaxLines = request.maxLines;
-  const storedLineLimit = request.maxCharacters + 2;
-  const storedCharacterLimit = request.maxCharacters + 1;
-  const windowLines: string[] = [];
   const decoder = new StringDecoder("utf8");
   const hasher = createHash("sha256");
-  let lineNumber = 1;
-  let selectedLineCount = 0;
-  let storedCharacters = 0;
-  let currentLine = "";
-  let currentLineCharacters = 0;
-  let currentLineUtf16Length = 0;
-  let firstSelectedLineCharacters = 0;
-  let sourceOffset = 0;
-  let offsetStartLine: number | undefined;
-  let offsetStartColumn: number | undefined;
-  let normalizedStartOffset: number | undefined;
-  let selectedNextLineOffset: number | undefined;
-  let hashlineOverflow: { line: number; length: number } | undefined;
-
-  const resolveOffsetStart = () => {
-    if (
-      requestedStartOffset === undefined ||
-      offsetStartLine !== undefined ||
-      sourceOffset < requestedStartOffset
-    ) {
-      return;
-    }
-    offsetStartLine = lineNumber;
-    offsetStartColumn = currentLineCharacters;
-    normalizedStartOffset = sourceOffset;
-  };
-
-  const isCurrentLineSelected = () => {
-    if (start.type === "line") {
-      return (
-        lineNumber >= requestedStartLine && lineNumber < requestedStartLine + requestedMaxLines
-      );
-    }
-    return (
-      offsetStartLine !== undefined &&
-      lineNumber >= offsetStartLine &&
-      lineNumber < offsetStartLine + requestedMaxLines
-    );
-  };
-
-  const finishLine = (hasNewline: boolean) => {
-    resolveOffsetStart();
-    if (isCurrentLineSelected()) {
-      if (selectedLineCount === 0) firstSelectedLineCharacters = currentLineCharacters;
-      if (!hashlineOverflow && currentLineUtf16Length > HASHLINE_MAX_LINE_CHARS) {
-        hashlineOverflow = { line: lineNumber, length: currentLineUtf16Length };
-      }
-      if (windowLines.length < storedLineLimit) windowLines.push(currentLine);
-      selectedLineCount++;
-      if (hasNewline) selectedNextLineOffset = sourceOffset + 1;
-    }
-    currentLine = "";
-    currentLineCharacters = 0;
-    currentLineUtf16Length = 0;
-  };
-
-  let pendingCR = false;
-  const consumeText = (input: string, final = false) => {
-    const combined = (pendingCR ? "\r" : "") + input;
-    pendingCR = !final && combined.endsWith("\r");
-    const text = (pendingCR ? combined.slice(0, -1) : combined).replace(/\r\n/g, "\n");
-    for (const character of text) {
-      if (character === "\n") {
-        finishLine(true);
-        sourceOffset++;
-        lineNumber++;
-        continue;
-      }
-
-      resolveOffsetStart();
-      currentLineCharacters++;
-      currentLineUtf16Length += character.length;
-      if (
-        isCurrentLineSelected() &&
-        (start.type === "offset" ||
-          lineNumber !== requestedStartLine ||
-          currentLineCharacters > requestedStartColumn) &&
-        storedCharacters < storedCharacterLimit
-      ) {
-        currentLine += character;
-        storedCharacters++;
-      }
-      sourceOffset++;
-    }
-  };
-
-  const consumeBufferedLine = (bytes: Buffer, hasNewline = false) => {
-    if (!isCurrentLineSelected()) return;
-
-    const decoded = bytes.toString("utf8");
-    const text = hasNewline ? decoded.replace(/\r$/, "") : decoded;
-    currentLineUtf16Length = text.length;
-    const remainingCharacters = Math.max(0, storedCharacterLimit - storedCharacters);
-    const contentStart = lineNumber === requestedStartLine ? requestedStartColumn : 0;
-    if (text.length <= BUFFERED_LINE_ARRAY_MAX_UTF16) {
-      const characters = Array.from(text);
-      currentLineCharacters = characters.length;
-      const stored = characters.slice(contentStart, contentStart + remainingCharacters);
-      currentLine = stored.join("");
-      storedCharacters += stored.length;
-      return;
-    }
-
-    const stored: string[] = [];
-    for (const character of text) {
-      if (currentLineCharacters >= contentStart && stored.length < remainingCharacters) {
-        stored.push(character);
-      }
-      currentLineCharacters++;
-    }
-    currentLine = stored.join("");
-    storedCharacters += stored.length;
-  };
+  const tracker = createTextWindowTracker(request);
 
   const consumeBufferedFile = (bytes: Buffer) => {
     hasher.update(bytes);
@@ -182,14 +62,12 @@ export async function scanLocalTextFile(
     while (true) {
       const newline = bytes.indexOf(0x0a, lineStart);
       if (newline === -1) {
-        consumeBufferedLine(bytes.subarray(lineStart));
-        finishLine(false);
+        tracker.consumeBufferedLine(bytes.subarray(lineStart));
         return;
       }
 
-      consumeBufferedLine(bytes.subarray(lineStart, newline), true);
-      finishLine(true);
-      lineNumber++;
+      tracker.consumeBufferedLine(bytes.subarray(lineStart, newline), true);
+      tracker.endLine();
       lineStart = newline + 1;
     }
   };
@@ -199,18 +77,17 @@ export async function scanLocalTextFile(
     while (offset < bytes.length) {
       const newline = bytes.indexOf(0x0a, offset);
       const end = newline === -1 ? bytes.length : newline + 1;
-      if (isCurrentLineSelected()) {
-        consumeText(decoder.write(bytes.subarray(offset, end)));
+      if (tracker.isCurrentLineSelected()) {
+        tracker.consumeText(decoder.write(bytes.subarray(offset, end)));
       } else if (newline !== -1) {
-        finishLine(true);
-        lineNumber++;
+        tracker.endLine();
       }
       offset = end;
     }
   };
   const consumeStreamBytes = (bytes: Buffer) => {
     if (start.type === "line") return consumeLineBytes(bytes);
-    consumeText(decoder.write(bytes));
+    tracker.consumeText(decoder.write(bytes));
   };
   const bufferedChunks: Buffer[] = [];
   let bufferedBytes = 0;
@@ -267,27 +144,10 @@ export async function scanLocalTextFile(
         ? bufferedChunks[0]!
         : Buffer.concat(bufferedChunks, bufferedBytes);
     consumeBufferedFile(bytes);
-  } else {
-    consumeText(decoder.end(), true);
-    if (start.type === "offset" && offsetStartLine === undefined) {
-      offsetStartLine = lineNumber;
-      offsetStartColumn = currentLineCharacters;
-      normalizedStartOffset = sourceOffset;
-    }
-    finishLine(false);
   }
 
   return Result.ok({
     fileHash: hasher.digest("hex"),
-    windowLines,
-    totalLines: lineNumber,
-    selectedLineCount,
-    firstSelectedLineCharacters,
-    offsetStartLine,
-    offsetStartColumn,
-    normalizedStartOffset,
-    selectedNextLineOffset,
-    sourceOffset,
-    hashlineOverflow,
+    ...tracker.finish(streamingText ? decoder.end() : ""),
   });
 }

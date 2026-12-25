@@ -208,7 +208,9 @@ function readCommandOutput(
   });
 }
 
-function waitForCommandExit(exit: Promise<number>): Promise<ResultType<number, SshCommandError>> {
+export function waitForCommandExit(
+  exit: Promise<number>,
+): Promise<ResultType<number, SshCommandError>> {
   return captureToolPromise({
     run: () => exit,
     fallback: "Opaque SSH exit wait failure",

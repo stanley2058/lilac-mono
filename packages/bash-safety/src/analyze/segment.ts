@@ -16,6 +16,7 @@ import {
   GLOB_EXPANSION_MARKER,
   getBasename,
   hasDynamicExpansion,
+  hasUnknownPathRoot,
   normalizeCommandToken,
   stripExpansionMarkers,
   stripEnvAssignmentsWithInfo,
@@ -45,17 +46,60 @@ const COMMAND_PREFIX_KEYWORDS = new Set([
   "until",
   "!",
 ]);
-export const COMMAND_EXECUTION_WRAPPERS = new Set([
-  "builtin",
-  "chrt",
-  "exec",
-  "ionice",
-  "nice",
-  "nohup",
-  "setsid",
-  "stdbuf",
-  "time",
-  "timeout",
+type ExecutionWrapper = {
+  /** Options that take the next token as their value. */
+  readonly value?: RegExp;
+  /** Options that are complete in one token. */
+  readonly flag?: RegExp;
+  readonly hasOperand?: boolean;
+};
+
+/**
+ * Commands that run their arguments as a command. An option that is not listed here, such as
+ * `--help` or `chrt --pid`, means that the wrapper runs nothing or that its syntax is unknown.
+ */
+const EXECUTION_WRAPPERS = new Map<string, ExecutionWrapper>([
+  ["builtin", {}],
+  [
+    "chrt",
+    {
+      value: /^(?:-[abdefimoRrv]*[TPD]|--sched-(?:runtime|period|deadline))$/u,
+      flag: /^(?:-[abdefimoRrv]+$|-[abdefimoRrv]*[TPD].|--sched-(?:runtime|period|deadline)=|--(?:all-tasks|max|verbose|batch|deadline|ext|fifo|idle|other|rr|reset-on-fork)$)/u,
+    },
+  ],
+  ["exec", { value: /^-a$/u, flag: /^-[cl]+$/u }],
+  [
+    "ionice",
+    {
+      value: /^(?:-[cnpPu]|--(?:class|classdata|pid|pgid|uid))$/u,
+      flag: /^(?:-t$|--ignore$|-[cnpPu].|--(?:class|classdata|pid|pgid|uid)=)/u,
+    },
+  ],
+  ["nice", { value: /^(?:-n|--adjustment)$/u, flag: /^(?:-n.|-\d+$|--adjustment=)/u }],
+  ["nohup", {}],
+  ["setsid", { flag: /^(?:-[cfw]+|--ctty|--fork|--wait)$/u }],
+  [
+    "stdbuf",
+    {
+      value: /^(?:-[ioe]|--(?:input|output|error))$/u,
+      flag: /^(?:-[ioe].|--(?:input|output|error)=)/u,
+    },
+  ],
+  [
+    "time",
+    {
+      value: /^(?:-[fo]|--(?:format|output))$/u,
+      flag: /^(?:-[fo].|-[apqv]+$|--(?:format|output)=)/u,
+    },
+  ],
+  [
+    "timeout",
+    {
+      value: /^(?:-[ks]|--(?:kill-after|signal))$/u,
+      flag: /^(?:-[ks].|--(?:kill-after|signal)=|--(?:foreground|preserve-status|verbose)$)/u,
+      hasOperand: true,
+    },
+  ],
 ]);
 const SENSITIVE_TOKEN_PATTERNS: Array<{ re: RegExp; reason: string }> = [
   { re: /private-keys-v1\.d\b/i, reason: "access to GPG private keys" },
@@ -193,25 +237,16 @@ export function analyzeSegment(
     return analyzeSensitiveTokens(stripped.map(stripExpansionMarkers));
   }
 
-  if (hasDynamicCommandHead(stripped)) {
+  const commandIndex = commandTokenIndex(stripped);
+  if (hasDynamicExpansion(stripped[commandIndex] ?? "")) {
     return null;
   }
 
-  const commandIndex = commandTokenIndex(stripped);
   const staticTokens = stripped.map(stripExpansionMarkers);
   const staticCommandIndex = commandTokenIndex(staticTokens);
   const executableTokens = stripped.slice(commandIndex);
-  const normalizedExecutable = normalizeCommandToken(
-    stripExpansionMarkers(executableTokens[0] ?? ""),
-  );
-  if (COMMAND_EXECUTION_WRAPPERS.has(normalizedExecutable)) {
-    const wrappedCommand = unwrapStaticExecutionWrapper(executableTokens);
-    if (!wrappedCommand) {
-      return null;
-    }
-    if (wrappedCommand.length === 0) {
-      return null;
-    }
+  const wrappedCommand = unwrapExecutionWrapper(executableTokens);
+  if (wrappedCommand) {
     return analyzeSegment(wrappedCommand, { ...options, effectiveCwd: commandEffectiveCwd });
   }
 
@@ -343,12 +378,15 @@ export function analyzeSegment(
     }
 
     const rmResult = hasRecursiveFlag(stripped)
-      ? analyzeRm(staticTokens, {
-          cwd: cwdForRm,
-          originalCwd,
-          paranoid: options.paranoidRm,
-          allowTmpdirVar,
-        })
+      ? analyzeRm(
+          stripped.filter((token) => !hasUnknownPathRoot(token)).map(stripExpansionMarkers),
+          {
+            cwd: cwdForRm,
+            originalCwd,
+            paranoid: options.paranoidRm,
+            allowTmpdirVar,
+          },
+        )
       : null;
 
     if (rmResult) {
@@ -435,27 +473,6 @@ function resolveChildCwd(
   return base ? resolve(base, childCwd) : null;
 }
 
-function hasDynamicCommandHead(tokens: readonly string[]): boolean {
-  let commandIndex = commandTokenIndex(tokens);
-
-  let commandToken = tokens[commandIndex];
-  let wrapper = commandToken ? normalizeCommandToken(commandToken) : "";
-  while (commandToken && COMMAND_EXECUTION_WRAPPERS.has(wrapper)) {
-    commandIndex++;
-    while (tokens[commandIndex]?.startsWith("-")) {
-      if (wrapper === "exec" && tokens[commandIndex] === "-a") {
-        commandIndex += 2;
-      } else {
-        commandIndex++;
-      }
-    }
-    commandToken = tokens[commandIndex];
-    wrapper = commandToken ? normalizeCommandToken(commandToken) : "";
-  }
-
-  return commandToken ? hasDynamicExpansion(commandToken) : false;
-}
-
 function commandTokenIndex(tokens: readonly string[]): number {
   let commandIndex = 0;
   while (COMMAND_PREFIX_KEYWORDS.has(tokens[commandIndex] ?? "")) commandIndex++;
@@ -527,320 +544,31 @@ function extractCompgenCommand(tokens: readonly string[]): EvaluatorPayload | nu
   return result;
 }
 
-export function unwrapStaticExecutionWrapper(tokens: readonly string[]): string[] | null {
-  const wrapper = normalizeCommandToken(tokens[0] ?? "");
+/**
+ * Returns the tokens of the command that a wrapper such as `timeout` runs, which are empty when it
+ * runs none. Returns undefined when the tokens do not start with a wrapper.
+ */
+export function unwrapExecutionWrapper(tokens: readonly string[]): string[] | undefined {
+  const name = normalizeCommandToken(stripExpansionMarkers(tokens[0] ?? ""));
+  const wrapper = EXECUTION_WRAPPERS.get(name);
+  if (!wrapper) return undefined;
 
-  if (wrapper === "builtin") {
-    if (tokens[1] === "--") return tokens.slice(2);
-    return tokens[1]?.startsWith("-") ? null : tokens.slice(1);
-  }
-
-  if (wrapper === "chrt") {
-    return unwrapChrt(tokens);
-  }
-
-  if (wrapper === "exec") {
-    let i = 1;
-    while (i < tokens.length) {
-      const token = tokens[i];
-      if (token === "--") return tokens.slice(i + 1);
-      if (token === "-a") {
-        if (!tokens[i + 1]) return null;
-        i += 2;
-        continue;
-      }
-      if (token && /^-[cl]+$/u.test(token)) {
-        i++;
-        continue;
-      }
-      if (token?.startsWith("-")) {
-        return null;
-      }
-      break;
-    }
-    return tokens.slice(i);
-  }
-
-  if (wrapper === "ionice") {
-    return unwrapIonice(tokens);
-  }
-
-  if (wrapper === "nice") {
-    let i = 1;
-    while (i < tokens.length) {
-      const token = tokens[i];
-      switch (true) {
-        case token === "-n" || token === "--adjustment":
-          if (!tokens[i + 1]) return null;
-          i += 2;
-          continue;
-        case token?.startsWith("--adjustment=") ||
-          /^-n.+$/u.test(token ?? "") ||
-          /^-\d+$/u.test(token ?? ""):
-          i++;
-          continue;
-        case token === "--":
-          return tokens.slice(i + 1);
-        case token?.startsWith("-"):
-          return null;
-        default:
-          break;
-      }
-      break;
-    }
-    return tokens.slice(i);
-  }
-
-  if (wrapper === "nohup") {
-    if (tokens[1] === "--") return tokens.slice(2);
-    if (tokens[1] === "--help" || tokens[1] === "--version") return [];
-    return tokens[1]?.startsWith("-") ? null : tokens.slice(1);
-  }
-
-  if (wrapper === "setsid") {
-    let i = 1;
-    while (i < tokens.length) {
-      const token = tokens[i];
-      if (token === "--") return tokens.slice(i + 1);
-      if (token === "-h" || token === "--help" || token === "-V" || token === "--version") {
-        return [];
-      }
-      if (
-        token === "--ctty" ||
-        token === "--fork" ||
-        token === "--wait" ||
-        (token !== undefined && /^-[cfw]+$/u.test(token))
-      ) {
-        i++;
-        continue;
-      }
-      if (token?.startsWith("-")) {
-        return null;
-      }
-      break;
-    }
-    return tokens.slice(i);
-  }
-
-  if (wrapper === "stdbuf") {
-    let i = 1;
-    while (i < tokens.length) {
-      const token = tokens[i];
-      if (token === "--") return tokens.slice(i + 1);
-      if (token === "--help" || token === "--version") return [];
-      if (["-i", "-o", "-e", "--input", "--output", "--error"].includes(token ?? "")) {
-        if (!tokens[i + 1]) return null;
-        i += 2;
-        continue;
-      }
-      if (
-        token?.startsWith("--input=") ||
-        token?.startsWith("--output=") ||
-        token?.startsWith("--error=") ||
-        /^-[ioe].+$/u.test(token ?? "")
-      ) {
-        i++;
-        continue;
-      }
-      if (token?.startsWith("-")) {
-        return null;
-      }
-      break;
-    }
-    return tokens.slice(i);
-  }
-
-  if (wrapper === "time") {
-    let i = 1;
-    while (i < tokens.length) {
-      const token = tokens[i];
-      if (token === "--") return tokens.slice(i + 1);
-      if (token === "--help" || token === "--version") return [];
-      switch (true) {
-        case token === "-f" || token === "--format" || token === "-o" || token === "--output":
-          if (!tokens[i + 1]) return null;
-          i += 2;
-          continue;
-        case token?.startsWith("--format=") ||
-          token?.startsWith("--output=") ||
-          /^-[fo].+$/u.test(token ?? "") ||
-          /^-[apqv]+$/u.test(token ?? ""):
-          i++;
-          continue;
-        case token?.startsWith("-"):
-          return null;
-        default:
-          break;
-      }
-      break;
-    }
-    return tokens.slice(i);
-  }
-
-  if (wrapper === "timeout") {
-    let i = 1;
-    while (i < tokens.length) {
-      const token = tokens[i];
-      switch (true) {
-        case token === "-k" || token === "--kill-after" || token === "-s" || token === "--signal":
-          if (!tokens[i + 1]) return null;
-          i += 2;
-          continue;
-        case token?.startsWith("--kill-after=") ||
-          token?.startsWith("--signal=") ||
-          /^-[ks].+$/u.test(token ?? ""):
-          i++;
-          continue;
-        case token === "--":
-          i++;
-          break;
-        case token === "--foreground" || token === "--preserve-status" || token === "--verbose":
-          i++;
-          continue;
-        case token === "--help" || token === "--version":
-          return [];
-        case token?.startsWith("-"):
-          return null;
-        default:
-          break;
-      }
-      break;
-    }
-    if (!tokens[i]) return null;
-    return tokens.slice(i + 1);
-  }
-
-  return null;
-}
-
-function unwrapIonice(tokens: readonly string[]): string[] | null {
   let i = 1;
-  while (i < tokens.length) {
-    const token = tokens[i];
-    if (token === "--") return tokens.slice(i + 1);
-    if (token === "-h" || token === "--help" || token === "-V" || token === "--version") {
-      return [];
-    }
-    if (token === "-t" || token === "--ignore") {
-      i++;
-      continue;
-    }
-    if (
-      ["-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"].includes(
-        token ?? "",
-      )
-    ) {
-      if (!tokens[i + 1]) return null;
-      i += 2;
-      continue;
-    }
-    if (
-      token?.startsWith("--class=") ||
-      token?.startsWith("--classdata=") ||
-      token?.startsWith("--pid=") ||
-      token?.startsWith("--pgid=") ||
-      token?.startsWith("--uid=") ||
-      /^-[cnpPu].+$/u.test(token ?? "")
-    ) {
-      i++;
-      continue;
-    }
-    if (token?.startsWith("-")) {
-      return null;
-    }
-    break;
-  }
-  return tokens.slice(i);
-}
-
-function unwrapChrt(tokens: readonly string[]): string[] | null {
-  let i = 1;
-  let processMode = false;
-  while (i < tokens.length) {
-    const token = tokens[i];
+  for (; tokens[i]?.startsWith("-"); i++) {
+    const token = tokens[i] ?? "";
     if (token === "--") {
       i++;
       break;
     }
-    if (token === "-h" || token === "--help" || token === "-V" || token === "--version") {
-      return [];
-    }
-    const groupedValueOption = token?.match(/^-[abdefimopRrv]*([TPD])(.*)$/u);
-    if (groupedValueOption) {
-      if (token?.includes("p")) processMode = true;
-      if (!groupedValueOption[2] && !tokens[i + 1]) return null;
-      i += groupedValueOption[2] ? 1 : 2;
-      continue;
-    }
-    if (token !== undefined && /^-[abdefimopRrv]+$/u.test(token)) {
-      if (token.includes("p")) processMode = true;
+    if (wrapper.value?.test(token)) {
       i++;
       continue;
     }
-    if (token === "-p" || token === "--pid") {
-      processMode = true;
-      i++;
-      continue;
-    }
-    if (
-      [
-        "-a",
-        "--all-tasks",
-        "-m",
-        "--max",
-        "-v",
-        "--verbose",
-        "-b",
-        "--batch",
-        "-d",
-        "--deadline",
-        "-e",
-        "--ext",
-        "-f",
-        "--fifo",
-        "-i",
-        "--idle",
-        "-o",
-        "--other",
-        "-r",
-        "--rr",
-        "-R",
-        "--reset-on-fork",
-      ].includes(token ?? "")
-    ) {
-      i++;
-      continue;
-    }
-    if (
-      ["-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline"].includes(
-        token ?? "",
-      )
-    ) {
-      if (!tokens[i + 1]) return null;
-      i += 2;
-      continue;
-    }
-    if (
-      token?.startsWith("--sched-runtime=") ||
-      token?.startsWith("--sched-period=") ||
-      token?.startsWith("--sched-deadline=") ||
-      /^-[TPD].+$/u.test(token ?? "")
-    ) {
-      i++;
-      continue;
-    }
-    if (token?.startsWith("-")) {
-      return null;
-    }
-    break;
+    if (!wrapper.flag?.test(token)) return [];
   }
-
-  if (processMode) return [];
-  const firstPositional = tokens[i];
-  if (!firstPositional) return null;
-  if (/^[+-]?\d+$/u.test(firstPositional)) {
-    return tokens[i + 1] ? tokens.slice(i + 1) : null;
-  }
+  if (wrapper.hasOperand) i++;
+  // The priority of chrt is optional.
+  if (name === "chrt" && /^[+-]?\d+$/u.test(tokens[i] ?? "")) i++;
   return tokens.slice(i);
 }
 

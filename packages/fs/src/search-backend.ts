@@ -56,6 +56,8 @@ export type SearchBackend = {
     cwd: string;
     patterns: readonly string[];
     maxEntries: number;
+    /** The caller also needs the type and size of each entry. */
+    withStats: boolean;
     denyPaths: readonly string[];
     dangerouslyAllow: boolean;
     signal?: AbortSignal;

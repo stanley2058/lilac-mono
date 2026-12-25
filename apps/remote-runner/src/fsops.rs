@@ -70,10 +70,13 @@ pub fn lexical_resolve(path: &Path) -> PathBuf {
     resolved
 }
 
+const MAX_FOLLOWED_SYMLINKS: u32 = 40;
+
 /// Port of `canonicalizeLocalPathAsFarAsExists` in `packages/fs/src/node-host.ts`.
 pub fn canonicalize_as_far_as_exists(input: &str) -> Result<String, FsError> {
     let mut current = lexical_resolve(Path::new(input));
     let mut missing: Vec<std::ffi::OsString> = Vec::new();
+    let mut followed_symlinks = 0;
     let finish = |base: &Path, missing: &[std::ffi::OsString]| {
         let mut joined = base.to_path_buf();
         for segment in missing {
@@ -91,6 +94,14 @@ pub fn canonicalize_as_far_as_exists(input: &str) -> Result<String, FsError> {
         }
         match fs::symlink_metadata(&current) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
+                followed_symlinks += 1;
+                if followed_symlinks > MAX_FOLLOWED_SYMLINKS {
+                    return Err(FsError::from_io(
+                        &std::io::Error::from_raw_os_error(nix::errno::Errno::ELOOP as i32),
+                        "realpath",
+                        Path::new(input),
+                    ));
+                }
                 let target = fs::read_link(&current)
                     .map_err(|error| FsError::from_io(&error, "readlink", &current))?;
                 current = if target.is_absolute() {

@@ -184,6 +184,18 @@ fn rejects_an_unknown_request() {
     assert!(stderr.contains("invalid request"), "{stderr}");
 }
 
+#[test]
+fn canonicalize_stops_at_a_symlink_cycle_through_a_missing_directory() {
+    let dir = tempdir();
+    std::os::unix::fs::symlink("missing/../cycle", dir.join("cycle")).unwrap();
+    let path = dir.join("cycle").join("file");
+    let (child, stdin) =
+        start(serde_json::json!({ "op": "canonicalize_as_far_as_exists", "path": path }));
+    let (_, stdout, _) = finish(child);
+    drop(stdin);
+    assert!(stdout.contains("ELOOP"), "{stdout}");
+}
+
 fn tempdir() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "lilac-remote-test-{}-{}",
