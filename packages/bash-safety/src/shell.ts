@@ -40,6 +40,18 @@ export function stripExpansionMarkers(token: string): string {
   return result;
 }
 
+/**
+ * True when the value of a leading expansion decides where the path is. `$dir/*` and `$dir/.*` are
+ * false, because an empty value makes them select what is in `/`. `$HOME` and `$TMPDIR` keep their
+ * names and so do not match. The command itself shows where `{/etc,b}` is.
+ */
+export function hasUnknownPathRoot(token: string): boolean {
+  if (!token.startsWith(DYNAMIC_EXPANSION_MARKER)) return false;
+  if (token.startsWith(BRACE_EXPANSION_MARKER)) return false;
+  const path = stripExpansionMarkers(token.replaceAll(GLOB_EXPANSION_MARKER, "*"));
+  return !/^\/[/.]*[*?][/.*?]*$/u.test(path.replace(/\[[^\]]*\]/gu, "*"));
+}
+
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 function parseEnvAssignment(token: string): { name: string; value: string } | null {

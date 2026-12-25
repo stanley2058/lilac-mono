@@ -16,6 +16,7 @@ import {
   GLOB_EXPANSION_MARKER,
   getBasename,
   hasDynamicExpansion,
+  hasUnknownPathRoot,
   normalizeCommandToken,
   stripExpansionMarkers,
   stripEnvAssignmentsWithInfo,
@@ -343,12 +344,15 @@ export function analyzeSegment(
     }
 
     const rmResult = hasRecursiveFlag(stripped)
-      ? analyzeRm(staticTokens, {
-          cwd: cwdForRm,
-          originalCwd,
-          paranoid: options.paranoidRm,
-          allowTmpdirVar,
-        })
+      ? analyzeRm(
+          stripped.filter((token) => !hasUnknownPathRoot(token)).map(stripExpansionMarkers),
+          {
+            cwd: cwdForRm,
+            originalCwd,
+            paranoid: options.paranoidRm,
+            allowTmpdirVar,
+          },
+        )
       : null;
 
     if (rmResult) {

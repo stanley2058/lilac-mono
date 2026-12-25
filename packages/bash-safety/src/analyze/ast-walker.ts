@@ -653,15 +653,23 @@ function analyzeWordPart(
       return result ? { blocked: result } : staticWord("/dev/fd/__LILAC_PROCESS_SUBSTITUTION__");
     }
     case "BraceExpansion": {
+      let hasGlob = false;
       for (const item of part.items) {
         if (item.type === "Word") {
           const analyzed = analyzeWord(item.word, context, state, segment, stdinSource);
           if (analyzed.blocked) return analyzed;
+          hasGlob ||= analyzed.value.text.includes(GLOB_EXPANSION_MARKER);
         } else if (item.type !== "Range") {
           return dynamicWord(BRACE_EXPANSION_MARKER);
         }
       }
-      return dynamicWord(BRACE_EXPANSION_MARKER);
+      return {
+        blocked: null,
+        value: {
+          text: BRACE_EXPANSION_MARKER + (hasGlob ? GLOB_EXPANSION_MARKER : ""),
+          dynamic: true,
+        },
+      };
     }
     case "TildeExpansion":
       return staticWord(`~${part.user ?? ""}`);

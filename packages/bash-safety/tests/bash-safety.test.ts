@@ -579,3 +579,51 @@ describe("resolved deletion scopes", () => {
     expect(analyzeBashCommand("find $TMPDIR -delete", { cwd, allowTmpdirVar: true })).toBeNull();
   });
 });
+
+describe("paths that start with an unknown expansion", () => {
+  const cwd = "/workspace/project";
+  it.each([
+    'rm -r "$dir/sub"',
+    'rm -r -- "$PWD/build" dist',
+    'rm -r "$dir/"',
+    'for d in a b; do rm -r "$d/dist"; done',
+    'd=$(mktemp -d); rm -r "$d/x"',
+    'find "$dir" -delete',
+    'find "$(pwd)/build" -name x -delete',
+    'd=$(mktemp -d); find "$d" -delete',
+    "find packages -name dist -exec rm -r '{}/cache' \\;",
+    'find "$dir/$name" -delete',
+    'rm -r "$dir"/{a,b}',
+    "rm -r packages/{a,b}/dist",
+  ])("allows %s", (command) => {
+    expect(analyzeBashCommand(command, { cwd })).toBeNull();
+  });
+  it.each([
+    'rm -r "$dir"/*',
+    'rm -r "$dir/*"',
+    'rm -r "$HOME"',
+    'rm -r "$HOME/$dir"',
+    'rm -r "/etc/$dir"',
+    'rm -r "../$dir"',
+    'rm -r "$dir/sub" /etc',
+    'rm -rf "$dir/sub"',
+    'TMPDIR= rm -r "$TMPDIR/x"',
+    'find "$dir"/* -delete',
+    'find "$HOME/x" -delete',
+    'find "$HOME/$dir" -delete',
+    'find "/etc/$dir" -name x -delete',
+    'find "$dir" /etc -delete',
+    'rm -r "$dir"/**',
+    'rm -r "$dir"/.*',
+    'rm -r "$dir"/?*',
+    'rm -r "$dir"/[a-z]*',
+    'rm -r "$dir"/{*,.*}',
+    "rm -r {/etc,b}/x",
+    'find "$dir/" -delete',
+    'find $BUILD_DIR/ -name "*.o" -delete',
+    'find "$dir"/.* -delete',
+    "find {/etc,/usr} -delete",
+  ])("blocks %s", (command) => {
+    expect(analyzeBashCommand(command, { cwd })).not.toBeNull();
+  });
+});
