@@ -601,13 +601,6 @@ export type IdleRecoveryRequest = {
   settled: boolean;
 };
 
-export function takeAll<T>(queue: T[]): T[] {
-  if (queue.length === 0) return [];
-  const out = queue.slice();
-  queue.length = 0;
-  return out;
-}
-
 export function makeUserMessage(input: string | ModelMessage): ModelMessage {
   if (typeof input === "string") {
     return { role: "user", content: input };

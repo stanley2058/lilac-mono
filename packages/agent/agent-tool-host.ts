@@ -89,7 +89,6 @@ export interface AgentToolHostOptions<TOOLS extends ToolSet> {
       | AtomicToolExecutionEvent
       | { type: "message_start" | "message_end"; message: ModelMessage },
   ): void;
-  appendMessage(message: ModelMessage): void;
   checkpointMessages(candidate?: ModelMessage[]): void;
   normalizeToolResultOutput?: NormalizeToolResultOutputFn;
   genericOutputNormalizerBypassTools?: ReadonlySet<string>;
@@ -98,7 +97,7 @@ export interface AgentToolHostOptions<TOOLS extends ToolSet> {
 }
 
 export class AgentToolHost<TOOLS extends ToolSet> {
-  private normalizeToolResultOutput: NormalizeToolResultOutputFn | undefined;
+  private readonly normalizeToolResultOutput: NormalizeToolResultOutputFn | undefined;
   private genericOutputNormalizerBypassTools: ReadonlySet<string>;
   private aggregateOutputBudgetExemptTools: ReadonlySet<string>;
   private exclusiveToolNames: ReadonlySet<string>;
@@ -109,17 +108,11 @@ export class AgentToolHost<TOOLS extends ToolSet> {
     this.aggregateOutputBudgetExemptTools = new Set(host.aggregateOutputBudgetExemptTools);
     this.exclusiveToolNames = new Set(host.exclusiveToolNames);
   }
-  setNormalizeToolResultOutput(value: NormalizeToolResultOutputFn | undefined) {
-    this.normalizeToolResultOutput = value;
-  }
   setGenericOutputNormalizerBypassTools(value: ReadonlySet<string>) {
     this.genericOutputNormalizerBypassTools = new Set(value);
   }
   setAggregateOutputBudgetExemptTools(value: ReadonlySet<string>) {
     this.aggregateOutputBudgetExemptTools = new Set(value);
-  }
-  setExclusiveToolNames(value: ReadonlySet<string>) {
-    this.exclusiveToolNames = new Set(value);
   }
   clearNormalizedCalls(): void {
     this.alreadyNormalizedExternalToolCallIds.clear();

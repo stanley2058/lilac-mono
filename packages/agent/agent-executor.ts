@@ -85,7 +85,6 @@ import {
   type SteeringDeliveryPreparation,
   type AwaitedSteeringInterruptRequest,
   type IdleRecoveryRequest,
-  takeAll,
   makeUserMessage,
   mergeUserMessages,
   canonicalSteeringMessages,
@@ -193,7 +192,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   private nextSteeringId = 1;
   private steeringQueue: SteeringDeliveryEntry[] = [];
   private steeringDeliveryPreparation: SteeringDeliveryPreparation | undefined;
-  private deliveredSteeringMessages: SteeringDeliveryEntry[] = [];
   private followUpQueue: FollowUpQueueEntry[] = [];
   private nextFollowUpId = 1;
   private canonicalInputIdsSinceCheckpoint: AgentInputQueueId[] = [];
@@ -258,7 +256,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       readToolExchangeBaseLength: () =>
         truncateToLastValidBoundary(this.state.messages).messages.length,
       emit: (event) => this.emit(event),
-      appendMessage: (message) => this.appendMessage(message),
       checkpointMessages: (messages) => {
         this.recoveryCheckpoint = recoveryCheckpointForMessages(messages ?? this.state.messages);
       },
@@ -290,21 +287,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
 
   setActiveTools(names: ReadonlySet<string>) {
     this.activeToolNames = new Set(names);
-  }
-
-  clearActiveTools() {
-    this.activeToolNames = null;
-  }
-
-  activateTools(names: readonly string[]) {
-    if (names.length === 0) return;
-    const next = new Set(this.activeToolNames ?? Object.keys(this.state.tools));
-    for (const name of names) next.add(name);
-    this.activeToolNames = next;
-  }
-
-  getActiveToolNames(): ReadonlySet<string> | null {
-    return this.activeToolNames ? new Set(this.activeToolNames) : null;
   }
 
   getLatestModelView(): {
@@ -411,14 +393,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     this.decorateRequestPayload = decorateRequestPayload;
   }
 
-  appendDecorateRequestPayload(decorateRequestPayload: DecorateRequestPayload) {
-    const previous = this.decorateRequestPayload;
-    this.decorateRequestPayload = previous
-      ? async (messages, context) =>
-          decorateRequestPayload(await previous(messages, context), context)
-      : decorateRequestPayload;
-  }
-
   setTurnErrorHandler(turnErrorHandler: TurnErrorHandler | undefined) {
     this.turnErrorHandler = turnErrorHandler;
   }
@@ -439,10 +413,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     beforeSteeringDelivery: BeforeSteeringDeliveryHandler | undefined,
   ) {
     this.beforeSteeringDelivery = beforeSteeringDelivery;
-  }
-
-  setBeforeStep(beforeStep: BeforeStepHandler | undefined) {
-    this.beforeStep = beforeStep;
   }
 
   replaceMessages(
@@ -500,10 +470,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     return Result.ok(undefined);
   }
 
-  clearMessages(): ResultType<void, AgentStateTransitionFailed> {
-    return this.replaceMessages([], { reason: "replace" });
-  }
-
   setSteeringMode(mode: SteeringMode) {
     this.steeringMode = mode;
   }
@@ -529,40 +495,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
 
   getQueuedSteeringIds(): SteeringQueueId[] {
     return this.steeringQueue.map((entry) => entry.id);
-  }
-
-  /** Mark provider-injected steering as delivered and retain it in the canonical transcript. */
-  acknowledgeSteeringDeliveryResult(
-    id: SteeringQueueId,
-  ): ResultType<boolean, AgentStateTransitionFailed> {
-    if (this.awaitedSteeringInterrupt && this.steeringQueue.some((entry) => entry.id === id)) {
-      return Result.err(
-        new AgentStateTransitionFailed({
-          operation: "acknowledge-steering",
-          message: `Cannot acknowledge steering '${id}' while an interrupt is pending`,
-        }),
-      );
-    }
-    if (this.steeringDeliveryPreparation?.steeringEntries.some((entry) => entry.id === id)) {
-      return Result.err(
-        new AgentStateTransitionFailed({
-          operation: "acknowledge-steering",
-          message: `Cannot acknowledge steering '${id}' while its delivery is being prepared`,
-        }),
-      );
-    }
-    const index = this.steeringQueue.findIndex((entry) => entry.id === id);
-    if (index < 0) return Result.ok(false);
-    const [entry] = this.steeringQueue.splice(index, 1);
-    if (!entry) return Result.ok(false);
-    this.deliveredSteeringMessages.push(entry);
-    return Result.ok(true);
-  }
-
-  acknowledgeSteeringDelivery(id: SteeringQueueId): boolean {
-    const result = resultOutcome(this.acknowledgeSteeringDeliveryResult(id));
-    if (!result.ok) return signalAgentStateHost(result.error);
-    return result.value;
   }
 
   /** Follow-ups are only injected when a turn finishes without tool calls. */
@@ -648,8 +580,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
    * event with reason `cancel` is authoritative.
    */
   cancel() {
-    // Queued (undelivered) work is discarded, but messages the model already
-    // received are committed by `finishCancellation`.
     if (!this.steeringDeliveryPreparation) {
       this.steeringQueue.length = 0;
       this.followUpQueue.length = 0;
@@ -1030,10 +960,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     return { status: "prepared", preparation };
   }
 
-  private resetMessagesAfterAbort(
-    reason: "cancel" | "interrupt" | "recovery",
-    appendBeforeRecovery: ModelMessage[] = [],
-  ) {
+  private resetMessagesAfterAbort(reason: "cancel" | "interrupt" | "recovery") {
     const truncated = truncateToLastValidBoundary(this.state.messages);
     const checkpoint = this.recoveryCheckpoint;
     const checkpointSuffix =
@@ -1048,7 +975,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
         : checkpointSuffix;
     this.state.messages = [
       ...(checkpoint === null ? truncated.messages : cloneMessages(checkpoint.baseMessages)),
-      ...appendBeforeRecovery,
       ...retryableSuffix,
     ].map(commitMessage);
     this.state.streamMessage = null;
@@ -1140,16 +1066,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (awaitedInterrupt) {
       this.settleAwaitedSteeringInterrupt(awaitedInterrupt, { status: "inactive" });
     }
-    // Steering the model already received stays in the transcript even though
-    // the run was cancelled. Provider-executed work it caused is preserved by
-    // recovery, so dropping the message would leave an answer to a question no
-    // user turn ever asked. Undelivered steering is still discarded.
-    const deliveredSteering = takeAll(this.deliveredSteeringMessages);
-    this.resetMessagesAfterAbort(
-      "cancel",
-      deliveredSteering.map((entry) => entry.message),
-    );
-    this.recordCanonicalInputs(deliveredSteering);
+    this.resetMessagesAfterAbort("cancel");
     this.steeringQueue.length = 0;
     this.steeringDeliveryPreparation = undefined;
     this.followUpQueue.length = 0;
@@ -1429,11 +1346,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   private async commitExecutionTurn(turn: ExecutionTurn): Promise<void> {
     if (this.cancelResetPending)
       signalAgentStateHost(new TurnAbortedError({ reason: "cancel", phase: "model" }));
-    const deliveredSteering = takeAll(this.deliveredSteeringMessages);
-    for (const delivered of deliveredSteering) {
-      this.appendMessage(delivered.message);
-    }
-    this.recordCanonicalInputs(deliveredSteering);
     const truncatedToolResult =
       turn.finishReason === "length" ? truncatedToolCallResultMessage(turn.toolCalls) : null;
     const normalizedTruncatedToolResult = truncatedToolResult
@@ -1634,12 +1546,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       return "break";
     }
 
-    const deliveredSteering = takeAll(this.deliveredSteeringMessages);
-    for (const delivered of deliveredSteering) {
-      this.appendMessage(delivered.message);
-    }
-    this.recordCanonicalInputs(deliveredSteering);
-
     if (this.turnErrorHandler) {
       const lastMessage = this.state.messages.at(-1);
       let retrySafety: TurnRetrySafety;
@@ -1780,7 +1686,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
           if (this.cancelResetPending) {
             this.steeringQueue.length = 0;
             this.steeringDeliveryPreparation = undefined;
-            this.deliveredSteeringMessages.length = 0;
             this.followUpQueue.length = 0;
           }
           this.cancelResetPending = false;

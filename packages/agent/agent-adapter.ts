@@ -331,15 +331,6 @@ export class AgentAttempt {
       }));
   }
 
-  get boundaryInputs(): readonly AgentInput[] {
-    return [...this.inputs.values()]
-      .filter((entry) => entry.state === "queued" || entry.state === "returned")
-      .map((entry) => ({
-        ...entry.input,
-        messages: entry.input.messages.map(snapshotAgentMessage),
-      }));
-  }
-
   inputState(id: string): AgentInputState | undefined {
     return this.inputs.get(id)?.state;
   }
@@ -370,31 +361,6 @@ export class AgentAttempt {
   reserve(inputIds: readonly string[]): ResultType<void, AgentAdapterFailure> {
     if (this.retired || this.terminal) return invalidState("Attempt is no longer active");
     return this.transition(inputIds, ["queued", "returned"], "reserved");
-  }
-
-  prepared(input: AgentInput): ResultType<void, AgentAdapterFailure> {
-    if (this.retired || this.terminal) return invalidState("Attempt is no longer active");
-    const entry = this.inputs.get(input.id);
-    if (!entry || entry.state !== "reserved")
-      return invalidState("Input is not reserved for preparation");
-    if (entry.preparedInputIds.length !== 1)
-      return invalidState("Merged input must be prepared as a complete batch");
-    if (input.intent !== entry.input.intent)
-      return invalidState("Preparation cannot change input intent");
-    if (input.messages.length === 0)
-      return invalidState("Prepared input must contain canonical messages");
-    return Result.all(input.messages.map(cloneAgentMessage))
-      .mapError(
-        (error) =>
-          new AgentAdapterFailure({
-            reason: "invalid-state",
-            message: error.message,
-            replaySafety: "safe",
-          }),
-      )
-      .map((messages) => {
-        entry.preparedMessages = messages;
-      });
   }
 
   returnPrepared(inputIds: readonly string[]): ResultType<void, AgentAdapterFailure> {

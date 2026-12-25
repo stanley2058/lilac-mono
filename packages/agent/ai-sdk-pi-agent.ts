@@ -90,21 +90,6 @@ export class AiSdkPiAgent<TOOLS extends ToolSet = ToolSet> {
   ): ReturnType<AgentExecutor<TOOLS>["setActiveTools"]> {
     return this.executor.setActiveTools(...args);
   }
-  clearActiveTools(
-    ...args: Parameters<AgentExecutor<TOOLS>["clearActiveTools"]>
-  ): ReturnType<AgentExecutor<TOOLS>["clearActiveTools"]> {
-    return this.executor.clearActiveTools(...args);
-  }
-  activateTools(
-    ...args: Parameters<AgentExecutor<TOOLS>["activateTools"]>
-  ): ReturnType<AgentExecutor<TOOLS>["activateTools"]> {
-    return this.executor.activateTools(...args);
-  }
-  getActiveToolNames(
-    ...args: Parameters<AgentExecutor<TOOLS>["getActiveToolNames"]>
-  ): ReturnType<AgentExecutor<TOOLS>["getActiveToolNames"]> {
-    return this.executor.getActiveToolNames(...args);
-  }
   getLastStepToolSnapshot(
     ...args: Parameters<AgentExecutor<TOOLS>["getLastStepToolSnapshot"]>
   ): ReturnType<AgentExecutor<TOOLS>["getLastStepToolSnapshot"]> {
@@ -156,11 +141,6 @@ export class AiSdkPiAgent<TOOLS extends ToolSet = ToolSet> {
   ): ReturnType<AgentExecutor<TOOLS>["setDecorateRequestPayload"]> {
     return this.executor.setDecorateRequestPayload(...args);
   }
-  appendDecorateRequestPayload(
-    ...args: Parameters<AgentExecutor<TOOLS>["appendDecorateRequestPayload"]>
-  ): ReturnType<AgentExecutor<TOOLS>["appendDecorateRequestPayload"]> {
-    return this.executor.appendDecorateRequestPayload(...args);
-  }
   setTurnErrorHandler(
     ...args: Parameters<AgentExecutor<TOOLS>["setTurnErrorHandler"]>
   ): ReturnType<AgentExecutor<TOOLS>["setTurnErrorHandler"]> {
@@ -186,11 +166,6 @@ export class AiSdkPiAgent<TOOLS extends ToolSet = ToolSet> {
   ): ReturnType<AgentExecutor<TOOLS>["setBeforeSteeringDeliveryHandler"]> {
     return this.executor.setBeforeSteeringDeliveryHandler(...args);
   }
-  setBeforeStep(
-    ...args: Parameters<AgentExecutor<TOOLS>["setBeforeStep"]>
-  ): ReturnType<AgentExecutor<TOOLS>["setBeforeStep"]> {
-    return this.executor.setBeforeStep(...args);
-  }
   replaceMessages(
     ...args: Parameters<AgentExecutor<TOOLS>["replaceMessages"]>
   ): ReturnType<AgentExecutor<TOOLS>["replaceMessages"]> {
@@ -200,11 +175,6 @@ export class AiSdkPiAgent<TOOLS extends ToolSet = ToolSet> {
     ...args: Parameters<AgentExecutor<TOOLS>["appendMessages"]>
   ): ReturnType<AgentExecutor<TOOLS>["appendMessages"]> {
     return this.executor.appendMessages(...args);
-  }
-  clearMessages(
-    ...args: Parameters<AgentExecutor<TOOLS>["clearMessages"]>
-  ): ReturnType<AgentExecutor<TOOLS>["clearMessages"]> {
-    return this.executor.clearMessages(...args);
   }
   setSteeringMode(
     ...args: Parameters<AgentExecutor<TOOLS>["setSteeringMode"]>
@@ -225,16 +195,6 @@ export class AiSdkPiAgent<TOOLS extends ToolSet = ToolSet> {
     ...args: Parameters<AgentExecutor<TOOLS>["getQueuedSteeringIds"]>
   ): ReturnType<AgentExecutor<TOOLS>["getQueuedSteeringIds"]> {
     return this.executor.getQueuedSteeringIds(...args);
-  }
-  acknowledgeSteeringDeliveryResult(
-    ...args: Parameters<AgentExecutor<TOOLS>["acknowledgeSteeringDeliveryResult"]>
-  ): ReturnType<AgentExecutor<TOOLS>["acknowledgeSteeringDeliveryResult"]> {
-    return this.executor.acknowledgeSteeringDeliveryResult(...args);
-  }
-  acknowledgeSteeringDelivery(
-    ...args: Parameters<AgentExecutor<TOOLS>["acknowledgeSteeringDelivery"]>
-  ): ReturnType<AgentExecutor<TOOLS>["acknowledgeSteeringDelivery"]> {
-    return this.executor.acknowledgeSteeringDelivery(...args);
   }
   followUp(
     ...args: Parameters<AgentExecutor<TOOLS>["followUp"]>

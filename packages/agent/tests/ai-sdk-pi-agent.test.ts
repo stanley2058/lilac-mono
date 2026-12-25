@@ -1429,38 +1429,6 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(JSON.stringify(model.doStreamCalls[2]?.prompt)).toContain("retry later");
   });
 
-  it("rejects native acknowledgement while a durable delivery is being prepared", async () => {
-    const model = mockModel([
-      textStream("first", "initial answer"),
-      textStream("second", "steered"),
-    ]);
-    const hookGate = gate();
-    const agent = createAgent({
-      model,
-      beforeSteeringDelivery: async () => {
-        await hookGate.hold();
-      },
-    });
-    const steeringId = agent.steer("exactly once");
-
-    const run = agent.prompt("start");
-    await hookGate.entered;
-
-    expect(() => agent.acknowledgeSteeringDelivery(steeringId)).toThrow(
-      "while its delivery is being prepared",
-    );
-    expect(agent.getQueuedSteeringIds()).toEqual([steeringId]);
-
-    hookGate.release();
-    await run;
-
-    expect(
-      agent.state.messages.filter(
-        (message) => message.role === "user" && message.content === "exactly once",
-      ),
-    ).toHaveLength(1);
-  });
-
   it("cooperatively aborts a blocked hook when cancellation happens before commit", async () => {
     const model = mockModel(textStream("first", "initial answer"));
     const hookEntered = deferred();
@@ -1858,29 +1826,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(agent.getQueuedSteeringIds()).toEqual([steeringId]);
   });
 
-  it("records provider-delivered steering once without replaying it at a boundary", async () => {
-    const model = mockModel(textStream("text-1", "done"));
-    let steeringId = "";
-    const agent = createAgent({
-      model,
-      canonicalModelCallPreflight: () => {
-        expect(agent.acknowledgeSteeringDelivery(steeringId)).toBe(true);
-      },
-    });
-    steeringId = agent.steer("change direction");
-
-    await agent.prompt("start");
-
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(agent.getQueuedSteeringIds()).toEqual([]);
-    expect(agent.state.messages).toEqual([
-      { role: "user", content: "start" },
-      { role: "user", content: "change direction" },
-      { role: "assistant", content: [{ type: "text", text: "done" }] },
-    ]);
-  });
-
-  it("keeps delivered steering but drops queued steering when a run is cancelled", async () => {
+  it("drops queued steering when a run is cancelled", async () => {
     const responseReady = deferred();
     const model = mockModel(async () => {
       await responseReady.promise;
@@ -1891,19 +1837,12 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     const running = agent.prompt("start");
     while (!agent.state.isStreaming) await Promise.resolve();
 
-    const delivered = agent.steer("use typescript");
     agent.steer("never sent");
-    // Only the first message reached the model, so only it belongs in the
-    // transcript once the run is cancelled.
-    expect(agent.acknowledgeSteeringDelivery(delivered)).toBe(true);
     agent.cancel();
     responseReady.resolve();
     await running;
 
-    expect(agent.state.messages).toEqual([
-      { role: "user", content: "start" },
-      { role: "user", content: "use typescript" },
-    ]);
+    expect(agent.state.messages).toEqual([{ role: "user", content: "start" }]);
     expect(agent.getQueuedSteeringIds()).toEqual([]);
   });
 

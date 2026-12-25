@@ -150,7 +150,7 @@ describe("agent adapter ownership", () => {
         .isErr(),
     ).toBe(true);
     expect(attempt.returnPrepared(["follow"]).isErr()).toBe(true);
-    expect(attempt.prepared(input("steer")).isErr()).toBe(true);
+    expect(attempt.preparedBatch(["steer"], input("steer").messages).isErr()).toBe(true);
     expect(attempt.messages).toEqual([]);
     expect(
       attempt
@@ -177,16 +177,13 @@ describe("agent adapter ownership", () => {
     attempt.register(original);
     original.messages[0]!.content = "changed";
     expect(attempt.pendingInputs[0]!.messages[0]!.content).toBe("original");
-    const exposed = attempt.boundaryInputs[0]!.messages[0]!;
+    const exposed = attempt.pendingInputs[0]!.messages[0]!;
     exposed.content = "changed through getter";
     expect(attempt.pendingInputs[0]!.messages[0]!.content).toBe("original");
     attempt.reserve(["a"]);
-    const prepared = {
-      ...original,
-      messages: [{ role: "user", content: "prepared" }],
-    } satisfies AgentInput;
-    attempt.prepared(prepared);
-    prepared.messages[0]!.content = "changed";
+    const prepared = [{ role: "user", content: "prepared" }] satisfies AgentInput["messages"];
+    attempt.preparedBatch(["a"], prepared);
+    prepared[0]!.content = "changed";
     const messages = [{ role: "user", content: "prepared" }] satisfies AgentInput["messages"];
     expect(
       attempt.accept(event(0, { type: "history-commit", inputIds: ["a"], messages })).isOk(),
@@ -216,7 +213,11 @@ describe("agent adapter ownership", () => {
     const attempt = new AgentAttempt("first");
     for (const id of ["a", "b", "c"]) expect(attempt.register(input(id)).isOk()).toBe(true);
     expect(attempt.reserve(["a", "b"]).isOk()).toBe(true);
-    expect(attempt.boundaryInputs.map((value) => value.id)).toEqual(["c"]);
+    expect(["a", "b", "c"].map((id) => attempt.inputState(id))).toEqual([
+      "reserved",
+      "reserved",
+      "queued",
+    ]);
     expect(
       attempt
         .accept(event(0, { type: "delivery", inputIds: ["a"], status: "provider-owned" }))
@@ -225,9 +226,12 @@ describe("agent adapter ownership", () => {
     expect(
       attempt.accept(event(1, { type: "delivery", inputIds: ["b"], status: "returned" })).isOk(),
     ).toBe(true);
-    expect(attempt.boundaryInputs.map((value) => value.id)).toEqual(["b", "c"]);
     expect(attempt.reserve(["a", "b"]).isErr()).toBe(true);
-    expect(attempt.inputState("b")).toBe("returned");
+    expect(["a", "b", "c"].map((id) => attempt.inputState(id))).toEqual([
+      "provider-owned",
+      "returned",
+      "queued",
+    ]);
   });
 
   test("separate commits cannot reorder inputs with the same intent", () => {
@@ -347,13 +351,10 @@ describe("agent adapter ownership", () => {
     attempt.register(original);
     attempt.reserve(["a"]);
     attempt.returnPrepared(["a"]);
-    expect(attempt.boundaryInputs).toEqual([original]);
+    expect(attempt.inputState("a")).toBe("returned");
     attempt.reserve(["a"]);
-    const prepared = {
-      ...original,
-      messages: [{ role: "user", content: "prepared" }],
-    } satisfies AgentInput;
-    expect(attempt.prepared(prepared).isOk()).toBe(true);
+    const prepared = [{ role: "user", content: "prepared" }] satisfies AgentInput["messages"];
+    expect(attempt.preparedBatch(["a"], prepared).isOk()).toBe(true);
     expect(attempt.pendingInputs).toEqual([original]);
     expect(
       attempt
@@ -362,7 +363,7 @@ describe("agent adapter ownership", () => {
     ).toBe(true);
     expect(
       attempt
-        .accept(event(0, { type: "history-commit", messages: prepared.messages, inputIds: ["a"] }))
+        .accept(event(0, { type: "history-commit", messages: prepared, inputIds: ["a"] }))
         .isOk(),
     ).toBe(true);
     expect(attempt.pendingInputs).toEqual([]);
@@ -399,7 +400,6 @@ describe("agent adapter ownership", () => {
     attempt.reserve(["a"]);
     attempt.retire();
     expect(attempt.inputState("a")).toBe("unresolved");
-    expect(attempt.boundaryInputs).toEqual([]);
     expect(attempt.pendingInputs).toEqual([input("a")]);
     expect(
       attempt
