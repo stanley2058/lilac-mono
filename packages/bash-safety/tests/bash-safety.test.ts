@@ -684,3 +684,13 @@ describe("git stash", () => {
     },
   );
 });
+
+it("analyzes nested function definitions in linear time", () => {
+  const depth = 21;
+  const nested = (body: string) =>
+    `${Array.from({ length: depth }, (_, i) => `f${i}(){ `).join("")}${body}${"; }".repeat(depth)}`;
+  const started = performance.now();
+  expect(analyzeBashCommand(nested("true"))).toBeNull();
+  expect(analyzeBashCommand(nested("rm -rf /"))).not.toBeNull();
+  expect(performance.now() - started).toBeLessThan(2_000);
+});

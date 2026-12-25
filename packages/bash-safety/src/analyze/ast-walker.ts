@@ -343,31 +343,13 @@ function analyzeCommandNode(
         segment,
       );
       if ("blocked" in currentStdin) return currentStdin.blocked;
-      const functionState: CwdState = { cwd: state.cwd };
-      let result = analyzeCommandNode(
-        command.body,
-        context,
-        functionState,
-        segment,
-        currentStdin.source,
-      );
-      if (result) return result;
-      const arbitraryStdin = resolveStdinSource(
-        command.redirections,
-        UNINSPECTABLE_STDIN,
-        context,
-        functionState,
-        segment,
-      );
-      if ("blocked" in arbitraryStdin) return arbitraryStdin.blocked;
-      result = analyzeCommandNode(
+      return analyzeCommandNode(
         command.body,
         context,
         { cwd: state.cwd },
         segment,
-        arbitraryStdin.source,
+        currentStdin.source,
       );
-      return result;
     }
     case "ArithmeticCommand": {
       const result = analyzeArithmeticExpression(command.expression, context, state, segment);
