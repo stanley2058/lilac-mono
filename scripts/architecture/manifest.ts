@@ -1002,13 +1002,6 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
         },
         reason: "Serializes plugin-owned tool output without interpreting its domain structure.",
       },
-      {
-        identity: {
-          module: "claude-code-run.ts",
-          exportName: "boundedExternalFailure",
-        },
-        reason: "Bounds an opaque external failure cause for a callback-safe diagnostic.",
-      },
     ],
   ],
   [
@@ -1103,37 +1096,6 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
       {
         identity: { module: "logging.ts", exportName: "safeJsonStringify" },
         reason: "Serializes generic logger values without interpreting application domain data.",
-      },
-      {
-        identity: {
-          module: "logging.ts",
-          exportName: "addNormalizedArgFields",
-        },
-        reason: "Projects generic logger arguments into bounded structured fields.",
-      },
-      {
-        identity: {
-          module: "logging.ts",
-          exportName: "normalizeRecordForOpenObserve",
-        },
-        reason: "Projects a generic logger record into the OpenObserve transport shape.",
-      },
-      {
-        identity: {
-          module: "logging.ts",
-          exportName: "emitTelemetryObservation",
-        },
-        reason:
-          "Projects generic logger arguments into allowlisted telemetry breadcrumb observations.",
-      },
-      {
-        identity: { module: "llm-wire-debug.ts", exportName: "redactValue" },
-        reason: "Redacts generic wire-debug values without interpreting application domain data.",
-      },
-      {
-        identity: { module: "llm-wire-debug.ts", exportName: "captureWireDebugSnapshot" },
-        reason:
-          "Snapshots and bounds redacted transport debug values without interpreting application domain data.",
       },
       {
         identity: { module: "logging.ts", exportName: "MirroredLogger.log" },
@@ -2515,7 +2477,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "NativeStore.syncAgentStream",
           "NativeStore.hydrateAgentStream",
           "NativeStore.pageAgentStream",
-          "NativeStore.replay",
           "NativeStore.hydrateConversation",
           "NativeStore.pageConversation",
           "NativeStore.cleanupAgentStreams",
@@ -2890,7 +2851,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
               module: "define-server-tool.ts",
               exportName: "defineServerTool.call",
             },
-            { module: "hooks.ts", exportName: "invokeLevel2Call" },
             { module: "types.ts", exportName: "ServerTool.call" },
           ]
         : []),

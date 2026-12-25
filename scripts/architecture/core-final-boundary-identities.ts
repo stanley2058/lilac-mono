@@ -30,19 +30,11 @@ export const CORE_FINAL_REVIEWED_OPAQUE_IDENTITIES = [
   ],
   [
     "packages/surface-github/src/github-app.ts",
-    "readGithubAppSecretResult.captureGithubAppFs.<callback@2>",
-  ],
-  [
-    "packages/surface-github/src/github-app.ts",
     "clearGithubAppSecret.captureGithubAppFs.<callback@2>",
   ],
   [
     "packages/surface-github/src/github-app.ts",
     "readGithubAppPrivateKeyPemResult.captureGithubAppFs.<callback@2>",
-  ],
-  [
-    "packages/surface-github/src/github-user-token.ts",
-    "readGithubUserTokenSecretResult.captureGithubUserTokenFs.<callback@2>",
   ],
   [
     "packages/surface-github/src/github-user-token.ts",

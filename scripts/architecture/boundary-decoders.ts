@@ -117,7 +117,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "isServerCompactionTrigger",
       "decodeServerCompactionPayload",
       "prepareServerCompactionRequestResult",
-      "encodeServerCompactionPayload.filter.<callback@1>",
       "encodeServerCompactionPayload",
     ],
   },
@@ -237,16 +236,12 @@ export const BOUNDARY_DECODERS: Readonly<
       "bootstrapResponse",
       "isLogoutReceipt",
       "validateNativeFrame",
-      "validateNativeFrame.andThen.<callback@1>",
       "observeNativeGatewayFailure",
       "createNativeGateway.onError.<callback@1>",
     ],
     "packages/surface-native/src/link-oembed.ts": ["decodeOembedReply"],
     "packages/surface-native/src/metrics.ts": ["decodeMetricRequest", "decodeMetricResponse"],
-    "packages/surface-native/src/title-generation.ts": [
-      "parseNativeTitle",
-      "parseNativeTitle.andThen.<callback@1>",
-    ],
+    "packages/surface-native/src/title-generation.ts": ["parseNativeTitle"],
     "packages/utils/codex-oauth.ts": [
       "parseJwtClaims",
       "extractAccountIdFromClaims",
@@ -319,10 +314,7 @@ export const BOUNDARY_DECODERS: Readonly<
     ],
     "packages/event-bus/request-delivery-id.ts": ["normalizeRequestDeliveryId"],
     "packages/execution/src/jobs/job-store.ts": ["decodeJobRow"],
-    "packages/native-store/src/codec.ts": [
-      "decodeNativeRecord",
-      "decodeNativeRecord.andThen.<callback@1>",
-    ],
+    "packages/native-store/src/codec.ts": ["decodeNativeRecord"],
     "packages/request-delivery/src/agent-run-journal/index.ts": [
       "deserialize.andThen.<callback@1>",
     ],
@@ -566,8 +558,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "AgentToolHost.executeToolCalls.projectPart",
     ],
     "packages/agent/atomic-tool-execution.ts": [
-      "isJsonToolOutputValue",
-      "isJsonToolOutputValueInner",
       "toJsonToolOutputValue",
       "invalidInputMessage",
       "consumeAtomicToolResultStream",
@@ -592,7 +582,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "summarizePrompt.onError",
     ],
     "packages/agent/context-overflow.ts": ["visit", "isLikelyContextOverflowError"],
-    "packages/agent/message-clone.ts": ["cloneSteeringValue", "isClonedModelMessage"],
+    "packages/agent/message-clone.ts": ["cloneSteeringValue"],
     "packages/agent/provider-error-status.ts": ["errorChain", "readErrorStatus", "readNumber"],
     "packages/agent/session-continuation.ts": [
       "parseStrictJsonValue",
@@ -637,7 +627,6 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/conversation-memory/src/thread-materializer-worker.ts": [
       "startConversationThreadMaterializer.postRequest",
       "startConversationThreadMaterializer.configureWorker.<callback>@1",
-      "startConversationThreadMaterializer.postRequest.catch",
     ],
     "packages/conversation-memory/src/thread-service.ts": [
       "signalConversationThreadDefect",
@@ -658,9 +647,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "ConversationThreadStore.loadVectorExtension",
       "ConversationThreadStore.attachSurfaceDb",
       "ConversationThreadStore.hasRequiredSurfaceTables",
-      "ConversationThreadStore.attachSurfaceDb.catch",
-      "ConversationThreadStore.hasRequiredSurfaceTables.catch",
-      "ConversationThreadStore.loadVectorExtension.catch",
     ],
     "packages/conversation-memory/src/thread-summarization-worker.ts": [
       "addEventListener.<callback@2>",
@@ -677,10 +663,6 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/discord-store/src/discord-raw-normalizer.ts": [
       "normalizeReference",
       "normalizeDiscordRaw",
-      "normalizeDiscordRaw.parseRecord",
-      "normalizeDiscordRaw.normalizeDiscordAttachment",
-      "normalizeDiscordRaw.normalizeDiscordAttachments",
-      "normalizeDiscordRaw.firstForwardSnapshotMessage",
     ],
     "packages/discord-store/src/discord-search-store.ts": [
       "DiscordSearchStore.upsertMessages.transaction.<callback@1>",
@@ -698,12 +680,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "executeBash.runExecution",
       "formatBashStreamFailureForLog",
     ],
-    "packages/execution/src/bash-output-sanitizer.ts": [
-      "readSanitizedStreamTextCappedResult",
-      "readSanitizedStreamTextCappedResult.failOverflow",
-      "readSanitizedStreamTextCappedResult.recordCleanupAttempt",
-      "readSanitizedStreamTextCappedResult.writeOverflowChunk",
-    ],
+    "packages/execution/src/bash-output-sanitizer.ts": ["readSanitizedStreamTextCappedResult"],
     "packages/execution/src/fs/read-video.ts": ["mpegDuration", "videoFailure"],
     "packages/execution/src/native-activity-result.ts": [
       "textContent",
@@ -725,7 +702,6 @@ export const BOUNDARY_DECODERS: Readonly<
     ],
     "packages/execution/src/tool-args-display.ts": [
       "safeValidateSync",
-      "safeValidateSync.try",
       "getPathArg",
       "getGlobArgs",
       "getGrepArgs",
@@ -762,10 +738,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "summarizeToolFailure",
     ],
     "packages/fs/src/filesystem-operation.ts": ["decodeFilesystemFailure"],
-    "packages/mcp/src/binary-result-materializer.ts": [
-      "binaryContent",
-      "binaryContent.flatMap.<callback@1>",
-    ],
+    "packages/mcp/src/binary-result-materializer.ts": ["binaryContent"],
     "packages/mcp/src/config-file.ts": ["isMissingFileError", "McpConfigError.constructor"],
     "packages/mcp/src/config.ts": ["parseMcpConfigDocument"],
     "packages/mcp/src/credential-file.ts": [
@@ -785,9 +758,7 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/mcp/src/oauth-provider.ts": ["McpOAuthProviderError.constructor"],
     "packages/mcp/src/output-validation.ts": [
       "compileOutputSchema",
-      "compileOutputSchema.try",
       "validateOutput",
-      "validateOutput.try",
       "wrapMcpToolWithOutputValidation.execute",
     ],
     "packages/mcp/src/registry.ts": [
@@ -988,7 +959,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "decodeWorkflowSandboxOutputLine",
       "startWorkflowSandbox.executionResult.<callback>",
       "startWorkflowSandbox.result.<callback>",
-      "startWorkflowSandbox.executionResult.<callback>.stderrPromise.<callback>",
       "errorFrom",
     ],
     "packages/workflow/src/workflow-waits.ts": ["replyToMessageId"],
