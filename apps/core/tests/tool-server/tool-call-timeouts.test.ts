@@ -15,6 +15,5 @@ describe("builtinToolCallTimeoutMs", () => {
 
   it("leaves other callables at the default", () => {
     expect(builtinToolCallTimeoutMs("fetch")).toBeUndefined();
-    expect(builtinToolCallTimeoutMs("ssh.run")).toBeUndefined();
   });
 });

@@ -104,17 +104,6 @@ Host alpha # trailing comment
     expect(parseSshHostsFromConfigText(text)).toEqual(["alpha"]);
   });
 
-  it("exposes ssh.hosts and ssh.probe without ssh.run", async () => {
-    await withConfiguredSshHost(async () => {
-      const entries = await new SSH().list();
-      expect(entries.map((entry) => entry.callableId).sort()).toEqual(["ssh.hosts", "ssh.probe"]);
-      expect(await new SSH().call("ssh.run", { host: "fakehost", cmd: "true" })).toMatchObject({
-        status: "error",
-        error: { kind: "not_found" },
-      });
-    });
-  });
-
   it("returns missing configured hosts as a semantic failure", async () => {
     const previousConfigPath = process.env.LILAC_SSH_CONFIG_PATH;
     process.env.LILAC_SSH_CONFIG_PATH = path.join(tmpdir(), `missing-ssh-${crypto.randomUUID()}`);

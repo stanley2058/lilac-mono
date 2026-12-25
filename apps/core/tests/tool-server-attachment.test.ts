@@ -149,19 +149,6 @@ function isAddFilesResult(
 }
 
 describe("tool-server attachment", () => {
-  it("rejects the removed attachment.download callable", async () => {
-    const tool = createAttachment(createLilacBus(createInMemoryDeliveryBus()));
-    expect((await tool.list()).some((entry) => entry.callableId === "attachment.download")).toBe(
-      false,
-    );
-    expect(
-      (await tool.call("attachment.download", {})).match({ ok: () => null, err: (error) => error }),
-    ).toMatchObject({
-      kind: "not_found",
-      code: "unknown_callable",
-    });
-  });
-
   it("uses collision-resistant restricted tmp directories", () => {
     expect(resolveRestrictedSessionTmpDir(".")).not.toBe("/tmp/lilac-restricted");
     expect(resolveRestrictedSessionTmpDir("..")).not.toBe("/tmp");

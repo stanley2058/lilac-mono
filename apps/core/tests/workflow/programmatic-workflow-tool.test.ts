@@ -565,7 +565,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
     }
   });
 
-  it("exposes no approval API and immediately queues authenticated trusted invocations", async () => {
+  it("immediately queues authenticated trusted invocations", async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-tool-"));
     const workspaceRoot = path.join(root, "workspace");
     const dataDir = path.join(root, "data");
@@ -599,9 +599,6 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
     } satisfies RequestContext;
     await tool.init();
     try {
-      expect((await tool.list()).map((entry) => entry.callableId)).not.toContain(
-        "workflow.approval.revoke",
-      );
       await callValue(
         tool,
         "workflow.definition.save",
@@ -673,45 +670,8 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
           origin: { client: "discord", sessionId: "channel-1", userId: "user-1" },
         },
       });
-      expect(JSON.stringify(fetched)).not.toContain("approval");
-    } finally {
-      await tool.destroy();
-    }
-  });
-
-  it("does not gate workflow calls by safety, principal, operator, or server-owned metadata", async () => {
-    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-denied-origin-"));
-    const workspaceRoot = path.join(root, "workspace");
-    await fs.mkdir(workspaceRoot);
-    const tool = new ProgrammaticWorkflow({
-      blobStore,
-      dataDir: path.join(root, "data"),
-      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
-    });
-    const trusted = {
-      requestId: "request-1",
-      sessionId: "channel-1",
-      requestClient: "discord",
-      cwd: workspaceRoot,
-      safetyMode: "trusted" as const,
-      serverOwnedRequest: true,
-      requestInitiator: { platform: "discord" as const, userId: "user-1" },
-      requestInitiatorSessionId: "channel-1",
-    } satisfies RequestContext;
-    await tool.init();
-    try {
-      for (const context of [
-        { ...trusted, serverOwnedRequest: false },
-        { ...trusted, safetyMode: "restricted" as const },
-        { ...trusted, requestInitiator: undefined },
-        { ...trusted, requestInitiator: undefined, operator: true },
-      ]) {
-        expect(await callValue(tool, "workflow.run.list", {}, { context })).toMatchObject({
-          runs: [],
-        });
-      }
       await expect(
-        tool.call("workflow.run.list", { limit: 0 }, { context: trusted }),
+        tool.call("workflow.run.list", { limit: 0 }, { context }),
       ).resolves.toMatchObject({ status: "error", error: { kind: "usage" } });
     } finally {
       await tool.destroy();

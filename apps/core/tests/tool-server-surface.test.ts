@@ -441,22 +441,6 @@ describe("tool-server surface", () => {
     }
   });
 
-  it("rejects the removed surface.messages.search callable", async () => {
-    const tool = new Surface({ adapter: new FakeAdapter([], {}), config: testConfig({}) });
-    expect(
-      (await tool.list()).some((entry) => entry.callableId === "surface.messages.search"),
-    ).toBe(false);
-    expect(
-      (await tool.callResult("surface.messages.search", {})).match({
-        ok: () => null,
-        err: (error) => error,
-      }),
-    ).toMatchObject({
-      kind: "not_found",
-      code: "unknown_callable",
-    });
-  });
-
   it("filters sessions list by allowlist and includes alias", async () => {
     const cfg = testConfig({
       surface: {

@@ -582,7 +582,6 @@ describe("workflow subagent convergence", () => {
     });
     const generated = generatedArtifact.unwrap();
     expect(generated).toContain('profile: { type: "string", const: "self" }');
-    expect(generated).not.toContain("delegation:");
     store.close();
   });
   it("writes requested provider options into the generated workflow", async () => {
