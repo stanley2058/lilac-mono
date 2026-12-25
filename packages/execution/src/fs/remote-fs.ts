@@ -196,7 +196,6 @@ export async function remoteGrep(params: {
     regex?: boolean;
     maxResults?: number;
     fileExtensions?: readonly string[];
-    includeContextLines?: number;
     mode?: "default" | "detailed" | "hashline";
   };
   denyPaths: readonly string[];
@@ -211,7 +210,6 @@ export async function remoteGrep(params: {
       regex: params.input.regex,
       maxResults: params.input.maxResults,
       fileExtensions: params.input.fileExtensions?.map((extension) => extension.replace(/^\./, "")),
-      includeContextLines: params.input.includeContextLines,
       mode: params.input.mode ?? "default",
     }),
   );

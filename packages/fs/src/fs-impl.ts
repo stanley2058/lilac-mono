@@ -534,7 +534,6 @@ export type GrepOpts = {
   regex?: boolean;
   maxResults?: number;
   fileExtensions?: string[];
-  includeContextLines?: number;
   mode?: GrepMode;
   dangerouslyAllow?: boolean;
   signal?: AbortSignal;
@@ -1848,7 +1847,6 @@ export class FileSystem {
       regex = false,
       maxResults = 100,
       fileExtensions = [],
-      includeContextLines = 0,
       mode = "default",
       dangerouslyAllow = false,
     } = opts;
@@ -1898,11 +1896,6 @@ export class FileSystem {
       }
     }
 
-    const extraArgs: string[] = [];
-    if (includeContextLines > 0) {
-      extraArgs.push("--context", String(includeContextLines));
-    }
-
     const searched = resultOutcome(
       await this.host.search.grep({
         pattern,
@@ -1911,7 +1904,6 @@ export class FileSystem {
         searchPath,
         maxMatches: maxResults,
         globs,
-        extraArgs,
         signal: opts.signal,
       }),
     );
