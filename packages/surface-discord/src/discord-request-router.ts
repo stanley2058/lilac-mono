@@ -114,8 +114,7 @@ import {
   publishActiveChannelPrompt as publishActiveChannelPromptImpl,
   publishBusRequest as publishBusRequestImpl,
   publishComposedRequest as publishComposedRequestImpl,
-  publishSingleMessagePrompt as publishSingleMessagePromptImpl,
-  publishSingleMessageToActiveRequest as publishSingleMessageToActiveRequestImpl,
+  publishSingleMessage as publishSingleMessageImpl,
   publishSurfaceOutputReanchor,
   resolveCorrelatedOriginMessage,
   uniqueNonEmptyStrings,
@@ -982,6 +981,16 @@ export async function startDiscordRequestRouter(
     }
     return undefined;
   };
+  const publishDependencies = {
+    adapter,
+    blobStore: params.blobStore,
+    resourceRegistry: params.resourceRegistry,
+    messageCache: params.messageCache,
+    requestDelivery: params.requestDelivery,
+    transcriptStore: params.transcriptStore,
+    logger,
+  };
+
   const buffers = new Map<string, DebounceBuffer>();
   // Bumped when a direct trigger replaces the pending batch, so a flush already waiting on the
   // gate does not publish a second request for the same context.
@@ -1589,7 +1598,7 @@ export async function startDiscordRequestRouter(
 
           if (isDiscordContextTextCommand(msg.data.text)) {
             if (active) {
-              const published = await publishSingleMessageToActiveRequest({
+              const published = await publishSingleMessage({
                 cfg,
                 requestId: active.requestId,
                 sessionId,
@@ -1662,8 +1671,9 @@ export async function startDiscordRequestRouter(
               };
             })();
 
-            const published = await publishSingleMessagePrompt({
+            const published = await publishSingleMessage({
               cfg,
+              queue: "prompt",
               requestId,
               sessionId,
               sessionConfigId,
@@ -1981,7 +1991,7 @@ export async function startDiscordRequestRouter(
 
     while (batch.items.length > 0) {
       const item = batch.items[0]!;
-      const published = await publishSingleMessageToActiveRequest({
+      const published = await publishSingleMessage({
         cfg,
         requestId: batch.sourceRequestId,
         sessionId: input.sessionId,
@@ -2351,7 +2361,7 @@ export async function startDiscordRequestRouter(
           });
           active.activeOutputMessageIds.clear();
 
-          return publishSingleMessageToActiveRequest({
+          return publishSingleMessage({
             cfg,
             requestId: active.requestId,
             sessionId,
@@ -2377,7 +2387,7 @@ export async function startDiscordRequestRouter(
         }
         case "active_output_follow_up":
         case "plain_follow_up": {
-          return publishSingleMessageToActiveRequest({
+          return publishSingleMessage({
             cfg,
             requestId: active.requestId,
             sessionId,
@@ -2421,8 +2431,9 @@ export async function startDiscordRequestRouter(
           });
         }
         case "buffered_prompt": {
-          return publishSingleMessagePrompt({
+          return publishSingleMessage({
             cfg,
+            queue: "prompt",
             requestId: bufferedPromptRequestIdForActiveRequest(active.requestId),
             sessionId,
             sessionConfigId,
@@ -2862,7 +2873,7 @@ export async function startDiscordRequestRouter(
         });
         active.activeOutputMessageIds.clear();
 
-        const published = await publishSingleMessageToActiveRequest({
+        const published = await publishSingleMessage({
           cfg,
           requestId: active.requestId,
           sessionId,
@@ -2943,44 +2954,32 @@ export async function startDiscordRequestRouter(
     return published;
   }
 
+  function reportPublishFailure(
+    input: { requestId: string; sessionId: string },
+    published: ResultType<void, DiscordRequestPublishError>,
+  ): ResultType<void, BusRequestRouterRoutingError> {
+    if (published.isErr()) {
+      logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, published.error);
+      return Result.err(requestPublishRoutingError(published.error));
+    }
+    return Result.ok(undefined);
+  }
+
   async function publishBusRequest(input: PublishBusRequestInput) {
-    const published = await publishBusRequestImpl({
-      logger,
-      blobStore: params.blobStore,
-      requestDelivery: params.requestDelivery,
+    return reportPublishFailure(
       input,
-    });
-    published.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () =>
-        logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, error),
-    })();
-    return published.mapError(requestPublishRoutingError);
+      await publishBusRequestImpl({ ...publishDependencies, input }),
+    );
   }
 
   async function publishComposedRequest(
-    input: Parameters<typeof publishComposedRequestImpl>[0]["input"] & {
-      cfg: CoreConfig;
-    },
+    input: Parameters<typeof publishComposedRequestImpl>[0]["input"] & { cfg: CoreConfig },
   ) {
     const { cfg, ...requestInput } = input;
-    const published = await publishComposedRequestImpl({
-      adapter,
-      cfg,
-      blobStore: params.blobStore,
-      resourceRegistry: params.resourceRegistry,
-      messageCache: params.messageCache,
-      requestDelivery: params.requestDelivery,
-      transcriptStore: params.transcriptStore,
-      logger,
-      input: requestInput,
-    });
-    published.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () =>
-        logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, error),
-    })();
-    return published.mapError(requestPublishRoutingError);
+    return reportPublishFailure(
+      input,
+      await publishComposedRequestImpl({ ...publishDependencies, cfg, input: requestInput }),
+    );
   }
 
   async function publishActiveChannelPrompt(
@@ -2990,78 +2989,28 @@ export async function startDiscordRequestRouter(
     },
   ) {
     const { cfg, markActive, ...requestInput } = input;
-    const published = await publishActiveChannelPromptImpl({
-      adapter,
-      cfg,
-      blobStore: params.blobStore,
-      resourceRegistry: params.resourceRegistry,
-      messageCache: params.messageCache,
-      requestDelivery: params.requestDelivery,
-      transcriptStore: params.transcriptStore,
-      logger,
-      input: requestInput,
-    });
-    if (published.isErr()) {
-      logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, published.error);
-      return Result.err(requestPublishRoutingError(published.error));
-    }
+    const published = reportPublishFailure(
+      input,
+      await publishActiveChannelPromptImpl({ ...publishDependencies, cfg, input: requestInput }),
+    );
+    if (published.isErr()) return published;
     if (markActive) {
       activeBySession.set(input.sessionId, {
         requestId: input.requestId,
         activeOutputMessageIds: new Set(),
       });
     }
-    return Result.ok(undefined);
+    return published;
   }
 
-  async function publishSingleMessageToActiveRequest(
-    input: Parameters<typeof publishSingleMessageToActiveRequestImpl>[0]["input"] & {
-      cfg: CoreConfig;
-    },
+  async function publishSingleMessage(
+    input: Parameters<typeof publishSingleMessageImpl>[0]["input"] & { cfg: CoreConfig },
   ) {
     const { cfg, ...requestInput } = input;
-    const published = await publishSingleMessageToActiveRequestImpl({
-      adapter,
-      cfg,
-      blobStore: params.blobStore,
-      resourceRegistry: params.resourceRegistry,
-      messageCache: params.messageCache,
-      requestDelivery: params.requestDelivery,
-      transcriptStore: params.transcriptStore,
-      logger,
-      input: requestInput,
-    });
-    published.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () =>
-        logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, error),
-    })();
-    return published.mapError(requestPublishRoutingError);
-  }
-
-  async function publishSingleMessagePrompt(
-    input: Parameters<typeof publishSingleMessagePromptImpl>[0]["input"] & {
-      cfg: CoreConfig;
-    },
-  ) {
-    const { cfg, ...requestInput } = input;
-    const published = await publishSingleMessagePromptImpl({
-      adapter,
-      cfg,
-      blobStore: params.blobStore,
-      resourceRegistry: params.resourceRegistry,
-      messageCache: params.messageCache,
-      requestDelivery: params.requestDelivery,
-      transcriptStore: params.transcriptStore,
-      logger,
-      input: requestInput,
-    });
-    published.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () =>
-        logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, error),
-    })();
-    return published.mapError(requestPublishRoutingError);
+    return reportPublishFailure(
+      input,
+      await publishSingleMessageImpl({ ...publishDependencies, cfg, input: requestInput }),
+    );
   }
 
   async function steerRelayIntoActiveRequest(input: {
@@ -3083,7 +3032,7 @@ export async function startDiscordRequestRouter(
       mode: "steer",
     });
     input.active.activeOutputMessageIds.clear();
-    return publishSingleMessageToActiveRequest({
+    return publishSingleMessage({
       cfg,
       requestId: input.active.requestId,
       sessionId: input.sessionId,

@@ -50,7 +50,7 @@ import {
 import * as requestPublish from "../src/discord-request-router/publish";
 import {
   DiscordRequestDeliveryFailed,
-  publishSingleMessagePrompt,
+  publishSingleMessage,
 } from "../src/discord-request-router/publish";
 import { getTestBlobStore } from "../../blob-storage/tests/helpers/blob-store";
 import {
@@ -999,7 +999,7 @@ describe("Discord authenticated-origin publication", () => {
     const blobStore = await getTestBlobStore();
     let publishedRaw: unknown;
 
-    const result = await publishSingleMessagePrompt({
+    const result = await publishSingleMessage({
       adapter,
       blobStore,
       resourceRegistry: createTestResourceRegistry(),
@@ -1012,6 +1012,7 @@ describe("Discord authenticated-origin publication", () => {
       cfg: parseCoreConfigV1ToUniversal({}),
       logger,
       input: {
+        queue: "prompt",
         requestId: "discord:channel:message",
         sessionId: "channel",
         sessionConfigId: "channel",
@@ -1268,7 +1269,7 @@ describe("Discord authenticated-origin publication", () => {
     });
 
     try {
-      const result = await publishSingleMessagePrompt({
+      const result = await publishSingleMessage({
         adapter,
         blobStore,
         resourceRegistry: createTestResourceRegistry(),
@@ -1278,6 +1279,7 @@ describe("Discord authenticated-origin publication", () => {
         cfg: parseCoreConfigV1ToUniversal({}),
         logger,
         input: {
+          queue: "prompt",
           requestId: "discord:channel:message",
           sessionId: "channel",
           sessionConfigId: "channel",

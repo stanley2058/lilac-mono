@@ -448,7 +448,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ],
   ["apps/core/src/agent/core-named-continuation.ts", "createCoreNamedClaudeRuntime.diagnostic"],
   ["apps/core/src/agent/core-primary-continuation.ts", "createCorePrimaryClaudeRuntime.diagnostic"],
-  ["packages/surface-discord/src/discord-request-router/publish.ts", "publishSingleMessagePrompt"],
+  ["packages/surface-discord/src/discord-request-router/publish.ts", "publishSingleMessage"],
   [
     "packages/surface-discord/src/request-composition.ts",
     "applyUserTextTransformToReplyChainMessage",
