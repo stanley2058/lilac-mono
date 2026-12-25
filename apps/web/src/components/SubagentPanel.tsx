@@ -266,7 +266,6 @@ export function SubagentPanelView({
   resourceUrl = transcriptServices.resourceUrl,
   loading,
   error,
-  unavailable,
   onSelect,
   hasMore,
   loadingMore,
@@ -281,7 +280,6 @@ export function SubagentPanelView({
   resourceUrl?: MessageServices["resourceUrl"];
   loading?: boolean;
   error?: string;
-  unavailable?: boolean;
   onSelect: (agent: SubagentSummary) => void;
   hasMore?: boolean;
   loadingMore?: boolean;
@@ -376,17 +374,9 @@ export function SubagentPanelView({
         >
           <div className="subagent-transcript-content shrink-0 flex flex-col gap-4 p-3 min-w-0">
             {more}
-            {unavailable ? (
+            {!loading && !error && messages.length === 0 && (stream?.slotIds.length ?? 0) <= 1 ? (
               <p className="subagent-notice p-3 text-muted-foreground text-sm">
-                Transcript unavailable.
-              </p>
-            ) : null}
-            {!loading &&
-            !unavailable &&
-            messages.length === 0 &&
-            (stream?.slotIds.length ?? 0) <= 1 ? (
-              <p className="subagent-notice p-3 text-muted-foreground text-sm">
-                Waiting for the first message…
+                {selected.state === "running" ? "Waiting for the first message…" : "No messages"}
               </p>
             ) : null}
             <DisplayStreamContext value={stream?.target}>

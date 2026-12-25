@@ -107,6 +107,24 @@ test("live refresh retains loaded tail messages and catches up without gaps afte
   expect(reset).toEqual(page(10, 30));
 });
 
+test("only a running agent waits for its first message", () => {
+  const render = (state: "running" | "canceled", error?: string) =>
+    renderToStaticMarkup(
+      <SubagentPanelView
+        items={agents}
+        selected={{ ...agents[0]!, state }}
+        error={error}
+        {...actions}
+      />,
+    );
+  expect(render("running")).toContain("Waiting for the first message…");
+  expect(render("canceled")).not.toContain("Waiting for the first message…");
+  expect(render("canceled")).toContain("No messages");
+  const failed = render("running", "Transcript is unavailable");
+  expect(failed).toContain("Transcript is unavailable");
+  expect(failed).not.toContain("Waiting for the first message…");
+});
+
 test("nested agents take a color apart from their parent", () => {
   const { colors, children } = subagentRelations(nestedAgents);
   const plan = nestedAgents.find((agent) => agent.id === "demo_subagent_plan")!;
