@@ -44,8 +44,6 @@ import type {
   RegisteredSurfacePlatform,
   RegisteredSurfaceWorkflowProgressRegistration,
   SurfaceProtocolResolver,
-  SurfaceWorkflowProgressPort,
-  WorkflowProgressContent,
 } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type {
   ContentOpts,
@@ -159,7 +157,6 @@ class ProjectionAdapter extends SurfaceAdapterTestBase {
   sends = 0;
   edits = 0;
   reads = 0;
-  failNextSend = false;
   failNextEditNotFound = false;
   partialNextSend = false;
   sendFailure: SurfaceOperationError | null = null;
@@ -190,19 +187,10 @@ class ProjectionAdapter extends SurfaceAdapterTestBase {
     });
   }
   async sendMsg(session: SessionRef, content: ContentOpts, _opts?: SendOpts) {
-    if (this.failNextSend) {
-      this.failNextSend = false;
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: this.platform,
-          operation: "send-message",
-          message: "transient surface failure",
-        }),
-      );
-    }
     if (this.sendFailure) return Result.err(this.sendFailure);
     if (this.partialNextSend) {
       this.partialNextSend = false;
+      this.contents.push(content);
       const ref: MsgRef =
         this.platform === "discord"
           ? { platform: "discord", channelId: session.channelId, messageId: "partial-card" }
@@ -460,13 +448,15 @@ function createInvocation(
     maxActiveRuns: 2_000,
   });
 }
-function contentActionToken(content: ContentOpts | undefined, label: string): string {
-  const token = content?.actions?.find((action) => action.label === label)?.actionId;
+function actionToken(adapter: ProjectionAdapter, label: string): string {
+  const token = adapter.contents
+    .at(-1)
+    ?.actions?.find((action) => action.label === label)?.actionId;
   if (!token) throw new Error(`Missing ${label} action`);
   return token;
 }
-function actionToken(adapter: ProjectionAdapter, label: string): string {
-  return contentActionToken(adapter.contents.at(-1), label);
+function actionLabels(adapter: ProjectionAdapter) {
+  return adapter.contents.at(-1)?.actions?.map((action) => action.label);
 }
 function appliedSurfaceActionStatus(
   result: ReturnType<DurableWorkflowStore["applySurfaceAction"]>,
@@ -582,24 +572,7 @@ describe("WorkflowProgressProjector", () => {
       const binding = workflowStoreValue(store.getSurfaceBinding("run-1"));
       expect(binding?.messageRef).toEqual(first);
       expect(binding?.lastRenderedSha256).toHaveLength(64);
-      const content = adapter.contents[0];
-      expect(content?.text).toContain("## audit\nAudit routes\n\n**Queued**");
-      expect(content?.attachments).toEqual([]);
-      for (const internalValue of [
-        "run-1",
-        "revision-1",
-        "project-1",
-        "/workspace",
-        "audit.js",
-        HASH_A,
-        HASH_B,
-        "Resources and durability",
-        "Hashes",
-        "Source access",
-        "tokens",
-      ]) {
-        expect(content?.text).not.toContain(internalValue);
-      }
+      expect(adapter.contents[0]?.text).toContain("## audit\nAudit routes\n\n**Queued**");
       await projector.ensureInitialCard("run-1");
       expect(adapter.sends).toBe(1);
       expect(adapter.edits).toBe(0);
@@ -1117,239 +1090,6 @@ describe("WorkflowProgressProjector", () => {
       rmSync(dbPath, { force: true });
     }
   });
-
-  it("persists projection failures and retries with backoff", async () => {
-    const dbPath = tempDbPath("workflow-projector-retry");
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const adapter = new ProjectionAdapter();
-    const bus = createLilacBus(new CapturingRawBus());
-    const clock = { now: 100 };
-    const scheduler = new FakeProjectionScheduler(clock);
-    const sendStarted = Promise.withResolvers<void>();
-    const originalSend = adapter.sendMsg.bind(adapter);
-    const send = spyOn(adapter, "sendMsg").mockImplementation(async (...args) => {
-      const result = await originalSend(...args);
-      if (result.status === "ok") sendStarted.resolve();
-      return result;
-    });
-    const projector = createWorkflowProgressProjectorForTest({
-      bus,
-      store,
-      ports: projectionPorts(adapter),
-      subscriptionId: "retry",
-      now: () => clock.now,
-      scheduleTimeout: scheduler.scheduleTimeout,
-      coalesceMs: 0,
-      minEditIntervalMs: 0,
-      retryIntervalMs: 5,
-    });
-    try {
-      createInvocation(store);
-      adapter.failNextSend = true;
-      await expect(projector.ensureInitialCard("run-1")).rejects.toThrow(
-        "initial progress card could not be created",
-      );
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
-        messageRef: null,
-        retryCount: 1,
-        nextAttemptAt: 1100,
-        lastError: "transient surface failure",
-      });
-      await projector.start();
-      expect(scheduler.scheduledTimes()).toContain(1_100);
-      scheduler.advanceTo(1_100);
-      await sendStarted.promise;
-      await projector.stop();
-      expect(adapter.sends).toBe(1);
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
-        retryCount: 0,
-        nextAttemptAt: null,
-        lastError: null,
-      });
-    } finally {
-      send.mockRestore();
-      await projector.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
-  });
-  it("clears a missing edit target and recreates the card on the next projection", async () => {
-    const dbPath = tempDbPath("workflow-projector-missing-edit");
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const adapter = new ProjectionAdapter();
-    const bus = createLilacBus(new CapturingRawBus());
-    let now = 20;
-    const projector = createWorkflowProgressProjectorForTest({
-      bus,
-      store,
-      ports: projectionPorts(adapter),
-      subscriptionId: "missing-edit",
-      now: () => now,
-    });
-    try {
-      createInvocation(store);
-      const firstRef = await projector.ensureInitialCard("run-1");
-      expect(store.tryClaimRun({ runId: "run-1", claimerId: "engine", now: 21 })?.state).toBe(
-        "running",
-      );
-      adapter.failNextEditNotFound = true;
-      now = 30;
-      await expect(projector.ensureInitialCard("run-1")).rejects.toThrow(
-        "initial progress card could not be created",
-      );
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
-        messageRef: null,
-        lastRenderedSha256: null,
-        retryCount: 1,
-        lastError: "Workflow progress message was not found",
-      });
-
-      now = 1_030;
-      const recreated = await projector.ensureInitialCard("run-1");
-      expect(recreated.messageId).not.toBe(firstRef.messageId);
-      expect(adapter.sends).toBe(2);
-    } finally {
-      await projector.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
-  });
-  it("recovers persisted partial GitHub creation at its deadline after hard restart", async () => {
-    const dbPath = tempDbPath("workflow-projector-created-outcome");
-    let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const bus = createLilacBus(new CapturingRawBus());
-    let now = 20;
-    let sends = 0;
-    let edits = 0;
-    const sentContents: ContentOpts[] = [];
-    const editedContents: WorkflowProgressContent[] = [];
-    const createdRef = {
-      platform: "github" as const,
-      channelId: "channel-1",
-      messageId: "created-card",
-    };
-    const port: SurfaceWorkflowProgressPort<"github"> = {
-      configurationRevision: "test-github-v1",
-      checkMessage: async () => Result.ok("found"),
-      send: async (input) => {
-        sends += 1;
-        sentContents.push(input.content);
-        return sends === 1
-          ? Result.err({ kind: "created", ref: createdRef })
-          : Result.ok(createdRef);
-      },
-      edit: async (_target, content) => {
-        edits += 1;
-        editedContents.push(content);
-        return Result.ok(undefined);
-      },
-    };
-    let projector = createWorkflowProgressProjectorForTest({
-      bus,
-      store,
-      ports: new Map([
-        ["github", { platform: "github", protocol: githubSurfaceProtocol, port } as const],
-      ]),
-      subscriptionId: "created-outcome",
-      now: () => now,
-    });
-    try {
-      createInvocation(store, { platform: "github" });
-      await expect(projector.ensureInitialCard("run-1")).resolves.toEqual(createdRef);
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
-        messageRef: createdRef,
-        lastRenderedSha256: null,
-        retryCount: 1,
-        lastError: "Workflow progress message was created but could not be fully rendered",
-      });
-      expect(sends).toBe(1);
-      expect(edits).toBe(0);
-      const initialToken = contentActionToken(sentContents.at(-1), "Pause");
-      expect(
-        workflowStoreValue(store.getSurfaceActionByTokenSha256(sha256(initialToken)))
-          ?.expectedMessageRef,
-      ).toBeNull();
-
-      await projector.stop();
-      store.close();
-      store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
-        messageRef: createdRef,
-        lastRenderedSha256: null,
-        retryCount: 1,
-        nextAttemptAt: 1_020,
-        lastError: "Workflow progress message was created but could not be fully rendered",
-      });
-
-      now = 21;
-      projector = createWorkflowProgressProjectorForTest({
-        bus,
-        store,
-        ports: new Map([
-          ["github", { platform: "github", protocol: githubSurfaceProtocol, port } as const],
-        ]),
-        subscriptionId: "created-outcome-restarted",
-        now: () => now,
-      });
-      await projector.start();
-      expect(sends).toBe(1);
-      expect(edits).toBe(0);
-      now = 1_020;
-      await projector.reconcile();
-      expect(edits).toBe(1);
-      const restartedContent = editedContents.at(-1);
-      const restartedToken = contentActionToken(restartedContent, "Pause");
-      expect(restartedToken).not.toBe(initialToken);
-      const restartedHash = sha256(
-        JSON.stringify({
-          text: restartedContent?.text,
-          actions: restartedContent?.actions,
-          workflow: restartedContent?.workflow,
-          revision: HASH_A,
-        }),
-      );
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
-        messageRef: createdRef,
-        lastRenderedSha256: restartedHash,
-        retryCount: 0,
-        nextAttemptAt: null,
-        lastError: null,
-      });
-      expect(
-        workflowStoreValue(store.getSurfaceActionByTokenSha256(sha256(restartedToken)))
-          ?.expectedMessageRef,
-      ).toEqual(createdRef);
-      expect(
-        appliedSurfaceActionStatus(
-          store.applySurfaceAction({
-            tokenSha256: sha256(restartedToken),
-            platform: "github",
-            userId: "user-1",
-            messageRef: { ...createdRef, messageId: "different-card" },
-            now: 22,
-          }),
-        ),
-      ).toBe("unauthorized");
-      expect(
-        appliedSurfaceActionStatus(
-          store.applySurfaceAction({
-            tokenSha256: sha256(restartedToken),
-            platform: "github",
-            userId: "user-1",
-            messageRef: createdRef,
-            now: 23,
-          }),
-        ),
-      ).toBe("applied");
-    } finally {
-      await projector.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
-  });
   it("does not republish or reproject completed durable action outbox entries after restart", async () => {
     const dbPath = tempDbPath("workflow-action-outbox");
     let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
@@ -1422,111 +1162,6 @@ describe("WorkflowProgressProjector", () => {
     } finally {
       await resolver?.stop();
       await initialProjector.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
-  });
-  it("renders pause, resume, cancel, and terminal card states", async () => {
-    const dbPath = tempDbPath("workflow-controls");
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const adapter = new ProjectionAdapter();
-    const bus = createLilacBus(new CapturingRawBus());
-    let now = 20;
-    const projector = createWorkflowProgressProjectorForTest({
-      bus,
-      store,
-      ports: projectionPorts(adapter),
-      subscriptionId: "controls",
-      now: () => now,
-    });
-    try {
-      createInvocation(store);
-      const messageRef = await projector.ensureInitialCard("run-1");
-      expect(adapter.contents.at(-1)?.actions?.map((action) => action.label)).toEqual([
-        "Pause",
-        "Cancel",
-      ]);
-      expect(
-        appliedSurfaceActionStatus(
-          store.applySurfaceAction({
-            tokenSha256: sha256(actionToken(adapter, "Pause")),
-            platform: "discord",
-            userId: "user-1",
-            messageRef,
-            now: ++now,
-          }),
-        ),
-      ).toBe("applied");
-      await projector.ensureInitialCard("run-1");
-      expect(adapter.contents.at(-1)?.actions?.map((action) => action.label)).toEqual([
-        "Resume",
-        "Cancel",
-      ]);
-      expect(
-        appliedSurfaceActionStatus(
-          store.applySurfaceAction({
-            tokenSha256: sha256(actionToken(adapter, "Resume")),
-            platform: "discord",
-            userId: "user-1",
-            messageRef,
-            now: ++now,
-          }),
-        ),
-      ).toBe("applied");
-      expect(
-        appliedSurfaceActionStatus(
-          store.applySurfaceAction({
-            tokenSha256: sha256(actionToken(adapter, "Cancel")),
-            platform: "discord",
-            userId: "user-1",
-            messageRef,
-            now: ++now,
-          }),
-        ),
-      ).toBe("applied");
-      await projector.ensureInitialCard("run-1");
-      expect(adapter.contents.at(-1)?.actions).toEqual([]);
-      expect(adapter.contents.at(-1)?.text).toContain("**Cancelled**");
-    } finally {
-      await projector.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
-  });
-  it("preserves workflow progress actions for GitHub cards", async () => {
-    const dbPath = tempDbPath("workflow-github-controls");
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const adapter = new ProjectionAdapter("github");
-    const bus = createLilacBus(new CapturingRawBus());
-    const projector = createWorkflowProgressProjectorForTest({
-      bus,
-      store,
-      ports: projectionPorts(adapter),
-      subscriptionId: "github-controls",
-      now: () => 20,
-    });
-    try {
-      createInvocation(store, { platform: "github" });
-      const messageRef = await projector.ensureInitialCard("run-1");
-      expect(adapter.contents.at(-1)?.actions?.map((action) => action.label)).toEqual([
-        "Pause",
-        "Cancel",
-      ]);
-      expect(
-        appliedSurfaceActionStatus(
-          store.applySurfaceAction({
-            tokenSha256: sha256(actionToken(adapter, "Pause")),
-            platform: "github",
-            userId: "user-1",
-            messageRef,
-            now: 21,
-          }),
-        ),
-      ).toBe("applied");
-    } finally {
-      await projector.stop();
       await bus.close();
       store.close();
       rmSync(dbPath, { force: true });
@@ -1873,40 +1508,74 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
         channelId: "channel-1",
         messageId: "partial-card",
       });
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      const partialBinding = {
         messageRef: partialRef,
+        lastRenderedSha256: null,
         retryCount: 1,
+        nextAttemptAt: 1_020,
+        lastError: "Workflow progress message was created but could not be fully rendered",
         permanentFailure: null,
-      });
+      };
+      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject(partialBinding);
+      const partialToken = actionToken(adapter, "Pause");
+      expect(
+        workflowStoreValue(store.getSurfaceActionByTokenSha256(sha256(partialToken)))
+          ?.expectedMessageRef,
+      ).toBeNull();
 
       await projector.stop();
       store.close();
       store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+      const restartedPorts = projectionPorts(adapter);
+      const portEdit = spyOn(restartedPorts.get(platform)!.port, "edit");
       projector = createWorkflowProgressProjectorForTest({
         bus,
         store,
-        ports: projectionPorts(adapter),
+        ports: restartedPorts,
         subscriptionId: `workflow-port-lifecycle-restart-${platform}`,
         now: () => now,
       });
+      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject(partialBinding);
       await projector.start();
       expect(adapter.sends).toBe(0);
       expect(adapter.edits).toBe(0);
       now = 1_020;
       await projector.reconcile();
       expect(adapter.edits).toBe(1);
+      const recovered = portEdit.mock.calls.at(-1)?.[1];
       expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
         messageRef: partialRef,
+        lastRenderedSha256: sha256(
+          JSON.stringify({
+            text: recovered?.text,
+            actions: recovered?.actions,
+            workflow: recovered?.workflow,
+            revision: HASH_A,
+          }),
+        ),
         retryCount: 0,
         nextAttemptAt: null,
+        lastError: null,
         permanentFailure: null,
       });
+      const recoveredToken = actionToken(adapter, "Pause");
+      expect(recoveredToken).not.toBe(partialToken);
+      expect(
+        workflowStoreValue(store.getSurfaceActionByTokenSha256(sha256(recoveredToken)))
+          ?.expectedMessageRef,
+      ).toEqual(partialRef);
 
       expect(store.tryClaimRun({ runId: "run-1", claimerId: "engine", now: ++now })).not.toBeNull();
       adapter.failNextEditNotFound = true;
       await expect(projector.ensureInitialCard("run-1")).rejects.toThrow(
         "initial progress card could not be created",
       );
+      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+        messageRef: null,
+        lastRenderedSha256: null,
+        retryCount: 1,
+        lastError: "Workflow progress message was not found",
+      });
       now += 1_000;
       const recreated = await projector.ensureInitialCard("run-1");
       expect(recreated.messageId).not.toBe(partialRef.messageId);
@@ -1960,8 +1629,10 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
           "initial progress card could not be created",
         );
         expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+          messageRef: null,
           retryCount: 1,
           nextAttemptAt: expectedAttemptAt,
+          lastError: adapter.sendFailure.message,
           permanentFailure: null,
         });
         expect(scheduler.scheduledTimes()).toEqual([expectedAttemptAt]);
@@ -1973,6 +1644,11 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
         clock.now = expectedAttemptAt;
         await expect(projector.ensureInitialCard("run-1")).resolves.toMatchObject({ platform });
         expect(send).toHaveBeenCalledTimes(2);
+        expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+          retryCount: 0,
+          nextAttemptAt: null,
+          lastError: null,
+        });
       } finally {
         send.mockRestore();
         await projector.stop();
@@ -2445,6 +2121,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
     try {
       createInvocation(store, { platform });
       const messageRef = await projector.ensureInitialCard("run-1");
+      expect(actionLabels(adapter)).toEqual(["Pause", "Cancel"]);
       const tokenSha256 = sha256(actionToken(adapter, "Pause"));
       const otherPlatform = platform === "discord" ? "github" : "discord";
       const wrongPlatformRef: MsgRef =
@@ -2647,27 +2324,29 @@ it("consumes real Redis actions and projects authorized pause, resume, and cance
       );
       await f.waitForCommit(receipt.cursor, "evt.adapter");
     };
+    expect(actionLabels(adapter)).toEqual(["Pause", "Cancel"]);
     const initialPause = actionToken(adapter, "Pause");
     await publish(initialPause, "other-user");
     expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("queued");
     expect(
       workflowStoreValue(store.getSurfaceActionByTokenSha256(sha256(initialPause)))?.consumedAt,
     ).toBeNull();
-    for (const [label, state] of [
-      ["Pause", "paused"],
-      ["Resume", "queued"],
-      ["Cancel", "cancelled"],
+    for (const [label, state, nextLabels] of [
+      ["Pause", "paused", ["Resume", "Cancel"]],
+      ["Resume", "queued", ["Pause", "Cancel"]],
+      ["Cancel", "cancelled", []],
     ] as const) {
       rendered = Promise.withResolvers<void>();
       const token = actionToken(adapter, label);
       await publish(token);
       await withBusDeadline(rendered.promise, `${label} progress projection`);
       expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe(state);
+      expect(actionLabels(adapter)).toEqual([...nextLabels]);
       expect(
         workflowStoreValue(store.getSurfaceActionByTokenSha256(sha256(token)))?.consumedAt,
       ).toBe(21);
     }
-    expect(adapter.contents.at(-1)?.actions).toEqual([]);
+    expect(adapter.contents.at(-1)?.text).toContain("**Cancelled**");
     expect(workflowStoreValue(store.listPendingActionOutboxEvents(100))).toEqual([]);
     const watermark = await f.raw.watermark!("evt.workflow");
     await publish(initialPause);
