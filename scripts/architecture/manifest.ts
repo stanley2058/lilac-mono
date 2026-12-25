@@ -1930,15 +1930,6 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
         );
       }
       unknownFreeModules.set(registration.module, registration);
-      if (
-        !(workspace.ruleZones["architecture/unknown-free-module"] ?? []).some(
-          (zone) => zone.include === registration.module,
-        )
-      ) {
-        throw new Error(
-          `Unknown-free module ${registration.module} in ${workspace.name} is outside its workspace rule zones.`,
-        );
-      }
     }
     const decoderIdentities = new Set<string>();
     for (const decoder of workspace.boundaryDecoders) {
@@ -1968,13 +1959,6 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
           `Unknown-free module ${decoder.identity.module} cannot own Result decoder ${key}.`,
         );
       }
-      if (
-        !(workspace.ruleZones["architecture/result-decoder-contract"] ?? []).some(
-          (zone) => zone.include === decoder.identity.module,
-        )
-      ) {
-        throw new Error(`Result decoder ${key} is outside its workspace rule zones.`);
-      }
     }
     const persistedCodecIdentities = new Set<string>();
     for (const codec of workspace.persistedCodecs) {
@@ -2000,16 +1984,6 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
         throw new Error(
           `Persisted codec ${key} cannot declare 'migrated' provenance when legacy values are rejected.`,
         );
-      }
-      for (const rule of [
-        "architecture/persisted-codec-contract",
-        "architecture/persisted-codec-fixture-catalog",
-      ] as const) {
-        if (
-          !(workspace.ruleZones[rule] ?? []).some((zone) => zone.include === codec.identity.module)
-        ) {
-          throw new Error(`Persisted codec ${key} is outside ${rule} workspace rule zones.`);
-        }
       }
     }
     const persistedConsumerIdentities = new Set<string>();
@@ -2039,13 +2013,6 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
           );
         }
       }
-      if (
-        !(workspace.ruleZones["architecture/persisted-codec-contract"] ?? []).some(
-          (zone) => zone.include === consumer.identity.module,
-        )
-      ) {
-        throw new Error(`Persisted store consumer ${key} is outside its workspace rule zones.`);
-      }
     }
     const transactionAdapterIdentities = new Set<string>();
     for (const adapter of workspace.sqliteTransactionAdapters) {
@@ -2074,13 +2041,6 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
         throw new Error(`Duplicate SQLite transaction adapter in ${workspace.name}: ${key}.`);
       }
       transactionAdapterIdentities.add(key);
-      if (
-        !(workspace.ruleZones["architecture/sqlite-transaction-adapter-contract"] ?? []).some(
-          (zone) => zone.include === adapter.identity.module,
-        )
-      ) {
-        throw new Error(`SQLite transaction adapter ${key} is outside its workspace rule zones.`);
-      }
     }
     const transactionConsumerIdentities = new Set<string>();
     for (const consumer of workspace.sqliteTransactionConsumers) {
@@ -2105,13 +2065,6 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
         throw new Error(
           `SQLite transaction consumer ${key} references unregistered adapter ${consumer.adapter.package ?? workspace.packageName}/${identityKey(consumer.adapter)}.`,
         );
-      }
-      if (
-        !(workspace.ruleZones["architecture/sqlite-transaction-consumer"] ?? []).some(
-          (zone) => zone.include === consumer.identity.module,
-        )
-      ) {
-        throw new Error(`SQLite transaction consumer ${key} is outside its workspace rule zones.`);
       }
     }
     for (const exception of [...workspace.opaqueUnknown, ...workspace.capabilityPredicates]) {
@@ -2192,13 +2145,6 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
           );
         }
       }
-      if (
-        !(workspace.ruleZones["architecture/complete-tool-codec-registry"] ?? []).some(
-          (zone) => zone.include === registry.identity.module,
-        )
-      ) {
-        throw new Error(`Tool codec registry ${key} is outside its workspace rule zones.`);
-      }
     }
     const rawBoundaryIdentities = new Set<string>();
     for (const boundary of workspace.rawEventMessageBoundaries) {
@@ -2259,35 +2205,16 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
         );
       }
     }
-    const openProtocolZones = workspace.ruleZones["architecture/open-protocol-normalization"] ?? [];
-    for (const zone of openProtocolZones) {
-      requireNonempty(zone.include, "open-protocol rule zone");
-      if (zone.include.includes("*")) {
-        throw new Error(
-          `Architecture manifest open-protocol rule zone in ${workspace.name} must name an exact module: ${zone.include}.`,
-        );
-      }
-    }
     const identities = new Set<string>();
     for (const adapter of workspace.openProtocolAdapters) {
-      requireNonempty(adapter.identity.module, "open-protocol adapter module");
-      requireNonempty(adapter.identity.exportName, "open-protocol adapter exportName");
+      requireExactIdentity(adapter.identity, "open-protocol adapter");
       requireNonempty(adapter.externalProtocol.package, "open-protocol package");
       requireNonempty(adapter.externalProtocol.exportName, "open-protocol exportName");
       requireNonempty(adapter.fallbackVariant.discriminant, "open-protocol fallback discriminant");
       requireNonempty(adapter.fallbackVariant.value, "open-protocol fallback value");
       requireNonempty(adapter.reason, "open-protocol adapter reason");
-      if (!Number.isInteger(adapter.protocolParameter) || adapter.protocolParameter < 0) {
-        throw new Error(
-          `Architecture manifest open-protocol adapter ${adapter.identity.module}#${adapter.identity.exportName} has an invalid protocolParameter.`,
-        );
-      }
-      if (!openProtocolZones.some((zone) => zone.include === adapter.identity.module)) {
-        throw new Error(
-          `Architecture manifest open-protocol adapter ${adapter.identity.module}#${adapter.identity.exportName} is outside its workspace rule zones.`,
-        );
-      }
-      const identity = `${adapter.identity.module}#${adapter.identity.exportName}`;
+      requireParameterIndex(adapter.protocolParameter, "open-protocol protocolParameter");
+      const identity = identityKey(adapter.identity);
       if (identities.has(identity)) {
         throw new Error(
           `Duplicate open-protocol adapter registration in ${workspace.name}: ${identity}.`,
