@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, lstatSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import path from "node:path";
 
@@ -164,6 +164,7 @@ export class LocalBlobBackend implements BlobBackend {
           signalBlobAdapterFailure("Unsupported blob storage layout marker");
         }
         await this.#cleanupAbandonedTemporaryObjects();
+        await this.#cleanupAbandonedMetadataWrites();
       },
     });
     return initialized;
@@ -518,7 +519,16 @@ export class LocalBlobBackend implements BlobBackend {
       ok: () => null,
       err: (failure) => failure,
     });
-    if (prepareFailure !== null) return Result.err(prepareFailure);
+    const removeTemporary = () =>
+      captureAdapterOperation({
+        adapter: this.kind,
+        operation: `clean up ${operation}`,
+        run: async () => fs.rm(this.#safePath(temporary), { force: true }),
+      });
+    if (prepareFailure !== null) {
+      await removeTemporary();
+      return Result.err(prepareFailure);
+    }
 
     const linked = await Result.tryPromise<void, ClassifiedLocalFileCause>({
       try: async () => {
@@ -528,11 +538,7 @@ export class LocalBlobBackend implements BlobBackend {
       },
       catch: classifyLocalFileCause,
     });
-    const removed = await captureAdapterOperation({
-      adapter: this.kind,
-      operation: `clean up ${operation}`,
-      run: async () => fs.rm(this.#safePath(temporary), { force: true }),
-    });
+    const removed = await removeTemporary();
     const cleanupFailure = removed.match<BlobAdapterFailure | null>({
       ok: () => null,
       err: (failure) => failure,
@@ -632,8 +638,9 @@ export class LocalBlobBackend implements BlobBackend {
     await this.#assertSafeParent(key);
     const temporary = `${key}.${randomUUID()}.tmp`;
     await this.#assertSafeParent(temporary);
-    await this.#writeSyncedTemporary(temporary, value);
-    await fs.rename(this.#safePath(temporary), this.#safePath(key));
+    await this.#writeSyncedTemporary(temporary, value)
+      .then(() => fs.rename(this.#safePath(temporary), this.#safePath(key)))
+      .finally(() => fs.rm(this.#safePath(temporary), { force: true }));
     await fs.chmod(this.#safePath(key), 0o600);
     await this.#syncDirectory(path.posix.dirname(key));
   }
@@ -667,6 +674,33 @@ export class LocalBlobBackend implements BlobBackend {
         await fs.rm(this.#safePath(`temporary/${entry.name}`));
         await this.#syncDirectory("temporary");
       }
+    }
+  }
+
+  /** Another process that shares the root can remove a directory during the scan. */
+  async #cleanupAbandonedMetadataWrites(): Promise<void> {
+    const cleaned = await Result.tryPromise<void, ClassifiedLocalFileCause>({
+      try: () => this.#removeAbandonedMetadataWrites(),
+      catch: classifyLocalFileCause,
+    });
+    cleaned.match<() => void>({
+      ok: () => () => undefined,
+      err: (failure) => () => {
+        if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
+        if (failure.kind === "missing") return;
+        signalBlobAdapterFailure("Blob storage cannot clean up interrupted metadata writes");
+      },
+    })();
+  }
+
+  async #removeAbandonedMetadataWrites(): Promise<void> {
+    const temporaries = new Bun.Glob("{reservations,expiry,content}/**/*.tmp");
+    for await (const key of temporaries.scan({ cwd: this.#root })) {
+      const file = this.#safePath(key);
+      // Another process that shares the root can finish its write first.
+      const stats = lstatSync(file, { throwIfNoEntry: false });
+      if (stats && Date.now() - stats.mtimeMs >= ABANDONED_UPLOAD_MS)
+        await fs.rm(file, { force: true });
     }
   }
 

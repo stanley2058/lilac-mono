@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { Result } from "better-result";
 
 import {
@@ -268,4 +268,51 @@ test("a missing file is an io failure whatever digits its object id contains", a
     );
     expect(failed.kind).toBe("io");
   }
+});
+
+test("a failed metadata write leaves no temporary file", async () => {
+  const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-write-")), "store");
+  const backend = new LocalBlobBackend(root);
+  success(await backend.initialize({ createIfMissing: true }));
+  const objectId = `b1_${"b".repeat(32)}`;
+  await mkdir(path.join(root, "reservations", `${objectId}.json`));
+
+  failure(await backend.createReservation(objectId, "{}"));
+  expect(await readdir(path.join(root, "reservations"))).toEqual([`${objectId}.json`]);
+});
+
+test("local initialization removes day-old metadata writes that a crash interrupted", async () => {
+  const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-residue-")), "store");
+  success(await createLocalBlobStore({ root }));
+  const residue = (key: string) => `${key}.${crypto.randomUUID()}.tmp`;
+  const recent = residue(`reservations/b1_${"c".repeat(32)}.json`);
+  const abandoned = [
+    residue(`reservations/b1_${"d".repeat(32)}.json`),
+    residue(`expiry/${"1".padStart(16, "0")}/b1_${"d".repeat(32)}`),
+    residue(`content/durable/b1_${"d".repeat(32)}.json`),
+  ];
+  const yesterday = new Date(Date.now() - 25 * 60 * 60_000);
+  for (const key of [recent, ...abandoned]) {
+    await mkdir(path.dirname(path.join(root, key)), { recursive: true });
+    await writeFile(path.join(root, key), "");
+  }
+  for (const key of abandoned) await utimes(path.join(root, key), yesterday, yesterday);
+
+  const store = success(await createLocalBlobStore({ root }));
+  expect(await Bun.file(path.join(root, recent)).exists()).toBe(true);
+  for (const key of abandoned) expect(await Bun.file(path.join(root, key)).exists()).toBe(false);
+
+  success(await store.maintain({ now: Date.now() }));
+  expect(await readdir(path.join(root, "expiry"))).toEqual([]);
+});
+
+test("local initialization tolerates a directory that another process removes during cleanup", async () => {
+  const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-scan-")), "store");
+  success(await createLocalBlobStore({ root }));
+  using scan = spyOn(Bun.Glob.prototype, "scan").mockImplementation(async function* () {
+    yield* await readdir(path.join(root, "expiry", "removed"));
+  });
+
+  success(await createLocalBlobStore({ root }));
+  expect(scan).toHaveBeenCalled();
 });
