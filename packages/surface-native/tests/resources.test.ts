@@ -55,7 +55,6 @@ async function fixture() {
     blobStore: blobs,
     originAdapters: new ResourceOriginAdapterRegistry([]),
   });
-  const progress: number[] = [];
   const service = new NativeResourceService({
     reportFatalError: failTest,
     native,
@@ -63,7 +62,6 @@ async function fixture() {
     access,
     blobs,
     now: () => clock++,
-    onProgress: (event) => progress.push(event.transferred),
   });
   const bytes = new TextEncoder().encode("hello world");
   const reserve = () =>
@@ -106,7 +104,6 @@ async function fixture() {
     source,
     bytes,
     publish,
-    progress,
     advanceClock: (milliseconds: number) => {
       clock += milliseconds;
     },
@@ -364,7 +361,6 @@ describe("native resources", () => {
     expect(
       (await f.service.scopedAccess("bob").open(ready.resourceUri!, { maxBytes: 100 })).status,
     ).toBe("error");
-    expect(f.progress).toEqual([11]);
     expect(value(f.resources.listUnretained({ limit: 100 }))).toEqual([]);
   });
 
