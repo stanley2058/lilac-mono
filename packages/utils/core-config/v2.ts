@@ -3,7 +3,7 @@ import path from "node:path";
 import { z } from "zod";
 
 import { cloneDefaultWorkingIndicators } from "../working-indicators";
-import { parseFriendlyByteSize, parseFriendlyDurationMs } from "../friendly-units";
+import { preprocessByteSize, preprocessDurationMs } from "../friendly-units";
 
 import {
   coreConfigInputSchemaV1,
@@ -80,6 +80,7 @@ const blobStorageSchemaV2 = z.discriminatedUnion("kind", [
       endpoint: z
         .url()
         .superRefine((value, ctx) => {
+          if (!URL.canParse(value)) return;
           const endpoint = new URL(value);
           if (endpoint.protocol !== "http:" && endpoint.protocol !== "https:") {
             ctx.addIssue({ code: "custom", message: "endpoint must use http or https" });
@@ -537,8 +538,11 @@ const discordMarkdownMathRenderSchema = z
     fallbackMode: "source",
   });
 
-const positiveDurationMsSchema = z.preprocess(parseFriendlyDurationMs, z.number().int().positive());
-const retentionDurationSchema = z.union([z.literal("unlimited"), positiveDurationMsSchema]);
+const positiveDurationMsSchema = z.preprocess(preprocessDurationMs, z.number().int().positive());
+const retentionDurationSchema = z.union([z.literal("unlimited"), positiveDurationMsSchema], {
+  error: (issue) =>
+    issue.code === "invalid_union" ? issue.errors.at(-1)?.at(0)?.message : undefined,
+});
 
 const retentionCountSchema = z.union([z.number().int().positive(), z.literal("unlimited")]);
 
@@ -698,8 +702,8 @@ const discordSurfaceSchema = z
     },
   });
 
-const byteSizeSchema = z.preprocess(parseFriendlyByteSize, z.number().int().positive());
-const durationMsSchema = z.preprocess(parseFriendlyDurationMs, z.number().int().positive());
+const byteSizeSchema = z.preprocess(preprocessByteSize, z.number().int().positive());
+const durationMsSchema = z.preprocess(preprocessDurationMs, z.number().int().positive());
 
 const webConfigSchemaV2 = z
   .preprocess(
@@ -1480,11 +1484,12 @@ const modelsSchemaV2 = z
   });
 
 const nativeHttpUrlSchema = z.url().refine((value) => {
+  if (!URL.canParse(value)) return true;
   const url = new URL(value);
   return url.protocol === "http:" || url.protocol === "https:";
 }, "Expected an HTTP or HTTPS URL");
 const nativeOriginSchema = nativeHttpUrlSchema.refine(
-  (value) => new URL(value).origin === value,
+  (value) => !URL.canParse(value) || new URL(value).origin === value,
   "Expected an origin without a path or trailing slash",
 );
 

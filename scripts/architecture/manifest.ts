@@ -2204,8 +2204,8 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         "parseFriendlyUnitResult",
         "parseFriendlyByteSizeResult",
         "parseFriendlyDurationMsResult",
-        "parseFriendlyByteSize",
-        "parseFriendlyDurationMs",
+        "preprocessByteSize",
+        "preprocessDurationMs",
       ].map((exportName) => ({
         identity: { module: "friendly-units.ts", exportName },
         category: "request" as const,
@@ -5421,7 +5421,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "004c50eab5554de3d37d1f77d0ca012e06453a48344f4d159636f00c1ab181d0";
+  "dc95ab7d11e46047935cd06523412486eb5027a27e902d4c1d6193738046de60";
 
 export const architectureManifest = {
   version: 1,

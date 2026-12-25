@@ -716,8 +716,6 @@ export const PRECISE_EXCEPTION_IDENTITIES: Readonly<
     ["custom-commands.ts", "readCustomCommandDefinition", "signal"],
     ["find-root.ts", "findWorkspaceRoot", "signal"],
     ["find-root.ts", "hasWorkspacesFieldResult", "signal"],
-    ["friendly-units.ts", "parseFriendlyByteSize", "signal"],
-    ["friendly-units.ts", "parseFriendlyDurationMs", "signal"],
     ["llm-wire-debug.ts", "JsonlWriter.append", "signal"],
     ["llm-wire-debug.ts", "JsonlWriter.flush", "signal"],
     ["llm-wire-debug.ts", "createLlmWireDebugTrace.flush", "signal"],

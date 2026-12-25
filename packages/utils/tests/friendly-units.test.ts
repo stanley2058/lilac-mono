@@ -1,42 +1,29 @@
 import { describe, expect, it } from "bun:test";
+import { Result } from "better-result";
 
-import {
-  parseFriendlyByteSize,
-  parseFriendlyByteSizeResult,
-  parseFriendlyDurationMs,
-  parseFriendlyDurationMsResult,
-} from "../friendly-units";
+import { parseFriendlyByteSizeResult, parseFriendlyDurationMsResult } from "../friendly-units";
 
 describe("friendly units", () => {
   it("parses decimal and binary byte sizes", () => {
-    expect(parseFriendlyByteSize("40KiB")).toBe(40 * 1024);
-    expect(parseFriendlyByteSize("5MB")).toBe(5_000_000);
-    expect(parseFriendlyByteSize("1.5MiB")).toBe(1.5 * 1024 * 1024);
-    expect(parseFriendlyByteSize(123)).toBe(123);
+    expect(parseFriendlyByteSizeResult("40KiB")).toEqual(Result.ok(40 * 1024));
+    expect(parseFriendlyByteSizeResult("5MB")).toEqual(Result.ok(5_000_000));
+    expect(parseFriendlyByteSizeResult("1.5MiB")).toEqual(Result.ok(1.5 * 1024 * 1024));
+    expect(parseFriendlyByteSizeResult(123)).toEqual(Result.ok(123));
   });
 
   it("parses durations with deterministic months", () => {
-    expect(parseFriendlyDurationMs("1m")).toBe(60_000);
-    expect(parseFriendlyDurationMs("6d")).toBe(6 * 24 * 60 * 60 * 1000);
-    expect(parseFriendlyDurationMs("3mo")).toBe(3 * 30 * 24 * 60 * 60 * 1000);
+    expect(parseFriendlyDurationMsResult("1m")).toEqual(Result.ok(60_000));
+    expect(parseFriendlyDurationMsResult("6d")).toEqual(Result.ok(6 * 24 * 60 * 60 * 1000));
+    expect(parseFriendlyDurationMsResult("3mo")).toEqual(Result.ok(3 * 30 * 24 * 60 * 60 * 1000));
   });
 
   it("rejects ambiguous, negative, unsupported, and unsafe values", () => {
     for (const value of ["1", "-1MiB", "1M", "1mB", "InfinityMiB", "1MiB trailing"]) {
-      expect(() => parseFriendlyByteSize(value)).toThrow();
+      expect(parseFriendlyByteSizeResult(value).isErr()).toBe(true);
     }
-    expect(() => parseFriendlyByteSize(Number.POSITIVE_INFINITY)).toThrow();
-    expect(() => parseFriendlyDurationMs("1min")).toThrow();
-    expect(() => parseFriendlyDurationMs(-1)).toThrow();
-
-    let caught: unknown;
-    try {
-      parseFriendlyByteSize("1wat");
-    } catch (cause) {
-      caught = cause;
-    }
-    expect(caught).toBeInstanceOf(Error);
-    if (caught instanceof Error) expect(caught.constructor).toBe(Error);
+    expect(parseFriendlyByteSizeResult(Number.POSITIVE_INFINITY).isErr()).toBe(true);
+    expect(parseFriendlyDurationMsResult("1min").isErr()).toBe(true);
+    expect(parseFriendlyDurationMsResult(-1).isErr()).toBe(true);
   });
 
   it("returns typed failures without throwing", () => {

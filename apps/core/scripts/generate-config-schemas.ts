@@ -8,10 +8,7 @@ import {
 } from "@stanley2058/lilac-utils/core-config/v1";
 import { coreConfigInputSchemaV2 } from "@stanley2058/lilac-utils/core-config/v2";
 import { coreConfigInputSchemaV3 } from "@stanley2058/lilac-utils/core-config/v3";
-import {
-  parseFriendlyByteSize,
-  parseFriendlyDurationMs,
-} from "@stanley2058/lilac-utils/friendly-units";
+import { preprocessByteSize, preprocessDurationMs } from "@stanley2058/lilac-utils/friendly-units";
 import {
   CONFIG_UI_KEY,
   decodeConfigSchema,
@@ -45,11 +42,11 @@ function applyPreprocessorSchema(
   jsonSchema: z.core.JSONSchema.JSONSchema,
 ): void {
   const transform = (def.in as z.core.$ZodTransform)._zod.def.transform;
-  if (transform === parseFriendlyByteSize || transform === parseFriendlyDurationMs) {
+  if (transform === preprocessByteSize || transform === preprocessDurationMs) {
     applyFriendlyUnitSchema(
       def.out,
-      transform === parseFriendlyByteSize ? "B|KB|MB|GB|KiB|MiB|GiB" : "ms|s|m|h|d|w|mo",
-      transform === parseFriendlyByteSize ? "bytes" : "duration",
+      transform === preprocessByteSize ? "B|KB|MB|GB|KiB|MiB|GiB" : "ms|s|m|h|d|w|mo",
+      transform === preprocessByteSize ? "bytes" : "duration",
       jsonSchema,
     );
     return;
