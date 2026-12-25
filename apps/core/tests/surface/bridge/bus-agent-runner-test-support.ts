@@ -885,10 +885,6 @@ export class ProductionPathDiscordAdapter extends SurfaceAdapterTestBase {
       },
     };
   }
-
-  async markRead(): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
 }
 
 export async function observeRequestLifecycle(

@@ -607,17 +607,4 @@ export class DiscordSurfaceStore {
       [input.updatedTs, input.channelId, input.messageId],
     );
   }
-
-  setReadState(input: { channelId: string; lastReadTs: number; lastReadMessageId: string }) {
-    this.db.run(
-      `
-      INSERT INTO discord_read_state (channel_id, last_read_ts, last_read_message_id)
-      VALUES (?, ?, ?)
-      ON CONFLICT(channel_id) DO UPDATE SET
-        last_read_ts=excluded.last_read_ts,
-        last_read_message_id=excluded.last_read_message_id;
-      `,
-      [input.channelId, input.lastReadTs, input.lastReadMessageId],
-    );
-  }
 }

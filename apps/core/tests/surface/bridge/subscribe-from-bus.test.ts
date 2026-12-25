@@ -280,13 +280,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
   async subscribe(): Promise<{ stop(): Promise<void> }> {
     throw new Error("not implemented");
   }
-
-  async markRead(
-    _sessionRef: SessionRef,
-    _upToMsgRef?: MsgRef,
-  ): Promise<SurfaceOperationResult<void>> {
-    throw new Error("not implemented");
-  }
 }
 
 async function bridgeBusToAdapter(

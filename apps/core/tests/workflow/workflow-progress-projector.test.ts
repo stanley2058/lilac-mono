@@ -299,9 +299,6 @@ class ProjectionAdapter extends SurfaceAdapterTestBase {
   async listReactions() {
     return Result.ok([]);
   }
-  async markRead() {
-    return Result.ok(undefined);
-  }
 }
 class BlockingProjectionAdapter extends ProjectionAdapter {
   private releaseSend: (() => void) | null = null;

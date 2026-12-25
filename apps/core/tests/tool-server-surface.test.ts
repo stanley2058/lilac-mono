@@ -265,10 +265,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
       participants: base.participants.slice(0, limit),
     });
   }
-
-  async markRead() {
-    return Result.ok(undefined);
-  }
 }
 
 describe("tool-server surface", () => {

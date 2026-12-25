@@ -164,9 +164,6 @@ class MutableAdapter extends SurfaceAdapterTestBase {
   async subscribe(): Promise<{ stop(): Promise<void> }> {
     throw new Error("not used");
   }
-  async markRead(): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
 }
 
 function surfaceMessage(input: {

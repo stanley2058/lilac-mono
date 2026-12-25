@@ -188,13 +188,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     };
   }
 
-  async markRead(
-    _sessionRef: SessionRef,
-    _upToMsgRef?: MsgRef,
-  ): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-
   override async startTyping(
     _sessionRef: SessionRef,
   ): Promise<SurfaceOperationResult<TypingIndicatorSubscription>> {

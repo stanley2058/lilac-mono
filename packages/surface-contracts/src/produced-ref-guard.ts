@@ -566,12 +566,6 @@ class DescriptorBoundSurfaceAdapter implements SurfaceAdapter {
     );
     return listed;
   }
-
-  async markRead(sessionRef: SessionRef, upToMsgRef?: MsgRef) {
-    const marked = await this.adapter.markRead(sessionRef, upToMsgRef);
-    requireOperationResult(this.descriptorPlatform, marked, "markRead", sessionRef.channelId);
-    return marked;
-  }
 }
 
 export function createDescriptorBoundSurfaceAdapter(

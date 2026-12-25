@@ -162,10 +162,6 @@ class TestAdapter implements SurfaceAdapter {
   async listReactionDetails(_msgRef: MsgRef) {
     return Result.ok([]);
   }
-
-  async markRead(_sessionRef: SessionRef, _upToMsgRef?: MsgRef) {
-    return Result.ok(undefined);
-  }
 }
 
 function discordAdapterIngress(): SurfaceAdapterIngress<"discord"> {

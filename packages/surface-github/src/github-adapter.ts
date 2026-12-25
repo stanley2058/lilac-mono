@@ -1074,32 +1074,4 @@ export class GithubAdapter implements SurfaceAdapter {
       },
     });
   }
-
-  async markRead(
-    sessionRef: SessionRef,
-    upToMsgRef?: MsgRef,
-  ): Promise<SurfaceOperationResult<void>> {
-    const refResult = githubSessionRefResult("mark-read", sessionRef);
-    return continueResult(refResult, {
-      err: (error) => Result.err(error),
-      ok: (ref) => {
-        if (!upToMsgRef) {
-          return Result.err(
-            unsupported("mark-read", "GitHub read-state tracking is not supported"),
-          );
-        }
-        const upToResult = githubNestedMsgRefResult({
-          operation: "mark-read",
-          sessionRef: ref,
-          msgRef: upToMsgRef,
-          refRole: "upToMsgRef",
-        });
-        return continueResult(upToResult, {
-          err: (error) => Result.err(error),
-          ok: () =>
-            Result.err(unsupported("mark-read", "GitHub read-state tracking is not supported")),
-        });
-      },
-    });
-  }
 }

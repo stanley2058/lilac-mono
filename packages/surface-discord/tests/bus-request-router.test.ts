@@ -565,10 +565,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
   async subscribe(): Promise<{ stop(): Promise<void> }> {
     throw new Error("not implemented");
   }
-
-  async markRead(_sessionRef: SessionRef) {
-    return Result.ok(undefined);
-  }
 }
 
 function collectUserText(messages: readonly (ModelMessage | BusMessageV2)[]): string {

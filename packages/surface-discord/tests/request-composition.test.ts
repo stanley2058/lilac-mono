@@ -142,9 +142,6 @@ class HistoryAdapter extends SurfaceAdapterTestBase {
   async subscribe(): Promise<AdapterSubscription> {
     throw new Error("not implemented");
   }
-  async markRead(): Promise<SurfaceOperationResult<void>> {
-    throw new Error("not implemented");
-  }
 }
 
 const discordBot = { platform: "discord", botUserId: "bot", botName: "lilac" } as const;

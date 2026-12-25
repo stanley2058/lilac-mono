@@ -182,9 +182,6 @@ class RecordingAdapter extends SurfaceAdapterTestBase {
   async listReactions() {
     return Result.ok([]);
   }
-  async markRead() {
-    return Result.ok(undefined);
-  }
 }
 
 async function ingress(f: Fixture, adapter: RecordingAdapter) {

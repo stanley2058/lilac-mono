@@ -108,7 +108,6 @@ const DEFAULT_ADAPTER = {
   removeReaction: async () => Result.ok(undefined),
   listReactions: async () => Result.ok([]),
   listReactionDetails: async () => Result.ok([]),
-  markRead: async () => Result.ok(undefined),
 } satisfies SurfaceAdapter;
 
 function faultyAdapter(overrides: Partial<SurfaceAdapter>): SurfaceAdapter {
