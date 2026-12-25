@@ -124,6 +124,9 @@ cmd_version_line() {
     java)
       run_first_line "$tool" -version
       ;;
+    go)
+      run_first_line "$tool" version
+      ;;
     *)
       run_first_line "$tool" --version
       ;;

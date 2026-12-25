@@ -129,7 +129,7 @@ exec sh -c "$*"
     );
   }
 
-  it("keeps probe cwd failures in the capability report", async () => {
+  it("reports the Go version and keeps cwd failures in the capability report", async () => {
     // The host has common commands but no language runtimes: the probe asks each tool for its version,
     // and npm, pip and java alone take most of a second.
     const hostBin = path.join(tempDir, "host-bin");
@@ -138,6 +138,11 @@ exec sh -c "$*"
       const installed = Bun.which(command);
       if (installed) await symlink(installed, path.join(hostBin, command));
     }
+    await writeFile(
+      path.join(hostBin, "go"),
+      '#!/bin/sh\n[ "$1" = version ] && echo "go version go1.27.3 linux/amd64" || echo "flag provided but not defined: $1"\n',
+      { mode: 0o755 },
+    );
     process.env.PATH = `${binDir}:${hostBin}`;
     const ssh = new SSH();
     for (const cwd of [tempDir, path.join(tempDir, "missing")]) {
@@ -146,7 +151,10 @@ exec sh -c "$*"
         status: "ok",
         value: {
           ok: true,
-          probe: { cwd: { attempted: cwd, used: cwd === tempDir ? tempDir : "" } },
+          probe: {
+            cwd: { attempted: cwd, used: cwd === tempDir ? tempDir : "" },
+            tools: { go: { version: "go version go1.27.3 linux/amd64" } },
+          },
         },
       });
     }
