@@ -300,25 +300,16 @@ const HELP_TEXT =
 
 if (import.meta.main) {
   const parsed = parseBlobStorageBenchmarkArgs(process.argv.slice(2));
-  const run = parsed.match({
-    ok: (options) => async () => {
-      if (options === "help") {
-        process.stdout.write(`${HELP_TEXT}\n`);
-        return;
-      }
-      const benchmark = await runBlobStorageBenchmark(options);
-      benchmark.match({
-        ok: () => undefined,
-        err: (error) => () => {
-          process.stderr.write(`${error.message}\n`);
-          process.exitCode = 1;
-        },
-      })?.();
-    },
-    err: (error) => async () => {
-      process.stderr.write(`${error.message}\n`);
+  if (parsed.isErr()) {
+    process.stderr.write(`${parsed.error.message}\n`);
+    process.exitCode = 1;
+  } else if (parsed.value === "help") {
+    process.stdout.write(`${HELP_TEXT}\n`);
+  } else {
+    const benchmark = await runBlobStorageBenchmark(parsed.value);
+    if (benchmark.isErr()) {
+      process.stderr.write(`${benchmark.error.message}\n`);
       process.exitCode = 1;
-    },
-  });
-  await run();
+    }
+  }
 }

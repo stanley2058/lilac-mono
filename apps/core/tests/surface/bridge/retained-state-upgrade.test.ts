@@ -16,7 +16,6 @@ import {
 } from "../../../src/runtime/agent-run-recovery";
 import {
   createRealCoreBusFixture,
-  requireBusOk,
   withBusDeadline,
 } from "../../../../../packages/request-delivery/tests/helpers/real-core-bus";
 import {
@@ -50,7 +49,7 @@ describe("retained state across supported upgrades", () => {
       let journal: SqliteAgentRunJournal | undefined;
       const db = new Database(join(f.directory, "request-delivery.sqlite"), { strict: true });
       try {
-        requireBusOk(
+        (
           await f.bus.publish(
             lilacEventTypes.CmdRequestMessage,
             {
@@ -59,17 +58,17 @@ describe("retained state across supported upgrades", () => {
               messages: [{ role: "user", content: "original accepted input" }],
             },
             { headers },
-          ),
-        );
+          )
+        ).unwrap();
         const admission = await f.coordinator.handleDelivery(identity.requestDeliveryId);
         expect(admission.disposition).toBe("accepted");
-        const beforeUpgrade = requireBusOk(f.store.load(identity.requestDeliveryId));
+        const beforeUpgrade = f.store.load(identity.requestDeliveryId).unwrap();
         expect(beforeUpgrade.state).toBe("accepted");
         if (prior !== "before-journal") {
           const older = new SqliteAgentRunJournal({
             dbPath: join(f.directory, "request-delivery.sqlite"),
           });
-          const opened = requireBusOk(older.openRun(identity));
+          const opened = older.openRun(identity).unwrap();
           const checkpoint = createAgentRunCheckpoint({
             messages: [
               { role: "user", content: "original accepted input" },
@@ -77,7 +76,7 @@ describe("retained state across supported upgrades", () => {
               { role: "user", content: "continue the older checkpoint" },
             ],
           });
-          requireBusOk(older.writeCheckpoint(opened, checkpoint));
+          older.writeCheckpoint(opened, checkpoint).unwrap();
           older.close();
         }
         if (prior === "corrupt-checkpoint") {
@@ -88,17 +87,17 @@ describe("retained state across supported upgrades", () => {
         if (prior === "future-journal") {
           db.run("UPDATE agent_run_wal_metadata SET schema_version = 999");
         }
-        const oldOutput = requireBusOk(
+        const oldOutput = (
           await f.bus.publish(
             lilacEventTypes.EvtAgentOutputDeltaText,
             { delta: "retained pre-upgrade output" },
             { headers },
-          ),
-        );
+          )
+        ).unwrap();
         journal = new SqliteAgentRunJournal({
           dbPath: join(f.directory, "request-delivery.sqlite"),
         });
-        const recovered = requireBusOk(journal.loadRecoveryHeads());
+        const recovered = journal.loadRecoveryHeads().unwrap();
         if (prior === "corrupt-checkpoint") {
           expect(recovered.resets).toMatchObject([{ scope: "run", reason: "corrupt-payload" }]);
         } else if (prior === "future-journal") {
@@ -106,7 +105,7 @@ describe("retained state across supported upgrades", () => {
         } else {
           expect(recovered.resets).toEqual([]);
         }
-        expect(requireBusOk(f.store.load(identity.requestDeliveryId))).toEqual(beforeUpgrade);
+        expect(f.store.load(identity.requestDeliveryId).unwrap()).toEqual(beforeUpgrade);
         expect(
           db
             .query<{ schema_version: number }, []>(
@@ -129,7 +128,7 @@ describe("retained state across supported upgrades", () => {
         const prompts: string[] = [];
         const output = Promise.withResolvers<void>();
         const seen: string[] = [];
-        requireBusOk(
+        (
           await f.bus.subscribeTopic(
             outReqTopic(identity.requestId),
             { mode: "tail", offset: { type: "begin" } },
@@ -140,8 +139,8 @@ describe("retained state across supported upgrades", () => {
               return Result.ok(undefined);
             },
             () => "stop",
-          ),
-        );
+          )
+        ).unwrap();
         const config = parseCoreConfigV2ToUniversal({});
         config.models.main = { model: "openai/upgrade-test" };
         config.models.capability = FICTIONAL_OPENAI_MODELS;
@@ -171,15 +170,15 @@ describe("retained state across supported upgrades", () => {
             }),
         });
         const currentRunner = runner;
-        const recovery = requireBusOk(
+        const recovery = (
           await f.coordinator.recoverAccepted((record) => {
             const decision = selectAgentRunAcceptedRecovery(recoveryJoin, record.requestDeliveryId);
             return currentRunner.resumeAcceptedDelivery(
               record,
               decision.kind === "resume" ? decision.head : undefined,
             );
-          }),
-        );
+          })
+        ).unwrap();
         expect(recovery.failures).toEqual([]);
         runner.activate();
         await withBusDeadline(output.promise, "upgraded runner output");
@@ -189,11 +188,11 @@ describe("retained state across supported upgrades", () => {
         expect(prompts[0]?.includes("retained checkpoint progress")).toBe(prior === "checkpoint");
         expect(seen[0]).toBe("retained pre-upgrade output");
         expect(seen.join("")).toContain("upgraded response");
-        const replay = requireBusOk(
-          await f.bus.fetchTopic(outReqTopic(identity.requestId), { offset: { type: "begin" } }),
-        );
+        const replay = (
+          await f.bus.fetchTopic(outReqTopic(identity.requestId), { offset: { type: "begin" } })
+        ).unwrap();
         expect(replay.messages[0]?.cursor).toBe(oldOutput.cursor);
-        expect(requireBusOk(f.store.load(identity.requestDeliveryId))).toMatchObject({
+        expect(f.store.load(identity.requestDeliveryId).unwrap()).toMatchObject({
           state: "terminal",
           outcome: { kind: "completed" },
         });
@@ -204,7 +203,7 @@ describe("retained state across supported upgrades", () => {
         ).toBe(1);
       } finally {
         await runner?.stop();
-        requireBusOk(await manager.destroy());
+        (await manager.destroy()).unwrap();
         journal?.close();
         db.close();
         await f.close();

@@ -15,12 +15,7 @@ import {
 } from "../config-schema";
 
 function patched(text: string, operations: Parameters<typeof applyConfigPatch>[1]) {
-  return applyConfigPatch(text, operations).match({
-    ok: (value) => value,
-    err: (error) => {
-      throw new Error(error.message);
-    },
-  });
+  return applyConfigPatch(text, operations).unwrap();
 }
 
 describe("applyConfigPatch", () => {
@@ -309,12 +304,7 @@ describe("config schema navigation", () => {
         },
       },
     ],
-  }).match({
-    ok: (value) => value,
-    err: (error) => {
-      throw new Error(error.message);
-    },
-  });
+  }).unwrap();
   const root = versionSchemaNode(schema, 2);
 
   it("lists fields with record wildcards and merged union members", () => {

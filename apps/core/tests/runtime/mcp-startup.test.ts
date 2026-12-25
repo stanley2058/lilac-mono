@@ -9,17 +9,6 @@ import {
 } from "@stanley2058/lilac-mcp";
 import { startCoreMcpServices } from "../../src/runtime/create-core-runtime";
 
-function deferred<T>(): {
-  readonly promise: Promise<T>;
-  readonly resolve: (value: T) => void;
-} {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-}
-
 type LogEntry = {
   readonly level: "info" | "warn" | "error";
   readonly message: string;
@@ -42,7 +31,7 @@ function recordingLogger(entries: LogEntry[]) {
 
 describe("Core MCP startup", () => {
   it("returns while registry initialization is still pending", async () => {
-    const initGate = deferred<void>();
+    const initGate = Promise.withResolvers<void>();
     const logs: LogEntry[] = [];
     const reconciled: UniversalMcpConfig[] = [];
     let initStarted = false;

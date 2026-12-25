@@ -12,7 +12,6 @@ import path from "node:path";
 import {
   completed,
   createNativeIntegrationFixture,
-  integrationValue,
   nativeFixtureTextResponse,
   nativePrompt,
   turnSettled,
@@ -253,26 +252,26 @@ describe("native runtime integration", () => {
         title: "Parent files",
       });
       const bytes = new TextEncoder().encode("parent file");
-      const reserved = integrationValue(
-        fixture.runtime.resources.reserve(viewer.id, {
+      const reserved = fixture.runtime.resources
+        .reserve(viewer.id, {
           threadId: thread.id,
           filename: "notes.txt",
           mediaType: "text/plain",
           size: bytes.byteLength,
-        }),
-      );
-      const ready = integrationValue(
-        await fixture.runtime.resources.upload(viewer.id, reserved.id, new Response(bytes).body!),
-      );
-      integrationValue(
-        fixture.store.upsertUser({
+        })
+        .unwrap();
+      const ready = (
+        await fixture.runtime.resources.upload(viewer.id, reserved.id, new Response(bytes).body!)
+      ).unwrap();
+      fixture.store
+        .upsertUser({
           id: "bob",
           role: "participant",
           providerId: "bob",
           displayName: "bob",
           toolMode: "full",
-        }),
-      );
+        })
+        .unwrap();
       const child = {
         requestId: `sub:native:${thread.id}:parent:child`,
         sessionId: `sub:native:${thread.id}:named:reader`,

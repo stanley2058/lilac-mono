@@ -50,20 +50,16 @@ function resolveRmPaths(
     try: () => ({ cwd: realpathSync(cwd), target: realpathSync(resolve(cwd, target)) }),
     catch: (cause) => ({ cause }),
   });
-  const outcome = captured.match<{ readonly value: ResolvedRmPaths } | { readonly cause: unknown }>(
-    {
-      ok: (value) => ({ value }),
-      err: ({ cause }) => ({ cause }),
-    },
-  );
-  if ("value" in outcome) return Result.ok(outcome.value);
-  if (Panic.is(outcome.cause)) throw outcome.cause;
-  return Result.err(
-    new RmPathResolutionFailed({
-      cause: outcome.cause,
-      message: "rm target paths could not be resolved",
-    }),
-  );
+  if (captured.isErr()) {
+    if (Panic.is(captured.error.cause)) throw captured.error.cause;
+    return Result.err(
+      new RmPathResolutionFailed({
+        cause: captured.error.cause,
+        message: "rm target paths could not be resolved",
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 /** Expects a command that already has a recursive flag. */
@@ -179,16 +175,13 @@ function isCwdSelfTarget(target: string, cwd: string, effectiveCwd: string | nul
   if (!effectiveCwd) return false;
   const resolvedTarget = resolve(effectiveCwd, target);
   const resolvedPaths = resolveRmPaths(cwd, resolvedTarget);
-  const compare = resolvedPaths.match<() => boolean>({
-    ok: (paths) => () => paths.target === paths.cwd,
-    err: () => () => {
-      // Missing paths cannot be canonicalized, so preserve the lexical fallback.
-      const resolved = resolvedTarget;
-      const normalizedCwd = normalize(cwd);
-      return resolved === normalizedCwd;
-    },
-  });
-  return compare();
+  if (resolvedPaths.isErr()) {
+    // Missing paths cannot be canonicalized, so preserve the lexical fallback.
+    const resolved = resolvedTarget;
+    const normalizedCwd = normalize(cwd);
+    return resolved === normalizedCwd;
+  }
+  return resolvedPaths.value.target === resolvedPaths.value.cwd;
 }
 
 function isTargetWithinCwd(target: string, originalCwd: string, effectiveCwd: string): boolean {

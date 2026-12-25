@@ -1,4 +1,3 @@
-import { workflowStoreValue } from "./workflow-store-test-helpers";
 import { describe, expect, it, spyOn } from "bun:test";
 import { Logger } from "@stanley2058/simple-module-logger";
 import { Panic, Result, TaggedError } from "better-result";
@@ -75,10 +74,8 @@ describe("workflow trigger scheduler", () => {
     store.createTrigger(trigger());
     const scheduler = new WorkflowTriggerScheduler({ bus, store, now: () => 100 });
     await scheduler.tick();
-    const storedTrigger = workflowStoreValue(store.getTrigger("trigger-1"));
-    const fired = storedTrigger?.lastRunId
-      ? workflowStoreValue(store.getRun(storedTrigger.lastRunId))
-      : null;
+    const storedTrigger = store.getTrigger("trigger-1").unwrap();
+    const fired = storedTrigger?.lastRunId ? store.getRun(storedTrigger.lastRunId).unwrap() : null;
     expect(fired).toMatchObject({
       state: "queued",
       revisionId: "revision-1",
@@ -113,10 +110,10 @@ describe("workflow trigger scheduler", () => {
       now: () => 100,
     });
     await expect(scheduler.tick()).rejects.toBe(panic);
-    const storedTrigger = workflowStoreValue(store.getTrigger("trigger-1"));
+    const storedTrigger = store.getTrigger("trigger-1").unwrap();
     expect(storedTrigger).toMatchObject({ state: "active", nextFireAt: null });
     expect(
-      storedTrigger?.lastRunId ? workflowStoreValue(store.getRun(storedTrigger.lastRunId)) : null,
+      storedTrigger?.lastRunId ? store.getRun(storedTrigger.lastRunId).unwrap() : null,
     ).toMatchObject({ state: "queued", terminalAt: null });
   });
   it("logs scheduled progress-card failures with run context and redaction", async () => {
@@ -149,7 +146,7 @@ describe("workflow trigger scheduler", () => {
 
       await scheduler.tick();
 
-      const runId = workflowStoreValue(store.getTrigger("trigger-1"))?.lastRunId;
+      const runId = store.getTrigger("trigger-1").unwrap()?.lastRunId;
       const logged = JSON.stringify(warning.mock.calls);
       expect(runId).toBeTruthy();
       expect(logged).toContain(runId ?? "missing-run-id");
@@ -209,13 +206,13 @@ describe("workflow trigger scheduler", () => {
       getMaxActiveRuns: () => 1,
     });
     await scheduler.tick();
-    expect(workflowStoreValue(store.getTrigger("trigger-1"))).toMatchObject({
+    expect(store.getTrigger("trigger-1").unwrap()).toMatchObject({
       state: "active",
       nextFireAt: 100,
       lastFireAt: null,
       lastRunId: null,
     });
-    expect(workflowStoreValue(store.listRuns())).toHaveLength(1);
+    expect(store.listRuns().unwrap()).toHaveLength(1);
     expect(
       store.transitionRun({
         runId: "ordinary-active-run",
@@ -225,7 +222,7 @@ describe("workflow trigger scheduler", () => {
       }),
     ).toBe(true);
     await scheduler.tick();
-    const storedTrigger = workflowStoreValue(store.getTrigger("trigger-1"));
+    const storedTrigger = store.getTrigger("trigger-1").unwrap();
     expect(storedTrigger).toMatchObject({ state: "active", nextFireAt: null });
     expect(storedTrigger?.lastRunId).toBeTruthy();
     expect(store.countActiveRuns()).toBe(1);
@@ -268,7 +265,7 @@ it("lists only timestamp triggers awaiting completion", async () => {
   createRevision(store);
   store.createTrigger(trigger());
   await new WorkflowTriggerScheduler({ bus, store, now: () => 100 }).tick();
-  const fired = workflowStoreValue(store.getTrigger("trigger-1"));
+  const fired = store.getTrigger("trigger-1").unwrap();
   if (!fired?.lastRunId) throw new Error("Missing scheduled run");
   store.transitionTrigger({ triggerId: "trigger-1", from: "active", to: "completed", now: 101 });
   const base = { ...trigger(), nextFireAt: null, lastRunId: fired.lastRunId };
@@ -281,8 +278,9 @@ it("lists only timestamp triggers awaiting completion", async () => {
     definition: { kind: "cron", expression: "* * * * *", timezone: null },
   });
   expect(
-    workflowStoreValue(
-      store.listTriggers({ state: "active", awaitingTimestampCompletion: true }),
-    ).map((item) => item.triggerId),
+    store
+      .listTriggers({ state: "active", awaitingTimestampCompletion: true })
+      .unwrap()
+      .map((item) => item.triggerId),
   ).toEqual(["awaiting"]);
 });

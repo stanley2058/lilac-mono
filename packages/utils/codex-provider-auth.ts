@@ -95,7 +95,7 @@ async function rotateCodexTokens(
   const saved = await settlePromiseResult(async () => {
     if (write === writeCodexTokens && read === readCodexTokens) {
       const result = await saveRotatedCodexTokens(expected, next);
-      return result.match({ ok: (value) => value, err: () => undefined });
+      return result.unwrapOr(undefined);
     }
     const latest = read ? await read() : expected;
     if (latest?.refresh !== expected.refresh || latest.access !== expected.access) return latest;

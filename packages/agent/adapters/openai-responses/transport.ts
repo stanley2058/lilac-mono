@@ -40,8 +40,8 @@ export function createResponsesTransport(options: TransportOptions = {}) {
       signal: AbortSignal,
       diagnostics?: ResponsesDiagnostics,
     ): Promise<ResultType<OpenAIResponsesSocket, AgentAdapterFailure>> {
-      const acquired = resultOutcome(await pool.connect(settings, signal, diagnostics));
-      if (!acquired.ok) return Result.err(acquired.error);
+      const acquired = await pool.connect(settings, signal, diagnostics);
+      if (acquired.isErr()) return Result.err(acquired.error);
       const lease = acquired.value;
       if (lease.reusable) continuation.useConnection(lease.connectionId);
       return Result.ok(
@@ -89,8 +89,8 @@ function observeLease(
   };
 
   const sendWire = (event: ResponsesClientEvent): ResultType<void, AgentAdapterFailure> => {
-    const abort = resultOutcome(captureAgentOperation(() => signal.throwIfAborted()));
-    if (!abort.ok) {
+    const abort = captureAgentOperation(() => signal.throwIfAborted());
+    if (abort.isErr()) {
       continuation.clear();
       rethrowAgentPanic(abort.error);
       return Result.err(
@@ -108,36 +108,34 @@ function observeLease(
   const normalizeFrame = (
     event: ResponsesServerEvent,
   ): ResultType<ResponsesServerEvent[], AgentAdapterFailure> => {
-    const captured = resultOutcome(
-      captureAgentOperation(() => {
-        if (turn) turn.turnState ??= options.readTurnState?.(event) ?? null;
-        return repair(normalizeEvent ? normalizeEvent(event) : event);
-      }),
-    );
-    if (captured.ok) {
-      const repaired = resultOutcome(captured.value);
-      if (
-        diagnostics &&
-        repaired.ok &&
-        (repaired.value.length !== 1 || !isDeepStrictEqual(repaired.value[0], event))
-      )
-        diagnostics.log("response.event_normalized", {
-          incomingEventType: event.type,
-          emittedEventCount: repaired.value.length,
-          turnStatePresent: hasTurnState(turn),
-        });
-      return captured.value;
+    const captured = captureAgentOperation(() => {
+      if (turn) turn.turnState ??= options.readTurnState?.(event) ?? null;
+      return repair(normalizeEvent ? normalizeEvent(event) : event);
+    });
+    if (captured.isErr()) {
+      retainFailure();
+      rethrowAgentPanic(captured.error);
+      return Result.err(
+        new AgentAdapterFailure({
+          reason: "protocol",
+          replaySafety: "reconcile",
+          message: "Responses event normalization failed",
+          cause: captured.error,
+        }),
+      );
     }
-    retainFailure();
-    rethrowAgentPanic(captured.error);
-    return Result.err(
-      new AgentAdapterFailure({
-        reason: "protocol",
-        replaySafety: "reconcile",
-        message: "Responses event normalization failed",
-        cause: captured.error,
-      }),
-    );
+    const repaired = captured.value;
+    if (repaired.isErr()) return repaired;
+    if (
+      diagnostics &&
+      (repaired.value.length !== 1 || !isDeepStrictEqual(repaired.value[0], event))
+    )
+      diagnostics.log("response.event_normalized", {
+        incomingEventType: event.type,
+        emittedEventCount: repaired.value.length,
+        turnStatePresent: hasTurnState(turn),
+      });
+    return repaired;
   };
 
   return {
@@ -159,10 +157,8 @@ function observeLease(
             message: "Responses transport requires a model and full input items",
           }),
         );
-      const normalized = resultOutcome(
-        normalizeRequest({ ...event, model: event.model, input: event.input }),
-      );
-      if (!normalized.ok) return Result.err(normalized.error);
+      const normalized = normalizeRequest({ ...event, model: event.model, input: event.input });
+      if (normalized.isErr()) return Result.err(normalized.error);
       const fullRequest = normalized.value;
       reportWireRequest = onWireRequest;
       if (diagnostics && !isDeepStrictEqual(event, fullRequest))
@@ -203,15 +199,15 @@ function observeLease(
             yield Result.err(incoming.error);
             return;
           }
-          const repaired = resultOutcome(normalizeFrame(incoming.value));
-          if (!repaired.ok) {
+          const repaired = normalizeFrame(incoming.value);
+          if (repaired.isErr()) {
             retainFailure();
             yield Result.err(repaired.error);
             return;
           }
           for (const event of repaired.value) {
-            const decoded = resultOutcome(openAIResponseCodec.decode(event));
-            if (!decoded.ok) {
+            const decoded = openAIResponseCodec.decode(event);
+            if (decoded.isErr()) {
               retainFailure();
               yield Result.err(decoded.error);
               return;
@@ -237,8 +233,8 @@ function observeLease(
               repair = createResponsesEventNormalizer();
               normalizeEvent = options.createEventNormalizer?.();
               reportWireRequest?.(retry);
-              const sent = resultOutcome(sendWire(retry));
-              if (!sent.ok) {
+              const sent = sendWire(retry);
+              if (sent.isErr()) {
                 retainFailure();
                 yield Result.err(sent.error);
                 return;
@@ -310,14 +306,15 @@ async function storeContinuation(
   signal: AbortSignal,
 ): Promise<void> {
   const { request } = turn;
-  const projected = resultOutcome(openAIResponseCodec.project(response));
-  if (!projected.ok) return;
-  const replay = resultOutcome(
-    await openAIRequestCodec.messages(projected.value.messages, { store: request.store !== false }),
-  );
-  if (!replay.ok) return;
-  const normalized = resultOutcome(normalizeRequest({ ...request, input: replay.value }));
-  if (!normalized.ok || signal.aborted) return;
+  const projected = openAIResponseCodec.project(response);
+  if (projected.isErr()) return;
+  const replay = await openAIRequestCodec.messages(projected.value.messages, {
+    store: request.store !== false,
+  });
+  if (replay.isErr()) return;
+  const normalized = normalizeRequest({ ...request, input: replay.value });
+  if (normalized.isErr()) return;
+  if (signal.aborted) return;
   turn.complete({
     responseId: response.id,
     replayInput: normalized.value.input,

@@ -11,12 +11,10 @@ class TavilyProviderConfigurationInvalid extends TaggedError("TavilyProviderConf
 function adaptTavilyProviderResultToHost<TValue>(
   result: ResultType<TValue, TavilyProviderConfigurationInvalid>,
 ): TValue {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw new Error(error.message);
-    },
-  })();
+  if (result.isErr()) {
+    throw new Error(result.error.message);
+  }
+  return result.value;
 }
 
 function clampTavilyMaxResults(value: number): number {

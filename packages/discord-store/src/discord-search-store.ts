@@ -1,9 +1,9 @@
+import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { Result, TaggedError } from "better-result";
 import { Database } from "bun:sqlite";
 import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
 import {
-  preserveSurfacePanic,
   type SurfaceCacheBurstProvider,
   type SurfaceAdapter,
   type SurfaceBurstCacheInput,
@@ -591,7 +591,7 @@ export class DiscordSearchService {
         catch: captureError,
       });
       if (burst.isErr()) {
-        preserveSurfacePanic(burst.error.cause);
+        rethrowPanic(burst.error.cause);
         this.logger.warn("surface tool message refresh cache invalidation failed");
         return;
       }
@@ -698,7 +698,7 @@ export class DiscordSearchService {
 
         if (attempt.isErr()) {
           const cause = attempt.error.cause;
-          preserveSurfacePanic(cause);
+          rethrowPanic(cause);
         }
       }
     }
@@ -709,40 +709,36 @@ export class DiscordSearchService {
           const messages = await this.params.adapter.listMsg(input.sessionRef, {
             limit,
           });
-          return messages.match({
-            err: (error) => () => {
-              this.logger.error("search heal failed", {
-                channelId: input.sessionRef.channelId,
-                limit,
-                ...formatTaggedErrorForLog(error),
-              });
-              return {
-                attempted: true,
-                skipped: false,
-                limit,
-                fetched: 0,
-                indexed: 0,
-              };
-            },
-            ok: (value) => () => {
-              const indexed = this.indexMessages(input.sessionRef.channelId, value);
-              if (indexed > 0) this.params.onMessagesIndexed?.(input.sessionRef.channelId);
-              return {
-                attempted: true,
-                skipped: false,
-                limit,
-                fetched: value.length,
-                indexed,
-              };
-            },
-          })();
+          if (messages.isErr()) {
+            this.logger.error("search heal failed", {
+              channelId: input.sessionRef.channelId,
+              limit,
+              ...formatTaggedErrorForLog(messages.error),
+            });
+            return {
+              attempted: true,
+              skipped: false,
+              limit,
+              fetched: 0,
+              indexed: 0,
+            };
+          }
+          const indexed = this.indexMessages(input.sessionRef.channelId, messages.value);
+          if (indexed > 0) this.params.onMessagesIndexed?.(input.sessionRef.channelId);
+          return {
+            attempted: true,
+            skipped: false,
+            limit,
+            fetched: messages.value.length,
+            indexed,
+          };
         },
         catch: captureError,
       });
 
       if (attempt.isErr()) {
         const e = attempt.error.cause;
-        preserveSurfacePanic(e);
+        rethrowPanic(e);
         this.logger.error("search heal failed", {
           channelId: input.sessionRef.channelId,
           limit,

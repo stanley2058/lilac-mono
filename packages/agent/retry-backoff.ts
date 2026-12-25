@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { captureAgentPromise, rethrowAgentPanic, type OpaqueAgentValue } from "./failure-adapters";
+import { captureAgentPromise, rethrowAgentPanic } from "./failure-adapters";
 
 export type RetryBackoffConfig = {
   enabled: boolean;
@@ -65,16 +65,9 @@ export function createRetryBackoffBudget(retry: RetryBackoffConfig): RetryBackof
         if (delayMs > 0) await sleep(delayMs, undefined, { signal: abortSignal });
         else abortSignal?.throwIfAborted();
       });
-      const delaySettlement = delayed.match<
-        | { readonly kind: "completed" }
-        | { readonly kind: "failed"; readonly error: OpaqueAgentValue }
-      >({
-        ok: () => ({ kind: "completed" }),
-        err: (error) => ({ kind: "failed", error }),
-      });
-      if (delaySettlement.kind === "failed") {
+      if (delayed.isErr()) {
         attempts -= 1;
-        const delayError = delaySettlement.error;
+        const delayError = delayed.error;
         rethrowAgentPanic(delayError);
         const cause =
           delayError instanceof Error

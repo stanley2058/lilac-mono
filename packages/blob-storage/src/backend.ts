@@ -132,19 +132,18 @@ export async function captureAdapterOperation<T>(input: {
     try: input.run,
     catch: classifyAdapterCause,
   });
-  return captured.match<() => ResultType<T, BlobAdapterFailure>>({
-    ok: (value) => () => Result.ok(value),
-    err: (failure) => () => {
-      if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
-      return Result.err(
-        new BlobAdapterFailure({
-          kind: failureKind(failure.kind === "error" ? failure.error : null),
-          operation: input.operation,
-          message: `${input.adapter} blob storage failed to ${input.operation}`,
-        }),
-      );
-    },
-  })();
+  if (captured.isErr()) {
+    const failure = captured.error;
+    if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
+    return Result.err(
+      new BlobAdapterFailure({
+        kind: failureKind(failure.kind === "error" ? failure.error : null),
+        operation: input.operation,
+        message: `${input.adapter} blob storage failed to ${input.operation}`,
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 export function signalBlobAdapterFailure(message: string): never {

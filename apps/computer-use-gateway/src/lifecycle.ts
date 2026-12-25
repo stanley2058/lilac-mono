@@ -7,7 +7,6 @@ import {
   type GatewayFailure,
   type RunnerRecord,
   type RunnerContent,
-  type RunnerReply,
 } from "./contracts";
 import type { Container, RunnerDocker } from "./docker";
 import { RunnerStore } from "./store";
@@ -146,7 +145,7 @@ export class ComputerLifecycle {
     while (Date.now() < deadline) {
       if (signal?.aborted) return Result.err(failure("cancelled", "Provisioning cancelled"));
       const probe = await this.docker.call(containerId, { operation: "health" }, signal);
-      const reply = probe.match({ ok: (value) => value, err: () => null });
+      const reply = probe.unwrapOr(null);
       if (reply?.ok) return Result.ok(reply.generation);
       await new Promise<void>((resolve) => setTimeout(resolve, 250));
     }
@@ -192,23 +191,17 @@ export class ComputerLifecycle {
         };
         yield* this.store.reserve(record);
         const created = await this.createRunner(record, signal);
-        const decision = created.match<{
-          record: RunnerRecord | null;
-          error: GatewayFailure | null;
-        }>({
-          ok: (value) => ({ record: value, error: null }),
-          err: (error) => ({ record: null, error }),
+        if (created.isErr()) {
+          yield* Result.await(this.discard(record));
+          if (created.error.code === "binding") continue;
+          return Result.err(created.error);
+        }
+        return Result.ok({
+          ...viewerInfo(created.value, this.config),
+          created: true,
+          message: "Runner created",
+          viewer_password: created.value.password,
         });
-        if (decision.record)
-          return Result.ok({
-            ...viewerInfo(decision.record, this.config),
-            created: true,
-            message: "Runner created",
-            viewer_password: decision.record.password,
-          });
-        yield* Result.await(this.discard(record));
-        if (decision.error?.code === "binding") continue;
-        return Result.err(decision.error ?? failure("unavailable", "Provisioning failed"));
       }
       return Result.err(failure("capacity", "No available runner port in the configured range"));
     }, this);
@@ -245,7 +238,7 @@ export class ComputerLifecycle {
   private async runtimeUsable(record: RunnerRecord, operation: "info" | "health") {
     if (!record.containerId) return Result.ok(false);
     const probe = await this.docker.call(record.containerId, { operation });
-    const reply = probe.match({ ok: (value) => value, err: () => null });
+    const reply = probe.unwrapOr(null);
     if (reply) return Result.ok(reply.ok && reply.generation === record.runtimeId);
     // A failed exec can mean a lost Python socket or a lost Docker daemon. Inspect before cleanup.
     return (await this.docker.inspect(record.containerId)).map(() => false);
@@ -274,44 +267,34 @@ export class ComputerLifecycle {
         { operation: "execute", code },
         signal,
       );
-      const outcome = execution.match<{ reply: RunnerReply | null; error: GatewayFailure | null }>({
-        ok: (value) => ({ reply: value, error: null }),
-        err: (error) => ({ reply: null, error }),
-      });
-      if (
-        !outcome.reply?.ok ||
-        outcome.reply.generation !== record.runtimeId ||
-        !outcome.reply.content
-      ) {
+      if (execution.isErr()) {
+        yield* Result.await(this.discard(record));
+        return Result.err(execution.error);
+      }
+      const reply = execution.value;
+      if (!reply.ok || reply.generation !== record.runtimeId || !reply.content) {
         yield* Result.await(this.discard(record));
         return Result.err(
-          outcome.error ??
-            failure("unavailable", "Execution runtime was lost; call provision again"),
+          failure("unavailable", "Execution runtime was lost; call provision again"),
         );
       }
       const refreshed = { ...record, expiresAt: this.now() + record.idleSeconds * 1000 };
       yield* this.store.update(refreshed);
       const content: RunnerContent[] = [
-        ...outcome.reply.content,
+        ...reply.content,
         { type: "text", text: JSON.stringify(viewerInfo(refreshed, this.config)) },
       ];
-      return Result.ok({ content, isError: outcome.reply.isError ?? false });
+      return Result.ok({ content, isError: reply.isError ?? false });
     }, this);
   }
 
   terminate(session: string) {
     return this.serial(session, async () => {
       const records = this.store.list();
-      const decision = records.match<{
-        record: RunnerRecord | undefined;
-        error: GatewayFailure | null;
-      }>({
-        ok: (items) => ({ record: items.find((item) => item.session === session), error: null }),
-        err: (error) => ({ record: undefined, error }),
-      });
-      if (decision.error) return Result.err(decision.error);
-      if (!decision.record) return Result.ok(undefined);
-      return this.discard(decision.record);
+      if (records.isErr()) return Result.err(records.error);
+      const record = records.value.find((item) => item.session === session);
+      if (!record) return Result.ok(undefined);
+      return this.discard(record);
     });
   }
 

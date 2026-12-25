@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -27,22 +28,16 @@ async function captureGithubUserTokenFs<T, E>(
   run: () => Promise<T>,
   mapError: <Cause>(cause: Cause) => E,
 ): Promise<ResultType<T, E>> {
-  const captured = (
-    await Result.tryPromise({
-      try: run,
-      catch: captureError,
-    })
-  ).match<
-    | { readonly kind: "success"; readonly value: T }
-    | { readonly kind: "failure"; readonly failure: Error }
-  >({
-    ok: (value) => ({ kind: "success", value }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
+  const captured = await Result.tryPromise({
+    try: run,
+    catch: captureError,
   });
-  if (captured.kind === "success") return Result.ok(captured.value);
-  const cause = captured.failure;
-  if (Panic.is(cause)) throw cause;
-  return Result.err(mapError(cause));
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (Panic.is(cause)) throw cause;
+    return Result.err(mapError(cause));
+  }
+  return Result.ok(captured.value);
 }
 
 export function decodeGithubUserTokenSecret(
@@ -99,13 +94,7 @@ export async function readGithubUserTokenSecretResult(
 export async function readGithubUserTokenSecret(
   dataDir: string,
 ): Promise<GithubUserTokenSecret | null> {
-  const read = await readGithubUserTokenSecretResult(dataDir);
-  return read.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  return adaptToolResultToHost(await readGithubUserTokenSecretResult(dataDir));
 }
 
 export async function writeGithubUserTokenSecret(params: {
@@ -119,19 +108,15 @@ export async function writeGithubUserTokenSecret(params: {
   const jsonPath = resolveGithubUserTokenSecretPath(params.dataDir);
   const existed = await Bun.file(jsonPath).exists();
 
-  const decoded = decodeGithubUserTokenSecret(jsonPath, {
-    type: "github_user_token",
-    token: params.token.trim(),
-    host: params.host,
-    apiBaseUrl: params.apiBaseUrl,
-    login: params.login,
-  });
-  const secret = decoded.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  const secret = adaptToolResultToHost(
+    decodeGithubUserTokenSecret(jsonPath, {
+      type: "github_user_token",
+      token: params.token.trim(),
+      host: params.host,
+      apiBaseUrl: params.apiBaseUrl,
+      login: params.login,
+    }),
+  );
   await writePrivateFile(jsonPath, serializeGithubUserTokenSecret(secret));
 
   return { jsonPath, overwritten: existed };

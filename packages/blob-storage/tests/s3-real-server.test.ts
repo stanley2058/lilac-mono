@@ -12,7 +12,7 @@ import {
   materializeBlobRead,
 } from "../src";
 import { S3BlobBackend } from "../src/s3-backend";
-import { failure, success } from "./helpers/results";
+import { failure } from "./helpers/results";
 
 const realS3Endpoint = Bun.env.LILAC_BLOB_S3_TEST_ENDPOINT;
 const realS3Bucket = Bun.env.LILAC_BLOB_S3_TEST_BUCKET;
@@ -73,57 +73,57 @@ realS3Test("real S3-compatible lifecycle, privacy, and local-copy integration", 
   } as const;
   const firstAdapter = new S3BlobBackend(options);
   const secondAdapter = new S3BlobBackend(options);
-  success(await firstAdapter.initialize({ createIfMissing: true }));
-  success(await secondAdapter.initialize({ createIfMissing: false }));
+  (await firstAdapter.initialize({ createIfMissing: true })).unwrap();
+  (await secondAdapter.initialize({ createIfMissing: false })).unwrap();
   const casObjectId = `b1_${randomUUID().replaceAll("-", "")}`;
   const pending = '{"state":"pending"}\n';
   const ready = '{"state":"ready"}\n';
   const interrupted = '{"state":"interrupted"}\n';
-  success(await firstAdapter.createReservation(casObjectId, pending));
+  (await firstAdapter.createReservation(casObjectId, pending)).unwrap();
   const casOutcomes = await Promise.all([
     firstAdapter.compareAndSwapReservation(casObjectId, pending, ready),
     secondAdapter.compareAndSwapReservation(casObjectId, pending, interrupted),
   ]);
-  expect(casOutcomes.map(success).filter(Boolean)).toHaveLength(1);
+  expect(casOutcomes.map((result) => result.unwrap()).filter(Boolean)).toHaveLength(1);
 
-  const store = success(await createS3BlobStore(options));
+  const store = (await createS3BlobStore(options)).unwrap();
   const bytes = new TextEncoder().encode("real compatible S3 bytes");
-  const started = success(
+  const started = (
     await store.startUpload({
       source: bytes,
       retention: { kind: "durable" },
-    }),
-  );
-  const ref = success(await started.completion);
-  expect(success(await store.resolve(started.handle, { timeoutMs: 0 }))).toEqual(ref);
-  expect(success(await materializeBlobRead(success(await store.open(ref))))).toEqual(bytes);
+    })
+  ).unwrap();
+  const ref = (await started.completion).unwrap();
+  expect((await store.resolve(started.handle, { timeoutMs: 0 })).unwrap()).toEqual(ref);
+  expect((await materializeBlobRead((await store.open(ref)).unwrap())).unwrap()).toEqual(bytes);
 
   const anonymousUrl = `${realS3Endpoint.replace(/\/+$/u, "")}/${realS3Bucket}/${prefix}/content/durable/${ref.objectId}`;
   expect((await fetch(anonymousUrl)).status).not.toBe(200);
 
   const expiresAt = Date.now() + 60_000;
-  const expiring = success(
+  const expiring = (
     await store.startUpload({
       source: new Uint8Array([1]),
       retention: { kind: "expires", expiresAt },
-    }),
-  );
-  const expiringRef = success(await expiring.completion);
-  expect(success(await store.maintain({ now: expiresAt, limit: 10 })).deleted).toBe(1);
+    })
+  ).unwrap();
+  const expiringRef = (await expiring.completion).unwrap();
+  expect((await store.maintain({ now: expiresAt, limit: 10 })).unwrap().deleted).toBe(1);
   expect(expiringRef.expiresAt).toBe(expiresAt);
-  expect(success(await store.delete(ref))).toBe("deleted");
+  expect((await store.delete(ref)).unwrap()).toBe("deleted");
   expect(failure(await store.open(ref))._tag).toBe("BlobObjectAbsent");
 
   const parent = await mkdtemp(path.join(tmpdir(), "lilac-blob-real-copy-"));
   const localRoot = path.join(parent, "local");
-  const local = success(await createLocalBlobStore({ root: localRoot }));
-  const localStarted = success(
+  const local = (await createLocalBlobStore({ root: localRoot })).unwrap();
+  const localStarted = (
     await local.startUpload({
       source: new TextEncoder().encode("real key copy"),
       retention: { kind: "durable" },
-    }),
-  );
-  const localRef = success(await localStarted.completion);
+    })
+  ).unwrap();
+  const localRef = (await localStarted.completion).unwrap();
   const copyPrefix = `blob-storage-integration-copy/${randomUUID()}`;
   const client = new Bun.S3Client({
     bucket: realS3Bucket,
@@ -139,8 +139,8 @@ realS3Test("real S3-compatible lifecycle, privacy, and local-copy integration", 
     client,
     prefix: copyPrefix,
   });
-  const copied = success(await createS3BlobStore({ ...options, prefix: copyPrefix }));
-  expect(success(await materializeBlobRead(success(await copied.open(localRef))))).toEqual(
+  const copied = (await createS3BlobStore({ ...options, prefix: copyPrefix })).unwrap();
+  expect((await materializeBlobRead((await copied.open(localRef)).unwrap())).unwrap()).toEqual(
     new TextEncoder().encode("real key copy"),
   );
 });
@@ -345,11 +345,11 @@ realS3Test(
     const prefix = uniquePrefix("conditional-create");
     const writers = 8;
     const rounds = 5;
-    success(
+    (
       await new S3BlobBackend(realBackendOptions(config, prefix)).initialize({
         createIfMissing: true,
-      }),
-    );
+      })
+    ).unwrap();
     for (let round = 0; round < rounds; round += 1) {
       const objectId = uniqueObjectId();
       const pending = '{"state":"pending"}\n';
@@ -376,7 +376,7 @@ realS3Test(
         { length: writers },
         () => new S3BlobBackend({ ...realBackendOptions(config, prefix), fetch: barrierFetch }),
       );
-      success(await adapters[0]!.createReservation(objectId, pending));
+      (await adapters[0]!.createReservation(objectId, pending)).unwrap();
       const outcomes = await Promise.all(
         adapters.map((adapter, index) =>
           adapter.compareAndSwapReservation(
@@ -387,12 +387,12 @@ realS3Test(
         ),
       );
 
-      const won = outcomes.map(success);
+      const won = outcomes.map((result) => result.unwrap());
       expect(won.filter(Boolean)).toHaveLength(1);
       expect(conditionalStatuses.toSorted()).toEqual([200, ...Array(writers - 1).fill(412)]);
       const winner = won.indexOf(true);
       for (const adapter of adapters) {
-        expect(success(await adapter.readReservation(objectId))).toBe(
+        expect((await adapter.readReservation(objectId)).unwrap()).toBe(
           `{"state":"ready","writer":${winner}}\n`,
         );
       }
@@ -406,23 +406,23 @@ realS3Test("real S3 server-side copy keeps bytes intact and objects private", as
   const prefix = uniquePrefix("copy with space+plus");
   const client = realClient(config);
   const adapter = new S3BlobBackend(realBackendOptions(config, prefix));
-  success(await adapter.initialize({ createIfMissing: true }));
+  (await adapter.initialize({ createIfMissing: true })).unwrap();
   const objectId = uniqueObjectId();
   const generation = "g1";
   const contentKey = `content/durable/${objectId}`;
   const bytes = randomBytes(256 * 1024);
-  const sink = success(await adapter.openSink(objectId, generation));
-  success(await sink.write(bytes));
-  success(await sink.finish());
+  const sink = (await adapter.openSink(objectId, generation)).unwrap();
+  (await sink.write(bytes)).unwrap();
+  (await sink.finish()).unwrap();
 
-  success(
+  (
     await adapter.commitTemp(objectId, generation, contentKey, '{"metadata":true}\n', {
       sha256: sha256Hex(bytes),
       byteLength: bytes.byteLength,
-    }),
-  );
+    })
+  ).unwrap();
 
-  const opened = success(await adapter.openContent(contentKey));
+  const opened = (await adapter.openContent(contentKey)).unwrap();
   if (opened === null) throw new Error("Copied content is absent");
   expect(sha256Hex(new Uint8Array(await new Response(opened).arrayBuffer()))).toBe(
     sha256Hex(bytes),
@@ -437,7 +437,7 @@ realS3Test("real S3 copy of a missing source fails without a destination", async
   const prefix = uniquePrefix("copy-missing");
   const client = realClient(config);
   const adapter = new S3BlobBackend(realBackendOptions(config, prefix));
-  success(await adapter.initialize({ createIfMissing: true }));
+  (await adapter.initialize({ createIfMissing: true })).unwrap();
   const objectId = uniqueObjectId();
   const contentKey = `content/durable/${objectId}`;
 
@@ -456,25 +456,25 @@ realS3Test(
     const config = realS3Config();
     const prefix = uniquePrefix("acl");
     const options = realBackendOptions(config, prefix);
-    const store = success(await createS3BlobStore(options));
-    const started = success(
+    const store = (await createS3BlobStore(options)).unwrap();
+    const started = (
       await store.startUpload({
         source: new TextEncoder().encode("private bytes"),
         retention: { kind: "expires", expiresAt: Date.now() + 3_600_000 },
-      }),
-    );
-    success(await started.completion);
+      })
+    ).unwrap();
+    (await started.completion).unwrap();
     const objectId = uniqueObjectId();
     const adapter = new S3BlobBackend(options);
-    success(await adapter.createReservation(objectId, '{"state":"pending"}\n'));
+    (await adapter.createReservation(objectId, '{"state":"pending"}\n')).unwrap();
     expect(
-      success(
+      (
         await adapter.compareAndSwapReservation(
           objectId,
           '{"state":"pending"}\n',
           '{"state":"ready"}\n',
-        ),
-      ),
+        )
+      ).unwrap(),
     ).toBe(true);
 
     const keys = await listedKeys(realClient(config), prefix);
@@ -513,32 +513,32 @@ realS3Test("real S3 ListObjectsV2 pages zero-padded keys in order", async () => 
   ]);
 
   const adapter = new S3BlobBackend(realBackendOptions(config, prefix));
-  success(await adapter.initialize({ createIfMissing: true }));
+  (await adapter.initialize({ createIfMissing: true })).unwrap();
   const first = `b1_${"a".repeat(32)}`;
   const second = `b1_${"b".repeat(32)}`;
   const third = `b1_${"c".repeat(32)}`;
-  success(await adapter.createReservation(second, '{"state":"deleted"}\n', 1));
-  success(await adapter.createReservation(third, '{"state":"deleted"}\n', 2));
-  success(await adapter.createReservation(first, '{"state":"deleted"}\n', 1));
+  (await adapter.createReservation(second, '{"state":"deleted"}\n', 1)).unwrap();
+  (await adapter.createReservation(third, '{"state":"deleted"}\n', 2)).unwrap();
+  (await adapter.createReservation(first, '{"state":"deleted"}\n', 1)).unwrap();
   for (let index = 0; index < 5; index += 1) {
-    success(
+    (
       await adapter.createReservation(
         `b1_${index.toString().padStart(32, "0")}`,
         '{"state":"pending"}\n',
         10,
-      ),
-    );
+      )
+    ).unwrap();
   }
   const expired = [];
   for (let page = 0; page < 3; page += 1) {
-    expired.push(success(await adapter.listExpiredReservationIds(2, 1)));
+    expired.push((await adapter.listExpiredReservationIds(2, 1)).unwrap());
   }
   expect(expired).toEqual([
     { ids: [first], remaining: true },
     { ids: [second], remaining: true },
     { ids: [third], remaining: false },
   ]);
-  expect(success(await adapter.listExpiredReservationIds(10, 100))).toEqual({
+  expect((await adapter.listExpiredReservationIds(10, 100)).unwrap()).toEqual({
     ids: [
       first,
       second,
@@ -554,19 +554,19 @@ realS3Test(
   async () => {
     const config = realS3Config();
     const prefix = uniquePrefix("multipart");
-    const store = success(await createS3BlobStore(realBackendOptions(config, prefix)));
+    const store = (await createS3BlobStore(realBackendOptions(config, prefix))).unwrap();
     const bytes = randomBytes(11 * 1024 * 1024 + 123);
-    const started = success(
+    const started = (
       await store.startUpload({
         source: chunkedStream(bytes, 1024 * 1024),
         retention: { kind: "durable" },
         expectedSha256: sha256Hex(bytes),
         expectedByteLength: bytes.byteLength,
-      }),
-    );
-    const ref = success(await started.completion);
+      })
+    ).unwrap();
+    const ref = (await started.completion).unwrap();
 
-    const read = success(await materializeBlobRead(success(await store.open(ref))));
+    const read = (await materializeBlobRead((await store.open(ref)).unwrap())).unwrap();
     expect(read.byteLength).toBe(bytes.byteLength);
     expect(sha256Hex(read)).toBe(sha256Hex(bytes));
     const keys = await listedKeys(realClient(config), prefix);
@@ -584,10 +584,10 @@ realS3Test(
     const client = realClient(config);
     const adapter = new S3BlobBackend(realBackendOptions(config, prefix));
     const objectId = uniqueObjectId();
-    const sink = success(await adapter.openSink(objectId, "g1"));
+    const sink = (await adapter.openSink(objectId, "g1")).unwrap();
     const chunk = randomBytes(1024 * 1024);
     try {
-      for (let index = 0; index < 12; index += 1) success(await sink.write(chunk));
+      for (let index = 0; index < 12; index += 1) (await sink.write(chunk)).unwrap();
       // Bun's writer buffers writes before the server creates the multipart upload.
       const deadline = performance.now() + 10_000;
       let uploads = await incompleteMultipartUploads(config, prefix);
@@ -596,7 +596,7 @@ realS3Test(
       }
       expect(uploads).toBeGreaterThan(0);
     } finally {
-      success(await sink.abort());
+      (await sink.abort()).unwrap();
     }
 
     expect(await listedKeys(client, prefix)).toEqual([]);
@@ -610,14 +610,14 @@ realS3Test(
   async () => {
     const config = realS3Config();
     const prefix = uniquePrefix("upload-interrupted");
-    const store = success(await createS3BlobStore(realBackendOptions(config, prefix)));
+    const store = (await createS3BlobStore(realBackendOptions(config, prefix))).unwrap();
     const bytes = randomBytes(12 * 1024 * 1024);
-    const started = success(
+    const started = (
       await store.startUpload({
         source: chunkedStream(bytes, 1024 * 1024, 7 * 1024 * 1024),
         retention: { kind: "durable" },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(failure(await started.completion)._tag).toBe("BlobUploadFailed");
 
@@ -634,11 +634,11 @@ realS3Test("real S3 presigned GET treats 404 as absent and 403 as a failure", as
   const config = realS3Config();
   const prefix = uniquePrefix("presigned-get");
   const adapter = new S3BlobBackend(realBackendOptions(config, prefix));
-  success(await adapter.initialize({ createIfMissing: true }));
+  (await adapter.initialize({ createIfMissing: true })).unwrap();
   const objectId = uniqueObjectId();
-  expect(success(await adapter.readReservation(objectId))).toBeNull();
+  expect((await adapter.readReservation(objectId)).unwrap()).toBeNull();
 
-  success(await adapter.createReservation(objectId, '{"state":"pending"}\n'));
+  (await adapter.createReservation(objectId, '{"state":"pending"}\n')).unwrap();
   const forbidden = new S3BlobBackend({
     ...realBackendOptions(config, prefix),
     secretAccessKey: `${config.secretAccessKey}-wrong`,

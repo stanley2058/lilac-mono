@@ -8,7 +8,6 @@ import { bridgeBusToAdapter } from "../../../src/surface/bridge/subscribe-from-b
 import { createDiscordRelayPolicy } from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
 import {
   createRealCoreBusFixture,
-  requireBusOk,
   withBusDeadline,
 } from "../../../../../packages/request-delivery/tests/helpers/real-core-bus";
 import {
@@ -39,7 +38,7 @@ it("drains a loaded session in order while another session and a slow output con
   const terminal = new Map<string, ReturnType<typeof Promise.withResolvers<string>>>();
   for (const id of ["blocked", "independent", ...queuedIds])
     terminal.set(id, Promise.withResolvers<string>());
-  const lifecycleSubscription = requireBusOk(
+  const lifecycleSubscription = (
     await f.bus.subscribeTopic(
       "evt.request",
       { mode: "tail", offset: { type: "begin" } },
@@ -57,13 +56,13 @@ it("drains a loaded session in order while another session and a slow output con
         return Result.ok(undefined);
       },
       () => "dead-letter",
-    ),
-  );
+    )
+  ).unwrap();
   const relayed: string[] = [];
   const adapter = new ProductionPathDiscordAdapter();
   const startOutput = adapter.startOutput.bind(adapter);
   adapter.startOutput = async (session, options) => {
-    const output = requireBusOk(await startOutput(session, options));
+    const output = (await startOutput(session, options)).unwrap();
     let visible = "";
     return Result.ok({
       ...output,
@@ -145,7 +144,7 @@ it("drains a loaded session in order while another session and a slow output con
   const deliveries = new Map<string, string>();
   const publish = async (id: string, queue: "prompt" | "interrupt" = "prompt") => {
     const requestDeliveryId = crypto.randomUUID();
-    const receipt = requireBusOk(
+    const receipt = (
       await f.bus.publish(
         lilacEventTypes.CmdRequestMessage,
         {
@@ -161,8 +160,8 @@ it("drains a loaded session in order while another session and a slow output con
             request_client: id === "independent" ? "discord" : "github",
           },
         },
-      ),
-    );
+      )
+    ).unwrap();
     if (queue === "prompt") deliveries.set(id, requestDeliveryId);
     await f.waitForCommit(receipt.cursor, "cmd.request");
   };
@@ -202,19 +201,19 @@ it("drains a loaded session in order while another session and a slow output con
     expect(relayed.join("")).toBe(chunks.join(""));
     for (const id of queuedIds) {
       expect(lifecycle.get(id)).toEqual(["queued", "running", "resolved"]);
-      const fetched = requireBusOk(
-        await f.bus.fetchTopic(outReqTopic(id), { offset: { type: "begin" } }),
-      );
+      const fetched = (
+        await f.bus.fetchTopic(outReqTopic(id), { offset: { type: "begin" } })
+      ).unwrap();
       const finals = fetched.messages.flatMap(({ msg }) =>
         msg.type === lilacEventTypes.EvtAgentOutputResponseText ? [msg.data.finalText] : [],
       );
       expect(finals).toEqual([`answer:${id}`]);
-      expect(requireBusOk(f.store.load(deliveries.get(id)!))).toMatchObject({
+      expect(f.store.load(deliveries.get(id)!).unwrap()).toMatchObject({
         state: "terminal",
         outcome: { kind: "completed" },
       });
     }
-    expect(requireBusOk(f.store.load(deliveries.get("blocked")!))).toMatchObject({
+    expect(f.store.load(deliveries.get("blocked")!).unwrap()).toMatchObject({
       state: "terminal",
       outcome: { kind: "cancelled" },
     });
@@ -225,8 +224,8 @@ it("drains a loaded session in order while another session and a slow output con
     releaseRelay.resolve();
     await runner.stop();
     await relay.stop();
-    requireBusOk(await lifecycleSubscription.stop());
-    requireBusOk(await pluginManager.destroy());
+    (await lifecycleSubscription.stop()).unwrap();
+    (await pluginManager.destroy()).unwrap();
     await f.close();
   }
 }, 25_000);

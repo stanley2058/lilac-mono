@@ -27,11 +27,9 @@ import {
   scriptedModelConfig,
   TEST_BLOB_STORE,
   startBusAgentRunner,
-  transcriptResultValue,
   level1TextStep,
   level1ToolCallStep,
   createInMemoryRawBus,
-  deferred,
   publishRunnerRequest,
   acceptedRunnerDelivery,
   corePrimaryTestPluginManager,
@@ -73,8 +71,8 @@ function recordingDelivery(
 
 describe("session queue admission", () => {
   function gatedBlobStore() {
-    const gate = deferred<void>();
-    const opened = deferred<void>();
+    const gate = Promise.withResolvers<void>();
+    const opened = Promise.withResolvers<void>();
     const store = new Proxy(TEST_BLOB_STORE, {
       get(target, property, receiver) {
         if (property !== "open") {
@@ -92,13 +90,13 @@ describe("session queue admission", () => {
   }
 
   async function uploadedBlobMessage(text: string): Promise<StoredMessageV1> {
-    const uploaded = transcriptResultValue(
+    const uploaded = (
       await TEST_BLOB_STORE.startUpload({
         source: new TextEncoder().encode(text),
         retention: { kind: "durable" },
-      }),
-    );
-    const reference = transcriptResultValue(await uploaded.completion);
+      })
+    ).unwrap();
+    const reference = (await uploaded.completion).unwrap();
     return {
       role: "user",
       content: [
@@ -131,7 +129,7 @@ describe("session queue admission", () => {
     const lifecycleA = await harness.observe(accepted.requestId);
     const lifecycleB = await harness.observe("github:materializing-admission:b");
     try {
-      transcriptResultValue(await runner.resumeAcceptedDelivery(accepted));
+      (await runner.resumeAcceptedDelivery(accepted)).unwrap();
       runner.activate();
       await blobs.opened.promise;
       await harness.publish({
@@ -172,7 +170,7 @@ describe("session queue admission", () => {
     });
     const lifecycle = await harness.observe(accepted.requestId);
     try {
-      transcriptResultValue(await runner.resumeAcceptedDelivery(accepted));
+      (await runner.resumeAcceptedDelivery(accepted)).unwrap();
       runner.activate();
       await blobs.opened.promise;
       await runner.beginDrain({ deadlineMs: 20 });
@@ -187,8 +185,8 @@ describe("session queue admission", () => {
     }
   });
   it("does not start the model when run setup outlives the drain deadline", async () => {
-    const setupEntered = deferred<void>();
-    const releaseSetup = deferred<void>();
+    const setupEntered = Promise.withResolvers<void>();
+    const releaseSetup = Promise.withResolvers<void>();
     let modelCalls = 0;
     let pendingJobEvents = true;
     const jobs = {
@@ -234,10 +232,10 @@ describe("session queue admission", () => {
   });
   it("aborts the active run at the drain deadline while a bus handler blocks shutdown", async () => {
     const bus = createLilacBus(createInMemoryRawBus({ waitForActiveHandlersOnStop: true }));
-    const firstStarted = deferred<void>();
-    const firstAborted = deferred<void>();
-    const intakeEntered = deferred<void>();
-    const releaseIntake = deferred<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const firstAborted = Promise.withResolvers<void>();
+    const intakeEntered = Promise.withResolvers<void>();
+    const releaseIntake = Promise.withResolvers<void>();
     let intakeReleased = false;
     await using harness = await startScriptedRunner({
       bus,
@@ -325,8 +323,8 @@ describe("session queue admission", () => {
     });
     const brokenLifecycle = await harness.observe(broken.requestId);
     const followingLifecycle = await harness.observe(following.requestId);
-    transcriptResultValue(await runner.resumeAcceptedDelivery(broken));
-    transcriptResultValue(await runner.resumeAcceptedDelivery(following));
+    (await runner.resumeAcceptedDelivery(broken)).unwrap();
+    (await runner.resumeAcceptedDelivery(following)).unwrap();
     runner.activate();
     await expect(brokenLifecycle.terminal).resolves.toBe("failed");
     await expect(followingLifecycle.terminal).resolves.toBe("resolved");
@@ -339,8 +337,8 @@ describe("session queue admission", () => {
     expect(settled).toContain(broken.requestDeliveryId);
   });
   it("leaves work accepted during drain for the next start to recover", async () => {
-    const intakeEntered = deferred<void>();
-    const releaseIntake = deferred<void>();
+    const intakeEntered = Promise.withResolvers<void>();
+    const releaseIntake = Promise.withResolvers<void>();
     const terminalized: TerminalizedDelivery[] = [];
     let modelCalls = 0;
     const sessionId = "drain-admission";
@@ -385,8 +383,8 @@ describe("session queue admission", () => {
   });
 
   it("finishes the active run during drain without starting queued work", async () => {
-    const firstStarted = deferred<void>();
-    const releaseFirst = deferred<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
     const modelCalls: string[] = [];
     const sessionId = "drain-queued";
     await using harness = await startScriptedRunner({
@@ -482,8 +480,8 @@ describe("session queue admission", () => {
   }
 
   async function startQueuedCancelRunner(failTerminalize: (code: string | undefined) => boolean) {
-    const firstStarted = deferred<void>();
-    const releaseFirst = deferred<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
     const modelCalls: string[] = [];
     const harness = await startFailingStoreRunner(
       "queued-cancel-store",
@@ -563,10 +561,10 @@ describe("session queue admission", () => {
   });
 
   it("ends an absorbing steer once when its run ends before the delivery store retry", async () => {
-    const activeStarted = deferred<void>();
-    const releaseActive = deferred<void>();
-    const otherStarted = deferred<void>();
-    const releaseOther = deferred<void>();
+    const activeStarted = Promise.withResolvers<void>();
+    const releaseActive = Promise.withResolvers<void>();
+    const otherStarted = Promise.withResolvers<void>();
+    const releaseOther = Promise.withResolvers<void>();
     let failures = 0;
     await using harness = await startFailingStoreRunner(
       "absorbed-steer-store",
@@ -621,10 +619,10 @@ describe("session queue admission", () => {
   });
 
   it("ends a cancel once when the delivery store fails on a transferred control", async () => {
-    const firstStarted = deferred<void>();
-    const releaseFirst = deferred<void>();
-    const firstEnding = deferred<void>();
-    const releaseEnding = deferred<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const firstEnding = Promise.withResolvers<void>();
+    const releaseEnding = Promise.withResolvers<void>();
     let failures = 0;
     await using harness = await startFailingStoreRunner(
       "transferred-cancel-store",
@@ -709,7 +707,7 @@ describe("session queue admission", () => {
   it.each([2, 3])("runs accepted native work when store read %i fails once", async (failed) => {
     await using harness = await startNativeStoreRunner((validation) => validation === failed);
     const lifecycle = await harness.observe(harness.delivery.requestId);
-    transcriptResultValue(await harness.runner.resumeAcceptedDelivery(harness.delivery));
+    (await harness.runner.resumeAcceptedDelivery(harness.delivery)).unwrap();
     harness.runner.activate();
     await expect(lifecycle.terminal).resolves.toBe("resolved");
     await harness.runner.waitForIdle();
@@ -720,7 +718,7 @@ describe("session queue admission", () => {
 
   it("fails accepted native work whose store stays unreadable", async () => {
     await using harness = await startNativeStoreRunner((validation) => validation > 1);
-    transcriptResultValue(await harness.runner.resumeAcceptedDelivery(harness.delivery));
+    (await harness.runner.resumeAcceptedDelivery(harness.delivery)).unwrap();
     harness.runner.activate();
     await harness.runner.waitForIdle();
 
@@ -739,9 +737,9 @@ describe("session queue admission", () => {
   });
 
   it("waits for a finalizing native run when another drain starts during its cleanup", async () => {
-    const settleEntered = deferred<void>();
-    const releaseSettle = deferred<void>();
-    const secondStarted = deferred<void>();
+    const settleEntered = Promise.withResolvers<void>();
+    const releaseSettle = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
     let settles = 0;
     const jobs = {
       noteUserInput: () => undefined,
@@ -785,10 +783,10 @@ describe("session queue admission", () => {
     const first = nativeDelivery("first", "first native request");
     const second = nativeDelivery("second", "second native request");
     try {
-      transcriptResultValue(await runner.resumeAcceptedDelivery(first));
+      (await runner.resumeAcceptedDelivery(first)).unwrap();
       runner.activate();
       await settleEntered.promise;
-      transcriptResultValue(await runner.resumeAcceptedDelivery(second));
+      (await runner.resumeAcceptedDelivery(second)).unwrap();
       await secondStarted.promise;
       const cancelled = runner.cancelNativeSession(sessionId);
       const early = await Promise.race([
@@ -796,7 +794,7 @@ describe("session queue admission", () => {
         new Promise<"waiting">((resolve) => setImmediate(() => resolve("waiting"))),
       ]);
       releaseSettle.resolve(undefined);
-      transcriptResultValue(await cancelled);
+      (await cancelled).unwrap();
       expect(early).toBe("waiting");
     } finally {
       releaseSettle.resolve(undefined);
@@ -809,7 +807,7 @@ describe("session queue admission", () => {
     customCommands.execute = async () => {
       throw panic;
     };
-    const cleanupStarted = deferred<void>();
+    const cleanupStarted = Promise.withResolvers<void>();
     const pluginManager = corePrimaryTestPluginManager();
     const bus = createLilacBus(createInMemoryRawBus());
     const runner = await startBusAgentRunner({
@@ -852,7 +850,7 @@ describe("session queue admission", () => {
 
   it("stops within the caller's deadline while the subscription stop hangs", async () => {
     const baseBus = createLilacBus(createInMemoryRawBus());
-    const stopRequested = deferred<void>();
+    const stopRequested = Promise.withResolvers<void>();
     const bus: typeof baseBus = {
       ...baseBus,
       subscribeTopic: async (topic, opts, handler, deliveryPolicy) => {
@@ -890,7 +888,7 @@ describe("session queue admission", () => {
   });
   it("reports a subscription stop panic that lands after the deadline", async () => {
     const baseBus = createLilacBus(createInMemoryRawBus());
-    const failStop = deferred<void>();
+    const failStop = Promise.withResolvers<void>();
     const panic = new Panic({ message: "subscription stop invariant failed" });
     const bus: typeof baseBus = {
       ...baseBus,
@@ -905,7 +903,7 @@ describe("session queue admission", () => {
         }));
       },
     };
-    const reported = deferred<unknown>();
+    const reported = Promise.withResolvers<unknown>();
     const pluginManager = corePrimaryTestPluginManager();
     const runner = await startBusAgentRunner({
       bus,
@@ -957,12 +955,12 @@ describe("session queue admission", () => {
     expect(runner.trackedSessionCount()).toBe(0);
   });
   it("runs a steer whose run ended while it loaded as a new run", async () => {
-    const controlLoading = deferred<void>();
-    const releaseControl = deferred<void>();
-    const firstStarted = deferred<void>();
-    const releaseFirst = deferred<void>();
-    const secondModelCall = deferred<number>();
-    const releaseSecond = deferred<void>();
+    const controlLoading = Promise.withResolvers<void>();
+    const releaseControl = Promise.withResolvers<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const secondModelCall = Promise.withResolvers<number>();
+    const releaseSecond = Promise.withResolvers<void>();
     let agentsCreated = 0;
     let modelCalls = 0;
     // Only the running agent's materialization opens resources, so this gates the steer there.
@@ -1070,9 +1068,9 @@ describe("session queue admission", () => {
       [steer.requestDeliveryId, steer],
     ]);
     const terminalized: TerminalizedDelivery[] = [];
-    const firstStarted = deferred<void>();
-    const releaseFirst = deferred<void>();
-    const secondPrompt = deferred<string>();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const secondPrompt = Promise.withResolvers<string>();
     let modelCalls = 0;
     await using harness = await startScriptedRunner({
       requestDelivery: recordingDelivery(terminalized, accepted),
@@ -1122,8 +1120,8 @@ describe("session queue admission", () => {
     }
   });
   it("returns from an interrupt delivery before the agent settles", async () => {
-    const stuckStarted = deferred<void>();
-    const releaseStuck = deferred<void>();
+    const stuckStarted = Promise.withResolvers<void>();
+    const releaseStuck = Promise.withResolvers<void>();
     await using harness = await startScriptedRunner({
       createAgent: (options) => {
         let modelCalls = 0;
@@ -1198,11 +1196,11 @@ describe("session queue admission", () => {
     readonly firstCallSucceeds?: boolean;
   }) {
     const baseBus = createLilacBus(createInMemoryRawBus());
-    const handled = new Map<string, ReturnType<typeof deferred<void>>>();
+    const handled = new Map<string, PromiseWithResolvers<void>>();
     const handledDelivery = (requestDeliveryId: string) => {
       const existing = handled.get(requestDeliveryId);
       if (existing) return existing;
-      const created = deferred<void>();
+      const created = Promise.withResolvers<void>();
       handled.set(requestDeliveryId, created);
       return created;
     };
@@ -1227,8 +1225,8 @@ describe("session queue admission", () => {
     const accepted = new Map<string, ReturnType<typeof acceptedRunnerDelivery>>();
     const terminalized: TerminalizedDelivery[] = [];
     const prompts: string[][] = [];
-    const firstStarted = deferred<void>();
-    const releaseFirst = deferred<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
     let modelCalls = 0;
     const runner = await startBusAgentRunner({
       bus,
@@ -1361,8 +1359,8 @@ describe("session queue admission", () => {
   });
 
   it("drops unconsumed controls when a cancel lands during run cleanup", async () => {
-    const cleanupReached = deferred<void>();
-    const releaseCleanup = deferred<void>();
+    const cleanupReached = Promise.withResolvers<void>();
+    const releaseCleanup = Promise.withResolvers<void>();
     const harness = await startUnconsumedControlRunner({
       beforeQuestionCancel: async () => {
         cleanupReached.resolve(undefined);
@@ -1392,8 +1390,8 @@ describe("session queue admission", () => {
   });
 
   async function startFinalizingRun() {
-    const cleanupReached = deferred<void>();
-    const releaseCleanup = deferred<void>();
+    const cleanupReached = Promise.withResolvers<void>();
+    const releaseCleanup = Promise.withResolvers<void>();
     const harness = await startUnconsumedControlRunner({
       firstCallSucceeds: true,
       beforeQuestionCancel: async () => {
@@ -1455,8 +1453,8 @@ describe("session queue admission", () => {
 
   it("cancels transferred controls when a cancel lands during run finalization", async () => {
     let first = "";
-    const terminalizeReached = deferred<void>();
-    const releaseTerminalize = deferred<void>();
+    const terminalizeReached = Promise.withResolvers<void>();
+    const releaseTerminalize = Promise.withResolvers<void>();
     const harness = await startUnconsumedControlRunner({
       beforeTerminalize: async (requestDeliveryId) => {
         if (requestDeliveryId !== first) return;

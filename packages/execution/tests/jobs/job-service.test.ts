@@ -43,17 +43,6 @@ function launch(command: string, literalSecrets: readonly string[] = []) {
   };
 }
 
-function ok<T>(result: {
-  match: (handlers: { ok: (value: T) => T; err: (error: unknown) => T }) => T;
-}): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
 describe("JobService", () => {
   let dir: string;
   let store: SqliteJobStore;
@@ -69,7 +58,7 @@ describe("JobService", () => {
   }
 
   function untilEnded(target: JobService, jobId: string): Promise<JobRecord> {
-    const current = () => ok<JobRecord | null>(store.get(jobId));
+    const current = () => store.get(jobId).unwrap();
     return new Promise((resolve) => {
       const check = () => {
         const job = current();
@@ -117,7 +106,7 @@ describe("JobService", () => {
   });
 
   it("closes an output handle when preparing the read fails", async () => {
-    const job = ok<JobRecord>(await start(service, "printf output"));
+    const job = (await start(service, "printf output")).unwrap();
     await untilEnded(service, job.jobId);
     const logPath = path.join(dir, "logs", `${job.jobId}.log`);
     const handles = () =>
@@ -138,7 +127,7 @@ describe("JobService", () => {
   it("deletes the pending output of commands that a crash ended", async () => {
     const logDir = path.join(dir, "logs");
     writeFileSync(path.join(logDir, "job_crashed.log.part"), "output");
-    const job = ok<JobRecord>(await start(service, "printf kept"));
+    const job = (await start(service, "printf kept")).unwrap();
     await untilEnded(service, job.jobId);
     createService().reconcileAfterRestart();
     expect(readdirSync(logDir)).toEqual([`${job.jobId}.log`]);
@@ -165,25 +154,25 @@ describe("JobService", () => {
       const reported = Promise.withResolvers<Panic>();
       const target = createService({ reportPanic: reported.resolve });
       const panic = new Panic({ message: "capture invariant" });
-      const job = ok<JobRecord>(await adopt(target, Promise.resolve({ kind: "panic", panic })));
+      const job = (await adopt(target, Promise.resolve({ kind: "panic", panic }))).unwrap();
       expect(await reported.promise).toBe(panic);
-      expect(ok<JobRecord | null>(store.get(job.jobId))?.status).toBe("running");
+      expect(store.get(job.jobId).unwrap()?.status).toBe("running");
     });
 
     it("says in the log when output could not be read", async () => {
-      const job = ok<JobRecord>(await adopt(service, Promise.resolve({ kind: "incomplete" })));
+      const job = (await adopt(service, Promise.resolve({ kind: "incomplete" }))).unwrap();
       await untilEnded(service, job.jobId);
       expect(readFileSync(path.join(dir, "logs", `${job.jobId}.log`), "utf8")).toBe(
         "early\n\n[Output capture ended early, so output may be missing]\n",
       );
-      expect(ok<JobRecord | null>(store.get(job.jobId))?.outputTruncated).toBe(true);
+      expect(store.get(job.jobId).unwrap()?.outputTruncated).toBe(true);
     });
 
     it("reports a Panic that comes after the job stopped waiting for output", async () => {
       const reported = Promise.withResolvers<Panic>();
       const target = createService({ reportPanic: reported.resolve });
       const capture = Promise.withResolvers<JobCaptureOutcome>();
-      const job = ok<JobRecord>(await adopt(target, capture.promise));
+      const job = (await adopt(target, capture.promise)).unwrap();
       expect(await untilEnded(target, job.jobId)).toMatchObject({ outputTruncated: true });
       const panic = new Panic({ message: "late capture invariant" });
       capture.resolve({ kind: "panic", panic });
@@ -206,7 +195,7 @@ describe("JobService", () => {
   it("expires ended jobs during the hourly retention tick", async () => {
     let now = Date.now();
     const retained = createService({ now: () => now });
-    const job = ok<JobRecord>(await start(retained, "true"));
+    const job = (await start(retained, "true")).unwrap();
     await untilEnded(retained, job.jobId);
     retained.acknowledgeEvents([job.jobId]);
     const intervals = spyOn(globalThis, "setInterval");
@@ -217,17 +206,16 @@ describe("JobService", () => {
       });
       const retentionTick = intervals.mock.calls[0]?.[0];
       expect(typeof retentionTick).toBe("function");
-      now =
-        (ok<JobRecord | null>(store.get(job.jobId))?.endedAt ?? now) + JOB_LIMITS.retentionMs + 1;
+      now = (store.get(job.jobId).unwrap()?.endedAt ?? now) + JOB_LIMITS.retentionMs + 1;
       if (typeof retentionTick === "function") retentionTick();
-      expect(ok<JobRecord | null>(store.get(job.jobId))).toBeNull();
+      expect(store.get(job.jobId).unwrap()).toBeNull();
     } finally {
       intervals.mockRestore();
     }
   });
 
   it("holds the request while an await job runs and leaves an event when it exits", async () => {
-    const job = ok<JobRecord>(await start(service, "echo done; exit 3"));
+    const job = (await start(service, "echo done; exit 3")).unwrap();
     const ended = await untilEnded(service, job.jobId);
 
     expect(ended.status).toBe("exited");
@@ -239,7 +227,7 @@ describe("JobService", () => {
   });
 
   it("reports an await job as held until it ends", async () => {
-    const job = ok<JobRecord>(await start(service, "sleep 60"));
+    const job = (await start(service, "sleep 60")).unwrap();
     expect(service.hasActiveAwait(owner.requestId)).toBe(true);
     await service.stopAwaitJobs(owner.requestId, "user_stop");
     const ended = await untilEnded(service, job.jobId);
@@ -248,39 +236,35 @@ describe("JobService", () => {
   });
 
   it("returns the existing job when a recovered tool call replays its launch", async () => {
-    const first = ok<JobRecord>(await start(service, "sleep 60", { toolCallId: "call-1" }));
-    const second = ok<JobRecord>(await start(service, "sleep 60", { toolCallId: "call-1" }));
+    const first = (await start(service, "sleep 60", { toolCallId: "call-1" })).unwrap();
+    const second = (await start(service, "sleep 60", { toolCallId: "call-1" })).unwrap();
     expect(second.jobId).toBe(first.jobId);
-    expect(ok<JobRecord[]>(store.listActive())).toHaveLength(1);
+    expect(store.listActive().unwrap()).toHaveLength(1);
   });
 
   it("never writes a secret to the job log, even across output chunks", async () => {
     const secret = "s3cr3t-token-value";
-    const job = ok<JobRecord>(
+    const job = (
       await start(service, `printf 's3cr3t-'; sleep 0.05; printf 'token-value\\n'`, {
         literalSecrets: [secret],
-      }),
-    );
+      })
+    ).unwrap();
     await untilEnded(service, job.jobId);
     const log = readFileSync(path.join(dir, "logs", `${job.jobId}.log`), "utf8");
     expect(log).not.toContain(secret);
-    const read = ok<{ job: JobRecord; output: { output: string } }>(
-      await service.read(owner.sessionId, job.jobId, {}),
-    );
+    const read = (await service.read(owner.sessionId, job.jobId, {})).unwrap();
     expect(read.output.output).not.toContain(secret);
   });
 
   it("shows a running job's output before the job ends", async () => {
-    const job = ok<JobRecord>(
+    const job = (
       await start(service, "printf 'listening on :3000\\n'; sleep 60", {
         mode: "service",
         literalSecrets: ["a-secret-longer-than-the-output-line-so-far"],
-      }),
-    );
+      })
+    ).unwrap();
     await untilLogContains(job.jobId, "listening on :3000");
-    const read = ok<{ job: JobRecord; output: { output: string } }>(
-      await service.read(owner.sessionId, job.jobId, {}),
-    );
+    const read = (await service.read(owner.sessionId, job.jobId, {})).unwrap();
     expect(read.job.status).toBe("running");
     expect(read.output.output).toBe("listening on :3000\n");
   });
@@ -301,15 +285,15 @@ describe("JobService", () => {
       },
     };
     for (const command of Object.values(commands)) {
-      const job = ok<JobRecord>(
+      const job = (
         await capped.start({
           owner,
           toolCallId: crypto.randomUUID(),
           mode: "await",
           label: "build",
           launch: command,
-        }),
-      );
+        })
+      ).unwrap();
       const ended = await untilEnded(capped, job.jobId);
       expect(ended.status).toBe("exited");
       expect(ended.outputTruncated).toBe(true);
@@ -336,9 +320,9 @@ describe("JobService", () => {
     const capped = new JobService({ store, logDir: path.join(dir, "logs"), maxOutputBytes });
     services.push(capped);
     const fill = "head -c 409600 /dev/zero | tr '\\0' 'x'";
-    const job = ok<JobRecord>(
-      await start(capped, `${fill}; echo 'error: no such file' >&2; ${fill}; echo; echo done`),
-    );
+    const job = (
+      await start(capped, `${fill}; echo 'error: no such file' >&2; ${fill}; echo; echo done`)
+    ).unwrap();
     await untilEnded(capped, job.jobId);
     const log = readFileSync(path.join(dir, "logs", `${job.jobId}.log`), "utf8");
     expect(log).toContain("error: no such file\n");
@@ -350,7 +334,7 @@ describe("JobService", () => {
     const capped = new JobService({ store, logDir: path.join(dir, "logs"), maxOutputBytes });
     services.push(capped);
     const size = maxOutputBytes + 1024;
-    const job = ok<JobRecord>(await start(capped, `head -c ${size} /dev/zero | tr '\\0' 'x'`));
+    const job = (await start(capped, `head -c ${size} /dev/zero | tr '\\0' 'x'`)).unwrap();
     const ended = await untilEnded(capped, job.jobId);
     expect(ended.outputTruncated).toBe(false);
     expect(ended.outputBytes).toBe(size);
@@ -364,9 +348,9 @@ describe("JobService", () => {
       "appendFile",
     ).mockRejectedValueOnce(new Error("no space left on device"));
     try {
-      const job = ok<JobRecord>(
-        await start(service, "head -c 2097152 /dev/zero | tr '\\0' 'x'; echo last; exit 3"),
-      );
+      const job = (
+        await start(service, "head -c 2097152 /dev/zero | tr '\\0' 'x'; echo last; exit 3")
+      ).unwrap();
       const ended = await untilEnded(service, job.jobId);
       expect(ended.exitCode).toBe(3);
       expect(ended.outputTruncated).toBe(true);
@@ -382,7 +366,7 @@ describe("JobService", () => {
     const text = "aé漢😀\n".repeat(700);
     const file = path.join(dir, "text");
     await Bun.write(file, text);
-    const job = ok<JobRecord>(await start(service, `cat ${file}`));
+    const job = (await start(service, `cat ${file}`)).unwrap();
     await untilEnded(service, job.jobId);
     const read = async (options: { tailBytes?: number; fromByte?: number }) => {
       const page = await service.read(owner.sessionId, job.jobId, options);
@@ -410,19 +394,17 @@ describe("JobService", () => {
   });
 
   it("stops a job on request without leaving an event for the agent", async () => {
-    const job = ok<JobRecord>(await start(service, "sleep 60", { mode: "service" }));
-    const stopped = ok<JobRecord>(await service.stop(owner.sessionId, job.jobId));
+    const job = (await start(service, "sleep 60", { mode: "service" })).unwrap();
+    const stopped = (await service.stop(owner.sessionId, job.jobId)).unwrap();
     expect(stopped.status).toBe("stopped");
     expect(stopped.stopReason).toBe("job_stop");
     expect(await service.pendingEvents(owner.sessionId)).toEqual([]);
   });
 
   it("kills children the command left behind when it exits", async () => {
-    const job = ok<JobRecord>(await start(service, "sleep 300 & echo $!", { mode: "service" }));
+    const job = (await start(service, "sleep 300 & echo $!", { mode: "service" })).unwrap();
     await untilEnded(service, job.jobId);
-    const read = ok<{ job: JobRecord; output: { output: string } }>(
-      await service.read(owner.sessionId, job.jobId, {}),
-    );
+    const read = (await service.read(owner.sessionId, job.jobId, {})).unwrap();
     const childPid = Number.parseInt(read.output.output, 10);
     expect(childPid).toBeGreaterThan(0);
     // The killed child is an orphan, so it stays listed until init reaps it.
@@ -430,10 +412,10 @@ describe("JobService", () => {
   });
 
   it("rejects reads and stops from another session", async () => {
-    const job = ok<JobRecord>(await start(service, "sleep 60"));
+    const job = (await start(service, "sleep 60")).unwrap();
     const denied = await service.stop("native:other", job.jobId);
     expect(denied.match({ ok: () => "ok", err: (error) => error._tag })).toBe("JobNotFound");
-    expect(ok<JobRecord | null>(store.get(job.jobId))?.status).toBe("running");
+    expect(store.get(job.jobId).unwrap()?.status).toBe("running");
   });
 
   it("ends a job whose start could not be recorded", async () => {
@@ -468,7 +450,7 @@ describe("JobService", () => {
   });
 
   it("tells the agent when a job's output cannot be read", async () => {
-    const job = ok<JobRecord>(await start(service, "echo FAILED 3 tests; exit 1"));
+    const job = (await start(service, "echo FAILED 3 tests; exit 1")).unwrap();
     await untilEnded(service, job.jobId);
     rmSync(path.join(dir, "logs", `${job.jobId}.log`));
     expect(await service.pendingEvents(owner.sessionId)).toMatchObject([
@@ -478,7 +460,7 @@ describe("JobService", () => {
 
   it("enforces the per-session running limit", async () => {
     for (let index = 0; index < JOB_LIMITS.maxRunningPerSession; index += 1) {
-      ok<JobRecord>(await start(service, "sleep 60"));
+      (await start(service, "sleep 60")).unwrap();
     }
     const refused = await start(service, "sleep 60");
     expect(refused.match({ ok: () => "ok", err: (error) => error._tag })).toBe(
@@ -487,7 +469,7 @@ describe("JobService", () => {
   });
 
   it("stops a job at its time limit and tells the agent", async () => {
-    const job = ok<JobRecord>(await start(service, "sleep 60", { timeoutMs: 50 }));
+    const job = (await start(service, "sleep 60", { timeoutMs: 50 })).unwrap();
     const ended = await untilEnded(service, job.jobId);
     expect(ended.status).toBe("timed_out");
     expect(ended.delivery).toBe("pending");
@@ -500,53 +482,51 @@ describe("JobService", () => {
       requestId: "child-request",
       runProfile: "full",
     };
-    const job = ok<JobRecord>(
-      await start(service, "sleep 60", { mode: "service", owner: childOwner }),
-    );
+    const job = (await start(service, "sleep 60", { mode: "service", owner: childOwner })).unwrap();
     await service.onRunSettled({
       requestId: childOwner.requestId,
       sessionId: childOwner.sessionId,
       isPrimary: false,
     });
-    const ended = ok<JobRecord | null>(store.get(job.jobId));
+    const ended = store.get(job.jobId).unwrap();
     expect(ended?.stopReason).toBe("subagent_ended");
     expect(ended?.delivery).toBe("suppressed");
   });
 
   it("stops every job in a session silently and discards undelivered events", async () => {
-    const running = ok<JobRecord>(await start(service, "sleep 60", { mode: "service" }));
-    const finished = ok<JobRecord>(await start(service, "true", { mode: "service" }));
+    const running = (await start(service, "sleep 60", { mode: "service" })).unwrap();
+    const finished = (await start(service, "true", { mode: "service" })).unwrap();
     await untilEnded(service, finished.jobId);
     expect(service.hasPendingEvents(owner.sessionId)).toBe(true);
 
     await service.stopSession(owner.sessionId, "thread_settled");
 
-    expect(ok<JobRecord | null>(store.get(running.jobId))?.stopReason).toBe("thread_settled");
+    expect(store.get(running.jobId).unwrap()?.stopReason).toBe("thread_settled");
     expect(service.hasPendingEvents(owner.sessionId)).toBe(false);
   });
 
   it("stops only jobs from the rewound turns", async () => {
-    const earlier = ok<JobRecord>(await start(service, "sleep 60", { mode: "service" }));
-    const later = ok<JobRecord>(await start(service, "sleep 60", { mode: "service" }));
+    const earlier = (await start(service, "sleep 60", { mode: "service" })).unwrap();
+    const later = (await start(service, "sleep 60", { mode: "service" })).unwrap();
     const cutoff = later.createdAt + 1;
     await service.stopSessionJobsSince(owner.sessionId, cutoff, "thread_rewound");
-    expect(ok<JobRecord | null>(store.get(earlier.jobId))?.status).toBe("running");
+    expect(store.get(earlier.jobId).unwrap()?.status).toBe("running");
 
     await service.stopSessionJobsSince(owner.sessionId, later.createdAt, "thread_rewound");
-    expect(ok<JobRecord | null>(store.get(later.jobId))?.stopReason).toBe("thread_rewound");
+    expect(store.get(later.jobId).unwrap()?.stopReason).toBe("thread_rewound");
   });
 
   describe("after a restart", () => {
     it("kills what it can identify and reports the job lost", async () => {
-      const job = ok<JobRecord>(await start(service, "sleep 300", { mode: "service" }));
-      const running = ok<JobRecord | null>(store.get(job.jobId));
+      const job = (await start(service, "sleep 300", { mode: "service" })).unwrap();
+      const running = store.get(job.jobId).unwrap();
       expect(running?.pid).toBeGreaterThan(0);
 
       // A second service over the same store sees what a new process would after a crash.
       const restarted = createService();
       restarted.reconcileAfterRestart();
 
-      const lost = ok<JobRecord | null>(store.get(job.jobId));
+      const lost = store.get(job.jobId).unwrap();
       expect(lost?.status).toBe("lost");
       expect(lost?.delivery).toBe("pending");
       expect(service.hasPendingEvents(owner.sessionId)).toBe(true);
@@ -554,8 +534,8 @@ describe("JobService", () => {
     });
 
     it("reports a launch that never recorded its process as lost", () => {
-      ok(
-        store.reserve({
+      store
+        .reserve({
           jobId: "job_unrecorded",
           launchKey: "request-1:call-x",
           owner,
@@ -565,19 +545,19 @@ describe("JobService", () => {
           command: "sleep 1",
           cwd: tmpdir(),
           deadlineAt: Date.now() + 1000,
-        }) as never,
-      );
+        })
+        .unwrap();
       createService().reconcileAfterRestart();
-      expect(ok<JobRecord | null>(store.get("job_unrecorded"))?.status).toBe("lost");
+      expect(store.get("job_unrecorded").unwrap()?.status).toBe("lost");
     });
 
     it("returns the lost job when the recovered run replays the launch", async () => {
-      const job = ok<JobRecord>(await start(service, "sleep 300", { toolCallId: "call-replay" }));
+      const job = (await start(service, "sleep 300", { toolCallId: "call-replay" })).unwrap();
       const restarted = createService();
       restarted.reconcileAfterRestart();
-      const replayed = ok<JobRecord>(
-        await start(restarted, "sleep 300", { toolCallId: "call-replay" }),
-      );
+      const replayed = (
+        await start(restarted, "sleep 300", { toolCallId: "call-replay" })
+      ).unwrap();
       expect(replayed.jobId).toBe(job.jobId);
       expect(replayed.status).toBe("lost");
     });
@@ -597,23 +577,21 @@ describe("JobService", () => {
   }
 
   it("runs an in-process command and records its output when it ends", async () => {
-    const job = ok<JobRecord>(
-      await startInProcess(service, async () => ({ stdout: "out", stderr: "err", exitCode: 2 })),
-    );
+    const job = (
+      await startInProcess(service, async () => ({ stdout: "out", stderr: "err", exitCode: 2 }))
+    ).unwrap();
     expect(job.pid).toBeNull();
     const ended = await untilEnded(service, job.jobId);
     expect(ended.status).toBe("exited");
     expect(ended.exitCode).toBe(2);
-    const read = ok<{ output: { output: string } }>(
-      await service.read(owner.sessionId, job.jobId, {}),
-    );
+    const read = (await service.read(owner.sessionId, job.jobId, {})).unwrap();
     expect(read.output.output).toBe("out\nerr");
     expect(service.hasActiveAwait(owner.requestId)).toBe(false);
   });
 
   it("aborts an in-process command when the job is stopped", async () => {
     const aborted = Promise.withResolvers<void>();
-    const job = ok<JobRecord>(
+    const job = (
       await startInProcess(
         service,
         (signal) =>
@@ -623,19 +601,19 @@ describe("JobService", () => {
               resolve({ stdout: "", stderr: "aborted", exitCode: 130 });
             });
           }),
-      ),
-    );
+      )
+    ).unwrap();
     expect(service.hasActiveAwait(owner.requestId)).toBe(true);
-    const stopped = ok<JobRecord>(await service.stop(owner.sessionId, job.jobId));
+    const stopped = (await service.stop(owner.sessionId, job.jobId)).unwrap();
     await aborted.promise;
     expect(stopped.status).toBe("stopped");
     expect(stopped.stopReason).toBe("job_stop");
   });
 
   it("reports an in-process command that throws as a failed exit", async () => {
-    const job = ok<JobRecord>(
-      await startInProcess(service, () => Promise.reject(new Error("sandbox broke"))),
-    );
+    const job = (
+      await startInProcess(service, () => Promise.reject(new Error("sandbox broke")))
+    ).unwrap();
     const ended = await untilEnded(service, job.jobId);
     expect(ended.status).toBe("exited");
     expect(ended.exitCode).toBe(-1);
@@ -650,9 +628,9 @@ describe("JobService", () => {
     });
     services.push(reporting);
     const defect = new Panic({ message: "invariant broke" });
-    const job = ok<JobRecord>(await startInProcess(reporting, () => Promise.reject(defect)));
+    const job = (await startInProcess(reporting, () => Promise.reject(defect))).unwrap();
     expect(await reported.promise).toBe(defect);
-    expect(ok<JobRecord | null>(store.get(job.jobId))?.status).toBe("running");
+    expect(store.get(job.jobId).unwrap()?.status).toBe("running");
   });
 
   describe("wakes", () => {
@@ -703,8 +681,8 @@ describe("JobService", () => {
     it("wakes an idle session once for jobs that end together", async () => {
       const wakes = wakeService({});
       const received = wakes.next();
-      const first = ok<JobRecord>(await start(wakes.service, "true", { mode: "service" }));
-      const second = ok<JobRecord>(await start(wakes.service, "true", { mode: "service" }));
+      const first = (await start(wakes.service, "true", { mode: "service" })).unwrap();
+      const second = (await start(wakes.service, "true", { mode: "service" })).unwrap();
       const wake = await received;
       expect(wake.sessionId).toBe(owner.sessionId);
       await untilEnded(wakes.service, first.jobId);
@@ -725,7 +703,7 @@ describe("JobService", () => {
           return busy;
         },
       });
-      const job = ok<JobRecord>(await start(wakes.service, "true", { mode: "service" }));
+      const job = (await start(wakes.service, "true", { mode: "service" })).unwrap();
       await untilEnded(wakes.service, job.jobId);
       await checked.promise;
       expect(wakes.delivered).toEqual([]);
@@ -745,13 +723,13 @@ describe("JobService", () => {
       const wakes = wakeService({});
       const sessionId = owner.sessionId;
       for (let index = 0; index < JOB_LIMITS.maxConsecutiveWakes; index += 1) {
-        expect(
-          ok<boolean>(store.claimWake({ sessionId, jobIds: [], wakeId: `wake-${index}` })),
-        ).toBe(true);
+        expect(store.claimWake({ sessionId, jobIds: [], wakeId: `wake-${index}` }).unwrap()).toBe(
+          true,
+        );
       }
-      expect(ok<boolean>(store.claimWake({ sessionId, jobIds: [], wakeId: "over" }))).toBe(false);
+      expect(store.claimWake({ sessionId, jobIds: [], wakeId: "over" }).unwrap()).toBe(false);
 
-      const job = ok<JobRecord>(await start(wakes.service, "true", { mode: "service" }));
+      const job = (await start(wakes.service, "true", { mode: "service" })).unwrap();
       await untilEnded(wakes.service, job.jobId);
       await wakes.service.onRunSettled({ requestId: "r", sessionId, isPrimary: true });
       expect(wakes.delivered).toEqual([]);
@@ -767,7 +745,7 @@ describe("JobService", () => {
       shortenWakeDebounce();
       const wakes = wakeService({ outcome: "abandon" });
       const received = wakes.next();
-      const job = ok<JobRecord>(await start(wakes.service, "true", { mode: "service" }));
+      const job = (await start(wakes.service, "true", { mode: "service" })).unwrap();
       await received;
       await untilDelivery(job.jobId, "suppressed");
     });
@@ -776,11 +754,11 @@ describe("JobService", () => {
       shortenWakeDebounce();
       const wakes = wakeService({});
       const githubOwner: JobOwner = { ...owner, sessionId: "github:o/r#1", platform: "github" };
-      const job = ok<JobRecord>(await start(wakes.service, "true", { owner: githubOwner }));
+      const job = (await start(wakes.service, "true", { owner: githubOwner })).unwrap();
       await untilEnded(wakes.service, job.jobId);
       // A native wake scheduled afterwards fires after the GitHub session's flush has run.
       const received = wakes.next();
-      const native = ok<JobRecord>(await start(wakes.service, "true", { mode: "service" }));
+      const native = (await start(wakes.service, "true", { mode: "service" })).unwrap();
       expect((await received).jobIds).toEqual([native.jobId]);
       expect(wakes.delivered.map((entry) => entry.sessionId)).toEqual([owner.sessionId]);
       expect(wakes.service.hasPendingEvents(githubOwner.sessionId)).toBe(true);
@@ -789,16 +767,16 @@ describe("JobService", () => {
     it("leaves an await job's event for its request instead of waking the session", async () => {
       shortenWakeDebounce();
       const wakes = wakeService({});
-      const awaited = ok<JobRecord>(await start(wakes.service, "true", { mode: "await" }));
+      const awaited = (await start(wakes.service, "true", { mode: "await" })).unwrap();
       await untilEnded(wakes.service, awaited.jobId);
       // A service wake scheduled afterwards fires after the await job's flush has run.
       const received = wakes.next();
-      const service = ok<JobRecord>(
+      const service = (
         await start(wakes.service, "true", {
           mode: "service",
           owner: { ...owner, sessionId: "native:other" },
-        }),
-      );
+        })
+      ).unwrap();
       expect((await received).jobIds).toEqual([service.jobId]);
       expect(wakes.service.hasPendingEvents(owner.sessionId)).toBe(true);
     });
@@ -825,20 +803,18 @@ describe("JobService", () => {
         },
       });
 
-      ok<JobRecord>(await start(created, "true", { mode: "service" }));
+      (await start(created, "true", { mode: "service" })).unwrap();
       await delivered.promise;
 
       expect(new Set(deliveries).size).toBe(1);
       for (let index = 1; index < JOB_LIMITS.maxConsecutiveWakes; index += 1) {
         expect(
-          ok<boolean>(
-            store.claimWake({ sessionId: owner.sessionId, jobIds: [], wakeId: `w${index}` }),
-          ),
+          store.claimWake({ sessionId: owner.sessionId, jobIds: [], wakeId: `w${index}` }).unwrap(),
         ).toBe(true);
       }
-      const spent = ok<boolean>(
-        store.claimWake({ sessionId: owner.sessionId, jobIds: [], wakeId: "over" }),
-      );
+      const spent = store
+        .claimWake({ sessionId: owner.sessionId, jobIds: [], wakeId: "over" })
+        .unwrap();
       expect(spent).toBe(false);
     });
 
@@ -863,7 +839,7 @@ describe("JobService", () => {
         },
       });
 
-      const job = ok<JobRecord>(await start(created, "true", { mode: "service" }));
+      const job = (await start(created, "true", { mode: "service" })).unwrap();
       await exhausted.promise;
       await untilEnded(created, job.jobId);
       expect(created.hasPendingEvents(owner.sessionId)).toBe(true);
@@ -874,20 +850,20 @@ describe("JobService", () => {
       shortenWakeDebounce();
       const wakes = wakeService({});
       const received = wakes.next();
-      const job = ok<JobRecord>(await start(wakes.service, "true", { mode: "service" }));
+      const job = (await start(wakes.service, "true", { mode: "service" })).unwrap();
       const original = await received;
 
       const restarted = wakeService({});
       const retried = restarted.next();
       expect((await retried).wakeId).toBe(original.wakeId);
-      expect(ok<JobRecord | null>(store.get(job.jobId))?.delivery).toBe("pending");
+      expect(store.get(job.jobId).unwrap()?.delivery).toBe("pending");
     });
   });
 
   function untilDelivery(jobId: string, delivery: string): Promise<void> {
     return new Promise((resolve) => {
       const poll = () => {
-        if (ok<JobRecord | null>(store.get(jobId))?.delivery === delivery) {
+        if (store.get(jobId).unwrap()?.delivery === delivery) {
           resolve();
           return;
         }

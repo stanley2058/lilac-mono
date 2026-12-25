@@ -173,7 +173,7 @@ export class ResourceImagePreviews {
     )
       return null;
     const opened = await this.dependencies.blobStore.open(preview.blob);
-    const cachedRead = opened.match({ ok: (value) => value, err: () => null });
+    const cachedRead = opened.unwrapOr(null);
     if (!cachedRead) return null;
     const consumed = await materializeBlobRead(cachedRead);
     return consumed.match({ ok: (bytes) => ({ bytes, preview }), err: () => null });

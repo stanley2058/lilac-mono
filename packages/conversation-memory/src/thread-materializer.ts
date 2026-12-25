@@ -104,6 +104,30 @@ export function createThreadMaterializer(params: {
     cancelScheduledDrain = null;
   };
 
+  const retryRepair = (channelId: string, repair: DirtyChannel, error: Error) => {
+    reportError(error, { operation: "repair-channel", channelId, kind: repair.kind });
+    if (!accepting) return;
+    const previous = retries.get(channelId);
+    previous?.cancel();
+    const attempts = (previous?.attempts ?? 0) + 1;
+    const pending = dirtyChannels.get(channelId);
+    dirtyChannels.delete(channelId);
+    pending?.attempted.resolve();
+    const combined: ChannelRepair = {
+      kind: repair.kind === "topology" || pending?.kind === "topology" ? "topology" : "content",
+      messageIds: new Set([...repair.messageIds, ...(pending?.messageIds ?? [])]),
+    };
+    const cancel = schedule(
+      () => {
+        if (!accepting) return;
+        dirtyChannels.set(channelId, { ...combined, attempted: Promise.withResolvers() });
+        void startDrain();
+      },
+      Math.min(30_000, 1000 * 2 ** Math.min(attempts - 1, 5)),
+    );
+    retries.set(channelId, { repair: combined, attempts, cancel });
+  };
+
   const drain = async () => {
     while (dirtyChannels.size > 0) {
       const first = dirtyChannels.entries().next();
@@ -119,37 +143,12 @@ export function createThreadMaterializer(params: {
             : { channelId, kind: "content", messageIds: [...repair.messageIds] },
         ),
       );
-      const finishRepair = repaired.match<() => void>({
-        ok: () => () => {
-          retries.get(channelId)?.cancel();
-          retries.delete(channelId);
-        },
-        err: (error) => () => {
-          reportError(error, { operation: "repair-channel", channelId, kind: repair.kind });
-          if (!accepting) return;
-          const previous = retries.get(channelId);
-          previous?.cancel();
-          const attempts = (previous?.attempts ?? 0) + 1;
-          const pending = dirtyChannels.get(channelId);
-          dirtyChannels.delete(channelId);
-          pending?.attempted.resolve();
-          const combined: ChannelRepair = {
-            kind:
-              repair.kind === "topology" || pending?.kind === "topology" ? "topology" : "content",
-            messageIds: new Set([...repair.messageIds, ...(pending?.messageIds ?? [])]),
-          };
-          const cancel = schedule(
-            () => {
-              if (!accepting) return;
-              dirtyChannels.set(channelId, { ...combined, attempted: Promise.withResolvers() });
-              void startDrain();
-            },
-            Math.min(30_000, 1000 * 2 ** Math.min(attempts - 1, 5)),
-          );
-          retries.set(channelId, { repair: combined, attempts, cancel });
-        },
-      });
-      finishRepair();
+      if (repaired.isErr()) {
+        retryRepair(channelId, repair, repaired.error);
+      } else {
+        retries.get(channelId)?.cancel();
+        retries.delete(channelId);
+      }
       repairing = null;
       repair.attempted.resolve();
     }
@@ -237,19 +236,15 @@ export function createThreadMaterializer(params: {
       let listingTask: Promise<void>;
       listingTask = (async () => {
         const listed = await captureMaterializerOperation(params.listChannelIds);
-        const finishListing = listed.match<() => void>({
-          err: (error) => () => {
-            listingFailed = true;
-            reportError(error, { operation: "list-channels" });
-          },
-          ok: (channelIds) => () => {
-            listingFailed = false;
-            for (const channelId of channelIds) {
-              enqueueDirty({ channelId, kind: "topology" });
-            }
-          },
-        });
-        finishListing();
+        if (listed.isErr()) {
+          listingFailed = true;
+          reportError(listed.error, { operation: "list-channels" });
+        } else {
+          listingFailed = false;
+          for (const channelId of listed.value) {
+            enqueueDirty({ channelId, kind: "topology" });
+          }
+        }
       })().finally(() => {
         listingTasks.delete(listingTask);
       });

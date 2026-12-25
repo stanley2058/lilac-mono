@@ -57,10 +57,10 @@ export function hydrateNativeConversationAttachments(
           modelImage: isImage,
           maxBytes: Math.min(25 * 1024 * 1024, remainingBytes),
         });
-      const read = readResult.match({ ok: (value) => value, err: () => null });
+      const read = readResult.unwrapOr(null);
       if (!read) continue;
       const dataResult = await consumeVerifiedResourceRead(read);
-      const data = dataResult.match({ ok: (value) => value, err: () => null });
+      const data = dataResult.unwrapOr(null);
       if (!data) continue;
       remainingBytes -= data.byteLength;
       if (isImage) attachment.mimeType = read.classification.mediaType;

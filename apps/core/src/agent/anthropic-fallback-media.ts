@@ -356,7 +356,7 @@ export async function readAnthropicFallbackCacheIndex(params: {
 }): Promise<ResultType<AnthropicFallbackCacheRecord | null, AnthropicFallbackCacheInvalid>> {
   const readMeta = (
     await Result.tryPromise({ try: () => fs.readFile(params.metaPath, "utf8"), catch: () => null })
-  ).match({ ok: (rawMeta) => rawMeta, err: () => null });
+  ).unwrapOr(null);
   if (readMeta === null) return Result.ok(null);
 
   return decodeAnthropicFallbackCacheRecord(readMeta).map((decoded) => decoded.value);
@@ -445,9 +445,9 @@ async function writeAnthropicFallbackCacheBlob(params: {
     },
     expectedByteLength: params.bytes.byteLength,
   });
-  const upload = started.match({ ok: (value) => value, err: () => null });
+  const upload = started.unwrapOr(null);
   if (!upload) return null;
-  return (await upload.completion).match({ ok: (blob) => blob, err: () => null });
+  return (await upload.completion).unwrapOr(null);
 }
 
 async function resolveAnthropicFallbackDownload(params: {

@@ -211,6 +211,5 @@ export function adaptToolResultArtifactReadToAvailability<T extends object>(
 export function adaptToolResultArtifactStoreInitToHost(
   result: ResultType<void, ToolResultArtifactError>,
 ): void {
-  const error = result.match({ ok: () => null, err: (failure) => failure });
-  if (error) throw new Error(error.message);
+  if (result.isErr()) throw new Error(result.error.message);
 }

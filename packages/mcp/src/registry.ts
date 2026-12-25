@@ -380,28 +380,25 @@ export class McpRegistry implements McpRegistryApi {
       if (this.initialized) return;
 
       const read = await this.readConfig(this.configPath);
-      await read.match({
-        err: (error) => async () => {
-          this.configStatus = configErrorStatus(error);
-          this.initialized = true;
-        },
-        ok: (snapshot) => async () => {
-          this.configStatus = Object.freeze({ status: "valid" });
-          const definitions = Object.values(snapshot.config.servers).sort((left, right) =>
-            left.id.localeCompare(right.id),
-          );
-          await Promise.all(
-            definitions.map(async (definition) => {
-              const result = await this.initializeAttempt(definition);
-              this.entries.set(definition.id, this.entryFromResult(definition, result));
-              this.publishSnapshots();
-              this.startRecovery(definition.id);
-            }),
-          );
-          this.initialized = true;
-          this.publishSnapshots();
-        },
-      })();
+      if (read.isErr()) {
+        this.configStatus = configErrorStatus(read.error);
+        this.initialized = true;
+      } else {
+        this.configStatus = Object.freeze({ status: "valid" });
+        const definitions = Object.values(read.value.config.servers).sort((left, right) =>
+          left.id.localeCompare(right.id),
+        );
+        await Promise.all(
+          definitions.map(async (definition) => {
+            const result = await this.initializeAttempt(definition);
+            this.entries.set(definition.id, this.entryFromResult(definition, result));
+            this.publishSnapshots();
+            this.startRecovery(definition.id);
+          }),
+        );
+        this.initialized = true;
+        this.publishSnapshots();
+      }
     });
   }
 
@@ -419,36 +416,30 @@ export class McpRegistry implements McpRegistryApi {
       const stateFailure = running.match({ ok: () => null, err: (error) => Result.err(error) });
       if (stateFailure) return stateFailure;
       const read = await this.readConfig(this.configPath);
-      return read.match<
-        () => Promise<ResultType<readonly McpReloadOutcome[], McpRegistryReloadFailure>>
-      >({
-        err: (error) => async () => {
-          const configStatus = configErrorStatus(error);
-          this.configStatus = configStatus;
-          return Result.err(
-            new McpRegistryReloadError({
-              cause: error,
-              message: configStatus.error,
-            }),
-          );
-        },
-        ok: (snapshot) => async () => {
-          this.configStatus = Object.freeze({ status: "valid" });
-          const ids = new Set<string>();
-          if (serverId === undefined) {
-            for (const id of this.entries.keys()) ids.add(id);
-            for (const id of Object.keys(snapshot.config.servers)) ids.add(id);
-          } else {
-            ids.add(serverId);
-          }
+      if (read.isErr()) {
+        const configStatus = configErrorStatus(read.error);
+        this.configStatus = configStatus;
+        return Result.err(
+          new McpRegistryReloadError({
+            cause: read.error,
+            message: configStatus.error,
+          }),
+        );
+      }
+      this.configStatus = Object.freeze({ status: "valid" });
+      const ids = new Set<string>();
+      if (serverId === undefined) {
+        for (const id of this.entries.keys()) ids.add(id);
+        for (const id of Object.keys(read.value.config.servers)) ids.add(id);
+      } else {
+        ids.add(serverId);
+      }
 
-          const outcomes = await Promise.all(
-            [...ids].sort().map((id) => this.reconcileServer(id, snapshot.config.servers[id])),
-          );
-          this.publishSnapshots();
-          return Result.ok(Object.freeze(outcomes));
-        },
-      })();
+      const outcomes = await Promise.all(
+        [...ids].sort().map((id) => this.reconcileServer(id, read.value.config.servers[id])),
+      );
+      this.publishSnapshots();
+      return Result.ok(Object.freeze(outcomes));
     });
   }
 
@@ -695,10 +686,13 @@ export class McpRegistry implements McpRegistryApi {
       try: () => this.recoverServer(serverId, entry, signal),
       catch: captureError,
     });
-    const failure = result.match({ ok: () => null, err: ({ cause }) => cause });
     if (this.recoveries.get(serverId)?.controller.signal === signal)
       this.recoveries.delete(serverId);
-    if (failure && Panic.is(failure)) this.reportCleanupPanic(failure);
+    if (result.isErr()) {
+      if (Panic.is(result.error.cause)) {
+        this.reportCleanupPanic(result.error.cause);
+      }
+    }
   }
 
   private async recoverServer(
@@ -1066,110 +1060,104 @@ export class McpRegistry implements McpRegistryApi {
 
     {
       const captured = await Result.tryPromise({
-        try: async () => {
+        try: async (): Promise<CandidateResult> => {
           const resolution: ResultType<ResolvedTransport, McpRegistryTransportError> =
             prefetchedTransport
               ? Result.ok(prefetchedTransport)
               : await this.resolveTransport(definition);
-          return await resolution.match<() => Promise<CandidateResult>>({
-            err: (error) => async () => ({
+          if (resolution.isErr()) {
+            return {
               ok: false,
-              status: this.failureStatus(definition, error),
+              status: this.failureStatus(definition, resolution.error),
               phase,
-              error: safeErrorText(error),
-            }),
-            ok: (resolved) => async () => {
-              cancellation?.throwIfAborted();
-              sensitiveValues = resolved.sensitiveValues;
-              if (resolved.input.transport === "http") authProvider = resolved.input.authProvider;
-              const transport = enforceModernMcpResultContract(
-                observeHttpSessionExpiration(
-                  withMcpSessionHeaders(this.createTransport(resolved.input)),
-                  () => {
-                    holder.sessionExpired = true;
-                  },
-                ),
-              );
-              phase = "connection";
+              error: safeErrorText(resolution.error),
+            };
+          }
+          const resolved = resolution.value;
+          cancellation?.throwIfAborted();
+          sensitiveValues = resolved.sensitiveValues;
+          if (resolved.input.transport === "http") authProvider = resolved.input.authProvider;
+          const transport = enforceModernMcpResultContract(
+            observeHttpSessionExpiration(
+              withMcpSessionHeaders(this.createTransport(resolved.input)),
+              () => {
+                holder.sessionExpired = true;
+              },
+            ),
+          );
+          phase = "connection";
 
-              const candidate = await this.withDeadline(
-                definition.id,
-                async (signal) => {
-                  const createdClient: McpRegistryClient = await this.createClient({
-                    transport,
-                    clientName: `lilac-mcp-${definition.id}`,
-                    maxRetries: 0,
-                    initializationOptions: { signal, timeout: deadlineMs },
-                    protocolVersionDiscovery: true,
-                    onUncaughtError: <TError>(error: TError) => {
-                      if (this.callSignals.getStore()?.aborted) return;
-                      if (
-                        isNonTerminalInboundMcpError(
-                          definition,
-                          holder.sessionExpired === true,
-                          error,
-                        )
-                      ) {
-                        return;
-                      }
-                      retainTransportPanic(error, holder);
-                      rethrowPanic(error);
-                      const failure = new McpRegistryTerminalFailure({
-                        status: this.failureStatus(definition, error),
-                        message: safeErrorText(error, sensitiveValues),
-                      });
-                      holder.terminalFailure = failure;
-                      if (failure.status === "authentication_required")
-                        holder.authenticationFailure ??= failure;
-                      if (holder.client)
-                        this.handleTerminalFailure(definition.id, holder.client, failure);
-                    },
+          const candidate = await this.withDeadline(
+            definition.id,
+            async (signal) => {
+              const createdClient: McpRegistryClient = await this.createClient({
+                transport,
+                clientName: `lilac-mcp-${definition.id}`,
+                maxRetries: 0,
+                initializationOptions: { signal, timeout: deadlineMs },
+                protocolVersionDiscovery: true,
+                onUncaughtError: <TError>(error: TError) => {
+                  if (this.callSignals.getStore()?.aborted) return;
+                  if (
+                    isNonTerminalInboundMcpError(definition, holder.sessionExpired === true, error)
+                  ) {
+                    return;
+                  }
+                  retainTransportPanic(error, holder);
+                  rethrowPanic(error);
+                  const failure = new McpRegistryTerminalFailure({
+                    status: this.failureStatus(definition, error),
+                    message: safeErrorText(error, sensitiveValues),
                   });
-                  rethrowPanic(holder.panic);
-                  client = createdClient;
-                  holder.client = createdClient;
-                  this.observeTransportClose(definition.id, createdClient, transport);
-                  if (signal.aborted) this.closeClientInBackground(createdClient);
-                  signal.throwIfAborted();
-                  if (holder.terminalFailure) return Result.err(holder.terminalFailure);
-
-                  phase = "discovery";
-                  const decodedServerInfo = decodeMcpServerInfo(createdClient.serverInfo);
-                  if (decodedServerInfo.isErr()) return Result.err(decodedServerInfo.error);
-                  const serverInfo = decodedServerInfo.value;
-                  const tools = await this.discoverTools(definition, createdClient, signal, holder);
-                  return tools.map(
-                    (value) =>
-                      ({
-                        client: createdClient,
-                        serverInfo,
-                        sensitiveValues: Object.freeze([...sensitiveValues]),
-                        transportFingerprint: transportFingerprint(resolved.input),
-                        tools: value,
-                      }) satisfies InitializedCandidate,
-                  );
+                  holder.terminalFailure = failure;
+                  if (failure.status === "authentication_required")
+                    holder.authenticationFailure ??= failure;
+                  if (holder.client)
+                    this.handleTerminalFailure(definition.id, holder.client, failure);
                 },
-                () => {
-                  if (isCustomTransport(transport)) this.closeTransportInBackground(transport);
-                },
-                cancellation,
-                deadlineMs,
-              );
-              return candidate.match<CandidateResult>({
-                err: (error) => {
-                  if (client) this.closeClientInBackground(client);
-                  return {
-                    ok: false,
-                    status:
-                      error._tag === "McpRegistryTerminalFailure" ? error.status : "unavailable",
-                    phase,
-                    error: error.message,
-                  };
-                },
-                ok: (value) => ({ ok: true, candidate: value }),
               });
+              rethrowPanic(holder.panic);
+              client = createdClient;
+              holder.client = createdClient;
+              this.observeTransportClose(definition.id, createdClient, transport);
+              if (signal.aborted) this.closeClientInBackground(createdClient);
+              signal.throwIfAborted();
+              if (holder.terminalFailure) return Result.err(holder.terminalFailure);
+
+              phase = "discovery";
+              const decodedServerInfo = decodeMcpServerInfo(createdClient.serverInfo);
+              if (decodedServerInfo.isErr()) return Result.err(decodedServerInfo.error);
+              const serverInfo = decodedServerInfo.value;
+              const tools = await this.discoverTools(definition, createdClient, signal, holder);
+              return tools.map(
+                (value) =>
+                  ({
+                    client: createdClient,
+                    serverInfo,
+                    sensitiveValues: Object.freeze([...sensitiveValues]),
+                    transportFingerprint: transportFingerprint(resolved.input),
+                    tools: value,
+                  }) satisfies InitializedCandidate,
+              );
             },
-          })();
+            () => {
+              if (isCustomTransport(transport)) this.closeTransportInBackground(transport);
+            },
+            cancellation,
+            deadlineMs,
+          );
+          return candidate.match<CandidateResult>({
+            err: (error) => {
+              if (client) this.closeClientInBackground(client);
+              return {
+                ok: false,
+                status: error._tag === "McpRegistryTerminalFailure" ? error.status : "unavailable",
+                phase,
+                error: error.message,
+              };
+            },
+            ok: (value) => ({ ok: true, candidate: value }),
+          });
         },
         catch: captureError,
       });
@@ -1414,43 +1402,38 @@ export class McpRegistry implements McpRegistryApi {
             try: () => result,
             catch: captureError,
           });
-          const outcome = captured.match<
-            | { readonly kind: "success"; readonly value: T }
-            | { readonly kind: "failure"; readonly failure: { readonly cause: unknown } }
-          >({
-            ok: (value) => ({ kind: "success", value }),
-            err: (failure) => ({ kind: "failure", failure }),
-          });
-          if (outcome.kind === "success") return outcome.value;
-          const cause = outcome.failure.cause;
-          rethrowPanic(cause);
-          if (
-            !args[1]?.abortSignal?.aborted &&
-            !mcpNonTerminalExecutionErrorSchema.safeParse(cause).success
-          ) {
-            const current = this.entries.get(serverId);
-            if (current?.client === client) {
-              this.handleTerminalFailure(
-                serverId,
-                client,
-                new McpRegistryTerminalFailure({
-                  status: this.failureStatus(current.definition, cause),
-                  message: safeErrorText(cause, current.sensitiveValues),
-                }),
-              );
+          if (captured.isErr()) {
+            const cause = captured.error.cause;
+            rethrowPanic(cause);
+            if (
+              !args[1]?.abortSignal?.aborted &&
+              !mcpNonTerminalExecutionErrorSchema.safeParse(cause).success
+            ) {
+              const current = this.entries.get(serverId);
+              if (current?.client === client) {
+                this.handleTerminalFailure(
+                  serverId,
+                  client,
+                  new McpRegistryTerminalFailure({
+                    status: this.failureStatus(current.definition, cause),
+                    message: safeErrorText(cause, current.sensitiveValues),
+                  }),
+                );
+              }
             }
-          }
-          const recovery = this.recoveries.get(serverId);
-          if (recovery) {
-            await this.waitForRecovery(recovery.promise, args[1]?.abortSignal);
-            const status = this.entries.get(serverId)?.status;
-            if (status && status.status !== "available") {
-              return executionUnavailable(
-                `${safeErrorText(cause)}. ${status.error}. The tool call was not replayed; its outcome may be unknown.`,
-              );
+            const recovery = this.recoveries.get(serverId);
+            if (recovery) {
+              await this.waitForRecovery(recovery.promise, args[1]?.abortSignal);
+              const status = this.entries.get(serverId)?.status;
+              if (status && status.status !== "available") {
+                return executionUnavailable(
+                  `${safeErrorText(cause)}. ${status.error}. The tool call was not replayed; its outcome may be unknown.`,
+                );
+              }
             }
+            return await result;
           }
-          return await result;
+          return captured.value;
         };
         {
           const captured = Result.try({
@@ -1625,22 +1608,22 @@ export class McpRegistry implements McpRegistryApi {
         try: () => this.closeClientOnce(client),
         catch: captureError,
       });
-      const failure = closed.match({ ok: () => null, err: ({ cause }) => cause });
-      if (!failure) return;
-      if (Panic.is(failure)) {
-        this.reportCleanupPanic(failure);
-        return;
+      if (closed.isErr()) {
+        if (Panic.is(closed.error.cause)) {
+          this.reportCleanupPanic(closed.error.cause);
+          return;
+        }
+        const latest = this.entries.get(serverId);
+        if (!latest || latest.client !== client || latest.status.status === "available") return;
+        this.entries.set(serverId, {
+          ...latest,
+          status: Object.freeze({
+            ...latest.status,
+            error: `${latest.status.error}; cleanup failed: ${safeErrorText(closed.error.cause, latest.sensitiveValues)}`,
+          }),
+        });
+        this.publishSnapshots();
       }
-      const latest = this.entries.get(serverId);
-      if (!latest || latest.client !== client || latest.status.status === "available") return;
-      this.entries.set(serverId, {
-        ...latest,
-        status: Object.freeze({
-          ...latest.status,
-          error: `${latest.status.error}; cleanup failed: ${safeErrorText(failure, latest.sensitiveValues)}`,
-        }),
-      });
-      this.publishSnapshots();
     };
     void observeClose();
   }
@@ -1724,8 +1707,11 @@ export class McpRegistry implements McpRegistryApi {
       try: close,
       catch: captureError,
     });
-    const failure = closed.match({ ok: () => null, err: ({ cause }) => cause });
-    if (failure && Panic.is(failure)) this.reportCleanupPanic(failure);
+    if (closed.isErr()) {
+      if (Panic.is(closed.error.cause)) {
+        this.reportCleanupPanic(closed.error.cause);
+      }
+    }
   }
 
   private publishTool(tool: McpCatalogTool): McpCatalogTool {

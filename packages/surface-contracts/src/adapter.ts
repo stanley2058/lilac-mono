@@ -1,5 +1,5 @@
 import type { AdapterPlatform } from "@stanley2058/lilac-event-bus";
-import { Panic, TaggedError, type Result as ResultType } from "better-result";
+import { TaggedError, type Result as ResultType } from "better-result";
 
 import type {
   ContentOpts,
@@ -16,10 +16,6 @@ import type {
   SurfaceSessionParticipantsResult,
 } from "./types";
 import type { AdapterEvent } from "./events";
-
-export function preserveSurfacePanic(cause: unknown): void {
-  if (Panic.is(cause)) throw cause;
-}
 
 export type SurfaceToolSendResult =
   | { readonly status: "queued" }

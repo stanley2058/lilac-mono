@@ -13,7 +13,6 @@ import {
 } from "../src/backend";
 import { LocalBlobBackend } from "../src/local-backend";
 import { MemoryBlobBackend } from "../src/memory-backend";
-import { success } from "./helpers/results";
 
 const roots: string[] = [];
 
@@ -30,8 +29,8 @@ async function backendPair(kind: "memory" | "local"): Promise<readonly [BlobBack
   roots.push(root);
   const first = new LocalBlobBackend(root);
   const second = new LocalBlobBackend(root);
-  success(await first.initialize({ createIfMissing: true }));
-  success(await second.initialize({ createIfMissing: false }));
+  (await first.initialize({ createIfMissing: true })).unwrap();
+  (await second.initialize({ createIfMissing: false })).unwrap();
   return [first, second];
 }
 
@@ -43,19 +42,19 @@ for (const kind of ["memory", "local"] as const) {
     const staged = '{"state":"staged"}\n';
     const ready = '{"state":"ready"}\n';
     const deleted = '{"state":"deleted"}\n';
-    success(await first.createReservation(objectId, pending));
-    expect(success(await first.compareAndSwapReservation(objectId, pending, staged))).toBe(true);
+    (await first.createReservation(objectId, pending)).unwrap();
+    expect((await first.compareAndSwapReservation(objectId, pending, staged)).unwrap()).toBe(true);
 
     const decisions = await Promise.all([
       first.compareAndSwapReservation(objectId, staged, ready),
       second.compareAndSwapReservation(objectId, staged, deleted),
     ]);
-    expect(decisions.map(success).filter(Boolean)).toHaveLength(1);
-    const expected = success(decisions[0]!) ? ready : deleted;
-    expect(success(await first.readReservation(objectId))).toBe(expected);
-    expect(success(await second.readReservation(objectId))).toBe(expected);
-    expect(success(await second.compareAndSwapReservation(objectId, staged, ready))).toBe(false);
-    expect(success(await first.compareAndSwapReservation(objectId, staged, deleted))).toBe(false);
+    expect(decisions.map((result) => result.unwrap()).filter(Boolean)).toHaveLength(1);
+    const expected = decisions[0]!.unwrap() ? ready : deleted;
+    expect((await first.readReservation(objectId)).unwrap()).toBe(expected);
+    expect((await second.readReservation(objectId)).unwrap()).toBe(expected);
+    expect((await second.compareAndSwapReservation(objectId, staged, ready)).unwrap()).toBe(false);
+    expect((await first.compareAndSwapReservation(objectId, staged, deleted)).unwrap()).toBe(false);
   });
 
   test(`${kind} adopted reservations can still be fenced by explicit deletion`, async () => {
@@ -65,12 +64,12 @@ for (const kind of ["memory", "local"] as const) {
     const staged = '{"state":"staged"}\n';
     const ready = '{"state":"ready"}\n';
     const deleted = '{"state":"deleted"}\n';
-    success(await first.createReservation(objectId, pending));
-    expect(success(await first.compareAndSwapReservation(objectId, pending, staged))).toBe(true);
-    expect(success(await first.compareAndSwapReservation(objectId, staged, ready))).toBe(true);
-    expect(success(await second.compareAndSwapReservation(objectId, ready, deleted))).toBe(true);
-    expect(success(await first.readReservation(objectId))).toBe(deleted);
-    expect(success(await second.compareAndSwapReservation(objectId, staged, ready))).toBe(false);
+    (await first.createReservation(objectId, pending)).unwrap();
+    expect((await first.compareAndSwapReservation(objectId, pending, staged)).unwrap()).toBe(true);
+    expect((await first.compareAndSwapReservation(objectId, staged, ready)).unwrap()).toBe(true);
+    expect((await second.compareAndSwapReservation(objectId, ready, deleted)).unwrap()).toBe(true);
+    expect((await first.readReservation(objectId)).unwrap()).toBe(deleted);
+    expect((await second.compareAndSwapReservation(objectId, staged, ready)).unwrap()).toBe(false);
   });
 }
 
@@ -82,8 +81,8 @@ for (const kind of ["memory", "local"] as const) {
     const staged = '{"state":"staged"}\n';
     const ready = '{"state":"ready"}\n';
     const deleted = '{"state":"deleted"}\n';
-    success(await first.createReservation(objectId, pending));
-    expect(success(await first.compareAndSwapReservation(objectId, pending, staged))).toBe(true);
+    (await first.createReservation(objectId, pending)).unwrap();
+    expect((await first.compareAndSwapReservation(objectId, pending, staged)).unwrap()).toBe(true);
     const observed = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
     const readReservation = first.readReservation.bind(first);
@@ -100,20 +99,20 @@ for (const kind of ["memory", "local"] as const) {
 
     const adopting = first.compareAndSwapReservation(objectId, staged, ready);
     await observed.promise;
-    expect(success(await second.compareAndSwapReservation(objectId, staged, deleted))).toBe(true);
-    success(
+    expect((await second.compareAndSwapReservation(objectId, staged, deleted)).unwrap()).toBe(true);
+    (
       await second.deleteKeys([
         reservationKey(objectId),
         reservationFenceKey(objectId),
         reservationDecisionKey(objectId),
         reservationTransitionKey(objectId),
-      ]),
-    );
+      ])
+    ).unwrap();
     resume.resolve();
 
-    expect(success(await adopting)).toBe(false);
-    expect(success(await second.readReservation(objectId))).toBeNull();
-    expect(success(await second.deleteKeys([reservationDecisionKey(objectId)]))).toBe(0);
+    expect((await adopting).unwrap()).toBe(false);
+    expect((await second.readReservation(objectId)).unwrap()).toBeNull();
+    expect((await second.deleteKeys([reservationDecisionKey(objectId)])).unwrap()).toBe(0);
   });
 }
 
@@ -124,24 +123,24 @@ for (const kind of ["memory", "local"] as const) {
     const second = `b1_${"b".repeat(32)}`;
     const third = `b1_${"c".repeat(32)}`;
     const future = `b1_${"d".repeat(32)}`;
-    success(await adapter.createReservation(second, '{"state":"deleted"}\n', 1));
-    success(await adapter.createReservation(third, '{"state":"deleted"}\n', 2));
-    success(await adapter.createReservation(first, '{"state":"deleted"}\n', 1));
-    success(await adapter.createReservation(future, '{"state":"pending"}\n', 10));
+    (await adapter.createReservation(second, '{"state":"deleted"}\n', 1)).unwrap();
+    (await adapter.createReservation(third, '{"state":"deleted"}\n', 2)).unwrap();
+    (await adapter.createReservation(first, '{"state":"deleted"}\n', 1)).unwrap();
+    (await adapter.createReservation(future, '{"state":"pending"}\n', 10)).unwrap();
 
-    expect(success(await adapter.listExpiredReservationIds(2, 1))).toEqual({
+    expect((await adapter.listExpiredReservationIds(2, 1)).unwrap()).toEqual({
       ids: [first],
       remaining: true,
     });
-    expect(success(await adapter.listExpiredReservationIds(2, 1))).toEqual({
+    expect((await adapter.listExpiredReservationIds(2, 1)).unwrap()).toEqual({
       ids: [second],
       remaining: true,
     });
-    expect(success(await adapter.listExpiredReservationIds(2, 1))).toEqual({
+    expect((await adapter.listExpiredReservationIds(2, 1)).unwrap()).toEqual({
       ids: [third],
       remaining: false,
     });
-    expect(success(await adapter.listExpiredReservationIds(2, 1))).toEqual({
+    expect((await adapter.listExpiredReservationIds(2, 1)).unwrap()).toEqual({
       ids: [first],
       remaining: true,
     });

@@ -1,5 +1,5 @@
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import { Panic, Result, type Result as ResultType } from "better-result";
+import { Panic, Result } from "better-result";
 
 import {
   createIssueComment,
@@ -101,17 +101,6 @@ const DEFAULT_GITHUB_ADAPTER_API = {
   getGithubWebBaseUrl,
   getPreferredGithubActorLoginOrNull,
 };
-
-function continueResult<T, E, ROk, RErr>(
-  result: ResultType<T, E>,
-  branches: { ok: (value: T) => ROk; err: (error: E) => RErr },
-): ROk | RErr {
-  const continuation = result.match<() => ROk | RErr>({
-    ok: (value) => () => branches.ok(value),
-    err: (error) => () => branches.err(error),
-  });
-  return continuation();
-}
 
 export type GithubAdapterApi = Omit<
   typeof DEFAULT_GITHUB_ADAPTER_API,
@@ -224,40 +213,32 @@ function prepareGithubSendResult(
   opts?: SendOpts,
 ): SurfaceOperationResult<PreparedGithubSend> {
   const refResult = githubSessionRefResult("send-message", sessionRef);
-  return continueResult(refResult, {
-    err: (error) => Result.err(error),
-    ok: (ref) => {
-      if (opts?.replyTo) {
-        const reply = githubNestedMsgRefResult({
-          operation: "send-message",
-          sessionRef: ref,
-          msgRef: opts.replyTo,
-          refRole: "replyTo",
-        });
-        return continueResult(reply, {
-          err: (error) => Result.err(error),
-          ok: () =>
-            Result.err(
-              unsupported("send-message", "GitHub message replies are not supported by sendMsg"),
-            ),
-        });
-      }
-      if (input.attachmentCount > 0) {
-        return Result.err(
-          unsupported("send-message", "GitHub message attachments are not supported"),
-        );
-      }
-      const text = input.text ?? "";
-      if (!text.trim()) {
-        return Result.err(invalidInput("send-message", "content.text", "Message text is required"));
-      }
-      const threadResult = parseGithubThreadResult("send-message", ref);
-      return continueResult(threadResult, {
-        err: (error) => Result.err(error),
-        ok: (thread) => Result.ok({ ref, text, thread }),
-      });
-    },
-  });
+  if (refResult.isErr()) return Result.err(refResult.error);
+  const ref = refResult.value;
+
+  if (opts?.replyTo) {
+    const reply = githubNestedMsgRefResult({
+      operation: "send-message",
+      sessionRef: ref,
+      msgRef: opts.replyTo,
+      refRole: "replyTo",
+    });
+    if (reply.isErr()) return Result.err(reply.error);
+    return Result.err(
+      unsupported("send-message", "GitHub message replies are not supported by sendMsg"),
+    );
+  }
+  if (input.attachmentCount > 0) {
+    return Result.err(unsupported("send-message", "GitHub message attachments are not supported"));
+  }
+  const text = input.text ?? "";
+  if (!text.trim()) {
+    return Result.err(invalidInput("send-message", "content.text", "Message text is required"));
+  }
+  const threadResult = parseGithubThreadResult("send-message", ref);
+  if (threadResult.isErr()) return Result.err(threadResult.error);
+  const thread = threadResult.value;
+  return Result.ok({ ref, text, thread });
 }
 
 function githubCommentIdResult(
@@ -490,64 +471,58 @@ export class GithubAdapter implements SurfaceAdapter {
     opts?: StartOutputOpts,
   ): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
     const refResult = githubSessionRefResult("start-output", sessionRef);
-    return continueResult(refResult, {
-      err: (error) => Result.err(error),
-      ok: (ref) => {
-        const nestedRefs = opts?.replyTo
-          ? [
-              githubNestedMsgRefResult({
-                operation: "start-output",
-                sessionRef: ref,
-                msgRef: opts.replyTo,
-                refRole: "replyTo",
+    if (refResult.isErr()) return Result.err(refResult.error);
+    const ref = refResult.value;
+
+    const nestedRefs = opts?.replyTo
+      ? [
+          githubNestedMsgRefResult({
+            operation: "start-output",
+            sessionRef: ref,
+            msgRef: opts.replyTo,
+            refRole: "replyTo",
+          }),
+        ]
+      : [];
+    const nested = Result.all(nestedRefs);
+    if (nested.isErr()) return Result.err(nested.error);
+
+    const threadResult = parseGithubThreadResult("start-output", ref);
+    if (threadResult.isErr()) return Result.err(threadResult.error);
+    const thread = threadResult.value;
+    return Result.ok(
+      new GithubOutputStream(
+        ref,
+        {
+          createComment: async (body, retries) => {
+            const created = await captureGithubOperation("finish-output", () =>
+              this.api.createIssueComment({
+                owner: thread.owner,
+                repo: thread.repo,
+                issueNumber: thread.number,
+                body,
+                retries,
               }),
-            ]
-          : [];
-        return continueResult(Result.all(nestedRefs), {
-          err: (error) => Result.err(error),
-          ok: () => {
-            const threadResult = parseGithubThreadResult("start-output", ref);
-            return continueResult(threadResult, {
-              err: (error) => Result.err(error),
-              ok: (thread) =>
-                Result.ok(
-                  new GithubOutputStream(
-                    ref,
-                    {
-                      createComment: async (body, retries) => {
-                        const created = await captureGithubOperation("finish-output", () =>
-                          this.api.createIssueComment({
-                            owner: thread.owner,
-                            repo: thread.repo,
-                            issueNumber: thread.number,
-                            body,
-                            retries,
-                          }),
-                        );
-                        return created.map((value) => ({ id: value.id }));
-                      },
-                      listCommentsSince: (sinceMs, page, retries) =>
-                        captureGithubOperation("finish-output", () =>
-                          this.api.listIssueComments({
-                            owner: thread.owner,
-                            repo: thread.repo,
-                            number: thread.number,
-                            limit: COMMENT_LOOKUP_PAGE_SIZE,
-                            page,
-                            sinceMs,
-                            retries,
-                          }),
-                        ),
-                      resolveWebBaseUrl: () => this.resolveWebBaseUrl(),
-                    },
-                    opts?.replyTo ? { replyTo: opts.replyTo } : undefined,
-                  ),
-                ),
-            });
+            );
+            return created.map((value) => ({ id: value.id }));
           },
-        });
-      },
-    });
+          listCommentsSince: (sinceMs, page, retries) =>
+            captureGithubOperation("finish-output", () =>
+              this.api.listIssueComments({
+                owner: thread.owner,
+                repo: thread.repo,
+                number: thread.number,
+                limit: COMMENT_LOOKUP_PAGE_SIZE,
+                page,
+                sinceMs,
+                retries,
+              }),
+            ),
+          resolveWebBaseUrl: () => this.resolveWebBaseUrl(),
+        },
+        opts?.replyTo ? { replyTo: opts.replyTo } : undefined,
+      ),
+    );
   }
 
   async startTyping(
@@ -614,18 +589,16 @@ export class GithubAdapter implements SurfaceAdapter {
         ),
       }),
     );
-    return continueResult(edited, {
-      err: () =>
-        Result.err(
-          new SurfaceOperationPartiallyCompleted({
-            platform: "github",
-            operation: "send-message",
-            created: createdRef,
-            message: `GitHub comment ${createdRef.messageId} was created but its action edit failed`,
-          }),
-        ),
-      ok: () => Result.ok(createdRef),
-    });
+    if (edited.isErr())
+      return Result.err(
+        new SurfaceOperationPartiallyCompleted({
+          platform: "github",
+          operation: "send-message",
+          created: createdRef,
+          message: `GitHub comment ${createdRef.messageId} was created but its action edit failed`,
+        }),
+      );
+    return Result.ok(createdRef);
   }
 
   async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
@@ -644,21 +617,19 @@ export class GithubAdapter implements SurfaceAdapter {
           number: thread.number,
         }),
       );
-      return continueResult(issueResult, {
-        err: (error) => Result.err(error),
-        ok: (issue) =>
-          Result.ok(
-            toGithubMessage({
-              ref: { ...ref, messageId: String(thread.number) },
-              session,
-              body: `Title: ${issue.title}\n\n${issue.body ?? ""}`.trim(),
-              user: issue.user,
-              createdAt: issue.created_at,
-              updatedAt: issue.updated_at,
-              raw: { title: issue.title, htmlUrl: issue.html_url },
-            }),
-          ),
-      });
+      if (issueResult.isErr()) return Result.err(issueResult.error);
+      const issue = issueResult.value;
+      return Result.ok(
+        toGithubMessage({
+          ref: { ...ref, messageId: String(thread.number) },
+          session,
+          body: `Title: ${issue.title}\n\n${issue.body ?? ""}`.trim(),
+          user: issue.user,
+          createdAt: issue.created_at,
+          updatedAt: issue.updated_at,
+          raw: { title: issue.title, htmlUrl: issue.html_url },
+        }),
+      );
     }
     const commentIdResult = githubCommentIdResult("read-message", ref.messageId);
     if (commentIdResult.isErr()) return Result.err(commentIdResult.error);
@@ -670,21 +641,19 @@ export class GithubAdapter implements SurfaceAdapter {
         commentId,
       }),
     );
-    return continueResult(commentResult, {
-      err: (error) => Result.err(error),
-      ok: (comment) =>
-        Result.ok(
-          toGithubMessage({
-            ref: { ...ref, messageId: String(comment.id) },
-            session,
-            body: comment.body ?? "",
-            user: comment.user,
-            createdAt: comment.created_at,
-            updatedAt: comment.updated_at,
-            raw: { htmlUrl: comment.html_url },
-          }),
-        ),
-    });
+    if (commentResult.isErr()) return Result.err(commentResult.error);
+    const comment = commentResult.value;
+    return Result.ok(
+      toGithubMessage({
+        ref: { ...ref, messageId: String(comment.id) },
+        session,
+        body: comment.body ?? "",
+        user: comment.user,
+        createdAt: comment.created_at,
+        updatedAt: comment.updated_at,
+        raw: { htmlUrl: comment.html_url },
+      }),
+    );
   }
 
   async listMsg(
@@ -768,21 +737,18 @@ export class GithubAdapter implements SurfaceAdapter {
           actions: content.actions,
         })
       : body;
-    const continueValidated = validated.match<() => Promise<SurfaceOperationResult<void>>>({
-      err: (error) => async () => Result.err(error),
-      ok:
-        ([thread, commentId]) =>
-        () =>
-          captureGithubOperation("edit-message", () =>
-            this.api.editIssueComment({
-              owner: thread.owner,
-              repo: thread.repo,
-              commentId,
-              body: rendered,
-            }),
-          ),
-    });
-    return continueValidated();
+    if (validated.isErr()) {
+      return Result.err(validated.error);
+    }
+    const [thread, commentId] = validated.value;
+    return captureGithubOperation("edit-message", () =>
+      this.api.editIssueComment({
+        owner: thread.owner,
+        repo: thread.repo,
+        commentId,
+        body: rendered,
+      }),
+    );
   }
 
   async deleteMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<void>> {
@@ -799,20 +765,17 @@ export class GithubAdapter implements SurfaceAdapter {
       parseGithubThreadResult("delete-message", session),
       githubCommentIdResult("delete-message", ref.messageId),
     ]);
-    const continueValidated = validated.match<() => Promise<SurfaceOperationResult<void>>>({
-      err: (error) => async () => Result.err(error),
-      ok:
-        ([thread, commentId]) =>
-        () =>
-          captureGithubOperation("delete-message", () =>
-            this.api.deleteIssueComment({
-              owner: thread.owner,
-              repo: thread.repo,
-              commentId,
-            }),
-          ),
-    });
-    return continueValidated();
+    if (validated.isErr()) {
+      return Result.err(validated.error);
+    }
+    const [thread, commentId] = validated.value;
+    return captureGithubOperation("delete-message", () =>
+      this.api.deleteIssueComment({
+        owner: thread.owner,
+        repo: thread.repo,
+        commentId,
+      }),
+    );
   }
 
   async getReplyContext(
@@ -820,16 +783,14 @@ export class GithubAdapter implements SurfaceAdapter {
     opts?: LimitOpts,
   ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
     const ref = githubMsgRefResult("get-reply-context", msgRef);
-    const continueContext = ref.match<() => Promise<SurfaceOperationResult<SurfaceMessage[]>>>({
-      err: (error) => async () => Result.err(error),
-      ok: (value) => () =>
-        this.listGithubMessages(
-          "get-reply-context",
-          { platform: "github", channelId: value.channelId },
-          opts,
-        ),
-    });
-    return continueContext();
+    if (ref.isErr()) {
+      return Result.err(ref.error);
+    }
+    return this.listGithubMessages(
+      "get-reply-context",
+      { platform: "github", channelId: ref.value.channelId },
+      opts,
+    );
   }
 
   async planReplyChain(msgRef: MsgRef): Promise<SurfaceOperationResult<readonly MsgRef[]>> {
@@ -879,22 +840,18 @@ export class GithubAdapter implements SurfaceAdapter {
       );
     }
     const commentIdResult = githubCommentIdResult(operation, ref.messageId);
-    const continueComment = commentIdResult.match<
-      () => Promise<SurfaceOperationResult<GithubReaction[]>>
-    >({
-      err: (error) => async () => Result.err(error),
-      ok: (commentId) => () =>
-        collectPages((page) =>
-          this.api.listIssueCommentReactions({
-            owner: thread.owner,
-            repo: thread.repo,
-            commentId,
-            limit: 100,
-            page,
-          }),
-        ),
-    });
-    return continueComment();
+    if (commentIdResult.isErr()) {
+      return Result.err(commentIdResult.error);
+    }
+    return collectPages((page) =>
+      this.api.listIssueCommentReactions({
+        owner: thread.owner,
+        repo: thread.repo,
+        commentId: commentIdResult.value,
+        limit: 100,
+        page,
+      }),
+    );
   }
 
   async addReaction(msgRef: MsgRef, reaction: string): Promise<SurfaceOperationResult<void>> {
@@ -910,37 +867,33 @@ export class GithubAdapter implements SurfaceAdapter {
         }));
       });
     });
-    const continueAdd = validated.match<() => Promise<SurfaceOperationResult<void>>>({
-      err: (error) => async () => Result.err(error),
-      ok:
-        ({ ref, content, thread }) =>
-        async () => {
-          if (isGithubIssueTriggerId({ sessionId: ref.channelId, triggerId: ref.messageId })) {
-            const created = await captureGithubOperation("add-reaction", () =>
-              this.api.createIssueReaction({
-                owner: thread.owner,
-                repo: thread.repo,
-                issueNumber: thread.number,
-                content,
-              }),
-            );
-            return created.map(() => undefined);
-          }
-          const commentIdResult = githubCommentIdResult("add-reaction", ref.messageId);
-          if (commentIdResult.isErr()) return Result.err(commentIdResult.error);
-          const commentId = commentIdResult.value;
-          const created = await captureGithubOperation("add-reaction", () =>
-            this.api.createIssueCommentReaction({
-              owner: thread.owner,
-              repo: thread.repo,
-              commentId,
-              content,
-            }),
-          );
-          return created.map(() => undefined);
-        },
-    });
-    return continueAdd();
+    if (validated.isErr()) {
+      return Result.err(validated.error);
+    }
+    const { ref, content, thread } = validated.value;
+    if (isGithubIssueTriggerId({ sessionId: ref.channelId, triggerId: ref.messageId })) {
+      const created = await captureGithubOperation("add-reaction", () =>
+        this.api.createIssueReaction({
+          owner: thread.owner,
+          repo: thread.repo,
+          issueNumber: thread.number,
+          content,
+        }),
+      );
+      return created.map(() => undefined);
+    }
+    const commentIdResult = githubCommentIdResult("add-reaction", ref.messageId);
+    if (commentIdResult.isErr()) return Result.err(commentIdResult.error);
+    const commentId = commentIdResult.value;
+    const created = await captureGithubOperation("add-reaction", () =>
+      this.api.createIssueCommentReaction({
+        owner: thread.owner,
+        repo: thread.repo,
+        commentId,
+        content,
+      }),
+    );
+    return created.map(() => undefined);
   }
 
   async removeReaction(msgRef: MsgRef, reaction: string): Promise<SurfaceOperationResult<void>> {
@@ -967,60 +920,54 @@ export class GithubAdapter implements SurfaceAdapter {
       if (deleted.isErr()) return Result.err(deleted.error);
       return deleteAll(reactions, remove, index + 1);
     };
-    const continueRemove = validated.match<() => Promise<SurfaceOperationResult<void>>>({
-      err: (error) => async () => Result.err(error),
-      ok:
-        ({ ref, content, thread }) =>
-        async () => {
-          const actorResult = await captureGithubOperation("remove-reaction", async () => {
-            const preferred = this.api.getPreferredGithubActorLoginOrNull
-              ? await this.api.getPreferredGithubActorLoginOrNull()
-              : null;
-            if (preferred) return preferred;
-            const slug = await this.api.getGithubAppSlugOrNull();
-            return slug ? `${slug}[bot]` : null;
-          });
-          if (actorResult.isErr()) return Result.err(actorResult.error);
-          const actor = actorResult.value;
-          if (!actor) {
-            return Result.err(
-              new SurfaceUnavailable({
-                platform: "github",
-                operation: "remove-reaction",
-                message: "Unable to resolve the outbound GitHub actor login",
-              }),
-            );
-          }
-          const reactionsResult = await this.listGithubReactions("remove-reaction", ref);
-          if (reactionsResult.isErr()) return Result.err(reactionsResult.error);
-          const reactions = reactionsResult.value;
-          const mine = reactions.filter(
-            (item) => item.content === content && item.user?.login === actor,
-          );
-          if (isGithubIssueTriggerId({ sessionId: ref.channelId, triggerId: ref.messageId })) {
-            return deleteAll(mine, (item) =>
-              this.api.deleteIssueReactionById({
-                owner: thread.owner,
-                repo: thread.repo,
-                issueNumber: thread.number,
-                reactionId: item.id,
-              }),
-            );
-          }
-          const commentIdResult = githubCommentIdResult("remove-reaction", ref.messageId);
-          if (commentIdResult.isErr()) return Result.err(commentIdResult.error);
-          const commentId = commentIdResult.value;
-          return deleteAll(mine, (item) =>
-            this.api.deleteIssueCommentReactionById({
-              owner: thread.owner,
-              repo: thread.repo,
-              commentId,
-              reactionId: item.id,
-            }),
-          );
-        },
+    if (validated.isErr()) {
+      return Result.err(validated.error);
+    }
+    const { ref, content, thread } = validated.value;
+    const actorResult = await captureGithubOperation("remove-reaction", async () => {
+      const preferred = this.api.getPreferredGithubActorLoginOrNull
+        ? await this.api.getPreferredGithubActorLoginOrNull()
+        : null;
+      if (preferred) return preferred;
+      const slug = await this.api.getGithubAppSlugOrNull();
+      return slug ? `${slug}[bot]` : null;
     });
-    return continueRemove();
+    if (actorResult.isErr()) return Result.err(actorResult.error);
+    const actor = actorResult.value;
+    if (!actor) {
+      return Result.err(
+        new SurfaceUnavailable({
+          platform: "github",
+          operation: "remove-reaction",
+          message: "Unable to resolve the outbound GitHub actor login",
+        }),
+      );
+    }
+    const reactionsResult = await this.listGithubReactions("remove-reaction", ref);
+    if (reactionsResult.isErr()) return Result.err(reactionsResult.error);
+    const reactions = reactionsResult.value;
+    const mine = reactions.filter((item) => item.content === content && item.user?.login === actor);
+    if (isGithubIssueTriggerId({ sessionId: ref.channelId, triggerId: ref.messageId })) {
+      return deleteAll(mine, (item) =>
+        this.api.deleteIssueReactionById({
+          owner: thread.owner,
+          repo: thread.repo,
+          issueNumber: thread.number,
+          reactionId: item.id,
+        }),
+      );
+    }
+    const commentIdResult = githubCommentIdResult("remove-reaction", ref.messageId);
+    if (commentIdResult.isErr()) return Result.err(commentIdResult.error);
+    const commentId = commentIdResult.value;
+    return deleteAll(mine, (item) =>
+      this.api.deleteIssueCommentReactionById({
+        owner: thread.owner,
+        repo: thread.repo,
+        commentId,
+        reactionId: item.id,
+      }),
+    );
   }
 
   async listReactions(msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>> {
@@ -1042,35 +989,33 @@ export class GithubAdapter implements SurfaceAdapter {
     if (refResult.isErr()) return Result.err(refResult.error);
     const ref = refResult.value;
     const reactionsResult = await this.listGithubReactions(operation, ref);
-    return continueResult(reactionsResult, {
-      err: (error) => Result.err(error),
-      ok: (reactions) => {
-        const byContent = new Map<
-          string,
-          { count: number; users: Array<{ userId: string; userName?: string }> }
-        >();
-        for (const reaction of reactions) {
-          const entry = byContent.get(reaction.content) ?? { count: 0, users: [] };
-          entry.count += 1;
-          const login = reaction.user?.login;
-          const id = reaction.user?.id;
-          if (login || id !== undefined) {
-            const userId = id !== undefined ? String(id) : login;
-            if (userId && !entry.users.some((user) => user.userId === userId)) {
-              entry.users.push({ userId, ...(login ? { userName: login } : {}) });
-            }
-          }
-          byContent.set(reaction.content, entry);
+    if (reactionsResult.isErr()) return Result.err(reactionsResult.error);
+    const reactions = reactionsResult.value;
+
+    const byContent = new Map<
+      string,
+      { count: number; users: Array<{ userId: string; userName?: string }> }
+    >();
+    for (const reaction of reactions) {
+      const entry = byContent.get(reaction.content) ?? { count: 0, users: [] };
+      entry.count += 1;
+      const login = reaction.user?.login;
+      const id = reaction.user?.id;
+      if (login || id !== undefined) {
+        const userId = id !== undefined ? String(id) : login;
+        if (userId && !entry.users.some((user) => user.userId === userId)) {
+          entry.users.push({ userId, ...(login ? { userName: login } : {}) });
         }
-        return Result.ok(
-          Array.from(byContent.entries()).map(([content, entry]) => ({
-            emoji: githubReactionEmoji(content),
-            count: entry.count,
-            users: entry.users,
-          })),
-        );
-      },
-    });
+      }
+      byContent.set(reaction.content, entry);
+    }
+    return Result.ok(
+      Array.from(byContent.entries()).map(([content, entry]) => ({
+        emoji: githubReactionEmoji(content),
+        count: entry.count,
+        users: entry.users,
+      })),
+    );
   }
 
   async markRead(
@@ -1078,26 +1023,19 @@ export class GithubAdapter implements SurfaceAdapter {
     upToMsgRef?: MsgRef,
   ): Promise<SurfaceOperationResult<void>> {
     const refResult = githubSessionRefResult("mark-read", sessionRef);
-    return continueResult(refResult, {
-      err: (error) => Result.err(error),
-      ok: (ref) => {
-        if (!upToMsgRef) {
-          return Result.err(
-            unsupported("mark-read", "GitHub read-state tracking is not supported"),
-          );
-        }
-        const upToResult = githubNestedMsgRefResult({
-          operation: "mark-read",
-          sessionRef: ref,
-          msgRef: upToMsgRef,
-          refRole: "upToMsgRef",
-        });
-        return continueResult(upToResult, {
-          err: (error) => Result.err(error),
-          ok: () =>
-            Result.err(unsupported("mark-read", "GitHub read-state tracking is not supported")),
-        });
-      },
+    if (refResult.isErr()) return Result.err(refResult.error);
+    const ref = refResult.value;
+
+    if (!upToMsgRef) {
+      return Result.err(unsupported("mark-read", "GitHub read-state tracking is not supported"));
+    }
+    const upToResult = githubNestedMsgRefResult({
+      operation: "mark-read",
+      sessionRef: ref,
+      msgRef: upToMsgRef,
+      refRole: "upToMsgRef",
     });
+    if (upToResult.isErr()) return Result.err(upToResult.error);
+    return Result.err(unsupported("mark-read", "GitHub read-state tracking is not supported"));
   }
 }

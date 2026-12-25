@@ -6,7 +6,6 @@ import { MockLanguageModelV4 } from "ai/test";
 import { Result } from "better-result";
 import {
   createRealCoreBusFixture,
-  requireBusOk,
   withBusDeadline,
 } from "../../../../../packages/request-delivery/tests/helpers/real-core-bus";
 import {
@@ -45,7 +44,7 @@ async function fixture(model: MockLanguageModelV4, toolset = level1TestToolset()
     observations.push(lifecycle);
     const output = Promise.withResolvers<string>();
     const deltas: string[] = [];
-    const subscription = requireBusOk(
+    const subscription = (
       await transport.bus.subscribeTopic(
         outReqTopic(requestId),
         { mode: "tail", offset: { type: "begin" } },
@@ -57,11 +56,11 @@ async function fixture(model: MockLanguageModelV4, toolset = level1TestToolset()
           return Result.ok(undefined);
         },
         () => "dead-letter",
-      ),
-    );
+      )
+    ).unwrap();
     observations.push({
       stop: async () => {
-        requireBusOk(await subscription.stop());
+        (await subscription.stop()).unwrap();
       },
     });
     return { lifecycle, output: output.promise, deltas };
@@ -76,7 +75,7 @@ async function fixture(model: MockLanguageModelV4, toolset = level1TestToolset()
     } = {},
   ) {
     const deliveryId = options.deliveryId ?? crypto.randomUUID();
-    const receipt = requireBusOk(
+    const receipt = (
       await transport.bus.publish(
         lilacEventTypes.CmdRequestMessage,
         {
@@ -88,14 +87,14 @@ async function fixture(model: MockLanguageModelV4, toolset = level1TestToolset()
         {
           headers: { request_id: requestId, session_id: "redis-session", request_client: "github" },
         },
-      ),
-    );
+      )
+    ).unwrap();
     return { deliveryId, receipt };
   }
   async function close() {
     await runner.stop();
     for (const observation of observations.reverse()) await observation.stop();
-    requireBusOk(await pluginManager.destroy());
+    (await pluginManager.destroy()).unwrap();
     await transport.close();
   }
   return { ...transport, runner, observe, publish, close };
@@ -157,7 +156,7 @@ describe("runner contracts through Redis", () => {
       await withBusDeadline(f.runner.waitForIdle(), "runner idle");
       expect(observed.deltas.join("")).toBe("Redis response");
       expect(observed.lifecycle.states).toEqual(["running", "resolved"]);
-      expect(requireBusOk(f.store.load(published.deliveryId))).toMatchObject({
+      expect(f.store.load(published.deliveryId).unwrap()).toMatchObject({
         state: "terminal",
         outcome: { kind: "completed" },
       });
@@ -196,11 +195,11 @@ describe("runner contracts through Redis", () => {
         "cancelled",
       );
       await withBusDeadline(f.runner.waitForIdle(), "cancelled runner idle");
-      expect(requireBusOk(f.store.load(prompt.deliveryId))).toMatchObject({
+      expect(f.store.load(prompt.deliveryId).unwrap()).toMatchObject({
         state: "terminal",
         outcome: { kind: "cancelled" },
       });
-      expect(requireBusOk(f.store.load(interrupt.deliveryId))).toMatchObject({ state: "terminal" });
+      expect(f.store.load(interrupt.deliveryId).unwrap()).toMatchObject({ state: "terminal" });
     } finally {
       aborted.resolve();
       await f.close();

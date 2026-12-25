@@ -51,11 +51,10 @@ export function nativeSearchFailureToHost(error: NativeStoreError): never {
 }
 
 export function resolveNativeSearchToHost<T>(result: NativeStoreResult<T>): T {
-  const settle = result.match({
-    ok: (value) => () => value,
-    err: (error) => () => nativeSearchFailureToHost(error),
-  });
-  return settle();
+  if (result.isErr()) {
+    return nativeSearchFailureToHost(result.error);
+  }
+  return result.value;
 }
 
 export class NativeSearchService {
@@ -72,7 +71,7 @@ export class NativeSearchService {
   async linkedDiscordIds(userId: string): Promise<ResultType<readonly string[], NativeAuthError>> {
     const provider = this.params.profileProvider;
     if (!provider) return Result.ok([]);
-    const user = this.params.store.getUser(userId).match({ ok: (value) => value, err: () => null });
+    const user = this.params.store.getUser(userId).unwrapOr(null);
     if (!user) return Result.ok([]);
     return linkedDiscordIds(provider, user.providerId);
   }

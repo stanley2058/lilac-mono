@@ -54,7 +54,6 @@ import {
   RESOURCE_MODEL_INLINE_MAX_BYTES,
   type ResourceDescriptor,
 } from "@stanley2058/lilac-transcript/resource/contracts";
-import type { ResourceAccessError } from "@stanley2058/lilac-transcript/resource/errors";
 import {
   inlineMediaType,
   isResourceTextMediaType,
@@ -121,14 +120,6 @@ function remoteMediaFilename(url: URL, extension?: string): string {
 
 function remoteMediaLogPath(url: URL): string {
   return `${url.origin}${url.pathname}`;
-}
-
-function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  const select = result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => adaptToolResultToHost(Result.err(error)),
-  });
-  return select();
 }
 
 function resolveRemoteDenyPaths(dangerouslyAllow?: boolean): readonly string[] {
@@ -619,20 +610,6 @@ async function captureResourceFsOperation<T>(
   });
 }
 
-function resourceResultOutcome<T>(
-  result: ResultType<T, ResourceAccessError>,
-):
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: ResourceAccessError } {
-  return result.match<
-    | { readonly ok: true; readonly value: T }
-    | { readonly ok: false; readonly error: ResourceAccessError }
-  >({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 function readResourceFailure(
   uri: string,
   code: (typeof READ_ERROR_CODES)[number],
@@ -739,8 +716,8 @@ async function consumeVerifiedResource<T>(params: {
   if (completion.kind === "panic") return adaptToolResultToHost(Result.err(completion.panic));
   if (completion.kind === "defect") return adaptToolResultToHost(Result.err(completion.error));
 
-  const terminal = resourceResultOutcome(completion.value);
-  if (!terminal.ok) return { ok: false, error: terminal.error };
+  const terminal = completion.value;
+  if (terminal.isErr()) return { ok: false, error: terminal.error };
   if (consumed.kind === "defect") return { ok: false, error: consumed.error };
   return { ok: true, value: consumed.value };
 }
@@ -1112,8 +1089,8 @@ export function fsTool(
       };
     }
 
-    const described = resourceResultOutcome(opts.resourceAccess.describe(uri));
-    if (!described.ok) {
+    const described = opts.resourceAccess.describe(uri);
+    if (described.isErr()) {
       return readResourceFailure(
         uri,
         described.error._tag === "ResourceNotFound" ? "NOT_FOUND" : "UNKNOWN",
@@ -1125,14 +1102,12 @@ export function fsTool(
     const inlineMaxBytes = Math.min(RESOURCE_MODEL_INLINE_MAX_BYTES, maxInlineMediaBytesPerPart);
     const boundedToInline = mediaHint !== "text";
     const operationMaxBytes = boundedToInline ? inlineMaxBytes : RESOURCE_MAX_BYTES;
-    const opened = resourceResultOutcome(
-      await opts.resourceAccess.open(uri, {
-        maxBytes: operationMaxBytes,
-        expected: resourceExpectedClassification(mediaHint),
-        signal: options.abortSignal,
-      }),
-    );
-    if (!opened.ok) {
+    const opened = await opts.resourceAccess.open(uri, {
+      maxBytes: operationMaxBytes,
+      expected: resourceExpectedClassification(mediaHint),
+      signal: options.abortSignal,
+    });
+    if (opened.isErr()) {
       if (opened.error._tag === "ResourceTooLarge" && boundedToInline) {
         const mediaType = resourceGuidanceMediaType(descriptor, mediaHint);
         return {
@@ -1370,14 +1345,12 @@ export function fsTool(
       return boundGrepOutput(grepFailure(mode, "Resource access is unavailable"), maxOutputBytes);
     }
 
-    const opened = resourceResultOutcome(
-      await opts.resourceAccess.open(uri, {
-        maxBytes: RESOURCE_MAX_BYTES,
-        expected: "text",
-        signal: options.abortSignal,
-      }),
-    );
-    if (!opened.ok) {
+    const opened = await opts.resourceAccess.open(uri, {
+      maxBytes: RESOURCE_MAX_BYTES,
+      expected: "text",
+      signal: options.abortSignal,
+    });
+    if (opened.isErr()) {
       return boundGrepOutput(grepFailure(mode, opened.error.message), maxOutputBytes);
     }
     const read = opened.value;
@@ -1786,15 +1759,14 @@ export function fsTool(
                 denyPaths: remoteDenyPaths,
                 signal: options.abortSignal,
               });
-              const remoteError = remoteRes.match({ ok: () => null, err: (error) => error });
-              if (remoteError) {
+              if (remoteRes.isErr()) {
                 return {
                   success: false,
                   resolvedPath: input.path,
-                  error: { code: "UNKNOWN", message: remoteError.message },
+                  error: { code: "UNKNOWN", message: remoteRes.error.message },
                 };
               }
-              const remoteOutput = selectResultValue(remoteRes);
+              const remoteOutput = adaptToolResultToHost(remoteRes);
               if (remoteOutput.success) {
                 recordRemoteFileAccess({
                   host: cwdTarget.host,
@@ -2192,11 +2164,10 @@ export function fsTool(
             maxMatches: input.maxResults ?? 100,
             signal: options.abortSignal,
           });
-          const searchError = searched.match({ ok: () => null, err: (error) => error });
-          if (searchError) {
-            return boundGrepOutput(grepFailure(mode, searchError.message), maxOutputBytes);
+          if (searched.isErr()) {
+            return boundGrepOutput(grepFailure(mode, searched.error.message), maxOutputBytes);
           }
-          const searchValue = selectResultValue(searched);
+          const searchValue = adaptToolResultToHost(searched);
           if (mode === "default") {
             return boundGrepOutput(
               {
@@ -2365,15 +2336,14 @@ export function fsTool(
             denyPaths: remoteDenyPaths,
             signal: options.abortSignal,
           });
-          const remoteError = remoteRes.match({ ok: () => null, err: (error) => error });
-          if (remoteError) {
+          if (remoteRes.isErr()) {
             return normalizeEditOutput({
               success: false,
               resolvedPath: debugPath,
-              error: { code: "UNKNOWN", message: remoteError.message },
+              error: { code: "UNKNOWN", message: remoteRes.error.message },
             });
           }
-          const remoteOutput = selectResultValue(remoteRes);
+          const remoteOutput = adaptToolResultToHost(remoteRes);
           if (remoteOutput.success) {
             recordRemoteFileAccess({
               host,

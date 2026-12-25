@@ -48,24 +48,19 @@ export function selectNewestReachableCheckpoint<T>(input: {
       channelId: input.channelId,
       messageId,
     });
-    return resolved.match({
-      err: (error) => () => {
-        logger.warn(
-          "compaction checkpoint transcript read failed",
-          formatBridgeTaggedErrorForLog(error),
-        );
-        resolvedSnapshotsBySurfaceMessageId.set(messageId, null);
-        return null;
-      },
-      ok: (value) => () => {
-        const snapshot =
-          value?.requestClient === input.platform && value.sessionId === input.channelId
-            ? value
-            : null;
-        resolvedSnapshotsBySurfaceMessageId.set(messageId, snapshot);
-        return snapshot;
-      },
-    })();
+    if (resolved.isErr()) {
+      logger.warn(
+        "compaction checkpoint transcript read failed",
+        formatBridgeTaggedErrorForLog(resolved.error),
+      );
+      resolvedSnapshotsBySurfaceMessageId.set(messageId, null);
+      return null;
+    }
+    const value = resolved.value;
+    const snapshot =
+      value?.requestClient === input.platform && value.sessionId === input.channelId ? value : null;
+    resolvedSnapshotsBySurfaceMessageId.set(messageId, snapshot);
+    return snapshot;
   };
 
   const seenRequestIds = new Set<string>();

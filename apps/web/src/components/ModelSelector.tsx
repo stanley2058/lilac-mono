@@ -39,7 +39,7 @@ function readStoredTab(): string | undefined {
   return Result.try({
     try: () => localStorage.getItem(TAB_KEY) ?? undefined,
     catch: () => "Storage unavailable",
-  }).match({ ok: (value) => value, err: () => undefined });
+  }).unwrapOr(undefined);
 }
 
 function storeTab(tab: string) {

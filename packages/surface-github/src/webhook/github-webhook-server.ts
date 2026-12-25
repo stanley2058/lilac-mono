@@ -39,7 +39,6 @@ import { readGithubAppSecretResult } from "../github-app";
 import { readGithubUserTokenSecretResult } from "../github-user-token";
 import { isMarkedGithubAgentComment, markGithubAgentComment } from "../github-comment-marker";
 import { parseGithubWorkflowActionReply } from "../github-actions";
-import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { RequestDeliveryStoreError } from "@stanley2058/lilac-request-delivery/types";
 
@@ -168,15 +167,12 @@ export function decodeGithubWebhookEvent(
     },
     catch: captureError,
   });
-  return decoded.match<() => ProjectedGithubWebhookEvent>({
-    ok: (value) => () => value,
-    err:
-      ({ cause }) =>
-      () => {
-        if (Panic.is(cause)) return adaptToolResultToHost(Result.err(cause));
-        return { kind: "unsupported", reason: "payload_invalid" };
-      },
-  })();
+  if (decoded.isErr()) {
+    const { cause } = decoded.error;
+    if (Panic.is(cause)) return adaptToolResultToHost(Result.err(cause));
+    return { kind: "unsupported", reason: "payload_invalid" };
+  }
+  return decoded.value;
 }
 
 async function captureGithubWebhookOperation<T>(
@@ -666,27 +662,23 @@ export function createGithubWebhookApp(options: {
       const payload = await captureGithubWebhookOperation("decode JSON", async () =>
         JSON.parse(new TextDecoder().decode(raw)),
       );
-      return payload.match<() => Promise<{ ok: boolean; error?: string }>>({
-        err: () => async () => {
-          logger.warn("github.webhook.rejected", {
-            event,
-            deliveryId,
-            reason: "invalid_json",
-            statusCode: 400,
-            durationMs: Date.now() - startedAt,
-          });
-          set.status = 400;
-          return { ok: false, error: "invalid json" };
-        },
-        ok: (payload) => async () => {
-          queued.set(request, {
-            event,
-            deliveryId,
-            projected: decodeGithubWebhookEvent(event, payload),
-          });
-          return { ok: true };
-        },
-      })();
+      if (payload.isErr()) {
+        logger.warn("github.webhook.rejected", {
+          event,
+          deliveryId,
+          reason: "invalid_json",
+          statusCode: 400,
+          durationMs: Date.now() - startedAt,
+        });
+        set.status = 400;
+        return { ok: false, error: "invalid json" };
+      }
+      queued.set(request, {
+        event,
+        deliveryId,
+        projected: decodeGithubWebhookEvent(event, payload.value),
+      });
+      return { ok: true };
     },
     {
       afterResponse: async ({ request }) => {
@@ -938,7 +930,7 @@ async function onIssueCommentCreated(input: {
       const parsedTs = actionPayload.comment.created_at
         ? Date.parse(actionPayload.comment.created_at)
         : Number.NaN;
-      adaptEventPublishResultToHost(
+      adaptToolResultToHost(
         await input.bus.publish(lilacEventTypes.EvtAdapterActionInvoked, {
           actionId: workflowAction.actionId,
           platform: "github",
@@ -1056,7 +1048,7 @@ async function onIssueCommentCreated(input: {
       actorLogin: author,
     });
 
-    const publication = adaptEventPublishResultToHost(
+    const publication = adaptToolResultToHost(
       await input.bus.publish(
         lilacEventTypes.CmdRequestMessage,
         {
@@ -1209,7 +1201,7 @@ async function onReviewRequested(input: {
         pr: { prNumber, headSha, mode: "review" },
       });
 
-      const publication = adaptEventPublishResultToHost(
+      const publication = adaptToolResultToHost(
         await input.bus.publish(
           lilacEventTypes.CmdRequestMessage,
           {
@@ -1261,7 +1253,7 @@ async function publishGithubReviewInterrupt(input: {
   requestId: string;
   requestDeliveryId: string;
 }): Promise<void> {
-  adaptEventPublishResultToHost(
+  adaptToolResultToHost(
     await input.bus.publish(
       lilacEventTypes.CmdRequestMessage,
       {
@@ -1389,7 +1381,7 @@ async function onPullRequestSynchronize(input: {
         pr: { prNumber, headSha, mode: "review" },
       });
 
-      const publication = adaptEventPublishResultToHost(
+      const publication = adaptToolResultToHost(
         await input.bus.publish(
           lilacEventTypes.CmdRequestMessage,
           {

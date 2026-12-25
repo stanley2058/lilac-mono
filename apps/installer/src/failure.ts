@@ -52,14 +52,11 @@ export async function runInstallerHost(
     try: operation,
     catch: captureInstallerException,
   });
-  const outcome = attempted.match({
-    ok: (code) => ({ code, failed: false }),
-    err: () => ({ code: 1, failed: true }),
-  });
-  if (outcome.failed) {
+  if (attempted.isErr()) {
     report(
       "Lilac setup stopped because of an internal error. Update the installer and retry. Error details were withheld to protect credentials.",
     );
+    return 1;
   }
-  return outcome.code;
+  return attempted.value;
 }

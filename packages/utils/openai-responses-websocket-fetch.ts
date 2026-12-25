@@ -14,7 +14,7 @@ import {
   ResponsesTurn,
   type ResponsesContinuationReason,
 } from "./openai-responses-continuation";
-import { captureResultOutcome, isPanic, isRecord, settleSyncResult } from "./runtime-utils";
+import { isPanic, isRecord, settleSyncResult } from "./runtime-utils";
 
 const WEBSOCKET_OPEN_STATE = 1;
 const RESPONSES_WEBSOCKET_TIMEOUT_MS = 30_000;
@@ -66,17 +66,18 @@ export function decodeResponsesRequestBody(
     try: () => JSON.parse(text) as unknown,
     catch: (cause) => ({ cause }),
   });
-  const outcome = captureResultOutcome(captured);
-  if (!outcome.ok && isPanic(outcome.error.cause)) throw outcome.error.cause;
-  if (!outcome.ok) {
+  if (captured.isErr()) {
+    if (isPanic(captured.error.cause)) {
+      throw captured.error.cause;
+    }
     return Result.err(
       new ResponsesRequestBodyInvalid({
-        cause: outcome.error.cause,
+        cause: captured.error.cause,
         message: "Responses request body is not valid JSON",
       }),
     );
   }
-  const decoded = outcome.value;
+  const decoded = captured.value;
   const parsed = responsesRequestBodySchema.safeParse(decoded);
   return parsed.success
     ? Result.ok(parsed.data)
@@ -201,10 +202,7 @@ export function createOpenAIResponsesWebSocketFetch(
     }
 
     const decodedBody = decodeResponsesRequestBody(encodedBody);
-    const parsedBody = decodedBody.match({
-      ok: (value) => value,
-      err: () => undefined,
-    });
+    const parsedBody = decodedBody.unwrapOr(undefined);
     if (parsedBody === undefined) return forwardWithSseNormalization();
 
     if (parsedBody.stream !== true) {
@@ -1137,7 +1135,7 @@ function normalizeSseFrame(
     try: () => JSON.parse(data) as unknown,
     catch: () => undefined,
   });
-  const parsed = decoded.match({ ok: (value) => value, err: () => undefined });
+  const parsed = decoded.unwrapOr(undefined);
   if (parsed === undefined) return { frame: `${normalizedFrame}\n\n`, type: "" };
 
   const event = asRecord(parsed);
@@ -1369,7 +1367,7 @@ async function decodeRequestBody(input: FetchInput, init?: FetchInit): Promise<s
       try: () => input.clone().text(),
       catch: () => undefined,
     });
-    return captured.match({ ok: (value) => value, err: () => undefined });
+    return captured.unwrapOr(undefined);
   }
 
   return undefined;

@@ -4,7 +4,7 @@ import { storedMessagesV1Schema, type StoredMessageV1 } from "@stanley2058/lilac
 import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "@stanley2058/lilac-native-store/store";
 import { selectNativeRunMessages } from "../src/turn-transcript";
 import { stripLeadingSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
-import { fixture, value } from "./execution-fixture";
+import { fixture } from "./execution-fixture";
 import { projectAssistantTextHistory } from "@stanley2058/lilac-transcript/assistant-text-history";
 
 describe("native turn transcripts", () => {
@@ -54,8 +54,8 @@ describe("native turn transcripts", () => {
           ]
         : [...published, answer];
       const turnRows = mode === "turn" || (mode === "mixed" && finished > 2);
-      value(
-        f.transcripts.saveRequestTranscript({
+      f.transcripts
+        .saveRequestTranscript({
           ...request,
           requestClient: "native",
           ...(compaction === "checkpoint"
@@ -84,20 +84,20 @@ describe("native turn transcripts", () => {
                         ? selectNativeRunMessages(all, request.requestId, published)
                         : all,
               }),
-        }),
-      );
+        })
+        .unwrap();
       if (turnRows && !compaction && !thinking) {
-        const saved = value(f.transcripts.getRequestTranscript({ requestId: request.requestId }));
+        const saved = f.transcripts.getRequestTranscript({ requestId: request.requestId }).unwrap();
         expect(labels(saved!.messages)).toEqual([text("m", finished), text("a", finished)]);
       }
-      value(await f.execution.runnerLifecycle.settled(request, "completed"));
+      (await f.execution.runnerLifecycle.settled(request, "completed")).unwrap();
     };
     const send = async (at: number) => {
       f.setNow(at);
       const receipt = f.submit(text("m", finished + 1));
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       return {
-        input: value(f.store.getInput(receipt.inputId)),
+        input: f.store.getInput(receipt.inputId).unwrap(),
         history: labels(storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages)),
       };
     };
@@ -228,7 +228,7 @@ describe("native turn transcripts", () => {
         expect(third.history).toEqual(["m1", "a1", "m2", "a2", "m3"]);
         expect(third.input.canonicalHistoryStartRequestId).toBe(first.input.requestId);
         await finish();
-        const context = () => value(f.execution.context("owner", f.thread.id));
+        const context = () => f.execution.context("owner", f.thread.id).unwrap();
         f.setNow(3_700);
         expect(context()).toMatchObject({ firstTurnPosition: 0, expiresAt: 2_800 + 1_000 + 1 });
         f.setNow(3_801);
@@ -256,7 +256,7 @@ describe("native turn transcripts", () => {
       await finish("checkpoint");
       await send(3_000);
       await finish();
-      expect(value(f.execution.context("owner", f.thread.id)).hasSummary).toBe(true);
+      expect(f.execution.context("owner", f.thread.id).unwrap().hasSummary).toBe(true);
       expect((await send(4_000)).history).toEqual([
         "<context-compaction>summary</context-compaction>",
         "m2",
@@ -282,8 +282,8 @@ describe("native turn transcripts", () => {
     text: string,
     phase: "commentary" | "final" = "final",
   ) =>
-    value(
-      f.store.appendMessage(f.thread.id, 0, turnId!, {
+    f.store
+      .appendMessage(f.thread.id, 0, turnId!, {
         id: crypto.randomUUID(),
         role: "assistant",
         metadata: { phase },
@@ -291,8 +291,8 @@ describe("native turn transcripts", () => {
           { type: "text", text: text.slice(0, 1) },
           { type: "text", text: text.slice(1) },
         ],
-      }),
-    );
+      })
+      .unwrap();
 
   test("keeps the turns inside the cutoff when the row before them is missing", async () => {
     const { f, finish, send } = harness("turn");
@@ -329,8 +329,8 @@ describe("native turn transcripts", () => {
   test("an expired compact command keeps its shown text without the run instruction", async () => {
     const { f, send } = harness("turn");
     try {
-      const receipt = value(
-        f.store.acceptInput("owner", {
+      const receipt = f.store
+        .acceptInput("owner", {
           threadId: f.thread.id,
           commandId: "compact",
           historyGeneration: 0,
@@ -339,13 +339,13 @@ describe("native turn transcripts", () => {
           attachmentIds: [],
           skillIds: [],
           command: { id: "compact", arguments: "" },
-        }),
-      );
-      value(await f.execution.kick(f.thread.id));
+        })
+        .unwrap();
+      (await f.execution.kick(f.thread.id)).unwrap();
       expect(JSON.stringify(f.published.at(-1)!.data.messages)).toContain("Briefly acknowledge");
-      value(await f.execution.runnerLifecycle.settled(f.request(), "completed"));
+      (await f.execution.runnerLifecycle.settled(f.request(), "completed")).unwrap();
 
-      expect(value(f.store.getInput(receipt.inputId)).completedAt).toBeDefined();
+      expect(f.store.getInput(receipt.inputId).unwrap().completedAt).toBeDefined();
       expect((await send(2_000)).history).toEqual(["/compact", "m1"]);
     } finally {
       f.close();
@@ -356,8 +356,8 @@ describe("native turn transcripts", () => {
     const { f, send } = harness("turn");
     try {
       const deliver = async (commandId: string, text: string) => {
-        const receipt = value(
-          f.store.acceptSurfaceInput(
+        const receipt = f.store
+          .acceptSurfaceInput(
             "owner",
             {
               threadId: f.thread.id,
@@ -369,34 +369,34 @@ describe("native turn transcripts", () => {
               skillIds: [],
             },
             "lilac",
-          ),
-        );
-        value(await f.execution.kick(f.thread.id));
+          )
+          .unwrap();
+        (await f.execution.kick(f.thread.id)).unwrap();
         const request = f.request();
-        const input = value(f.store.getInput(receipt.inputId));
+        const input = f.store.getInput(receipt.inputId).unwrap();
         show(f, input.turnId, `reply to ${commandId}`);
-        value(
-          f.transcripts.saveRequestTranscript({
+        f.transcripts
+          .saveRequestTranscript({
             ...request,
             requestClient: "native",
             messages: [{ role: "user", content: "expired" }],
-          }),
-        );
-        value(await f.execution.runnerLifecycle.settled(request, "completed"));
+          })
+          .unwrap();
+        (await f.execution.runnerLifecycle.settled(request, "completed")).unwrap();
         return input;
       };
       const wake = await deliver(`${NATIVE_JOB_WAKE_COMMAND_PREFIX}1`, "internal wake text");
       const deleted = await deliver("deleted", "deleted text");
       const edited = await deliver("edited", "original text");
-      value(f.store.updateSurfaceMessage("owner", f.thread.id, deleted.messageId, null));
-      value(
-        f.store.updateSurfaceMessage("owner", f.thread.id, edited.messageId, {
+      f.store.updateSurfaceMessage("owner", f.thread.id, deleted.messageId, null).unwrap();
+      f.store
+        .updateSurfaceMessage("owner", f.thread.id, edited.messageId, {
           id: edited.messageId,
           role: "assistant",
           metadata: { inputId: edited.id },
           parts: [{ type: "text", text: "edited text" }],
-        }),
-      );
+        })
+        .unwrap();
       mockMissingTranscripts(f, [wake.requestId, deleted.requestId, edited.requestId]);
 
       const hidden = "(This message is not shown in the conversation.)";
@@ -433,7 +433,7 @@ describe("native turn transcripts", () => {
         mockMissingTranscripts(f, expired);
         const visible = ["m1", "visible 1000", "m2", "visible 2000", "m3", "visible 3000"];
 
-        expect(value(f.execution.context("owner", f.thread.id))).toMatchObject({
+        expect(f.execution.context("owner", f.thread.id).unwrap()).toMatchObject({
           firstTurnPosition: 0,
           hasSummary: false,
         });
@@ -457,40 +457,40 @@ describe("native turn transcripts", () => {
   test("an expired turn keeps its attachments, steering, and shown text in order", async () => {
     const { f, send } = harness("turn");
     try {
-      const upload = value(
-        f.store.reserveUpload("owner", {
+      const upload = f.store
+        .reserveUpload("owner", {
           threadId: f.thread.id,
           filename: "reference.png",
           mediaType: "image/png",
           size: 10,
-        }),
-      );
-      const claimed = value(f.store.claimUpload("owner", upload.id));
-      value(
-        f.store.settleUpload(upload.id, {
+        })
+        .unwrap();
+      const claimed = f.store.claimUpload("owner", upload.id).unwrap();
+      f.store
+        .settleUpload(upload.id, {
           attempt: claimed.attempt,
           historyGeneration: 0,
           state: "ready",
           resourceUri: "resource://r1_00000000000000000000000000000001",
-        }),
-      );
+        })
+        .unwrap();
       const receipt = f.submit("look", "prompt", [upload.id]);
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const request = f.request();
       const original = f.published.at(-1)!.data.messages;
-      const input = value(f.store.getInput(receipt.inputId));
+      const input = f.store.getInput(receipt.inputId).unwrap();
       show(f, input.turnId, "Checking.", "commentary");
       f.submit("steered", "steer");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       show(f, input.turnId, "Done.");
-      value(
-        f.transcripts.saveRequestTranscript({
+      f.transcripts
+        .saveRequestTranscript({
           ...request,
           requestClient: "native",
           messages: [{ role: "user", content: "expired" }],
-        }),
-      );
-      value(await f.execution.runnerLifecycle.settled(request, "completed"));
+        })
+        .unwrap();
+      (await f.execution.runnerLifecycle.settled(request, "completed")).unwrap();
       mockMissingTranscripts(f, [request.requestId]);
 
       expect((await send(2_000)).history).toEqual(["look", "Checking.", "steered", "Done.", "m1"]);
@@ -581,15 +581,15 @@ describe("native turn row differential", () => {
         f.setNow(scenario.gap && turn >= 4 ? turn * 1_000 + 5_000 : turn * 1_000);
         if (turn === 4 && scenario.cut) f.setMaxAge(scenario.cut);
         const receipt = f.submit(`m${turn}`, turn === 3 ? "followup" : "prompt");
-        turnIds.push(value(f.store.getInput(receipt.inputId))?.turnId);
-        value(await f.execution.kick(f.thread.id));
+        turnIds.push(f.store.getInput(receipt.inputId).unwrap()?.turnId);
+        (await f.execution.kick(f.thread.id)).unwrap();
         const request = f.request();
         const published = storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages);
         histories.push(normalized(published));
         let all: StoredMessageV1[] = [...published];
         if (scenario.steer && turn === 2) {
           f.submit("steering", "steer");
-          value(await f.execution.kick(f.thread.id));
+          (await f.execution.kick(f.thread.id)).unwrap();
           all.push(...storedMessagesV1Schema.parse(f.published.at(-1)!.data.messages));
         }
         all.push({ role: "user", content: `generated context ${turn}` });
@@ -626,30 +626,30 @@ describe("native turn row differential", () => {
           fullRows || checkpoint || (scenario.mixed && turn < 3)
             ? all
             : selectNativeRunMessages(all, request.requestId, published);
-        value(
-          f.transcripts.saveRequestTranscript({
+        f.transcripts
+          .saveRequestTranscript({
             ...request,
             requestClient: "native",
             messages,
             ...(checkpoint && !scenario.failed
               ? { contextMeta: { type: "compaction", formatVersion: 1 } as const }
               : {}),
-          }),
-        );
+          })
+          .unwrap();
         const outcome =
           scenario.failed && turn === 3 ? "failed" : turn === 5 ? "cancelled" : "completed";
-        value(await f.execution.runnerLifecycle.settled(request, outcome));
+        (await f.execution.runnerLifecycle.settled(request, outcome)).unwrap();
         if (scenario.rewind && turn === 4) {
-          const thread = value(f.store.getThreadRecord(f.thread.id));
-          value(
+          const thread = f.store.getThreadRecord(f.thread.id).unwrap();
+          (
             await f.execution.rewind("owner", {
               threadId: f.thread.id,
               commandId: crypto.randomUUID(),
               turnId: turnIds[2]!,
               historyGeneration: thread.historyGeneration,
               revision: thread.revision,
-            }),
-          );
+            })
+          ).unwrap();
         }
       }
       return histories;

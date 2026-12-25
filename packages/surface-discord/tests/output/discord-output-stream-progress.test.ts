@@ -7,7 +7,6 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/adapter";
 import { buildProgressFieldValue } from "../../src/output/embed-pusher";
 import {
-  resultValue,
   createFakeDiscordClient,
   contentFromOptions,
   embedDescriptionsFromOptions,
@@ -413,7 +412,7 @@ describe.concurrent("Discord initial output", () => {
     const { client, createdMessageIds, operations } = createFakeDiscordClient();
     const original = createTestOutput(client);
     await original.push({ type: "text.delta", delta: "before crash" });
-    const originalResult = resultValue(await original.finish());
+    const originalResult = (await original.finish()).unwrap();
     const operationsBeforeRecovery = operations.length;
     let recoveredMessageId: string | undefined;
     const recovered = createTestOutput(client, {
@@ -433,7 +432,7 @@ describe.concurrent("Discord initial output", () => {
       expect.objectContaining({ kind: "edit", messageId: "m_1" }),
     ]);
     expect(recoveredMessageId).toBe("m_1");
-    expect(resultValue(await recovered.finish()).last).toEqual(originalResult.last);
+    expect((await recovered.finish()).unwrap().last).toEqual(originalResult.last);
   });
 
   describe("a recovered output message that Discord cannot serve for a while", () => {
@@ -477,7 +476,7 @@ describe.concurrent("Discord initial output", () => {
 
       await recovered.push({ type: "text.delta", delta: "recovery" });
 
-      expect(resultValue(await recovered.finish()).last).toMatchObject({ messageId: "m_1" });
+      expect((await recovered.finish()).unwrap().last).toMatchObject({ messageId: "m_1" });
       expect(createdMessageIds).toEqual(["m_1"]);
     });
 
@@ -489,7 +488,7 @@ describe.concurrent("Discord initial output", () => {
         failedFetches: push + attemptsUntilTheRetryLimit,
       });
 
-      const { last } = resultValue(await recovered.finish());
+      const { last } = (await recovered.finish()).unwrap();
 
       expect(createdMessageIds).toEqual(["m_1", "m_2", "m_3"]);
       expect(last).toMatchObject({ messageId: "m_3" });
@@ -504,7 +503,7 @@ describe.concurrent("Discord initial output", () => {
         failedFetches: push + attemptsUntilTheRetryLimit,
       });
 
-      const { last } = resultValue(await recovered.finish());
+      const { last } = (await recovered.finish()).unwrap();
 
       expect(last).toMatchObject({ messageId: "m_2" });
       expect(createdMessageIds).toEqual(["m_1", "m_2"]);
@@ -528,7 +527,7 @@ describe.concurrent("Discord initial output", () => {
         await recovered.push({ type: "attachment.add", attachment: makeAttachment(1) });
         await recovered.push({ type: "text.delta", delta: "recovery" });
 
-        resultValue(await recovered.abort(reason));
+        (await recovered.abort(reason)).unwrap();
 
         const shown = operations.filter((operation) => operation.messageId === "m_2");
         expect(createdMessageIds).toEqual(["m_1", "m_2"]);
@@ -776,8 +775,8 @@ describe.concurrent("output operation failures", () => {
   it("shows the whole inline answer although the first message fails", async () => {
     const { out, operations } = inlineOutput({ failSendAt: 1 });
 
-    resultValue(await out.push({ type: "text.delta", delta: "hello" }));
-    const result = resultValue(await out.finish());
+    (await out.push({ type: "text.delta", delta: "hello" })).unwrap();
+    const result = (await out.finish()).unwrap();
 
     const last = operations.filter((op) => op.messageId === result.last.messageId).at(-1);
     expect(embedDescriptionsFromOptions(last?.options)).toEqual(["hello"]);
@@ -788,7 +787,7 @@ describe.concurrent("output operation failures", () => {
 
     await out.push({ type: "text.delta", delta: "First" });
     await out.push({ type: "text.delta", delta: " and final" });
-    resultValue(await out.finish());
+    (await out.finish()).unwrap();
 
     expect(createdMessageIds).toHaveLength(1);
     expect(embedDescriptionsFromOptions(operations.at(-1)?.options)).toEqual(["First and final"]);
@@ -804,7 +803,7 @@ describe.concurrent("output operation failures", () => {
     const { out, operations, retryClock } = inlineOutput(failures);
 
     await out.push({ type: "text.delta", delta: "hello" });
-    resultValue(await out.finish());
+    (await out.finish()).unwrap();
 
     const shown = operations.flatMap((op) => embedDescriptionsFromOptions(op.options));
     expect(shown.at(-1)).toBe("hello");
@@ -883,7 +882,7 @@ describe.concurrent("output operation failures", () => {
     const out = createTestOutput(client);
 
     await out.push({ type: "text.delta", delta: "hello" });
-    const result = resultValue(await out.finish());
+    const result = (await out.finish()).unwrap();
 
     expect(createdMessageIds.length).toBeGreaterThan(1);
     expect(result.last.messageId).toBe(createdMessageIds.at(-1)!);
@@ -910,8 +909,8 @@ describe.concurrent("output operation failures", () => {
   ])("posts the final reply after %s fails", async (_name, failures) => {
     const { out, operations, createdMessageIds, deletedMessageIds } = previewOutput(failures);
 
-    resultValue(await out.push({ type: "text.delta", delta: "hello" }));
-    const result = resultValue(await out.finish());
+    (await out.push({ type: "text.delta", delta: "hello" })).unwrap();
+    const result = (await out.finish()).unwrap();
 
     const posted = operations.filter((op) => op.messageId === result.last.messageId);
     expect(posted.map((op) => contentFromOptions(op.options))).toEqual(["hello"]);
@@ -922,7 +921,7 @@ describe.concurrent("output operation failures", () => {
     const { out, sendAttempts } = previewOutput({ failSendAt: 1 });
 
     await out.push({ type: "text.delta", delta: "hello" });
-    resultValue(await out.finish());
+    (await out.finish()).unwrap();
 
     const nonces = sendAttempts.map((options) => (options as { nonce?: string }).nonce);
     expect(nonces).toHaveLength(3);
@@ -960,7 +959,7 @@ describe.concurrent("output operation failures", () => {
     };
     const { out, operations } = previewOutput(failures);
     await out.push({ type: "text.delta", delta: "hello" });
-    resultValue(await out.finish());
+    (await out.finish()).unwrap();
     const posted = operations.length;
 
     failures.editFailure = undefined;
@@ -1006,7 +1005,7 @@ describe.concurrent("output operation failures", () => {
     const text = "x".repeat(4_500);
 
     await out.push({ type: "text.delta", delta: text });
-    const result = resultValue(await out.finish());
+    const result = (await out.finish()).unwrap();
 
     const posted = result.created.map((ref) =>
       operations.find((op) => op.messageId === ref.messageId)!,

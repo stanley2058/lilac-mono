@@ -31,14 +31,6 @@ function fakeModel(): LanguageModel {
   return {} as LanguageModel;
 }
 
-function deferred() {
-  let resolve = () => {};
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 function providerToolCallPart(toolCallId: string, toolName: string, input: string): StreamPart {
   return { type: "tool-call", toolCallId, toolName, input, providerExecuted: true };
 }
@@ -92,8 +84,8 @@ function noInputTool(execute: ToolExecuteFunction<unknown, unknown, unknown>) {
 }
 
 function gate() {
-  const entered = deferred();
-  const released = deferred();
+  const entered = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
   return {
     entered: entered.promise,
     release: released.resolve,
@@ -498,8 +490,8 @@ describe("AiSdkPiAgent model spec tracking", () => {
 
 describe("AiSdkPiAgent recovery checkpoints", () => {
   it("checkpoints a completed local tool result before the continuation model call", async () => {
-    const checkpointEntered = deferred();
-    const releaseCheckpoint = deferred();
+    const checkpointEntered = Promise.withResolvers<void>();
+    const releaseCheckpoint = Promise.withResolvers<void>();
     let resultCheckpoint: readonly ModelMessage[] | undefined;
     const model = mockModel([
       toolCallStream("lookup-1", "lookup"),
@@ -587,8 +579,8 @@ describe("AiSdkPiAgent recovery checkpoints", () => {
   });
 
   it("checkpoints delivered steering and its follow-up before the next model call", async () => {
-    const checkpointEntered = deferred();
-    const releaseCheckpoint = deferred();
+    const checkpointEntered = Promise.withResolvers<void>();
+    const releaseCheckpoint = Promise.withResolvers<void>();
     let deliveredCheckpoint: readonly ModelMessage[] | undefined;
     let deliveredInputIds: readonly string[] | undefined;
     const prematureInputIds: string[] = [];
@@ -1077,8 +1069,8 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       toolCallStream("lookup-1", "lookup"),
       textStream("second", "steered answer"),
     ]);
-    const toolEntered = deferred();
-    const releaseTool = deferred();
+    const toolEntered = Promise.withResolvers<void>();
+    const releaseTool = Promise.withResolvers<void>();
     const order: string[] = [];
     const agent = createAgent({
       model,
@@ -1335,7 +1327,7 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("drops queued steering when a run is cancelled", async () => {
-    const responseReady = deferred();
+    const responseReady = Promise.withResolvers<void>();
     const model = mockModel(async () => {
       await responseReady.promise;
       return textStream("text-1", "done");
@@ -1666,8 +1658,8 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
 
   it("lets cancellation win while the turn error handler is awaited", async () => {
     for (const decision of ["fail", "retry"] as const) {
-      const handlerEntered = deferred();
-      const releaseHandler = deferred();
+      const handlerEntered = Promise.withResolvers<void>();
+      const releaseHandler = Promise.withResolvers<void>();
       const originalError = new Error(`original ${decision} error`);
       const cancelAbortEvents: string[] = [];
       const cancelResetEvents: string[] = [];
@@ -1709,8 +1701,8 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
   });
 
   it("preserves a manual abort when the awaited turn error handler rejects", async () => {
-    const handlerEntered = deferred();
-    const handlerAborted = deferred();
+    const handlerEntered = Promise.withResolvers<void>();
+    const handlerAborted = Promise.withResolvers<void>();
     const terminalEvents: string[] = [];
     const agent = createAgent({
       model: fakeModel(),

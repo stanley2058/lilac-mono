@@ -56,11 +56,10 @@ export function nativeTuiHttpFailure(error: TuiRequestError): never {
 }
 
 function httpValue<T>(result: Result<T, TuiRequestError>): T {
-  const settle = result.match({
-    ok: (value) => () => value,
-    err: (error) => () => nativeTuiHttpFailure(error),
-  });
-  return settle();
+  if (result.isErr()) {
+    return nativeTuiHttpFailure(result.error);
+  }
+  return result.value;
 }
 
 function responseStatus(response: Response): Result<Response, TuiRequestError> {
@@ -194,12 +193,8 @@ export async function createTuiSession(
   signal?: AbortSignal,
 ): Promise<Result<TuiSession, TuiRequestError>> {
   const loaded = await readBootstrap(baseUrl, auth, { threadId: auth.threadId }, signal);
-  const decision = loaded.match<{ initial: BootstrapReply } | { error: TuiRequestError }>({
-    ok: (initial) => ({ initial }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in decision) return Result.err(decision.error);
-  const initial = decision.initial;
+  if (loaded.isErr()) return Result.err(loaded.error);
+  const initial = loaded.value;
   const scope: CacheScope = {
     installationId: initial.installationId,
     principalId: initial.viewer.id,
@@ -252,17 +247,16 @@ export async function createTuiSession(
   async function refresh(): Promise<void> {
     const outcome = await auth.refresh();
     if (disposed || stopping) return;
-    const error = outcome.match({ ok: () => undefined, err: (failure) => failure });
-    if (error?.code === "network" && auth.expiresAt * 1000 > Date.now()) {
-      refreshTimer = setTimeout(
-        () => {
-          refreshTask = refresh();
-        },
-        Math.min(5000, auth.expiresAt * 1000 - Date.now()),
-      );
-      return;
-    }
-    if (error) {
+    if (outcome.isErr()) {
+      if (outcome.error.code === "network" && auth.expiresAt * 1000 > Date.now()) {
+        refreshTimer = setTimeout(
+          () => {
+            refreshTask = refresh();
+          },
+          Math.min(5000, auth.expiresAt * 1000 - Date.now()),
+        );
+        return;
+      }
       await client.logout();
       return;
     }

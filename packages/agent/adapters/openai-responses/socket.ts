@@ -22,7 +22,6 @@ import {
   rethrowAgentPanic,
   type OpaqueAgentValue,
 } from "../../failure-adapters";
-import { resultOutcome } from "../../agent-runtime-support";
 import type { ResponsesDiagnostics } from "./diagnostics";
 import type { OpenAIResponseRequest } from "./protocol";
 
@@ -48,23 +47,21 @@ export function createOpenAIResponsesConnect(
   return async (signal, diagnostics) => {
     const started = performance.now();
     diagnostics?.log("socket.connecting");
-    const created = resultOutcome(
-      captureAgentOperation(() => {
-        signal.throwIfAborted();
-        const client = new OpenAI({
-          apiKey:
-            new Headers(options.headers).get("authorization")?.replace(/^Bearer /u, "") ?? "unused",
-          baseURL: options.baseUrl,
-          maxRetries: 0,
-        });
-        return new ResponsesWS(client, {
-          headers: toOpenAIResponsesWebSocketHeaders(nativeHeaders(options.headers)),
-          handshakeTimeout: 30_000,
-          reconnect: null,
-        });
-      }),
-    );
-    if (!created.ok) {
+    const created = captureAgentOperation(() => {
+      signal.throwIfAborted();
+      const client = new OpenAI({
+        apiKey:
+          new Headers(options.headers).get("authorization")?.replace(/^Bearer /u, "") ?? "unused",
+        baseURL: options.baseUrl,
+        maxRetries: 0,
+      });
+      return new ResponsesWS(client, {
+        headers: toOpenAIResponsesWebSocketHeaders(nativeHeaders(options.headers)),
+        handshakeTimeout: 30_000,
+        reconnect: null,
+      });
+    });
+    if (created.isErr()) {
       rethrowAgentPanic(created.error);
       diagnostics?.log("socket.connect_failed", { elapsedMs: performance.now() - started }, "warn");
       return Result.err(
@@ -80,23 +77,23 @@ export function createOpenAIResponsesConnect(
     const opened = await awaitOpen(stream, signal);
     signal.removeEventListener("abort", abort);
     if (opened.ok) {
-      const logged = resultOutcome(
-        captureAgentOperation(() =>
-          diagnostics?.log("socket.open", { elapsedMs: performance.now() - started }),
-        ),
+      const logged = captureAgentOperation(() =>
+        diagnostics?.log("socket.open", { elapsedMs: performance.now() - started }),
       );
-      if (!logged.ok && isAgentPanic(logged.error)) {
-        const closed = resultOutcome(captureAgentOperation(() => observed.close()));
-        if (!closed.ok) rethrowAgentPanic(closed.error);
-        rethrowAgentPanic(logged.error);
+      if (logged.isErr()) {
+        if (isAgentPanic(logged.error)) {
+          const closed = captureAgentOperation(() => observed.close());
+          if (closed.isErr()) rethrowAgentPanic(closed.error);
+          rethrowAgentPanic(logged.error);
+        }
       }
       return Result.ok(observed);
     }
-    const closed = resultOutcome(captureAgentOperation(() => observed.close()));
+    const closed = captureAgentOperation(() => observed.close());
     const abortReason: {} | null | undefined = signal.reason;
     rethrowAgentPanic(abortReason);
     rethrowAgentPanic(opened.cause);
-    if (!closed.ok) rethrowAgentPanic(closed.error);
+    if (closed.isErr()) rethrowAgentPanic(closed.error);
     diagnostics?.log(
       "socket.connect_failed",
       {
@@ -166,8 +163,12 @@ function observeSocket(
   let closingOwned = false;
   const state: { failure?: WebSocketError; diagnosticFailure?: OpaqueAgentValue } = {};
   const observeDiagnostic = (operation: () => void): void => {
-    const logged = resultOutcome(captureAgentOperation(operation));
-    if (!logged.ok && isAgentPanic(logged.error)) state.diagnosticFailure ??= logged.error;
+    const logged = captureAgentOperation(operation);
+    if (logged.isErr()) {
+      if (isAgentPanic(logged.error)) {
+        state.diagnosticFailure ??= logged.error;
+      }
+    }
   };
   const settleDiagnosticFailure = (): void => {
     const failure = state.diagnosticFailure;
@@ -260,15 +261,15 @@ function observeSocket(
       state.failure = undefined;
       diagnostics?.wire("websocket.send", payload, { eventType: payload.type });
       diagnostics?.log("socket.send", { eventType: payload.type });
-      const sent = resultOutcome(captureAgentOperation(() => sdk.send(payload)));
+      const sent = captureAgentOperation(() => sdk.send(payload));
       const failure = currentFailure();
       state.failure = undefined;
       const diagnosticFailure = state.diagnosticFailure;
       state.diagnosticFailure = undefined;
-      if (!sent.ok) rethrowAgentPanic(sent.error);
+      if (sent.isErr()) rethrowAgentPanic(sent.error);
       if (failure) rethrowAgentPanic(sdkFailureCause(failure));
       rethrowAgentPanic(diagnosticFailure);
-      if (!sent.ok) {
+      if (sent.isErr()) {
         return Result.err(
           connectionFailure("OpenAI WebSocket send failed", "reconcile", sent.error),
         );
@@ -292,16 +293,16 @@ function observeSocket(
       void stream.return?.();
       state.failure = undefined;
       closingOwned = true;
-      const closed = resultOutcome(captureAgentOperation(() => sdk.close()));
+      const closed = captureAgentOperation(() => sdk.close());
       closingOwned = false;
       const failure = currentFailure();
       const diagnosticFailure = state.diagnosticFailure;
       state.diagnosticFailure = undefined;
       if (previousFailure) rethrowAgentPanic(sdkFailureCause(previousFailure));
-      if (!closed.ok) rethrowAgentPanic(closed.error);
+      if (closed.isErr()) rethrowAgentPanic(closed.error);
       if (failure) rethrowAgentPanic(sdkFailureCause(failure));
       rethrowAgentPanic(diagnosticFailure);
-      if (!closed.ok) signalSocketCloseFailure(closed.error);
+      if (closed.isErr()) signalSocketCloseFailure(closed.error);
       if (failure) signalSocketCloseFailure(sdkFailureCause(failure));
     },
   };

@@ -68,17 +68,6 @@ export class SearchBackendUnavailable extends TaggedError("SearchBackendUnavaila
   readonly message: string;
 }> {}
 
-function resultOutcome<T, E>(
-  result: ResultType<T, E>,
-): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E } {
-  return result.match<
-    { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E }
-  >({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 async function captureFffOperation<T>(
   effect: () => Promise<T>,
 ): Promise<ResultType<T, SearchBackendUnavailable>> {
@@ -94,16 +83,11 @@ async function captureFffOperation<T>(
             }),
           },
   });
-  const outcome = captured.match<
-    | { readonly kind: "value"; readonly value: T }
-    | { readonly kind: "panic"; readonly panic: Panic }
-    | { readonly kind: "error"; readonly error: SearchBackendUnavailable }
-  >({
-    ok: (value) => ({ kind: "value", value }),
-    err: (failure) => failure,
-  });
-  if (outcome.kind === "panic") throw outcome.panic;
-  return outcome.kind === "value" ? Result.ok(outcome.value) : Result.err(outcome.error);
+  if (captured.isErr()) {
+    if (captured.error.kind === "panic") throw captured.error.panic;
+    return Result.err(captured.error.error);
+  }
+  return Result.ok(captured.value);
 }
 
 function captureFffSyncOperation<T>(effect: () => T): ResultType<T, SearchBackendUnavailable> {
@@ -111,20 +95,18 @@ function captureFffSyncOperation<T>(effect: () => T): ResultType<T, SearchBacken
     try: () => ({ value: effect() }),
     catch: (cause) => ({ cause }),
   });
-  const outcome = captured.match<{ readonly value: T } | { readonly cause: unknown }>({
-    ok: ({ value }) => ({ value }),
-    err: ({ cause }) => ({ cause }),
-  });
-  if ("value" in outcome) return Result.ok(outcome.value);
-  if (Panic.is(outcome.cause)) throw outcome.cause;
-  return Result.err(
-    new SearchBackendUnavailable({
-      message:
-        outcome.cause instanceof Error
-          ? outcome.cause.message
-          : "FFF search backend is unavailable",
-    }),
-  );
+  if (captured.isErr()) {
+    if (Panic.is(captured.error.cause)) throw captured.error.cause;
+    return Result.err(
+      new SearchBackendUnavailable({
+        message:
+          captured.error.cause instanceof Error
+            ? captured.error.cause.message
+            : "FFF search backend is unavailable",
+      }),
+    );
+  }
+  return Result.ok(captured.value.value);
 }
 
 export const nodeRgBackend: SearchBackend = { grep: ripgrep, glob: fdGlob };
@@ -181,11 +163,12 @@ async function resolveFffStoragePaths(
   const frecencyCreated = await captureFilesystemOperation(() =>
     fs.mkdir(frecencyDbPath, { recursive: true }),
   );
-  if (!resultOutcome(frecencyCreated).ok) return {};
+  if (frecencyCreated.isErr()) return {};
   const historyCreated = await captureFilesystemOperation(() =>
     fs.mkdir(historyDbPath, { recursive: true }),
   );
-  return resultOutcome(historyCreated).ok ? { frecencyDbPath, historyDbPath } : {};
+  if (historyCreated.isErr()) return {};
+  return { frecencyDbPath, historyDbPath };
 }
 
 function shouldFallbackForDenyPaths(params: {
@@ -252,7 +235,7 @@ async function getFffFinder(basePath: string, cacheDir?: string): Promise<FileFi
     await ready;
     return finder;
   });
-  return loaded.match({ ok: (value) => value, err: () => null });
+  return loaded.unwrapOr(null);
 }
 
 async function isDirectory(path: string): Promise<boolean> {
@@ -327,9 +310,9 @@ export async function fuzzyFileSearch(params: {
   const searched = captureFffSyncOperation(() =>
     finder.fileSearch(params.query, { pageSize: limit + 1 }),
   );
-  const searchedOutcome = resultOutcome(searched);
-  if (!searchedOutcome.ok || !searchedOutcome.value.ok) return null;
-  const result = searchedOutcome.value.value;
+  if (searched.isErr()) return null;
+  if (!searched.value.ok) return null;
+  const result = searched.value.value;
   const items = result.items.slice(0, limit);
   return {
     results: items.map((item, index) => {
@@ -700,10 +683,11 @@ async function fdGlob(options: {
       matchesGlobContract(literalRoot, [pattern]) &&
       !isExcludedByGlobContract(literalRoot, excludes)
     ) {
-      const stats = resultOutcome(await captureFilesystemOperation(() => fs.lstat(absoluteRoot)));
-      if (!stats.ok && !isSkippableTraversalError(stats.error)) return null;
-      if (stats.ok && stats.value.isSymbolicLink()) return null;
-      if (stats.ok) {
+      const stats = await captureFilesystemOperation(() => fs.lstat(absoluteRoot));
+      if (stats.isErr()) {
+        if (!isSkippableTraversalError(stats.error)) return null;
+      } else {
+        if (stats.value.isSymbolicLink()) return null;
         seen.add(literalRoot);
         paths.push(literalRoot);
         if (paths.length > limit) break;

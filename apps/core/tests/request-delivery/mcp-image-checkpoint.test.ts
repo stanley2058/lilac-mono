@@ -20,7 +20,6 @@ import {
   checkpointFixture,
   localImageRead,
   removeCheckpointDirectories,
-  resultValue,
   storedBlobs,
 } from "../../../../packages/request-delivery/tests/helpers/agent-run-checkpoint";
 
@@ -86,21 +85,21 @@ describe("local MCP image checkpoints", () => {
     const images = new McpImageCheckpointRegistry();
     const messages = await mcpImageMessages(fixture.directory, images);
     const original = structuredClone(messages);
-    const first = resultValue(
+    const first = (
       await persistBlobBackedAgentRunCheckpoint({
         ...fixture,
-        handle: resultValue(fixture.journal.openRun(fixture.owner)),
+        handle: fixture.journal.openRun(fixture.owner).unwrap(),
         mcpImages: images,
         messages: structuredClone(messages),
         retainedRequestDeliveries: [],
-      }),
-    );
+      })
+    ).unwrap();
     expect(first.advanced).toBe(true);
     expect(storedBlobs(first.messages)).toEqual([]);
     expect(messages).toEqual(original);
     fixture.journal.close();
     const journal = new SqliteAgentRunJournal({ dbPath: fixture.journalDbPath });
-    const checkpoint = resultValue(journal.loadRecoveryHeads()).heads[0]!.checkpoint!;
+    const checkpoint = journal.loadRecoveryHeads().unwrap().heads[0]!.checkpoint!;
     expect(checkpoint.mcpImages).toHaveLength(2);
     expect(checkpoint.mcpImages?.map((image) => image.outputIndex)).toEqual([1, 2]);
     expect(JSON.stringify(checkpoint)).not.toContain(
@@ -108,20 +107,20 @@ describe("local MCP image checkpoints", () => {
     );
     const registry = new McpImageCheckpointRegistry();
     const identityProjection = createStoredMessageIdentityProjectionV1();
-    const restored = resultValue(
+    const restored = (
       await materializeMcpImageCheckpoint({
         ...checkpoint,
         blobStore: fixture.blobStore,
         imageRegistry: registry,
         identityProjection,
-      }),
-    );
+      })
+    ).unwrap();
     expect(restored).toEqual(original);
     const nextMessages: ModelMessage[] = [
       ...restored,
       { role: "assistant", content: "Continued after restart" },
     ];
-    const second = resultValue(
+    const second = (
       await persistBlobBackedAgentRunCheckpoint({
         ...fixture,
         journal,
@@ -131,24 +130,24 @@ describe("local MCP image checkpoints", () => {
         messages: nextMessages,
         previousCheckpoint: { providerMessages: restored, storedMessages: first.messages },
         retainedRequestDeliveries: [],
-      }),
-    );
+      })
+    ).unwrap();
     expect(second.advanced).toBe(true);
     expect(storedBlobs(second.messages)).toEqual([]);
-    expect(resultValue(journal.loadRecoveryHeads()).heads[0]!.checkpoint!.mcpImages).toEqual(
+    expect(journal.loadRecoveryHeads().unwrap().heads[0]!.checkpoint!.mcpImages).toEqual(
       checkpoint.mcpImages,
     );
-    const finalTranscript = resultValue(
+    const finalTranscript = (
       await identityProjection.projectForPersistence({
         providerMessages: restored,
         blobStore: fixture.blobStore,
         retainUploadedFile: () => Result.ok(undefined),
-      }),
-    );
+      })
+    ).unwrap();
     expect(finalTranscript.uploadedFiles).toHaveLength(2);
     journal.close();
     fixture.transcriptStore.close();
-    resultValue(await fixture.blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await fixture.blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it.each(["missing", "changed", "truncated", "directory", "fifo"] as const)(
@@ -157,16 +156,16 @@ describe("local MCP image checkpoints", () => {
       const fixture = await checkpointFixture();
       const registry = new McpImageCheckpointRegistry();
       const messages = await mcpImageMessages(fixture.directory, registry);
-      const persisted = resultValue(
+      const persisted = (
         await persistBlobBackedAgentRunCheckpoint({
           ...fixture,
-          handle: resultValue(fixture.journal.openRun(fixture.owner)),
+          handle: fixture.journal.openRun(fixture.owner).unwrap(),
           mcpImages: registry,
           messages,
           retainedRequestDeliveries: [],
-        }),
-      );
-      const checkpoint = resultValue(fixture.journal.loadRecoveryHeads()).heads[0]!.checkpoint!;
+        })
+      ).unwrap();
+      const checkpoint = fixture.journal.loadRecoveryHeads().unwrap().heads[0]!.checkpoint!;
       const image = checkpoint.mcpImages![0]!;
       if (failure === "missing" || failure === "directory" || failure === "fifo") {
         await rm(image.localPath);
@@ -182,16 +181,16 @@ describe("local MCP image checkpoints", () => {
       if (failure === "changed") await writeFile(image.localPath, "x".repeat(image.byteLength));
       if (failure === "truncated") await writeFile(image.localPath, "x");
       const recoveredRegistry = new McpImageCheckpointRegistry();
-      const restored = resultValue(
+      const restored = (
         await materializeMcpImageCheckpoint({
           ...checkpoint,
           blobStore: fixture.blobStore,
           imageRegistry: recoveredRegistry,
-        }),
-      );
+        })
+      ).unwrap();
       expect(JSON.stringify(restored)).toContain("Image unavailable during recovery");
       expect(JSON.stringify(restored)).toContain(image.localPath);
-      const second = resultValue(
+      const second = (
         await persistBlobBackedAgentRunCheckpoint({
           ...fixture,
           handle: persisted.handle,
@@ -201,16 +200,16 @@ describe("local MCP image checkpoints", () => {
             { role: "assistant", content: "Continue without the missing image" },
           ],
           retainedRequestDeliveries: [],
-        }),
-      );
+        })
+      ).unwrap();
       expect(second.advanced).toBe(true);
-      expect(
-        resultValue(fixture.journal.loadRecoveryHeads()).heads[0]!.checkpoint!.mcpImages,
-      ).toEqual(checkpoint.mcpImages);
+      expect(fixture.journal.loadRecoveryHeads().unwrap().heads[0]!.checkpoint!.mcpImages).toEqual(
+        checkpoint.mcpImages,
+      );
       expect(storedBlobs(second.messages)).toEqual([]);
       fixture.journal.close();
       fixture.transcriptStore.close();
-      resultValue(await fixture.blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+      (await fixture.blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
     },
   );
 
@@ -225,16 +224,16 @@ describe("local MCP image checkpoints", () => {
       bytes: new Uint8Array([1, 2, 3]),
     });
     const messages = [...mcp, ...read];
-    const first = resultValue(
+    const first = (
       await persistBlobBackedAgentRunCheckpoint({
         ...fixture,
-        handle: resultValue(fixture.journal.openRun(fixture.owner)),
+        handle: fixture.journal.openRun(fixture.owner).unwrap(),
         mcpImages: registry,
         messages,
         retainedRequestDeliveries: [],
-      }),
-    );
-    const second = resultValue(
+      })
+    ).unwrap();
+    const second = (
       await persistBlobBackedAgentRunCheckpoint({
         ...fixture,
         handle: first.handle,
@@ -242,19 +241,19 @@ describe("local MCP image checkpoints", () => {
         messages: [...structuredClone(messages), { role: "assistant", content: "Next step" }],
         previousCheckpoint: { providerMessages: messages, storedMessages: first.messages },
         retainedRequestDeliveries: [],
-      }),
-    );
+      })
+    ).unwrap();
     expect(storedBlobs(first.messages)).toHaveLength(1);
     expect(storedBlobs(second.messages)).toEqual(storedBlobs(first.messages));
-    const checkpoint = resultValue(fixture.journal.loadRecoveryHeads()).heads[0]!.checkpoint!;
+    const checkpoint = fixture.journal.loadRecoveryHeads().unwrap().heads[0]!.checkpoint!;
     expect(
-      resultValue(
+      (
         await materializeMcpImageCheckpoint({
           ...checkpoint,
           blobStore: fixture.blobStore,
           imageRegistry: new McpImageCheckpointRegistry(),
-        }),
-      ),
+        })
+      ).unwrap(),
     ).toEqual([...messages, { role: "assistant", content: "Next step" }]);
     expect(
       agentRunCheckpointV1Schema.safeParse({
@@ -282,6 +281,6 @@ describe("local MCP image checkpoints", () => {
     ).toBe(false);
     fixture.journal.close();
     fixture.transcriptStore.close();
-    resultValue(await fixture.blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await fixture.blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 });

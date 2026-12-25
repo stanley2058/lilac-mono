@@ -162,10 +162,9 @@ export function createNativeTitleGeneration(options: {
       catch: captureError,
     });
     active.delete(threadId);
-    const error = settled.match({ ok: () => null, err: (failure) => failure.cause });
-    if (error) {
+    if (settled.isErr()) {
       changed.delete(threadId);
-      options.reportFatalError(error);
+      options.reportFatalError(settled.error.cause);
       return;
     }
     if (changed.delete(threadId)) kick(threadId);

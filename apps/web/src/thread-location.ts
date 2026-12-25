@@ -6,7 +6,7 @@ export function threadIdFromUrl(url: URL): string | undefined {
     return Result.try({
       try: () => decodeURIComponent(match[1]!),
       catch: () => "Invalid thread path",
-    }).match({ ok: (id) => id, err: () => undefined });
+    }).unwrapOr(undefined);
   if (url.pathname === "/") return url.searchParams.get("thread") || undefined;
   return undefined;
 }

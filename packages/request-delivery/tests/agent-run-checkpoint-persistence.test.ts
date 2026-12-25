@@ -18,7 +18,6 @@ import {
   checkpointFixture,
   localImageRead,
   removeCheckpointDirectories,
-  resultValue,
   storedBlobs,
 } from "./helpers/agent-run-checkpoint";
 
@@ -28,8 +27,8 @@ describe("blob-backed agent run checkpoints", () => {
   it("persists the exact native output frontier beside canonical history", async () => {
     const { blobStore, transcriptStore, owner, journal, identityProjection, journalDbPath } =
       await checkpointFixture();
-    const handle = resultValue(journal.openRun(owner));
-    resultValue(
+    const handle = journal.openRun(owner).unwrap();
+    (
       await persistBlobBackedAgentRunCheckpoint({
         handle,
         journal,
@@ -39,11 +38,11 @@ describe("blob-backed agent run checkpoints", () => {
         messages: [{ role: "user", content: "checkpoint" }],
         nativeOutput: { ordinal: 12, position: 7 },
         retainedRequestDeliveries: [],
-      }),
-    );
+      })
+    ).unwrap();
     journal.close();
     const reopened = new SqliteAgentRunJournal({ dbPath: journalDbPath });
-    const recovered = resultValue(reopened.loadRecoveryHeads());
+    const recovered = reopened.loadRecoveryHeads().unwrap();
     expect(recovered.heads[0]?.checkpoint?.nativeOutput).toEqual({ ordinal: 12, position: 7 });
     reopened.close();
     transcriptStore.close();
@@ -53,7 +52,7 @@ describe("blob-backed agent run checkpoints", () => {
   it("keeps ingress resource identity after the agent clones checkpoint messages", async () => {
     const { blobStore, transcriptStore, owner, journal, identityProjection } =
       await checkpointFixture();
-    const handle = resultValue(journal.openRun(owner));
+    const handle = journal.openRun(owner).unwrap();
     const uri = "resource://r1_00000000000000000000000000000001" as const;
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
     const providerMessages = [
@@ -74,13 +73,13 @@ describe("blob-backed agent run checkpoints", () => {
         content: [{ type: "resource", uri, filename: "image.png", mediaType: "image/png" }],
       },
     ] satisfies StoredMessageV1[];
-    resultValue(identityProjection.remember(providerMessages, storedMessages));
+    identityProjection.remember(providerMessages, storedMessages).unwrap();
     const agentClone = providerMessages.map((message): ModelMessage => ({
       ...message,
       content: message.content.map((part) => ({ ...part })),
     }));
 
-    const persisted = resultValue(
+    const persisted = (
       await persistBlobBackedAgentRunCheckpoint({
         handle,
         journal,
@@ -89,13 +88,13 @@ describe("blob-backed agent run checkpoints", () => {
         blobStore,
         transcriptStore,
         retainedRequestDeliveries: [],
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(persisted.messages).toEqual(storedMessages);
     journal.close();
     transcriptStore.close();
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("keeps the stored form of the messages before the first change", async () => {
@@ -109,7 +108,7 @@ describe("blob-backed agent run checkpoints", () => {
         typeof persistBlobBackedAgentRunCheckpoint
       >[0]["previousCheckpoint"],
     ) =>
-      resultValue(
+      (
         await persistBlobBackedAgentRunCheckpoint({
           handle,
           journal,
@@ -125,8 +124,8 @@ describe("blob-backed agent run checkpoints", () => {
           blobStore,
           transcriptStore,
           retainedRequestDeliveries: [],
-        }),
-      );
+        })
+      ).unwrap();
     const result = (toolCallId: string): ModelMessage => ({
       role: "tool",
       content: [
@@ -150,7 +149,7 @@ describe("blob-backed agent run checkpoints", () => {
     const question: ModelMessage = { role: "user", content: "question" };
 
     const before = [question, call, result("second")];
-    const saved = await persist(resultValue(journal.openRun(owner)), before);
+    const saved = await persist(journal.openRun(owner).unwrap(), before);
     const after = [question, call, result("first"), result("second")];
     const next = await persist(saved.handle, after, {
       providerMessages: before,
@@ -162,13 +161,13 @@ describe("blob-backed agent run checkpoints", () => {
     expect(next.messages).toHaveLength(4);
     journal.close();
     transcriptStore.close();
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("uploads local reads alongside remembered ingress images", async () => {
     const { blobStore, transcriptStore, owner, journal, identityProjection } =
       await checkpointFixture();
-    const handle = resultValue(journal.openRun(owner));
+    const handle = journal.openRun(owner).unwrap();
     const uri = "resource://r1_00000000000000000000000000000001" as const;
     const ingressBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
     const providerMessages = [
@@ -189,7 +188,7 @@ describe("blob-backed agent run checkpoints", () => {
         content: [{ type: "resource", uri, filename: "image.png", mediaType: "image/png" }],
       },
     ] satisfies StoredMessageV1[];
-    resultValue(identityProjection.remember(providerMessages, storedMessages));
+    identityProjection.remember(providerMessages, storedMessages).unwrap();
     const agentClone = providerMessages.map((message): ModelMessage => ({
       ...message,
       content: message.content.map((part) => ({ ...part })),
@@ -201,7 +200,7 @@ describe("blob-backed agent run checkpoints", () => {
       bytes: Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1]),
     });
 
-    const persisted = resultValue(
+    const persisted = (
       await persistBlobBackedAgentRunCheckpoint({
         handle,
         journal,
@@ -210,20 +209,20 @@ describe("blob-backed agent run checkpoints", () => {
         blobStore,
         transcriptStore,
         retainedRequestDeliveries: [],
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(persisted.messages[0]).toEqual(storedMessages[0]);
     expect(storedBlobs(persisted.messages)).toHaveLength(1);
     journal.close();
     transcriptStore.close();
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("stores URL read bytes as a blob and restores them without refetching", async () => {
     const { blobStore, transcriptStore, owner, journal, identityProjection } =
       await checkpointFixture();
-    const handle = resultValue(journal.openRun(owner));
+    const handle = journal.openRun(owner).unwrap();
     const bytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
     const messages = localImageRead({
       toolCallId: "read-url-image",
@@ -232,7 +231,7 @@ describe("blob-backed agent run checkpoints", () => {
       bytes,
     });
 
-    const persisted = resultValue(
+    const persisted = (
       await persistBlobBackedAgentRunCheckpoint({
         handle,
         journal,
@@ -241,29 +240,29 @@ describe("blob-backed agent run checkpoints", () => {
         blobStore,
         transcriptStore,
         retainedRequestDeliveries: [],
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(storedBlobs(persisted.messages)).toHaveLength(1);
     expect(JSON.stringify(persisted.messages)).not.toContain(Buffer.from(bytes).toString("base64"));
     expect(
-      resultValue(
+      (
         await materializeStoredMessagesV1({
           messages: persisted.messages,
           blobStore,
-        }),
-      ),
+        })
+      ).unwrap(),
     ).toEqual(messages);
 
     journal.close();
     transcriptStore.close();
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("uploads local reads and keeps every blob reachable from the cumulative checkpoint", async () => {
     const { transcriptDbPath, blobStore, transcriptStore, owner, journal, identityProjection } =
       await checkpointFixture();
-    let handle = resultValue(journal.openRun(owner));
+    let handle = journal.openRun(owner).unwrap();
     const image1Bytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1]);
     const image1 = localImageRead({
       toolCallId: "read-image-1",
@@ -271,7 +270,7 @@ describe("blob-backed agent run checkpoints", () => {
       filename: "image1.png",
       bytes: image1Bytes,
     });
-    const first = resultValue(
+    const first = (
       await persistBlobBackedAgentRunCheckpoint({
         handle,
         journal,
@@ -280,8 +279,8 @@ describe("blob-backed agent run checkpoints", () => {
         blobStore,
         transcriptStore,
         retainedRequestDeliveries: [],
-      }),
-    );
+      })
+    ).unwrap();
     handle = first.handle;
 
     const image2Bytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 2]);
@@ -291,7 +290,7 @@ describe("blob-backed agent run checkpoints", () => {
       filename: "image2.png",
       bytes: image2Bytes,
     });
-    const second = resultValue(
+    const second = (
       await persistBlobBackedAgentRunCheckpoint({
         handle,
         journal,
@@ -304,13 +303,13 @@ describe("blob-backed agent run checkpoints", () => {
         blobStore,
         transcriptStore,
         retainedRequestDeliveries: [],
-      }),
-    );
+      })
+    ).unwrap();
     expect(second.cleanupError).toBeUndefined();
     expect(second.advanced).toBe(true);
     expect(second.messages.slice(0, image1.length)).toEqual([...first.messages]);
 
-    const repeated = resultValue(
+    const repeated = (
       await persistBlobBackedAgentRunCheckpoint({
         handle: second.handle,
         journal,
@@ -324,23 +323,23 @@ describe("blob-backed agent run checkpoints", () => {
         blobStore,
         transcriptStore,
         retainedRequestDeliveries: [],
-      }),
-    );
+      })
+    ).unwrap();
     expect(repeated.advanced).toBe(false);
 
-    const loaded = resultValue(journal.loadRecoveryHeads());
+    const loaded = journal.loadRecoveryHeads().unwrap();
     expect(loaded.heads).toHaveLength(1);
     const checkpoint = loaded.heads[0]?.checkpoint;
     expect(checkpoint).toBeDefined();
     expect([...(loaded.heads[0]?.previousCheckpoint?.messages ?? [])]).toEqual([...first.messages]);
     expect(JSON.stringify(checkpoint)).not.toContain(Buffer.from(image1Bytes).toString("base64"));
     expect(JSON.stringify(checkpoint)).not.toContain(Buffer.from(image2Bytes).toString("base64"));
-    const replayed = resultValue(
+    const replayed = (
       await materializeStoredMessagesV1({
         messages: checkpoint!.messages,
         blobStore,
-      }),
-    );
+      })
+    ).unwrap();
     expect(replayed).toEqual([...image1, ...image2]);
 
     const latestBlobs = storedBlobs(checkpoint!.messages);
@@ -349,7 +348,7 @@ describe("blob-backed agent run checkpoints", () => {
     );
     const latestOnlyBlob = latestBlobs.find((blob) => !previousBlobs.has(blob.objectId));
     expect(latestOnlyBlob).toBeDefined();
-    resultValue(await blobStore.delete(latestOnlyBlob!));
+    (await blobStore.delete(latestOnlyBlob!)).unwrap();
     expect(
       (
         await materializeStoredMessagesV1({
@@ -359,12 +358,12 @@ describe("blob-backed agent run checkpoints", () => {
       ).match({ ok: () => "ok", err: () => "error" }),
     ).toBe("error");
     expect(
-      resultValue(
+      (
         await materializeStoredMessagesV1({
           messages: loaded.heads[0]!.previousCheckpoint!.messages,
           blobStore,
-        }),
-      ),
+        })
+      ).unwrap(),
     ).toEqual(image1);
 
     const inspection = new Database(transcriptDbPath);
@@ -381,20 +380,20 @@ describe("blob-backed agent run checkpoints", () => {
 
     journal.close();
     transcriptStore.close();
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("keeps the previous checkpoint across projection, pin, write, and cleanup failures", async () => {
     const { transcriptDbPath, blobStore, transcriptStore, owner, journal, identityProjection } =
       await checkpointFixture();
-    let handle = resultValue(journal.openRun(owner));
+    let handle = journal.openRun(owner).unwrap();
     const image1 = localImageRead({
       toolCallId: "read-image-1",
       path: "/tmp/image1.png",
       filename: "image1.png",
       bytes: Uint8Array.from([1]),
     });
-    const first = resultValue(
+    const first = (
       await persistBlobBackedAgentRunCheckpoint({
         handle,
         journal,
@@ -403,8 +402,8 @@ describe("blob-backed agent run checkpoints", () => {
         blobStore,
         transcriptStore,
         retainedRequestDeliveries: [],
-      }),
-    );
+      })
+    ).unwrap();
     handle = first.handle;
 
     const nonReadBinary = localImageRead({
@@ -427,7 +426,7 @@ describe("blob-backed agent run checkpoints", () => {
     expect(rejectedProjection.match({ ok: () => null, err: (error) => error._tag })).toBe(
       "AgentRunCheckpointPreparationFailed",
     );
-    expect(resultValue(journal.loadRecoveryHeads()).heads[0]?.checkpoint?.messages).toEqual([
+    expect(journal.loadRecoveryHeads().unwrap().heads[0]?.checkpoint?.messages).toEqual([
       ...first.messages,
     ]);
 
@@ -454,7 +453,7 @@ describe("blob-backed agent run checkpoints", () => {
     expect(rejectedPin.match({ ok: () => null, err: (error) => error._tag })).toBe(
       "AgentRunCheckpointPreparationFailed",
     );
-    expect(resultValue(journal.loadRecoveryHeads()).heads[0]?.handle).toEqual(handle);
+    expect(journal.loadRecoveryHeads().unwrap().heads[0]?.handle).toEqual(handle);
 
     const rejectedWrite = await persistBlobBackedAgentRunCheckpoint({
       handle,
@@ -476,7 +475,7 @@ describe("blob-backed agent run checkpoints", () => {
     expect(rejectedWrite.match({ ok: () => null, err: (error) => error._tag })).toBe(
       "AgentRunJournalConflict",
     );
-    expect(resultValue(journal.loadRecoveryHeads()).heads[0]?.handle).toEqual(handle);
+    expect(journal.loadRecoveryHeads().unwrap().heads[0]?.handle).toEqual(handle);
     const inspection = new Database(transcriptDbPath, { readonly: true });
     expect(
       inspection
@@ -513,7 +512,7 @@ describe("blob-backed agent run checkpoints", () => {
     expect(rejectedWriteAndRollback.match({ ok: () => null, err: (error) => error._tag })).toBe(
       "AgentRunCheckpointOwnershipRollbackFailed",
     );
-    const cleanupDeferred = resultValue(
+    const cleanupDeferred = (
       await persistBlobBackedAgentRunCheckpoint({
         handle,
         journal,
@@ -523,18 +522,18 @@ describe("blob-backed agent run checkpoints", () => {
         blobStore,
         transcriptStore,
         retainedRequestDeliveries: [],
-      }),
-    );
+      })
+    ).unwrap();
     transcriptStore.replaceAgentRunCheckpointBlobs = originalReplace;
     expect(cleanupDeferred.cleanupError?.name).toBe("CoreOwnedBlobIntegrityError");
-    const latest = resultValue(journal.loadRecoveryHeads()).heads[0]?.checkpoint;
+    const latest = journal.loadRecoveryHeads().unwrap().heads[0]?.checkpoint;
     expect(latest).toBeDefined();
     expect(
-      resultValue(await materializeStoredMessagesV1({ messages: latest!.messages, blobStore })),
+      (await materializeStoredMessagesV1({ messages: latest!.messages, blobStore })).unwrap(),
     ).toEqual([...image1, ...image2]);
 
     journal.close();
     transcriptStore.close();
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 });

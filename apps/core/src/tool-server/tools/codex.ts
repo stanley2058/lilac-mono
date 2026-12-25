@@ -225,35 +225,32 @@ export class Codex extends DefinedServerTool {
 
   private async status(): Promise<ServerToolResult> {
     const loaded = await this.dependencies.readTokens();
-    return loaded.match<() => ServerToolResult>({
-      ok:
-        ({ value: tokens }) =>
-        () =>
-          Result.ok({
-            configured: tokens !== null,
+    if (loaded.isErr()) {
+      const error = loaded.error;
+      if (Panic.is(error)) return preserveToolPanic(error);
+      switch (error._tag) {
+        case "CodexTokensReadFailed":
+          if (error.operation === "inspect") {
+            return Result.err(codexFailure("unavailable", error.message));
+          }
+          return Result.ok({
+            configured: false,
             storagePath: this.dependencies.storagePath(),
-            expires: tokens?.expires,
-            accountId: tokens?.accountId,
-          }),
-      err: (error) => () => {
-        if (Panic.is(error)) return preserveToolPanic(error);
-        switch (error._tag) {
-          case "CodexTokensReadFailed":
-            if (error.operation === "inspect") {
-              return Result.err(codexFailure("unavailable", error.message));
-            }
-            return Result.ok({
-              configured: false,
-              storagePath: this.dependencies.storagePath(),
-            });
-          case "CodexTokensInvalid":
-            return Result.ok({
-              configured: false,
-              storagePath: this.dependencies.storagePath(),
-            });
-        }
-      },
-    })();
+          });
+        case "CodexTokensInvalid":
+          return Result.ok({
+            configured: false,
+            storagePath: this.dependencies.storagePath(),
+          });
+      }
+    }
+    const { value: tokens } = loaded.value;
+    return Result.ok({
+      configured: tokens !== null,
+      storagePath: this.dependencies.storagePath(),
+      expires: tokens?.expires,
+      accountId: tokens?.accountId,
+    });
   }
 
   private async logout(): Promise<ServerToolResult> {
@@ -266,14 +263,12 @@ export class Codex extends DefinedServerTool {
             pending = null;
             await login?.close();
             const cleared = await this.dependencies.clearTokens();
-            return cleared.match<() => ServerToolResult>({
-              ok: () => () =>
-                Result.ok({ ok: true as const, storagePath: this.dependencies.storagePath() }),
-              err: (error) => () => {
-                if (Panic.is(error)) return preserveToolPanic(error);
-                return Result.err(codexFailure("unavailable", error.message));
-              },
-            })();
+            if (cleared.isErr()) {
+              const error = cleared.error;
+              if (Panic.is(error)) return preserveToolPanic(error);
+              return Result.err(codexFailure("unavailable", error.message));
+            }
+            return Result.ok({ ok: true as const, storagePath: this.dependencies.storagePath() });
           }),
         fallback: CODEX_FAILURE_FALLBACK,
         mapError: (cause) => codexFailure("unavailable", cause.message),

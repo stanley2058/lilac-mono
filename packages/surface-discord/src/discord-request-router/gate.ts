@@ -7,7 +7,6 @@ import {
   extractAiErrorLogDetails,
   resolveModelSlotResult,
   type CoreConfig,
-  type ResolvedModelSlot,
 } from "@stanley2058/lilac-utils";
 import type { Logger } from "@stanley2058/simple-module-logger";
 import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
@@ -82,29 +81,19 @@ export async function shouldForwardByGate(params: {
   const executed = await Result.tryPromise({
     try: async (): Promise<RouterGateDecision> => {
       const resolution = resolveModelSlotResult(params.cfg, "fast");
-      const resolved = resolution.match<() => ResolvedModelSlot | null>({
-        ok: (value) => () => value,
-        err: (error) => () => {
-          switch (error._tag) {
-            case "ModelResolutionFailed": {
-              const failOpen = params.input.context?.mode === "direct-reply-mention-disambiguation";
-              params.logger.error(
-                "router gate model resolution failed",
-                formatBridgeTaggedErrorForLog(error, {
-                  sessionId: params.input.sessionId,
-                  mode: params.input.context?.mode ?? "active-batch",
-                  failOpen,
-                }),
-              );
-              return null;
-            }
-          }
-        },
-      })();
-      if (!resolved) {
+      if (resolution.isErr()) {
         const failOpen = params.input.context?.mode === "direct-reply-mention-disambiguation";
+        params.logger.error(
+          "router gate model resolution failed",
+          formatBridgeTaggedErrorForLog(resolution.error, {
+            sessionId: params.input.sessionId,
+            mode: params.input.context?.mode ?? "active-batch",
+            failOpen,
+          }),
+        );
         return { forward: failOpen, reason: failOpen ? "error-fail-open" : "error" };
       }
+      const resolved = resolution.value;
 
       const prompt = (() => {
         if (params.input.context?.mode === "direct-reply-mention-disambiguation") {
@@ -202,27 +191,25 @@ export async function shouldForwardByGate(params: {
     catch: captureError,
   });
   clearTimeout(timeout);
-  return executed.match({
-    ok: (decision) => () => decision,
-    err: (cause) => () => {
-      const failOpen = params.input.context?.mode === "direct-reply-mention-disambiguation";
-      const failure = new RouterGateExecutionFailed({
-        cause,
-        message: "Router gate execution failed",
-      });
-      params.logger.error(
-        "router gate error",
-        formatBridgeTaggedErrorForLog(failure, {
-          sessionId: params.input.sessionId,
-          mode: params.input.context?.mode ?? "active-batch",
-          failOpen,
-          ...extractAiErrorLogDetails(cause),
-        }),
-      );
-      return {
-        forward: failOpen,
-        reason: failOpen ? "error-fail-open" : "error",
-      };
-    },
-  })();
+  if (executed.isErr()) {
+    const failOpen = params.input.context?.mode === "direct-reply-mention-disambiguation";
+    const failure = new RouterGateExecutionFailed({
+      cause: executed.error,
+      message: "Router gate execution failed",
+    });
+    params.logger.error(
+      "router gate error",
+      formatBridgeTaggedErrorForLog(failure, {
+        sessionId: params.input.sessionId,
+        mode: params.input.context?.mode ?? "active-batch",
+        failOpen,
+        ...extractAiErrorLogDetails(executed.error),
+      }),
+    );
+    return {
+      forward: failOpen,
+      reason: failOpen ? "error-fail-open" : "error",
+    };
+  }
+  return executed.value;
 }

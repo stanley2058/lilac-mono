@@ -1,14 +1,5 @@
 import type { Result } from "better-result";
 
-export function success<T, E>(result: Result<T, E>): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
 export function failure<T, E>(result: Result<T, E>): E {
   return result.match({
     ok: () => {

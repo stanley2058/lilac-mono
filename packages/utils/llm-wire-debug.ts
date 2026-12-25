@@ -162,7 +162,7 @@ function captureWireDebugSnapshot(value: unknown, maxBytes: number): unknown {
     if (isPanic(captured.error.cause)) throw captured.error.cause;
     return "<unserializable>";
   }
-  return captured.match({ ok: (snapshot) => snapshot, err: () => "<unserializable>" });
+  return captured.value;
 }
 
 function warnSafely(

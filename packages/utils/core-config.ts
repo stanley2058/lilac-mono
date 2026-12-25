@@ -4,13 +4,7 @@ import fs from "node:fs/promises";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import { env } from "./env";
-import {
-  capturePromiseResult,
-  captureResultOutcome,
-  errorMessage,
-  isPanic,
-  settleSyncResult,
-} from "./runtime-utils";
+import { errorMessage, settlePromiseResult, settleSyncResult } from "./runtime-utils";
 import { createLogger } from "./logging";
 import { formatModelProviderOptionWarning } from "./model-provider-option-validation";
 import { configureOpenAICompatibleServers } from "./openai-compatible-servers";
@@ -266,19 +260,19 @@ export async function getCoreConfig(options?: { forceReload?: boolean }): Promis
   const filePath = resolveCoreConfigPath();
 
   if (!forceReload && cached) {
-    const inspected = await capturePromiseResult(async () => ({
+    const inspected = await settlePromiseResult(async () => ({
       stat: await Bun.file(filePath).stat(),
       promptSig: await promptWorkspaceSignature(),
     }));
-    const inspectOutcome = captureResultOutcome(inspected);
-    if (!inspectOutcome.ok && isPanic(inspectOutcome.error)) throw inspectOutcome.error;
-    const cacheMatches =
-      inspectOutcome.ok &&
-      cachedFingerprint !== null &&
-      configFileFingerprint(inspectOutcome.value.stat) === cachedFingerprint &&
-      cachedPromptFingerprint !== null &&
-      inspectOutcome.value.promptSig.fingerprint === cachedPromptFingerprint;
-    if (cacheMatches) return cached;
+    if (inspected.kind === "panic") throw inspected.panic;
+    if (inspected.kind === "value") {
+      const cacheMatches =
+        cachedFingerprint !== null &&
+        configFileFingerprint(inspected.value.stat) === cachedFingerprint &&
+        cachedPromptFingerprint !== null &&
+        inspected.value.promptSig.fingerprint === cachedPromptFingerprint;
+      if (cacheMatches) return cached;
+    }
   }
 
   const beforeStat = configFileFingerprint(await Bun.file(filePath).stat());
@@ -306,15 +300,13 @@ export async function getCoreConfig(options?: { forceReload?: boolean }): Promis
 
   configureOpenAICompatibleServers(nextCfg.models.providers?.openaiCompatible ?? {});
   cached = nextCfg;
-  const stat = await capturePromiseResult(() => Bun.file(filePath).stat());
-  const statOutcome = captureResultOutcome(stat);
-  if (!statOutcome.ok && isPanic(statOutcome.error)) throw statOutcome.error;
-  cachedFingerprint = statOutcome.ok ? configFileFingerprint(statOutcome.value) : null;
+  const stat = await settlePromiseResult(() => Bun.file(filePath).stat());
+  if (stat.kind === "panic") throw stat.panic;
+  cachedFingerprint = stat.kind === "value" ? configFileFingerprint(stat.value) : null;
 
-  const signature = await capturePromiseResult(() => promptWorkspaceSignature());
-  const signatureOutcome = captureResultOutcome(signature);
-  if (!signatureOutcome.ok && isPanic(signatureOutcome.error)) throw signatureOutcome.error;
-  cachedPromptFingerprint = signatureOutcome.ok ? signatureOutcome.value.fingerprint : null;
+  const signature = await settlePromiseResult(() => promptWorkspaceSignature());
+  if (signature.kind === "panic") throw signature.panic;
+  cachedPromptFingerprint = signature.kind === "value" ? signature.value.fingerprint : null;
 
   if (cachedFingerprint !== beforeStat || cachedPromptFingerprint !== beforePrompts) {
     cachedFingerprint = null;

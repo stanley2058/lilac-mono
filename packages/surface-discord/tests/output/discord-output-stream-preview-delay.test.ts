@@ -9,7 +9,6 @@ import {
   embedDescriptionsFromOptions,
   hasFiles,
   makeAttachment,
-  resultValue,
   createTestOutput,
 } from "./discord-output-stream-fixture";
 
@@ -48,7 +47,7 @@ function delayedOutput(
     },
     ...overrides,
   });
-  const push = async (part: SurfaceOutputPart) => resultValue(await out.push(part));
+  const push = async (part: SurfaceOutputPart) => (await out.push(part)).unwrap();
   const delaysInSeconds = () => timers.map((timer) => Math.round(timer.delayMs / 1_000));
   return { ...discord, out, push, timers, delaysInSeconds };
 }
@@ -63,7 +62,7 @@ describe.concurrent("preview delay", () => {
 
     await push(tool);
     await push({ type: "text.delta", delta: "Done.", phase: "final_answer" });
-    const result = resultValue(await out.finish());
+    const result = (await out.finish()).unwrap();
 
     expect(operations.map((op) => [op.kind, contentFromOptions(op.options)])).toEqual([
       ["send", "Done."],
@@ -109,7 +108,7 @@ describe.concurrent("preview delay", () => {
     timers[0]!.fire();
     await push(commentary);
     await push({ type: "text.delta", delta: "Done.", phase: "final_answer" });
-    resultValue(await out.finish());
+    (await out.finish()).unwrap();
 
     const sends = operations.filter((op) => op.kind === "send");
     expect(sends.map((op) => flagsOf(op.options))).toEqual([
@@ -156,7 +155,7 @@ describe.concurrent("preview delay", () => {
     ]);
     expect(recovered.timers).toEqual([]);
     await recovered.push({ type: "text.delta", delta: "Done." });
-    resultValue(await recovered.out.finish());
+    (await recovered.out.finish()).unwrap();
     expect(deletedMessageIds).toEqual([createdMessageIds[0]!]);
   });
 
@@ -286,7 +285,7 @@ describe.concurrent("preview delay", () => {
     });
     await push({ type: "text.delta", delta: "Done.", phase: "final_answer" });
 
-    resultValue(await out.finish());
+    (await out.finish()).unwrap();
 
     expect(createdMessageIds).toHaveLength(2);
     expect(deletedMessageIds).toEqual([createdMessageIds[0]!]);
@@ -298,6 +297,6 @@ describe.concurrent("preview delay", () => {
     await push({ type: "text.delta", delta: "Hello" });
 
     expect(operations.map((op) => [op.kind, flagsOf(op.options)])).toEqual([["send", undefined]]);
-    resultValue(await out.finish());
+    (await out.finish()).unwrap();
   });
 });

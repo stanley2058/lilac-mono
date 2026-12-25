@@ -5,7 +5,6 @@ import { parseCoreConfigV3ToUniversal } from "@stanley2058/lilac-utils";
 import { startHeartbeatServiceResult } from "../../src/heartbeat/heartbeat-service";
 import {
   createRealCoreBusFixture,
-  requireBusOk,
   withBusDeadline,
 } from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
 
@@ -25,7 +24,7 @@ describe("heartbeat through the production Redis bus", () => {
     });
     const received: CmdRequestMessageData[] = [];
     const arrivals = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-    const subscription = requireBusOk(
+    const subscription = (
       await fixture.bus.subscribeTopic(
         "cmd.request",
         { mode: "fanout", subscriptionId: "heartbeat-observer" },
@@ -35,9 +34,9 @@ describe("heartbeat through the production Redis bus", () => {
           return Result.ok(undefined);
         },
         () => "commit",
-      ),
-    );
-    const service = requireBusOk(
+      )
+    ).unwrap();
+    const service = (
       await startHeartbeatServiceResult({
         bus: fixture.bus,
         subscriptionId: "heartbeat",
@@ -46,26 +45,26 @@ describe("heartbeat through the production Redis bus", () => {
         reportFatalError: (error) => {
           throw error;
         },
-      }),
-    );
+      })
+    ).unwrap();
     const lifecycle = async (
       requestId: string,
       sessionId: string,
       state: "running" | "resolved",
     ) => {
-      const published = requireBusOk(
+      const published = (
         await fixture.bus.publish(
           lilacEventTypes.EvtRequestLifecycleChanged,
           { state, ts: now },
           { headers: { request_id: requestId, session_id: sessionId, request_client: "unknown" } },
-        ),
-      );
+        )
+      ).unwrap();
       await fixture.waitForCommit(published.id);
     };
     const requests = async () =>
-      requireBusOk(
-        await fixture.bus.fetchTopic("cmd.request", { offset: { type: "begin" }, limit: 10 }),
-      ).messages;
+      (
+        await fixture.bus.fetchTopic("cmd.request", { offset: { type: "begin" }, limit: 10 })
+      ).unwrap().messages;
     try {
       await lifecycle("external", "discord-channel", "running");
       await service.tick("interval");
@@ -80,7 +79,7 @@ describe("heartbeat through the production Redis bus", () => {
         origin: { kind: "heartbeat", reason: "retry" },
       });
       expect(
-        requireBusOk(fixture.store.load(received[0]!.requestDeliveryId)).publication?.streamId,
+        fixture.store.load(received[0]!.requestDeliveryId).unwrap().publication?.streamId,
       ).toBeString();
       await service.tick("interval");
       expect(await requests()).toHaveLength(1);
@@ -98,8 +97,8 @@ describe("heartbeat through the production Redis bus", () => {
     } finally {
       const stopped = await service.stopOutcome();
       if (stopped.kind === "panic") throw stopped.panic;
-      requireBusOk(stopped.result);
-      requireBusOk(await subscription.stop());
+      stopped.result.unwrap();
+      (await subscription.stop()).unwrap();
       await fixture.close();
     }
   });

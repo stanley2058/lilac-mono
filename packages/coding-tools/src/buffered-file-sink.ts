@@ -1,12 +1,11 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import fs, { type FileHandle } from "node:fs/promises";
 import { Panic, Result, type Result as ResultType } from "better-result";
-
-import { adaptCodingToolResultToHost } from "./host-compatibility";
 
 const DEFAULT_BLOCK_BYTES = 64 * 1024;
 
 function signalBufferedFileSinkHost(error: Error): never {
-  return adaptCodingToolResultToHost(Result.err<never, Error>(error));
+  return adaptToolResultToHost(Result.err<never, Error>(error));
 }
 
 async function continueBufferedSinkQueue(operation: Promise<unknown>): Promise<void> {
@@ -32,7 +31,7 @@ function captureBufferedSinkFailure(cause: unknown): BufferedSinkFailureSettleme
       try: (): Panic | undefined => (Panic.is(cause) ? cause : undefined),
       catch: () => undefined,
     });
-    const panic = inspected.match({ ok: (value) => value, err: () => undefined });
+    const panic = inspected.unwrapOr(undefined);
     if (panic) return { kind: "panic", panic };
     const error = Result.try({
       try: () => (cause instanceof Error ? cause : new Error("Opaque buffered file sink failure")),
@@ -46,20 +45,6 @@ function settleBufferedSinkCapture<T>(
   result: ResultType<T, BufferedSinkFailureSettlement>,
 ): ResultType<T, CapturedBufferedSinkFailure> {
   return result.mapError((settle) => settle());
-}
-
-function bufferedSinkOutcome<T>(
-  result: ReturnType<typeof Result.try<T, CapturedBufferedSinkFailure>>,
-):
-  | { readonly kind: "ok"; readonly value: T }
-  | { readonly kind: "error"; readonly error: CapturedBufferedSinkFailure } {
-  return result.match<
-    | { readonly kind: "ok"; readonly value: T }
-    | { readonly kind: "error"; readonly error: CapturedBufferedSinkFailure }
-  >({
-    ok: (value) => ({ kind: "ok", value }),
-    err: (error) => ({ kind: "error", error }),
-  });
 }
 
 function bufferedSinkError(failure: CapturedBufferedSinkFailure): Error {
@@ -102,12 +87,11 @@ export class BufferedFileSink {
         catch: captureBufferedSinkFailure,
       }),
     );
-    const outcome = bufferedSinkOutcome(opened);
-    if (outcome.kind === "error") {
+    if (opened.isErr()) {
       await continueBufferedSinkQueue(handle.close());
-      throw outcome.error.kind === "panic" ? outcome.error.panic : outcome.error.error;
+      throw bufferedSinkError(opened.error);
     }
-    return outcome.value;
+    return opened.value;
   }
 
   async write(chunk: Uint8Array | string): Promise<void> {
@@ -147,13 +131,11 @@ export class BufferedFileSink {
           catch: captureBufferedSinkFailure,
         }),
       );
-      const closeFailure = closed.match({ ok: () => undefined, err: (failure) => failure });
-      if (closeFailure) {
-        return signalBufferedFileSinkHost(bufferedSinkError(closeFailure));
+      if (closed.isErr()) {
+        return signalBufferedFileSinkHost(bufferedSinkError(closed.error));
       }
-      const flushFailure = flushed.match({ ok: () => undefined, err: (failure) => failure });
-      if (flushFailure) {
-        return signalBufferedFileSinkHost(bufferedSinkError(flushFailure));
+      if (flushed.isErr()) {
+        return signalBufferedFileSinkHost(bufferedSinkError(flushed.error));
       }
     });
     this.terminalPromise = operation;

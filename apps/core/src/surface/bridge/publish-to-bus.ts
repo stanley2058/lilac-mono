@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import type {
   EventPublishContractInvalid,
@@ -19,7 +20,6 @@ import {
 } from "./adapter-event-projection";
 import { toBusDiscordCommandInvokedData } from "@stanley2058/lilac-surface-discord/discord-command-projection";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
-import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import {
   formatBridgeLogContext,
   formatBridgeTaggedErrorForLog,
@@ -67,13 +67,12 @@ export async function bridgeAdapterToBus(params: {
     published: ResultType<T, EventPublishContractInvalid | EventPublishTransportFailed>,
     context: Omit<Parameters<typeof logPublish>[0], "errorClass" | "ok">,
   ): void => {
-    published.match({
-      err: (error) => () => {
-        logPublish({ ...context, ok: false, errorClass: error._tag });
-        adaptEventPublishResultToHost(published);
-      },
-      ok: () => () => logPublish({ ...context, ok: true }),
-    })();
+    if (published.isErr()) {
+      logPublish({ ...context, ok: false, errorClass: published.error._tag });
+      adaptToolResultToHost(published);
+    } else {
+      logPublish({ ...context, ok: true });
+    }
   };
 
   return await eventSource.subscribe(async (evt: AdapterEvent) => {
@@ -124,31 +123,29 @@ export async function bridgeAdapterToBus(params: {
                 channelId: evt.messageRef.channelId,
                 messageId: evt.messageRef.messageId,
               });
-              unlinkResult?.match({
-                err: (error) => () =>
-                  logger.warn(
-                    "failed to unlink deleted surface message",
-                    formatBridgeTaggedErrorForLog(error, {
-                      platform: evt.messageRef.platform,
-                      channelId: evt.messageRef.channelId,
-                      messageId: evt.messageRef.messageId,
-                    }),
-                  ),
-                ok: (value) => () => {
-                  if (value.checkpointDeleted) {
-                    logger.info(
-                      "compaction checkpoint deleted",
-                      formatBridgeLogContext({
-                        requestId: value.requestId,
-                        platform: evt.messageRef.platform,
-                        channelId: evt.messageRef.channelId,
-                        messageId: evt.messageRef.messageId,
-                        reason: "last_surface_link_deleted",
-                      }),
-                    );
-                  }
-                },
-              })();
+              if (!unlinkResult) return;
+              if (unlinkResult.isErr()) {
+                logger.warn(
+                  "failed to unlink deleted surface message",
+                  formatBridgeTaggedErrorForLog(unlinkResult.error, {
+                    platform: evt.messageRef.platform,
+                    channelId: evt.messageRef.channelId,
+                    messageId: evt.messageRef.messageId,
+                  }),
+                );
+                return;
+              }
+              if (!unlinkResult.value.checkpointDeleted) return;
+              logger.info(
+                "compaction checkpoint deleted",
+                formatBridgeLogContext({
+                  requestId: unlinkResult.value.requestId,
+                  platform: evt.messageRef.platform,
+                  channelId: evt.messageRef.channelId,
+                  messageId: evt.messageRef.messageId,
+                  reason: "last_surface_link_deleted",
+                }),
+              );
             },
             catch: captureError,
           });
@@ -283,7 +280,7 @@ export async function bridgeAdapterToBus(params: {
       }
 
       case "adapter.action.invoked": {
-        adaptEventPublishResultToHost(
+        adaptToolResultToHost(
           await bus.publish(lilacEventTypes.EvtAdapterActionInvoked, {
             actionId: evt.actionId,
             platform: evt.platform,

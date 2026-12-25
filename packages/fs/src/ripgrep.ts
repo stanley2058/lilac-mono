@@ -1,9 +1,4 @@
-import {
-  spawn,
-  type ChildProcessByStdio,
-  type ChildProcessWithoutNullStreams,
-} from "node:child_process";
-import type { Readable } from "node:stream";
+import { spawn } from "node:child_process";
 
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
@@ -100,15 +95,11 @@ export function decodeRipgrepMatchLine(
     try: () => JSON.parse(line) as unknown,
     catch: (cause) => ({ cause }),
   });
-  const outcome = decoded.match<{ readonly value: unknown } | { readonly cause: unknown }>({
-    ok: (value) => ({ value }),
-    err: ({ cause }) => ({ cause }),
-  });
-  if ("cause" in outcome && Panic.is(outcome.cause)) throw outcome.cause;
-  if ("cause" in outcome) {
+  if (decoded.isErr()) {
+    if (Panic.is(decoded.error.cause)) throw decoded.error.cause;
     return Result.err(new RipgrepLineMalformed({ message: "ripgrep emitted malformed JSON" }));
   }
-  const event = outcome.value;
+  const event = decoded.value;
   const parsed = ripgrepMatchEventSchema.safeParse(event);
   if (!parsed.success) {
     const nonMatch = ripgrepNonMatchEventSchema.safeParse(event);
@@ -159,30 +150,19 @@ export async function ripgrep(
     },
     catch: (cause) => ({ cause }),
   });
-  const spawnOutcome = spawned.match<
-    | {
-        readonly child:
-          | ChildProcessByStdio<null, Readable, Readable>
-          | ChildProcessWithoutNullStreams;
-      }
-    | { readonly cause: unknown }
-  >({
-    ok: (child) => ({ child }),
-    err: ({ cause }) => ({ cause }),
-  });
-  if ("cause" in spawnOutcome && Panic.is(spawnOutcome.cause)) throw spawnOutcome.cause;
-  if ("cause" in spawnOutcome) {
+  if (spawned.isErr()) {
+    if (Panic.is(spawned.error.cause)) throw spawned.error.cause;
     return Result.err(
       new RipgrepExecutionFailed({
         code: null,
         message:
-          spawnOutcome.cause instanceof Error
-            ? spawnOutcome.cause.message
+          spawned.error.cause instanceof Error
+            ? spawned.error.cause.message
             : "Failed to start ripgrep",
       }),
     );
   }
-  const child = spawnOutcome.child;
+  const child = spawned.value;
 
   return await new Promise<ResultType<RipgrepResult, RipgrepError>>((resolve) => {
     const matches: GrepMatch[] = [];
@@ -240,23 +220,19 @@ export async function ripgrep(
       }
 
       const parsed = decodeRipgrepMatchLine(line);
-      const handle = parsed.match<() => void>({
-        err: (error) => () => {
-          outputFailed = true;
-          child.kill("SIGTERM");
-          child.stdout.destroy();
-          settle(Result.err(error));
-        },
-        ok: (match) => () => {
-          if (match === null) {
-            completed ||= line.includes('"type":"summary"');
-            return;
-          }
-          matches.push(match);
-          if (matches.length > limit) stopAtLimit();
-        },
-      });
-      handle();
+      if (parsed.isErr()) {
+        outputFailed = true;
+        child.kill("SIGTERM");
+        child.stdout.destroy();
+        settle(Result.err(parsed.error));
+      } else {
+        if (parsed.value === null) {
+          completed ||= line.includes('"type":"summary"');
+          return;
+        }
+        matches.push(parsed.value);
+        if (matches.length > limit) stopAtLimit();
+      }
     };
 
     const collectLine = (chunk: Buffer) => {
@@ -362,19 +338,10 @@ export async function grepText(
     cwd: process.cwd(),
     input: content,
   });
-  const outcome = result.match<
-    | { readonly ok: true; readonly value: RipgrepResult }
-    | { readonly ok: false; readonly error: RipgrepError }
-  >({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-  return outcome.ok
-    ? Result.ok({
-        ...outcome.value,
-        matches: outcome.value.matches.map((match) => ({ ...match, file: reportedPath })),
-      })
-    : Result.err(outcome.error);
+  return result.map((found) => ({
+    ...found,
+    matches: found.matches.map((match) => ({ ...match, file: reportedPath })),
+  }));
 }
 
 function argsForRipgrep(options: {

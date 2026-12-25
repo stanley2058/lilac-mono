@@ -76,15 +76,6 @@ const unusedEvidenceBlobStore: Pick<BlobStore, "startUpload"> = {
   },
 };
 
-function resultValue<T, TError extends Error>(result: ResultType<T, TError>): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
 type RecoveryJoinStore = SqliteRequestDeliveryStore<
   CorePreparedRequestEnvelope,
   CoreAcceptedRequestWork,
@@ -114,17 +105,17 @@ function acceptRecoveryJoinOwner(
     messages: [{ role: "user" as const, content: "recover me" }],
     ...(input.raw === undefined ? {} : { raw: input.raw }),
   };
-  resultValue(
-    store.prepare({
+  store
+    .prepare({
       requestDeliveryId: input.requestDeliveryId,
       requestId: input.requestId,
       envelope: { headers, data },
       inputHandles: [],
       createdAt: 1,
-    }),
-  );
-  resultValue(
-    store.accept({
+    })
+    .unwrap();
+  store
+    .accept({
       requestDeliveryId: input.requestDeliveryId,
       work: {
         requestDeliveryId: input.requestDeliveryId,
@@ -136,8 +127,8 @@ function acceptRecoveryJoinOwner(
       },
       inputReferences: [],
       acceptedAt: 2,
-    }),
-  );
+    })
+    .unwrap();
 }
 
 function createRecoveryJoinStore(dbPath: string): RecoveryJoinStore {
@@ -356,9 +347,9 @@ describe("Core runtime startup", () => {
       ] as const;
       for (const owner of owners) {
         acceptRecoveryJoinOwner(store, owner);
-        resultValue(journal.openRun(owner));
+        journal.openRun(owner).unwrap();
       }
-      const loaded = resultValue(journal.loadRecoveryHeads()).heads;
+      const loaded = journal.loadRecoveryHeads().unwrap().heads;
       const heads = loaded.map((head, index) =>
         index < 2
           ? {
@@ -431,14 +422,14 @@ describe("Core runtime startup", () => {
       };
       acceptRecoveryJoinOwner(store, requestMismatch);
       acceptRecoveryJoinOwner(store, sessionMismatch);
-      resultValue(journal.openRun(requestMismatch));
-      resultValue(
-        journal.openRun({
+      journal.openRun(requestMismatch).unwrap();
+      journal
+        .openRun({
           ...sessionMismatch,
           sessionId: "wrong-session",
-        }),
-      );
-      const loaded = resultValue(journal.loadRecoveryHeads()).heads;
+        })
+        .unwrap();
+      const loaded = journal.loadRecoveryHeads().unwrap().heads;
       const requestMismatchHead = loaded.find(
         (head) => head.handle.runId === requestMismatch.requestDeliveryId,
       );
@@ -461,7 +452,7 @@ describe("Core runtime startup", () => {
       });
 
       expect(joined.heads.size).toBe(0);
-      expect(resultValue(journal.loadRecoveryHeads()).heads).toEqual([]);
+      expect(journal.loadRecoveryHeads().unwrap().heads).toEqual([]);
       expect(notices.map(({ context }) => context.reason)).toEqual([
         "incompatible-identity",
         "incompatible-identity",
@@ -491,17 +482,17 @@ describe("Core runtime startup", () => {
         },
         retainedRequestDeliveryIds: readonly string[],
       ) => {
-        const handle = resultValue(journal.openRun(owner));
-        return resultValue(
-          journal.writeCheckpoint(handle, {
+        const handle = journal.openRun(owner).unwrap();
+        return journal
+          .writeCheckpoint(handle, {
             version: 1,
             messages: [{ role: "user", content: `checkpoint for ${owner.requestId}` }],
             retainedRequestDeliveries: retainedRequestDeliveryIds.map((requestDeliveryId) => ({
               requestDeliveryId,
               outcome: { kind: "completed" },
             })),
-          }),
-        );
+          })
+          .unwrap();
       };
       const acceptControl = (input: {
         readonly requestId: string;
@@ -544,12 +535,12 @@ describe("Core runtime startup", () => {
       const terminalParentHandle = writeRetainedCheckpoint(terminalParent, [
         terminalParentControl.requestDeliveryId,
       ]);
-      resultValue(
-        journal.markTerminal(terminalParentHandle, {
+      journal
+        .markTerminal(terminalParentHandle, {
           outcome: { kind: "completed", code: "terminal-parent-recovered" },
           finalReplayDeadline: 99,
-        }),
-      );
+        })
+        .unwrap();
 
       const missingOwner = {
         requestDeliveryId: crypto.randomUUID(),
@@ -570,14 +561,14 @@ describe("Core runtime startup", () => {
         requestId: terminalOwner.requestId,
         sessionId: terminalOwner.sessionId,
       });
-      resultValue(
-        store.terminalize({
+      store
+        .terminalize({
           requestDeliveryId: terminalControl.requestDeliveryId,
           outcome: { kind: "completed" },
           terminalAt: 3,
           transportCommitRequired: false,
-        }),
-      );
+        })
+        .unwrap();
       invalidOwnerIds.push(terminalOwner.requestDeliveryId);
       writeRetainedCheckpoint(terminalOwner, [terminalControl.requestDeliveryId]);
 
@@ -625,7 +616,7 @@ describe("Core runtime startup", () => {
       ]);
 
       const joined = joinAgentRunRecoveryHeads({
-        heads: resultValue(journal.loadRecoveryHeads()).heads,
+        heads: journal.loadRecoveryHeads().unwrap().heads,
         requestDeliveryStore: store,
         journal,
         workflowAuthority: noWorkflowRecoveryAuthority,
@@ -636,12 +627,17 @@ describe("Core runtime startup", () => {
         new Set([validOwner.requestDeliveryId, terminalParent.requestDeliveryId]),
       );
       expect(
-        new Set(resultValue(journal.loadRecoveryHeads()).heads.map((head) => head.handle.runId)),
+        new Set(
+          journal
+            .loadRecoveryHeads()
+            .unwrap()
+            .heads.map((head) => head.handle.runId),
+        ),
       ).toEqual(new Set([validOwner.requestDeliveryId, terminalParent.requestDeliveryId]));
       expect(notices.map((context) => context.reason)).toEqual(
         invalidOwnerIds.map(() => "invalid-retained-delivery"),
       );
-      expect(resultValue(store.load(unrelatedControl.requestDeliveryId)).state).toBe("accepted");
+      expect(store.load(unrelatedControl.requestDeliveryId).unwrap().state).toBe("accepted");
       expect(joined.heads.has(unrelatedOwner.requestDeliveryId)).toBe(false);
       expect(selectAgentRunAcceptedRecovery(joined, validControl.requestDeliveryId)).toEqual({
         kind: "retained-active",
@@ -681,18 +677,18 @@ describe("Core runtime startup", () => {
         sessionId: "session-terminal",
       };
       acceptRecoveryJoinOwner(store, owner);
-      resultValue(journal.openRun(owner));
-      resultValue(
-        store.terminalize({
+      journal.openRun(owner).unwrap();
+      store
+        .terminalize({
           requestDeliveryId: owner.requestDeliveryId,
           outcome: { kind: "completed" },
           terminalAt: 3,
           transportCommitRequired: false,
-        }),
-      );
+        })
+        .unwrap();
 
       const joined = joinAgentRunRecoveryHeads({
-        heads: resultValue(journal.loadRecoveryHeads()).heads,
+        heads: journal.loadRecoveryHeads().unwrap().heads,
         requestDeliveryStore: store,
         journal,
         workflowAuthority: noWorkflowRecoveryAuthority,
@@ -700,7 +696,7 @@ describe("Core runtime startup", () => {
       });
 
       expect(joined.heads.size).toBe(0);
-      expect(resultValue(journal.loadRecoveryHeads()).heads).toEqual([]);
+      expect(journal.loadRecoveryHeads().unwrap().heads).toEqual([]);
       expect(notices).toEqual([
         {
           requestDeliveryId: owner.requestDeliveryId,
@@ -736,42 +732,42 @@ describe("Core runtime startup", () => {
       }));
       acceptRecoveryJoinOwner(store, owner);
       for (const control of controls) acceptRecoveryJoinOwner(store, control);
-      const checkpoint = resultValue(
-        journal.writeCheckpoint(resultValue(journal.openRun(owner)), {
+      const checkpoint = journal
+        .writeCheckpoint(journal.openRun(owner).unwrap(), {
           version: 1,
           messages: [{ role: "user", content: "terminal checkpoint" }],
           retainedRequestDeliveries: controls.map((control) => ({
             requestDeliveryId: control.requestDeliveryId,
             outcome: { kind: "completed", code: "control-applied" },
           })),
-        }),
-      );
-      resultValue(
-        journal.markTerminal(checkpoint, {
+        })
+        .unwrap();
+      journal
+        .markTerminal(checkpoint, {
           outcome: { kind: "completed", code: "owner-completed" },
           finalReplayDeadline: 99,
-        }),
-      );
-      resultValue(
-        store.terminalize({
+        })
+        .unwrap();
+      store
+        .terminalize({
           requestDeliveryId: owner.requestDeliveryId,
           outcome: { kind: "completed", code: "owner-completed" },
           terminalAt: 3,
           transportCommitRequired: false,
           finalReplayDeadline: 99,
-        }),
-      );
-      resultValue(
-        store.terminalize({
+        })
+        .unwrap();
+      store
+        .terminalize({
           requestDeliveryId: controls[0]!.requestDeliveryId,
           outcome: { kind: "completed", code: "control-applied" },
           terminalAt: 4,
           transportCommitRequired: false,
-        }),
-      );
+        })
+        .unwrap();
 
       const joined = joinAgentRunRecoveryHeads({
-        heads: resultValue(journal.loadRecoveryHeads()).heads,
+        heads: journal.loadRecoveryHeads().unwrap().heads,
         requestDeliveryStore: store,
         journal,
         workflowAuthority: noWorkflowRecoveryAuthority,
@@ -791,16 +787,16 @@ describe("Core runtime startup", () => {
           journal,
         }),
       ).toEqual([]);
-      expect(resultValue(journal.loadRecoveryHeads()).heads).toHaveLength(1);
+      expect(journal.loadRecoveryHeads().unwrap().heads).toHaveLength(1);
 
-      resultValue(
-        store.terminalize({
+      store
+        .terminalize({
           requestDeliveryId: controls[1]!.requestDeliveryId,
           outcome: { kind: "completed", code: "control-applied" },
           terminalAt: 5,
           transportCommitRequired: false,
-        }),
-      );
+        })
+        .unwrap();
       expect(
         removeFullyReconciledAgentRunTerminalHeads({
           heads: joined.heads,
@@ -808,7 +804,7 @@ describe("Core runtime startup", () => {
           journal,
         }),
       ).toEqual([owner.requestDeliveryId]);
-      expect(resultValue(journal.loadRecoveryHeads()).heads).toEqual([]);
+      expect(journal.loadRecoveryHeads().unwrap().heads).toEqual([]);
     } finally {
       journal.close();
       store.close();
@@ -830,7 +826,7 @@ describe("Core runtime startup", () => {
         sessionId: "session-valid-neighbor",
       };
       acceptRecoveryJoinOwner(store, validOwner);
-      resultValue(journal.openRun(validOwner));
+      journal.openRun(validOwner).unwrap();
 
       const badOwner = {
         requestDeliveryId: crypto.randomUUID(),
@@ -846,8 +842,8 @@ describe("Core runtime startup", () => {
       };
       acceptRecoveryJoinOwner(store, badOwner);
       acceptRecoveryJoinOwner(store, unrelatedControl);
-      const checkpoint = resultValue(
-        journal.writeCheckpoint(resultValue(journal.openRun(badOwner)), {
+      const checkpoint = journal
+        .writeCheckpoint(journal.openRun(badOwner).unwrap(), {
           version: 1,
           messages: [],
           retainedRequestDeliveries: [
@@ -856,32 +852,32 @@ describe("Core runtime startup", () => {
               outcome: { kind: "completed", code: "control-applied" },
             },
           ],
-        }),
-      );
-      resultValue(
-        journal.markTerminal(checkpoint, {
+        })
+        .unwrap();
+      journal
+        .markTerminal(checkpoint, {
           outcome: { kind: "completed", code: "owner-completed" },
-        }),
-      );
-      resultValue(
-        store.terminalize({
+        })
+        .unwrap();
+      store
+        .terminalize({
           requestDeliveryId: badOwner.requestDeliveryId,
           outcome: { kind: "completed", code: "owner-completed" },
           terminalAt: 3,
           transportCommitRequired: false,
-        }),
-      );
-      resultValue(
-        store.terminalize({
+        })
+        .unwrap();
+      store
+        .terminalize({
           requestDeliveryId: unrelatedControl.requestDeliveryId,
           outcome: { kind: "completed", code: "control-applied" },
           terminalAt: 4,
           transportCommitRequired: false,
-        }),
-      );
+        })
+        .unwrap();
 
       const joined = joinAgentRunRecoveryHeads({
-        heads: resultValue(journal.loadRecoveryHeads()).heads,
+        heads: journal.loadRecoveryHeads().unwrap().heads,
         requestDeliveryStore: store,
         journal,
         workflowAuthority: noWorkflowRecoveryAuthority,
@@ -890,7 +886,10 @@ describe("Core runtime startup", () => {
 
       expect([...joined.heads.keys()]).toEqual([validOwner.requestDeliveryId]);
       expect(
-        resultValue(journal.loadRecoveryHeads()).heads.map((head) => head.handle.runId),
+        journal
+          .loadRecoveryHeads()
+          .unwrap()
+          .heads.map((head) => head.handle.runId),
       ).toEqual([validOwner.requestDeliveryId]);
       expect(notices).toEqual([
         {
@@ -899,7 +898,7 @@ describe("Core runtime startup", () => {
           reason: "invalid-retained-delivery",
         },
       ]);
-      expect(resultValue(store.load(unrelatedControl.requestDeliveryId)).state).toBe("terminal");
+      expect(store.load(unrelatedControl.requestDeliveryId).unwrap().state).toBe("terminal");
     } finally {
       journal.close();
       store.close();
@@ -927,9 +926,9 @@ describe("Core runtime startup", () => {
       };
       acceptRecoveryJoinOwner(store, first);
       acceptRecoveryJoinOwner(store, second);
-      resultValue(journal.openRun(first));
-      resultValue(journal.openRun(second));
-      const loaded = resultValue(journal.loadRecoveryHeads()).heads;
+      journal.openRun(first).unwrap();
+      journal.openRun(second).unwrap();
+      const loaded = journal.loadRecoveryHeads().unwrap().heads;
 
       const joined = joinAgentRunRecoveryHeads({
         heads: [...loaded].reverse(),
@@ -942,7 +941,10 @@ describe("Core runtime startup", () => {
       expect([...joined.heads.keys()]).toEqual([first.requestDeliveryId]);
       expect(joined.recoverableRootParentRequestIds).toEqual([first.requestId]);
       expect(
-        resultValue(journal.loadRecoveryHeads()).heads.map((head) => head.handle.runId),
+        journal
+          .loadRecoveryHeads()
+          .unwrap()
+          .heads.map((head) => head.handle.runId),
       ).toEqual([first.requestDeliveryId]);
       expect(notices).toEqual([
         {
@@ -951,7 +953,7 @@ describe("Core runtime startup", () => {
           reason: "duplicate-active-session",
         },
       ]);
-      expect(resultValue(store.load(second.requestDeliveryId)).state).toBe("accepted");
+      expect(store.load(second.requestDeliveryId).unwrap().state).toBe("accepted");
     } finally {
       journal.close();
       store.close();
@@ -988,11 +990,11 @@ describe("Core runtime startup", () => {
       };
       acceptRecoveryJoinOwner(store, workflowOwner);
       acceptRecoveryJoinOwner(store, staleHintOwner);
-      resultValue(journal.openRun(workflowOwner));
-      resultValue(journal.openRun(staleHintOwner));
+      journal.openRun(workflowOwner).unwrap();
+      journal.openRun(staleHintOwner).unwrap();
 
       const joined = joinAgentRunRecoveryHeads({
-        heads: resultValue(journal.loadRecoveryHeads()).heads,
+        heads: journal.loadRecoveryHeads().unwrap().heads,
         requestDeliveryStore: store,
         journal,
         workflowAuthority: {

@@ -47,10 +47,8 @@ import {
   level1ToolCallStep,
   level1ZeroUsage,
   createInMemoryRawBus,
-  deferred,
   observeRequestLifecycle,
   corePrimaryTestPluginManager,
-  transcriptResultValue,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
 import { waitFor } from "../../../../../packages/workflow/tests/workflow-engine-fixtures";
@@ -641,9 +639,9 @@ describe("startBusAgentRunner production path", () => {
     "keeps the initiator and updates tool context for different-user %s",
     async (queue) => {
       const requestMessageCache = createRequestMessageCache();
-      const firstCallStarted = deferred<void>();
-      const releaseFirstCall = deferred<void>();
-      const inputApplied = deferred<void>();
+      const firstCallStarted = Promise.withResolvers<void>();
+      const releaseFirstCall = Promise.withResolvers<void>();
+      const inputApplied = Promise.withResolvers<void>();
       const toolContexts: unknown[] = [];
       let level1RequestContext:
         | Parameters<CoreToolPluginManager["buildLevel1ToolsetResult"]>[0]["requestContext"]
@@ -815,7 +813,7 @@ describe("startBusAgentRunner production path", () => {
   });
 
   it("releases paused delivery before stopping a host that waits for active callbacks", async () => {
-    const deliveryStarted = deferred<void>();
+    const deliveryStarted = Promise.withResolvers<void>();
     const rawBus = createInMemoryRawBus({
       waitForActiveHandlersOnStop: true,
       onWorkDeliveryStarted: () => deliveryStarted.resolve(undefined),
@@ -896,9 +894,9 @@ describe("startBusAgentRunner production path", () => {
     testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
     const bus = createLilacBus(rawBus);
     const requestMessageCache = createRequestMessageCache();
-    const firstStarted = deferred<void>();
-    const releaseFirst = deferred<void>();
-    const secondStarted = deferred<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
     let modelCalls = 0;
     await using harness = await startScriptedRunner({
       bus,
@@ -955,8 +953,8 @@ describe("startBusAgentRunner production path", () => {
 
   it("releases every coalesced buffered-prompt owner", async () => {
     const requestMessageCache = createRequestMessageCache();
-    const firstStarted = deferred<void>();
-    const releaseFirst = deferred<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
     await using harness = await startScriptedRunner({
       config: fictionalModelConfig("openai/coalesced-owner"),
       requestMessageCache,
@@ -1010,8 +1008,8 @@ describe("startBusAgentRunner production path", () => {
 
   it("keeps the tool call paired with its result when steering during tool execution", async () => {
     const requestMessageCache = createRequestMessageCache();
-    const toolEntered = deferred<void>();
-    const releaseTool = deferred<void>();
+    const toolEntered = Promise.withResolvers<void>();
+    const releaseTool = Promise.withResolvers<void>();
     const pluginManager = corePrimaryTestPluginManager(
       undefined,
       level1TestToolset({
@@ -1148,8 +1146,8 @@ describe("startBusAgentRunner production path", () => {
   });
 
   it("shows a steer in native output where the agent reads it", async () => {
-    const toolEntered = deferred<void>();
-    const releaseTool = deferred<void>();
+    const toolEntered = Promise.withResolvers<void>();
+    const releaseTool = Promise.withResolvers<void>();
     const pluginManager = corePrimaryTestPluginManager(
       undefined,
       level1TestToolset({
@@ -1217,10 +1215,10 @@ describe("startBusAgentRunner production path", () => {
       Parameters<CoreToolPluginManager["buildLevel1ToolsetResult"]>[0]["requestContext"]
     > = [];
     const pluginManager = corePrimaryTestPluginManager((context) => contexts.push(context));
-    const firstStarted = deferred<void>();
-    const releaseFirst = deferred<void>();
-    const coalescedStarted = deferred<void>();
-    const releaseCoalesced = deferred<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const coalescedStarted = Promise.withResolvers<void>();
+    const releaseCoalesced = Promise.withResolvers<void>();
     const prompts: string[] = [];
     let modelCalls = 0;
     await using harness = await startScriptedRunner({
@@ -1462,11 +1460,11 @@ describe("storage errors at intake", () => {
         projectRoot: root,
         fallbackSurface: { platform: "discord", userId: "user-1", sessionId: "channel" },
       });
-      const runState = () => transcriptResultValue(store.getRun(runId))?.state;
+      const runState = () => store.getRun(runId).unwrap()?.state;
       await waitFor(() => runState() === "failed" || runState() === "paused");
 
       expect(runState()).toBe("failed");
-      expect(transcriptResultValue(store.listOperations(runId))).toEqual([
+      expect(store.listOperations(runId).unwrap()).toEqual([
         expect.objectContaining({ kind: "agent", state: "failed", error: failureText }),
       ]);
     } finally {
@@ -1477,8 +1475,8 @@ describe("storage errors at intake", () => {
   });
 
   it("keeps the running request when input that joins it cannot be stored", async () => {
-    const modelStarted = deferred<void>();
-    const releaseModel = deferred<void>();
+    const modelStarted = Promise.withResolvers<void>();
+    const releaseModel = Promise.withResolvers<void>();
     const activeDeliveryId = crypto.randomUUID();
     const storage = failingDelivery((requestDeliveryId) => requestDeliveryId !== activeDeliveryId);
     await using harness = await startScriptedRunner({

@@ -35,15 +35,6 @@ function invocationFailed(message: string): ResultType<never, CustomCommandInvoc
   return Result.err(new CustomCommandInvocationFailed({ message }));
 }
 
-function continueInvocation<T, U>(
-  result: ResultType<T, CustomCommandInvocationFailed>,
-  onOk: (value: T) => ResultType<U, CustomCommandInvocationFailed>,
-): ResultType<U, CustomCommandInvocationFailed> {
-  if (result.isErr()) return Result.err(result.error);
-  const value = result.value;
-  return onOk(value);
-}
-
 function decodeCustomCommandModule(value: unknown): CustomCommandModule | null {
   if (!isRecord(value) || typeof value["execute"] !== "function") return null;
   const execute = value["execute"];
@@ -288,15 +279,15 @@ export class CustomCommandManager {
     const command = this.get(head.slice(1 + CUSTOM_COMMAND_TEXT_PREFIX.length));
     if (!command) return Result.ok(null);
     const parsed = this.parseArgsAndPrompt(command, trimmed.slice(head.length));
-    return continueInvocation(parsed, (value) =>
-      Result.ok({
-        command,
-        args: value.args,
-        prompt: value.prompt,
-        text: trimmed,
-        source: "text",
-      }),
-    );
+    if (parsed.isErr()) return Result.err(parsed.error);
+    const value = parsed.value;
+    return Result.ok({
+      command,
+      args: value.args,
+      prompt: value.prompt,
+      text: trimmed,
+      source: "text",
+    });
   }
 
   parseSlash(params: {
@@ -323,28 +314,28 @@ export class CustomCommandManager {
         return parseAt(index + 1);
       }
       const choice = validateArgChoice(arg, value);
-      return continueInvocation(choice, (parsed) => {
-        args.push(parsed);
-        return parseAt(index + 1);
-      });
+      if (choice.isErr()) return Result.err(choice.error);
+      const parsed = choice.value;
+      args.push(parsed);
+      return parseAt(index + 1);
     };
-    return continueInvocation(parseAt(0), () =>
-      Result.ok({
+    const parsed = parseAt(0);
+    if (parsed.isErr()) return Result.err(parsed.error);
+    return Result.ok({
+      command,
+      args,
+      prompt: params.prompt?.trim() ? params.prompt.trim() : null,
+      text: this.formatText(
         command,
-        args,
-        prompt: params.prompt?.trim() ? params.prompt.trim() : null,
-        text: this.formatText(
-          command,
-          command.def.args.flatMap((arg, index) => {
-            const value = args[index];
-            if (value === undefined) return [];
-            return [`${arg.key}=${String(value)}`];
-          }),
-          params.prompt ?? null,
-        ),
-        source: "discord-slash",
-      }),
-    );
+        command.def.args.flatMap((arg, index) => {
+          const value = args[index];
+          if (value === undefined) return [];
+          return [`${arg.key}=${String(value)}`];
+        }),
+        params.prompt ?? null,
+      ),
+      source: "discord-slash",
+    });
   }
 
   async execute(params: {
@@ -412,13 +403,13 @@ export class CustomCommandManager {
         if (token.openQuote) return unterminatedQuote(token.openQuote);
         const arg = command.def.args[index]!;
         const parsedValue = parseArgValue(arg.type, raw);
-        return continueInvocation(parsedValue, (value) => {
-          const choice = validateArgChoice(arg, value);
-          return continueInvocation(choice, (selected) => {
-            out[index] = selected;
-            return parseAt(token.end);
-          });
-        });
+        if (parsedValue.isErr()) return Result.err(parsedValue.error);
+        const value = parsedValue.value;
+        const choice = validateArgChoice(arg, value);
+        if (choice.isErr()) return Result.err(choice.error);
+        const selected = choice.value;
+        out[index] = selected;
+        return parseAt(token.end);
       }
 
       while (pos < command.def.args.length && out[pos] !== undefined) {
@@ -431,26 +422,22 @@ export class CustomCommandManager {
       }
 
       const parsedValue = parseArgValue(arg.type, token.text);
-      const continueParsed = parsedValue.match<
-        () => ResultType<void, CustomCommandInvocationFailed>
-      >({
-        err: (error) => () => {
-          if (arg.required) {
-            return token.openQuote ? unterminatedQuote(token.openQuote) : Result.err(error);
-          }
-          prompt = cutPrompt(text, from);
-          return Result.ok(undefined);
-        },
-        ok: (value) => () => {
-          if (token.openQuote) return unterminatedQuote(token.openQuote);
-          return continueInvocation(validateArgChoice(arg, value), (selected) => {
-            out[pos] = selected;
-            pos += 1;
-            return parseAt(token.end);
-          });
-        },
-      });
-      return continueParsed();
+      if (parsedValue.isErr()) {
+        if (arg.required) {
+          return token.openQuote
+            ? unterminatedQuote(token.openQuote)
+            : Result.err(parsedValue.error);
+        }
+        prompt = cutPrompt(text, from);
+        return Result.ok(undefined);
+      }
+      if (token.openQuote) return unterminatedQuote(token.openQuote);
+      const choice = validateArgChoice(arg, parsedValue.value);
+      if (choice.isErr()) return Result.err(choice.error);
+      const selected = choice.value;
+      out[pos] = selected;
+      pos += 1;
+      return parseAt(token.end);
     };
 
     const validateRequiredAt = (
@@ -465,6 +452,8 @@ export class CustomCommandManager {
       }
       return validateRequiredAt(index + 1);
     };
-    return continueInvocation(parseAt(0), () => validateRequiredAt(0));
+    const parsed = parseAt(0);
+    if (parsed.isErr()) return Result.err(parsed.error);
+    return validateRequiredAt(0);
   }
 }

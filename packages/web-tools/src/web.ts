@@ -31,7 +31,6 @@ import {
 import {
   FirecrawlPermitPool,
   FirecrawlPermitQueueTimedOut,
-  type FirecrawlPermit,
   type FirecrawlPermitFailure,
   type FirecrawlPermitPolicy,
 } from "./web-search/firecrawl-permit-pool";
@@ -710,15 +709,10 @@ export class Web implements ServerTool {
   ): Promise<WebSearchAttemptOutcome> {
     if (provider.id !== "firecrawl") return searchWithDeadline(provider, input, signal);
 
-    const acquired = (await this.dependencies.firecrawlSearchPermits.acquire(signal)).match<
-      { permit: FirecrawlPermit } | { error: FirecrawlPermitFailure }
-    >({
-      ok: (permit) => ({ permit }),
-      err: (error) => ({ error }),
-    });
-    if ("error" in acquired) return { kind: "queueFailure", error: acquired.error };
+    const acquired = await this.dependencies.firecrawlSearchPermits.acquire(signal);
+    if (acquired.isErr()) return { kind: "queueFailure", error: acquired.error };
 
-    return searchWithDeadline(provider, input, signal).finally(() => acquired.permit.release());
+    return searchWithDeadline(provider, input, signal).finally(() => acquired.value.release());
   }
 
   private async extractPageContent(

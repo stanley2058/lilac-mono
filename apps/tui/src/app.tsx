@@ -500,11 +500,10 @@ export async function runTui(session: TuiSession, threadId?: string): Promise<vo
       ),
     catch: captureTuiException,
   });
-  const failure = mounted.match({ ok: () => undefined, err: (error) => error });
-  if (failure) {
+  if (mounted.isErr()) {
     controller.dispose();
     renderer.destroy();
-    rethrowTuiDefect(failure);
+    rethrowTuiDefect(mounted.error);
   }
   await closed.promise;
   process.removeListener("SIGTERM", terminate);

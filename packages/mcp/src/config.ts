@@ -243,11 +243,11 @@ export function parseMcpConfigYaml(source: string): McpConfigParseResult {
     try: () => Bun.YAML.parse(source) as unknown,
     catch: captureError,
   });
-  return parsed.match<() => McpConfigParseResult>({
-    ok: (document) => () => parseMcpConfigDocument(document),
-    err: (error) => () => ({
+  if (parsed.isErr()) {
+    return {
       ok: false as const,
-      issues: [`<root>: failed to parse YAML: ${opaqueErrorMessage(error)}`],
-    }),
-  })();
+      issues: [`<root>: failed to parse YAML: ${opaqueErrorMessage(parsed.error)}`],
+    };
+  }
+  return parseMcpConfigDocument(parsed.value);
 }

@@ -214,14 +214,7 @@ export function encryptRedisEventDeadLetterRecoveryValue(options: {
     indexMaxLen: 1,
     encryptionKey: options.encryptionKey,
   });
-  const resolved = configResult.match<
-    | { readonly config: RedisEventDeadLetterConfig }
-    | { readonly error: RedisEventDeadLetterConfigInvalid }
-  >({
-    ok: (config) => ({ config }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) return Result.err(resolved.error);
+  if (configResult.isErr()) return Result.err(configResult.error);
   const encryptionKey = Buffer.from(options.encryptionKey);
   const encrypted = settleSyncResult(() => {
     const nonce = randomBytes(NONCE_BYTES);

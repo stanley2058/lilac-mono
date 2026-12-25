@@ -1,6 +1,6 @@
+import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { preserveSurfacePanic } from "@stanley2058/lilac-surface-contracts/adapter";
 import { captureError, type CapturedError } from "@stanley2058/lilac-utils/error-capture";
 import { redactErrorTextForLog } from "@stanley2058/lilac-utils";
 
@@ -23,7 +23,7 @@ function settleExternalCall<T>(
   attempt: ResultType<T, CapturedError>,
 ): ResultType<T, DiscordExternalCallFailed> {
   return attempt.mapError(({ cause }) => {
-    preserveSurfacePanic(cause);
+    rethrowPanic(cause);
     return discordExternalCallFailure(operation, cause);
   });
 }
@@ -45,11 +45,11 @@ export function captureExternalCallSync<T>(
 /** For a call whose failure the caller answers with a default. A Panic still propagates. */
 export async function callOr<T, F>(run: () => Promise<T>, fallback: F): Promise<T | F> {
   const attempt = await Result.tryPromise({ try: run, catch: captureError });
-  return attempt.mapError(({ cause }) => preserveSurfacePanic(cause)).unwrapOr(fallback);
+  return attempt.mapError(({ cause }) => rethrowPanic(cause)).unwrapOr(fallback);
 }
 
 /** `callOr` for a synchronous call. */
 export function callSyncOr<T, F>(run: () => Awaited<T>, fallback: F): T | F {
   const attempt = Result.try({ try: run, catch: captureError });
-  return attempt.mapError(({ cause }) => preserveSurfacePanic(cause)).unwrapOr(fallback);
+  return attempt.mapError(({ cause }) => rethrowPanic(cause)).unwrapOr(fallback);
 }

@@ -753,24 +753,21 @@ function decodeSerializedValue(input: {
     },
     catch: (cause) => cause,
   });
-  const finish = decoded.match<() => ResultType<SerializedValue, MalformedSerialization | Panic>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => {
-      if (Panic.is(error)) return Result.err(error);
-      return Result.err(
-        new MalformedSerialization(
-          context({
-            table: input.table,
-            field: input.field,
-            version: input.version,
-            issueCode: "malformed-json",
-            recordId: input.recordId,
-          }),
-        ),
-      );
-    },
-  });
-  return finish();
+  if (decoded.isErr()) {
+    if (Panic.is(decoded.error)) return Result.err(decoded.error);
+    return Result.err(
+      new MalformedSerialization(
+        context({
+          table: input.table,
+          field: input.field,
+          version: input.version,
+          issueCode: "malformed-json",
+          recordId: input.recordId,
+        }),
+      ),
+    );
+  }
+  return Result.ok(decoded.value);
 }
 
 type TranscriptPersistenceDecodeError = PersistedDataError | Panic;
@@ -778,14 +775,12 @@ type TranscriptPersistenceDecodeError = PersistedDataError | Panic;
 function adaptTranscriptPersistenceDecodeResult<T>(
   result: ResultType<T, TranscriptPersistenceDecodeError>,
 ): ResultType<T, PersistedDataError> {
-  const adapt = result.match<() => ResultType<T, PersistedDataError>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => {
-      if (Panic.is(error)) return adaptToolResultToHost(Result.err(error));
-      return Result.err(error);
-    },
-  });
-  return adapt();
+  if (result.isErr()) {
+    const error = result.error;
+    if (Panic.is(error)) return adaptToolResultToHost(Result.err(error));
+    return Result.err(error);
+  }
+  return Result.ok(result.value);
 }
 
 export function normalizeResourceRecordV1(value: unknown): ResourceRecordV1 | null {
@@ -1502,189 +1497,182 @@ export function decodeTranscriptRow(
   PersistedDataError
 > {
   if ("storeKind" in input) {
-    const decodeStoreRow = decodeSchemaVersion(
-      input.schemaVersion,
-      TRANSCRIPT_TABLE,
-      input.recordId,
-    ).match<() => ResultType<DecodedPersistedValue<DecodedTranscriptStoreRow>, PersistedDataError>>(
-      {
-        err: (error) => () => Result.err(error),
-        ok: (version) => () => {
-          const invalidRow = () =>
-            Result.err(
-              corrupt({
-                table: TRANSCRIPT_TABLE,
-                field: input.storeKind,
-                version: version.version,
-                issueCode: "invalid-transcript-row",
-                recordId: input.recordId,
-              }),
-            );
-          switch (input.storeKind) {
-            case "migration-version": {
-              const decoded = transcriptMigrationVersionRowSchema.safeParse(input.row);
-              return decoded.success
-                ? Result.ok({ value: decoded.data, provenance: version.provenance })
-                : invalidRow();
-            }
-            case "foreign-key-failure": {
-              const decoded = transcriptForeignKeyFailureRowSchema.safeParse(input.row);
-              return decoded.success
-                ? Result.ok({ value: decoded.data, provenance: version.provenance })
-                : invalidRow();
-            }
-            case "count": {
-              const decoded = transcriptCountRowSchema.safeParse(input.row);
-              return decoded.success
-                ? Result.ok({ value: decoded.data, provenance: version.provenance })
-                : invalidRow();
-            }
-            case "owned-blob": {
-              const decoded = coreOwnedBlobRowSchema.safeParse(input.row);
-              if (!decoded.success) return invalidRow();
-              return decodeCoreOwnedBlobValue({
-                row: decoded.data,
-                version,
-                recordId: input.recordId,
-              });
-            }
-            case "named-binding": {
-              const decoded = coreNamedClaudeBindingRowSchema.safeParse(input.row);
-              if (!decoded.success) return invalidRow();
-              return Result.ok({
-                value: {
-                  bindingProtocolVersion: decoded.data.binding_protocol_version,
-                  providerId: decoded.data.provider_id,
-                  providerFamily: decoded.data.provider_family,
-                  requestClient: decoded.data.request_client,
-                  lilacSessionId: decoded.data.session_id,
-                  terminalRequestId: decoded.data.terminal_request_id,
-                  canonicalHashVersion: decoded.data.canonical_hash_version,
-                  canonicalHeadHash: decoded.data.canonical_head_hash,
-                  canonicalMessageCount: decoded.data.canonical_message_count,
-                  executionScopeHashVersion: decoded.data.execution_scope_hash_version,
-                  executionScopeHash: decoded.data.execution_scope_hash,
-                  claudeSessionId: decoded.data.claude_session_id,
-                  nativeCwd: decoded.data.native_cwd,
-                  nativeLastModified: decoded.data.native_last_modified,
-                  nativeContextTokens: decoded.data.native_context_tokens,
-                  nativeContextMaxTokens: decoded.data.native_context_max_tokens,
-                  lastModelSpecifier: decoded.data.last_model_specifier,
-                  lastReasoning: decoded.data.last_reasoning,
-                  revision: decoded.data.revision,
-                  updatedAt: decoded.data.updated_ts,
-                },
-                provenance: version.provenance,
-              });
-            }
-            case "named-attempt": {
-              const decoded = coreNamedClaudeAttemptRowSchema.safeParse(input.row);
-              if (!decoded.success) return invalidRow();
-              return Result.ok({
-                value: {
-                  product: decoded.data.product,
-                  providerId: decoded.data.provider_id,
-                  requestClient: decoded.data.request_client,
-                  lilacSessionId: decoded.data.session_id,
-                  sourceTerminalRequestId: decoded.data.source_terminal_request_id,
-                  sourceCanonicalHeadHash: decoded.data.source_canonical_head_hash,
-                  sourceCanonicalMessageCount: decoded.data.source_canonical_message_count,
-                  executionScopeHashVersion: decoded.data.execution_scope_hash_version,
-                  executionScopeHash: decoded.data.execution_scope_hash,
-                  requestId: decoded.data.request_id,
-                  attemptIndex: decoded.data.attempt_index,
-                  candidateSessionId: decoded.data.candidate_session_id,
-                  sourceSessionId: decoded.data.source_session_id,
-                  expectedBindingRevision: decoded.data.expected_binding_revision,
-                  state: decoded.data.state,
-                  terminalRequestId: decoded.data.terminal_request_id,
-                  terminalCanonicalHeadHash: decoded.data.terminal_canonical_head_hash,
-                  terminalCanonicalMessageCount: decoded.data.terminal_canonical_message_count,
-                  nativeCwd: decoded.data.native_cwd,
-                  nativeLastModified: decoded.data.native_last_modified,
-                  nativeContextTokens: decoded.data.native_context_tokens,
-                  nativeContextMaxTokens: decoded.data.native_context_max_tokens,
-                  lastModelSpecifier: decoded.data.last_model_specifier,
-                  lastReasoning: decoded.data.last_reasoning,
-                  createdAt: decoded.data.created_ts,
-                  updatedAt: decoded.data.updated_ts,
-                },
-                provenance: version.provenance,
-              });
-            }
-            case "primary-binding": {
-              const decoded = corePrimaryClaudeBindingRowSchema.safeParse(input.row);
-              if (!decoded.success) return invalidRow();
-              return Result.ok({
-                value: {
-                  bindingProtocolVersion: decoded.data.binding_protocol_version,
-                  providerId: decoded.data.provider_id,
-                  providerFamily: decoded.data.provider_family,
-                  requestClient: decoded.data.request_client,
-                  lilacSessionId: decoded.data.session_id,
-                  terminalRequestId: decoded.data.terminal_request_id,
-                  lineageVersion: decoded.data.lineage_version,
-                  atomCount: decoded.data.atom_count,
-                  prefixDigest: decoded.data.prefix_digest,
-                  canonicalMessageCount: decoded.data.canonical_message_count,
-                  executionScopeHashVersion: decoded.data.execution_scope_hash_version,
-                  executionScopeHash: decoded.data.execution_scope_hash,
-                  claudeSessionId: decoded.data.claude_session_id,
-                  nativeCwd: decoded.data.native_cwd,
-                  nativeLastModified: decoded.data.native_last_modified,
-                  nativeContextTokens: decoded.data.native_context_tokens,
-                  nativeContextMaxTokens: decoded.data.native_context_max_tokens,
-                  lastModelSpecifier: decoded.data.last_model_specifier,
-                  lastReasoning: decoded.data.last_reasoning,
-                  revision: decoded.data.revision,
-                  updatedAt: decoded.data.updated_ts,
-                },
-                provenance: version.provenance,
-              });
-            }
-            case "primary-attempt": {
-              const decoded = corePrimaryClaudeAttemptRowSchema.safeParse(input.row);
-              if (!decoded.success) return invalidRow();
-              return Result.ok({
-                value: {
-                  product: decoded.data.product,
-                  providerId: decoded.data.provider_id,
-                  requestClient: decoded.data.request_client,
-                  lilacSessionId: decoded.data.session_id,
-                  sourceLineageVersion: decoded.data.source_lineage_version,
-                  sourceAtomCount: decoded.data.source_atom_count,
-                  sourcePrefixDigest: decoded.data.source_prefix_digest,
-                  sourceCanonicalMessageCount: decoded.data.source_canonical_message_count,
-                  executionScopeHashVersion: decoded.data.execution_scope_hash_version,
-                  executionScopeHash: decoded.data.execution_scope_hash,
-                  requestId: decoded.data.request_id,
-                  attemptIndex: decoded.data.attempt_index,
-                  candidateSessionId: decoded.data.candidate_session_id,
-                  sourceSessionId: decoded.data.source_session_id,
-                  expectedBindingRevision: decoded.data.expected_binding_revision,
-                  state: decoded.data.state,
-                  terminalRequestId: decoded.data.terminal_request_id,
-                  terminalLineageVersion: decoded.data.terminal_lineage_version,
-                  terminalAtomCount: decoded.data.terminal_atom_count,
-                  terminalPrefixDigest: decoded.data.terminal_prefix_digest,
-                  terminalCanonicalMessageCount: decoded.data.terminal_canonical_message_count,
-                  nativeCwd: decoded.data.native_cwd,
-                  nativeLastModified: decoded.data.native_last_modified,
-                  nativeContextTokens: decoded.data.native_context_tokens,
-                  nativeContextMaxTokens: decoded.data.native_context_max_tokens,
-                  lastModelSpecifier: decoded.data.last_model_specifier,
-                  lastReasoning: decoded.data.last_reasoning,
-                  createdAt: decoded.data.created_ts,
-                  updatedAt: decoded.data.updated_ts,
-                },
-                provenance: version.provenance,
-              });
-            }
-          }
-        },
-      },
-    );
-    return decodeStoreRow();
+    const result = decodeSchemaVersion(input.schemaVersion, TRANSCRIPT_TABLE, input.recordId);
+    if (result.isErr()) {
+      return Result.err(result.error);
+    }
+    const version = result.value;
+    const invalidRow = () =>
+      Result.err(
+        corrupt({
+          table: TRANSCRIPT_TABLE,
+          field: input.storeKind,
+          version: version.version,
+          issueCode: "invalid-transcript-row",
+          recordId: input.recordId,
+        }),
+      );
+    switch (input.storeKind) {
+      case "migration-version": {
+        const decoded = transcriptMigrationVersionRowSchema.safeParse(input.row);
+        return decoded.success
+          ? Result.ok({ value: decoded.data, provenance: version.provenance })
+          : invalidRow();
+      }
+      case "foreign-key-failure": {
+        const decoded = transcriptForeignKeyFailureRowSchema.safeParse(input.row);
+        return decoded.success
+          ? Result.ok({ value: decoded.data, provenance: version.provenance })
+          : invalidRow();
+      }
+      case "count": {
+        const decoded = transcriptCountRowSchema.safeParse(input.row);
+        return decoded.success
+          ? Result.ok({ value: decoded.data, provenance: version.provenance })
+          : invalidRow();
+      }
+      case "owned-blob": {
+        const decoded = coreOwnedBlobRowSchema.safeParse(input.row);
+        if (!decoded.success) return invalidRow();
+        return decodeCoreOwnedBlobValue({
+          row: decoded.data,
+          version,
+          recordId: input.recordId,
+        });
+      }
+      case "named-binding": {
+        const decoded = coreNamedClaudeBindingRowSchema.safeParse(input.row);
+        if (!decoded.success) return invalidRow();
+        return Result.ok({
+          value: {
+            bindingProtocolVersion: decoded.data.binding_protocol_version,
+            providerId: decoded.data.provider_id,
+            providerFamily: decoded.data.provider_family,
+            requestClient: decoded.data.request_client,
+            lilacSessionId: decoded.data.session_id,
+            terminalRequestId: decoded.data.terminal_request_id,
+            canonicalHashVersion: decoded.data.canonical_hash_version,
+            canonicalHeadHash: decoded.data.canonical_head_hash,
+            canonicalMessageCount: decoded.data.canonical_message_count,
+            executionScopeHashVersion: decoded.data.execution_scope_hash_version,
+            executionScopeHash: decoded.data.execution_scope_hash,
+            claudeSessionId: decoded.data.claude_session_id,
+            nativeCwd: decoded.data.native_cwd,
+            nativeLastModified: decoded.data.native_last_modified,
+            nativeContextTokens: decoded.data.native_context_tokens,
+            nativeContextMaxTokens: decoded.data.native_context_max_tokens,
+            lastModelSpecifier: decoded.data.last_model_specifier,
+            lastReasoning: decoded.data.last_reasoning,
+            revision: decoded.data.revision,
+            updatedAt: decoded.data.updated_ts,
+          },
+          provenance: version.provenance,
+        });
+      }
+      case "named-attempt": {
+        const decoded = coreNamedClaudeAttemptRowSchema.safeParse(input.row);
+        if (!decoded.success) return invalidRow();
+        return Result.ok({
+          value: {
+            product: decoded.data.product,
+            providerId: decoded.data.provider_id,
+            requestClient: decoded.data.request_client,
+            lilacSessionId: decoded.data.session_id,
+            sourceTerminalRequestId: decoded.data.source_terminal_request_id,
+            sourceCanonicalHeadHash: decoded.data.source_canonical_head_hash,
+            sourceCanonicalMessageCount: decoded.data.source_canonical_message_count,
+            executionScopeHashVersion: decoded.data.execution_scope_hash_version,
+            executionScopeHash: decoded.data.execution_scope_hash,
+            requestId: decoded.data.request_id,
+            attemptIndex: decoded.data.attempt_index,
+            candidateSessionId: decoded.data.candidate_session_id,
+            sourceSessionId: decoded.data.source_session_id,
+            expectedBindingRevision: decoded.data.expected_binding_revision,
+            state: decoded.data.state,
+            terminalRequestId: decoded.data.terminal_request_id,
+            terminalCanonicalHeadHash: decoded.data.terminal_canonical_head_hash,
+            terminalCanonicalMessageCount: decoded.data.terminal_canonical_message_count,
+            nativeCwd: decoded.data.native_cwd,
+            nativeLastModified: decoded.data.native_last_modified,
+            nativeContextTokens: decoded.data.native_context_tokens,
+            nativeContextMaxTokens: decoded.data.native_context_max_tokens,
+            lastModelSpecifier: decoded.data.last_model_specifier,
+            lastReasoning: decoded.data.last_reasoning,
+            createdAt: decoded.data.created_ts,
+            updatedAt: decoded.data.updated_ts,
+          },
+          provenance: version.provenance,
+        });
+      }
+      case "primary-binding": {
+        const decoded = corePrimaryClaudeBindingRowSchema.safeParse(input.row);
+        if (!decoded.success) return invalidRow();
+        return Result.ok({
+          value: {
+            bindingProtocolVersion: decoded.data.binding_protocol_version,
+            providerId: decoded.data.provider_id,
+            providerFamily: decoded.data.provider_family,
+            requestClient: decoded.data.request_client,
+            lilacSessionId: decoded.data.session_id,
+            terminalRequestId: decoded.data.terminal_request_id,
+            lineageVersion: decoded.data.lineage_version,
+            atomCount: decoded.data.atom_count,
+            prefixDigest: decoded.data.prefix_digest,
+            canonicalMessageCount: decoded.data.canonical_message_count,
+            executionScopeHashVersion: decoded.data.execution_scope_hash_version,
+            executionScopeHash: decoded.data.execution_scope_hash,
+            claudeSessionId: decoded.data.claude_session_id,
+            nativeCwd: decoded.data.native_cwd,
+            nativeLastModified: decoded.data.native_last_modified,
+            nativeContextTokens: decoded.data.native_context_tokens,
+            nativeContextMaxTokens: decoded.data.native_context_max_tokens,
+            lastModelSpecifier: decoded.data.last_model_specifier,
+            lastReasoning: decoded.data.last_reasoning,
+            revision: decoded.data.revision,
+            updatedAt: decoded.data.updated_ts,
+          },
+          provenance: version.provenance,
+        });
+      }
+      case "primary-attempt": {
+        const decoded = corePrimaryClaudeAttemptRowSchema.safeParse(input.row);
+        if (!decoded.success) return invalidRow();
+        return Result.ok({
+          value: {
+            product: decoded.data.product,
+            providerId: decoded.data.provider_id,
+            requestClient: decoded.data.request_client,
+            lilacSessionId: decoded.data.session_id,
+            sourceLineageVersion: decoded.data.source_lineage_version,
+            sourceAtomCount: decoded.data.source_atom_count,
+            sourcePrefixDigest: decoded.data.source_prefix_digest,
+            sourceCanonicalMessageCount: decoded.data.source_canonical_message_count,
+            executionScopeHashVersion: decoded.data.execution_scope_hash_version,
+            executionScopeHash: decoded.data.execution_scope_hash,
+            requestId: decoded.data.request_id,
+            attemptIndex: decoded.data.attempt_index,
+            candidateSessionId: decoded.data.candidate_session_id,
+            sourceSessionId: decoded.data.source_session_id,
+            expectedBindingRevision: decoded.data.expected_binding_revision,
+            state: decoded.data.state,
+            terminalRequestId: decoded.data.terminal_request_id,
+            terminalLineageVersion: decoded.data.terminal_lineage_version,
+            terminalAtomCount: decoded.data.terminal_atom_count,
+            terminalPrefixDigest: decoded.data.terminal_prefix_digest,
+            terminalCanonicalMessageCount: decoded.data.terminal_canonical_message_count,
+            nativeCwd: decoded.data.native_cwd,
+            nativeLastModified: decoded.data.native_last_modified,
+            nativeContextTokens: decoded.data.native_context_tokens,
+            nativeContextMaxTokens: decoded.data.native_context_max_tokens,
+            lastModelSpecifier: decoded.data.last_model_specifier,
+            lastReasoning: decoded.data.last_reasoning,
+            createdAt: decoded.data.created_ts,
+            updatedAt: decoded.data.updated_ts,
+          },
+          provenance: version.provenance,
+        });
+      }
+    }
   }
   const recordId =
     typeof input.row.request_id === "string" ? input.row.request_id : "unknown-record";

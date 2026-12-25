@@ -20,7 +20,7 @@ import {
 
 import { stripToolExecuteForModel, type SystemPrompt } from "./ai-sdk-pi-agent";
 import { projectMessagesFor, resolveAiSdkHistoryProfile } from "./adapters/provider-history";
-import { captureAgentPromise, rethrowAgentPanic, type OpaqueAgentValue } from "./failure-adapters";
+import { captureAgentPromise, rethrowAgentPanic } from "./failure-adapters";
 
 const SERVER_COMPACTION_FORMAT_VERSION = 1 as const;
 const SERVER_COMPACTION_PROTOCOL = "openai-responses-v2" as const;
@@ -290,21 +290,8 @@ export async function compactWithOpenAIResponsesResult(
     const [finalStep, usage] = await Promise.all([result.finalStep, result.usage]);
     return { response: finalStep.response, usage };
   });
-  const attempt = attempted.match<
-    | {
-        readonly ok: true;
-        readonly value: {
-          response: Awaited<ReturnType<typeof streamText>["finalStep"]>["response"];
-          usage: Awaited<ReturnType<typeof streamText>["usage"]>;
-        };
-      }
-    | { readonly ok: false; readonly error: OpaqueAgentValue }
-  >({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-  if (!attempt.ok) {
-    const cause = attempt.error;
+  if (attempted.isErr()) {
+    const cause = attempted.error;
     rethrowAgentPanic(cause);
     const error =
       cause instanceof Error ? cause : new Error("OpenAI server compaction failed", { cause });
@@ -323,7 +310,7 @@ export async function compactWithOpenAIResponsesResult(
       }),
     );
   }
-  const { response, usage } = attempt.value;
+  const { response, usage } = attempted.value;
 
   const compactionParts = response.messages.flatMap((message) =>
     message.role === "assistant" && Array.isArray(message.content)

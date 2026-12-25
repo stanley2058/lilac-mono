@@ -10,8 +10,7 @@ import {
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
 import type { ModelMessage } from "ai";
-import { Panic, Result, type Result as ResultType } from "better-result";
-import type { ServerToolResult } from "@stanley2058/lilac-plugin-runtime";
+import { Panic, Result } from "better-result";
 import { z } from "zod";
 
 import {
@@ -46,15 +45,6 @@ import {
   ConversationThread,
   resolveConversationThreadSummarizationToolOperation,
 } from "../../src/tool-server/tools/conversation-thread";
-
-function serverToolValue<T>(result: ServerToolResult<T>): T {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw new Error(error.message);
-    },
-  })();
-}
 
 const HOUR = 60 * 60 * 1000;
 
@@ -105,17 +95,11 @@ async function openSurfaceStores(options?: ThreadStoreOptions) {
   };
 }
 
-function okValue<T, E>(result: ResultType<T, E>): T {
-  expect(result.status).toBe("ok");
-  if (result.status === "error") throw new Error("Expected persistence operation to succeed");
-  return result.value;
-}
-
 function readThreadResult(
   store: ConversationThreadStore,
   ...args: Parameters<ConversationThreadStore["readThread"]>
 ) {
-  return okValue(store.readThread(...args));
+  return store.readThread(...args).unwrap();
 }
 
 function messageIds(...args: Parameters<typeof readThreadResult>) {
@@ -130,28 +114,28 @@ function getSummaryResult(
   store: ConversationThreadStore,
   ...args: Parameters<ConversationThreadStore["getSummary"]>
 ) {
-  return okValue(store.getSummary(...args));
+  return store.getSummary(...args).unwrap();
 }
 
 function searchSemanticResult(
   store: ConversationThreadStore,
   ...args: Parameters<ConversationThreadStore["searchSemantic"]>
 ) {
-  return okValue(store.searchSemantic(...args));
+  return store.searchSemantic(...args).unwrap();
 }
 
 async function serviceSearch(
   service: RuntimeConversationThreadService,
   ...args: Parameters<RuntimeConversationThreadService["search"]>
 ) {
-  return okValue(await service.search(...args));
+  return (await service.search(...args)).unwrap();
 }
 
 async function serviceRead(
   service: RuntimeConversationThreadService,
   ...args: Parameters<RuntimeConversationThreadService["read"]>
 ) {
-  return okValue(await service.read(...args));
+  return (await service.read(...args)).unwrap();
 }
 
 function testConfig(): CoreConfig {
@@ -742,7 +726,7 @@ describe("conversation thread store", () => {
 
     const read = await serviceRead(service, { threadId });
     expect(read.messages.map((message) => message.messageId)).toEqual(["m1", "m2"]);
-    const metadata = okValue(await service.metadata({ threadIds: [threadId] }));
+    const metadata = (await service.metadata({ threadIds: [threadId] })).unwrap();
     expect(metadata.threads[0]?.messageCount).toBe(2);
     expect(threadStore.getThread(threadId)?.message_count).toBe(2);
   });
@@ -1271,11 +1255,11 @@ describe("conversation thread store", () => {
     expect(dryRun.eligible).toBe(1);
     expect(dryRun.summarized).toBe(0);
     expect(
-      serverToolValue(
+      (
         await resolveConversationThreadSummarizationToolOperation(
           Promise.resolve(Result.ok(dryRun)),
-        ),
-      ),
+        )
+      ).unwrap(),
     ).toBe(dryRun);
 
     const remoteFailure = new ConversationThreadSummarizationRemoteError({
@@ -1294,11 +1278,11 @@ describe("conversation thread store", () => {
     const run = await service.runSummarization({ now: eligibleNow });
     expect(run.summarized).toBe(1);
 
-    const compactSearch = serverToolValue(
+    const compactSearch = (
       await tool.call("conversation.thread.search", {
         query: "vector retrieval",
-      }),
-    ) as {
+      })
+    ).unwrap() as {
       results: Array<{
         threadId: string;
         title: string;
@@ -1313,12 +1297,12 @@ describe("conversation thread store", () => {
     ]);
     expect(compactSearch.results[0]?.title).toBe("Memory search architecture");
 
-    const search = serverToolValue(
+    const search = (
       await tool.call("conversation.thread.search", {
         query: "vector retrieval",
         verbose: true,
-      }),
-    ) as {
+      })
+    ).unwrap() as {
       results: Array<{
         threadId: string;
         title: string;
@@ -1340,11 +1324,11 @@ describe("conversation thread store", () => {
       "Captures reusable architecture decisions for conversation retrieval.",
     ]);
 
-    const metadata = serverToolValue(
+    const metadata = (
       await tool.call("conversation.thread.metadata", {
         threadIds: [search.results[0]!.threadId, "missing-thread"],
-      }),
-    ) as {
+      })
+    ).unwrap() as {
       threads: Array<{
         threadId: string;
         title?: string;
@@ -1375,13 +1359,13 @@ describe("conversation thread store", () => {
     expect(metadata.threads[0]?.messageCount).toBe(2);
     expect(metadata.threads[0]?.messages).toBeUndefined();
 
-    const read = serverToolValue(
+    const read = (
       await tool.call("conversation.thread.read", {
         threadId: search.results[0]!.threadId,
         offset: 1,
         limit: 1,
-      }),
-    ) as {
+      })
+    ).unwrap() as {
       thread: {
         retrievalHints?: string[];
         aboutness?: { domains: string[] };
@@ -2303,11 +2287,11 @@ describe("conversation thread store", () => {
     });
 
     await service.runSummarization({ now: Date.now() + 2 * HOUR });
-    const plan = okValue(
+    const plan = (
       await service.planAutoInjectSearch({
         text: "Long message about precomputed topic",
-      }),
-    );
+      })
+    ).unwrap();
     const result = await serviceSearch(service, {
       query: plan.searches[0]!.queries,
       queryAboutness: plan.searches[0]!.aboutness,
@@ -2417,9 +2401,9 @@ describe("conversation thread store", () => {
       }),
     });
 
-    const plan = okValue(
-      await service.planAutoInjectSearch({ text: "Long message with many facets" }),
-    );
+    const plan = (
+      await service.planAutoInjectSearch({ text: "Long message with many facets" })
+    ).unwrap();
 
     expect(plan.searches).toHaveLength(3);
     expect(plan.searches[0]?.queries).toEqual(["one", "one alias", "one exact"]);

@@ -502,8 +502,7 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
   }): Promise<ResultType<ResourceMaintenanceSummary, ResourceStoreFailure>> {
     const now = this.#now();
     const pruned = this.#pruneRegistrationReservations(now);
-    const pruneError = pruned.match({ ok: () => null, err: (error) => error });
-    if (pruneError !== null) return Result.err(pruneError);
+    if (pruned.isErr()) return Result.err(pruned.error);
     const listed = this.#store.listUnretained(input);
     if (listed.isErr()) return Result.err(listed.error);
     let deleted = 0;
@@ -595,13 +594,14 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
       catch: captureResourceFailure,
     });
     this.#background.delete(task);
-    const failure = captured.match({ ok: () => null, err: (error) => error });
-    if (failure === null) return;
-    if (Panic.is(failure.cause)) return adaptToolResultToHost(Result.err(failure.cause));
-    this.#logger?.error("resource eager cache fill crashed", {
-      uri: resourceUri(record),
-      errorClass: failure.cause.name,
-    });
+    if (captured.isErr()) {
+      const { cause } = captured.error;
+      if (Panic.is(cause)) return adaptToolResultToHost(Result.err(cause));
+      this.#logger?.error("resource eager cache fill crashed", {
+        uri: resourceUri(record),
+        errorClass: cause.name,
+      });
+    }
   }
 
   async #openRecord(
@@ -1274,25 +1274,17 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     const settled = await Promise.all([opened.read.completion, validation]);
     const blobCompletion = settled[0];
     const validationResult = settled[1];
-    const validationError = validationResult.match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (validationError) return Result.err(validationError);
+    if (validationResult.isErr()) return Result.err(validationResult.error);
     if (blobCompletion.isErr()) {
       if (
         blobCompletion.error instanceof BlobIntegrityFailure &&
         opened.cachedReference !== undefined
       ) {
         const repaired = await this.#repairTerminalCache(opened.record, opened.cachedReference);
-        const repairError = repaired.match({
-          ok: () => null,
-          err: (error) => error,
-        });
-        if (repairError !== null) {
+        if (repaired.isErr()) {
           this.#logger?.debug("resource terminal cache repair failed", {
             uri,
-            errorTag: repairError._tag,
+            errorTag: repaired.error._tag,
           });
         }
       }
@@ -1504,11 +1496,7 @@ export async function consumeVerifiedResourceRead(
     chunks.push(captured.value.value);
   }
   const completed = await read.completion;
-  const completionError = completed.match({
-    ok: () => null,
-    err: (error) => error,
-  });
-  if (completionError !== null) return Result.err(completionError);
+  if (completed.isErr()) return Result.err(completed.error);
   if (streamFailed) {
     return Result.err(
       new ResourceIntegrityFailure({

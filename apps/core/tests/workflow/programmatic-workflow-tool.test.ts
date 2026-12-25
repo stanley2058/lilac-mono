@@ -20,7 +20,6 @@ import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server
 import { ProgrammaticWorkflow } from "../../src/tool-server/tools/programmatic-workflow";
 import { writeWorkflowValueArtifact } from "@stanley2058/lilac-workflow/workflow-artifact-store";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
-import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import { createWorkflowTestBlobStore } from "../../../../packages/workflow/tests/workflow-test-blob-store";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
@@ -323,8 +322,8 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
         },
       });
 
-      expect(workflowStoreValue(store.listRuns())).toEqual([]);
-      expect(workflowStoreValue(store.listTriggers())).toEqual([]);
+      expect(store.listRuns().unwrap()).toEqual([]);
+      expect(store.listTriggers().unwrap()).toEqual([]);
       using db = new Database(dbPath, { readonly: true });
       expect(db.query("SELECT revision_id FROM workflow_revisions").all()).toEqual([]);
     } finally {
@@ -378,7 +377,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
       expect(failed.error.message).toContain("Inspect the durable run and reconcile");
       expect(failed.error.message).toContain("rather than blindly retrying");
       expect(failed.error.message).not.toContain("private progress failure");
-      expect(workflowStoreValue(store.getRun(failed.error.details.runId))).toMatchObject({
+      expect(store.getRun(failed.error.details.runId).unwrap()).toMatchObject({
         runId: failed.error.details.runId,
         state: "queued",
       });
@@ -430,7 +429,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
         );
 
         expect(failed.error.message).not.toContain("private bus failure");
-        expect(workflowStoreValue(store.getRun(failed.error.details.runId))).toMatchObject({
+        expect(store.getRun(failed.error.details.runId).unwrap()).toMatchObject({
           runId: failed.error.details.runId,
           state: "queued",
         });
@@ -489,7 +488,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
         await callValue(firstTool, "workflow.run.trigger", input, { context }),
       );
       expect(successfulReplay.runId).toBe(first.runId);
-      expect(workflowStoreValue(store.listRuns())).toHaveLength(1);
+      expect(store.listRuns().unwrap()).toHaveLength(1);
       await firstTool.destroy();
 
       const replayTool = new ProgrammaticWorkflow({
@@ -503,8 +502,8 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
           await replayTool.call("workflow.run.trigger", input, { context }),
         );
         expect(failed.error.details.runId).toBe(first.runId);
-        expect(workflowStoreValue(store.listRuns())).toHaveLength(1);
-        expect(workflowStoreValue(store.getRun(first.runId))).toMatchObject({
+        expect(store.listRuns().unwrap()).toHaveLength(1);
+        expect(store.getRun(first.runId).unwrap()).toMatchObject({
           runId: first.runId,
           progressTarget: { platform: "discord", channelId: "channel-1" },
         });
@@ -558,7 +557,7 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
           { context },
         ),
       ).rejects.toBeInstanceOf(Panic);
-      expect(workflowStoreValue(store.listRuns())).toHaveLength(1);
+      expect(store.listRuns().unwrap()).toHaveLength(1);
     } finally {
       await tool.destroy();
       store.close();

@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { modelMessageSchema, type ModelMessage } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import { Result, type Result as ResultType } from "better-result";
+import { Result } from "better-result";
 import type {
   ClaudeNativeAttemptObservation,
   ClaudeNativeSessionStart,
@@ -27,19 +27,6 @@ import {
 import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 
 const directories: string[] = [];
-
-function resultValue<T, E>(result: ResultType<T, E>): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-
-function deferred<T>() {
-  let resolve: (value: T) => void = () => {};
-  const promise = new Promise<T>((nextResolve) => {
-    resolve = nextResolve;
-  });
-  return { promise, resolve };
-}
 
 afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true })));
@@ -119,14 +106,14 @@ async function commitRuntime(input: {
   messages: readonly ModelMessage[];
 }) {
   await input.runtime.recordSuccessfulModelCall(input.messages);
-  resultValue(
-    input.store.saveRequestTranscript({
+  input.store
+    .saveRequestTranscript({
       requestId: input.requestId,
       sessionId: input.sessionId,
       requestClient: "unknown",
-      messages: resultValue(projectStoredMessagesV1(input.messages)),
-    }),
-  );
+      messages: projectStoredMessagesV1(input.messages).unwrap(),
+    })
+    .unwrap();
   const terminal = input.store.getRequestTranscript({ requestId: input.requestId }).unwrap();
   if (!terminal) throw new Error("terminal transcript missing");
   return await input.runtime.finalize({
@@ -539,8 +526,8 @@ describe("Core named Claude continuation", () => {
         lilacSessionId: sessionId,
       })
       .unwrap();
-    const finalizationStarted = deferred<void>();
-    const releaseFinalization = deferred<void>();
+    const finalizationStarted = Promise.withResolvers<void>();
+    const releaseFinalization = Promise.withResolvers<void>();
     let cancellationRequested = false;
     const runtime = createCoreNamedClaudeRuntime({
       store,

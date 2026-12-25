@@ -1,4 +1,3 @@
-import { workflowStoreValue } from "./workflow-store-test-helpers";
 import { describe, expect, it, spyOn } from "bun:test";
 import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -93,21 +92,19 @@ describe("WorkflowEngine", () => {
     await first.start();
     await waitFor(() => receiptCommitted);
     await first.stop();
-    expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("running");
-    expect(workflowStoreValue(store.listOperations("run-1"))[0]?.state).toBe("dispatched");
+    expect(store.getRun("run-1").unwrap()?.state).toBe("running");
+    expect(store.listOperations("run-1").unwrap()[0]?.state).toBe("dispatched");
     await replacement.start();
-    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
+    await waitFor(() => store.getRun("run-1").unwrap()?.state === "succeeded");
     expect(replacementDispatches).toBe(0);
-    expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("replacement receipt result");
-    expect(workflowStoreValue(store.listOperations("run-1"))[0]).toMatchObject({
+    expect(store.getRun("run-1").unwrap()?.result).toBe("replacement receipt result");
+    expect(store.listOperations("run-1").unwrap()[0]).toMatchObject({
       state: "succeeded",
       output: "replacement receipt result",
       usage: { inputTokens: 7, outputTokens: 5, totalTokens: 12 },
     });
     expect([
-      ...workflowStoreValue(
-        store.listPendingLiveParentCompletions("parent-replacement", 100, true),
-      ),
+      ...store.listPendingLiveParentCompletions("parent-replacement", 100, true).unwrap(),
     ]).toMatchObject([{ runId: "run-1", result: "replacement receipt result" }]);
   });
   for (const raceWindow of ["handoff", "authorization"] as const) {
@@ -158,13 +155,11 @@ describe("WorkflowEngine", () => {
       if (raceWindow === "handoff") store.beforeHandoff = commitReceipt;
       await replacement.start();
       await waitFor(() =>
-        ["succeeded", "failed"].includes(workflowStoreValue(store.getRun("run-1"))?.state ?? ""),
+        ["succeeded", "failed"].includes(store.getRun("run-1").unwrap()?.state ?? ""),
       );
-      expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("succeeded");
+      expect(store.getRun("run-1").unwrap()?.state).toBe("succeeded");
       expect(replacementDispatches).toBe(0);
-      expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe(
-        `${raceWindow} receipt result`,
-      );
+      expect(store.getRun("run-1").unwrap()?.result).toBe(`${raceWindow} receipt result`);
     });
   }
   it.each([
@@ -235,13 +230,11 @@ describe("WorkflowEngine", () => {
     if (endsEarly) raw.beforeOutputSubscription = end;
     await replacement.start();
     if (!endsEarly) {
-      await waitFor(
-        () => workflowStoreValue(store.listOperations("run-1"))[0]?.state === "running",
-      );
+      await waitFor(() => store.listOperations("run-1").unwrap()[0]?.state === "running");
       await end();
     }
-    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
-    expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("adopted result");
+    await waitFor(() => store.getRun("run-1").unwrap()?.state === "succeeded");
+    expect(store.getRun("run-1").unwrap()?.result).toBe("adopted result");
     expect(raw.messages.map((message) => message.data)).not.toContainEqual(
       expect.objectContaining({ queue: "prompt" }),
     );
@@ -281,22 +274,20 @@ describe("WorkflowEngine", () => {
         now,
       }),
     ).toBe(true);
-    await waitFor(
-      () => workflowStoreValue(store.listOperations("run-1"))[0]?.state === "dispatched",
-    );
-    expect(workflowStoreValue(store.listOperations("run-1"))[0]).toMatchObject({
+    await waitFor(() => store.listOperations("run-1").unwrap()[0]?.state === "dispatched");
+    expect(store.listOperations("run-1").unwrap()[0]).toMatchObject({
       attempt: 0,
       requestId: captured.requestId,
     });
     now += 1;
     expect(store.transitionRun({ runId: "run-1", from: "paused", to: "queued", now })).toBe(true);
     await waitFor(() =>
-      ["succeeded", "failed"].includes(workflowStoreValue(store.getRun("run-1"))?.state ?? ""),
+      ["succeeded", "failed"].includes(store.getRun("run-1").unwrap()?.state ?? ""),
     );
-    expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("succeeded");
+    expect(store.getRun("run-1").unwrap()?.state).toBe("succeeded");
     expect(dispatches).toBe(1);
-    expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("receipt survived pause");
-    expect(workflowStoreValue(store.listOperations("run-1"))[0]).toMatchObject({
+    expect(store.getRun("run-1").unwrap()?.result).toBe("receipt survived pause");
+    expect(store.listOperations("run-1").unwrap()[0]).toMatchObject({
       state: "succeeded",
       output: "receipt survived pause",
       usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 },
@@ -331,11 +322,11 @@ describe("WorkflowEngine", () => {
         now,
       }),
     ).toBe(false);
-    expect(workflowStoreValue(store.getRun("run-cancelled-receipt"))).toMatchObject({
+    expect(store.getRun("run-cancelled-receipt").unwrap()).toMatchObject({
       state: "paused",
       terminalDetail: WORKFLOW_MANUAL_RECONCILIATION_DETAIL,
     });
-    expect(workflowStoreValue(store.listOperations("run-cancelled-receipt"))[0]).toMatchObject({
+    expect(store.listOperations("run-cancelled-receipt").unwrap()[0]).toMatchObject({
       state: "blocked",
       attempt: 0,
       requestId: cancelledCapture.requestId,
@@ -358,7 +349,7 @@ describe("WorkflowEngine", () => {
     });
     await engine.start();
     await waitFor(
-      () => workflowStoreValue(store.listOperations("run-1", { state: "dispatched" })).length === 1,
+      () => store.listOperations("run-1", { state: "dispatched" }).unwrap().length === 1,
     );
     expect(
       store.tryClaimRun({
@@ -369,7 +360,7 @@ describe("WorkflowEngine", () => {
       })?.claimedBy,
     ).toBe("successor");
     now = 101;
-    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.claimedBy === "successor");
+    await waitFor(() => store.getRun("run-1").unwrap()?.claimedBy === "successor");
     // test-wait-justification: crosses several engine poll intervals to detect an incorrect successor interrupt
     await Bun.sleep(25);
     expect(
@@ -412,15 +403,15 @@ describe("WorkflowEngine", () => {
       },
     });
     await engine.start();
-    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
-    await waitFor(() => workflowStoreValue(store.getRun("run-2"))?.state === "succeeded");
+    await waitFor(() => store.getRun("run-1").unwrap()?.state === "succeeded");
+    await waitFor(() => store.getRun("run-2").unwrap()?.state === "succeeded");
     expect(dispatches).toBe(2);
-    expect(workflowStoreValue(store.getRun("run-1"))?.result).toEqual({
+    expect(store.getRun("run-1").unwrap()?.result).toEqual({
       first: "agent output",
       cached: "agent output",
     });
-    const operations = workflowStoreValue(store.listOperations("run-1", { limit: 100 }));
-    const secondOperations = workflowStoreValue(store.listOperations("run-2", { limit: 100 }));
+    const operations = store.listOperations("run-1", { limit: 100 }).unwrap();
+    const secondOperations = store.listOperations("run-2", { limit: 100 }).unwrap();
     expect(operations.map((operation) => operation.kind)).toEqual(["phase", "agent"]);
     expect(operations[1]).toMatchObject({
       operationId: expect.stringMatching(/^wfop:/u),
@@ -474,22 +465,22 @@ describe("WorkflowEngine", () => {
       expect(dispatches).toBe(0);
       now = 60099;
       await tick();
-      expect(workflowStoreValue(store.getRun("run-1"))?.claimedBy).toBe("previous-owner");
+      expect(store.getRun("run-1").unwrap()?.claimedBy).toBe("previous-owner");
       if (refreshOwner) {
         expect(store.refreshRunClaim("run-1", "previous-owner", now)).toBe(true);
         now = 60100;
         await tick();
         expect(dispatches).toBe(0);
-        expect(workflowStoreValue(store.getRun("run-1"))?.claimedBy).toBe("previous-owner");
+        expect(store.getRun("run-1").unwrap()?.claimedBy).toBe("previous-owner");
         now = 120099;
       } else {
         now = 60100;
       }
       await tick();
-      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
+      await waitFor(() => store.getRun("run-1").unwrap()?.state === "succeeded");
       await tick();
       expect(dispatches).toBe(1);
-      expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("recovered");
+      expect(store.getRun("run-1").unwrap()?.result).toBe("recovered");
     },
   );
   it("publishes the usage of a run at most once a second and once at its end", async () => {
@@ -520,7 +511,7 @@ describe("WorkflowEngine", () => {
       },
     });
     await engine.start();
-    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
+    await waitFor(() => store.getRun("run-1").unwrap()?.state === "succeeded");
     const totals = raw.messages
       .filter((message) => message.type === "evt.workflow.usage.changed")
       .map((message) => (message.data as { usage: { totalTokens: number } }).usage.totalTokens);
@@ -563,7 +554,7 @@ describe("WorkflowEngine", () => {
       }),
     });
     await engine.start();
-    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
+    await waitFor(() => store.getRun("run-1").unwrap()?.state === "succeeded");
     await engine.stop();
     expect(usagePublications).toBe(2);
     expect(raw.messages).toContainEqual(
@@ -598,7 +589,7 @@ describe("WorkflowEngine", () => {
         }),
       ).toBe(true);
     }
-    const firstPage = workflowStoreValue(store.listRuns({ state: "running", limit: 1000 }));
+    const firstPage = store.listRuns({ state: "running", limit: 1000 }).unwrap();
     expect(firstPage).toHaveLength(1000);
     expect(firstPage.some((run) => run.runId === expired.runId)).toBe(false);
     const dispatched: string[] = [];
@@ -619,10 +610,10 @@ describe("WorkflowEngine", () => {
     });
     try {
       await engine.start();
-      await waitFor(() => workflowStoreValue(store.getRun(expired.runId))?.state === "succeeded");
+      await waitFor(() => store.getRun(expired.runId).unwrap()?.state === "succeeded");
       expect(dispatched).toEqual([expired.runId]);
-      expect(workflowStoreValue(store.getRun("live-0"))?.claimedBy).toBe("live-owner");
-      expect(workflowStoreValue(store.getRun("live-999"))?.claimedBy).toBe("live-owner");
+      expect(store.getRun("live-0").unwrap()?.claimedBy).toBe("live-owner");
+      expect(store.getRun("live-999").unwrap()?.claimedBy).toBe("live-owner");
     } finally {
       await engine.stop();
       await bus.close();
@@ -663,8 +654,8 @@ describe("WorkflowEngine", () => {
       },
     });
     await engine.start();
-    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
-    expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("cached");
+    await waitFor(() => store.getRun("run-1").unwrap()?.state === "succeeded");
+    expect(store.getRun("run-1").unwrap()?.result).toBe("cached");
     expect(dispatches).toBe(0);
   });
   it("continues the runs of an ended process at once", async () => {
@@ -693,12 +684,12 @@ describe("WorkflowEngine", () => {
     await first.start();
     await dispatched.promise;
     await first.stop();
-    expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("running");
+    expect(store.getRun("run-1").unwrap()?.state).toBe("running");
     expect(raw.messages.filter(({ type }) => type === "cmd.request.message")).toEqual([]);
     store.releaseClaimsOfEndedProcess();
     await next.start();
-    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
-    expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("continued");
+    await waitFor(() => store.getRun("run-1").unwrap()?.state === "succeeded");
+    expect(store.getRun("run-1").unwrap()?.result).toBe("continued");
   });
 
   it("fails operations that exceed configured output limits", async () => {
@@ -724,15 +715,13 @@ describe("WorkflowEngine", () => {
             },
     });
     await engine.start();
-    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "failed");
-    await waitFor(() => workflowStoreValue(store.getRun("run-failure"))?.state === "failed");
-    expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toContain(
-      "output exceeds 10000 bytes",
-    );
-    expect(workflowStoreValue(store.listOperations("run-1"))[0]).toMatchObject({
+    await waitFor(() => store.getRun("run-1").unwrap()?.state === "failed");
+    await waitFor(() => store.getRun("run-failure").unwrap()?.state === "failed");
+    expect(store.getRun("run-1").unwrap()?.terminalDetail).toContain("output exceeds 10000 bytes");
+    expect(store.listOperations("run-1").unwrap()[0]).toMatchObject({
       state: "failed",
     });
-    expect(workflowStoreValue(store.listOperations("run-failure"))[0]).toMatchObject({
+    expect(store.listOperations("run-failure").unwrap()[0]).toMatchObject({
       state: "failed",
       error: "provider failed",
       output: "Error: provider failed",
@@ -754,9 +743,9 @@ describe("WorkflowEngine", () => {
       }),
     });
     await engine.start();
-    await waitFor(() => workflowStoreValue(store.getRun("run-artifact"))?.state === "succeeded");
-    const operation = workflowStoreValue(store.listOperations("run-artifact"))[0];
-    const run = workflowStoreValue(store.getRun("run-artifact"));
+    await waitFor(() => store.getRun("run-artifact").unwrap()?.state === "succeeded");
+    const operation = store.listOperations("run-artifact").unwrap()[0];
+    const run = store.getRun("run-artifact").unwrap();
     expect(operation).toMatchObject({
       output: null,
       resultArtifact: { artifactId: expect.any(String), blobRef: expect.any(Object) },
@@ -768,8 +757,8 @@ describe("WorkflowEngine", () => {
     await engine.stop();
     store.close();
     const reopened = harness.reopenStore();
-    const persistedOperation = workflowStoreValue(reopened.listOperations("run-artifact"))[0]!;
-    const persistedRun = workflowStoreValue(reopened.getRun("run-artifact"))!;
+    const persistedOperation = reopened.listOperations("run-artifact").unwrap()[0]!;
+    const persistedRun = reopened.getRun("run-artifact").unwrap()!;
     const operationArtifact = await readWorkflowValueArtifact({
       blobStore,
       reference: persistedOperation.resultArtifact!,
@@ -806,26 +795,24 @@ describe("WorkflowEngine", () => {
     });
     await engine.start();
     await waitFor(
-      () => workflowStoreValue(store.listOperations("run-1", { state: "dispatched" })).length === 1,
+      () => store.listOperations("run-1", { state: "dispatched" }).unwrap().length === 1,
     );
     expect(
       store.pauseRunAndChildren({ runId: "run-1", now: 10, detail: "test pause" })?.state,
     ).toBe("paused");
     await waitFor(
-      () => workflowStoreValue(store.listOperations("run-1", { state: "dispatched" })).length === 1,
+      () => store.listOperations("run-1", { state: "dispatched" }).unwrap().length === 1,
     );
-    expect(workflowStoreValue(store.listOperations("run-1"))[0]?.attempt).toBe(0);
+    expect(store.listOperations("run-1").unwrap()[0]?.attempt).toBe(0);
     expect(store.transitionRun({ runId: "run-1", from: "paused", to: "queued", now: 11 })).toBe(
       true,
     );
-    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
-    expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("resumed");
+    await waitFor(() => store.getRun("run-1").unwrap()?.state === "succeeded");
+    expect(store.getRun("run-1").unwrap()?.result).toBe("resumed");
     expect(launches).toBe(2);
     createApprovedRun(store, "run-cancel");
     await waitFor(
-      () =>
-        workflowStoreValue(store.listOperations("run-cancel", { state: "dispatched" })).length ===
-        1,
+      () => store.listOperations("run-cancel", { state: "dispatched" }).unwrap().length === 1,
     );
     expect(
       store.cancelRunAndChildren({
@@ -835,8 +822,7 @@ describe("WorkflowEngine", () => {
       })?.state,
     ).toBe("cancelled");
     await waitFor(
-      () =>
-        workflowStoreValue(store.listOperations("run-cancel", { state: "cancelled" })).length === 1,
+      () => store.listOperations("run-cancel", { state: "cancelled" }).unwrap().length === 1,
     );
     await waitFor(() =>
       raw.messages.some(
@@ -884,8 +870,8 @@ describe("WorkflowEngine", () => {
 
       raw.releaseInterrupt.resolve();
       await waitFor(() => raw.requestSubscriptionStops === 1);
-      expect(workflowStoreValue(store.getRun("run-1"))).toMatchObject({ state: "cancelled" });
-      expect(workflowStoreValue(store.listOperations("run-1"))[0]).toMatchObject({
+      expect(store.getRun("run-1").unwrap()).toMatchObject({ state: "cancelled" });
+      expect(store.listOperations("run-1").unwrap()[0]).toMatchObject({
         state: "cancelled",
       });
     } finally {
@@ -959,10 +945,10 @@ describe("WorkflowEngine", () => {
             if (this.interruptAttempts === 1) throw new Error("transient cancel publish failure");
             this.cancelledRequestId = requestId;
             this.stateBeforeReceipt =
-              workflowStoreValue(store.getOperationByRequestId(requestId))?.state ?? null;
+              store.getOperationByRequestId(requestId).unwrap()?.state ?? null;
             this.receiptRecordingStarted.resolve();
             await this.releaseReceiptRecording.promise;
-            const operation = workflowStoreValue(store.getOperationByRequestId(requestId));
+            const operation = store.getOperationByRequestId(requestId).unwrap();
             if (!operation) throw new Error("Missing idle operation");
             const dispatch = store.getWorkflowRequestDispatchHandoff({
               requestId,
@@ -1028,14 +1014,14 @@ describe("WorkflowEngine", () => {
       if (!expireIdleTimer) throw new Error("The configured idle timeout was not armed");
       expireIdleTimer();
       await raw.receiptRecordingStarted.promise;
-      const runningOperation = workflowStoreValue(store.listOperations("run-idle-receipt"))[0];
+      const runningOperation = store.listOperations("run-idle-receipt").unwrap()[0];
       expect(raw.cancelledRequestId).toBe(runningOperation?.requestId ?? null);
       expect(raw.interruptAttempts).toBe(2);
       expect(raw.stateBeforeReceipt).toBe("running");
       expect(runningOperation?.state).toBe("running");
       raw.releaseReceiptRecording.resolve();
-      await waitFor(() => workflowStoreValue(store.getRun("run-idle-receipt"))?.state === "failed");
-      const operation = workflowStoreValue(store.listOperations("run-idle-receipt"))[0];
+      await waitFor(() => store.getRun("run-idle-receipt").unwrap()?.state === "failed");
+      const operation = store.listOperations("run-idle-receipt").unwrap()[0];
       expect(raw.cancelledRequestId).toBe(operation?.requestId ?? null);
       expect(raw.interruptAttempts).toBe(2);
       expect(raw.stateBeforeReceipt).toBe("running");
@@ -1044,7 +1030,7 @@ describe("WorkflowEngine", () => {
         error: "Agent operation idle timeout",
       });
       expect(
-        workflowStoreValue(store.getWorkflowRequestTerminalReceipt(raw.cancelledRequestId!)),
+        store.getWorkflowRequestTerminalReceipt(raw.cancelledRequestId!).unwrap(),
       ).toMatchObject({
         state: "cancelled",
         detail: "idle process tree quiesced",
@@ -1077,15 +1063,11 @@ describe("WorkflowEngine", () => {
     });
     await resolver.start();
     await engine.start();
-    await waitFor(
-      () => workflowStoreValue(store.listOperations("run-sleep"))[0]?.state === "blocked",
-    );
-    await waitFor(
-      () => workflowStoreValue(store.listOperations("run-timeout"))[0]?.state === "blocked",
-    );
+    await waitFor(() => store.listOperations("run-sleep").unwrap()[0]?.state === "blocked");
+    await waitFor(() => store.listOperations("run-timeout").unwrap()[0]?.state === "blocked");
     now = 110;
     await resolver.reconcileTimers();
-    const timeoutOperation = workflowStoreValue(store.listOperations("run-timeout"))[0];
+    const timeoutOperation = store.listOperations("run-timeout").unwrap()[0];
     if (!timeoutOperation) throw new Error("Missing timeout operation");
     const barrier = store.prepareWaitExpiryBarrier({
       runId: "run-timeout",
@@ -1097,13 +1079,13 @@ describe("WorkflowEngine", () => {
     if (!barrier) throw new Error("Missing timeout barrier");
     store.markWaitExpiryBarrierProcessed(barrier.barrierId, "1-0", now);
     await resolver.reconcileTimers();
-    await waitFor(() => workflowStoreValue(store.getRun("run-sleep"))?.state === "succeeded");
-    await waitFor(() => workflowStoreValue(store.getRun("run-timeout"))?.state === "failed");
-    expect(workflowStoreValue(store.listOperations("run-sleep"))[0]).toMatchObject({
+    await waitFor(() => store.getRun("run-sleep").unwrap()?.state === "succeeded");
+    await waitFor(() => store.getRun("run-timeout").unwrap()?.state === "failed");
+    expect(store.listOperations("run-sleep").unwrap()[0]).toMatchObject({
       kind: "wait",
       state: "succeeded",
     });
-    expect(workflowStoreValue(store.listOperations("run-timeout"))[0]).toMatchObject({
+    expect(store.listOperations("run-timeout").unwrap()[0]).toMatchObject({
       kind: "wait",
       state: "timed_out",
     });
@@ -1129,17 +1111,12 @@ describe("WorkflowEngine", () => {
     });
     let engine = makeEngine();
     await engine.start();
-    await waitFor(
-      () => workflowStoreValue(store.listOperations("run-reply"))[0]?.state === "blocked",
-    );
+    await waitFor(() => store.listOperations("run-reply").unwrap()[0]?.state === "blocked");
     await engine.stop();
     expect(
-      workflowStoreValue(
-        store.getWait(
-          "run-reply",
-          workflowStoreValue(store.listOperations("run-reply"))[0]!.operationId,
-        ),
-      )?.state,
+      store
+        .getWait("run-reply", store.listOperations("run-reply").unwrap()[0]!.operationId)
+        .unwrap()?.state,
     ).toBe("pending");
     await resolver.start();
     await resolver.resolveAdapterEvent(
@@ -1157,11 +1134,11 @@ describe("WorkflowEngine", () => {
     now = 60011;
     engine = makeEngine();
     await engine.start();
-    await waitFor(() => workflowStoreValue(store.getRun("run-reply"))?.state === "succeeded");
-    expect(workflowStoreValue(store.getRun("run-reply"))?.result).toMatchObject({
+    await waitFor(() => store.getRun("run-reply").unwrap()?.state === "succeeded");
+    expect(store.getRun("run-reply").unwrap()?.result).toMatchObject({
       text: "continue",
     });
-    expect(workflowStoreValue(store.listOperations("run-reply"))).toHaveLength(1);
+    expect(store.listOperations("run-reply").unwrap()).toHaveLength(1);
   });
   it("rejects reply waits without an authenticated Discord origin user", async () => {
     await using harness = openWorkflowHarness();
@@ -1173,10 +1150,8 @@ describe("WorkflowEngine", () => {
         workflowSource("waitForReply", "return await waitForReply({ timeoutMs: 1000 });"),
     });
     await engine.start();
-    await waitFor(
-      () => workflowStoreValue(store.getRun("run-unauthenticated-reply"))?.state === "failed",
-    );
-    expect(workflowStoreValue(store.getRun("run-unauthenticated-reply"))?.terminalDetail).toContain(
+    await waitFor(() => store.getRun("run-unauthenticated-reply").unwrap()?.state === "failed");
+    expect(store.getRun("run-unauthenticated-reply").unwrap()?.terminalDetail).toContain(
       "authenticated originating Discord session and user",
     );
   });
@@ -1209,13 +1184,13 @@ it("renews ownership while sandbox source loading blocks the launch tick", async
   try {
     await loading.promise;
     now = 70_000;
-    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.claimedAt === now);
+    await waitFor(() => store.getRun("run-1").unwrap()?.claimedAt === now);
     expect(
       store.tryClaimRun({ runId: "run-1", claimerId: "other-worker", now, staleAfterMs: 60_000 }),
     ).toBeNull();
     source.resolve(agentWorkflowSource());
     await started;
-    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
+    await waitFor(() => store.getRun("run-1").unwrap()?.state === "succeeded");
   } finally {
     source.resolve(agentWorkflowSource());
     await started;
@@ -1241,7 +1216,7 @@ it("retains a receipt notification between a null read and the next poll wait", 
       const receipt = read(requestId);
       if (!inject) return receipt;
       inject = false;
-      const policy = workflowStoreValue(store.getWorkflowRequestDispatchPolicy(requestId));
+      const policy = store.getWorkflowRequestDispatchPolicy(requestId).unwrap();
       if (!policy) throw new Error("Missing dispatch policy");
       expect(
         store.claimWorkflowRequest({
@@ -1280,9 +1255,9 @@ it("retains a receipt notification between a null read and the next poll wait", 
     inject = true;
     // An unrelated store change starts a poll. The terminal commits after its null read.
     (notify as () => void)();
-    await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
+    await waitFor(() => store.getRun("run-1").unwrap()?.state === "succeeded");
     expect(injected).toBe(true);
-    expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("gap result");
+    expect(store.getRun("run-1").unwrap()?.result).toBe("gap result");
   } finally {
     intercept.mockRestore();
     subscription.mockRestore();
@@ -1308,8 +1283,8 @@ it("reports the agent total when the SQL budget guard rejects a call", async () 
     }),
   });
   await engine.start();
-  await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "failed");
-  expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toContain(
+  await waitFor(() => store.getRun("run-1").unwrap()?.state === "failed");
+  expect(store.getRun("run-1").unwrap()?.terminalDetail).toContain(
     "Workflow agent total exceeds 4",
   );
   expect(store.aggregateUsage("run-1").agentCount).toBe(4);

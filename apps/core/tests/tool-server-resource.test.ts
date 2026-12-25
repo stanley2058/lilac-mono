@@ -117,12 +117,7 @@ describe("tool-server resource", () => {
           ttlMs: 60_000,
           maxBytesPerScope: 1024,
         })
-      ).match({
-        ok: (value) => value,
-        err: (error) => {
-          throw error;
-        },
-      });
+      ).unwrap();
       let retainedCalls = 0;
       const tool = new Resource({
         toolResultArtifacts: artifacts,
@@ -183,12 +178,7 @@ describe("tool-server resource", () => {
           ttlMs: 60_000,
           maxBytesPerScope: 1024,
         })
-      ).match({
-        ok: (value) => value,
-        err: (error) => {
-          throw error;
-        },
-      });
+      ).unwrap();
       let retainedCalls = 0;
       const access = fakeAccess(async () => {
         retainedCalls += 1;
@@ -256,12 +246,7 @@ describe("tool-server resource", () => {
           ttlMs: 60_000,
           maxBytesPerScope: 1024,
         })
-      ).match({
-        ok: (value) => value,
-        err: (error) => {
-          throw error;
-        },
-      });
+      ).unwrap();
       const transientId = created.uri.slice("resource://t1_".length);
       const destination = path.join(root, `tool-result-${transientId.slice(0, 8)}.txt`);
       const open = spyOn(fs, "open").mockImplementation(async (file, flags, mode) => {

@@ -1438,10 +1438,7 @@ export class Surface extends DefinedServerTool {
         for (const row of rows) {
           let nativeText: string | undefined;
           if (row.client === "native") {
-            const native = this.resolveAdapter("native", ctx).match({
-              ok: (value) => value,
-              err: () => null,
-            });
+            const native = this.resolveAdapter("native", ctx).unwrapOr(null);
             if (!native) continue;
             const message = (
               await native.adapter.readMsg(
@@ -1450,7 +1447,7 @@ export class Surface extends DefinedServerTool {
                   row.messageId,
                 ),
               )
-            ).match({ ok: (value) => value, err: () => null });
+            ).unwrapOr(null);
             if (!message) continue;
             nativeText = message.text;
           }
@@ -1466,7 +1463,7 @@ export class Surface extends DefinedServerTool {
               cfg,
               ...scope,
             });
-            const include = allowed.match({ ok: (value) => value, err: () => false });
+            const include = allowed.unwrapOr(false);
             if (!include) {
               continue;
             }
@@ -1556,7 +1553,7 @@ export class Surface extends DefinedServerTool {
                 guildId,
                 parentChannelId,
               });
-              const include = allowed.match({ ok: (value) => value, err: () => false });
+              const include = allowed.unwrapOr(false);
               if (!include) continue;
             }
 

@@ -8,7 +8,7 @@ import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { afterEach, describe, expect, test, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
-import { Result, type Result as ResultType } from "better-result";
+import { Result } from "better-result";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { NativeResourceService, NativeUploadSettlementFailed } from "../src/resources";
 import {
@@ -25,31 +25,22 @@ afterEach(() => {
   for (const store of opened.splice(0)) store.close();
 });
 
-function value<T, E>(result: ResultType<T, E>): T {
-  return result.match({
-    ok: (item) => item,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
 async function fixture() {
   const db = new Database(":memory:");
   let clock = Date.now();
   const native = new NativeStore(db, () => clock);
-  value(native.initialize());
+  native.initialize().unwrap();
   for (const [id, role] of [
     ["owner", "owner"],
     ["alice", "participant"],
     ["bob", "participant"],
   ] as const)
-    value(native.upsertUser({ id, role, providerId: id, displayName: id, toolMode: "full" }));
-  const thread = value(native.createThread("alice", { commandId: "thread" }));
-  value(native.shareThread("owner", { threadId: thread.id, userId: "bob", grant: "read" }));
+    native.upsertUser({ id, role, providerId: id, displayName: id, toolMode: "full" }).unwrap();
+  const thread = native.createThread("alice", { commandId: "thread" }).unwrap();
+  native.shareThread("owner", { threadId: thread.id, userId: "bob", grant: "read" }).unwrap();
   const resources = new TemporaryTranscriptStore();
   opened.push(resources);
-  const blobs = value(await createMemoryBlobStore());
+  const blobs = (await createMemoryBlobStore()).unwrap();
   const access = new CoreResourceService({
     store: resources,
     blobStore: blobs,
@@ -65,14 +56,14 @@ async function fixture() {
   });
   const bytes = new TextEncoder().encode("hello world");
   const reserve = () =>
-    value(
-      service.reserve("alice", {
+    service
+      .reserve("alice", {
         threadId: thread.id,
         filename: "notes.txt",
         mediaType: "text/plain",
         size: bytes.byteLength,
-      }),
-    );
+      })
+      .unwrap();
   const source = () =>
     new ReadableStream<Uint8Array>({
       start(controller) {
@@ -81,8 +72,8 @@ async function fixture() {
       },
     });
   const publish = (id: string) =>
-    value(
-      native.acceptInput("alice", {
+    native
+      .acceptInput("alice", {
         threadId: thread.id,
         commandId: crypto.randomUUID(),
         historyGeneration: 0,
@@ -90,8 +81,8 @@ async function fixture() {
         text: "inspect",
         attachmentIds: [id],
         skillIds: [],
-      }),
-    );
+      })
+      .unwrap();
   return {
     db,
     native,
@@ -113,8 +104,8 @@ async function fixture() {
 describe("native resources", () => {
   test("rejects first admission of an expired upload and preserves an accepted command retry", async () => {
     const f = await fixture();
-    const acceptedUpload = value(await f.service.upload("alice", f.reserve().id, f.source()));
-    const unsent = value(await f.service.upload("alice", f.reserve().id, f.source()));
+    const acceptedUpload = (await f.service.upload("alice", f.reserve().id, f.source())).unwrap();
+    const unsent = (await f.service.upload("alice", f.reserve().id, f.source())).unwrap();
     const input = {
       threadId: f.thread.id,
       historyGeneration: 0,
@@ -124,11 +115,11 @@ describe("native resources", () => {
       attachmentIds: [acceptedUpload.id],
       skillIds: [],
     };
-    const receipt = value(f.native.acceptInput("alice", input));
+    const receipt = f.native.acceptInput("alice", input).unwrap();
     f.advanceClock(25 * 60 * 60_000);
-    expect(value(f.service.reconcileReferences())).toBe(1);
-    expect(value(await f.access.maintain({ limit: 10 })).deleted).toBe(1);
-    expect(value(f.native.acceptInput("alice", input))).toEqual(receipt);
+    expect(f.service.reconcileReferences().unwrap()).toBe(1);
+    expect((await f.access.maintain({ limit: 10 })).unwrap().deleted).toBe(1);
+    expect(f.native.acceptInput("alice", input).unwrap()).toEqual(receipt);
     expect(
       f.native
         .acceptInput("alice", {
@@ -143,9 +134,9 @@ describe("native resources", () => {
   for (const deliverFirst of [false, true]) {
     test(`deferred attachments survive staging expiry and release on deletion, delivered=${deliverFirst}`, async () => {
       const f = await fixture();
-      const ready = value(await f.service.upload("alice", f.reserve().id, f.source()));
-      value(
-        f.native.queueSurfaceSend(
+      const ready = (await f.service.upload("alice", f.reserve().id, f.source())).unwrap();
+      f.native
+        .queueSurfaceSend(
           "alice",
           f.thread.id,
           "heartbeat:attachment",
@@ -167,43 +158,43 @@ describe("native resources", () => {
             ],
           },
           true,
-        ),
-      );
+        )
+        .unwrap();
       f.advanceClock(48 * 60 * 60_000);
-      expect(value(f.native.hasDeferredUpload(ready.id))).toBe(true);
-      expect(value(f.service.reconcileReferences())).toBe(0);
-      expect(value(f.resources.listNativeResourceReferences())).toHaveLength(1);
-      expect(value(await f.access.maintain({ limit: 10 })).deleted).toBe(0);
-      expect(value(f.native.getUpload(ready.id)).published).toBe(false);
+      expect(f.native.hasDeferredUpload(ready.id).unwrap()).toBe(true);
+      expect(f.service.reconcileReferences().unwrap()).toBe(0);
+      expect(f.resources.listNativeResourceReferences().unwrap()).toHaveLength(1);
+      expect((await f.access.maintain({ limit: 10 })).unwrap().deleted).toBe(0);
+      expect(f.native.getUpload(ready.id).unwrap().published).toBe(false);
       if (deliverFirst) {
-        value(f.native.settleSurfaceSends("heartbeat:attachment"));
-        const delivered = value(f.native.deliverSurfaceSends());
+        f.native.settleSurfaceSends("heartbeat:attachment").unwrap();
+        const delivered = f.native.deliverSurfaceSends().unwrap();
         expect(delivered.requestIds).toEqual(["heartbeat:attachment"]);
         expect(delivered.notifications).toEqual([]);
-        expect(value(f.native.hasDeferredUpload(ready.id))).toBe(false);
-        expect(value(f.native.getUpload(ready.id)).published).toBe(true);
-        expect(value(f.service.reconcileReferences())).toBe(0);
+        expect(f.native.hasDeferredUpload(ready.id).unwrap()).toBe(false);
+        expect(f.native.getUpload(ready.id).unwrap().published).toBe(true);
+        expect(f.service.reconcileReferences().unwrap()).toBe(0);
       }
-      const deletion = value(
-        f.native.deleteThread("alice", { threadId: f.thread.id, commandId: "delete-deferred" }),
-      );
-      value(f.native.finishMutation(f.thread.id, deletion.historyGeneration!));
-      expect(value(f.native.hasDeferredUpload(ready.id))).toBe(false);
-      expect(value(f.service.reconcileReferences())).toBe(1);
-      expect(value(f.resources.listNativeResourceReferences())).toEqual([]);
-      expect(value(await f.access.maintain({ limit: 10 })).deleted).toBe(1);
+      const deletion = f.native
+        .deleteThread("alice", { threadId: f.thread.id, commandId: "delete-deferred" })
+        .unwrap();
+      f.native.finishMutation(f.thread.id, deletion.historyGeneration!).unwrap();
+      expect(f.native.hasDeferredUpload(ready.id).unwrap()).toBe(false);
+      expect(f.service.reconcileReferences().unwrap()).toBe(1);
+      expect(f.resources.listNativeResourceReferences().unwrap()).toEqual([]);
+      expect((await f.access.maintain({ limit: 10 })).unwrap().deleted).toBe(1);
     });
   }
 
   test("a deferred attachment with a long name can be read again", async () => {
     const f = await fixture();
-    const ready = value(
+    const ready = (
       await f.service.ingest("alice", f.thread.id, {
         filename: "n".repeat(1_024),
         mediaType: "text/plain",
         bytes: f.bytes,
-      }),
-    );
+      })
+    ).unwrap();
     const { id, filename: name, mediaType, size } = ready;
     const part = {
       type: "data-resource" as const,
@@ -211,38 +202,41 @@ describe("native resources", () => {
       data: { resourceId: id, name, mediaType, size, state: "ready" as const },
     };
     const message = { id: "deferred-file", role: "assistant" as const, parts: [part] };
-    value(f.native.queueSurfaceSend("alice", f.thread.id, "request", message, false));
-    value(f.native.settleSurfaceSends("request"));
-    expect(value(f.native.deliverSurfaceSends()).requestIds).toEqual(["request"]);
+    f.native.queueSurfaceSend("alice", f.thread.id, "request", message, false).unwrap();
+    f.native.settleSurfaceSends("request").unwrap();
+    expect(f.native.deliverSurfaceSends().unwrap().requestIds).toEqual(["request"]);
   });
 
   test("physical thread cleanup releases orphaned native resource ownership", async () => {
     const f = await fixture();
-    const ready = value(await f.service.upload("alice", f.reserve().id, f.source()));
+    const ready = (await f.service.upload("alice", f.reserve().id, f.source())).unwrap();
     f.publish(ready.id);
-    const deletion = value(
-      f.native.deleteThread("alice", { threadId: f.thread.id, commandId: "delete-upload-origin" }),
-    );
-    value(f.native.finishMutation(f.thread.id, deletion.historyGeneration!));
+    const deletion = f.native
+      .deleteThread("alice", { threadId: f.thread.id, commandId: "delete-upload-origin" })
+      .unwrap();
+    f.native.finishMutation(f.thread.id, deletion.historyGeneration!).unwrap();
     expect(f.native.getUpload(ready.id).status).toBe("error");
-    expect(value(f.service.reconcileReferences())).toBe(1);
-    expect(value(f.resources.listNativeResourceReferences())).toEqual([]);
-    expect(value(await f.access.maintain({ limit: 10 })).deleted).toBe(1);
+    expect(f.service.reconcileReferences().unwrap()).toBe(1);
+    expect(f.resources.listNativeResourceReferences().unwrap()).toEqual([]);
+    expect((await f.access.maintain({ limit: 10 })).unwrap().deleted).toBe(1);
   });
 
   test("a file whose upload does not decode stays, and the other orphans are released", async () => {
     const f = await fixture();
-    const unreadable = value(await f.service.upload("alice", f.reserve().id, f.source()));
-    value(await f.service.upload("alice", f.reserve().id, f.source()));
+    const unreadable = (await f.service.upload("alice", f.reserve().id, f.source())).unwrap();
+    (await f.service.upload("alice", f.reserve().id, f.source())).unwrap();
     f.db
       .query(
         "UPDATE native_records SET data_json=json_set(data_json,'$.value.size','large') WHERE kind='upload' AND id=?",
       )
       .run(unreadable.id);
     f.advanceClock(25 * 60 * 60_000);
-    expect(value(f.service.reconcileReferences())).toBe(1);
+    expect(f.service.reconcileReferences().unwrap()).toBe(1);
     expect(
-      value(f.resources.listNativeResourceReferences()).map((reference) => reference.uploadId),
+      f.resources
+        .listNativeResourceReferences()
+        .unwrap()
+        .map((reference) => reference.uploadId),
     ).toEqual([unreadable.id]);
   });
 
@@ -286,9 +280,9 @@ describe("native resources", () => {
     await cancelStarted.promise;
     expect(stopped).toBe(false);
     releaseCancel.resolve();
-    value(await stopping);
+    (await stopping).unwrap();
     expect((await uploading).status).toBe("error");
-    expect(value(f.native.getUpload(upload.id)).state).toBe("failed");
+    expect(f.native.getUpload(upload.id).unwrap().state).toBe("failed");
     expect((await f.service.upload("alice", upload.id, f.source())).status).toBe("error");
   });
 
@@ -322,46 +316,48 @@ describe("native resources", () => {
     });
     const pending = f.service.upload("alice", upload.id, source);
     await started.promise;
-    value(f.native.deleteThread("alice", { threadId: f.thread.id, commandId: "delete" }));
+    f.native.deleteThread("alice", { threadId: f.thread.id, commandId: "delete" }).unwrap();
     finish.resolve();
     expect((await pending).status).toBe("error");
-    expect(value(f.resources.listNativeResourceReferences())).toEqual([]);
-    expect(value(f.native.getUpload(upload.id)).resourceUri).toBeUndefined();
+    expect(f.resources.listNativeResourceReferences().unwrap()).toEqual([]);
+    expect(f.native.getUpload(upload.id).unwrap().resourceUri).toBeUndefined();
   });
 
   test("completed PUT retries return the same resource without replacing bytes", async () => {
     const f = await fixture();
     const upload = f.reserve();
-    const first = value(await f.service.upload("alice", upload.id, f.source()));
-    const second = value(await f.service.upload("alice", upload.id, f.source()));
+    const first = (await f.service.upload("alice", upload.id, f.source())).unwrap();
+    const second = (await f.service.upload("alice", upload.id, f.source())).unwrap();
     expect(second.resourceUri).toBe(first.resourceUri);
-    expect(value(f.resources.listNativeResourceReferences())).toHaveLength(1);
+    expect(f.resources.listNativeResourceReferences().unwrap()).toHaveLength(1);
   });
 
   test("upload verifies bytes and preserves origin authority before and after publication", async () => {
     const f = await fixture();
     const reserved = f.reserve();
     expect(f.service.get("bob", reserved.id).status).toBe("error");
-    const ready = value(await f.service.upload("alice", reserved.id, f.source()));
+    const ready = (await f.service.upload("alice", reserved.id, f.source())).unwrap();
     expect(ready.state).toBe("ready");
     expect(f.service.authorize("bob", ready.resourceUri!).status).toBe("error");
-    expect(value(f.service.authorize("owner", ready.resourceUri!)).origin).toMatchObject({
+    expect(f.service.authorize("owner", ready.resourceUri!).unwrap().origin).toMatchObject({
       threadId: f.thread.id,
       uploaderId: "alice",
     });
     f.publish(ready.id);
     expect(
       new TextDecoder().decode(
-        value(
-          await consumeVerifiedResourceRead(value(await f.service.open("bob", ready.resourceUri!))),
-        ),
+        (
+          await consumeVerifiedResourceRead(
+            (await f.service.open("bob", ready.resourceUri!)).unwrap(),
+          )
+        ).unwrap(),
       ),
     ).toBe("hello world");
-    value(f.native.shareThread("owner", { threadId: f.thread.id, userId: "bob", grant: null }));
+    f.native.shareThread("owner", { threadId: f.thread.id, userId: "bob", grant: null }).unwrap();
     expect(
       (await f.service.scopedAccess("bob").open(ready.resourceUri!, { maxBytes: 100 })).status,
     ).toBe("error");
-    expect(value(f.resources.listUnretained({ limit: 100 }))).toEqual([]);
+    expect(f.resources.listUnretained({ limit: 100 }).unwrap()).toEqual([]);
   });
 
   test("sending while uploading publishes pending state and does not admit partial bytes", async () => {
@@ -369,10 +365,10 @@ describe("native resources", () => {
     const reserved = f.reserve();
     const receipt = f.publish(reserved.id);
     expect(receipt.state).toBe("uploading");
-    expect(value(f.native.prepareInput(receipt.inputId))).toBeNull();
-    const ready = value(await f.service.upload("alice", reserved.id, f.source()));
+    expect(f.native.prepareInput(receipt.inputId).unwrap()).toBeNull();
+    const ready = (await f.service.upload("alice", reserved.id, f.source())).unwrap();
     expect(ready.state).toBe("ready");
-    expect(value(f.native.prepareInput(receipt.inputId))?.state).toBe("queued");
+    expect(f.native.prepareInput(receipt.inputId).unwrap()?.state).toBe("queued");
   });
 
   test("rejects foreign handle, oversize and truncated content without resource publication", async () => {
@@ -386,8 +382,8 @@ describe("native resources", () => {
       },
     });
     expect((await f.service.upload("alice", reserved.id, short)).status).toBe("error");
-    expect(value(f.native.getUpload(reserved.id)).state).toBe("failed");
-    expect(value(await f.service.upload("alice", reserved.id, f.source())).state).toBe("ready");
+    expect(f.native.getUpload(reserved.id).unwrap().state).toBe("failed");
+    expect((await f.service.upload("alice", reserved.id, f.source())).unwrap().state).toBe("ready");
     const huge = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array(12));
@@ -400,7 +396,7 @@ describe("native resources", () => {
   test("HTTP preview supports bounded ranges and forces unsafe media to download", async () => {
     const f = await fixture();
     const reserved = f.reserve();
-    value(await f.service.upload("alice", reserved.id, f.source()));
+    (await f.service.upload("alice", reserved.id, f.source())).unwrap();
     f.publish(reserved.id);
     const response = (await f.service.handle(
       new Request(`http://local/api/resources/${reserved.id}`, {
@@ -421,8 +417,8 @@ describe("native resources", () => {
 
   test("native ownership cannot reparent resources and release permits existing maintenance", async () => {
     const f = await fixture();
-    const upload = value(await f.service.upload("alice", f.reserve().id, f.source()));
-    const record = value(f.service.authorize("alice", upload.resourceUri!));
+    const upload = (await f.service.upload("alice", f.reserve().id, f.source())).unwrap();
+    const record = f.service.authorize("alice", upload.resourceUri!).unwrap();
     expect(
       f.resources.retainNativeResource({
         uploadId: upload.id,
@@ -430,26 +426,26 @@ describe("native resources", () => {
         resourceId: record.resourceId,
       }).status,
     ).toBe("error");
-    value(f.resources.releaseNativeResource(upload.id));
-    expect(value(f.resources.getRetained(record.resourceId))).toBeNull();
-    expect(value(await f.access.maintain({ limit: 10 })).deleted).toBe(1);
+    f.resources.releaseNativeResource(upload.id).unwrap();
+    expect(f.resources.getRetained(record.resourceId).unwrap()).toBeNull();
+    expect((await f.access.maintain({ limit: 10 })).unwrap().deleted).toBe(1);
   });
 });
 
 describe("native identity and text previews", () => {
   test("owner identity survives persisted reads and avatar is readable outside origin threads", async () => {
     const f = await fixture();
-    value(
-      f.native.upsertUser({
+    f.native
+      .upsertUser({
         id: "lilac",
         providerId: "service:lilac",
         displayName: "Lilac",
         role: "service",
         toolMode: "full",
-      }),
-    );
+      })
+      .unwrap();
     expect(f.native.setAgentIdentity("alice", { displayName: "Forged" }).status).toBe("error");
-    value(f.native.setAgentIdentity("owner", { displayName: "Garden" }));
+    f.native.setAgentIdentity("owner", { displayName: "Garden" }).unwrap();
     const png = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=",
       "base64",
@@ -471,7 +467,7 @@ describe("native identity and text previews", () => {
     const read = await f.service.handle(new Request("http://native/api/identity/avatar"), "bob");
     expect(read?.headers.get("content-type")).toBe("image/png");
     expect(Buffer.from(await read!.arrayBuffer())).toEqual(png);
-    const avatar = value(f.native.getUser("lilac")).avatar!;
+    const avatar = f.native.getUser("lilac").unwrap().avatar!;
     const cached = await f.service.handle(
       new Request(`http://native/api/identity/avatar?revision=${avatar.blob.sha256}`),
       "bob",
@@ -494,7 +490,7 @@ describe("native identity and text previews", () => {
         )
       )?.status,
     ).toBe(404);
-    expect(value(f.native.getUser("lilac")).avatar?.blob.byteLength).toBe(png.length);
+    expect(f.native.getUser("lilac").unwrap().avatar?.blob.byteLength).toBe(png.length);
     expect(
       (
         await f.service.handle(
@@ -518,15 +514,15 @@ describe("native identity and text previews", () => {
 
   test("avatar size and bytes are validated instead of trusting the content type", async () => {
     const f = await fixture();
-    value(
-      f.native.upsertUser({
+    f.native
+      .upsertUser({
         id: "lilac",
         providerId: "service:lilac",
         displayName: "Lilac",
         role: "service",
         toolMode: "full",
-      }),
-    );
+      })
+      .unwrap();
     for (const body of ["<svg></svg>", new Uint8Array(2_097_153)]) {
       const response = await f.service.handle(
         new Request("http://native/api/identity/avatar", {
@@ -538,19 +534,19 @@ describe("native identity and text previews", () => {
       );
       expect(response?.status).toBe(400);
     }
-    expect(value(f.native.getUser("lilac")).avatar).toBeUndefined();
+    expect(f.native.getUser("lilac").unwrap().avatar).toBeUndefined();
   });
 
   test("text preview caps bytes, preserves UTF-8 and applies the origin thread ACL", async () => {
     const f = await fixture();
     const text = "a".repeat(65_535) + "🙂";
-    const ready = value(
+    const ready = (
       await f.service.ingest("alice", f.thread.id, {
         filename: "long.txt",
         mediaType: "text/plain",
         bytes: new TextEncoder().encode(text),
-      }),
-    );
+      })
+    ).unwrap();
     f.publish(ready.id);
     const request = () =>
       new Request(`http://native/api/resources/${ready.id}/preview?limit=9999999`);
@@ -561,19 +557,19 @@ describe("native identity and text previews", () => {
       truncated: true,
       byteLength: 65_539,
     });
-    value(f.native.shareThread("owner", { threadId: f.thread.id, userId: "bob", grant: null }));
+    f.native.shareThread("owner", { threadId: f.thread.id, userId: "bob", grant: null }).unwrap();
     expect((await f.service.handle(request(), "bob"))?.status).toBe(403);
   });
 
   test("binary preview returns a displayable error", async () => {
     const f = await fixture();
-    const ready = value(
+    const ready = (
       await f.service.ingest("alice", f.thread.id, {
         filename: "data.bin",
         mediaType: "application/octet-stream",
         bytes: new Uint8Array([0, 1, 2]),
-      }),
-    );
+      })
+    ).unwrap();
     f.publish(ready.id);
     const response = await f.service.handle(
       new Request(`http://native/api/resources/${ready.id}/preview`),
@@ -593,13 +589,13 @@ const ONE_PIXEL_PNG = Uint8Array.fromBase64(
 describe("native display images", () => {
   async function ingestPng(f: Awaited<ReturnType<typeof fixture>>, width: number, height: number) {
     const bytes = await new Bun.Image(ONE_PIXEL_PNG).resize(width, height).png().bytes();
-    const ready = value(
+    const ready = (
       await f.service.ingest("alice", f.thread.id, {
         filename: "sheet.png",
         mediaType: "image/png",
         bytes,
-      }),
-    );
+      })
+    ).unwrap();
     f.publish(ready.id);
     return { id: ready.id, bytes };
   }
@@ -616,13 +612,13 @@ describe("native display images", () => {
     "displays HEIC uploads as WebP and full JPEG while preserving the %s original",
     async (mediaType, bytes, tileSize, fullSize) => {
       const f = await fixture();
-      const { id } = value(
+      const { id } = (
         await f.service.ingest("alice", f.thread.id, {
           filename: "photo.HEIC",
           mediaType,
           bytes,
-        }),
-      );
+        })
+      ).unwrap();
       const url = `http://native/api/resources/${id}`;
       const request = (suffix: string, actor = "alice", headers?: HeadersInit) =>
         f.service.handle(new Request(url + suffix, { headers }), actor);
@@ -669,7 +665,7 @@ describe("native display images", () => {
     const weak = request({ "if-none-match": `"other", W/${etag}` });
     expect((await f.service.handle(weak, "bob"))!.status).toBe(304);
     expect((await f.service.handle(request({ "if-none-match": "*" }), "bob"))!.status).toBe(304);
-    value(f.native.shareThread("owner", { threadId: f.thread.id, userId: "bob", grant: null }));
+    f.native.shareThread("owner", { threadId: f.thread.id, userId: "bob", grant: null }).unwrap();
     expect((await f.service.handle(request({ "if-none-match": etag }), "bob"))!.status).toBe(403);
   });
 
@@ -693,7 +689,7 @@ describe("native display images", () => {
     const changed = await request({ "if-range": '"other"', range: "bytes=0-3" });
     expect(changed.status).toBe(200);
     expect(await changed.bytes()).toEqual(new Uint8Array(bytes));
-    value(f.native.shareThread("owner", { threadId: f.thread.id, userId: "bob", grant: null }));
+    f.native.shareThread("owner", { threadId: f.thread.id, userId: "bob", grant: null }).unwrap();
     expect((await request({ "if-none-match": etag })).status).toBe(403);
   });
 
@@ -724,9 +720,9 @@ describe("native display images", () => {
         ...chunks.flatMap((c) => [...c]),
         ...still.subarray(33),
       ]);
-      const ingested = value(
-        await f.service.ingest("alice", f.thread.id, { filename, mediaType: "image/png", bytes }),
-      );
+      const ingested = (
+        await f.service.ingest("alice", f.thread.id, { filename, mediaType: "image/png", bytes })
+      ).unwrap();
       f.publish(ingested.id);
       const response = (await f.service.handle(
         new Request(`http://native/api/resources/${ingested.id}/display`),
@@ -746,13 +742,13 @@ describe("native display images", () => {
       ]),
     ).toBe("image/apng");
     expect(await displayType("still.png", [pngChunk("tEXt", "Comment\0acTL")])).toBe("image/webp");
-    const text = value(
+    const text = (
       await f.service.ingest("alice", f.thread.id, {
         filename: "notes.txt",
         mediaType: "text/plain",
         bytes: f.bytes,
-      }),
-    );
+      })
+    ).unwrap();
     f.publish(text.id);
     const fallback = (await f.service.handle(
       new Request(`http://native/api/resources/${text.id}/display`),
@@ -883,7 +879,7 @@ test("participants upload and remove only their own public avatar", async () => 
     id: "alice",
     avatarUrl: expect.stringContaining("/api/users/alice/avatar?revision="),
   });
-  expect(value(f.native.getUser("bob")).avatar).toBeUndefined();
+  expect(f.native.getUser("bob").unwrap().avatar).toBeUndefined();
   const read = await f.service.handle(new Request("http://native/api/users/alice/avatar"), "bob");
   expect(Buffer.from(await read!.arrayBuffer())).toEqual(png);
   expect(
@@ -906,7 +902,7 @@ test("participants upload and remove only their own public avatar", async () => 
     "alice",
   );
   expect(deleted?.status).toBe(200);
-  expect(value(f.native.getUser("alice")).avatar).toBeUndefined();
+  expect(f.native.getUser("alice").unwrap().avatar).toBeUndefined();
   expect(
     (await f.service.handle(new Request("http://native/api/users/alice/avatar"), "bob"))?.status,
   ).toBe(404);
@@ -947,7 +943,7 @@ test("Clerk avatars are validated, saved in the provider, and projected without 
   expect(calls[0]?.id).toBe("alice");
   expect(calls[0]?.file?.type).toBe("image/png");
   expect(Buffer.from(await calls[0]!.file!.arrayBuffer())).toEqual(png);
-  expect(value(f.native.getUser("alice")).avatar).toBeUndefined();
+  expect(f.native.getUser("alice").unwrap().avatar).toBeUndefined();
   fail = true;
   expect(
     (
@@ -957,7 +953,7 @@ test("Clerk avatars are validated, saved in the provider, and projected without 
       )
     )?.status,
   ).toBe(503);
-  expect(value(f.native.getUser("alice")).providerAvatarUrl).toBe(
+  expect(f.native.getUser("alice").unwrap().providerAvatarUrl).toBe(
     "https://img.clerk.com/alice.png",
   );
   fail = false;
@@ -969,7 +965,7 @@ test("Clerk avatars are validated, saved in the provider, and projected without 
       )
     )?.status,
   ).toBe(200);
-  expect(value(f.native.getUser("alice")).providerAvatarUrl).toBeUndefined();
+  expect(f.native.getUser("alice").unwrap().providerAvatarUrl).toBeUndefined();
   const invalid = await service.handle(
     new Request("http://native/api/profile/avatar", { method: "PUT", body: "fake image" }),
     "alice",
@@ -981,15 +977,15 @@ test("Clerk avatars are validated, saved in the provider, and projected without 
 test("public avatar URLs round-trip encoded user IDs and reject malformed encoding", async () => {
   const f = await fixture();
   const id = "owner@example.com";
-  value(
-    f.native.upsertUser({
+  f.native
+    .upsertUser({
       id,
       providerId: id,
       displayName: "Owner",
       role: "participant",
       toolMode: "restricted",
-    }),
-  );
+    })
+    .unwrap();
   const png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=",
     "base64",
@@ -998,7 +994,7 @@ test("public avatar URLs round-trip encoded user IDs and reject malformed encodi
     new Request("http://native/api/profile/avatar", { method: "PUT", body: png }),
     id,
   );
-  const url = nativeUserDisplay(value(f.native.getUser(id))).avatarUrl!;
+  const url = nativeUserDisplay(f.native.getUser(id).unwrap()).avatarUrl!;
   expect((await f.service.handle(new Request(`http://native${url}`), "bob"))?.status).toBe(200);
   expect(
     (await f.service.handle(new Request("http://native/api/users/%ZZ/avatar"), "bob"))?.status,
@@ -1008,8 +1004,8 @@ test("public avatar URLs round-trip encoded user IDs and reject malformed encodi
 async function retainedDiscordAttachment(bytes: Uint8Array, filename: string, mediaType: string) {
   const f = await fixture();
   const id = `r1_${"a".repeat(32)}` as const;
-  value(
-    f.resources.registerOrGet({
+  f.resources
+    .registerOrGet({
       candidateResourceId: id,
       origin: {
         version: 1,
@@ -1021,20 +1017,20 @@ async function retainedDiscordAttachment(bytes: Uint8Array, filename: string, me
       filename,
       declaredMediaType: mediaType,
       createdAt: 1,
-    }),
-  );
-  value(
-    f.resources.retainNativeResource({
+    })
+    .unwrap();
+  f.resources
+    .retainNativeResource({
       uploadId: "external-test",
       threadId: f.thread.id,
       resourceId: id,
-    }),
-  );
-  const upload = value(
-    await f.blobs.startUpload({ source: bytes, retention: { kind: "durable" } }),
-  );
-  const blob = value(await upload.completion);
-  value(f.resources.compareAndSwapCache({ resourceId: id, next: { blob, cachedAt: 1 } }));
+    })
+    .unwrap();
+  const upload = (
+    await f.blobs.startUpload({ source: bytes, retention: { kind: "durable" } })
+  ).unwrap();
+  const blob = (await upload.completion).unwrap();
+  f.resources.compareAndSwapCache({ resourceId: id, next: { blob, cachedAt: 1 } }).unwrap();
   return { ...f, blob, url: `http://local/api/resources/${id}` };
 }
 
@@ -1056,13 +1052,13 @@ test.each([
 );
 
 async function primeNativeHeicThumbnail(f: Awaited<ReturnType<typeof fixture>>) {
-  const { id } = value(
+  const { id } = (
     await f.service.ingest("alice", f.thread.id, {
       filename: "photo.heic",
       mediaType: "image/heic",
       bytes: heic,
-    }),
-  );
+    })
+  ).unwrap();
   const request = new Request(`http://local/api/resources/${id}/display`);
   expect((await f.service.handle(request, "alice"))?.headers.get("content-type")).toBe(
     "image/webp",
@@ -1080,16 +1076,16 @@ test("external Discord resources use retained bytes, keep owner authorization, a
   const response = (await f.service.handle(request(), "owner"))!;
   expect(response.status).toBe(200);
   expect(await response.text()).toBe("hello world");
-  value(await f.blobs.delete(f.blob));
+  (await f.blobs.delete(f.blob)).unwrap();
   expect((await f.service.handle(request(), "owner"))?.status).toBe(404);
 });
 
 test("retained transcript files support previews and ranges without exposing blob references", async () => {
   const f = await fixture();
-  const upload = value(
-    await f.blobs.startUpload({ source: f.bytes, retention: { kind: "durable" } }),
-  );
-  const blob = value(await upload.completion);
+  const upload = (
+    await f.blobs.startUpload({ source: f.bytes, retention: { kind: "durable" } })
+  ).unwrap();
+  const blob = (await upload.completion).unwrap();
   const service = new NativeResourceService({
     reportFatalError: failTest,
     native: f.native,
@@ -1121,7 +1117,7 @@ test("retained transcript files support previews and ranges without exposing blo
   ))!;
   expect(preview.status).toBe(200);
   expect(await preview.json()).toMatchObject({ text: "hello world" });
-  value(await f.blobs.delete(blob));
+  (await f.blobs.delete(blob)).unwrap();
   expect(
     (await service.handle(new Request("http://local/api/resources/xo_test"), "owner"))?.status,
   ).toBe(404);
@@ -1138,21 +1134,21 @@ function publishSummaryMessage(f: Awaited<ReturnType<typeof fixture>>, uploadId:
 
 async function buildHeicSummaryInput(bytes: Uint8Array, mediaType = "image/heic") {
   const f = await fixture();
-  const upload = value(
+  const upload = (
     await f.service.ingest("alice", f.thread.id, {
       filename: "photo.heic",
       mediaType,
       bytes,
-    }),
-  );
+    })
+  ).unwrap();
   const { surface, ref } = publishSummaryMessage(f, upload.id);
-  const { attachments } = value(
+  const { attachments } = (
     await hydrateNativeConversationAttachments(
       { store: f.native, surface, resources: f.service },
       ref,
       1024,
-    ),
-  );
+    )
+  ).unwrap();
   const [message] = await buildThreadSummaryModelMessages({
     previous: "",
     promptContextSection: null,
@@ -1170,7 +1166,7 @@ test("native summaries use a PNG preview and preserve the original HEIC upload",
   expect(file?.mediaType).toBe("image/png");
   if (!(file?.data instanceof Uint8Array)) throw new Error("Expected inline preview bytes");
   expect(await new Bun.Image(file.data).metadata()).toMatchObject({ format: "png" });
-  expect(value(await service.readBytes("alice", uri)).bytes).toEqual(heic);
+  expect((await service.readBytes("alice", uri)).unwrap().bytes).toEqual(heic);
 });
 
 test("native summaries keep only metadata when HEIC conversion fails", async () => {
@@ -1209,8 +1205,8 @@ test("conversation summary hydration reads verified native upload bytes", async 
   expect(oversized.attachments[0]?.filename).toBe("notes.txt");
   expect(open).not.toHaveBeenCalled();
   open.mockRestore();
-  value(f.resources.releaseNativeResource(upload.id));
-  value(await f.access.maintain({ limit: 10 }));
+  f.resources.releaseNativeResource(upload.id).unwrap();
+  (await f.access.maintain({ limit: 10 })).unwrap();
   const unavailable = (
     await hydrateNativeConversationAttachments(
       { store: f.native, surface, resources: f.service },

@@ -204,12 +204,10 @@ export function createCoreToolPluginManager(params: {
     operation: string,
     result: ResultType<T, import("@stanley2058/lilac-plugin-runtime").ToolPluginManagerError>,
   ): T => {
-    return result.match({
-      ok: (value) => () => value,
-      err: (error) => () => {
-        throw new Error(logPluginOperation(operation, error));
-      },
-    })();
+    if (result.isErr()) {
+      throw new Error(logPluginOperation(operation, result.error));
+    }
+    return result.value;
   };
 
   const pluginOperationFailure = (
@@ -245,7 +243,7 @@ export function createCoreToolPluginManager(params: {
       assembleLevel1ToolsetResult(buildParams, generation, mcpRun),
     ]);
     if (built.status === "fulfilled") {
-      const toolset = built.value.match({ ok: (value) => value, err: () => null });
+      const toolset = built.value.unwrapOr(null);
       if (toolset) return Result.ok({ ...toolset, release });
     }
     const [cleanup] = await Promise.allSettled([release()]);

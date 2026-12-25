@@ -10,17 +10,6 @@ import {
 
 import { Codex, type CodexDependencies } from "../../src/tool-server/tools/codex";
 
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-} {
-  let resolve = (_value: T) => {};
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 function jwt(claims: Record<string, unknown>): string {
   return `header.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature`;
 }
@@ -31,8 +20,8 @@ async function deferredLogin(): Promise<{
   release: () => void;
   writes: CodexOAuthTokens[];
 }> {
-  const response = deferred<Response>();
-  const fetchStarted = deferred<void>();
+  const response = Promise.withResolvers<Response>();
+  const fetchStarted = Promise.withResolvers<void>();
   const writes: CodexOAuthTokens[] = [];
   const fetch: CodexOAuthFetch = async () => {
     fetchStarted.resolve();
@@ -93,8 +82,8 @@ describe("Codex Core tool OAuth lifecycle", () => {
   });
 
   it("waits for a pending write before logout clears tokens", async () => {
-    const writeStarted = deferred<void>();
-    const releaseWrite = deferred<void>();
+    const writeStarted = Promise.withResolvers<void>();
+    const releaseWrite = Promise.withResolvers<void>();
     let storedAccess: string | null = "old-access";
     const login = await startCodexOAuthLogin({
       callbackServer: "disabled",

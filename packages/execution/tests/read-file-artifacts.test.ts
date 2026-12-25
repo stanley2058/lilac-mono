@@ -11,15 +11,6 @@ import {
 } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import { fsTool } from "../src/fs/fs";
 
-function resultValue<T>(
-  result:
-    | { readonly status: "ok"; readonly value: T }
-    | { readonly status: "error"; readonly error: Error },
-): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-
 describe("read tool-result resources", () => {
   let baseDir: string;
 
@@ -37,7 +28,7 @@ describe("read tool-result resources", () => {
       await getTestBlobStore(),
     );
     await store.init();
-    const created = resultValue(
+    const created = (
       await store.create({
         sessionId: "session-a",
         requestId: "request-a",
@@ -46,8 +37,8 @@ describe("read tool-result resources", () => {
         content: "ab😀cd",
         ttlMs: 60_000,
         maxBytesPerSession: 1024,
-      }),
-    );
+      })
+    ).unwrap();
     expect(created.uri).toMatch(/^resource:\/\/t1_[0-9a-f]{32}$/u);
     const readFile = fsTool(baseDir, {
       toolResultArtifacts: store,
@@ -94,7 +85,7 @@ describe("read tool-result resources", () => {
       await getTestBlobStore(),
     );
     await store.init();
-    const created = resultValue(
+    const created = (
       await store.create({
         sessionId: "session-a",
         requestId: "request-a",
@@ -103,8 +94,8 @@ describe("read tool-result resources", () => {
         content: "first\nab😀cd",
         ttlMs: 60_000,
         maxBytesPerSession: 1024,
-      }),
-    );
+      })
+    ).unwrap();
     const readFile = fsTool(baseDir, {
       toolResultArtifacts: store,
       requestContext: { requestId: "request-a", sessionId: "session-a" },
@@ -147,7 +138,7 @@ describe("read tool-result resources", () => {
       await getTestBlobStore(),
     );
     await store.init();
-    const created = resultValue(
+    const created = (
       await store.create({
         sessionId: "session-a",
         requestId: "request-a",
@@ -156,8 +147,8 @@ describe("read tool-result resources", () => {
         content: "restricted artifact",
         ttlMs: 60_000,
         maxBytesPerSession: 1024,
-      }),
-    );
+      })
+    ).unwrap();
     const readFile = fsTool(baseDir, {
       artifactOnly: true,
       toolResultArtifacts: store,
@@ -189,7 +180,7 @@ describe("read tool-result resources", () => {
       await getTestBlobStore(),
     );
     await store.init();
-    const created = resultValue(
+    const created = (
       await store.create({
         sessionId: "session-a",
         requestId: "request-a",
@@ -198,8 +189,8 @@ describe("read tool-result resources", () => {
         content: "secret",
         ttlMs: 60_000,
         maxBytesPerSession: 1024,
-      }),
-    );
+      })
+    ).unwrap();
     const readFile = fsTool(baseDir, {
       toolResultArtifacts: store,
       requestContext: { requestId: "request-b", sessionId: "session-b" },
@@ -227,7 +218,7 @@ describe("read tool-result resources", () => {
       await getTestBlobStore(),
     );
     await store.init();
-    const first = resultValue(
+    const first = (
       await store.create({
         sessionId: "session-a",
         requestId: "request-a",
@@ -236,8 +227,8 @@ describe("read tool-result resources", () => {
         content: "123456",
         ttlMs: 60_000,
         maxBytesPerSession: 8,
-      }),
-    );
+      })
+    ).unwrap();
     await store.create({
       sessionId: "session-a",
       requestId: "request-a",
@@ -267,7 +258,7 @@ describe("read tool-result resources", () => {
       await getTestBlobStore(),
     );
     await store.init();
-    const created = resultValue(
+    const created = (
       await store.create({
         sessionId: "session-a",
         requestId: "request-a",
@@ -276,8 +267,8 @@ describe("read tool-result resources", () => {
         content: `first\n${"x".repeat(8_000)}:needle\nlast`,
         ttlMs: 60_000,
         maxBytesPerSession: 16 * 1024,
-      }),
-    );
+      })
+    ).unwrap();
     const create = spyOn(store, "create");
     const tools = fsTool(baseDir, {
       experimentalHashlineEdit: true,

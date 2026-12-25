@@ -614,7 +614,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
       if (!accessible) return;
       if (catalogChanged) {
         catalogChanged = false;
-        const next = catalog(principal).match({ ok: (reply) => reply, err: () => null });
+        const next = catalog(principal).unwrapOr(null);
         if (next?.kind === "catalog")
           yield {
             kind: "catalog-invalidated",
@@ -677,9 +677,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
         const signature = catalogThreadSignature(thread);
         const known = visible.get(threadId);
         if (known === signature) continue;
-        const settled = store
-          .isSidebarThreadSettled(principal.userId, threadId)
-          .match({ ok: (value) => value, err: () => false });
+        const settled = store.isSidebarThreadSettled(principal.userId, threadId).unwrapOr(false);
         const current = settled ? `settled_${signature}` : signature;
         if (known === current) continue;
         track(threadId, current);

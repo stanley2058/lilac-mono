@@ -7,7 +7,6 @@ import {
 import type { ResponsesTransportMode } from "@stanley2058/lilac-utils/env";
 import type { AgentAdapter, AgentExecution } from "../../agent-adapter";
 import type { AgentExecutionHost } from "../../agent-execution-host";
-import { resultOutcome } from "../../agent-runtime-support";
 import { AiSdkAgentAdapter } from "../ai-sdk/adapter";
 import { executeAiSdkModelCall } from "../ai-sdk/model-call";
 import type { AiSdkPiAgentOptions } from "../ai-sdk/support";
@@ -128,8 +127,8 @@ export class CodexAgentAdapter implements AgentAdapter<AgentExecutionHost> {
       requestCodec: codexRequestCodec,
       fallback,
       connect: async (signal, diagnostics) => {
-        const connection = resultOutcome(await resolve(signal));
-        if (!connection.ok) return Result.err(connection.error);
+        const connection = await resolve(signal);
+        if (connection.isErr()) return Result.err(connection.error);
         return transport.connect(
           { ...connection.value, mode: settings.transport },
           signal,

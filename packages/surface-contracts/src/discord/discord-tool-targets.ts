@@ -80,11 +80,7 @@ async function tryGetCachedSession(
   channelId: string,
 ): Promise<SurfaceSession | null> {
   const sessions = await adapter.listSessions();
-  const chooseSessions = sessions.match<() => readonly SurfaceSession[]>({
-    ok: (value) => () => value,
-    err: () => () => [],
-  });
-  for (const session of chooseSessions()) {
+  for (const session of sessions.unwrapOr([])) {
     if (session.ref.platform === "discord" && session.ref.channelId === channelId) return session;
   }
   return null;

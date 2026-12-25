@@ -34,8 +34,7 @@ async function runStagedWizard(
 
 async function cleanStaging(stagingDir: string): Promise<void> {
   const cleaned = await clearStaging(stagingDir);
-  const message = cleaned.match({ ok: () => undefined, err: (error) => error.message });
-  if (message) process.stderr.write(`${message}\n`);
+  if (cleaned.isErr()) process.stderr.write(`${cleaned.error.message}\n`);
 }
 
 async function main(): Promise<number> {
@@ -55,12 +54,9 @@ async function main(): Promise<number> {
   }
   intro(`Lilac setup · ${installerVersion}`);
   log.step("Checking this machine…");
-  const machine = (await checkMachine()).match({
-    ok: () => ({ ready: true, message: "" }),
-    err: (error) => ({ ready: false, message: error.message }),
-  });
-  if (!machine.ready) {
-    process.stderr.write(`${machine.message}\n`);
+  const machine = await checkMachine();
+  if (machine.isErr()) {
+    process.stderr.write(`${machine.error.message}\n`);
     return 1;
   }
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
@@ -74,19 +70,16 @@ async function main(): Promise<number> {
     try: () => mkdtemp(path.join(tmpdir(), "lilac-setup-")),
     catch: () => "Cannot create a temporary setup directory.",
   });
-  const staging = staged.match({
-    ok: (directory) => ({ directory, message: "" }),
-    err: (message) => ({ directory: "", message }),
-  });
-  if (!staging.directory) {
-    process.stderr.write(`${staging.message}\n`);
+  if (staged.isErr()) {
+    process.stderr.write(`${staged.error}\n`);
     return 1;
   }
+  const stagingDir = staged.value;
   const originalDataDir = process.env.DATA_DIR;
-  process.env.DATA_DIR = staging.directory;
+  process.env.DATA_DIR = stagingDir;
   return withInstallerCleanup(
-    () => runStagedWizard(staging.directory, originalDataDir),
-    () => cleanStaging(staging.directory),
+    () => runStagedWizard(stagingDir, originalDataDir),
+    () => cleanStaging(stagingDir),
   );
 }
 

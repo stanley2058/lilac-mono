@@ -263,7 +263,7 @@ function readOptional(filePath: string): string | undefined {
   return Result.try({
     try: () => readFileSync(filePath, "utf8").trim(),
     catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => undefined });
+  }).unwrapOr(undefined);
 }
 
 function readPressure(filePath: string): PressureMetrics | undefined {

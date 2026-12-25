@@ -15,7 +15,7 @@ export function opaqueErrorMessage(error: unknown): string {
       return "Unknown error";
     },
     catch: () => "Unknown error",
-  }).match({ ok: (message) => message, err: () => "Unknown error" });
+  }).unwrapOr("Unknown error");
 }
 
 export function safeMcpErrorText(error: unknown, sensitiveValues: readonly string[] = []): string {

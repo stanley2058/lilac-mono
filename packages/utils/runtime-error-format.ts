@@ -87,7 +87,7 @@ export function projectRuntimeError(
     },
     catch: () => null,
   });
-  const projected = inspected.match({ ok: (value) => value, err: () => null });
+  const projected = inspected.unwrapOr(null);
   if (projected) return projected;
   return new Error(safeRuntimeErrorText(errorOrFallback, fallback));
 }

@@ -1,5 +1,4 @@
 import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
-import { workflowStoreValue } from "./workflow-store-test-helpers";
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import { rmSync } from "node:fs";
@@ -67,15 +66,13 @@ describe("durable workflow store minimal dispatch schema", () => {
   it("upgrades populated schema 26 online without rewriting workflow data", () => {
     const file = dbPath("v26-publication-upgrade");
     const original = new DurableWorkflowStore(file);
-    const saved = workflowStoreValue(
-      original.createInvocation({ revision: revision(), run: run() }),
-    );
+    const saved = original.createInvocation({ revision: revision(), run: run() }).unwrap();
     expect(saved.status).toBe("accepted");
-    const originalRun = workflowStoreValue(original.getRun("run-1"));
-    const originalRevision = workflowStoreValue(original.getRevision("revision-1"));
-    const originalArtifact = workflowStoreValue(
-      original.getWorkflowArtifact(revision().snapshotArtifact.artifactId),
-    );
+    const originalRun = original.getRun("run-1").unwrap();
+    const originalRevision = original.getRevision("revision-1").unwrap();
+    const originalArtifact = original
+      .getWorkflowArtifact(revision().snapshotArtifact.artifactId)
+      .unwrap();
     original.close();
     const previous = new Database(file);
     previous.run("DROP TABLE workflow_artifact_publications");
@@ -83,12 +80,12 @@ describe("durable workflow store minimal dispatch schema", () => {
     previous.close();
     const upgraded = new DurableWorkflowStore(file);
     try {
-      expect(workflowStoreValue(upgraded.getRun("run-1"))).toEqual(originalRun);
-      expect(workflowStoreValue(upgraded.getRevision("revision-1"))).toEqual(originalRevision);
-      expect(
-        workflowStoreValue(upgraded.getWorkflowArtifact(revision().snapshotArtifact.artifactId)),
-      ).toEqual(originalArtifact);
-      expect(workflowStoreValue(upgraded.listWorkflowArtifactPublications())).toEqual([]);
+      expect(upgraded.getRun("run-1").unwrap()).toEqual(originalRun);
+      expect(upgraded.getRevision("revision-1").unwrap()).toEqual(originalRevision);
+      expect(upgraded.getWorkflowArtifact(revision().snapshotArtifact.artifactId).unwrap()).toEqual(
+        originalArtifact,
+      );
+      expect(upgraded.listWorkflowArtifactPublications().unwrap()).toEqual([]);
       expect(schemaVersion(file)).toBe(WORKFLOW_SCHEMA_VERSION);
     } finally {
       upgraded.close();
@@ -111,27 +108,23 @@ describe("durable workflow store minimal dispatch schema", () => {
     const concurrent = new DurableWorkflowStore(file);
     try {
       expect(concurrent.beginWorkflowArtifactPublication(secondReference, 20).status).toBe("ok");
-      expect(workflowStoreValue(resumed.listWorkflowArtifactPublications(1))).toEqual([
-        firstReference,
-      ]);
-      expect(
-        workflowStoreValue(concurrent.completeWorkflowArtifactPublication(secondReference, 20)),
-      ).toEqual(secondReference);
-      expect(
-        workflowStoreValue(resumed.completeWorkflowArtifactPublication(firstReference, 10)),
-      ).toEqual(secondReference);
-      expect(workflowStoreValue(resumed.listWorkflowArtifactPublications())).toEqual([
-        firstReference,
-      ]);
-      expect(workflowStoreValue(resumed.getWorkflowArtifact(firstReference.artifactId))).toEqual(
+      expect(resumed.listWorkflowArtifactPublications(1).unwrap()).toEqual([firstReference]);
+      expect(concurrent.completeWorkflowArtifactPublication(secondReference, 20).unwrap()).toEqual(
+        secondReference,
+      );
+      expect(resumed.completeWorkflowArtifactPublication(firstReference, 10).unwrap()).toEqual(
+        secondReference,
+      );
+      expect(resumed.listWorkflowArtifactPublications().unwrap()).toEqual([firstReference]);
+      expect(resumed.getWorkflowArtifact(firstReference.artifactId).unwrap()).toEqual(
         secondReference,
       );
       expect(resumed.removeWorkflowArtifactPublication(firstReference).status).toBe("ok");
       expect(resumed.removeWorkflowArtifactPublication(firstReference).status).toBe("ok");
-      expect(workflowStoreValue(concurrent.listWorkflowArtifactPublications())).toEqual([]);
-      expect(
-        workflowStoreValue(concurrent.completeWorkflowArtifactPublication(secondReference, 30)),
-      ).toEqual(secondReference);
+      expect(concurrent.listWorkflowArtifactPublications().unwrap()).toEqual([]);
+      expect(concurrent.completeWorkflowArtifactPublication(secondReference, 30).unwrap()).toEqual(
+        secondReference,
+      );
     } finally {
       concurrent.close();
       resumed.close();
@@ -145,16 +138,14 @@ describe("durable workflow store minimal dispatch schema", () => {
     const mismatch = { ...reference, blobRef: { ...reference.blobRef, sha256: "c".repeat(64) } };
     try {
       expect(store.completeWorkflowArtifactPublication(reference, 10).status).toBe("error");
-      expect(workflowStoreValue(store.getWorkflowArtifact(reference.artifactId))).toBeNull();
+      expect(store.getWorkflowArtifact(reference.artifactId).unwrap()).toBeNull();
       expect(store.beginWorkflowArtifactPublication(reference, 10).status).toBe("ok");
       expect(store.beginWorkflowArtifactPublication(mismatch, 20).status).toBe("error");
       expect(store.completeWorkflowArtifactPublication(mismatch, 20).status).toBe("error");
       expect(store.removeWorkflowArtifactPublication(mismatch).status).toBe("error");
-      expect(workflowStoreValue(store.listWorkflowArtifactPublications())).toEqual([reference]);
-      expect(workflowStoreValue(store.completeWorkflowArtifactPublication(reference, 10))).toEqual(
-        reference,
-      );
-      expect(workflowStoreValue(store.listWorkflowArtifactPublications())).toEqual([]);
+      expect(store.listWorkflowArtifactPublications().unwrap()).toEqual([reference]);
+      expect(store.completeWorkflowArtifactPublication(reference, 10).unwrap()).toEqual(reference);
+      expect(store.listWorkflowArtifactPublications().unwrap()).toEqual([]);
     } finally {
       store.close();
     }
@@ -173,13 +164,11 @@ describe("durable workflow store minimal dispatch schema", () => {
       expect(failed.status).toBe("error");
       if (failed.status === "error")
         expect(failed.error._tag).toBe("DurableWorkflowSqliteDriverFailure");
-      expect(workflowStoreValue(store.getWorkflowArtifact(reference.artifactId))).toBeNull();
-      expect(workflowStoreValue(store.listWorkflowArtifactPublications())).toEqual([reference]);
+      expect(store.getWorkflowArtifact(reference.artifactId).unwrap()).toBeNull();
+      expect(store.listWorkflowArtifactPublications().unwrap()).toEqual([reference]);
       raw.run("DROP TRIGGER reject_publication_removal");
-      expect(workflowStoreValue(store.completeWorkflowArtifactPublication(reference, 10))).toEqual(
-        reference,
-      );
-      expect(workflowStoreValue(store.listWorkflowArtifactPublications())).toEqual([]);
+      expect(store.completeWorkflowArtifactPublication(reference, 10).unwrap()).toEqual(reference);
+      expect(store.listWorkflowArtifactPublications().unwrap()).toEqual([]);
     } finally {
       raw.close();
       store.close();
@@ -202,7 +191,7 @@ describe("durable workflow store minimal dispatch schema", () => {
       if (listed.status === "error") expect(listed.error._tag).toBe("CorruptPersistedFields");
       expect(store.completeWorkflowArtifactPublication(reference, 10).status).toBe("error");
       expect(store.removeWorkflowArtifactPublication(reference).status).toBe("error");
-      expect(workflowStoreValue(store.getWorkflowArtifact(reference.artifactId))).toBeNull();
+      expect(store.getWorkflowArtifact(reference.artifactId).unwrap()).toBeNull();
       expect(
         raw.query("SELECT COUNT(*) AS count FROM workflow_artifact_publications").get(),
       ).toEqual({ count: 1 });
@@ -346,8 +335,8 @@ describe("durable workflow store minimal dispatch schema", () => {
         "run-1",
       ]);
 
-      expect(workflowStoreValue(store.getRun("run-1"))?.terminalDetail).toBe("x".repeat(16_384));
-      expect(workflowStoreValue(store.listRuns())).toHaveLength(1);
+      expect(store.getRun("run-1").unwrap()?.terminalDetail).toBe("x".repeat(16_384));
+      expect(store.listRuns().unwrap()).toHaveLength(1);
       expect(
         store.cancelRunAndChildren({ runId: "run-1", now: 20, detail: "y".repeat(40_000) }),
       ).toMatchObject({ state: "cancelled", terminalDetail: "y".repeat(16_384) });
@@ -480,14 +469,16 @@ describe("durable workflow store minimal dispatch schema", () => {
         }),
       ).toBe(true);
       expect(
-        workflowStoreValue(store.listRunsNeedingProjectionReconciliation({ limit: 1 })).map(
-          (item) => item.runId,
-        ),
+        store
+          .listRunsNeedingProjectionReconciliation({ limit: 1 })
+          .unwrap()
+          .map((item) => item.runId),
       ).toEqual(["active-a"]);
       expect(
-        workflowStoreValue(store.listRunsNeedingProjectionReconciliation()).map(
-          (item) => item.runId,
-        ),
+        store
+          .listRunsNeedingProjectionReconciliation()
+          .unwrap()
+          .map((item) => item.runId),
       ).toEqual(["active-a", "active-b", "terminal"]);
       const reconciledWithNewerBinding = (
         permanentFailure: WorkflowSurfaceBinding["permanentFailure"],
@@ -504,9 +495,10 @@ describe("durable workflow store minimal dispatch schema", () => {
           createdAt: 10,
           updatedAt: 14,
         });
-        return workflowStoreValue(store.listRunsNeedingProjectionReconciliation()).map(
-          (item) => item.runId,
-        );
+        return store
+          .listRunsNeedingProjectionReconciliation()
+          .unwrap()
+          .map((item) => item.runId);
       };
       expect(reconciledWithNewerBinding(null)).toEqual(["active-a", "active-b"]);
       expect(
@@ -580,10 +572,8 @@ describe("durable workflow store minimal dispatch schema", () => {
           20,
         ),
       ).toThrow("Durable workflow SQLite operation failed");
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toEqual(originalBinding);
-      expect(
-        workflowStoreValue(store.getSurfaceActionByTokenSha256("e".repeat(64)))?.expiresAt,
-      ).toBe(100);
+      expect(store.getSurfaceBinding("run-1").unwrap()).toEqual(originalBinding);
+      expect(store.getSurfaceActionByTokenSha256("e".repeat(64)).unwrap()?.expiresAt).toBe(100);
     } finally {
       store.close();
       rmSync(file, { force: true });
@@ -655,13 +645,13 @@ describe("durable workflow store minimal dispatch schema", () => {
         "active-orphan",
         "terminal-orphan",
       ]);
-      expect(workflowStoreValue(store.getRun("reachable"))?.state).toBe("running");
-      expect(workflowStoreValue(store.getRun("nested"))?.state).toBe("queued");
-      expect(workflowStoreValue(store.getRun("active-orphan"))).toMatchObject({
+      expect(store.getRun("reachable").unwrap()?.state).toBe("running");
+      expect(store.getRun("nested").unwrap()?.state).toBe("queued");
+      expect(store.getRun("active-orphan").unwrap()).toMatchObject({
         state: "cancelled",
         terminalDetail: "parent request unavailable",
       });
-      expect(workflowStoreValue(store.getRun("terminal-orphan"))).toMatchObject({
+      expect(store.getRun("terminal-orphan").unwrap()).toMatchObject({
         state: "succeeded",
         result: "completed without a parent",
       });
@@ -707,8 +697,8 @@ describe("durable workflow store minimal dispatch schema", () => {
         status: "ok",
         value: { status: "rejected_capacity", activeRuns: 1, limit: 1 },
       });
-      expect(workflowStoreValue(store.getRun("run-rejected"))).toBeNull();
-      expect(workflowStoreValue(store.getRevision("revision-rejected"))).toBeNull();
+      expect(store.getRun("run-rejected").unwrap()).toBeNull();
+      expect(store.getRevision("revision-rejected").unwrap()).toBeNull();
       expect(
         store.transitionRun({
           runId: "run-active",
@@ -770,10 +760,10 @@ describe("durable workflow store minimal dispatch schema", () => {
         status: "ok",
         value: { status: "rejected_capacity", activeRuns: 1, limit: 1 },
       });
-      expect(workflowStoreValue(store.getRun("run-replay"))).toBeNull();
-      expect(workflowStoreValue(store.getRun("run-new"))).toBeNull();
-      expect(workflowStoreValue(store.getRevision("revision-replay"))).toBeNull();
-      expect(workflowStoreValue(store.getRevision("revision-new"))).toBeNull();
+      expect(store.getRun("run-replay").unwrap()).toBeNull();
+      expect(store.getRun("run-new").unwrap()).toBeNull();
+      expect(store.getRevision("revision-replay").unwrap()).toBeNull();
+      expect(store.getRevision("revision-new").unwrap()).toBeNull();
     } finally {
       store.close();
     }
@@ -843,9 +833,9 @@ describe("durable workflow store minimal dispatch schema", () => {
           staleOwnerBefore: 21,
         }),
       ).toMatchObject({ state: "dispatched" });
-      expect(
-        JSON.stringify(workflowStoreValue(store.getWorkflowRequestDispatchPolicy("agent-request"))),
-      ).toBe(JSON.stringify(policy));
+      expect(JSON.stringify(store.getWorkflowRequestDispatchPolicy("agent-request").unwrap())).toBe(
+        JSON.stringify(policy),
+      );
       const refreshedFallbackPolicy = {
         ...policy,
         dispatchEpoch: "b".repeat(32),
@@ -875,9 +865,9 @@ describe("durable workflow store minimal dispatch schema", () => {
           staleOwnerBefore: 22,
         }),
       ).toMatchObject({ state: "dispatched" });
-      expect(
-        JSON.stringify(workflowStoreValue(store.getWorkflowRequestDispatchPolicy("agent-request"))),
-      ).toBe(JSON.stringify(refreshedFallbackPolicy));
+      expect(JSON.stringify(store.getWorkflowRequestDispatchPolicy("agent-request").unwrap())).toBe(
+        JSON.stringify(refreshedFallbackPolicy),
+      );
       expect(
         store.authorizeAgentDispatch({
           requestId: "agent-request",
@@ -899,9 +889,9 @@ describe("durable workflow store minimal dispatch schema", () => {
           staleOwnerBefore: 23,
         }),
       ).toBeNull();
-      expect(
-        JSON.stringify(workflowStoreValue(store.getWorkflowRequestDispatchPolicy("agent-request"))),
-      ).toBe(JSON.stringify(refreshedFallbackPolicy));
+      expect(JSON.stringify(store.getWorkflowRequestDispatchPolicy("agent-request").unwrap())).toBe(
+        JSON.stringify(refreshedFallbackPolicy),
+      );
     } finally {
       store.close();
       rmSync(file, { force: true });
@@ -1047,14 +1037,17 @@ it("lists bounded subagent pages for only the requested parent session, includin
       if (index === 101) child.state = "succeeded";
       expect(store.createRun(child)).toBe(true);
     }
-    const first = workflowStoreValue(store.listSubagentRuns("session-1"));
+    const first = store.listSubagentRuns("session-1").unwrap();
     expect(first).toHaveLength(101);
     expect(first[0]?.runId).toBe("child-101");
     expect(first[0]?.state).toBe("succeeded");
     expect(
-      workflowStoreValue(store.listSubagentRuns("session-1", 100)).map((item) => item.runId),
+      store
+        .listSubagentRuns("session-1", 100)
+        .unwrap()
+        .map((item) => item.runId),
     ).toEqual(["child-001", "child-000"]);
-    expect(workflowStoreValue(store.listSubagentRuns("other-session"))).toEqual([]);
+    expect(store.listSubagentRuns("other-session").unwrap()).toEqual([]);
   } finally {
     store.close();
   }
@@ -1076,18 +1069,14 @@ it("maps follow-up subagent runs to the first and previous runs of their child s
     session("second", "child-a", 12);
     session("third", "child-a", 13);
     expect(
-      workflowStoreValue(
-        store.listSubagentFollowUps("session-1", ["first", "other", "third", "second"]),
-      ),
+      store.listSubagentFollowUps("session-1", ["first", "other", "third", "second"]).unwrap(),
     ).toEqual(
       new Map([
         ["second", { firstRunId: "first", previousRunId: "first" }],
         ["third", { firstRunId: "first", previousRunId: "second" }],
       ]),
     );
-    expect(workflowStoreValue(store.listSubagentFollowUps("session-1", ["first"]))).toEqual(
-      new Map(),
-    );
+    expect(store.listSubagentFollowUps("session-1", ["first"]).unwrap()).toEqual(new Map());
   } finally {
     store.close();
   }
@@ -1111,12 +1100,12 @@ it("orders same-millisecond follow-ups by registration, not run ID", () => {
       expect(store.createRun(child)).toBe(true);
     }
     expect(
-      workflowStoreValue(
-        store.listSubagentFollowUps(
+      store
+        .listSubagentFollowUps(
           "session-1",
           sessions.map(([id]) => id),
-        ),
-      ),
+        )
+        .unwrap(),
     ).toEqual(
       new Map([
         ["a-second", { firstRunId: "z-first", previousRunId: "z-first" }],
@@ -1133,7 +1122,7 @@ describe("workflow audit recovery invariants", () => {
     const store = new DurableWorkflowStore(":memory:");
     const rev = revision();
     rev.resources.agents.maxTotal = 1001;
-    workflowStoreValue(store.createInvocation({ revision: rev, run: run() }));
+    store.createInvocation({ revision: rev, run: run() }).unwrap();
     store.tryClaimRun({ runId: "run-1", claimerId: "worker", now: 20 });
     for (let index = 0; index < 1001; index++) {
       expect(
@@ -1162,7 +1151,7 @@ describe("workflow audit recovery invariants", () => {
     const store = new DurableWorkflowStore(file);
     const db = new Database(file);
     try {
-      workflowStoreValue(store.createInvocation({ revision: revision(), run: run() }));
+      store.createInvocation({ revision: revision(), run: run() }).unwrap();
       store.tryClaimRun({ runId: "run-1", claimerId: "ended", now: 60_000 });
       for (const id of ["agent", "sleep"]) store.createOperation(operation("run-1", id), "ended");
       db.run(
@@ -1239,7 +1228,7 @@ describe("workflow audit recovery invariants", () => {
     const store = new DurableWorkflowStore(file);
     const db = new Database(file);
     try {
-      workflowStoreValue(store.createInvocation({ revision: revision(), run: run() }));
+      store.createInvocation({ revision: revision(), run: run() }).unwrap();
       store.tryClaimRun({ runId: "run-1", claimerId: "worker", now: 20 });
       db.run(
         "CREATE TRIGGER reject_wait BEFORE INSERT ON workflow_waits BEGIN SELECT RAISE(ABORT, 'test failure'); END",
@@ -1257,7 +1246,7 @@ describe("workflow audit recovery invariants", () => {
           "worker",
         ),
       ).toThrow();
-      expect(workflowStoreValue(store.getOperation("run-1", "sleep"))).toBeNull();
+      expect(store.getOperation("run-1", "sleep").unwrap()).toBeNull();
     } finally {
       db.close();
       store.close();

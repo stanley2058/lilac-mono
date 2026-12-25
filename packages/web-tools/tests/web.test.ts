@@ -35,10 +35,6 @@ afterEach(() => {
   while (servers.length > 0) servers.pop()?.stop(true);
 });
 
-function deferred<T = void>() {
-  return Promise.withResolvers<T>();
-}
-
 async function toolValue<T = unknown>(pending: Promise<ServerToolResult<T>>): Promise<T> {
   return (await pending).unwrap();
 }
@@ -151,11 +147,11 @@ function mockFetch(run: (...args: Parameters<typeof fetch>) => Promise<Response>
 
 describe("web tool direct fetch", () => {
   it("propagates abort signals through fetch mode", async () => {
-    const started = deferred();
+    const started = Promise.withResolvers<void>();
     const direct = createDirectHttpPageAcquisition({
       pageContent: new PageContent(),
       fetch: mockFetch((_url, init) => {
-        const { promise, reject } = deferred<Response>();
+        const { promise, reject } = Promise.withResolvers<Response>();
         init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
         started.resolve();
         return promise;
@@ -291,7 +287,7 @@ describe("page parsing", () => {
   it("ends the parse of an aborted request", async () => {
     const pages = new PageContent(createPageParser(60_000));
     const controller = new AbortController();
-    const dispatched = deferred();
+    const dispatched = Promise.withResolvers<void>();
     const postMessage = Worker.prototype.postMessage;
     using _post = spyOn(Worker.prototype, "postMessage").mockImplementation(function (
       this: Worker,
@@ -899,7 +895,7 @@ describe("web search and permits", () => {
   it("gives each provider two independent 10-second attempts", async () => {
     jest.useFakeTimers({ now: 0 });
     const providerIds = ["firecrawl", "exa", "tavily"];
-    const starts = Array.from({ length: 6 }, () => deferred<AbortSignal>());
+    const starts = Array.from({ length: 6 }, () => Promise.withResolvers<AbortSignal>());
     const calls: string[] = [];
     const tool = createTool({
       providers: providerIds.map((id) =>
@@ -938,7 +934,7 @@ describe("web search and permits", () => {
 
   it("stops retry and fallback when the caller cancels an active provider", async () => {
     const caller = new AbortController();
-    const started = deferred<AbortSignal>();
+    const started = Promise.withResolvers<AbortSignal>();
     const calls: string[] = [];
     const tool = createTool({
       providers: [
@@ -998,9 +994,9 @@ describe("web search and permits", () => {
     jest.useFakeTimers({ now: 0 });
     const pool = new FirecrawlPermitPool("search");
     pool.configure({ maxConcurrency: 2, queueTtlMs: 3_000 });
-    const twoStarted = deferred();
-    const releaseActive = deferred();
-    const thirdAcquireStarted = deferred();
+    const twoStarted = Promise.withResolvers<void>();
+    const releaseActive = Promise.withResolvers<void>();
+    const thirdAcquireStarted = Promise.withResolvers<void>();
     let firecrawlCalls = 0;
     let acquisitions = 0;
     const acquire = pool.acquire.bind(pool);
@@ -1047,8 +1043,8 @@ describe("web search and permits", () => {
   it("does not invoke providers for an aborted Firecrawl search waiter", async () => {
     const pool = new FirecrawlPermitPool("search");
     pool.configure({ maxConcurrency: 1, queueTtlMs: 60_000 });
-    const firstStarted = deferred();
-    const releaseFirst = deferred();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
     let firecrawlCalls = 0;
     let fallbackCalls = 0;
     const tool = createTool({
@@ -1087,13 +1083,8 @@ describe("web search and permits", () => {
     jest.useFakeTimers({ now: 0 });
     const pool = new FirecrawlPermitPool("fetch");
     pool.configure({ maxConcurrency: 1, queueTtlMs: 3_000 });
-    const active = (await pool.acquire()).match({
-      ok: (permit) => permit,
-      err: (error) => {
-        throw new Error(error.message);
-      },
-    });
-    const acquireStarted = deferred();
+    const active = (await pool.acquire()).unwrap();
+    const acquireStarted = Promise.withResolvers<void>();
     const acquire = pool.acquire.bind(pool);
     pool.acquire = (signal) => {
       acquireStarted.resolve();
@@ -1138,13 +1129,8 @@ describe("web search and permits", () => {
   it("does not enter browser fallback for an aborted Firecrawl fetch waiter", async () => {
     const pool = new FirecrawlPermitPool("fetch");
     pool.configure({ maxConcurrency: 1, queueTtlMs: 3_000 });
-    const active = (await pool.acquire()).match({
-      ok: (permit) => permit,
-      err: (error) => {
-        throw new Error(error.message);
-      },
-    });
-    const acquireStarted = deferred();
+    const active = (await pool.acquire()).unwrap();
+    const acquireStarted = Promise.withResolvers<void>();
     const acquire = pool.acquire.bind(pool);
     pool.acquire = (signal) => {
       acquireStarted.resolve();
@@ -1188,12 +1174,7 @@ describe("web search and permits", () => {
   it("preserves active Firecrawl policy when config refresh fails", async () => {
     const fetchPool = new FirecrawlPermitPool("fetch");
     fetchPool.configure({ maxConcurrency: 1, queueTtlMs: 3_000 });
-    const active = (await fetchPool.acquire()).match({
-      ok: (permit) => permit,
-      err: (error) => {
-        throw new Error(error.message);
-      },
-    });
+    const active = (await fetchPool.acquire()).unwrap();
     let queuedAdmitted = false;
     const queued = fetchPool.acquire().then((result) =>
       result.match({

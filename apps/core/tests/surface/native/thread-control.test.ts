@@ -87,10 +87,6 @@ async function setCrossThreadRuns(
   });
 }
 
-function value<T>(result: { isOk(): boolean; unwrap(): T }): T {
-  return result.unwrap();
-}
-
 test("an agent reads another thread and posts to it when cross-thread runs are off", async () => {
   const { f, client, target, port, caller } = await setup();
   try {
@@ -98,27 +94,27 @@ test("an agent reads another thread and posts to it when cross-thread runs are o
     const receipt = await submit(client, target.id, "Hello target");
     await until(f, () => Boolean(f.store.getInput(receipt.inputId).unwrap().completedAt));
 
-    const read = value(
-      await port.read(caller, target.id, { view: "messages", limit: 20, maxCharsPerItem: 500 }),
-    );
+    const read = (
+      await port.read(caller, target.id, { view: "messages", limit: 20, maxCharsPerItem: 500 })
+    ).unwrap();
     expect(read).toMatchObject({ threadId: target.id, title: "Target", activeRunId: null });
     expect(read.items.map((item) => item.text)).toEqual([
       "Hello target",
       "Fixture response.\n\nReady for the next message.",
     ]);
     const reply = read.items[1]!;
-    const truncated = value(
-      await port.read(caller, target.id, { view: "messages", limit: 20, maxCharsPerItem: 8 }),
-    );
+    const truncated = (
+      await port.read(caller, target.id, { view: "messages", limit: 20, maxCharsPerItem: 8 })
+    ).unwrap();
     expect(truncated.items[1]).toMatchObject({ text: "Fixture ", nextTextOffset: 8 });
-    const rest = value(
+    const rest = (
       await port.read(caller, target.id, {
         view: "messages",
         limit: 20,
         maxCharsPerItem: 500,
         item: { id: reply.id, textOffset: 8 },
-      }),
-    );
+      })
+    ).unwrap();
     expect(rest.items).toEqual([
       expect.objectContaining({
         id: reply.id,
@@ -129,17 +125,17 @@ test("an agent reads another thread and posts to it when cross-thread runs are o
     ]);
 
     const note = { text: "A note from the source thread", mode: "auto" as const, commandId: "n1" };
-    const posted = value(await port.send(caller, target.id, note));
+    const posted = (await port.send(caller, target.id, note)).unwrap();
     expect(posted.disposition).toBe("posted");
-    expect(value(await port.send(caller, target.id, note)).messageId).toBe(posted.messageId);
-    const after = value(
+    expect((await port.send(caller, target.id, note)).unwrap().messageId).toBe(posted.messageId);
+    const after = (
       await port.read(caller, target.id, {
         view: "messages",
         after: read.after!,
         limit: 20,
         maxCharsPerItem: 500,
-      }),
-    );
+      })
+    ).unwrap();
     expect(after.items.map((item) => item.text)).toEqual(["A note from the source thread"]);
     expect(f.store.getThreadRecord(target.id).unwrap().activeRunId).toBeUndefined();
   } finally {
@@ -154,45 +150,45 @@ test("an agent starts, interrupts, steers, and queues on another thread", async 
   try {
     await setCrossThreadRuns(client, true);
 
-    const started = value(
+    const started = (
       await port.send(caller, target.id, {
         text: "Please hold for the report",
         mode: "auto",
         commandId: "report-1",
-      }),
-    );
+      })
+    ).unwrap();
     expect(started.disposition).toBe("started");
-    const retried = value(
+    const retried = (
       await port.send(caller, target.id, {
         text: "Please hold for the report",
         mode: "auto",
         commandId: "report-1",
-      }),
-    );
+      })
+    ).unwrap();
     expect(retried.messageId).toBe(started.messageId);
     await gate.started(0);
     await until(f, () => activeRun() === started.runId);
 
-    const stale = value(await port.interrupt(caller, target.id, { runId: "native:other:run" }));
+    const stale = (await port.interrupt(caller, target.id, { runId: "native:other:run" })).unwrap();
     expect(stale.status).toBe("ended");
-    const interrupted = value(await port.interrupt(caller, target.id, {}));
+    const interrupted = (await port.interrupt(caller, target.id, {})).unwrap();
     expect(interrupted).toEqual({ status: "cancelled", runId: started.runId! });
     await until(f, () => activeRun() === undefined);
-    expect(value(await port.interrupt(caller, target.id, {})).status).toBe("idle");
+    expect((await port.interrupt(caller, target.id, {})).unwrap().status).toBe("idle");
 
-    const second = value(
-      await port.send(caller, target.id, { text: "Now hold for the summary", mode: "auto" }),
-    );
+    const second = (
+      await port.send(caller, target.id, { text: "Now hold for the summary", mode: "auto" })
+    ).unwrap();
     expect(second.disposition).toBe("started");
     await gate.started(1);
     await until(f, () => activeRun() === second.runId);
-    const steered = value(
-      await port.send(caller, target.id, { text: "Include the totals", mode: "auto" }),
-    );
+    const steered = (
+      await port.send(caller, target.id, { text: "Include the totals", mode: "auto" })
+    ).unwrap();
     expect(steered).toMatchObject({ disposition: "steered", runId: second.runId });
-    const queued = value(
-      await port.send(caller, target.id, { text: "Then archive it", mode: "queue" }),
-    );
+    const queued = (
+      await port.send(caller, target.id, { text: "Then archive it", mode: "queue" })
+    ).unwrap();
     expect(queued.disposition).toBe("queued");
 
     gate.release();
@@ -200,9 +196,9 @@ test("an agent starts, interrupts, steers, and queues on another thread", async 
       f,
       () => activeRun() === undefined && f.store.listPendingInputs(target.id).unwrap().length === 0,
     );
-    const history = value(
-      await port.read(caller, target.id, { view: "messages", limit: 50, maxCharsPerItem: 200 }),
-    );
+    const history = (
+      await port.read(caller, target.id, { view: "messages", limit: 50, maxCharsPerItem: 200 })
+    ).unwrap();
     const texts = history.items.map((item) => item.text);
     expect(texts).toContain("Include the totals");
     expect(texts).toContain("Then archive it");
@@ -252,36 +248,36 @@ test("a read opens around a message, with cursors for both directions", async ()
       await until(f, () => Boolean(f.store.getInput(receipt.inputId).unwrap().completedAt));
     }
     const read = { view: "messages" as const, limit: 20, maxCharsPerItem: 500 };
-    const all = value(await port.read(caller, target.id, read)).items;
+    const all = (await port.read(caller, target.id, read)).unwrap().items;
     expect(all).toHaveLength(6);
 
-    const middle = value(
-      await port.read(caller, target.id, { ...read, limit: 3, around: all[2]!.id }),
-    );
+    const middle = (
+      await port.read(caller, target.id, { ...read, limit: 3, around: all[2]!.id })
+    ).unwrap();
     expect(middle.items).toEqual(all.slice(1, 4));
     expect(middle).toMatchObject({ before: all[1]!.id, after: all[3]!.id });
-    const older = value(await port.read(caller, target.id, { ...read, before: middle.before }));
+    const older = (await port.read(caller, target.id, { ...read, before: middle.before })).unwrap();
     expect(older.items).toEqual(all.slice(0, 1));
-    const newer = value(await port.read(caller, target.id, { ...read, after: middle.after }));
+    const newer = (await port.read(caller, target.id, { ...read, after: middle.after })).unwrap();
     expect(newer.items).toEqual(all.slice(4));
 
-    const first = value(
-      await port.read(caller, target.id, { ...read, limit: 3, around: all[0]!.id }),
-    );
+    const first = (
+      await port.read(caller, target.id, { ...read, limit: 3, around: all[0]!.id })
+    ).unwrap();
     expect(first.items).toEqual(all.slice(0, 3));
     expect(first.before).toBeUndefined();
 
     expect((await port.read(caller, target.id, { ...read, around: "missing" })).isErr()).toBe(true);
 
-    const single = value(
-      await port.read(caller, target.id, { ...read, limit: 1, around: all[0]!.id }),
-    );
+    const single = (
+      await port.read(caller, target.id, { ...read, limit: 1, around: all[0]!.id })
+    ).unwrap();
     expect(single.items).toEqual(all.slice(0, 1));
     expect(single.before).toBeUndefined();
     expect(newer.before).toBe(all[4]!.id);
 
     // Without a caller the read is agent memory's: messages only, and only retained threads.
-    expect(value(await port.read(null, target.id, read)).items).toEqual(all);
+    expect((await port.read(null, target.id, read)).unwrap().items).toEqual(all);
     expect((await port.read(null, target.id, { ...read, view: "activity" })).isErr()).toBe(true);
     const item = { id: `${all[1]!.id}:part`, textOffset: 0 };
     expect((await port.read(null, target.id, { ...read, item })).isErr()).toBe(true);
@@ -300,15 +296,17 @@ test("a read gives a user's agent resource URIs for files, and agent memory only
   const { f, client, source, target, port, caller } = await setup();
   const upload = async (filename: string, threadId = target.id) => {
     const bytes = new TextEncoder().encode(filename);
-    const reserved = value(
-      f.runtime.resources.reserve("owner", {
+    const reserved = f.runtime.resources
+      .reserve("owner", {
         threadId,
         filename,
         mediaType: "text/plain",
         size: bytes.byteLength,
-      }),
-    );
-    return value(await f.runtime.resources.upload("owner", reserved.id, new Response(bytes).body!));
+      })
+      .unwrap();
+    return (
+      await f.runtime.resources.upload("owner", reserved.id, new Response(bytes).body!)
+    ).unwrap();
   };
   try {
     const linked = await upload("linked.txt");
@@ -326,7 +324,7 @@ test("a read gives a user's agent resource URIs for files, and agent memory only
     await until(f, () => Boolean(f.store.getInput(receipt.inputId).unwrap().completedAt));
 
     const read = { view: "messages" as const, limit: 20, maxCharsPerItem: 500 };
-    const item = value(await port.read(caller, target.id, read)).items[0]!;
+    const item = (await port.read(caller, target.id, read)).unwrap().items[0]!;
     expect(item.text).toBe(
       `[linked.txt](${linked.resourceUri}) and gone.txt here\n[Attachment: loose.txt | text/plain | ${loose.resourceUri}]`,
     );
@@ -339,18 +337,18 @@ test("a read gives a user's agent resource URIs for files, and agent memory only
     });
     expect(access?.describe(linked.resourceUri!).isOk()).toBe(true);
 
-    const rest = value(
-      await port.read(caller, target.id, { ...read, item: { id: item.id, textOffset: 13 } }),
-    );
+    const rest = (
+      await port.read(caller, target.id, { ...read, item: { id: item.id, textOffset: 13 } })
+    ).unwrap();
     expect(rest.items[0]!.text).toBe(item.text.slice(13));
 
-    expect(value(await port.read(null, target.id, read)).items[0]!.text).toBe(
+    expect((await port.read(null, target.id, read)).unwrap().items[0]!.text).toBe(
       "[Attachment: linked.txt | text/plain] and gone.txt here\n[Attachment: loose.txt | text/plain]",
     );
 
     const turnId = f.store.getInput(receipt.inputId).unwrap().turnId!;
     const elsewhere = await upload("elsewhere.txt", source.id);
-    value(f.store.publishUpload("owner", elsewhere.id));
+    f.store.publishUpload("owner", elsewhere.id).unwrap();
     const unsent = await upload("unsent.txt");
     const url = `/api/resources/${linked.id}`;
     const pending = {
@@ -364,8 +362,8 @@ test("a read gives a user's agent resource URIs for files, and agent memory only
         state: "pending" as const,
       },
     };
-    value(
-      f.store.appendMessage(target.id, 0, turnId, {
+    f.store
+      .appendMessage(target.id, 0, turnId, {
         id: "links",
         role: "assistant",
         parts: [
@@ -375,10 +373,10 @@ test("a read gives a user's agent resource URIs for files, and agent memory only
           },
           pending,
         ],
-      }),
-    );
+      })
+      .unwrap();
     const links = async (as: typeof caller | null) =>
-      value(await port.read(as, target.id, { ...read, limit: 1 })).items[0]!.text;
+      (await port.read(as, target.id, { ...read, limit: 1 })).unwrap().items[0]!.text;
     const rewritten = `\`[a](${url})\` [${url}](<${linked.resourceUri}>)`;
     expect(await links(caller)).toBe(`${rewritten} ![b](${elsewhere.resourceUri}) draft [1].txt`);
     // A relay opens one thread, so it must not hand over files from the user's other threads.
@@ -389,13 +387,13 @@ test("a read gives a user's agent resource URIs for files, and agent memory only
 
     let count = 0;
     const post = (text: string, parts: (typeof pending)[] = []) =>
-      value(
-        f.store.appendMessage(target.id, 0, turnId, {
+      f.store
+        .appendMessage(target.id, 0, turnId, {
           id: `case-${count++}`,
           role: "assistant",
           parts: [{ type: "text", text }, ...parts],
-        }),
-      );
+        })
+        .unwrap();
     const uri = linked.resourceUri;
     const encoded = url.replace("-", "&#45;");
     // Parsing this would stall Core, so its links stay as written.
@@ -415,7 +413,7 @@ test("a read gives a user's agent resource URIs for files, and agent memory only
     for (const [text, expected] of cases) {
       post(text);
       const last = { ...read, limit: 1, maxCharsPerItem: 100_000 };
-      expect(value(await port.read(caller, target.id, last)).items[0]!.text).toBe(expected);
+      expect((await port.read(caller, target.id, last)).unwrap().items[0]!.text).toBe(expected);
     }
     post(`[](/api/resources/${missing})`, [{ ...pending, data: { ...pending.data, name: " " } }]);
     expect(await links(caller)).toBe("file");
@@ -430,7 +428,7 @@ test("a messages page is filled with messages, not the tool calls between them",
     const input = await submit(client, target.id, "Question");
     await until(f, () => Boolean(f.store.getInput(input.inputId).unwrap().completedAt));
     const read = { view: "messages" as const, limit: 20, maxCharsPerItem: 500 };
-    const reply = value(await port.read(caller, target.id, read)).items[1]!;
+    const reply = (await port.read(caller, target.id, read)).unwrap().items[1]!;
     const turnId = f.store.getInput(input.inputId).unwrap().turnId!;
     const activity = (id: string) => ({
       id,
@@ -443,39 +441,39 @@ test("a messages page is filled with messages, not the tool calls between them",
         },
       ],
     });
-    value(
-      f.store.appendMessage(target.id, 0, turnId, {
+    f.store
+      .appendMessage(target.id, 0, turnId, {
         id: "blank",
         role: "assistant",
         parts: [{ type: "text", text: "\u00a0\u3000" }],
-      }),
-    );
+      })
+      .unwrap();
     for (const id of ["call-1", "call-2", "call-3"])
-      value(f.store.appendMessage(target.id, 0, turnId, activity(id)));
+      f.store.appendMessage(target.id, 0, turnId, activity(id)).unwrap();
 
-    const page = value(await port.read(caller, target.id, { ...read, limit: 2 }));
+    const page = (await port.read(caller, target.id, { ...read, limit: 2 })).unwrap();
     expect(page.items.map((item) => item.text)).toEqual(["Question", reply.text]);
-    const last = value(await port.read(caller, target.id, { ...read, limit: 1 }));
+    const last = (await port.read(caller, target.id, { ...read, limit: 1 })).unwrap();
     expect(last).toMatchObject({ items: [{ id: reply.id }], before: reply.id, after: reply.id });
-    const newer = value(await port.read(caller, target.id, { ...read, after: reply.id }));
+    const newer = (await port.read(caller, target.id, { ...read, after: reply.id })).unwrap();
     expect(newer.items).toEqual([]);
 
-    const calls = value(
-      await port.read(caller, target.id, { ...read, view: "activity", limit: 2 }),
-    );
+    const calls = (
+      await port.read(caller, target.id, { ...read, view: "activity", limit: 2 })
+    ).unwrap();
     expect(calls.items.map((item) => item.id)).toEqual(["call-2:call", "call-3:call"]);
 
-    const around = value(
-      await port.read(caller, target.id, { ...read, limit: 1, around: "call-2:call" }),
-    );
+    const around = (
+      await port.read(caller, target.id, { ...read, limit: 1, around: "call-2:call" })
+    ).unwrap();
     expect(around.items.map((item) => item.id)).toEqual([reply.id]);
     expect(around.before).toBe(reply.id);
 
     const question = page.items[0]!;
     for (const place of ["call-2:call", reply.id, question.id]) {
-      const filled = value(
-        await port.read(caller, target.id, { ...read, limit: 2, around: place }),
-      );
+      const filled = (
+        await port.read(caller, target.id, { ...read, limit: 2, around: place })
+      ).unwrap();
       expect(filled.items.map((item) => item.id)).toEqual([question.id, reply.id]);
       expect(filled.before).toBeUndefined();
     }

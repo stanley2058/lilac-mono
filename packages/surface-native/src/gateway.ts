@@ -154,14 +154,11 @@ async function observeNativeIteratorStep<T>(
   call: FailedCall,
 ): Promise<T> {
   const captured = await Result.tryPromise({ try: operation, catch: captureError });
-  const settle = captured.match({
-    ok: (value) => () => value,
-    err: (failure) => () => {
-      observeNativeGatewayFailure(failure.cause, call);
-      return rethrowNativeGatewayFailure(failure.cause);
-    },
-  });
-  return settle();
+  if (captured.isErr()) {
+    observeNativeGatewayFailure(captured.error.cause, call);
+    return rethrowNativeGatewayFailure(captured.error.cause);
+  }
+  return captured.value;
 }
 
 function observeNativeIterator<T, TReturn, TNext>(
@@ -265,7 +262,7 @@ async function staticResponse(request: Request, webRoot: string | undefined): Pr
   const decoded = Result.try({
     try: () => decodeURIComponent(pathname),
     catch: () => new Error("Invalid path"),
-  }).match({ ok: (value) => value, err: () => undefined });
+  }).unwrapOr(undefined);
   if (!decoded || decoded.includes("\0") || decoded.includes("\\"))
     return privateJson({ error: "Not found" }, 404);
   const root = path.resolve(webRoot);
@@ -664,7 +661,7 @@ export function createNativeGateway(options: NativeGatewayOptions) {
       options.reportFatalError(captured.error.cause);
       return privateJson({ error: "Native service is unavailable" }, 503);
     }
-    const response = captured.match({ ok: (value) => value, err: () => undefined });
+    const response = captured.value;
     if (new URL(request.url).pathname === "/api/bootstrap")
       metrics.bootstrap(performance.now() - started, response?.status ?? 503);
     return response;
@@ -699,11 +696,11 @@ export function createNativeGateway(options: NativeGatewayOptions) {
       catch: captureError,
     });
     data.inflight -= 1;
-    const failure = delivered.match({ ok: () => null, err: (error) => error.cause });
-    if (!failure) return;
-    if (failure.name === "AbortError" && !sockets.has(socket)) return;
-    options.reportFatalError(failure);
-    socket.close(1011, "Socket operation failed");
+    if (delivered.isErr()) {
+      if (delivered.error.cause.name === "AbortError" && !sockets.has(socket)) return;
+      options.reportFatalError(delivered.error.cause);
+      socket.close(1011, "Socket operation failed");
+    }
   }
 
   function start(): Result<{ url: string }, NativeGatewayError> {

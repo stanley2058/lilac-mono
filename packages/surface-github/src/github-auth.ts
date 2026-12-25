@@ -30,22 +30,16 @@ async function captureGithubAuthExternal<T>(
   message: string,
   run: () => Promise<T>,
 ): Promise<ResultType<T, GithubAuthFailed>> {
-  const captured = (
-    await Result.tryPromise({
-      try: run,
-      catch: captureError,
-    })
-  ).match<
-    | { readonly kind: "success"; readonly value: T }
-    | { readonly kind: "failure"; readonly failure: Error }
-  >({
-    ok: (value) => ({ kind: "success", value }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
+  const captured = await Result.tryPromise({
+    try: run,
+    catch: captureError,
   });
-  if (captured.kind === "success") return Result.ok(captured.value);
-  const cause = captured.failure;
-  if (Panic.is(cause)) throw cause;
-  return Result.err(new GithubAuthFailed({ cause, message }));
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (Panic.is(cause)) throw cause;
+    return Result.err(new GithubAuthFailed({ cause, message }));
+  }
+  return Result.ok(captured.value);
 }
 
 function tokenCacheKey(input: { apiBaseUrl: string; token: string }): string {
@@ -75,22 +69,19 @@ async function fetchViewerLoginFromGithub(input: {
       "GitHub authenticated user error response was unreadable",
       () => res.text(),
     );
-    const continueErrorBody = body.match<() => ResultType<string, GithubAuthFailed>>({
-      err: (error) => () =>
-        Result.err(
-          new GithubAuthFailed({
-            cause: error,
-            message: `GitHub API error (${res.status} ${res.statusText}) at ${path}`,
-          }),
-        ),
-      ok: (value) => () =>
-        Result.err(
-          new GithubAuthFailed({
-            message: `GitHub API error (${res.status} ${res.statusText}) at ${path}${value ? `: ${value}` : ""}`,
-          }),
-        ),
-    });
-    return continueErrorBody();
+    if (body.isErr()) {
+      return Result.err(
+        new GithubAuthFailed({
+          cause: body.error,
+          message: `GitHub API error (${res.status} ${res.statusText}) at ${path}`,
+        }),
+      );
+    }
+    return Result.err(
+      new GithubAuthFailed({
+        message: `GitHub API error (${res.status} ${res.statusText}) at ${path}${body.value ? `: ${body.value}` : ""}`,
+      }),
+    );
   }
 
   const body = await captureGithubAuthExternal(
@@ -144,7 +135,7 @@ export async function getGithubViewerLoginOrNull(input: {
   token: string;
 }): Promise<string | null> {
   const resolved = await getGithubViewerLoginResult(input);
-  return resolved.match({ ok: (value) => value, err: () => null });
+  return resolved.unwrapOr(null);
 }
 
 function resolveApiBaseUrlFromSecret(input: { host?: string; apiBaseUrl?: string }): string {
@@ -170,7 +161,7 @@ export async function getGithubUserAuthOrNull(params: {
   dataDir: string;
 }): Promise<GithubResolvedAuth | null> {
   const resolved = await getGithubUserAuthResult(params);
-  return resolved.match({ ok: (value) => value, err: () => null });
+  return resolved.unwrapOr(null);
 }
 
 export async function getGithubUserAuthResult(params: {
@@ -240,7 +231,7 @@ export async function getPreferredGithubAuthOrNull(params: {
   dataDir: string;
 }): Promise<GithubResolvedAuth | null> {
   const resolved = await getPreferredGithubAuthResult(params);
-  return resolved.match({ ok: (value) => value, err: () => null });
+  return resolved.unwrapOr(null);
 }
 
 export async function getGithubUserLoginOrNull(params: {
@@ -264,8 +255,8 @@ export async function getGithubEnvForBash(params: {
 }): Promise<Record<string, string>> {
   const userResult = await getGithubUserAuthResult({ dataDir: params.dataDir });
   const appResult = await getGithubAppAuthResult({ dataDir: params.dataDir });
-  const user = userResult.match({ ok: (value) => value, err: () => null });
-  const app = appResult.match({ ok: (value) => value, err: () => null });
+  const user = userResult.unwrapOr(null);
+  const app = appResult.unwrapOr(null);
 
   const preferred = user ?? app;
   if (!preferred) return {};

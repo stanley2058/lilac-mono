@@ -4,7 +4,10 @@ import path from "node:path";
 
 import { isPanic, opaqueErrorCause, opaqueErrorMessage } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
-import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
 function stripComment(line: string): string {
   const idx = line.indexOf("#");
@@ -160,11 +163,5 @@ export async function requireConfiguredSshHostResult(
 }
 
 export async function requireConfiguredSshHost(host: string): Promise<void> {
-  const required = await requireConfiguredSshHostResult(host);
-  required.match({
-    ok: () => () => undefined,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  adaptToolResultToHost(await requireConfiguredSshHostResult(host));
 }

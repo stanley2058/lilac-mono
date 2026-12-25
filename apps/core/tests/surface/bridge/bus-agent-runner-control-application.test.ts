@@ -18,11 +18,9 @@ import {
   untilAborted,
   FICTIONAL_OPENAI_MODELS,
   startBusAgentRunner,
-  transcriptResultValue,
   level1TextStep,
   level1ToolCallStep,
   createInMemoryRawBus,
-  deferred,
   observeRequestLifecycle,
   publishRunnerRequest,
   corePrimaryTestPluginManager,
@@ -42,8 +40,8 @@ describe("startBusAgentRunner production path", () => {
       testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
       const bus = createLilacBus(rawBus);
       const requestMessageCache = createRequestMessageCache();
-      const activeStarted = deferred<void>();
-      const releaseActive = deferred<void>();
+      const activeStarted = Promise.withResolvers<void>();
+      const releaseActive = Promise.withResolvers<void>();
       await using harness = await startScriptedRunner({
         bus,
         config: fictionalModelConfig("openai/queued-cancellation-retry"),
@@ -112,8 +110,8 @@ describe("startBusAgentRunner production path", () => {
     testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
     const bus = createLilacBus(rawBus);
     const requestMessageCache = createRequestMessageCache();
-    const activeStarted = deferred<void>();
-    const releaseActive = deferred<void>();
+    const activeStarted = Promise.withResolvers<void>();
+    const releaseActive = Promise.withResolvers<void>();
     let steerCalls = 0;
     let modelCalls = 0;
     await using harness = await startScriptedRunner({
@@ -207,8 +205,8 @@ describe("startBusAgentRunner production path", () => {
     testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
     const bus = createLilacBus(rawBus);
     const requestMessageCache = createRequestMessageCache();
-    const activeStarted = deferred<void>();
-    const releaseActive = deferred<void>();
+    const activeStarted = Promise.withResolvers<void>();
+    const releaseActive = Promise.withResolvers<void>();
     let steerAttempts = 0;
     let appliedSteers = 0;
     let modelCalls = 0;
@@ -297,8 +295,8 @@ describe("startBusAgentRunner production path", () => {
     testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
     const bus = createLilacBus(rawBus);
     const requestMessageCache = createRequestMessageCache();
-    const activeStarted = deferred<void>();
-    const releaseActive = deferred<void>();
+    const activeStarted = Promise.withResolvers<void>();
+    const releaseActive = Promise.withResolvers<void>();
     const seenEventIds = new Set<string>();
     let modelCalls = 0;
     await using harness = await startScriptedRunner({
@@ -372,8 +370,8 @@ describe("startBusAgentRunner production path", () => {
     async (_, cause) => {
       const config = parseCoreConfigV2ToUniversal({});
       await using temporary = await temporaryDirectory();
-      const commandStarted = deferred<void>();
-      const releaseCommand = deferred<void>();
+      const commandStarted = Promise.withResolvers<void>();
+      const releaseCommand = Promise.withResolvers<void>();
       const customCommands = await panicCommand(temporary.dataDir);
       customCommands.execute = async (input) => {
         commandStarted.resolve(undefined);
@@ -384,7 +382,7 @@ describe("startBusAgentRunner production path", () => {
       const bus = createLilacBus(createInMemoryRawBus());
       let nextWorkStarts = 0;
       const cleanupFailure = cause();
-      const fatalPanicReported = deferred<Panic>();
+      const fatalPanicReported = Promise.withResolvers<Panic>();
       const runner = await startBusAgentRunner({
         bus,
         subscriptionId: "production-custom-command-panic",
@@ -496,8 +494,8 @@ describe("startBusAgentRunner production path", () => {
       Parameters<CoreToolPluginManager["buildLevel1ToolsetResult"]>[0]["requestContext"]
     > = [];
     const pluginManager = corePrimaryTestPluginManager((context) => requestContexts.push(context));
-    const firstCallStarted = deferred<void>();
-    const releaseFirstCall = deferred<void>();
+    const firstCallStarted = Promise.withResolvers<void>();
+    const releaseFirstCall = Promise.withResolvers<void>();
     const createdSpecs: string[] = [];
     const capabilityInputs: Array<
       Parameters<
@@ -638,9 +636,9 @@ describe("startBusAgentRunner production path", () => {
     testDeliveriesRemainOpenOnPolicyStop.add(rawBus);
     const bus = createLilacBus(rawBus);
     const requestMessageCache = createRequestMessageCache();
-    const firstStarted = deferred<void>();
-    const releaseFirst = deferred<void>();
-    const secondStarted = deferred<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
     let modelCalls = 0;
     await using harness = await startScriptedRunner({
       bus,
@@ -730,9 +728,9 @@ describe("startBusAgentRunner production path", () => {
         Parameters<CoreToolPluginManager["buildLevel1ToolsetResult"]>[0]["requestContext"]
       > = [];
       const pluginManager = corePrimaryTestPluginManager((context) => contexts.push(context));
-      const firstStarted = deferred<void>();
-      const releaseFirst = deferred<void>();
-      const secondStarted = deferred<void>();
+      const firstStarted = Promise.withResolvers<void>();
+      const releaseFirst = Promise.withResolvers<void>();
+      const secondStarted = Promise.withResolvers<void>();
       const raw =
         testCase.platform === "discord"
           ? {
@@ -931,7 +929,7 @@ describe("startBusAgentRunner production path", () => {
   });
 
   it("cancels an active model call after the running lifecycle transition", async () => {
-    const modelCallStarted = deferred<void>();
+    const modelCallStarted = Promise.withResolvers<void>();
     await using harness = await startScriptedRunner({
       config: fictionalModelConfig("openai/cancellable"),
       doStream: async ({ abortSignal }) => {
@@ -966,7 +964,7 @@ describe("startBusAgentRunner production path", () => {
 
 describe("native execution runner controls", () => {
   it("cancels the native model and waits for terminal cleanup before returning", async () => {
-    const started = deferred<void>();
+    const started = Promise.withResolvers<void>();
     const requestId = "native:cancel:test";
     const requestDeliveryId = crypto.randomUUID();
     const contexts: unknown[] = [];
@@ -998,7 +996,7 @@ describe("native execution runner controls", () => {
     expect(await Promise.race([started.promise.then(() => "started"), lifecycle.terminal])).toBe(
       "started",
     );
-    transcriptResultValue(await runner.cancelNativeSession("native:cancel"));
+    (await runner.cancelNativeSession("native:cancel")).unwrap();
     expect(await lifecycle.terminal).toBe("cancelled");
     expect(runner.getActiveLevel1Work()).toEqual([]);
     expect(contexts).toEqual([

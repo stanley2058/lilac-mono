@@ -2,19 +2,11 @@ import { describe, expect, it } from "bun:test";
 
 import { createSerialJobQueue } from "../src/thread-job-queue";
 
-function deferred(): { promise: Promise<void>; resolve: () => void } {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 describe("conversation thread serial job queue", () => {
   it("runs queued jobs one at a time in FIFO order", async () => {
-    const starts = new Map([1, 2, 3].map((job) => [job, deferred()]));
-    const releases = new Map([1, 2, 3].map((job) => [job, deferred()]));
-    const idle = deferred();
+    const starts = new Map([1, 2, 3].map((job) => [job, Promise.withResolvers<void>()]));
+    const releases = new Map([1, 2, 3].map((job) => [job, Promise.withResolvers<void>()]));
+    const idle = Promise.withResolvers<void>();
     const events: string[] = [];
     let active = 0;
     let maxActive = 0;

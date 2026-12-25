@@ -91,10 +91,7 @@ async function executeApplyPatchResult(params: {
   const cwd = params.input.cwd ?? params.defaultCwd;
   const cwdTarget = parseSshCwdTarget(cwd);
   const parsed = parsePatchResult(params.input.patchText);
-  const hunks = parsed.match({
-    ok: (value) => value,
-    err: () => null,
-  });
+  const hunks = parsed.unwrapOr(null);
   if (!hunks) return parsed.map(() => ({ output: "", hunkCount: 0 }));
 
   if (cwdTarget.kind === "ssh") {
@@ -179,36 +176,29 @@ export function localApplyPatchTool(
           denyPaths: options?.denyPaths,
           abortSignal,
         });
-        return applied.match<
-          | (() => { readonly status: "failed"; readonly output: string })
-          | (() => { readonly status: "completed"; readonly output: string })
-        >({
-          err: (error) => () => {
-            logger.error("apply_patch failed", {
-              requestId: ctx?.requestId,
-              sessionId: ctx?.sessionId,
-              ok: false,
-              ...formatTaggedErrorForLog(error),
-            });
-            return { status: "failed" as const, output: error.message };
-          },
-          ok: (value) => () => {
-            const outputLines = value.output.split("\n");
-            const changedLines = outputLines
-              .slice(1)
-              .map((line) => line.trim())
-              .filter(Boolean);
-            logger.info("apply_patch done", {
-              requestId: ctx?.requestId,
-              sessionId: ctx?.sessionId,
-              ok: true,
-              changedCount: changedLines.length,
-              changed: changedLines.slice(0, 20),
-              changedTruncated: changedLines.length > 20,
-            });
-            return { status: "completed" as const, output: value.output };
-          },
-        })();
+        if (applied.isErr()) {
+          logger.error("apply_patch failed", {
+            requestId: ctx?.requestId,
+            sessionId: ctx?.sessionId,
+            ok: false,
+            ...formatTaggedErrorForLog(applied.error),
+          });
+          return { status: "failed" as const, output: applied.error.message };
+        }
+        const outputLines = applied.value.output.split("\n");
+        const changedLines = outputLines
+          .slice(1)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        logger.info("apply_patch done", {
+          requestId: ctx?.requestId,
+          sessionId: ctx?.sessionId,
+          ok: true,
+          changedCount: changedLines.length,
+          changed: changedLines.slice(0, 20),
+          changedTruncated: changedLines.length > 20,
+        });
+        return { status: "completed" as const, output: applied.value.output };
       },
     }),
   };

@@ -40,11 +40,6 @@ import {
   normalizeStoredMessagesV1,
 } from "../src/transcript-persistence-codec";
 
-function resultValue<T, E>(result: ResultType<T, E>): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-
 function resultError<T, E>(result: ResultType<T, E>): E {
   if (result.status === "ok") throw new Error("expected Result error");
   return result.error;
@@ -136,19 +131,19 @@ async function temporaryTranscripts() {
 }
 
 async function uploadDurableBlob(text: string) {
-  const blobStore = resultValue(await createMemoryBlobStore());
-  const upload = resultValue(
+  const blobStore = (await createMemoryBlobStore()).unwrap();
+  const upload = (
     await blobStore.startUpload({
       source: new TextEncoder().encode(text),
       retention: { kind: "durable" },
-    }),
-  );
-  const blob = resultValue(await upload.completion);
+    })
+  ).unwrap();
+  const blob = (await upload.completion).unwrap();
   return {
     blobStore,
     blob,
     async [Symbol.asyncDispose]() {
-      resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+      (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
     },
   };
 }
@@ -354,10 +349,8 @@ function prepareNamedBindingPromotion(
     { role: "assistant", content: `response:${requestId}` },
   ] satisfies StoredMessageV1[];
   store.reserveCoreNamedClaudeSessionAttempt(claudeReservation(sessionId, requestId)).unwrap();
-  resultValue(saveTranscript(store, requestId, sessionId, messages, { requestClient: "unknown" }));
-  resultValue(
-    store.publishCoreNamedClaudeSuccess(namedPublication(sessionId, requestId, messages)),
-  );
+  saveTranscript(store, requestId, sessionId, messages, { requestClient: "unknown" }).unwrap();
+  store.publishCoreNamedClaudeSuccess(namedPublication(sessionId, requestId, messages)).unwrap();
   return claudeAttempt(sessionId, requestId);
 }
 
@@ -546,7 +539,7 @@ describe("SqliteTranscriptStore", () => {
         ],
       },
     ] satisfies StoredMessageV1[];
-    resultValue(saveTranscript(store, "undefined-tool-fields", "chan", messages));
+    saveTranscript(store, "undefined-tool-fields", "chan", messages).unwrap();
 
     const normalized = normalizeStoredMessagesV1(messages);
     if (!normalized) throw new Error("expected valid normalized stored messages");
@@ -969,12 +962,12 @@ describe("SqliteTranscriptStore", () => {
   it("overwrites an unretained transcript without decoding the stored row", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();
-    resultValue(saveTranscript(store, "overwrite", "session", assistantReply("first")));
+    saveTranscript(store, "overwrite", "session", assistantReply("first")).unwrap();
     temp.runRaw("UPDATE request_transcripts SET messages_json = '{' WHERE request_id = ?", [
       "overwrite",
     ]);
 
-    resultValue(saveTranscript(store, "overwrite", "session", assistantReply("second")));
+    saveTranscript(store, "overwrite", "session", assistantReply("second")).unwrap();
     expect(store.getRequestTranscript({ requestId: "overwrite" }).unwrap()?.messages).toEqual(
       assistantReply("second"),
     );
@@ -995,7 +988,7 @@ describe("SqliteTranscriptStore", () => {
         },
       },
     );
-    resultValue(saveTranscript(store, "retained-before-failure", "chan", assistantReply("first")));
+    saveTranscript(store, "retained-before-failure", "chan", assistantReply("first")).unwrap();
     temp.runRaw(`
       CREATE TRIGGER reject_retention_delete
       BEFORE DELETE ON request_transcripts
@@ -1182,9 +1175,9 @@ describe("SqliteTranscriptStore", () => {
     const store = temp.openStore();
     const preview = discordRef("chan", "preview");
     const final = discordRef("chan", "final");
-    resultValue(
-      saveTranscript(store, "request", "chan", assistantReply("answer"), { finalText: "answer" }),
-    );
+    saveTranscript(store, "request", "chan", assistantReply("answer"), {
+      finalText: "answer",
+    }).unwrap();
     linkDiscordOutputs(store, "request", "chan", "preview", "final", "retracted");
     store.unlinkSurfaceMessage(preview).unwrap();
     store.unlinkSurfaceMessage(discordRef("chan", "retracted")).unwrap();
@@ -1204,7 +1197,7 @@ describe("SqliteTranscriptStore", () => {
     await using temp = await temporaryTranscripts();
     const original = temp.openStore();
     const ref = discordRef("chan", "output");
-    resultValue(saveTranscript(original, "request", "chan", assistantReply("answer")));
+    saveTranscript(original, "request", "chan", assistantReply("answer")).unwrap();
     linkDiscordOutputs(original, "request", "chan", "output");
     original.unlinkSurfaceMessage(ref).unwrap();
     original.close();
@@ -1220,7 +1213,7 @@ describe("SqliteTranscriptStore", () => {
       getRetention: () => ({ maxAgeMs, maxRequests: { kind: "unlimited" } }),
     });
     const save = (requestId: string) =>
-      resultValue(saveTranscript(store, requestId, "chan", assistantReply("answer")));
+      saveTranscript(store, requestId, "chan", assistantReply("answer")).unwrap();
     save("retained");
     for (const requestId of ["expired-orphan", "recent-orphan", "live-orphan", "retained"]) {
       linkDiscordOutputs(store, requestId, "chan", requestId);
@@ -1643,7 +1636,7 @@ describe("SqliteTranscriptStore", () => {
   it("refuses a schema 14 database and keeps its transcripts", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();
-    resultValue(saveTranscript(store, "request", "chan", assistantReply("answer")));
+    saveTranscript(store, "request", "chan", assistantReply("answer")).unwrap();
     store.close();
     temp.runRaw("UPDATE transcript_schema_migrations SET version = 14");
 
@@ -1796,21 +1789,19 @@ describe("SqliteTranscriptStore", () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();
 
-    resultValue(
-      saveTranscript(store, "local-read", "session", [
-        {
-          role: "user",
-          content: [
-            {
-              type: "blob",
-              blob,
-              mediaType: "text/plain",
-              filename: "local.txt",
-            },
-          ],
-        },
-      ]),
-    );
+    saveTranscript(store, "local-read", "session", [
+      {
+        role: "user",
+        content: [
+          {
+            type: "blob",
+            blob,
+            mediaType: "text/plain",
+            filename: "local.txt",
+          },
+        ],
+      },
+    ]).unwrap();
     expect(store.deleteCoreOwnedBlobIfUnreferenced({ ownerId: blob.objectId })).toBeNull();
 
     const inspection = temp.openRaw();
@@ -1824,13 +1815,13 @@ describe("SqliteTranscriptStore", () => {
     inspection.close();
 
     expect(
-      resultValue(
+      (
         await store.maintainCoreOwnedBlobs({
           blobStore,
           limit: 8,
           now: Date.now() + 10 * 60 * 1_000,
-        }),
-      ),
+        })
+      ).unwrap(),
     ).toEqual({ inspected: 1, deleted: 1, retained: 0, failed: 0 });
     expect((await blobStore.open(blob)).status).toBe("error");
   });
@@ -1892,7 +1883,7 @@ describe("SqliteTranscriptStore", () => {
     expect(projectionFailure.message).toContain("pending deletion");
 
     releaseDeletion?.();
-    expect(resultValue(await maintenance)).toEqual({
+    expect((await maintenance).unwrap()).toEqual({
       inspected: 1,
       deleted: 1,
       retained: 0,
@@ -1916,7 +1907,7 @@ describe("SqliteTranscriptStore", () => {
     const firstMaintenanceNow = Date.now() + 10 * 60 * 1_000;
 
     expect(
-      resultValue(
+      (
         await store.maintainCoreOwnedBlobs({
           blobStore: {
             delete: async () =>
@@ -1933,8 +1924,8 @@ describe("SqliteTranscriptStore", () => {
           },
           limit: 8,
           now: firstMaintenanceNow,
-        }),
-      ),
+        })
+      ).unwrap(),
     ).toEqual({ inspected: 1, deleted: 0, retained: 0, failed: 1 });
 
     const referenceFailure = resultError(
@@ -1949,13 +1940,13 @@ describe("SqliteTranscriptStore", () => {
     expect(referenceFailure.message).toContain("pending deletion");
 
     expect(
-      resultValue(
+      (
         await store.maintainCoreOwnedBlobs({
           blobStore,
           limit: 8,
           now: firstMaintenanceNow + 31 * 60 * 1_000,
-        }),
-      ),
+        })
+      ).unwrap(),
     ).toEqual({ inspected: 1, deleted: 1, retained: 0, failed: 0 });
   });
 
@@ -2062,8 +2053,8 @@ describe("SqliteTranscriptStore", () => {
     const store = temp.openStore();
     const sourceResourceId = `r1_${"61".repeat(16)}` as ResourceId;
     const sourceResourceUri = `resource://${sourceResourceId}`;
-    resultValue(
-      store.registerOrGet({
+    store
+      .registerOrGet({
         candidateResourceId: sourceResourceId,
         origin: {
           version: 1,
@@ -2077,8 +2068,8 @@ describe("SqliteTranscriptStore", () => {
         declaredMediaType: "image/webp",
         reportedByteLength: 321,
         createdAt: 1,
-      }),
-    );
+      })
+      .unwrap();
     const sourceMessages = [
       {
         role: "assistant",

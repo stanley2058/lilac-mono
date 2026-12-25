@@ -4,7 +4,6 @@ import { EventPublishTransportFailed, lilacEventTypes } from "@stanley2058/lilac
 import { MockLanguageModelV4 } from "ai/test";
 import {
   createNativeIntegrationFixture,
-  integrationValue,
   nativeFixtureTextResponse,
   nativePrompt,
   turnSettled,
@@ -87,7 +86,7 @@ test("output that can never be applied is not tried again and does not stop the 
       { threadId: thread.id, turnId: "missing" },
       { threadId: other.id, turnId: input.turnId! },
     ])
-      integrationValue(
+      (
         await fixture.bus.publish(lilacEventTypes.EvtNativeOutput, {
           ...target,
           generation: 0,
@@ -98,8 +97,8 @@ test("output that can never be applied is not tried again and does not stop the 
           ordinal: 1,
           occurredAt: Date.now(),
           payload: { type: "terminal", state: "complete" },
-        }),
-      );
+        })
+      ).unwrap();
     expect(attempts).toBe(2);
 
     const next = await client.inputs.submit(nativePrompt(thread.id, "Synthetic prompt"));

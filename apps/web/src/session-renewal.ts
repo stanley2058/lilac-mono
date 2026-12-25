@@ -15,10 +15,9 @@ export function createSessionRenewal(
     renewing = true;
     // A failed renewal changes nothing yet: the next one retries, and the connection reports an
     // ended session.
-    const renewed = (await Result.tryPromise({ try: renew, catch: () => undefined })).match({
-      ok: (value) => value,
-      err: () => false,
-    });
+    const renewed = (await Result.tryPromise({ try: renew, catch: () => undefined })).unwrapOr(
+      false,
+    );
     renewing = false;
     if (renewed) renewedAt = now();
   };

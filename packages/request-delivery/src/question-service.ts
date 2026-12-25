@@ -687,10 +687,7 @@ export class QuestionService {
     questionCallId: string,
     state: "cancelled" | "expired" | "interrupted",
   ): Promise<void> {
-    const call = this.input.store.getById(questionCallId).match({
-      ok: (value) => value,
-      err: () => null,
-    });
+    const call = this.input.store.getById(questionCallId).unwrapOr(null);
     if (!call) return;
     if (!call.messageId) return;
     const resolved = this.input.surfaces.resolve(call.platform);

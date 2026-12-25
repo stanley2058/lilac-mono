@@ -53,35 +53,26 @@ export function buildDiscordActionComponentsResult(
     const action = actions[index];
     if (!action) return Result.ok([...buttons]);
     const customIdResult = buildDiscordActionCustomIdResult(action.actionId);
-    const continueCustomId = customIdResult.match<
-      () => ResultType<ButtonBuilder[], DiscordActionCustomIdInvalid>
-    >({
-      err: (error) => () => Result.err(error),
-      ok: (customId) => () =>
-        buildAt(index + 1, [
-          ...buttons,
-          new ButtonBuilder()
-            .setCustomId(customId)
-            .setLabel(action.label)
-            .setStyle(buttonStyle(action.style)),
-        ]),
-    });
-    return continueCustomId();
+    if (customIdResult.isErr()) {
+      return Result.err(customIdResult.error);
+    }
+    return buildAt(index + 1, [
+      ...buttons,
+      new ButtonBuilder()
+        .setCustomId(customIdResult.value)
+        .setLabel(action.label)
+        .setStyle(buttonStyle(action.style)),
+    ]);
   };
   const built = buildAt(0, []);
-  const continueBuilt = built.match<
-    () => ResultType<ActionRowBuilder<ButtonBuilder>[], DiscordActionCustomIdInvalid>
-  >({
-    err: (error) => () => Result.err(error),
-    ok: (buttons) => () => {
-      const rows: ActionRowBuilder<ButtonBuilder>[] = [];
-      for (let index = 0; index < buttons.length; index += 5) {
-        rows.push(
-          new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.slice(index, index + 5)),
-        );
-      }
-      return Result.ok(rows);
-    },
-  });
-  return continueBuilt();
+  if (built.isErr()) {
+    return Result.err(built.error);
+  }
+  const rows: ActionRowBuilder<ButtonBuilder>[] = [];
+  for (let index = 0; index < built.value.length; index += 5) {
+    rows.push(
+      new ActionRowBuilder<ButtonBuilder>().addComponents(built.value.slice(index, index + 5)),
+    );
+  }
+  return Result.ok(rows);
 }

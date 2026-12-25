@@ -116,22 +116,17 @@ function captureSyncHook<TInput, TOutput = TInput, E = never>(
     },
     catch: (cause) => ({ restoreCause: () => cause }),
   });
-  const outcome = captured.match<
-    | { readonly kind: "result"; readonly result: ResultType<TInput | TOutput, E> }
-    | { readonly kind: "failure"; readonly restoreCause: () => unknown }
-  >({
-    ok: (result) => ({ kind: "result", result }),
-    err: ({ restoreCause }) => ({ kind: "failure", restoreCause }),
-  });
-  if (outcome.kind === "result") return outcome.result;
-  const cause = outcome.restoreCause();
-  if (isPluginPanic(cause)) throw cause;
-  const skipped = Result.try({
-    try: () => cause instanceof ToolPluginSkipError,
-    catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => false });
-  const skipReason = skipped ? opaquePluginExceptionMessage(cause) : undefined;
-  return Result.err(mapPluginHookException(context, safePluginExceptionCause(cause), skipReason));
+  if (captured.isErr()) {
+    const cause = captured.error.restoreCause();
+    if (isPluginPanic(cause)) throw cause;
+    const skipped = Result.try({
+      try: () => cause instanceof ToolPluginSkipError,
+      catch: () => undefined,
+    }).unwrapOr(false);
+    const skipReason = skipped ? opaquePluginExceptionMessage(cause) : undefined;
+    return Result.err(mapPluginHookException(context, safePluginExceptionCause(cause), skipReason));
+  }
+  return captured.value;
 }
 
 async function captureAsyncHook<T>(
@@ -155,22 +150,17 @@ async function captureAsyncHook<TInput, TOutput = Awaited<TInput>, E = never>(
     },
     catch: (cause) => ({ restoreCause: () => cause }),
   });
-  const outcome = captured.match<
-    | { readonly kind: "result"; readonly result: ResultType<Awaited<TInput> | TOutput, E> }
-    | { readonly kind: "failure"; readonly restoreCause: () => unknown }
-  >({
-    ok: (result) => ({ kind: "result", result }),
-    err: ({ restoreCause }) => ({ kind: "failure", restoreCause }),
-  });
-  if (outcome.kind === "result") return outcome.result;
-  const cause = outcome.restoreCause();
-  if (isPluginPanic(cause)) throw cause;
-  const skipped = Result.try({
-    try: () => cause instanceof ToolPluginSkipError,
-    catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => false });
-  const skipReason = skipped ? opaquePluginExceptionMessage(cause) : undefined;
-  return Result.err(mapPluginHookException(context, safePluginExceptionCause(cause), skipReason));
+  if (captured.isErr()) {
+    const cause = captured.error.restoreCause();
+    if (isPluginPanic(cause)) throw cause;
+    const skipped = Result.try({
+      try: () => cause instanceof ToolPluginSkipError,
+      catch: () => undefined,
+    }).unwrapOr(false);
+    const skipReason = skipped ? opaquePluginExceptionMessage(cause) : undefined;
+    return Result.err(mapPluginHookException(context, safePluginExceptionCause(cause), skipReason));
+  }
+  return captured.value;
 }
 
 export async function invokeToolPluginCreate<TRuntimeContext>(params: {
@@ -238,22 +228,18 @@ export function invokeLevel1CreateTool<TRuntimeContext>(params: {
   context: Level1ToolBuildContext<TRuntimeContext>;
 }): ResultType<unknown, ToolPluginInvocationError | ToolPluginCapabilityError> {
   const capability = resolveLevel1Capability(params);
-  const invoke = capability.match<
-    () => ResultType<unknown, ToolPluginInvocationError | ToolPluginCapabilityError>
-  >({
-    err: (error) => () => Result.err(error),
-    ok: (value) => () =>
-      captureSyncHook(
-        {
-          pluginId: params.pluginId,
-          source: params.source,
-          hook: "level1.createTool",
-          itemId: value.name,
-        },
-        () => value.createTool.call(params.spec, params.context),
-      ),
-  });
-  return invoke();
+  if (capability.isErr()) {
+    return Result.err(capability.error);
+  }
+  return captureSyncHook(
+    {
+      pluginId: params.pluginId,
+      source: params.source,
+      hook: "level1.createTool",
+      itemId: capability.value.name,
+    },
+    () => capability.value.createTool.call(params.spec, params.context),
+  );
 }
 
 export function invokeLevel1IsEnabled<TRuntimeContext>(params: {
@@ -264,23 +250,19 @@ export function invokeLevel1IsEnabled<TRuntimeContext>(params: {
   context: Level1ToolRunContext<TRuntimeContext>;
 }): ResultType<boolean, ToolPluginInvocationError | ToolPluginCapabilityError> {
   const capability = resolveLevel1Capability(params);
-  const invoke = capability.match<
-    () => ResultType<boolean, ToolPluginInvocationError | ToolPluginCapabilityError>
-  >({
-    err: (error) => () => Result.err(error),
-    ok: (value) => () =>
-      captureSyncHook(
-        {
-          pluginId: params.pluginId,
-          source: params.source,
-          hook: "level1.isEnabled",
-          itemId: value.name,
-        },
-        () => value.isEnabled.call(params.spec, params.context),
-        (enabled) => decodeBooleanHookResult(params.pluginId, enabled),
-      ),
-  });
-  return invoke();
+  if (capability.isErr()) {
+    return Result.err(capability.error);
+  }
+  return captureSyncHook(
+    {
+      pluginId: params.pluginId,
+      source: params.source,
+      hook: "level1.isEnabled",
+      itemId: capability.value.name,
+    },
+    () => capability.value.isEnabled.call(params.spec, params.context),
+    (enabled) => decodeBooleanHookResult(params.pluginId, enabled),
+  );
 }
 
 export async function invokeLevel1EditTargets<TArgs>(params: {
@@ -294,36 +276,27 @@ export async function invokeLevel1EditTargets<TArgs>(params: {
   ResultType<readonly string[] | undefined, ToolPluginInvocationError | ToolPluginCapabilityError>
 > {
   const capability = resolveLevel1Capability(params);
-  const invoke = capability.match<
-    () => Promise<
-      ResultType<
-        readonly string[] | undefined,
-        ToolPluginInvocationError | ToolPluginCapabilityError
-      >
-    >
-  >({
-    err: (error) => async () => Result.err(error),
-    ok: (value) => async () => {
-      if (value.editTargets === undefined) return Result.ok(undefined);
-      const context = {
-        pluginId: params.pluginId,
-        source: params.source,
-        hook: "level1.editTargets",
-        itemId: value.name,
-      } satisfies HookContext;
-      return captureAsyncHook(
+  if (capability.isErr()) {
+    return Result.err(capability.error);
+  }
+  const value = capability.value;
+  if (value.editTargets === undefined) return Result.ok(undefined);
+  const context = {
+    pluginId: params.pluginId,
+    source: params.source,
+    hook: "level1.editTargets",
+    itemId: value.name,
+  } satisfies HookContext;
+  return captureAsyncHook(
+    context,
+    () => value.editTargets!.call(params.spec, params.args, { cwd: params.cwd }),
+    (targets) =>
+      captureSyncHook(
         context,
-        () => value.editTargets!.call(params.spec, params.args, { cwd: params.cwd }),
-        (targets) =>
-          captureSyncHook(
-            context,
-            () => Array.from(targets),
-            (collected) => decodeStringArrayHookResult(params.pluginId, collected),
-          ),
-      );
-    },
-  });
-  return invoke();
+        () => Array.from(targets),
+        (collected) => decodeStringArrayHookResult(params.pluginId, collected),
+      ),
+  );
 }
 
 export function invokeLevel1FormatArgs<TArgs>(params: {
@@ -334,25 +307,21 @@ export function invokeLevel1FormatArgs<TArgs>(params: {
   args: TArgs;
 }): ResultType<string | undefined, ToolPluginInvocationError | ToolPluginCapabilityError> {
   const capability = resolveLevel1Capability(params);
-  const invoke = capability.match<
-    () => ResultType<string | undefined, ToolPluginInvocationError | ToolPluginCapabilityError>
-  >({
-    err: (error) => () => Result.err(error),
-    ok: (value) => () => {
-      if (value.formatArgs === undefined) return Result.ok(undefined);
-      return captureSyncHook(
-        {
-          pluginId: params.pluginId,
-          source: params.source,
-          hook: "level1.formatArgs",
-          itemId: value.name,
-        },
-        () => value.formatArgs!.call(params.spec, params.args),
-        (formatted) => decodeStringHookResult(params.pluginId, formatted),
-      );
+  if (capability.isErr()) {
+    return Result.err(capability.error);
+  }
+  const value = capability.value;
+  if (value.formatArgs === undefined) return Result.ok(undefined);
+  return captureSyncHook(
+    {
+      pluginId: params.pluginId,
+      source: params.source,
+      hook: "level1.formatArgs",
+      itemId: value.name,
     },
-  });
-  return invoke();
+    () => value.formatArgs!.call(params.spec, params.args),
+    (formatted) => decodeStringHookResult(params.pluginId, formatted),
+  );
 }
 
 export function invokeLevel1SummarizeFailure(params: {
@@ -366,28 +335,21 @@ export function invokeLevel1SummarizeFailure(params: {
   ToolPluginInvocationError | ToolPluginCapabilityError
 > {
   const capability = resolveLevel1Capability(params);
-  const invoke = capability.match<
-    () => ResultType<
-      Level1ToolFailureSummary | undefined,
-      ToolPluginInvocationError | ToolPluginCapabilityError
-    >
-  >({
-    err: (error) => () => Result.err(error),
-    ok: (value) => () => {
-      if (value.summarizeFailure === undefined) return Result.ok(undefined);
-      return captureSyncHook(
-        {
-          pluginId: params.pluginId,
-          source: params.source,
-          hook: "level1.summarizeFailure",
-          itemId: value.name,
-        },
-        () => value.summarizeFailure!.call(params.spec, params.value),
-        (summary) => decodeLevel1ToolFailureSummary(params.pluginId, summary),
-      );
+  if (capability.isErr()) {
+    return Result.err(capability.error);
+  }
+  const value = capability.value;
+  if (value.summarizeFailure === undefined) return Result.ok(undefined);
+  return captureSyncHook(
+    {
+      pluginId: params.pluginId,
+      source: params.source,
+      hook: "level1.summarizeFailure",
+      itemId: value.name,
     },
-  });
-  return invoke();
+    () => value.summarizeFailure!.call(params.spec, params.value),
+    (summary) => decodeLevel1ToolFailureSummary(params.pluginId, summary),
+  );
 }
 
 async function invokeLevel2VoidHook(params: {
@@ -398,19 +360,13 @@ async function invokeLevel2VoidHook(params: {
   hook: "level2.init" | "level2.destroy";
 }): Promise<ResultType<void, ToolPluginInvocationError | ToolPluginCapabilityError>> {
   const capability = resolveServerToolCapability(params);
-  const capabilityValue = capability.match<
-    ServerToolCapabilitySnapshot | ToolPluginCapabilityError
-  >({
-    ok: (value) => value,
-    err: (error) => error,
-  });
-  if (ToolPluginCapabilityError.is(capabilityValue)) return Result.err(capabilityValue);
-  const method = params.hook === "level2.init" ? capabilityValue.init : capabilityValue.destroy;
+  if (capability.isErr()) return Result.err(capability.error);
+  const method = params.hook === "level2.init" ? capability.value.init : capability.value.destroy;
   const context = {
     pluginId: params.pluginId,
     source: params.source,
     hook: params.hook,
-    itemId: capabilityValue.id,
+    itemId: capability.value.id,
   } satisfies HookContext;
   return captureAsyncHook(
     context,
@@ -446,21 +402,15 @@ export async function invokeLevel2List(params: {
   ResultType<ServerToolListResult, ToolPluginInvocationError | ToolPluginCapabilityError>
 > {
   const capability = resolveServerToolCapability(params);
-  const capabilityValue = capability.match<
-    ServerToolCapabilitySnapshot | ToolPluginCapabilityError
-  >({
-    ok: (value) => value,
-    err: (error) => error,
-  });
-  if (ToolPluginCapabilityError.is(capabilityValue)) return Result.err(capabilityValue);
+  if (capability.isErr()) return Result.err(capability.error);
   return captureAsyncHook(
     {
       pluginId: params.pluginId,
       source: params.source,
       hook: "level2.list",
-      itemId: capabilityValue.id,
+      itemId: capability.value.id,
     },
-    () => capabilityValue.list.call(params.tool),
+    () => capability.value.list.call(params.tool),
     (value) => decodeServerToolListResult(params.pluginId, value),
   );
 }
@@ -475,23 +425,16 @@ export function invokeLevel2Call(params: {
   opts?: Parameters<ServerTool["call"]>[2];
 }): Promise<ResultType<ServerToolResult, ToolPluginInvocationError | ToolPluginCapabilityError>> {
   const capability = resolveServerToolCapability(params);
-  const invoke = capability.match<
-    () => Promise<
-      ResultType<ServerToolResult, ToolPluginInvocationError | ToolPluginCapabilityError>
-    >
-  >({
-    err: (error) => async () => Result.err(error),
-    ok: (value) => () =>
-      captureAsyncHook(
-        {
-          pluginId: params.pluginId,
-          source: params.source,
-          hook: "level2.call",
-          itemId: value.id,
-        },
-        () => value.call.call(params.tool, params.callableId, params.input, params.opts),
-        (result) => decodeServerToolResult(params.pluginId, result),
-      ),
-  });
-  return invoke();
+  if (capability.isErr()) return Promise.resolve(Result.err(capability.error));
+  const { id, call } = capability.value;
+  return captureAsyncHook(
+    {
+      pluginId: params.pluginId,
+      source: params.source,
+      hook: "level2.call",
+      itemId: id,
+    },
+    () => call.call(params.tool, params.callableId, params.input, params.opts),
+    (result) => decodeServerToolResult(params.pluginId, result),
+  );
 }

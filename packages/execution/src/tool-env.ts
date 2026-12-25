@@ -1,6 +1,5 @@
 import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
 import fs from "node:fs/promises";
-import type { Stats } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
@@ -80,18 +79,16 @@ async function captureToolEnvFileOperation<T>(params: {
   ).mapError((error) =>
     projectCapturedRuntimeError(error, `Opaque tool env ${params.operation} failure`),
   );
-  return captured.match<() => ResultType<T, ToolEnvFileOperationError>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => {
-      const cause = preserveToolPanic(error);
-      return Result.err(
-        new ToolEnvFileOperationError({
-          cause,
-          message: `Failed to ${params.operation} tool environment file`,
-        }),
-      );
-    },
-  })();
+  if (captured.isErr()) {
+    const cause = preserveToolPanic(captured.error);
+    return Result.err(
+      new ToolEnvFileOperationError({
+        cause,
+        message: `Failed to ${params.operation} tool environment file`,
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 function isMissingToolEnvFile(error: ToolEnvFileOperationError): boolean {
@@ -173,19 +170,16 @@ export async function loadToolEnv(dataDir: string): Promise<Record<string, strin
     operation: "inspect",
     run: () => fs.stat(filePath),
   });
-  const stat = inspected.match<() => Stats | null>({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      if (!isMissingToolEnvFile(error)) {
-        logger.warn("tool env ignored: failed to read or validate file", {
-          filePath,
-          ...formatTaggedErrorForLog(error),
-        });
-      }
-      return null;
-    },
-  })();
-  if (!stat) return {};
+  if (inspected.isErr()) {
+    if (!isMissingToolEnvFile(inspected.error)) {
+      logger.warn("tool env ignored: failed to read or validate file", {
+        filePath,
+        ...formatTaggedErrorForLog(inspected.error),
+      });
+    }
+    return {};
+  }
+  const stat = inspected.value;
   if (!stat.isFile()) {
     logger.warn("tool env ignored: path is not a regular file", { filePath });
     return {};
@@ -207,19 +201,15 @@ export async function loadToolEnv(dataDir: string): Promise<Record<string, strin
     operation: "read",
     run: () => fs.readFile(filePath, "utf8"),
   });
-  const contentValue = content.match<() => string | null>({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      logger.warn("tool env ignored: failed to read or validate file", {
-        filePath,
-        ...formatTaggedErrorForLog(error),
-      });
-      return null;
-    },
-  })();
-  if (contentValue === null) return {};
+  if (content.isErr()) {
+    logger.warn("tool env ignored: failed to read or validate file", {
+      filePath,
+      ...formatTaggedErrorForLog(content.error),
+    });
+    return {};
+  }
   const json = Result.try({
-    try: () => Bun.JSONC.parse(contentValue),
+    try: () => Bun.JSONC.parse(content.value),
     catch: captureRuntimeError,
   }).mapError((captured) =>
     projectCapturedRuntimeError(captured, "Opaque tool env JSONC parse failure"),

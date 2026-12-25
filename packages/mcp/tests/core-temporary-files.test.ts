@@ -38,12 +38,7 @@ describe("temporary files of Core", () => {
 
   async function mcpDirectory(owner = dataDir): Promise<string> {
     const claimed = await claimMcpFilesDirectory(owner);
-    return claimed.match({
-      ok: (directory) => directory,
-      err: (error) => {
-        throw error;
-      },
-    });
+    return claimed.unwrap();
   }
 
   /** The files of one call, all last used at `usedAt`. */

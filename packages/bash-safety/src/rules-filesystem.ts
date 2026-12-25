@@ -45,18 +45,16 @@ function readGitMetadataFile(markerPath: string): ResultType<string, GitMetadata
     try: () => readFileSync(markerPath, "utf8"),
     catch: (cause) => ({ cause }),
   });
-  const outcome = captured.match<{ readonly value: string } | { readonly cause: unknown }>({
-    ok: (value) => ({ value }),
-    err: ({ cause }) => ({ cause }),
-  });
-  if ("value" in outcome) return Result.ok(outcome.value);
-  if (Panic.is(outcome.cause)) throw outcome.cause;
-  return Result.err(
-    new GitMetadataReadFailed({
-      cause: outcome.cause,
-      message: "Git metadata marker could not be read",
-    }),
-  );
+  if (captured.isErr()) {
+    if (Panic.is(captured.error.cause)) throw captured.error.cause;
+    return Result.err(
+      new GitMetadataReadFailed({
+        cause: captured.error.cause,
+        message: "Git metadata marker could not be read",
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 export function analyzeDestructiveFilesystemCommand(
@@ -352,24 +350,12 @@ function activeGitMetadataPaths(cwd: string): string[] {
     const candidate = join(current, ".git");
     if (existsSync(candidate)) {
       paths.push(candidate);
-      const gitMetadata = readGitMetadataFile(candidate).match<
-        { readonly value: string } | { readonly value: null }
-      >({
-        ok: (value) => ({ value }),
-        err: () => ({ value: null }),
-      });
-      const gitDir =
-        gitMetadata.value === null ? null : parseGitDirMarker(gitMetadata.value, candidate);
+      const gitMetadata = readGitMetadataFile(candidate).unwrapOr(null);
+      const gitDir = gitMetadata === null ? null : parseGitDirMarker(gitMetadata, candidate);
       if (gitDir) {
         paths.push(gitDir);
-        const commonMetadata = readGitMetadataFile(join(gitDir, "commondir")).match<
-          { readonly value: string } | { readonly value: null }
-        >({
-          ok: (value) => ({ value }),
-          err: () => ({ value: null }),
-        });
-        const commonDir =
-          commonMetadata.value === null ? null : parseCommonDir(commonMetadata.value, gitDir);
+        const commonMetadata = readGitMetadataFile(join(gitDir, "commondir")).unwrapOr(null);
+        const commonDir = commonMetadata === null ? null : parseCommonDir(commonMetadata, gitDir);
         if (commonDir) paths.push(commonDir);
       }
     }

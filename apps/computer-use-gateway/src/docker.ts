@@ -213,8 +213,7 @@ export class DockerCli implements RunnerDocker {
     for (const mount of this.template.mounts) {
       if (mount.type !== "volume") continue;
       const result = await this.run(["volume", "inspect", mount.source]);
-      const error = result.match({ ok: () => null, err: (error) => error });
-      if (error)
+      if (result.isErr())
         return Result.err(failure("invalid", `Runner volume is unavailable: ${mount.source}`));
     }
     return Result.ok(undefined);
@@ -222,8 +221,7 @@ export class DockerCli implements RunnerDocker {
 
   async create(record: RunnerRecord) {
     const mounts = await this.validateMounts();
-    const mountError = mounts.match({ ok: () => null, err: (error) => error });
-    if (mountError) return Result.err(mountError);
+    if (mounts.isErr()) return Result.err(mounts.error);
     const host = this.config.bindAddress.includes(":")
       ? `[${this.config.bindAddress}]`
       : this.config.bindAddress;
@@ -265,12 +263,13 @@ export class DockerCli implements RunnerDocker {
 
   async remove(id: string): Promise<ResultType<void, GatewayFailure>> {
     const removed = await this.run(["rm", "--force", "--volumes", id]);
-    const error = removed.match({ ok: () => null, err: (value) => value });
-    if (!error) return Result.ok(undefined);
-    const remaining = await this.list();
-    return remaining.andThen((items): ResultType<void, GatewayFailure> =>
-      items.some((item) => item.id === id) ? Result.err(error) : Result.ok(undefined),
-    );
+    if (removed.isErr()) {
+      const remaining = await this.list();
+      return remaining.andThen((items): ResultType<void, GatewayFailure> =>
+        items.some((item) => item.id === id) ? Result.err(removed.error) : Result.ok(undefined),
+      );
+    }
+    return Result.ok(undefined);
   }
 
   async call(id: string, request: RunnerRequest, signal?: AbortSignal) {

@@ -8,14 +8,6 @@ import { buildToolInput, buildVersionTags, parseArgs, parseGlobalArgs } from "./
 
 const CLIENT_ENTRY = path.join(import.meta.dir, "client.ts");
 
-function expectOk<T>(
-  result: { readonly status: "ok"; readonly value: T } | { readonly status: "error" },
-): T {
-  expect(result.status).toBe("ok");
-  if (result.status === "error") throw new Error("expected Ok result");
-  return result.value;
-}
-
 function expectErrorMessage(
   result:
     | { readonly status: "ok" }
@@ -966,19 +958,17 @@ describe.concurrent("tool-bridge CLI runtime", () => {
 
 describe("tool-bridge positional input", () => {
   it("builds workflow trigger input from JSON argument and progress flags", async () => {
-    const parsed = expectOk(
-      parseArgs([
-        "workflow.run.trigger",
-        "--scope=auto",
-        "--name=audit-routes",
-        '--args:json={"directory":"src"}',
-        '--progress:json={"requestOrigin":true}',
-      ]),
-    );
+    const parsed = parseArgs([
+      "workflow.run.trigger",
+      "--scope=auto",
+      "--name=audit-routes",
+      '--args:json={"directory":"src"}',
+      '--progress:json={"requestOrigin":true}',
+    ]).unwrap();
     expect(parsed.type).toBe("call");
     if (parsed.type !== "call") return;
 
-    expect(expectOk(await buildToolInput(parsed))).toEqual({
+    expect((await buildToolInput(parsed)).unwrap()).toEqual({
       scope: "auto",
       name: "audit-routes",
       args: { directory: "src" },
@@ -987,7 +977,7 @@ describe("tool-bridge positional input", () => {
   });
 
   it("parses a bare positional argument for tool calls", () => {
-    const parsed = expectOk(parseArgs(["fetch", "https://example.com", "--mode=browser"]));
+    const parsed = parseArgs(["fetch", "https://example.com", "--mode=browser"]).unwrap();
 
     expect(parsed.type).toBe("call");
     if (parsed.type !== "call") return;
@@ -998,7 +988,7 @@ describe("tool-bridge positional input", () => {
   });
 
   it("treats bare tool flags as boolean true without consuming the next token", () => {
-    const parsed = expectOk(parseArgs(["search", "query", "--case-sensitive", "next"]));
+    const parsed = parseArgs(["search", "query", "--case-sensitive", "next"]).unwrap();
 
     expect(parsed.type).toBe("call");
     if (parsed.type !== "call") return;
@@ -1016,12 +1006,12 @@ describe("tool-bridge positional input", () => {
   });
 
   it("defaults to JSON and rejects removed compact output", () => {
-    const parsed = expectOk(parseArgs(["fetch"]));
+    const parsed = parseArgs(["fetch"]).unwrap();
     expect(parsed.type).toBe("call");
     if (parsed.type !== "call") return;
     expect(parsed.outputMode).toBe("json");
 
-    const onboarded = expectOk(parseArgs(["onboard", "--yes", "--no-sign"]));
+    const onboarded = parseArgs(["onboard", "--yes", "--no-sign"]).unwrap();
     expect(onboarded.type).toBe("onboard");
     if (onboarded.type !== "onboard") return;
     expect(onboarded.outputMode).toBe("json");
@@ -1037,7 +1027,7 @@ describe("tool-bridge positional input", () => {
   });
 
   it("supports `--` for positional values that begin with dashes", () => {
-    const parsed = expectOk(parseArgs(["fetch", "--", "--literal-value"]));
+    const parsed = parseArgs(["fetch", "--", "--literal-value"]).unwrap();
 
     expect(parsed.type).toBe("call");
     if (parsed.type !== "call") return;
@@ -1046,18 +1036,18 @@ describe("tool-bridge positional input", () => {
   });
 
   it("maps the primary positional argument into tool input", async () => {
-    const parsed = expectOk(parseArgs(["fetch", "https://example.com", "--format=text"]));
+    const parsed = parseArgs(["fetch", "https://example.com", "--format=text"]).unwrap();
     expect(parsed.type).toBe("call");
     if (parsed.type !== "call") return;
 
-    expect(expectOk(await buildToolInput(parsed, { field: "url" }))).toEqual({
+    expect((await buildToolInput(parsed, { field: "url" })).unwrap()).toEqual({
       url: "https://example.com",
       format: "text",
     });
   });
 
   it("keeps scalar primary positionals limited to one argument", async () => {
-    const parsed = expectOk(parseArgs(["fetch", "https://example.com", "extra"]));
+    const parsed = parseArgs(["fetch", "https://example.com", "extra"]).unwrap();
     expect(parsed.type).toBe("call");
     if (parsed.type !== "call") return;
 
@@ -1068,27 +1058,27 @@ describe("tool-bridge positional input", () => {
   });
 
   it("allows flags alongside variadic primary positionals", async () => {
-    const parsed = expectOk(
-      parseArgs([
-        "attachment.add_files",
-        "a.png",
-        "b.png",
-        '--filenames:json=["renamed-a.png","renamed-b.png"]',
-      ]),
-    );
+    const parsed = parseArgs([
+      "attachment.add_files",
+      "a.png",
+      "b.png",
+      '--filenames:json=["renamed-a.png","renamed-b.png"]',
+    ]).unwrap();
     expect(parsed.type).toBe("call");
     if (parsed.type !== "call") return;
 
-    expect(expectOk(await buildToolInput(parsed, { field: "paths", variadic: true }))).toEqual({
+    expect((await buildToolInput(parsed, { field: "paths", variadic: true })).unwrap()).toEqual({
       paths: [path.resolve("a.png"), path.resolve("b.png")],
       filenames: ["renamed-a.png", "renamed-b.png"],
     });
   });
 
   it("rejects duplicate variadic positional and named input for the same field", async () => {
-    const parsed = expectOk(
-      parseArgs(["attachment.add_files", "a.png", '--input={"paths":["b.png"]}']),
-    );
+    const parsed = parseArgs([
+      "attachment.add_files",
+      "a.png",
+      '--input={"paths":["b.png"]}',
+    ]).unwrap();
     expect(parsed.type).toBe("call");
     if (parsed.type !== "call") return;
 
@@ -1099,7 +1089,7 @@ describe("tool-bridge positional input", () => {
   });
 
   it("rejects positional input for tools without primary positional metadata", async () => {
-    const parsed = expectOk(parseArgs(["search", "llms"]));
+    const parsed = parseArgs(["search", "llms"]).unwrap();
     expect(parsed.type).toBe("call");
     if (parsed.type !== "call") return;
 
@@ -1110,7 +1100,7 @@ describe("tool-bridge positional input", () => {
   });
 
   it("explains that space-separated tool flag values are not supported", async () => {
-    const parsed = expectOk(parseArgs(["surface.messages.list", "--session-id", "#meeting-room"]));
+    const parsed = parseArgs(["surface.messages.list", "--session-id", "#meeting-room"]).unwrap();
     expect(parsed.type).toBe("call");
     if (parsed.type !== "call") return;
 
@@ -1121,9 +1111,11 @@ describe("tool-bridge positional input", () => {
   });
 
   it("rejects duplicate positional and named input for the same field", async () => {
-    const parsed = expectOk(
-      parseArgs(["fetch", "https://example.com", "--url=https://other.example.com"]),
-    );
+    const parsed = parseArgs([
+      "fetch",
+      "https://example.com",
+      "--url=https://other.example.com",
+    ]).unwrap();
     expect(parsed.type).toBe("call");
     if (parsed.type !== "call") return;
 
@@ -1135,11 +1127,14 @@ describe("tool-bridge positional input", () => {
 });
 
 it("preserves path-like text in non-path fields", async () => {
-  const parsed = expectOk(
-    parseArgs(["fixture", "--text=/tmp/example", "--pattern=../source", "--path=./source"]),
-  );
+  const parsed = parseArgs([
+    "fixture",
+    "--text=/tmp/example",
+    "--pattern=../source",
+    "--path=./source",
+  ]).unwrap();
   if (parsed.type !== "call") throw new Error("expected call");
-  expect(expectOk(await buildToolInput(parsed))).toEqual({
+  expect((await buildToolInput(parsed)).unwrap()).toEqual({
     text: "/tmp/example",
     pattern: "../source",
     path: path.resolve("source"),

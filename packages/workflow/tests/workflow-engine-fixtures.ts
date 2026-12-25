@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { normalizeWorkflowResourcePolicy, workflowStoreValue } from "./workflow-store-test-helpers";
+import { normalizeWorkflowResourcePolicy } from "./workflow-store-test-helpers";
 import {
   lilacEventTypes,
   type FetchOptions,
@@ -270,7 +270,7 @@ export function claimDispatch(
 ) {
   const { runId } = run;
   const { operationId } = operation;
-  const runOwnerId = workflowStoreValue(store.getRun(runId))?.claimedBy;
+  const runOwnerId = store.getRun(runId).unwrap()?.claimedBy;
   if (!runOwnerId) throw new Error("Missing run owner");
   expect(
     store.claimWorkflowRequestPromptPublication({ requestId, runId, operationId, runOwnerId, now }),

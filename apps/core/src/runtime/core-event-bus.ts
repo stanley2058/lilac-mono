@@ -392,18 +392,13 @@ export async function setupCoreEventBusResources(params: {
   const setupWithCleanup = async <T>(
     result: ResultType<T, CoreEventBusSetupFailed>,
     ownedRedis: Redis,
-  ): Promise<ResultType<T, CoreEventBusSetupError>> =>
-    result.match<() => Promise<ResultType<T, CoreEventBusSetupError>>>({
-      ok: (value) => async () => Result.ok(value),
-      err: (error) => async () => {
-        cleanupAttempted = true;
-        return coreEventBusSetupFailureWithCleanup(error, {
-          redis: ownedRedis,
-          raw,
-          bus,
-        });
-      },
-    })();
+  ): Promise<ResultType<T, CoreEventBusSetupError>> => {
+    if (result.isErr()) {
+      cleanupAttempted = true;
+      return coreEventBusSetupFailureWithCleanup(result.error, { redis: ownedRedis, raw, bus });
+    }
+    return Result.ok(result.value);
+  };
 
   const setup = (
     await Result.tryPromise({
@@ -474,38 +469,33 @@ export async function setupCoreEventBusResources(params: {
   ).mapError((captured) =>
     projectCapturedRuntimeError(captured, "Unexpected Core event bus setup rejection"),
   );
-  return setup.match<() => Promise<CoreEventBusSetupOutcome>>({
-    ok: (value) => async () => ({ kind: "result", result: value }),
-    err: (error) => async () => {
-      const cause = isPanic(error)
-        ? error
-        : new Panic({ message: "Unexpected Core event bus setup rejection" });
-      if (!redis || cleanupAttempted) return { kind: "panic", panic: cause };
-      const ownedRedis = redis;
-      const cleanup = createCoreRuntimeCleanupSupervisor(cause);
-      await cleanup.run("eventBus.setup.close", async () => {
-        adaptCoreEventBusCleanupResultToHost(
-          await captureCoreEventBusCleanup({ redis: ownedRedis, raw, bus }),
-        );
+  if (setup.isErr()) {
+    const cause = isPanic(setup.error)
+      ? setup.error
+      : new Panic({ message: "Unexpected Core event bus setup rejection" });
+    if (!redis || cleanupAttempted) return { kind: "panic", panic: cause };
+    const ownedRedis = redis;
+    const cleanup = createCoreRuntimeCleanupSupervisor(cause);
+    await cleanup.run("eventBus.setup.close", async () => {
+      adaptCoreEventBusCleanupResultToHost(
+        await captureCoreEventBusCleanup({ redis: ownedRedis, raw, bus }),
+      );
+    });
+    if (cleanup.failures.length > 0) {
+      params.logger.error("event_bus.setup_cleanup_failed", {
+        failureCount: cleanup.failures.length,
       });
-      if (cleanup.failures.length > 0) {
-        params.logger.error("event_bus.setup_cleanup_failed", {
-          failureCount: cleanup.failures.length,
-        });
-      }
-      cleanup.finish();
-      return { kind: "panic", panic: cause };
-    },
-  })();
+    }
+    cleanup.finish();
+    return { kind: "panic", panic: cause };
+  }
+  return { kind: "result", result: setup.value };
 }
 
 export function adaptCoreEventBusCleanupResultToHost(
   result: ResultType<void, CoreEventBusCleanupFailed>,
 ): void {
-  result.match({
-    ok: () => () => undefined,
-    err: (error) => () => {
-      throw new Error(error.message);
-    },
-  })();
+  if (result.isErr()) {
+    throw new Error(result.error.message);
+  }
 }

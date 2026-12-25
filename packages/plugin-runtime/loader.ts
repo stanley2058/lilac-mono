@@ -9,7 +9,6 @@ import {
   isPluginPanic,
   opaquePluginExceptionMessage,
   safePluginExceptionCause,
-  type DynamicToolPluginModuleCapabilitySnapshot,
   type ToolPluginCapabilitySnapshot,
 } from "./capabilities";
 import { ToolPluginCapabilityError, ToolPluginModuleLoadError } from "./errors";
@@ -86,15 +85,8 @@ export async function loadToolPluginModuleCapability<TRuntimeContext = unknown>(
     },
     catch: (cause) => ({ restoreCause: () => cause }),
   });
-  const outcome = captured.match<
-    | { readonly kind: "imported"; readonly restoreImported: () => unknown }
-    | { readonly kind: "failure"; readonly restoreCause: () => unknown }
-  >({
-    ok: (restoreImported) => ({ kind: "imported", restoreImported }),
-    err: ({ restoreCause }) => ({ kind: "failure", restoreCause }),
-  });
-  if (outcome.kind === "failure") {
-    const cause = outcome.restoreCause();
+  if (captured.isErr()) {
+    const cause = captured.error.restoreCause();
     if (isPluginPanic(cause)) throw cause;
     return Result.err(
       new ToolPluginModuleLoadError({
@@ -105,20 +97,8 @@ export async function loadToolPluginModuleCapability<TRuntimeContext = unknown>(
     );
   }
 
-  const decoded = decodeDynamicToolPluginModule<TRuntimeContext>(outcome.restoreImported());
-  const decodedOutcome = decoded.match<
-    | {
-        readonly ok: true;
-        readonly value: DynamicToolPluginModuleCapabilitySnapshot<TRuntimeContext>;
-      }
-    | { readonly ok: false; readonly error: ToolPluginCapabilityError }
-  >({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-  return decodedOutcome.ok
-    ? Result.ok(decodedOutcome.value.plugin)
-    : Result.err(decodedOutcome.error);
+  const decoded = decodeDynamicToolPluginModule<TRuntimeContext>(captured.value());
+  return decoded.map(({ plugin }) => plugin);
 }
 
 export async function loadToolPluginModule<TRuntimeContext = unknown>(params: {
@@ -132,12 +112,5 @@ export async function loadToolPluginModule<TRuntimeContext = unknown>(params: {
   >
 > {
   const loaded = await loadToolPluginModuleCapability<TRuntimeContext>(params);
-  const loadedOutcome = loaded.match<
-    | { readonly ok: true; readonly value: ToolPluginCapabilitySnapshot<TRuntimeContext> }
-    | { readonly ok: false; readonly error: ToolPluginLoaderError }
-  >({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-  return loadedOutcome.ok ? Result.ok(loadedOutcome.value.plugin) : Result.err(loadedOutcome.error);
+  return loaded.map(({ plugin }) => plugin);
 }

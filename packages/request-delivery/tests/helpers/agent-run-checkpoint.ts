@@ -8,7 +8,6 @@ import { createMemoryBlobStore, type BlobRefV1 } from "@stanley2058/lilac-blob-s
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { createStoredMessageIdentityProjectionV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
-import type { Result as ResultType } from "better-result";
 
 import { migratedTranscriptDb } from "../../../transcript/tests/helpers/migrated-transcript-db";
 import { SqliteAgentRunJournal } from "../../src/agent-run-journal";
@@ -17,11 +16,6 @@ const directories: string[] = [];
 
 export async function removeCheckpointDirectories(): Promise<void> {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true })));
-}
-
-export function resultValue<T, E>(result: ResultType<T, E>): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
 }
 
 export function localImageRead(input: {
@@ -85,7 +79,7 @@ export async function checkpointFixture() {
   directories.push(directory);
   const transcriptDbPath = join(directory, "transcripts.db");
   const journalDbPath = join(directory, "request-delivery.db");
-  const blobStore = resultValue(await createMemoryBlobStore());
+  const blobStore = (await createMemoryBlobStore()).unwrap();
   const transcriptStore = new SqliteTranscriptStore(migratedTranscriptDb(transcriptDbPath));
   const owner = {
     requestDeliveryId: "11111111-1111-4111-8111-111111111111",

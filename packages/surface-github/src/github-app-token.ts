@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { createAppAuth } from "@octokit/auth-app";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
@@ -36,27 +37,21 @@ let pending: Promise<ResultType<InstallationToken, GithubAppTokenError>> | null 
 async function captureGithubAppAuth<T>(
   run: () => Promise<T>,
 ): Promise<ResultType<T, GithubAppTokenMintFailed>> {
-  const captured = (
-    await Result.tryPromise({
-      try: run,
-      catch: captureError,
-    })
-  ).match<
-    | { readonly kind: "success"; readonly value: T }
-    | { readonly kind: "failure"; readonly failure: Error }
-  >({
-    ok: (value) => ({ kind: "success", value }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
+  const captured = await Result.tryPromise({
+    try: run,
+    catch: captureError,
   });
-  if (captured.kind === "success") return Result.ok(captured.value);
-  const cause = captured.failure;
-  if (Panic.is(cause)) throw cause;
-  return Result.err(
-    new GithubAppTokenMintFailed({
-      cause,
-      message: "Failed to mint GitHub App installation token",
-    }),
-  );
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (Panic.is(cause)) throw cause;
+    return Result.err(
+      new GithubAppTokenMintFailed({
+        cause,
+        message: "Failed to mint GitHub App installation token",
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 const githubInstallationTokenSchema = z.object({ token: z.string(), expires_at: z.string() });
@@ -86,24 +81,20 @@ async function mintInstallationToken(input: {
       },
     });
   });
-  const continueResponse = response.match<
-    () => Promise<ResultType<{ token: string; expiresAt: string }, GithubAppTokenMintFailed>>
-  >({
-    err: (error) => async () => Result.err(error),
-    ok: (res) => async () => {
-      if (!res.ok) {
-        return Result.err(failed(`GitHub API error (${res.status} ${res.statusText}) at ${path}`));
-      }
-      const body = await captureGithubAppAuth(async (): Promise<unknown> => await res.json());
-      return body.andThen((value) => {
-        const decoded = githubInstallationTokenSchema.safeParse(value);
-        return decoded.success
-          ? Result.ok({ token: decoded.data.token, expiresAt: decoded.data.expires_at })
-          : Result.err(failed(`GitHub API returned an invalid installation token at ${path}`));
-      });
-    },
+  if (response.isErr()) {
+    return Result.err(response.error);
+  }
+  const res = response.value;
+  if (!res.ok) {
+    return Result.err(failed(`GitHub API error (${res.status} ${res.statusText}) at ${path}`));
+  }
+  const body = await captureGithubAppAuth(async (): Promise<unknown> => await res.json());
+  return body.andThen((value) => {
+    const decoded = githubInstallationTokenSchema.safeParse(value);
+    return decoded.success
+      ? Result.ok({ token: decoded.data.token, expiresAt: decoded.data.expires_at })
+      : Result.err(failed(`GitHub API returned an invalid installation token at ${path}`));
   });
-  return await continueResponse();
 }
 
 function fingerprintSecret(secret: GithubAppSecret): string {
@@ -143,107 +134,103 @@ export async function getGithubInstallationTokenResult(params: {
   dataDir: string;
 }): Promise<ResultType<Omit<InstallationToken, "fingerprint">, GithubAppTokenError>> {
   const secretResult = await readGithubAppSecretResult(params.dataDir);
-  return secretResult.match<
-    () => Promise<ResultType<Omit<InstallationToken, "fingerprint">, GithubAppTokenError>>
-  >({
-    err: (error) => async () =>
-      Result.err(
-        new GithubAppTokenUnavailable({
-          cause: error,
-          message: error.message,
+  if (secretResult.isErr()) {
+    return Result.err(
+      new GithubAppTokenUnavailable({
+        cause: secretResult.error,
+        message: secretResult.error.message,
+      }),
+    );
+  }
+  const secret = secretResult.value;
+  if (!secret) {
+    return Result.err(
+      new GithubAppTokenUnavailable({
+        message: "GitHub App not configured (run onboarding.github_app mode=configure)",
+      }),
+    );
+  }
+
+  const apiBaseUrl = deriveApiBaseUrl({
+    host: secret.host,
+    apiBaseUrl: secret.apiBaseUrl,
+  });
+  const fp = fingerprintSecret(secret);
+
+  const now = Date.now();
+  if (
+    cached &&
+    cached.fingerprint === fp &&
+    cached.apiBaseUrl === apiBaseUrl &&
+    cached.expiresAtMs - now > 60_000
+  ) {
+    return Result.ok({
+      token: cached.token,
+      expiresAtMs: cached.expiresAtMs,
+      host: cached.host,
+      apiBaseUrl: cached.apiBaseUrl,
+    });
+  }
+
+  if (pending) {
+    const resolved = await pending;
+    return resolved.map(({ token, expiresAtMs, host, apiBaseUrl }) => ({
+      token,
+      expiresAtMs,
+      host,
+      apiBaseUrl,
+    }));
+  }
+
+  pending = (async (): Promise<ResultType<InstallationToken, GithubAppTokenError>> => {
+    const privateKey = await readGithubAppPrivateKeyPemResult(secret);
+    if (privateKey.isErr()) {
+      return Result.err(
+        new GithubAppTokenMintFailed({
+          cause: privateKey.error,
+          message: privateKey.error.message,
         }),
-      ),
-    ok: (secret) => async () => {
-      if (!secret) {
-        return Result.err(
-          new GithubAppTokenUnavailable({
-            message: "GitHub App not configured (run onboarding.github_app mode=configure)",
-          }),
-        );
-      }
-
-      const apiBaseUrl = deriveApiBaseUrl({
-        host: secret.host,
-        apiBaseUrl: secret.apiBaseUrl,
-      });
-      const fp = fingerprintSecret(secret);
-
-      const now = Date.now();
-      if (
-        cached &&
-        cached.fingerprint === fp &&
-        cached.apiBaseUrl === apiBaseUrl &&
-        cached.expiresAtMs - now > 60_000
-      ) {
-        return Result.ok({
-          token: cached.token,
-          expiresAtMs: cached.expiresAtMs,
-          host: cached.host,
-          apiBaseUrl: cached.apiBaseUrl,
-        });
-      }
-
-      if (pending) {
-        const resolved = await pending;
-        return resolved.map(({ token, expiresAtMs, host, apiBaseUrl }) => ({
-          token,
-          expiresAtMs,
-          host,
-          apiBaseUrl,
-        }));
-      }
-
-      pending = (async (): Promise<ResultType<InstallationToken, GithubAppTokenError>> => {
-        const privateKey = await readGithubAppPrivateKeyPemResult(secret);
-        if (privateKey.isErr()) {
-          return Result.err(
-            new GithubAppTokenMintFailed({
-              cause: privateKey.error,
-              message: privateKey.error.message,
-            }),
-          );
-        }
-        const response = await mintInstallationToken({
-          apiBaseUrl,
-          appId: secret.appId,
-          installationId: secret.installationId,
-          privateKey: privateKey.value,
-        });
-        if (response.isErr()) return Result.err(response.error);
-        const token = response.value.token;
-        if (typeof token !== "string" || token.length === 0) {
-          return Result.err(
-            new GithubAppTokenMintFailed({
-              cause: new Error("GitHub App installation token missing"),
-              message: "Failed to mint GitHub App installation token",
-            }),
-          );
-        }
-        const expiresAt = parseExpiresAtMs(response.value.expiresAt);
-        if (expiresAt.isErr()) return Result.err(expiresAt.error);
-        const value: InstallationToken = {
-          token,
-          expiresAtMs: expiresAt.value,
-          host: secret.host,
-          apiBaseUrl,
-          fingerprint: fp,
-        };
-        cached = value;
-        return Result.ok(value);
-      })();
-
-      const pendingToken = pending;
-      const resolved = await pendingToken.finally(() => {
-        pending = null;
-      });
-      return resolved.map(({ token, expiresAtMs, host, apiBaseUrl }) => ({
-        token,
-        expiresAtMs,
-        host,
-        apiBaseUrl,
-      }));
-    },
+      );
+    }
+    const response = await mintInstallationToken({
+      apiBaseUrl,
+      appId: secret.appId,
+      installationId: secret.installationId,
+      privateKey: privateKey.value,
+    });
+    if (response.isErr()) return Result.err(response.error);
+    const token = response.value.token;
+    if (typeof token !== "string" || token.length === 0) {
+      return Result.err(
+        new GithubAppTokenMintFailed({
+          cause: new Error("GitHub App installation token missing"),
+          message: "Failed to mint GitHub App installation token",
+        }),
+      );
+    }
+    const expiresAt = parseExpiresAtMs(response.value.expiresAt);
+    if (expiresAt.isErr()) return Result.err(expiresAt.error);
+    const value: InstallationToken = {
+      token,
+      expiresAtMs: expiresAt.value,
+      host: secret.host,
+      apiBaseUrl,
+      fingerprint: fp,
+    };
+    cached = value;
+    return Result.ok(value);
   })();
+
+  const pendingToken = pending;
+  const resolved = await pendingToken.finally(() => {
+    pending = null;
+  });
+  return resolved.map(({ token, expiresAtMs, host, apiBaseUrl }) => ({
+    token,
+    expiresAtMs,
+    host,
+    apiBaseUrl,
+  }));
 }
 
 export async function getGithubInstallationTokenOrThrow(params: { dataDir: string }): Promise<{
@@ -252,11 +239,5 @@ export async function getGithubInstallationTokenOrThrow(params: { dataDir: strin
   host?: string;
   apiBaseUrl: string;
 }> {
-  const token = await getGithubInstallationTokenResult(params);
-  return token.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  return adaptToolResultToHost(await getGithubInstallationTokenResult(params));
 }

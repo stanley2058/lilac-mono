@@ -44,19 +44,6 @@ export type PluginPackageJson = z.output<typeof packageJsonSchema>;
 
 const errorCodeSchema = z.object({ code: z.string() });
 
-type PluginDiscoveryOutcome<T> =
-  | { readonly kind: "value"; readonly value: T }
-  | { readonly kind: "error"; readonly error: ToolPluginDiscoveryError };
-
-function discoveryOutcome<T>(
-  result: ResultType<T, ToolPluginDiscoveryError>,
-): PluginDiscoveryOutcome<T> {
-  return result.match<PluginDiscoveryOutcome<T>>({
-    ok: (value) => ({ kind: "value" as const, value }),
-    err: (error) => ({ kind: "error" as const, error }),
-  });
-}
-
 export function opaquePluginDiscoveryExceptionMessage(cause: unknown): string {
   return opaquePluginExceptionMessage(cause);
 }
@@ -94,25 +81,20 @@ async function captureFileOperation<T>(params: {
     try: params.run,
     catch: (cause) => ({ restoreCause: () => cause }),
   });
-  const outcome = captured.match<
-    | { readonly kind: "value"; readonly value: T }
-    | { readonly kind: "failure"; readonly restoreCause: () => unknown }
-  >({
-    ok: (value) => ({ kind: "value", value }),
-    err: ({ restoreCause }) => ({ kind: "failure", restoreCause }),
-  });
-  if (outcome.kind === "value") return Result.ok(outcome.value);
-  const cause = outcome.restoreCause();
-  if (isPluginPanic(cause)) throw cause;
-  return Result.err(
-    new ToolPluginDiscoveryError({
-      operation: params.operation,
-      path: params.filePath,
-      code: decodePluginFilesystemErrorCode(cause),
-      cause: safePluginExceptionCause(cause),
-      message: `Failed to ${params.operation.replaceAll("_", " ")} at ${params.filePath}: ${opaquePluginDiscoveryExceptionMessage(cause)}`,
-    }),
-  );
+  if (captured.isErr()) {
+    const cause = captured.error.restoreCause();
+    if (isPluginPanic(cause)) throw cause;
+    return Result.err(
+      new ToolPluginDiscoveryError({
+        operation: params.operation,
+        path: params.filePath,
+        code: decodePluginFilesystemErrorCode(cause),
+        cause: safePluginExceptionCause(cause),
+        message: `Failed to ${params.operation.replaceAll("_", " ")} at ${params.filePath}: ${opaquePluginDiscoveryExceptionMessage(cause)}`,
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 async function statMtimeMs(filePath: string): Promise<number> {
@@ -214,17 +196,14 @@ export function decodePluginPackageJsonText(raw: string): ResultType<PluginPacka
     try: () => JSON.parse(raw) as unknown,
     catch: (cause) => ({ cause }),
   });
-  const json = decoded.match<{ readonly parsed: unknown } | { readonly cause: unknown }>({
-    ok: (value) => ({ parsed: value }),
-    err: ({ cause }) => ({ cause }),
-  });
-  if ("cause" in json && isPluginPanic(json.cause)) throw json.cause;
-  if ("cause" in json) {
+  if (decoded.isErr()) {
+    const { cause } = decoded.error;
+    if (isPluginPanic(cause)) throw cause;
     return Result.err(
-      `Failed to parse package.json: ${opaquePluginDiscoveryExceptionMessage(json.cause)}`,
+      `Failed to parse package.json: ${opaquePluginDiscoveryExceptionMessage(cause)}`,
     );
   }
-  const parsed = packageJsonSchema.safeParse(json.parsed);
+  const parsed = packageJsonSchema.safeParse(decoded.value);
   if (parsed.success) return Result.ok(parsed.data);
   return Result.err(`Invalid package.json: ${parsed.error.message}`);
 }
@@ -242,14 +221,13 @@ export async function discoverExternalToolPlugins(params: {
     filePath: pluginsDir,
     run: () => fs.readdir(pluginsDir, { withFileTypes: true }),
   });
-  const readPluginsOutcome = discoveryOutcome(readPlugins);
-  if (readPluginsOutcome.kind === "error") {
-    if (isMissingPluginPathCode(readPluginsOutcome.error.code)) {
+  if (readPlugins.isErr()) {
+    if (isMissingPluginPathCode(readPlugins.error.code)) {
       return Result.ok([]);
     }
-    return Result.err(readPluginsOutcome.error);
+    return Result.err(readPlugins.error);
   }
-  const pluginDirents = readPluginsOutcome.value;
+  const pluginDirents = readPlugins.value;
 
   const entries: ExternalToolPluginDiscovery[] = [];
   for (const dirent of [...pluginDirents].sort((a, b) => a.name.localeCompare(b.name))) {
@@ -263,75 +241,67 @@ export async function discoverExternalToolPlugins(params: {
       filePath: packageJsonPath,
       run: () => statMtimeMs(packageJsonPath),
     });
-    const packageStatOutcome = discoveryOutcome(packageStat);
-    if (packageStatOutcome.kind === "error") {
+    if (packageStat.isErr()) {
       entries.push({
         type: "invalid",
         pluginId,
         pluginDir,
         packageJsonPath,
-        reason: isMissingPluginPathCode(packageStatOutcome.error.code)
+        reason: isMissingPluginPathCode(packageStat.error.code)
           ? "missing package.json"
-          : packageStatOutcome.error.message,
+          : packageStat.error.message,
       });
       continue;
     }
-    const packageMtime = packageStatOutcome.value;
+    const packageMtime = packageStat.value;
 
     const packageText = await captureFileOperation({
       operation: "fingerprint_plugins",
       filePath: packageJsonPath,
       run: () => fs.readFile(packageJsonPath, "utf8"),
     });
-    const packageTextOutcome = discoveryOutcome(packageText);
-    if (packageTextOutcome.kind === "error") {
+    if (packageText.isErr()) {
       entries.push({
         type: "invalid",
         pluginId,
         pluginDir,
         packageJsonPath,
         packageJsonMtimeMs: packageMtime,
-        reason: packageTextOutcome.error.message,
+        reason: packageText.error.message,
       });
       continue;
     }
-    const packageRaw = packageTextOutcome.value;
-
-    const packageJson = decodePluginPackageJsonText(packageRaw).match<PluginPackageJson | string>({
-      ok: (value) => value,
-      err: (error) => error,
-    });
-    if (typeof packageJson === "string") {
+    const packageJson = decodePluginPackageJsonText(packageText.value);
+    if (packageJson.isErr()) {
       entries.push({
         type: "invalid",
         pluginId,
         pluginDir,
         packageJsonPath,
         packageJsonMtimeMs: packageMtime,
-        reason: packageJson,
+        reason: packageJson.error,
       });
       continue;
     }
 
-    const entrypointPath = path.resolve(pluginDir, packageJson.lilac.plugin);
+    const entrypointPath = path.resolve(pluginDir, packageJson.value.lilac.plugin);
     const entrypointStat = await captureFileOperation({
       operation: "fingerprint_plugins",
       filePath: entrypointPath,
       run: () => statMtimeMs(entrypointPath),
     });
-    const entrypointStatOutcome = discoveryOutcome(entrypointStat);
-    if (entrypointStatOutcome.kind === "error") {
+    if (entrypointStat.isErr()) {
       entries.push({
         type: "invalid",
         pluginId,
         pluginDir,
         packageJsonPath,
         packageJsonMtimeMs: packageMtime,
-        reason: `plugin entrypoint missing or unreadable: ${entrypointStatOutcome.error.message}`,
+        reason: `plugin entrypoint missing or unreadable: ${entrypointStat.error.message}`,
       });
       continue;
     }
-    const entrypointMtime = entrypointStatOutcome.value;
+    const entrypointMtime = entrypointStat.value;
 
     entries.push({
       type: "plugin",
@@ -352,9 +322,8 @@ export async function buildExternalToolPluginFreshnessKey(params: {
   configPath?: string;
 }): Promise<ResultType<string, ToolPluginDiscoveryError>> {
   const discovered = await discoverExternalToolPlugins({ dataDir: params.dataDir });
-  const discoveredOutcome = discoveryOutcome(discovered);
-  if (discoveredOutcome.kind === "error") return Result.err(discoveredOutcome.error);
-  const discoveredEntries = discoveredOutcome.value;
+  if (discovered.isErr()) return Result.err(discovered.error);
+  const discoveredEntries = discovered.value;
 
   let configMtimeMs: number | null = null;
   if (params.configPath) {
@@ -363,13 +332,12 @@ export async function buildExternalToolPluginFreshnessKey(params: {
       filePath: params.configPath,
       run: () => statMtimeMs(params.configPath!),
     });
-    const configStatOutcome = discoveryOutcome(configStat);
-    if (configStatOutcome.kind === "error") {
-      if (!isMissingPluginPathCode(configStatOutcome.error.code)) {
-        return Result.err(configStatOutcome.error);
+    if (configStat.isErr()) {
+      if (!isMissingPluginPathCode(configStat.error.code)) {
+        return Result.err(configStat.error);
       }
     } else {
-      configMtimeMs = configStatOutcome.value;
+      configMtimeMs = configStat.value;
     }
   }
 
@@ -399,11 +367,10 @@ export async function buildExternalToolPluginFreshnessKey(params: {
       return { configMtimeMs, discovered: discoveredFingerprints };
     },
   });
-  const fingerprintOutcome = discoveryOutcome(fingerprint);
-  if (fingerprintOutcome.kind === "error") return Result.err(fingerprintOutcome.error);
+  if (fingerprint.isErr()) return Result.err(fingerprint.error);
   const hash = createHash("sha256");
-  updateFreshnessHash(hash, fingerprintOutcome.value.configMtimeMs);
-  for (const entry of fingerprintOutcome.value.discovered) {
+  updateFreshnessHash(hash, fingerprint.value.configMtimeMs);
+  for (const entry of fingerprint.value.discovered) {
     updateFreshnessHash(hash, entry.type);
     updateFreshnessHash(hash, entry.pluginId);
     if (entry.type === "plugin") {

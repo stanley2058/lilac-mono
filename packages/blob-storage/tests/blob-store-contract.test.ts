@@ -22,7 +22,7 @@ import {
 import { S3BlobBackend } from "../src/s3-backend";
 import { SupervisedBlobStore } from "../src/store";
 import { FakeS3Client } from "./helpers/fake-s3-client";
-import { controlledStream, failure, success } from "./helpers/results";
+import { controlledStream, failure } from "./helpers/results";
 
 type ContractAdapter = {
   readonly name: string;
@@ -32,13 +32,13 @@ type ContractAdapter = {
 const adapters: readonly ContractAdapter[] = [
   {
     name: "memory",
-    create: async () => success(await createMemoryBlobStore()),
+    create: async () => (await createMemoryBlobStore()).unwrap(),
   },
   {
     name: "local",
     create: async () => {
       const parent = await mkdtemp(path.join(tmpdir(), "lilac-blob-contract-"));
-      return success(await createLocalBlobStore({ root: path.join(parent, "store") }));
+      return (await createLocalBlobStore({ root: path.join(parent, "store") })).unwrap();
     },
   },
   {
@@ -54,7 +54,7 @@ const adapters: readonly ContractAdapter[] = [
         client: client as unknown as Bun.S3Client,
         fetch: client.fetch,
       });
-      success(await backend.initialize({ createIfMissing: true }));
+      (await backend.initialize({ createIfMissing: true })).unwrap();
       return new SupervisedBlobStore(backend);
     },
   },
@@ -66,33 +66,37 @@ for (const adapter of adapters) {
       const store = await adapter.create();
       const bytes = new TextEncoder().encode("recoverable publication");
       const stagingExpiresAt = Date.now() + 60_000;
-      const started = success(await store.startStagedUpload({ source: bytes, stagingExpiresAt }));
-      const ref = success(await started.completion);
+      const started = (await store.startStagedUpload({ source: bytes, stagingExpiresAt })).unwrap();
+      const ref = (await started.completion).unwrap();
       expect(ref.expiresAt).toBeUndefined();
       expect(failure(await store.resolve(started.handle, { timeoutMs: 0 }))).toBeInstanceOf(
         BlobResolveTimeout,
       );
       expect(failure(await store.open(ref))).toBeInstanceOf(BlobObjectAbsent);
-      expect(success(await store.adopt(started.handle))).toEqual(ref);
-      expect(success(await store.adopt(started.handle))).toEqual(ref);
-      expect(success(await store.maintain({ now: stagingExpiresAt, limit: 10 })).deleted).toBe(0);
-      expect(success(await store.maintain({ now: stagingExpiresAt, limit: 10 })).inspected).toBe(0);
-      expect(success(await materializeBlobRead(success(await store.open(ref))))).toEqual(bytes);
-      expect(success(await store.delete(ref))).toBe("deleted");
+      expect((await store.adopt(started.handle)).unwrap()).toEqual(ref);
+      expect((await store.adopt(started.handle)).unwrap()).toEqual(ref);
+      expect((await store.maintain({ now: stagingExpiresAt, limit: 10 })).unwrap().deleted).toBe(0);
+      expect((await store.maintain({ now: stagingExpiresAt, limit: 10 })).unwrap().inspected).toBe(
+        0,
+      );
+      expect((await materializeBlobRead((await store.open(ref)).unwrap())).unwrap()).toEqual(bytes);
+      expect((await store.delete(ref)).unwrap()).toBe("deleted");
       expect(failure(await store.adopt(started.handle))).toBeInstanceOf(BlobObjectAbsent);
     });
 
     test("unadopted staged bytes expire and cannot be adopted after cleanup", async () => {
       const store = await adapter.create();
       const stagingExpiresAt = Date.now() + 60_000;
-      const started = success(
-        await store.startStagedUpload({ source: new Uint8Array([1, 2]), stagingExpiresAt }),
-      );
-      const ref = success(await started.completion);
-      expect(success(await store.maintain({ now: stagingExpiresAt, limit: 10 })).deleted).toBe(1);
+      const started = (
+        await store.startStagedUpload({ source: new Uint8Array([1, 2]), stagingExpiresAt })
+      ).unwrap();
+      const ref = (await started.completion).unwrap();
+      expect((await store.maintain({ now: stagingExpiresAt, limit: 10 })).unwrap().deleted).toBe(1);
       expect(failure(await store.adopt(started.handle))).toBeInstanceOf(BlobObjectAbsent);
       expect(failure(await store.open(ref))).toBeInstanceOf(BlobObjectAbsent);
-      expect(success(await store.maintain({ now: stagingExpiresAt, limit: 10 })).inspected).toBe(0);
+      expect((await store.maintain({ now: stagingExpiresAt, limit: 10 })).unwrap().inspected).toBe(
+        0,
+      );
     });
 
     test("staged validation, pending adoption, and explicit deletion preserve lifecycle errors", async () => {
@@ -102,29 +106,29 @@ for (const adapter of adapters) {
         failure(await store.startStagedUpload({ source: new Uint8Array(), stagingExpiresAt: -1 }))
           ._tag,
       ).toBe("BlobInvalidInput");
-      const started = success(
+      const started = (
         await store.startStagedUpload({
           source: source.stream,
           stagingExpiresAt: Date.now() + 60_000,
-        }),
-      );
+        })
+      ).unwrap();
       expect(failure(await store.adopt(started.handle))).toBeInstanceOf(BlobResolveTimeout);
       source.enqueue(new Uint8Array([1]));
       source.close();
-      const ref = success(await started.completion);
-      expect(success(await store.delete(ref))).toBe("deleted");
+      const ref = (await started.completion).unwrap();
+      expect((await store.delete(ref)).unwrap()).toBe("deleted");
       expect(failure(await store.adopt(started.handle))).toBeInstanceOf(BlobObjectAbsent);
     });
 
     test("reserves asynchronously, resolves, and verifies readable bytes", async () => {
       const store = await adapter.create();
       const source = controlledStream();
-      const started = success(
+      const started = (
         await store.startUpload({
           source: source.stream,
           retention: { kind: "durable" },
-        }),
-      );
+        })
+      ).unwrap();
       expect(started.handle.objectId).toMatch(/^b1_[0-9a-f]{32}$/);
       expect(failure(await store.resolve(started.handle, { timeoutMs: 0 }))).toBeInstanceOf(
         BlobResolveTimeout,
@@ -133,49 +137,49 @@ for (const adapter of adapters) {
       const bytes = new TextEncoder().encode("shared contract bytes");
       source.enqueue(bytes);
       source.close();
-      const ref = success(await started.completion);
+      const ref = (await started.completion).unwrap();
       expect(ref.byteLength).toBe(bytes.byteLength);
-      expect(success(await store.resolve(started.handle, { timeoutMs: 100 }))).toEqual(ref);
-      expect(success(await materializeBlobRead(success(await store.open(ref))))).toEqual(bytes);
+      expect((await store.resolve(started.handle, { timeoutMs: 100 })).unwrap()).toEqual(ref);
+      expect((await materializeBlobRead((await store.open(ref)).unwrap())).unwrap()).toEqual(bytes);
     });
 
     test("deletes pending and ready objects idempotently", async () => {
       const store = await adapter.create();
       const pendingSource = controlledStream();
-      const pending = success(
+      const pending = (
         await store.startUpload({
           source: pendingSource.stream,
           retention: { kind: "durable" },
-        }),
-      );
-      expect(success(await store.delete(pending.handle))).toBe("deleted");
+        })
+      ).unwrap();
+      expect((await store.delete(pending.handle)).unwrap()).toBe("deleted");
       expect(failure(await pending.completion)).toBeInstanceOf(BlobUploadFailed);
-      expect(success(await store.delete(pending.handle))).toBe("absent");
+      expect((await store.delete(pending.handle)).unwrap()).toBe("absent");
 
-      const ready = success(
+      const ready = (
         await store.startUpload({
           source: new Uint8Array([1, 2]),
           retention: { kind: "durable" },
-        }),
-      );
-      const ref = success(await ready.completion);
-      expect(success(await store.delete(ref))).toBe("deleted");
+        })
+      ).unwrap();
+      const ref = (await ready.completion).unwrap();
+      expect((await store.delete(ref)).unwrap()).toBe("deleted");
       expect(failure(await store.open(ref))).toBeInstanceOf(BlobObjectAbsent);
     });
 
     test("closes idempotently, fences pending work, and rejects new uploads", async () => {
       const store = await adapter.create();
       const source = controlledStream();
-      const started = success(
+      const started = (
         await store.startUpload({
           source: source.stream,
           retention: { kind: "durable" },
-        }),
-      );
+        })
+      ).unwrap();
       const first = store.close({ deadlineAtMs: Date.now() + 1_000 });
       const second = store.close({ deadlineAtMs: Date.now() + 2_000 });
       expect(second).toBe(first);
-      expect(success(await first).interruptedUploads).toBe(1);
+      expect((await first).unwrap().interruptedUploads).toBe(1);
       expect(failure(await started.completion)).toBeInstanceOf(BlobUploadInterrupted);
       expect(failure(await store.resolve(started.handle, { timeoutMs: 0 }))).toBeInstanceOf(
         BlobUploadInterrupted,
@@ -193,15 +197,15 @@ for (const adapter of adapters) {
     test("publishes terminal expected-integrity failures", async () => {
       const store = await adapter.create();
       const bytes = new Uint8Array([1, 2, 3]);
-      const started = success(
+      const started = (
         await store.startUpload({
           source: bytes,
           retention: { kind: "durable" },
           expectedSha256: createHash("sha256")
             .update(new Uint8Array([9]))
             .digest("hex"),
-        }),
-      );
+        })
+      ).unwrap();
       expect(failure(await started.completion)).toMatchObject({
         _tag: "BlobUploadFailed",
         reason: "expected_sha256",
@@ -216,25 +220,27 @@ for (const adapter of adapters) {
       const store = await adapter.create();
       const bytes = new TextEncoder().encode("equal payload");
       const upload = async (expiresAt?: number): Promise<BlobRefV1> => {
-        const started = success(
+        const started = (
           await store.startUpload({
             source: bytes,
             retention:
               expiresAt === undefined ? { kind: "durable" } : { kind: "expires", expiresAt },
-          }),
-        );
-        return success(await started.completion);
+          })
+        ).unwrap();
+        return (await started.completion).unwrap();
       };
       const first = await upload();
       const second = await upload();
       expect(first.objectId).not.toBe(second.objectId);
       expect(first.sha256).toBe(second.sha256);
-      expect(success(await store.delete(first))).toBe("deleted");
-      expect(success(await materializeBlobRead(success(await store.open(second))))).toEqual(bytes);
+      expect((await store.delete(first)).unwrap()).toBe("deleted");
+      expect((await materializeBlobRead((await store.open(second)).unwrap())).unwrap()).toEqual(
+        bytes,
+      );
 
       const expiresAt = Date.now() + 60_000;
       const expiring = await upload(expiresAt);
-      expect(success(await store.maintain({ now: expiresAt, limit: 1 })).deleted).toBe(1);
+      expect((await store.maintain({ now: expiresAt, limit: 1 })).unwrap().deleted).toBe(1);
       expect(failure(await store.open(expiring))).toBeInstanceOf(BlobObjectAbsent);
     });
 
@@ -245,12 +251,12 @@ for (const adapter of adapters) {
           controller.error(new Error("controlled source failure"));
         },
       });
-      const failed = success(
+      const failed = (
         await store.startUpload({
           source,
           retention: { kind: "durable" },
-        }),
-      );
+        })
+      ).unwrap();
       expect(failure(await failed.completion)).toMatchObject({
         _tag: "BlobUploadFailed",
         reason: "source",
@@ -268,13 +274,13 @@ for (const adapter of adapters) {
       ).toBeInstanceOf(BlobInvalidRetention);
 
       const bytes = new Uint8Array([7]);
-      const uploaded = success(
+      const uploaded = (
         await store.startUpload({
           source: bytes,
           retention: { kind: "durable" },
-        }),
-      );
-      const ref = success(await uploaded.completion);
+        })
+      ).unwrap();
+      const ref = (await uploaded.completion).unwrap();
       const corruptRef = { ...ref, byteLength: ref.byteLength + 1 };
       expect(failure(await store.open(corruptRef))).toBeInstanceOf(BlobIntegrityFailure);
     });

@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { Buffer } from "node:buffer";
 import type { AdapterPlatform } from "@stanley2058/lilac-event-bus";
 
@@ -179,7 +180,7 @@ async function captureDiscordOutputOperation<T>(
   });
   if (captured.isErr()) {
     const error = captured.error;
-    if (Panic.is(error)) return adaptDiscordOutputResultToHost(Result.err(error));
+    if (Panic.is(error)) return adaptToolResultToHost(Result.err(error));
     return Result.err(discordOutputFailure(operation, error));
   }
   return Result.ok(captured.value);
@@ -726,7 +727,7 @@ async function editMessage(
   return edited.match<EmbedEditOutcome>({
     ok: () => ({ kind: "edited" }),
     err: (cause) => {
-      if (Panic.is(cause)) return adaptDiscordOutputResultToHost(Result.err(cause));
+      if (Panic.is(cause)) return adaptToolResultToHost(Result.err(cause));
       if (classifyDiscordSurfaceError("edit-message", cause) instanceof SurfaceMessageNotFound) {
         return { kind: "not-found" };
       }
@@ -739,7 +740,7 @@ async function captureDiscordCall<T>(call: () => Promise<T>): Promise<ResultType
   const captured = await Result.tryPromise({ try: call, catch: captureDiscordSurfaceError });
   if (captured.isErr()) {
     const cause = captured.error;
-    if (Panic.is(cause)) return adaptDiscordOutputResultToHost(Result.err(cause));
+    if (Panic.is(cause)) return adaptToolResultToHost(Result.err(cause));
     return Result.err(cause);
   }
   return Result.ok(captured.value);
@@ -747,15 +748,6 @@ async function captureDiscordCall<T>(call: () => Promise<T>): Promise<ResultType
 
 async function safeEdit(msg: Message, options: Parameters<Message["edit"]>[0]): Promise<boolean> {
   return (await editMessage(msg, options)).kind === "edited";
-}
-
-function adaptDiscordOutputResultToHost<T, E>(result: ResultType<T, E>): T {
-  return result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
 }
 
 function scheduleUnrefTimeout(callback: () => void, delayMs: number): () => void {
@@ -1177,7 +1169,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       () => captureDiscordCall(call),
       discordRetryAfterMs,
     );
-    return adaptDiscordOutputResultToHost(settled);
+    return adaptToolResultToHost(settled);
   }
 
   /** Discord returns the first message for a repeated nonce, so a retry cannot post a part twice. */
@@ -1196,7 +1188,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const fetched = await this.retryFinal(() =>
       fetchTextChannelResult(this.deps.client, channelId),
     );
-    return adaptDiscordOutputResultToHost(fetched);
+    return adaptToolResultToHost(fetched);
   }
 
   /** While the run goes on, a temporary failure leaves the start to the next push or the end. */
@@ -1218,7 +1210,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       this.unfetchedRecoveredRef = resumeAt;
       this.trackTransientPreviewRef(resumeAt);
       if (!this.ending && discordRetryAfterMs(error) !== null) {
-        return adaptDiscordOutputResultToHost(Result.err(error));
+        return adaptToolResultToHost(Result.err(error));
       }
       outputLogger.warn("recovered discord output could not be fetched; posting a new message", {
         requestId: this.deps.opts?.requestId,
@@ -1244,10 +1236,10 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
     const { client, sessionRef } = this.deps;
     const sessionResult = discordOutputSessionResult(sessionRef);
-    const discordSessionRef = adaptDiscordOutputResultToHost(sessionResult);
+    const discordSessionRef = adaptToolResultToHost(sessionResult);
 
     const channelResult = await fetchTextChannelResult(client, discordSessionRef.channelId);
-    const channel = adaptDiscordOutputResultToHost(channelResult);
+    const channel = adaptToolResultToHost(channelResult);
     this.fileLimitBytes = discordFileLimitBytes(channel);
     let recoveredMessage: Message | null = null;
     const resumeAt = this.deps.opts?.resumeAt;
@@ -1420,7 +1412,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     });
     const pusher = this.embedPusher;
     this.running = (async () => {
-      this.lastMsg = adaptDiscordOutputResultToHost(await pusher.run()).lastMsg;
+      this.lastMsg = adaptToolResultToHost(await pusher.run()).lastMsg;
     })();
     const runningSettlement = Promise.allSettled([this.running]);
     void runningSettlement.then(([settled]) => {
@@ -1638,7 +1630,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   private async postFinalReplyEmbeds(): Promise<{ created: MsgRef[]; lastMsg: Message }> {
     const { sessionRef } = this.deps;
     const sessionResult = discordOutputSessionResult(sessionRef);
-    const discordSessionRef = adaptDiscordOutputResultToHost(sessionResult);
+    const discordSessionRef = adaptToolResultToHost(sessionResult);
 
     const channel = await this.fetchFinalChannel(discordSessionRef.channelId);
     this.fileLimitBytes = discordFileLimitBytes(channel);
@@ -1709,7 +1701,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const created = createdMsgs.map((msg) => asDiscordMsgRef(discordSessionRef.channelId, msg.id));
 
     const lastMessageResult = finalDiscordMessageResult(createdMsgs[createdMsgs.length - 1]);
-    const lastMsg = adaptDiscordOutputResultToHost(lastMessageResult);
+    const lastMsg = adaptToolResultToHost(lastMessageResult);
 
     this.pendingAttachments = overflowAttachments;
     this.lastMsg = lastMsg;
@@ -1761,7 +1753,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   private async postFinalReplyPlain(): Promise<{ created: MsgRef[]; lastMsg: Message }> {
     const { sessionRef } = this.deps;
     const sessionResult = discordOutputSessionResult(sessionRef);
-    const discordSessionRef = adaptDiscordOutputResultToHost(sessionResult);
+    const discordSessionRef = adaptToolResultToHost(sessionResult);
     const imageOutput = this.deps.markdownTableRender?.style === "image";
     const logContext = {
       requestId: this.deps.opts?.requestId,
@@ -1871,7 +1863,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const created = createdMsgs.map((msg) => asDiscordMsgRef(discordSessionRef.channelId, msg.id));
 
     const lastMessageResult = finalDiscordMessageResult(createdMsgs[createdMsgs.length - 1]);
-    const lastMsg = adaptDiscordOutputResultToHost(lastMessageResult);
+    const lastMsg = adaptToolResultToHost(lastMessageResult);
 
     this.pendingAttachments = overflowAttachments;
     this.lastMsg = lastMsg;

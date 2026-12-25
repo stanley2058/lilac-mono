@@ -462,12 +462,10 @@ const SERVER_OWNED_RELOAD_CALLABLE_ID = "onboarding.reload_tools";
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 
 function adaptResultToHost<T, E>(result: ResultType<T, E>, toError: (error: E) => unknown): T {
-  return result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw toError(error);
-    },
-  })();
+  if (result.isErr()) {
+    throw toError(result.error);
+  }
+  return result.value;
 }
 
 function validateToolServerOptions(
@@ -620,15 +618,12 @@ async function containToolCallDefect(
     try: () => promise,
     catch: captureError,
   });
-  return captured.match<() => ServerToolResult>({
-    ok: (result) => () => result,
-    err:
-      ({ cause }) =>
-      () => {
-        Result.try({ try: () => report(projectToolCallDefect(cause)), catch: captureError });
-        return Result.err(failure);
-      },
-  })();
+  if (captured.isErr()) {
+    const { cause } = captured.error;
+    Result.try({ try: () => report(projectToolCallDefect(cause)), catch: captureError });
+    return Result.err(failure);
+  }
+  return captured.value;
 }
 
 export function createToolServer(options: ToolServerOptions) {
@@ -679,13 +674,11 @@ export function createToolServer(options: ToolServerOptions) {
     run: () => Promise<Result<void, ToolPluginManagerError>>,
   ): Promise<ResultType<void, ToolPluginManagerError>> {
     const result = await run();
-    return result.match<() => ResultType<void, ToolPluginManagerError>>({
-      ok: () => () => result,
-      err: (error) => () => {
-        logPluginError(operation, error);
-        return error._tag === "ToolPluginReloadCommittedCleanupError" ? Result.ok() : result;
-      },
-    })();
+    if (result.isErr()) {
+      logPluginError(operation, result.error);
+      return result.error._tag === "ToolPluginReloadCommittedCleanupError" ? Result.ok() : result;
+    }
+    return result;
   }
 
   function contributionForTool(tool: ServerTool): Level2ContributionInfo {
@@ -739,10 +732,10 @@ export function createToolServer(options: ToolServerOptions) {
         }
         if (panic === undefined) panic = settled.reason;
       } else {
-        settled.value.match<() => void>({
-          ok: () => () => undefined,
-          err: (error) => () => logPluginError(operation, error),
-        })();
+        const result = settled.value;
+        if (result.isErr()) {
+          logPluginError(operation, result.error);
+        }
       }
     }
     if (panic) return adaptPanicToToolServerHost(panic);
@@ -863,20 +856,17 @@ export function createToolServer(options: ToolServerOptions) {
         try: () => Promise.resolve(run()),
         catch: captureError,
       });
-      return captured.match<() => ResultType<Awaited<TValue>, ToolRequestAuthenticationError>>({
-        ok: (value) => () => Result.ok(value),
-        err:
-          ({ cause }) =>
-          () => {
-            if (isPanic(cause)) return adaptPanicToToolServerHost(cause);
-            return Result.err(
-              new ToolRequestAuthenticationError({
-                cause: safePluginExceptionCause(cause),
-                message: opaquePluginExceptionMessage(cause),
-              }),
-            );
-          },
-      })();
+      if (captured.isErr()) {
+        const { cause } = captured.error;
+        if (isPanic(cause)) return adaptPanicToToolServerHost(cause);
+        return Result.err(
+          new ToolRequestAuthenticationError({
+            cause: safePluginExceptionCause(cause),
+            message: opaquePluginExceptionMessage(cause),
+          }),
+        );
+      }
+      return Result.ok(captured.value);
     }
   }
 
@@ -1231,22 +1221,19 @@ export function createToolServer(options: ToolServerOptions) {
       try: reloadTools,
       catch: captureError,
     });
-    return reloaded.match<() => ServerToolResult>({
-      ok: () => () => result,
-      err:
-        ({ cause }) =>
-        () => {
-          if (isPanic(cause)) return adaptPanicToToolServerHost(cause);
-          return Result.err(
-            serverToolFailure({
-              kind: "unavailable",
-              code: "onboarding_unavailable",
-              message: "Tool reload failed",
-              retryable: true,
-            }),
-          );
-        },
-    })();
+    if (reloaded.isErr()) {
+      const { cause } = reloaded.error;
+      if (isPanic(cause)) return adaptPanicToToolServerHost(cause);
+      return Result.err(
+        serverToolFailure({
+          kind: "unavailable",
+          code: "onboarding_unavailable",
+          message: "Tool reload failed",
+          retryable: true,
+        }),
+      );
+    }
+    return result;
   }
 
   app.post("/reload", async ({ headers }) => {
@@ -1518,25 +1505,23 @@ export function createToolServer(options: ToolServerOptions) {
           }),
         )
         .then((output) => {
-          return output.match<() => ServerToolResult>({
-            ok: (result) => () => result,
-            err: (error) => () => {
-              if (body.callableId !== "mcp.add") {
-                logPluginError("level2.call", error, {
-                  toolId: capturedToolId,
-                  callableId: body.callableId,
-                });
-              } else {
-                logger.error("tool plugin operation failed", {
-                  operation: "level2.call",
-                  toolId: capturedToolId,
-                  callableId: body.callableId,
-                  errorTag: formatTaggedErrorForLog(error).errorTag,
-                });
-              }
-              return Result.err(internalPluginCallFailure);
-            },
-          })();
+          if (output.isErr()) {
+            if (body.callableId !== "mcp.add") {
+              logPluginError("level2.call", output.error, {
+                toolId: capturedToolId,
+                callableId: body.callableId,
+              });
+            } else {
+              logger.error("tool plugin operation failed", {
+                operation: "level2.call",
+                toolId: capturedToolId,
+                callableId: body.callableId,
+                errorTag: formatTaggedErrorForLog(output.error).errorTag,
+              });
+            }
+            return Result.err(internalPluginCallFailure);
+          }
+          return output.value;
         })
         .finally(() => {
           return toolCallLease.release();
@@ -1674,7 +1659,7 @@ export function createToolServer(options: ToolServerOptions) {
       },
       catch: captureError,
     });
-    return probe.match({ ok: (ok) => ok, err: () => false });
+    return probe.unwrapOr(false);
   }
 
   function recordCleanupResult(
@@ -1837,20 +1822,18 @@ export function createToolServer(options: ToolServerOptions) {
       pendingStart = startServers(port);
       const startup = await pendingStart;
       pendingStart = undefined;
-      startup.match<() => void>({
-        ok: () => () => undefined,
-        err: (error) => () => rollbackServerStart(error),
-      })();
+      if (startup.isErr()) {
+        rollbackServerStart(startup.error);
+      }
     },
     stop: async () => {
       await pendingStart;
       const destroy = async () => {
         if (options.pluginManager) {
           const destroyed = await options.pluginManager.destroy();
-          destroyed.match<() => void>({
-            ok: () => () => undefined,
-            err: (error) => () => logPluginError("destroy", error),
-          })();
+          if (destroyed.isErr()) {
+            logPluginError("destroy", destroyed.error);
+          }
         } else {
           await runStaticToolLifecycle("level2.destroy");
         }

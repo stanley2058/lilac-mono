@@ -126,12 +126,8 @@ export function createProcessHandlers(params: ProcessHandlerParams): ProcessHand
     ).mapError((captured) =>
       projectCapturedRuntimeError(captured, "Opaque fatal shutdown failure"),
     );
-    const stopFailure = stopped.match({
-      ok: () => null,
-      err: (failure) => failure,
-    });
-    if (stopFailure) {
-      logFailure("Fatal shutdown handler failed", stopFailure, { trigger });
+    if (stopped.isErr()) {
+      logFailure("Fatal shutdown handler failed", stopped.error, { trigger });
       clearForceExitTimer();
       exit(1);
     }

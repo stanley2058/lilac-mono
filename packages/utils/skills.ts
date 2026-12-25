@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
-import { captureResultOutcome, errorMessage, isPanic, settlePromiseResult } from "./runtime-utils";
+import { errorMessage, isPanic, settlePromiseResult } from "./runtime-utils";
 
 export type SkillSource =
   | "lilac-builtin"
@@ -186,18 +186,19 @@ export function parseSkillMarkdownResult(
     try: () => Bun.YAML.parse(parts.frontmatterText),
     catch: (cause) => ({ cause }),
   });
-  const decodeOutcome = captureResultOutcome(decoded);
-  if (!decodeOutcome.ok && isPanic(decodeOutcome.error.cause)) throw decodeOutcome.error.cause;
-  if (!decodeOutcome.ok) {
+  if (decoded.isErr()) {
+    if (isPanic(decoded.error.cause)) {
+      throw decoded.error.cause;
+    }
     return Result.err(
       new SkillMarkdownInvalid({
         issue: "malformed-yaml",
-        cause: decodeOutcome.error.cause,
-        message: `Failed to parse YAML frontmatter: ${errorMessage(decodeOutcome.error.cause)}`,
+        cause: decoded.error.cause,
+        message: `Failed to parse YAML frontmatter: ${errorMessage(decoded.error.cause)}`,
       }),
     );
   }
-  const yaml = decodeOutcome.value;
+  const yaml = decoded.value;
 
   const parsed = skillFrontmatterSchema.safeParse(yaml);
   if (!parsed.success) {

@@ -8,7 +8,6 @@ import {
   type RawBus,
 } from "@stanley2058/lilac-event-bus";
 import { createLogger } from "@stanley2058/lilac-utils";
-import type { Result } from "better-result";
 
 import { createGithubWebhookApp } from "../src/webhook/github-webhook-server";
 import {
@@ -22,15 +21,6 @@ import {
 } from "@stanley2058/lilac-request-delivery";
 import { corePreparedRequestEnvelopeSchema } from "@stanley2058/lilac-request-delivery/core-integration";
 
-function value<T, E extends Error>(result: Result<T, E>): T {
-  return result.match({
-    ok: (resultValue) => resultValue,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -41,7 +31,7 @@ async function fixture() {
     dbPath: ":memory:",
     codecs: coreRequestDeliveryCodecs,
   });
-  const blobs = value(await createMemoryBlobStore());
+  const blobs = (await createMemoryBlobStore()).unwrap();
   const coordinator = new RequestDeliveryCoordinator({
     store,
     blobStore: blobs,

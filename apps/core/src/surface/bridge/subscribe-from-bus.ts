@@ -1,3 +1,4 @@
+import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import {
   EventDeliveryStartFailed,
@@ -40,7 +41,6 @@ import { resolveReplyDeliveryFromFinalText } from "@stanley2058/lilac-surface-co
 
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
-import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { formatBridgeTaggedErrorForLog } from "@stanley2058/lilac-surface-contracts/bridge-log";
 import {
@@ -221,10 +221,6 @@ type ResultSubscription = {
   stop(): Promise<ResultType<void, EventDeliveryStopFailed>>;
 };
 
-export function rethrowBusToAdapterPanic(cause: unknown): void {
-  if (Panic.is(cause)) throw cause;
-}
-
 export async function captureBusToAdapterEffect<T>(
   operation: BusToAdapterEffect,
   effect: () => Promise<T>,
@@ -238,7 +234,7 @@ export async function captureBusToAdapterEffect<T>(
 
   if (attempt.isErr()) {
     const cause = attempt.error.cause;
-    rethrowBusToAdapterPanic(cause);
+    rethrowPanic(cause);
     if (cause instanceof BusToAdapterEffectFailed) return Result.err(cause);
     return Result.err(
       new BusToAdapterEffectFailed({
@@ -268,34 +264,9 @@ export function adaptSurfaceOperationToRelay<T>(
   operation: BusToAdapterEffect,
   result: SurfaceOperationResult<T>,
 ): T {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw relaySurfaceOperationFailure(operation, error);
-    },
-  })();
-}
-
-export function adaptBusToAdapterSubscriptionStart(
-  started: ResultType<ResultSubscription, EventDeliveryStartFailed>,
-): ResultSubscription {
-  return started.match({
-    ok: (subscription) => () => subscription,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
-}
-
-export function adaptBusToAdapterSubscriptionStop(
-  stopped: ResultType<void, EventDeliveryStopFailed>,
-): void {
-  stopped.match({
-    ok: () => () => undefined,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  return adaptToolResultToHost(
+    result.mapError((error) => relaySurfaceOperationFailure(operation, error)),
+  );
 }
 
 export async function superviseBusToAdapterCleanup(
@@ -379,7 +350,7 @@ function observeSubscriptionDone(
 }
 
 async function stopResultSubscription(subscription: ResultSubscription): Promise<void> {
-  adaptBusToAdapterSubscriptionStop(await subscription.stop());
+  adaptToolResultToHost(await subscription.stop());
 }
 
 function scheduleTimeout(callback: () => void, delayMs: number): () => void {
@@ -567,7 +538,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     },
     applyCmdRequestDeliveryPolicy,
   );
-  const cmdRequestSub = adaptBusToAdapterSubscriptionStart(cmdRequestStarted);
+  const cmdRequestSub = adaptToolResultToHost(cmdRequestStarted);
   observeSubscriptionDone(cmdRequestSub, "cmd.request", logger, failIngress);
 
   const cmdSurfaceStarted = await bus.subscribeTopic(
@@ -671,7 +642,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       effect: () => stopResultSubscription(cmdRequestSub),
     });
   }
-  const cmdSurfaceSub = adaptBusToAdapterSubscriptionStart(cmdSurfaceStarted);
+  const cmdSurfaceSub = adaptToolResultToHost(cmdSurfaceStarted);
   observeSubscriptionDone(cmdSurfaceSub, "cmd.surface", logger, failIngress);
 
   const subStarted = await bus.subscribeTopic(
@@ -893,7 +864,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         }),
     ]);
   }
-  const sub = adaptBusToAdapterSubscriptionStart(subStarted);
+  const sub = adaptToolResultToHost(subStarted);
   observeSubscriptionDone(sub, "evt.request", logger, failIngress);
 
   const stopIngress = async () => {
@@ -940,7 +911,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         catch: captureError,
       });
       if (listed.isErr()) {
-        rethrowBusToAdapterPanic(listed.error.cause);
+        rethrowPanic(listed.error.cause);
         logger.warn("failed to resolve recovered surface output", {
           requestId,
           sessionId,
@@ -996,7 +967,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       runBusToAdapterBestEffort({
         operation: "publish-output-created",
         effect: async () => {
-          adaptEventPublishResultToHost(
+          adaptToolResultToHost(
             await bus.publish(
               lilacEventTypes.EvtSurfaceOutputMessageCreated,
               {
@@ -1044,7 +1015,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         });
         endedLaneOutputRefs = [];
         if (linked.isErr()) {
-          rethrowBusToAdapterPanic(linked.error.cause);
+          rethrowPanic(linked.error.cause);
           logger.warn("failed to persist active surface output", {
             requestId,
             sessionId,
@@ -1846,7 +1817,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       },
       applyOutReqDeliveryPolicy,
     );
-    outputSub = adaptBusToAdapterSubscriptionStart(outputStarted);
+    outputSub = adaptToolResultToHost(outputStarted);
     startupResources.subscription = outputSub;
     if (!stopped) bumpTimeout();
     observeSubscriptionDone(outputSub, outReqTopic(requestId), logger);

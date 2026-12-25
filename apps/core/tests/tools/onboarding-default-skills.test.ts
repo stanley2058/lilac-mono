@@ -3,7 +3,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import type { ServerToolResult } from "@stanley2058/lilac-plugin-runtime";
 
 import { Onboarding, installGithubTarGzBinary } from "../../src/tool-server/tools/onboarding";
 
@@ -22,11 +21,6 @@ function onboardingWith(
   });
 }
 
-function value(result: ServerToolResult): unknown {
-  if (result.status === "error") throw new Error(result.error.message);
-  return result.value;
-}
-
 describe("onboarding default skills", () => {
   let dataDir: string | undefined;
 
@@ -39,10 +33,10 @@ describe("onboarding default skills", () => {
     dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-github-app-"));
     const tool = onboardingWith();
     expect(
-      value(await tool.call("onboarding.github_app", { dataDir, mode: "status" })),
+      (await tool.call("onboarding.github_app", { dataDir, mode: "status" })).unwrap(),
     ).toMatchObject({ configured: false });
     expect(
-      value(
+      (
         await tool.call("onboarding.github_app", {
           dataDir,
           mode: "configure",
@@ -50,8 +44,8 @@ describe("onboarding default skills", () => {
           installationId: 456,
           privateKeyPem: "-----BEGIN PRIVATE KEY-----\nfixture\n-----END PRIVATE KEY-----",
           host: "https://github.example.test/",
-        }),
-      ),
+        })
+      ).unwrap(),
     ).toMatchObject({
       configured: true,
       appId: 123,
@@ -59,13 +53,13 @@ describe("onboarding default skills", () => {
       host: "github.example.test",
     });
     expect(
-      value(await tool.call("onboarding.github_app", { dataDir, mode: "status" })),
+      (await tool.call("onboarding.github_app", { dataDir, mode: "status" })).unwrap(),
     ).toMatchObject({ configured: true, appId: 123 });
     expect(
-      value(await tool.call("onboarding.github_app", { dataDir, mode: "clear" })),
+      (await tool.call("onboarding.github_app", { dataDir, mode: "clear" })).unwrap(),
     ).toMatchObject({ cleared: true });
     expect(
-      value(await tool.call("onboarding.github_app", { dataDir, mode: "status" })),
+      (await tool.call("onboarding.github_app", { dataDir, mode: "status" })).unwrap(),
     ).toMatchObject({ configured: false });
   });
 
@@ -81,13 +75,15 @@ describe("onboarding default skills", () => {
     process.env.PATH = `${bin}:${oldPath ?? ""}`;
     try {
       const tool = onboardingWith();
-      expect(value(await tool.call("onboarding.gnupg", { dataDir, mode: "status" }))).toMatchObject(
-        { hasSecretKey: true, fingerprint: "FIXTUREFINGERPRINT" },
-      );
       expect(
-        value(await tool.call("onboarding.gnupg", { dataDir, mode: "generate" })),
+        (await tool.call("onboarding.gnupg", { dataDir, mode: "status" })).unwrap(),
+      ).toMatchObject({ hasSecretKey: true, fingerprint: "FIXTUREFINGERPRINT" });
+      expect(
+        (await tool.call("onboarding.gnupg", { dataDir, mode: "generate" })).unwrap(),
       ).toMatchObject({ generated: false, status: "already_present" });
-      expect(value(await tool.call("onboarding.gnupg", { dataDir, mode: "clear" }))).toMatchObject({
+      expect(
+        (await tool.call("onboarding.gnupg", { dataDir, mode: "clear" })).unwrap(),
+      ).toMatchObject({
         cleared: true,
       });
       expect(await fs.readdir(path.join(dataDir, "secret/gnupg"))).toEqual([]);
@@ -105,12 +101,12 @@ describe("onboarding default skills", () => {
         steps: z.array(z.object({ id: z.string(), status: z.string() })),
       })
       .parse(
-        value(
+        (
           await new Onboarding().call("onboarding.defaults", {
             dataDir,
             network: false,
-          }),
-        ),
+          })
+        ).unwrap(),
       );
     const skillPath = path.join(dataDir, "skills", "mcporter", "SKILL.md");
 
@@ -127,12 +123,12 @@ describe("onboarding default skills", () => {
     let result: unknown;
     try {
       process.chdir(dataDir);
-      result = value(
+      result = (
         await new Onboarding().call("onboarding.defaults", {
           dataDir: path.join(dataDir, "data"),
           network: false,
-        }),
-      );
+        })
+      ).unwrap();
     } finally {
       process.chdir(originalCwd);
     }

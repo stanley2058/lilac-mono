@@ -22,14 +22,6 @@ import {
 export { parsePatchResult } from "./apply-patch";
 export type { PatchHunk };
 
-function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  const select = result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => adaptToolResultToHost(Result.err(error)),
-  });
-  return select();
-}
-
 function resolvePath(baseDir: string, p: string): string {
   return path.isAbsolute(p) ? p : path.resolve(baseDir, p);
 }
@@ -105,22 +97,20 @@ async function captureApplyPatchOperation<T>(params: {
   ).mapError((error) =>
     projectCapturedRuntimeError(error, `Opaque apply_patch ${params.operation} failure`),
   );
-  return captured.match<() => ResultType<T, ApplyPatchOperationError | ApplyPatchCancelled>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => {
-      const cause = preserveToolPanic(error);
-      if (params.signal?.aborted) {
-        return Result.err(new ApplyPatchCancelled({ cause, message: "patch was cancelled" }));
-      }
-      return Result.err(
-        new ApplyPatchOperationError({
-          operation: params.operation,
-          cause,
-          message: opaqueErrorMessage(cause, `patch failed while ${params.operation}`),
-        }),
-      );
-    },
-  })();
+  if (captured.isErr()) {
+    const cause = preserveToolPanic(captured.error);
+    if (params.signal?.aborted) {
+      return Result.err(new ApplyPatchCancelled({ cause, message: "patch was cancelled" }));
+    }
+    return Result.err(
+      new ApplyPatchOperationError({
+        operation: params.operation,
+        cause,
+        message: opaqueErrorMessage(cause, `patch failed while ${params.operation}`),
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 async function runHostOperation<T>(params: {
@@ -394,7 +384,7 @@ async function assertAllowed(
   if (!isDeniedPath(resolvedPath, denyAbs)) {
     const canonicalPath = await canonicalizeApplyPatchPath(host, resolvedPath);
     const allowed = canonicalPath.map((value) => !isDeniedPath(value, denyAbs));
-    const allowedValue = allowed.match({ ok: (value) => value, err: () => null });
+    const allowedValue = allowed.unwrapOr(null);
     if (allowedValue === null) return canonicalPath.map(() => undefined);
     if (allowedValue) return Result.ok();
   }
@@ -638,19 +628,14 @@ export async function applyHunksResult(
 ): Promise<ResultType<string, ApplyPatchError>> {
   const host = options?.host ?? nodeFileSystemHost;
   const initialCancellation = checkApplyPatchCancellation(options?.signal);
-  const initialCancellationError = initialCancellation.match({
-    ok: () => null,
-    err: (error) => error,
-  });
-  if (initialCancellationError) return Result.err(initialCancellationError);
+  if (initialCancellation.isErr()) return Result.err(initialCancellation.error);
   const baseResolved = path.resolve(expandTilde(baseDir, host.homeDir));
   const denyAbs: string[] = [];
   for (const deniedPath of options?.denyPaths ?? []) {
     const resolvedPath = path.resolve(expandTilde(deniedPath, host.homeDir));
     const canonical = await canonicalizeApplyPatchPath(host, resolvedPath);
-    const canonicalError = canonical.match({ ok: () => null, err: (error) => error });
-    if (canonicalError) return Result.err(canonicalError);
-    const canonicalPath = selectResultValue(canonical);
+    if (canonical.isErr()) return Result.err(canonical.error);
+    const canonicalPath = adaptToolResultToHost(canonical);
     denyAbs.push(resolvedPath);
     if (canonicalPath !== resolvedPath) denyAbs.push(canonicalPath);
   }

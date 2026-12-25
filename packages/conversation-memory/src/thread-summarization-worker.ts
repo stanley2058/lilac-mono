@@ -157,17 +157,14 @@ async function runJob(request: ThreadSummarizationWorkerRequest): Promise<void> 
       surfaceStore?.close();
     }),
   );
-  operation.match({
-    ok: () => () => undefined,
-    err: (error) => () => {
-      logger.error("conversation thread summarization worker job failed", {
-        jobId: request.id,
-        durationMs: Date.now() - startedAt,
-        ...formatTaggedErrorForLog(error),
-      });
-      respond({ id: request.id, ok: false, error: error.message });
-    },
-  })();
+  if (operation.isErr()) {
+    logger.error("conversation thread summarization worker job failed", {
+      jobId: request.id,
+      durationMs: Date.now() - startedAt,
+      ...formatTaggedErrorForLog(operation.error),
+    });
+    respond({ id: request.id, ok: false, error: operation.error.message });
+  }
 }
 
 startWorkerMemoryWatchdog({

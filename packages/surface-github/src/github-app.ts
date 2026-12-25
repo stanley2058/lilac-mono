@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -27,22 +28,16 @@ async function captureGithubAppFs<T, E>(
   run: () => Promise<T>,
   mapError: <Cause>(cause: Cause) => E,
 ): Promise<ResultType<T, E>> {
-  const captured = (
-    await Result.tryPromise({
-      try: run,
-      catch: captureError,
-    })
-  ).match<
-    | { readonly kind: "success"; readonly value: T }
-    | { readonly kind: "failure"; readonly failure: Error }
-  >({
-    ok: (value) => ({ kind: "success", value }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
+  const captured = await Result.tryPromise({
+    try: run,
+    catch: captureError,
   });
-  if (captured.kind === "success") return Result.ok(captured.value);
-  const cause = captured.failure;
-  if (Panic.is(cause)) throw cause;
-  return Result.err(mapError(cause));
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (Panic.is(cause)) throw cause;
+    return Result.err(mapError(cause));
+  }
+  return Result.ok(captured.value);
 }
 
 export function decodeGithubAppSecret(
@@ -109,13 +104,7 @@ export async function readGithubAppSecretResult(
 }
 
 export async function readGithubAppSecret(dataDir: string): Promise<GithubAppSecret | null> {
-  const read = await readGithubAppSecretResult(dataDir);
-  return read.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  return adaptToolResultToHost(await readGithubAppSecretResult(dataDir));
 }
 
 export async function writeGithubAppSecret(params: {

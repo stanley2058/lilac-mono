@@ -1,16 +1,14 @@
 import { createRealCoreBusFixture } from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
-import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import { createWorkflowTestBlobStore } from "../../../../packages/workflow/tests/workflow-test-blob-store";
 import { afterEach, describe, expect, it } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { Result, type Result as ResultType } from "better-result";
+import { Result } from "better-result";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import type { ToolSet } from "ai";
 import { AiSdkPiAgent, type AiSdkPiAgentOptions } from "@stanley2058/lilac-agent";
-import type { ServerToolResult } from "@stanley2058/lilac-plugin-runtime";
 import { parseCoreConfigV1ToUniversal, toDurableResolvedModelPlan } from "@stanley2058/lilac-utils";
 import {
   createLilacBus,
@@ -61,20 +59,6 @@ import type { RequestContext, ServerTool } from "@stanley2058/lilac-surface-cont
 import { SqliteAgentRunJournal } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { createCoreRequestDelivery } from "@stanley2058/lilac-request-delivery";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
-
-function serverToolValue<T>(result: ServerToolResult<T>): T {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw new Error(error.message);
-    },
-  })();
-}
-
-function resultValue<T, E>(result: ResultType<T, E>): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
 
 const TEST_SURFACE_PROTOCOL_RESOLVER: SurfaceProtocolResolver = {
   resolve: (platform) =>
@@ -532,14 +516,14 @@ describe("unified workflow integration", () => {
     try {
       await projector.start();
       await tool.init();
-      serverToolValue(
+      (
         await tool.call(
           "workflow.definition.save",
           { scope: "project", name: "integration-audit", source: source() },
           { context },
-        ),
-      );
-      serverToolValue(
+        )
+      ).unwrap();
+      (
         await tool.call(
           "workflow.definition.validate",
           {
@@ -548,9 +532,9 @@ describe("unified workflow integration", () => {
             args: { target: "src", token: "super-secret-value" },
           },
           { context },
-        ),
-      );
-      const triggered = serverToolValue(
+        )
+      ).unwrap();
+      const triggered = (
         await tool.call(
           "workflow.run.trigger",
           {
@@ -560,10 +544,10 @@ describe("unified workflow integration", () => {
             progress: { requestOrigin: true },
           },
           { context },
-        ),
-      );
+        )
+      ).unwrap();
       const { runId } = z.object({ runId: z.string() }).parse(triggered);
-      expect(workflowStoreValue(store.getRun(runId))?.state).toBe("queued");
+      expect(store.getRun(runId).unwrap()?.state).toBe("queued");
       expect(adapter.contents[0]?.actions?.map((action) => action.label)).toEqual([
         "Pause",
         "Cancel",
@@ -571,16 +555,14 @@ describe("unified workflow integration", () => {
       expect(JSON.stringify(adapter.contents)).not.toContain("super-secret-value");
       await engine.start();
       expect(
-        ["queued", "running", "succeeded"].includes(
-          workflowStoreValue(store.getRun(runId))?.state ?? "",
-        ),
+        ["queued", "running", "succeeded"].includes(store.getRun(runId).unwrap()?.state ?? ""),
       ).toBe(true);
-      await waitFor(() => workflowStoreValue(store.getRun(runId))?.state === "succeeded");
+      await waitFor(() => store.getRun(runId).unwrap()?.state === "succeeded");
       await waitFor(() =>
         adapter.contents.some((content) => content.text?.includes("**Succeeded**")),
       );
-      const run = workflowStoreValue(store.getRun(runId));
-      const operations = workflowStoreValue(store.listOperations(runId));
+      const run = store.getRun(runId).unwrap();
+      const operations = store.listOperations(runId).unwrap();
       const agentOperation = operations.find((operation) => operation.kind === "agent");
       expect(run).toMatchObject({
         result: "integration result",
@@ -668,14 +650,14 @@ describe("unified workflow integration", () => {
     });
     await tool.init();
     await firstProjector.start();
-    serverToolValue(
+    (
       await tool.call(
         "workflow.definition.save",
         { scope: "project", name: "integration-audit", source: source() },
         { context },
-      ),
-    );
-    const triggered = serverToolValue(
+      )
+    ).unwrap();
+    const triggered = (
       await tool.call(
         "workflow.run.trigger",
         {
@@ -684,10 +666,10 @@ describe("unified workflow integration", () => {
           args: { target: "restart", token: "restart-secret" },
         },
         { context },
-      ),
-    );
+      )
+    ).unwrap();
     const { runId } = z.object({ runId: z.string() }).parse(triggered);
-    const firstBinding = workflowStoreValue(store.getSurfaceBinding(runId))?.messageRef;
+    const firstBinding = store.getSurfaceBinding(runId).unwrap()?.messageRef;
     const dispatchStarted = Promise.withResolvers<void>();
     const firstEngine = new WorkflowEngine({
       bus,
@@ -713,12 +695,13 @@ describe("unified workflow integration", () => {
     try {
       await firstEngine.start();
       await waitFor(
-        () => workflowStoreValue(store.listOperations(runId, { state: "dispatched" })).length === 1,
+        () => store.listOperations(runId, { state: "dispatched" }).unwrap().length === 1,
       );
       await dispatchStarted.promise;
-      const persistedRequestId = workflowStoreValue(store.listOperations(runId)).find(
-        (operation) => operation.kind === "agent",
-      )?.requestId;
+      const persistedRequestId = store
+        .listOperations(runId)
+        .unwrap()
+        .find((operation) => operation.kind === "agent")?.requestId;
       if (!persistedRequestId) throw new Error("active operation did not persist its request ID");
       await firstEngine.stop();
       await firstProjector.stop();
@@ -734,7 +717,7 @@ describe("unified workflow integration", () => {
         minEditIntervalMs: 0,
       });
       await restartedProjector.start();
-      expect(workflowStoreValue(store.getSurfaceBinding(runId))?.messageRef).toEqual(firstBinding);
+      expect(store.getSurfaceBinding(runId).unwrap()?.messageRef).toEqual(firstBinding);
       expect(adapter.sends).toBe(1);
       let reconciled = false;
       restartedEngine = new WorkflowEngine({
@@ -752,17 +735,19 @@ describe("unified workflow integration", () => {
         },
       });
       await restartedEngine.start();
-      await waitFor(() => workflowStoreValue(store.getRun(runId))?.state === "succeeded");
+      await waitFor(() => store.getRun(runId).unwrap()?.state === "succeeded");
       await waitFor(() =>
         adapter.contents.some((content) => content.text?.includes("**Succeeded**")),
       );
       expect(reconciled).toBe(true);
       expect(
-        workflowStoreValue(store.listOperations(runId))
+        store
+          .listOperations(runId)
+          .unwrap()
           .map((operation) => operation.kind)
           .sort(),
       ).toEqual(["agent", "phase"]);
-      expect(workflowStoreValue(store.getRun(runId))?.result).toBe("recovered result");
+      expect(store.getRun(runId).unwrap()?.result).toBe("recovered result");
       expect(JSON.stringify(adapter.contents)).not.toContain("restart-secret");
       await restartedEngine.stop();
       await restartedProjector.stop();
@@ -853,17 +838,17 @@ describe("unified workflow integration", () => {
             session_id: sessionId,
             request_client: "unknown" as const,
           };
-          resultValue(
-            requestDelivery.store.prepare({
+          requestDelivery.store
+            .prepare({
               requestDeliveryId,
               requestId,
               envelope: { headers, data },
               inputHandles: [],
               createdAt: 100,
-            }),
-          );
-          const accepted = resultValue(
-            requestDelivery.store.accept({
+            })
+            .unwrap();
+          const accepted = requestDelivery.store
+            .accept({
               requestDeliveryId,
               work: {
                 requestDeliveryId,
@@ -875,8 +860,8 @@ describe("unified workflow integration", () => {
               },
               inputReferences: [],
               acceptedAt: 100,
-            }),
-          ).record;
+            })
+            .unwrap().record;
           expect(
             workflowStore.claimWorkflowRequest({
               requestId,
@@ -885,20 +870,20 @@ describe("unified workflow integration", () => {
               now: 70_000,
             }),
           ).toBe(true);
-          const handle = resultValue(
-            journal.openRun({
+          const handle = journal
+            .openRun({
               requestDeliveryId: accepted.requestDeliveryId,
               requestId: accepted.requestId,
               sessionId: accepted.work.sessionId,
-            }),
-          );
-          resultValue(
-            journal.writeCheckpoint(handle, {
+            })
+            .unwrap();
+          journal
+            .writeCheckpoint(handle, {
               version: 1,
               messages: [{ role: "user", content: "durable workflow child checkpoint" }],
               retainedRequestDeliveries: [],
-            }),
-          );
+            })
+            .unwrap();
           persisted.resolve({ requestDeliveryId, requestId, sessionId, ...workflow });
           return okResultForTest();
         },
@@ -933,14 +918,14 @@ describe("unified workflow integration", () => {
     let pluginManager: CoreToolPluginManager | null = null;
     try {
       await tool.init();
-      serverToolValue(
+      (
         await tool.call(
           "workflow.definition.save",
           { scope: "project", name: "integration-audit", source: source() },
           { context },
-        ),
-      );
-      const triggered = serverToolValue(
+        )
+      ).unwrap();
+      const triggered = (
         await tool.call(
           "workflow.run.trigger",
           {
@@ -949,15 +934,13 @@ describe("unified workflow integration", () => {
             args: { target: "agent WAL restart", token: "workflow-wal-secret" },
           },
           { context },
-        ),
-      );
+        )
+      ).unwrap();
       const { runId } = z.object({ runId: z.string() }).parse(triggered);
       await firstEngine.start();
       const child = await persisted.promise;
-      expect(workflowStoreValue(workflowStore.getRun(runId))?.state).toBe("running");
-      expect(
-        workflowStoreValue(workflowStore.listOperations(runId, { state: "dispatched" })),
-      ).toHaveLength(1);
+      expect(workflowStore.getRun(runId).unwrap()?.state).toBe("running");
+      expect(workflowStore.listOperations(runId, { state: "dispatched" }).unwrap()).toHaveLength(1);
 
       await firstEngine.stop();
       await tool.destroy();
@@ -972,7 +955,7 @@ describe("unified workflow integration", () => {
       workflowStore.releaseClaimsOfEndedProcess();
       requestDelivery = createCoreRequestDelivery({ dbPath: requestDbPath, blobStore });
       journal = new SqliteAgentRunJournal({ dbPath: requestDbPath });
-      const loaded = resultValue(journal.loadRecoveryHeads());
+      const loaded = journal.loadRecoveryHeads().unwrap();
       expect(loaded.heads).toHaveLength(1);
       expect(loaded.heads[0]).toMatchObject({
         state: "active",
@@ -990,7 +973,7 @@ describe("unified workflow integration", () => {
       expect([...joined.heads.keys()]).toEqual([child.requestDeliveryId]);
 
       pluginManager = createCoreToolPluginManager({ runtime: { config }, dataDir });
-      resultValue(await pluginManager.init());
+      (await pluginManager.init()).unwrap();
       let modelCalls = 0;
       const recoveredPrompts: string[] = [];
       let runnerPanic: Error | null = null;
@@ -1021,12 +1004,12 @@ describe("unified workflow integration", () => {
           }),
       });
       let resumedDeliveries = 0;
-      const recovery = resultValue(
+      const recovery = (
         await requestDelivery.coordinator.recoverAccepted((record) => {
           resumedDeliveries += 1;
           return runner!.resumeAcceptedDelivery(record, joined.heads.get(record.requestDeliveryId));
-        }),
-      );
+        })
+      ).unwrap();
       expect(recovery).toMatchObject({ resumed: 1, terminalized: 0, failures: [] });
       expect(resumedDeliveries).toBe(1);
 
@@ -1040,7 +1023,7 @@ describe("unified workflow integration", () => {
         now: () => 60_101,
       });
       await restartedEngine.start();
-      await waitFor(() => workflowStoreValue(workflowStore.getRun(runId))?.claimedAt === 60_101);
+      await waitFor(() => workflowStore.getRun(runId).unwrap()?.claimedAt === 60_101);
       runner.activate();
       await runner.waitForIdle();
       expect(runnerPanic).toBeNull();
@@ -1053,7 +1036,7 @@ describe("unified workflow integration", () => {
         { requestId: child.requestId, recorded: true },
       ]);
       expect(
-        resultValue(workflowStore.getWorkflowRequestTerminalReceipt(child.requestId)),
+        workflowStore.getWorkflowRequestTerminalReceipt(child.requestId).unwrap(),
       ).toMatchObject({
         requestId: child.requestId,
         dispatchEpoch: child.dispatchEpoch,
@@ -1061,10 +1044,10 @@ describe("unified workflow integration", () => {
         output: "recovered workflow child",
       });
       await waitFor(() => {
-        const state = workflowStoreValue(workflowStore.getRun(runId))?.state;
+        const state = workflowStore.getRun(runId).unwrap()?.state;
         return state === "succeeded" || state === "failed" || state === "cancelled";
       });
-      expect(workflowStoreValue(workflowStore.getRun(runId))).toMatchObject({
+      expect(workflowStore.getRun(runId).unwrap()).toMatchObject({
         state: "succeeded",
       });
       await runner.waitForIdle();
@@ -1072,17 +1055,13 @@ describe("unified workflow integration", () => {
       expect(recoveredPrompts).toHaveLength(1);
       expect(recoveredPrompts[0]).toContain("durable workflow child checkpoint");
       expect(recoveredPrompts[0]).not.toContain("Inspect agent WAL restart");
-      expect(workflowStoreValue(workflowStore.getRun(runId))?.result).toBe(
-        "recovered workflow child",
-      );
-      const operations = workflowStoreValue(workflowStore.listOperations(runId));
+      expect(workflowStore.getRun(runId).unwrap()?.result).toBe("recovered workflow child");
+      const operations = workflowStore.listOperations(runId).unwrap();
       expect(operations.filter((operation) => operation.kind === "agent")).toMatchObject([
         { state: "succeeded", requestId: child.requestId, output: "recovered workflow child" },
       ]);
-      expect(resultValue(requestDelivery.store.load(child.requestDeliveryId)).state).toBe(
-        "terminal",
-      );
-      expect(resultValue(journal.loadRecoveryHeads()).heads).toEqual([]);
+      expect(requestDelivery.store.load(child.requestDeliveryId).unwrap().state).toBe("terminal");
+      expect(journal.loadRecoveryHeads().unwrap().heads).toEqual([]);
       expect(
         raw.messages.filter(
           (message) =>

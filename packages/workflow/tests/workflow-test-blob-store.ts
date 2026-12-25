@@ -8,12 +8,7 @@ import type { WorkflowArtifactReference } from "../src/workflow-domain";
 
 export async function createWorkflowTestBlobStore(): Promise<BlobStore> {
   const created = await createMemoryBlobStore();
-  return created.match({
-    ok: (store) => store,
-    err: (error) => {
-      throw error;
-    },
-  });
+  return created.unwrap();
 }
 
 export function workflowArtifactReferenceForTest(

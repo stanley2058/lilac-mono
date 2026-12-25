@@ -53,10 +53,7 @@ function parseBooleanish(value: string | undefined): boolean | undefined {
 }
 
 function findWorkspaceRootSafe(startDir: string): string | undefined {
-  return findWorkspaceRootResult(startDir).match({
-    ok: (value) => value,
-    err: () => undefined,
-  });
+  return findWorkspaceRootResult(startDir).unwrapOr(undefined);
 }
 
 function readBuildInfoFile(cwd: string): BuildInfo | null {

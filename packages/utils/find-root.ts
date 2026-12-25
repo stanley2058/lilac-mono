@@ -43,10 +43,7 @@ export function findWorkspaceRootResult(
 
     if (fs.existsSync(pkgJsonPath)) {
       const inspected = hasWorkspacesFieldResult(pkgJsonPath);
-      const hasWorkspaces = inspected.match({
-        ok: (value) => value,
-        err: () => false,
-      });
+      const hasWorkspaces = inspected.unwrapOr(false);
       if (hasWorkspaces) return Result.ok(dir);
     }
 

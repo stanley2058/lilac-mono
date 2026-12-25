@@ -2,7 +2,7 @@ import { NoNativeCache } from "@stanley2058/lilac-client";
 import { Panic, Result, TaggedError } from "better-result";
 import { createTuiAuth, OPERATOR_URL } from "./auth.ts";
 import { captureTuiException, rethrowTuiDefect } from "./fatal.ts";
-import { createTuiSession, type TuiSession, type TuiRequestError } from "./session.ts";
+import { createTuiSession } from "./session.ts";
 
 export class TuiCliError extends TaggedError("TuiCliError")<{ message: string }> {}
 export type TuiCliOptions = { kind: "run" | "help" | "version" };
@@ -33,16 +33,12 @@ async function run(): Promise<Result<void, TuiCliError>> {
       (error) => new TuiCliError({ message: error.message }),
     );
     const created = await createTuiSession(OPERATOR_URL, auth, new NoNativeCache());
-    const selected = created.match<{ session: TuiSession } | { error: TuiRequestError }>({
-      ok: (session) => ({ session }),
-      err: (error) => ({ error }),
-    });
-    if ("error" in selected) {
+    if (created.isErr()) {
       await auth.logout();
       auth.dispose();
-      return Result.err(new TuiCliError({ message: selected.error.message }));
+      return Result.err(new TuiCliError({ message: created.error.message }));
     }
-    const session = selected.session;
+    const session = created.value;
     await runTuiWithCleanup(
       async () => {
         const { runTui } = await import("./app.tsx");
@@ -55,19 +51,16 @@ async function run(): Promise<Result<void, TuiCliError>> {
 }
 
 export async function main(args = process.argv.slice(2)): Promise<number> {
-  const parsed = parseTuiArgs(args).match<{ options: TuiCliOptions } | { error: TuiCliError }>({
-    ok: (options) => ({ options }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in parsed) {
+  const parsed = parseTuiArgs(args);
+  if (parsed.isErr()) {
     process.stderr.write(`${parsed.error.message}\n`);
     return 1;
   }
-  if (parsed.options.kind === "help") {
+  if (parsed.value.kind === "help") {
     process.stdout.write(TUI_HELP);
     return 0;
   }
-  if (parsed.options.kind === "version") {
+  if (parsed.value.kind === "version") {
     process.stdout.write(`lilac-tui ${process.env.LILAC_TUI_VERSION || "development"}\n`);
     return 0;
   }
@@ -99,15 +92,13 @@ export async function runTuiHost(
   report: (message: string) => void,
 ): Promise<number> {
   const attempted = await Result.tryPromise({ try: operation, catch: captureTuiException });
-  const outcome = attempted.match({
-    ok: (code) => ({ code, failed: false }),
-    err: () => ({ code: 1, failed: true }),
-  });
-  if (outcome.failed)
+  if (attempted.isErr()) {
     report(
       "Lilac terminal client stopped because of an internal error. Reconnect with lilac-tui. Error details were withheld to protect credentials.",
     );
-  return outcome.code;
+    return 1;
+  }
+  return attempted.value;
 }
 
 if (import.meta.main)

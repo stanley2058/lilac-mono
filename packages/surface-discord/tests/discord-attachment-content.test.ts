@@ -306,12 +306,7 @@ describe("Discord request attachment blob composition", () => {
       ],
     });
 
-    const value = prepared.match({
-      ok: (result) => result,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const value = prepared.unwrap();
     expect(value.messages).toEqual([
       {
         role: "user",
@@ -358,12 +353,7 @@ describe("Discord request attachment blob composition", () => {
       ],
     });
 
-    const value = prepared.match({
-      ok: (result) => result,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const value = prepared.unwrap();
     expect(value.messages).toEqual([
       {
         role: "user",

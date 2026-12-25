@@ -257,14 +257,13 @@ export class AiSdkAgentAdapter<TOOLS extends ToolSet = ToolSet> implements Agent
                 toolSearch.projectResult,
               )
             : Result.ok(0);
-          const executionOutcome = resultOutcome(execution);
-          if (!executionOutcome.ok) return signalExternalToolCallHost(executionOutcome.error);
+          if (execution.isErr()) return signalExternalToolCallHost(execution.error);
           const recoverFromLength = turn.finishReason === "length" && !lengthRecoveryAttempted;
           if (recoverFromLength) lengthRecoveryAttempted = true;
           return await host.finishBoundary({
             finishReason: turn.finishReason,
             modelInputMessages: turn.modelInputMessages,
-            executedToolCallCount: executionOutcome.value,
+            executedToolCallCount: execution.value,
             naturallyRequiresContinuation: hasLocalTools || hasCompletedToolExchange,
             ...(recoverFromLength ? { continuationMessage: lengthRecoveryContinueMessage() } : {}),
           });

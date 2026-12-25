@@ -96,18 +96,16 @@ async function captureRestrictedBashOperation<T>(params: {
   ).mapError((error) =>
     projectCapturedRuntimeError(error, `Opaque restricted Bash ${params.operation} failure`),
   );
-  return captured.match<() => ResultType<T, RestrictedBashOperationError>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => {
-      const cause = preserveToolPanic(error);
-      return Result.err(
-        new RestrictedBashOperationError({
-          cause,
-          message: opaqueErrorMessage(cause, `Restricted Bash failed while ${params.operation}`),
-        }),
-      );
-    },
-  })();
+  if (captured.isErr()) {
+    const cause = preserveToolPanic(captured.error);
+    return Result.err(
+      new RestrictedBashOperationError({
+        cause,
+        message: opaqueErrorMessage(cause, `Restricted Bash failed while ${params.operation}`),
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 function captureRestrictedBashSync<T>(params: {
@@ -117,18 +115,16 @@ function captureRestrictedBashSync<T>(params: {
   const captured = Result.try({ try: params.run, catch: captureRuntimeError }).mapError((error) =>
     projectCapturedRuntimeError(error, `Opaque restricted Bash ${params.operation} failure`),
   );
-  return captured.match<() => ResultType<T, RestrictedBashOperationError>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => {
-      const cause = preserveToolPanic(error);
-      return Result.err(
-        new RestrictedBashOperationError({
-          cause,
-          message: opaqueErrorMessage(cause, `Restricted Bash failed while ${params.operation}`),
-        }),
-      );
-    },
-  })();
+  if (captured.isErr()) {
+    const cause = preserveToolPanic(captured.error);
+    return Result.err(
+      new RestrictedBashOperationError({
+        cause,
+        message: opaqueErrorMessage(cause, `Restricted Bash failed while ${params.operation}`),
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 function signalRestrictedBashFailure(message: string): never {
@@ -302,9 +298,8 @@ class RestrictedReadFs implements IFileSystem {
   async exists(pathName: string) {
     if (this.denyOutsideMount && normalizeVirtualPath(pathName) !== "/") return false;
     const readable = await captureRestrictedHostPromise(() => this.assertReadable(pathName));
-    const readError = readable.match({ ok: () => null, err: (error) => error });
-    if (readError) {
-      const cause = preserveToolPanic(readError);
+    if (readable.isErr()) {
+      const cause = preserveToolPanic(readable.error);
       const message = opaqueErrorMessage(cause, "Restricted path is unavailable");
       if (message.startsWith("Access denied in restricted mode:")) return false;
       signalRestrictedBashFailure(message);
@@ -539,23 +534,21 @@ function decodeRestrictedJson(
   }).mapError((captured) =>
     projectCapturedRuntimeError(captured, "Opaque restricted Bash JSON parse failure"),
   );
-  return decoded.match<() => ResultType<ToolClientJsonValue, NestedToolsCommandFailure>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => {
-      const cause = preserveToolPanic(error);
-      return Result.err(
-        new NestedToolsCommandFailure({
-          failure: createNestedToolsFailure({
-            kind: "usage",
-            code: "INVALID_JSON",
-            message: opaqueErrorMessage(cause, "Invalid JSON input"),
-            retryable: false,
-          }),
+  if (decoded.isErr()) {
+    const cause = preserveToolPanic(decoded.error);
+    return Result.err(
+      new NestedToolsCommandFailure({
+        failure: createNestedToolsFailure({
+          kind: "usage",
+          code: "INVALID_JSON",
           message: opaqueErrorMessage(cause, "Invalid JSON input"),
+          retryable: false,
         }),
-      );
-    },
-  })();
+        message: opaqueErrorMessage(cause, "Invalid JSON input"),
+      }),
+    );
+  }
+  return Result.ok(decoded.value);
 }
 
 function decodeNestedToolInput(
@@ -1312,23 +1305,21 @@ export async function executeRestrictedBash(
     clearTimeout(timeout);
     options.abortSignal?.removeEventListener("abort", abortListener);
   });
-  return executed.match<() => BashToolOutput>({
-    err: (error) => () => {
-      const executionError = toRestrictedTerminationError(termination, wallClockTimeoutMs) ?? {
-        type: "exception" as const,
-        code: "execution_failed" as const,
-        phase: "unknown" as const,
-        message: error.message,
-      };
-      return {
-        stdout: "",
-        stderr: error.message,
-        exitCode: -1,
-        executionError,
-      };
-    },
-    ok: (value) => () => value,
-  })();
+  if (executed.isErr()) {
+    const executionError = toRestrictedTerminationError(termination, wallClockTimeoutMs) ?? {
+      type: "exception" as const,
+      code: "execution_failed" as const,
+      phase: "unknown" as const,
+      message: executed.error.message,
+    };
+    return {
+      stdout: "",
+      stderr: executed.error.message,
+      exitCode: -1,
+      executionError,
+    };
+  }
+  return executed.value;
 }
 
 export type RestrictedBackgroundLaunch =

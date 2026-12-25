@@ -18,7 +18,10 @@ import {
 } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { safeRuntimeErrorText } from "@stanley2058/lilac-utils/runtime-error-format";
-import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
+import {
+  adaptToolResultToHost,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import {
   buildHeartbeatRequestMessages,
@@ -28,7 +31,6 @@ import {
   resolveHeartbeatModelOverride,
 } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
-import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 import { computeNextCronAtMs } from "@stanley2058/lilac-workflow/cron";
 
 type TimerHandle = ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>;
@@ -302,7 +304,7 @@ export async function startHeartbeatServiceResult(params: {
     outstandingHeartbeatRequestIds.add(requestId);
     let published = false;
     await (async () => {
-      adaptEventPublishResultToHost(
+      adaptToolResultToHost(
         await params.bus.publish(lilacEventTypes.CmdRequestMessage, data, {
           headers: {
             request_id: requestId,
@@ -516,11 +518,8 @@ export async function startHeartbeatServiceResult(params: {
         ),
       };
     }
-    const lifecycleStopError = lifecycleStop.value.match({
-      err: (error) => error,
-      ok: () => null,
-    });
-    if (lifecycleStopError) return { kind: "result", result: Result.err(lifecycleStopError) };
+    const captured = lifecycleStop.value;
+    if (captured.isErr()) return { kind: "result", result: Result.err(captured.error) };
     if (tickSettled.status === "rejected") {
       return {
         kind: "result",

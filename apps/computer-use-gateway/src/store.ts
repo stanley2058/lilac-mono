@@ -41,10 +41,9 @@ export class RunnerStore {
         catch: () => storageFailure("io", "Cannot initialize computer lifecycle database"),
       });
       const initialized = setup.andThen((result) => result);
-      const error = initialized.match({ ok: () => null, err: (value) => value });
-      if (error) {
+      if (initialized.isErr()) {
         db.close();
-        return Result.err(error);
+        return Result.err(initialized.error);
       }
       return Result.ok(new RunnerStore(db));
     });

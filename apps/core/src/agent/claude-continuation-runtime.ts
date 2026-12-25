@@ -411,7 +411,7 @@ export function createClaudeContinuationRuntime<
         const persistedState = Result.try({
           try: () => store.getAttempt(attemptKey)?.state ?? null,
           catch: () => null,
-        }).match({ ok: (state) => state, err: () => null });
+        }).unwrapOr(null);
         if (persistedState !== "succeeded") {
           if (persistedState === "active") {
             recordAttemptOutcome(isCancellationRequested() ? "cancelled" : "failed");

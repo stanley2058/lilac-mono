@@ -172,72 +172,61 @@ function nonEmptyStrings(values: readonly string[]): string[] {
   return values.filter((value) => value.length > 0);
 }
 
-function continuePersisted<T, U>(
-  result: ResultType<T, PersistedDataError>,
-  onOk: (value: T) => ResultType<U, PersistedDataError>,
-): ResultType<U, PersistedDataError> {
-  const continuation = result.match<() => ResultType<U, PersistedDataError>>({
-    err: (error) => () => Result.err(error),
-    ok: (value) => () => onOk(value),
-  });
-  return continuation();
-}
-
 export function decodeConversationThreadStringArray(
   input: ConversationThreadStringArrayCodecInput,
 ): ResultType<DecodedPersistedValue<string[]>, PersistedDataError> {
   const versionResult = decodeSummaryVersion(input.version, input.recordId);
-  return continuePersisted(versionResult, (version) => {
-    if (input.raw === null) {
-      if (input.field === "topics_json") {
-        return Result.err(
-          corrupt({
-            field: input.field,
-            version,
-            issueCode: "missing-required-field",
-            recordId: input.recordId,
-          }),
-        );
-      }
-      return Result.ok<DecodedPersistedValue<string[]>>({
-        value: [],
-        provenance: "missing-defaulted",
-      });
-    }
-    if (typeof input.raw !== "string") {
+  if (versionResult.isErr()) return Result.err(versionResult.error);
+  const version = versionResult.value;
+  if (input.raw === null) {
+    if (input.field === "topics_json") {
       return Result.err(
         corrupt({
           field: input.field,
           version,
-          issueCode: "invalid-string-array",
+          issueCode: "missing-required-field",
           recordId: input.recordId,
         }),
       );
     }
-    const parsed = parseJson({
-      raw: input.raw,
+    return Result.ok<DecodedPersistedValue<string[]>>({
+      value: [],
+      provenance: "missing-defaulted",
+    });
+  }
+  if (typeof input.raw !== "string") {
+    return Result.err(
+      corrupt({
+        field: input.field,
+        version,
+        issueCode: "invalid-string-array",
+        recordId: input.recordId,
+      }),
+    );
+  }
+  const parsed = parseJson({
+    raw: input.raw,
+    field: input.field,
+    version,
+    recordId: input.recordId,
+  });
+  if (parsed.isErr()) return Result.err(parsed.error);
+  const parsedValue = parsed.value;
+  const decoded = stringArraySchema.safeParse(parsedValue);
+  if (decoded.success) {
+    return Result.ok<DecodedPersistedValue<string[]>>({
+      value: nonEmptyStrings(decoded.data),
+      provenance: "current",
+    });
+  }
+  return Result.err(
+    corrupt({
       field: input.field,
       version,
+      issueCode: Array.isArray(parsedValue) ? "mixed-string-array" : "invalid-string-array",
       recordId: input.recordId,
-    });
-    return continuePersisted(parsed, (parsedValue) => {
-      const decoded = stringArraySchema.safeParse(parsedValue);
-      if (decoded.success) {
-        return Result.ok<DecodedPersistedValue<string[]>>({
-          value: nonEmptyStrings(decoded.data),
-          provenance: "current",
-        });
-      }
-      return Result.err(
-        corrupt({
-          field: input.field,
-          version,
-          issueCode: Array.isArray(parsedValue) ? "mixed-string-array" : "invalid-string-array",
-          recordId: input.recordId,
-        }),
-      );
-    });
-  });
+    }),
+  );
 }
 
 export function decodeConversationThreadImportance(
@@ -272,59 +261,59 @@ export function decodeConversationThreadAboutness(
   input: ConversationThreadAboutnessCodecInput,
 ): ResultType<DecodedPersistedValue<ConversationThreadAboutness>, PersistedDataError> {
   const versionResult = decodeSummaryVersion(input.version, input.recordId);
-  return continuePersisted(versionResult, (version) => {
-    const empty: ConversationThreadAboutness = {
-      domains: [],
-      situations: [],
-      complaintTargets: [],
-      entities: [],
-      userWouldAskForThisAs: [],
-    };
-    if (input.raw === null) {
-      return Result.ok<DecodedPersistedValue<ConversationThreadAboutness>>({
-        value: empty,
-        provenance: "missing-defaulted",
-      });
-    }
-    if (typeof input.raw !== "string") {
-      return Result.err(
-        corrupt({
-          field: "aboutness_json",
-          version,
-          issueCode: "invalid-aboutness",
-          recordId: input.recordId,
-        }),
-      );
-    }
-    const parsed = parseJson({
-      raw: input.raw,
-      field: "aboutness_json",
-      version,
-      recordId: input.recordId,
+  if (versionResult.isErr()) return Result.err(versionResult.error);
+  const version = versionResult.value;
+  const empty: ConversationThreadAboutness = {
+    domains: [],
+    situations: [],
+    complaintTargets: [],
+    entities: [],
+    userWouldAskForThisAs: [],
+  };
+  if (input.raw === null) {
+    return Result.ok<DecodedPersistedValue<ConversationThreadAboutness>>({
+      value: empty,
+      provenance: "missing-defaulted",
     });
-    return continuePersisted(parsed, (parsedValue) => {
-      const decoded = aboutnessSchema.safeParse(parsedValue);
-      if (!decoded.success) {
-        return Result.err(
-          corrupt({
-            field: "aboutness_json",
-            version,
-            issueCode: "invalid-aboutness",
-            recordId: input.recordId,
-          }),
-        );
-      }
-      return Result.ok<DecodedPersistedValue<ConversationThreadAboutness>>({
-        value: {
-          domains: nonEmptyStrings(decoded.data.domains),
-          situations: nonEmptyStrings(decoded.data.situations),
-          complaintTargets: nonEmptyStrings(decoded.data.complaintTargets),
-          entities: nonEmptyStrings(decoded.data.entities),
-          userWouldAskForThisAs: nonEmptyStrings(decoded.data.userWouldAskForThisAs),
-        },
-        provenance: "current",
-      });
-    });
+  }
+  if (typeof input.raw !== "string") {
+    return Result.err(
+      corrupt({
+        field: "aboutness_json",
+        version,
+        issueCode: "invalid-aboutness",
+        recordId: input.recordId,
+      }),
+    );
+  }
+  const parsed = parseJson({
+    raw: input.raw,
+    field: "aboutness_json",
+    version,
+    recordId: input.recordId,
+  });
+  if (parsed.isErr()) return Result.err(parsed.error);
+  const parsedValue = parsed.value;
+  const decoded = aboutnessSchema.safeParse(parsedValue);
+  if (!decoded.success) {
+    return Result.err(
+      corrupt({
+        field: "aboutness_json",
+        version,
+        issueCode: "invalid-aboutness",
+        recordId: input.recordId,
+      }),
+    );
+  }
+  return Result.ok<DecodedPersistedValue<ConversationThreadAboutness>>({
+    value: {
+      domains: nonEmptyStrings(decoded.data.domains),
+      situations: nonEmptyStrings(decoded.data.situations),
+      complaintTargets: nonEmptyStrings(decoded.data.complaintTargets),
+      entities: nonEmptyStrings(decoded.data.entities),
+      userWouldAskForThisAs: nonEmptyStrings(decoded.data.userWouldAskForThisAs),
+    },
+    provenance: "current",
   });
 }
 

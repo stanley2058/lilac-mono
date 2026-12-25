@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
 import {
@@ -244,35 +245,6 @@ export class DiscoveryCloseError extends TaggedError("DiscoveryCloseError")<{
 export type DiscoverySearchError = DiscoverySearchInputError | DiscoverySearchOperationError;
 
 type DiscoveryTimeInputError = DiscoverySearchInputError;
-
-function adaptDiscoverySearchInputResultToHost<T>(
-  result: ResultType<T, DiscoverySearchInputError>,
-): T {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
-}
-
-function adaptDiscoverySearchResultToHost<T>(result: ResultType<T, DiscoverySearchError>): T {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
-}
-
-function adaptDiscoveryCloseResultToHost(result: ResultType<void, DiscoveryCloseError>): void {
-  result.match({
-    ok: () => () => undefined,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
-}
 
 const RELATIVE_DURATION_RE = /^(?:\d+(?:ms|s|m|h|d|w))+$/u;
 const RELATIVE_DURATION_PART_RE = /(\d+)(ms|s|m|h|d|w)/gu;
@@ -1313,24 +1285,20 @@ export class DiscoveryService {
       try: () => this.store.close(),
       catch: (cause) => captureError(cause, "Discovery search failed"),
     });
-    const outcome = closed.match<
-      { readonly kind: "success" } | { readonly kind: "failure"; readonly cause: unknown }
-    >({
-      ok: () => ({ kind: "success" }),
-      err: ({ cause }) => ({ kind: "failure", cause }),
-    });
-    if (outcome.kind === "success") return Result.ok();
-    rethrowPanic(outcome.cause);
-    return Result.err(
-      new DiscoveryCloseError({
-        cause: opaqueErrorCause(outcome.cause, "Opaque discovery close failure"),
-        message: "Failed to close discovery storage",
-      }),
-    );
+    if (closed.isErr()) {
+      rethrowPanic(closed.error.cause);
+      return Result.err(
+        new DiscoveryCloseError({
+          cause: opaqueErrorCause(closed.error.cause, "Opaque discovery close failure"),
+          message: "Failed to close discovery storage",
+        }),
+      );
+    }
+    return Result.ok();
   }
 
   close(): void {
-    adaptDiscoveryCloseResultToHost(this.closeResult());
+    adaptToolResultToHost(this.closeResult());
   }
 
   private async getConfig(): Promise<CoreConfig | null> {
@@ -1969,34 +1937,30 @@ export class DiscoveryService {
       try: () => pending,
       catch: (cause) => captureError(cause, "Discovery search failed"),
     });
-    const outcome = searched.match<
-      | { readonly kind: "success"; readonly value: DiscoverySearchResult }
-      | { readonly kind: "failure"; readonly cause: Error }
-    >({
-      ok: (value) => ({ kind: "success", value }),
-      err: ({ cause }) => ({ kind: "failure", cause }),
-    });
-    if (outcome.kind === "success") return Result.ok(outcome.value);
-    if (isPanic(outcome.cause)) {
-      await pending;
+    if (searched.isErr()) {
+      if (isPanic(searched.error.cause)) {
+        await pending;
+        return Result.err(
+          new DiscoverySearchOperationError({
+            cause: opaqueErrorCause(searched.error.cause, "Opaque discovery search failure"),
+            message: "Discovery search failed",
+          }),
+        );
+      }
+      if (DiscoverySearchInputError.is(searched.error.cause))
+        return Result.err(searched.error.cause);
       return Result.err(
         new DiscoverySearchOperationError({
-          cause: opaqueErrorCause(outcome.cause, "Opaque discovery search failure"),
+          cause: opaqueErrorCause(searched.error.cause, "Opaque discovery search failure"),
           message: "Discovery search failed",
         }),
       );
     }
-    if (DiscoverySearchInputError.is(outcome.cause)) return Result.err(outcome.cause);
-    return Result.err(
-      new DiscoverySearchOperationError({
-        cause: opaqueErrorCause(outcome.cause, "Opaque discovery search failure"),
-        message: "Discovery search failed",
-      }),
-    );
+    return Result.ok(searched.value);
   }
 
   async search(input: DiscoverySearchInput): Promise<DiscoverySearchResult> {
-    return adaptDiscoverySearchResultToHost(await this.searchResult(input));
+    return adaptToolResultToHost(await this.searchResult(input));
   }
 
   private async searchDocuments(params: DocumentSearch): Promise<IndexedDocumentRow[]> {
@@ -2017,7 +1981,7 @@ export class DiscoveryService {
 
   private async searchOperation(input: DiscoverySearchInput): Promise<DiscoverySearchResult> {
     const parsedQuery = parseTextSearchQuery(input.query);
-    const query = adaptDiscoverySearchInputResultToHost(
+    const query = adaptToolResultToHost(
       parsedQuery
         ? Result.ok(parsedQuery)
         : Result.err(
@@ -2037,12 +2001,12 @@ export class DiscoveryService {
     const surrounding = clampNonNegativeInt(input.surrounding, 1, DISCOVERY_SURROUNDING_MAX);
     const limit = clampPositiveInt(input.limit, 10, DISCOVERY_LIMIT_MAX);
     const verbose = input.verbose ?? false;
-    adaptDiscoverySearchInputResultToHost(resolveTimeWindow(input, Date.now()));
+    adaptToolResultToHost(resolveTimeWindow(input, Date.now()));
     const candidateLimit = Math.min(500, Math.max(limit * 8, 50));
 
     await this.syncAllSources();
     const nowMs = Date.now();
-    const window = adaptDiscoverySearchInputResultToHost(resolveTimeWindow(input, nowMs));
+    const window = adaptToolResultToHost(resolveTimeWindow(input, nowMs));
     const cfg = await this.getConfig();
 
     const rows = await this.searchDocuments({

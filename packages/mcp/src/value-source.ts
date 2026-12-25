@@ -78,49 +78,45 @@ export function resolveJsonPointer(
     const rawSegment = rawSegments[segmentIndex];
     if (rawSegment === undefined) return Result.ok(current);
     const decodedSegment = decodeJsonPointerSegment(rawSegment);
-    const continueSegment = decodedSegment.match<
-      () => ResultType<JsonValue, McpValueResolutionError>
-    >({
-      err: (error) => () => Result.err(error),
-      ok: (segment) => () => {
-        if (Array.isArray(current)) {
-          if (!/^(0|[1-9][0-9]*)$/.test(segment)) {
-            return Result.err(
-              new McpValueResolutionError({
-                message: `JSON pointer segment ${quoteJsonPointerSegment(segment)} is not an array index`,
-              }),
-            );
-          }
-          const index = Number(segment);
-          const value = current[index];
-          if (index >= current.length || value === undefined) {
-            return Result.err(
-              new McpValueResolutionError({
-                message: `JSON pointer array index ${segment} is out of bounds`,
-              }),
-            );
-          }
-          return resolveAt(value, segmentIndex + 1);
-        }
-        if (isRecord(current)) {
-          const value = current[segment];
-          if (!Object.hasOwn(current, segment) || value === undefined) {
-            return Result.err(
-              new McpValueResolutionError({
-                message: `JSON pointer segment ${quoteJsonPointerSegment(segment)} does not exist`,
-              }),
-            );
-          }
-          return resolveAt(value, segmentIndex + 1);
-        }
+    if (decodedSegment.isErr()) {
+      return Result.err(decodedSegment.error);
+    }
+    const segment = decodedSegment.value;
+    if (Array.isArray(current)) {
+      if (!/^(0|[1-9][0-9]*)$/.test(segment)) {
         return Result.err(
           new McpValueResolutionError({
-            message: `JSON pointer segment ${quoteJsonPointerSegment(segment)} has no parent object`,
+            message: `JSON pointer segment ${quoteJsonPointerSegment(segment)} is not an array index`,
           }),
         );
-      },
-    });
-    return continueSegment();
+      }
+      const index = Number(segment);
+      const value = current[index];
+      if (index >= current.length || value === undefined) {
+        return Result.err(
+          new McpValueResolutionError({
+            message: `JSON pointer array index ${segment} is out of bounds`,
+          }),
+        );
+      }
+      return resolveAt(value, segmentIndex + 1);
+    }
+    if (isRecord(current)) {
+      const value = current[segment];
+      if (!Object.hasOwn(current, segment) || value === undefined) {
+        return Result.err(
+          new McpValueResolutionError({
+            message: `JSON pointer segment ${quoteJsonPointerSegment(segment)} does not exist`,
+          }),
+        );
+      }
+      return resolveAt(value, segmentIndex + 1);
+    }
+    return Result.err(
+      new McpValueResolutionError({
+        message: `JSON pointer segment ${quoteJsonPointerSegment(segment)} has no parent object`,
+      }),
+    );
   };
   return resolveAt(document, 0);
 }

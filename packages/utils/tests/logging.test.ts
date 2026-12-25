@@ -24,32 +24,6 @@ class NullWriteStream {
   }
 }
 
-type Deferred<T> = {
-  readonly promise: Promise<T>;
-  readonly resolve: (value: T) => void;
-  readonly reject: (cause: unknown) => void;
-};
-
-function createDeferred<T>(): Deferred<T> {
-  let resolvePromise: ((value: T) => void) | undefined;
-  let rejectPromise: ((cause: unknown) => void) | undefined;
-  const promise = new Promise<T>((resolve, reject) => {
-    resolvePromise = resolve;
-    rejectPromise = reject;
-  });
-  return {
-    promise,
-    resolve(value) {
-      if (!resolvePromise) throw new Error("Deferred resolve unavailable");
-      resolvePromise(value);
-    },
-    reject(cause) {
-      if (!rejectPromise) throw new Error("Deferred reject unavailable");
-      rejectPromise(cause);
-    },
-  };
-}
-
 type FetchCall = {
   readonly url: string;
   readonly init?: Parameters<typeof fetch>[1];
@@ -122,7 +96,7 @@ async function withMockFetch<T>(
   fn: (harness: FetchHarness) => Promise<T>,
 ): Promise<T> {
   const calls: FetchCall[] = [];
-  const callWaiters = new Map<number, Deferred<FetchCall>>();
+  const callWaiters = new Map<number, PromiseWithResolvers<FetchCall>>();
   const globals = globalThis as unknown as { fetch: typeof fetch };
   const originalFetch = globals.fetch;
 
@@ -139,7 +113,7 @@ async function withMockFetch<T>(
     waitForCall(index) {
       const existing = calls[index];
       if (existing) return Promise.resolve(existing);
-      const waiter = callWaiters.get(index) ?? createDeferred<FetchCall>();
+      const waiter = callWaiters.get(index) ?? Promise.withResolvers<FetchCall>();
       callWaiters.set(index, waiter);
       return waiter.promise;
     },
@@ -434,7 +408,7 @@ describe("logging", () => {
   it("shares one stream, permits one in-flight request, and never evicts its active batch", async () => {
     await withEnv(openObserveEnv(), async () => {
       await withCapturedStderr(async () => {
-        const firstResponse = createDeferred<Response>();
+        const firstResponse = Promise.withResolvers<Response>();
         const before = getOpenObserveDiagnostics();
         await withMockFetch(
           (_call, index) =>
@@ -473,7 +447,7 @@ describe("logging", () => {
   it("bounds a stalled stream at 2000 records and evicts the oldest pending records", async () => {
     await withEnv(openObserveEnv(), async () => {
       await withCapturedStderr(async () => {
-        const firstResponse = createDeferred<Response>();
+        const firstResponse = Promise.withResolvers<Response>();
         const before = getOpenObserveDiagnostics();
         await withMockFetch(
           (_call, index) =>
@@ -512,7 +486,7 @@ describe("logging", () => {
   it("enforces retained bytes, record bytes, and batch count and byte limits", async () => {
     await withEnv(openObserveEnv(), async () => {
       await withCapturedStderr(async () => {
-        const firstResponse = createDeferred<Response>();
+        const firstResponse = Promise.withResolvers<Response>();
         const before = getOpenObserveDiagnostics();
         await withMockFetch(
           (_call, index) =>
@@ -556,7 +530,7 @@ describe("logging", () => {
     await withEnv(openObserveEnv(), async () => {
       await withCapturedStderr(async () => {
         await withControlledTimers(async (timers) => {
-          const aborted = createDeferred<void>();
+          const aborted = Promise.withResolvers<void>();
           const before = getOpenObserveDiagnostics();
           await withMockFetch(
             (call, index) => {
@@ -599,8 +573,8 @@ describe("logging", () => {
     await withEnv(openObserveEnv(), async () => {
       await withCapturedStderr(async () => {
         await withControlledTimers(async (timers) => {
-          const firstResponse = createDeferred<Response>();
-          const aborted = createDeferred<void>();
+          const firstResponse = Promise.withResolvers<Response>();
+          const aborted = Promise.withResolvers<void>();
           const before = getOpenObserveDiagnostics();
           await withMockFetch(
             (call, index) => {

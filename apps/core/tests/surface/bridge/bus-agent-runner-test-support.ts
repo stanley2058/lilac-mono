@@ -180,11 +180,6 @@ export async function startScriptedRunner({
   };
 }
 
-export function transcriptResultValue<T, E>(result: ResultType<T, E>): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-
 export function level1TestTool(execute: () => unknown) {
   return tool({
     inputSchema: jsonSchema<Record<string, never>>({
@@ -429,7 +424,7 @@ export async function panicCommand(dataDir: string): Promise<CustomCommandManage
     "utf8",
   );
   const customCommands = new CustomCommandManager(dataDir);
-  transcriptResultValue(await customCommands.init());
+  (await customCommands.init()).unwrap();
   return customCommands;
 }
 
@@ -685,20 +680,6 @@ export function createInMemoryRawBus(
   return raw;
 }
 
-export function deferred<T>() {
-  let resolvePromise: (value: T) => void = () => {
-    throw new Error("deferred promise was not initialized");
-  };
-  let rejectPromise: (reason?: unknown) => void = () => {
-    throw new Error("deferred promise was not initialized");
-  };
-  const promise = new Promise<T>((resolve, reject) => {
-    resolvePromise = resolve;
-    rejectPromise = reject;
-  });
-  return { promise, resolve: resolvePromise, reject: rejectPromise };
-}
-
 export type ProductionPathOutput = {
   readonly messageId: string;
   readonly parts: SurfaceOutputPart[];
@@ -759,7 +740,7 @@ export class ProductionPathDiscordAdapter extends SurfaceAdapterTestBase {
     this.outputSequence += 1;
     const messageId = `output-${this.outputSequence}`;
     const parts: SurfaceOutputPart[] = [];
-    const finished = deferred<void>();
+    const finished = Promise.withResolvers<void>();
     let outputMessage: SurfaceMessage | null = null;
     let visibleText = "";
     const ensureOutputMessage = (): SurfaceMessage => {
@@ -895,8 +876,8 @@ export async function observeRequestLifecycle(
   bus: ReturnType<typeof createLilacBus>,
   requestId: string,
 ) {
-  const terminal = deferred<"resolved" | "cancelled" | "failed">();
-  const first = deferred<string>();
+  const terminal = Promise.withResolvers<"resolved" | "cancelled" | "failed">();
+  const first = Promise.withResolvers<string>();
   const states: string[] = [];
   const details: Array<string | undefined> = [];
   const subscriptionResult = await bus.subscribeTopic(
@@ -940,7 +921,7 @@ export async function observeResponseAfterOutputRelay(
   bus: ReturnType<typeof createLilacBus>,
   requestId: string,
 ) {
-  const relayed = deferred<void>();
+  const relayed = Promise.withResolvers<void>();
   let outputSubscription: {
     stop(): Promise<ResultType<void, EventDeliveryStopFailed>>;
   } | null = null;
@@ -1006,9 +987,9 @@ export async function publishRunnerRequest(input: {
     {
       requestDeliveryId,
       queue: input.queue ?? "prompt",
-      messages: transcriptResultValue(
-        projectStoredMessagesV1(input.messages ?? [{ role: "user", content: input.text }]),
-      ),
+      messages: projectStoredMessagesV1(
+        input.messages ?? [{ role: "user", content: input.text }],
+      ).unwrap(),
       ...(input.modelOverride ? { modelOverride: input.modelOverride } : {}),
       ...(input.corePrimaryLineage ? { corePrimaryLineage: input.corePrimaryLineage } : {}),
       ...(input.raw === undefined ? {} : { raw: input.raw }),
@@ -1094,7 +1075,7 @@ export function admitPrimarySurface(
   messageId: string,
   canonicalMessages: readonly (ModelMessage | StoredMessageV1)[],
 ) {
-  const storedMessages = transcriptResultValue(projectStoredMessagesV1(canonicalMessages));
+  const storedMessages = projectStoredMessagesV1(canonicalMessages).unwrap();
   store.admitCoreSurfaceProjection({
     requestClient: "discord",
     surfaceId: `discord:${sessionId}`,
@@ -1104,7 +1085,7 @@ export function admitPrimarySurface(
     canonicalMessages: storedMessages,
     sourceFacts: {
       segmentMessageIds: [messageId],
-      segmentDigest: transcriptResultValue(hashCanonicalStoredMessagesV2(storedMessages)).hash,
+      segmentDigest: hashCanonicalStoredMessagesV2(storedMessages).unwrap().hash,
     },
     ownedBlobs: [],
   });

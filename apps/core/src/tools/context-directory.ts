@@ -87,10 +87,7 @@ export function parseTimeCursor(
 }
 
 function allowedDiscordChannel(config: CoreConfig, scope: DiscordChannelScope) {
-  return shouldAllowDiscordChannel({ cfg: config, ...scope }).match({
-    ok: (allowed) => allowed,
-    err: () => false,
-  });
+  return shouldAllowDiscordChannel({ cfg: config, ...scope }).unwrapOr(false);
 }
 
 /** Orders ids the way the cursor compares them, so a page boundary neither skips nor repeats. */

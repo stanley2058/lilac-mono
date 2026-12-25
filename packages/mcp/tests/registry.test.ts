@@ -26,7 +26,6 @@ import {
 import {
   configSnapshot,
   createTestRegistry,
-  deferred,
   FakeClientFactory,
   FakeMcpClient,
   httpDefinition,
@@ -201,9 +200,9 @@ describe("McpRegistry startup and discovery", () => {
   });
 
   it("reads the configured path and attempts every server in parallel", async () => {
-    const firstGate = deferred<McpRegistryClient>();
-    const secondGate = deferred<McpRegistryClient>();
-    const bothStarted = deferred<void>();
+    const firstGate = Promise.withResolvers<McpRegistryClient>();
+    const secondGate = Promise.withResolvers<McpRegistryClient>();
+    const bothStarted = Promise.withResolvers<void>();
     const started: string[] = [];
     const readPaths: string[] = [];
     const first = new FakeMcpClient();
@@ -709,7 +708,7 @@ describe("McpRegistry startup and discovery", () => {
   });
 
   it("keeps native HTTP available when the optional inbound SSE stream is unavailable", async () => {
-    const inboundError = deferred<unknown>();
+    const inboundError = Promise.withResolvers<unknown>();
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -788,9 +787,9 @@ describe("McpRegistry startup and discovery", () => {
   });
 
   it("retires native HTTP when an established session expires on the inbound stream", async () => {
-    const sessionGetStarted = deferred<void>();
-    const releaseSessionGet = deferred<void>();
-    const sessionExpiredError = deferred<unknown>();
+    const sessionGetStarted = Promise.withResolvers<void>();
+    const releaseSessionGet = Promise.withResolvers<void>();
+    const sessionExpiredError = Promise.withResolvers<unknown>();
     const sessionId = "native-http-session";
     const server = Bun.serve({
       hostname: "127.0.0.1",
@@ -1265,8 +1264,8 @@ describe("McpRegistry startup and discovery", () => {
 
   it("returns after discovery failure when once-only client cleanup hangs", async () => {
     const secret = "do-not-leak";
-    const closeStarted = deferred<void>();
-    const hangingClose = deferred<void>();
+    const closeStarted = Promise.withResolvers<void>();
+    const hangingClose = Promise.withResolvers<void>();
     const client = new FakeMcpClient({
       first: { tools: [], nextCursor: secret },
       [secret]: { tools: [], nextCursor: secret },
@@ -1323,8 +1322,8 @@ describe("McpRegistry startup and discovery", () => {
   });
 
   it("applies one fixed deadline across connection and paginated discovery", async () => {
-    const secondPageStarted = deferred<void>();
-    const never = deferred<never>();
+    const secondPageStarted = Promise.withResolvers<void>();
+    const never = Promise.withResolvers<never>();
     let deadlineCallback: (() => void) | undefined;
     const client = new FakeMcpClient({ first: { tools: [], nextCursor: "next" } });
     client.listTools = async (options) => {
@@ -1362,11 +1361,11 @@ describe("McpRegistry startup and discovery", () => {
   });
 
   it("bounds createMCPClient and closes an exposed stalled transport", async () => {
-    const createStarted = deferred<void>();
-    const never = deferred<McpRegistryClient>();
+    const createStarted = Promise.withResolvers<void>();
+    const never = Promise.withResolvers<McpRegistryClient>();
     let deadlineCallback: (() => void) | undefined;
     let transportCloseCount = 0;
-    const hangingClose = deferred<void>();
+    const hangingClose = Promise.withResolvers<void>();
     const transport: MCPTransport = {
       start: async () => undefined,
       send: async () => undefined,
@@ -1405,9 +1404,9 @@ describe("McpRegistry startup and discovery", () => {
 
   it("reports a detached transport cleanup Panic with exact identity", async () => {
     const panic = new Panic({ message: "transport cleanup invariant failed" });
-    const fatalObserved = deferred<Error>();
-    const createStarted = deferred<void>();
-    const never = deferred<McpRegistryClient>();
+    const fatalObserved = Promise.withResolvers<Error>();
+    const createStarted = Promise.withResolvers<void>();
+    const never = Promise.withResolvers<McpRegistryClient>();
     let deadlineCallback: (() => void) | undefined;
     const transport: MCPTransport = {
       start: async () => undefined,
@@ -1443,10 +1442,10 @@ describe("McpRegistry startup and discovery", () => {
   });
 
   it("closes a client that is created after the deadline exactly once", async () => {
-    const createGate = deferred<McpRegistryClient>();
-    const createStarted = deferred<void>();
-    const closeStarted = deferred<void>();
-    const hangingClose = deferred<void>();
+    const createGate = Promise.withResolvers<McpRegistryClient>();
+    const createStarted = Promise.withResolvers<void>();
+    const closeStarted = Promise.withResolvers<void>();
+    const hangingClose = Promise.withResolvers<void>();
     let deadlineCallback: (() => void) | undefined;
     const lateClient = new FakeMcpClient();
     lateClient.close = async () => {
@@ -1490,9 +1489,9 @@ describe("McpRegistry startup and discovery", () => {
   });
 
   it("bounds hanging shutdown cleanup and completes the lifecycle", async () => {
-    const closeStarted = deferred<void>();
-    const hangingClose = deferred<void>();
-    let captureDeadline: ReturnType<typeof deferred<() => void>> | undefined;
+    const closeStarted = Promise.withResolvers<void>();
+    const hangingClose = Promise.withResolvers<void>();
+    let captureDeadline: PromiseWithResolvers<() => void> | undefined;
     const client = new FakeMcpClient();
     client.close = async () => {
       client.closeCount += 1;
@@ -1514,7 +1513,7 @@ describe("McpRegistry startup and discovery", () => {
     );
     await registry.init();
 
-    captureDeadline = deferred<() => void>();
+    captureDeadline = Promise.withResolvers<() => void>();
     const shuttingDown = registry.shutdown();
     await closeStarted.promise;
     const deadlineCallback = await captureDeadline.promise;
@@ -1971,9 +1970,9 @@ describe("McpRegistry reload and terminal failures", () => {
   });
 
   it("bounds a hanging unavailable-client close before retrying", async () => {
-    const closeStarted = deferred<void>();
-    const hangingClose = deferred<void>();
-    let captureDeadline: ReturnType<typeof deferred<() => void>> | undefined;
+    const closeStarted = Promise.withResolvers<void>();
+    const hangingClose = Promise.withResolvers<void>();
+    let captureDeadline: PromiseWithResolvers<() => void> | undefined;
     let firstConfig: MCPClientConfig | undefined;
     let createCount = 0;
     const first = new FakeMcpClient({ first: { tools: [mcpToolDefinition("before")] } });
@@ -2007,7 +2006,7 @@ describe("McpRegistry reload and terminal failures", () => {
     firstConfig?.onUncaughtError?.(new Error("connection lost"));
     await closeStarted.promise;
 
-    captureDeadline = deferred<() => void>();
+    captureDeadline = Promise.withResolvers<() => void>();
     const reloading = reloadRegistry(registry, "retry");
     const deadlineCallback = await captureDeadline.promise;
     deadlineCallback();

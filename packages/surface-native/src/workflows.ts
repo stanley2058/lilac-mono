@@ -202,9 +202,7 @@ export class NativeWorkflows {
   private threadAccess(actorId: string, owner: boolean, run: WorkflowRun) {
     const threadId = runThreadId(run);
     if (!threadId) return owner ? ("none" as const) : ("hidden" as const);
-    const thread = this.options.native
-      .getThread(actorId, threadId)
-      .match({ ok: (value) => value, err: () => undefined });
+    const thread = this.options.native.getThread(actorId, threadId).unwrapOr(undefined);
     if (thread) return { id: thread.id, title: thread.title, editable: thread.capabilities.edit };
     // A deleted conversation must not hide a run that may still be spending resources.
     const gone = this.options.native

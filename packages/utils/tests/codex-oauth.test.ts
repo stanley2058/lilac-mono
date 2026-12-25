@@ -52,17 +52,6 @@ function expectPortReleased(port: number): void {
   void probe.stop(true);
 }
 
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-} {
-  let resolve = (_value: T) => {};
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 function secretFileOperations(
   overrides: Partial<CodexSecretFileOperations> = {},
 ): CodexSecretFileOperations {
@@ -514,8 +503,8 @@ describe("Codex OAuth login", () => {
   });
 
   it("aborts a deferred exchange and never writes tokens after close", async () => {
-    const response = deferred<Response>();
-    const fetchStarted = deferred<void>();
+    const response = Promise.withResolvers<Response>();
+    const fetchStarted = Promise.withResolvers<void>();
     const writes: CodexOAuthTokens[] = [];
     let signal: AbortSignal | undefined;
     const login = await startCodexOAuthLogin({
@@ -550,8 +539,8 @@ describe("Codex OAuth login", () => {
   });
 
   it("waits for an active token write before close resolves", async () => {
-    const writeStarted = deferred<void>();
-    const releaseWrite = deferred<void>();
+    const writeStarted = Promise.withResolvers<void>();
+    const releaseWrite = Promise.withResolvers<void>();
     const writes: CodexOAuthTokens[] = [];
     const login = await startCodexOAuthLogin({
       callbackServer: "disabled",
@@ -581,7 +570,7 @@ describe("Codex OAuth login", () => {
   });
 
   it("allows only one exchange to run and rejects duplicates after completion", async () => {
-    const response = deferred<Response>();
+    const response = Promise.withResolvers<Response>();
     const login = await startCodexOAuthLogin({
       callbackServer: "disabled",
       fetch: async () => response.promise,

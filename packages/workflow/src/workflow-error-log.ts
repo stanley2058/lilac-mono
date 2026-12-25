@@ -13,7 +13,7 @@ export function formatWorkflowErrorForLog(
     try: () => (TaggedError.is(error) ? formatTaggedErrorForLog(error) : null),
     catch: () => null,
   });
-  const projection = formatted.match({ ok: (value) => value, err: () => null });
+  const projection = formatted.unwrapOr(null);
   if (projection) return projection;
   return {
     errorMessage: redactErrorTextForLog(opaqueErrorMessage(error, "Unknown workflow failure")),

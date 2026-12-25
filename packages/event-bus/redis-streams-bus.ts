@@ -134,7 +134,7 @@ function isClosedRedisConnectionFailure(failure: RedisStreamsFailure): boolean {
   return Result.try({
     try: () => error.name === "Error" && error.message === "Connection is closed.",
     catch: () => false,
-  }).match({ ok: (closed) => closed, err: () => false });
+  }).unwrapOr(false);
 }
 
 const XADD_WITH_EXPIRY_SCRIPT = `
@@ -1083,29 +1083,24 @@ export class RedisStreamsBus implements RawBus {
     trigger: "parked" | "subscription_start",
   ): Promise<void> {
     const inspected = await captureRedisPendingSummary(this.redis, streamKey, group);
-    const report = inspected.match<() => void>({
-      err: (error) => () => {
-        this.logger.warn("event_bus.pending_inspection_failed", {
-          topic,
-          group,
-          trigger,
-          ...formatTaggedErrorForLog(error),
-        });
-      },
-      ok:
-        ({ count: pendingCount, oldestIdleMs }) =>
-        () => {
-          if (pendingCount === 0) return;
-          this.logger.warn("event_bus.pending_entries", {
-            topic,
-            group,
-            trigger,
-            pendingCount,
-            oldestPendingIdleMs: oldestIdleMs,
-          });
-        },
-    });
-    report();
+    if (inspected.isErr()) {
+      this.logger.warn("event_bus.pending_inspection_failed", {
+        topic,
+        group,
+        trigger,
+        ...formatTaggedErrorForLog(inspected.error),
+      });
+    } else {
+      const { count: pendingCount, oldestIdleMs } = inspected.value;
+      if (pendingCount === 0) return;
+      this.logger.warn("event_bus.pending_entries", {
+        topic,
+        group,
+        trigger,
+        pendingCount,
+        oldestPendingIdleMs: oldestIdleMs,
+      });
+    }
   }
 
   private scheduleAcknowledgedTrim(topic: Topic, streamKey: string): void {

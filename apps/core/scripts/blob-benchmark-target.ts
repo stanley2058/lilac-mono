@@ -70,7 +70,7 @@ function captureConfigReadFailure(cause: unknown): ConfigReadFailureSettlement {
       try: (): Panic | undefined => (Panic.is(cause) ? cause : undefined),
       catch: () => undefined,
     });
-    const panic = inspected.match({ ok: (value) => value, err: () => undefined });
+    const panic = inspected.unwrapOr(undefined);
     return panic === undefined ? { kind: "ordinary" } : { kind: "panic", panic };
   };
 }
@@ -132,24 +132,18 @@ export async function loadBlobBenchmarkTargetConfig(input: {
     catch: captureConfigReadFailure,
   });
   const settled = captured.mapError((settle) => settle());
-  const source = settled.match<() => ResultType<string, BlobBenchmarkConfigReadFailed>>({
-    ok: (value) => () => Result.ok(value),
-    err: (failure) => () => {
-      if (failure.kind === "panic") preserveToolPanic(failure.panic);
-      return Result.err(
-        new BlobBenchmarkConfigReadFailed({
-          message: `Failed to read Core config from ${input.configPath}`,
-        }),
-      );
-    },
-  })();
+  if (settled.isErr()) {
+    if (settled.error.kind === "panic") preserveToolPanic(settled.error.panic);
+    return Result.err(
+      new BlobBenchmarkConfigReadFailed({
+        message: `Failed to read Core config from ${input.configPath}`,
+      }),
+    );
+  }
 
-  return source
-    .andThen((text) =>
-      decodeCoreConfigYaml(text)
-        .andThen(decodeCoreConfig)
-        .mapError((error) => configInvalid(error.message)),
-    )
+  return decodeCoreConfigYaml(settled.value)
+    .andThen(decodeCoreConfig)
+    .mapError((error) => configInvalid(error.message))
     .andThen((coreConfig) =>
       resolveBlobBenchmarkTarget(coreConfig, input.dataDir).map((target) => ({
         coreConfig,

@@ -367,13 +367,14 @@ export function cloneQueuedMessage(
   operation: "queue" | "deliver",
 ): ModelMessage {
   const cloned = cloneQueuedMessageValue(message);
-  const outcome = resultOutcome(cloned);
-  if (outcome.ok) return outcome.value;
-  return signalAgentStateHost(
-    new AgentStateTransitionFailed({
-      message: `Cannot ${operation} steering message: messages must be safely cloneable (${outcome.error.message})`,
-    }),
-  );
+  if (cloned.isErr()) {
+    return signalAgentStateHost(
+      new AgentStateTransitionFailed({
+        message: `Cannot ${operation} steering message: messages must be safely cloneable (${cloned.error.message})`,
+      }),
+    );
+  }
+  return cloned.value;
 }
 
 export function cloneAssistantMessage(message: AssistantModelMessage): AssistantModelMessage {
@@ -686,12 +687,12 @@ export function recoveryToolOutput(value: unknown): ToolResultOutput {
       };
     }
   }
-  const serialized = resultOutcome(
-    captureAgentOperation(() => JSON.stringify(value) ?? String(value)),
-  );
-  if (serialized.ok) return { type: "text", value: serialized.value };
-  rethrowAgentPanic(serialized.error);
-  return { type: "text", value: String(value) };
+  const serialized = captureAgentOperation(() => JSON.stringify(value) ?? String(value));
+  if (serialized.isErr()) {
+    rethrowAgentPanic(serialized.error);
+    return { type: "text", value: String(value) };
+  }
+  return { type: "text", value: serialized.value };
 }
 
 export function truncateToLastValidBoundary(messages: ModelMessage[]): {

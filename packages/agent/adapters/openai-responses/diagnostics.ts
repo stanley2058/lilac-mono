@@ -2,7 +2,6 @@ import { createLogger } from "@stanley2058/lilac-utils/logging";
 import { redactErrorTextForLog } from "@stanley2058/lilac-utils/tagged-error-log";
 import { createLlmWireDebugTrace } from "@stanley2058/lilac-utils/llm-wire-debug";
 import { captureAgentOperation, rethrowAgentPanic } from "../../failure-adapters";
-import { resultOutcome } from "../../agent-runtime-support";
 
 export type ResponsesDiagnosticFields = Readonly<
   Record<string, string | number | boolean | undefined>
@@ -39,14 +38,14 @@ export function createResponsesDiagnostics(
           typeof value === "string" ? redactErrorTextForLog(value) : value,
         ]),
       );
-      const logged = resultOutcome(captureAgentOperation(() => write(level, event, redacted)));
-      if (!logged.ok) rethrowAgentPanic(logged.error);
+      const logged = captureAgentOperation(() => write(level, event, redacted));
+      if (logged.isErr()) rethrowAgentPanic(logged.error);
     },
     wire(event, payload, details) {
-      const logged = resultOutcome(
-        captureAgentOperation(() => trace.write(event, payload, { ...fields, ...details })),
+      const logged = captureAgentOperation(() =>
+        trace.write(event, payload, { ...fields, ...details }),
       );
-      if (!logged.ok) rethrowAgentPanic(logged.error);
+      if (logged.isErr()) rethrowAgentPanic(logged.error);
     },
     flush: () => trace.flush(),
   });

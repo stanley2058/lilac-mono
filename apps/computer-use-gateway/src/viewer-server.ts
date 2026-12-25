@@ -19,18 +19,13 @@ export function createComputerGatewayServer(lifecycle: ComputerLifecycle, bearer
       const generation = decodeViewerGeneration(url.searchParams.get("generation"));
       if (!session || !generation) return new Response("Invalid viewer request", { status: 400 });
       if (relays.size >= 64) return new Response("Viewer capacity exceeded", { status: 503 });
-      const container = lifecycle
-        .viewerContainer(session, generation)
-        .match({ ok: (value) => value, err: () => null });
+      const container = lifecycle.viewerContainer(session, generation).unwrapOr(null);
       if (!container) return new Response("Desktop unavailable", { status: 404 });
       const allowed = () =>
         lifecycle
           .viewerContainer(session, generation)
           .match({ ok: (id) => id === container, err: () => false });
-      const relay = createDockerViewerRelay(container, allowed).match({
-        ok: (value) => value,
-        err: () => null,
-      });
+      const relay = createDockerViewerRelay(container, allowed).unwrapOr(null);
       if (!relay) return new Response("Desktop unavailable", { status: 503 });
       relays.add(relay);
       relay.whenClosed(() => relays.delete(relay));

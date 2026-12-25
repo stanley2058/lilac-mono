@@ -4,7 +4,6 @@ import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { FileSystem, fzfFileSearch, type ReadFileOptions } from "@stanley2058/lilac-fs";
-import type { Result as ResultType } from "better-result";
 
 import {
   applyHunksResult,
@@ -119,15 +118,6 @@ function local(root = tree) {
   return new FileSystem(root, { denyPaths });
 }
 
-function unwrap<T, E>(result: ResultType<T, E>): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
 // Bun on macOS names `lstat` in a failed `fs.promises.realpath`; Node, and Bun on Linux, name
 // `realpath`, as the runner does.
 function sameRealpathSyscall<T>(value: T): T {
@@ -177,9 +167,9 @@ describe("remote filesystem parity", () => {
         for (const options of readCases) {
           const input = { path: file, ...options };
           const expected = await local().readFile(input);
-          const actual = unwrap(
-            await remoteReadTextFile({ host: HOST, cwd: tree, input, denyPaths }),
-          );
+          const actual = (
+            await remoteReadTextFile({ host: HOST, cwd: tree, input, denyPaths })
+          ).unwrap();
           expect({ file, options, result: sameRealpathSyscall(actual) }).toEqual({
             file,
             options,
@@ -205,9 +195,9 @@ describe("remote filesystem parity", () => {
       ];
       for (const input of cases) {
         const expected = await local().readFileBytes({ path: input.filePath, ...input });
-        const actual = unwrap(
-          await remoteReadFileBytes({ host: HOST, cwd: tree, denyPaths, ...input }),
-        );
+        const actual = (
+          await remoteReadFileBytes({ host: HOST, cwd: tree, denyPaths, ...input })
+        ).unwrap();
         expect(sameRealpathSyscall(actual)).toEqual(sameRealpathSyscall(expected));
       }
     },
@@ -249,7 +239,7 @@ describe("remote filesystem parity", () => {
           }),
         );
         const actual = withoutBackend(
-          unwrap(await remoteGlob({ host: HOST, cwd: tree, denyPaths, ...input })),
+          (await remoteGlob({ host: HOST, cwd: tree, denyPaths, ...input })).unwrap(),
         );
         const sorted = (value: typeof expected) =>
           value.mode === "default"
@@ -309,7 +299,7 @@ describe("remote filesystem parity", () => {
           }),
         );
         const actual = withoutBackend(
-          unwrap(await remoteGrep({ host: HOST, cwd, denyPaths, input })),
+          (await remoteGrep({ host: HOST, cwd, denyPaths, input })).unwrap(),
         );
         const sorted = (value: typeof expected) => ({
           ...value,
@@ -335,14 +325,14 @@ describe("remote filesystem parity", () => {
           denyPaths,
           dangerouslyAllow: false,
         });
-        const actual = unwrap(
+        const actual = (
           await remoteFuzzySearch({
             host: HOST,
             cwd: tree,
             denyPaths,
             input: { query, maxResults: 10 },
-          }),
-        );
+          })
+        ).unwrap();
         expect(actual).toEqual(expected!);
       }
     },
@@ -381,14 +371,14 @@ describe("remote filesystem parity", () => {
           edits: [...edit],
           expectedHash: read.fileHash,
         });
-        const actual = unwrap(
+        const actual = (
           await remoteEditFile({
             host: HOST,
             cwd: remoteTree,
             denyPaths,
             input: { path: file, edits: [...edit], expectedHash: read.fileHash },
-          }),
-        );
+          })
+        ).unwrap();
         const normalize = (value: object, root: string) =>
           JSON.parse(JSON.stringify(value).replaceAll(root, "<tree>"));
         expect(normalize(actual, remoteTree)).toEqual(normalize(expected, localTree));
@@ -407,7 +397,7 @@ describe("remote filesystem parity", () => {
         edits: hashlineEdits,
         expectedHash: hashline.fileHash,
       });
-      const actual = unwrap(
+      const actual = (
         await remoteEditFile({
           host: HOST,
           cwd: remoteTree,
@@ -418,8 +408,8 @@ describe("remote filesystem parity", () => {
             mode: "hashline",
             expectedHash: hashline.fileHash,
           },
-        }),
-      );
+        })
+      ).unwrap();
       expect(JSON.stringify(actual).replaceAll(remoteTree, "<tree>")).toBe(
         JSON.stringify(expected).replaceAll(localTree, "<tree>"),
       );
@@ -446,11 +436,11 @@ describe("remote filesystem parity", () => {
       const expected = visible.map(fileIn).sort();
       const remote = { host: HOST, cwd: root, denyPaths: deny };
 
-      const grepped = unwrap(await remoteGrep({ ...remote, input: { pattern: "needle" } }));
+      const grepped = (await remoteGrep({ ...remote, input: { pattern: "needle" } })).unwrap();
       expect(grepped.error).toBeUndefined();
       expect(grepped.results.map(({ file }) => file.replace("./", "")).sort()).toEqual(expected);
 
-      const globbed = unwrap(await remoteGlob({ ...remote, patterns: ["**/*"] }));
+      const globbed = (await remoteGlob({ ...remote, patterns: ["**/*"] })).unwrap();
       const paths = globbed.mode === "default" ? globbed.paths : [];
       expect(paths.filter((found) => expected.includes(found)).sort()).toEqual(expected);
       expect(paths.filter((found) => denied.includes(found.split("/")[0]!))).toEqual([]);
@@ -472,11 +462,11 @@ describe("remote filesystem parity", () => {
       const read = (file: string) =>
         remoteReadTextFile({ host: HOST, cwd: root, input: { path: file }, denyPaths: deny });
 
-      expect(unwrap(await read("a/secret.txt")).success).toBeFalse();
+      expect((await read("a/secret.txt")).unwrap().success).toBeFalse();
       await rm(link);
       await symlink("b", link);
-      expect(unwrap(await read("b/secret.txt")).success).toBeFalse();
-      expect(unwrap(await read("a/secret.txt")).success).toBeTrue();
+      expect((await read("b/secret.txt")).unwrap().success).toBeFalse();
+      expect((await read("a/secret.txt")).unwrap().success).toBeTrue();
     },
     TEST_TIMEOUT_MS,
   );
@@ -507,7 +497,7 @@ describe("remote filesystem parity", () => {
         await cp(tree, remoteTree, { recursive: true, verbatimSymlinks: true });
         const patchText = ["*** Begin Patch", ...hunks, "*** End Patch"].join("\n");
 
-        const locally = await applyHunksResult(localTree, unwrap(parsePatchResult(patchText)));
+        const locally = await applyHunksResult(localTree, parsePatchResult(patchText).unwrap());
         const remotely = await remoteApplyPatch({ host: HOST, cwd: remoteTree, patchText });
 
         expect({
@@ -546,12 +536,7 @@ describe("remote filesystem parity", () => {
         "+console.info(app);",
         "*** End Patch",
       ].join("\n");
-      const hunks = parsePatchResult(patch).match({
-        ok: (value) => value,
-        err: (error) => {
-          throw error;
-        },
-      });
+      const hunks = parsePatchResult(patch).unwrap();
       const expected = await applyHunksResult(localTree, hunks, { denyPaths });
       const actual = await remoteApplyPatch({ host: HOST, cwd: remoteTree, patchText: patch });
       expect(actual).toEqual(
@@ -589,11 +574,11 @@ describe("remote filesystem parity", () => {
         if (file === "pipe") expect(read.error.message).toContain("not a regular file");
 
         const remote = { host: HOST, cwd: root, denyPaths };
-        expect(unwrap(await remoteReadTextFile({ ...remote, input }))).toEqual(read);
+        expect((await remoteReadTextFile({ ...remote, input })).unwrap()).toEqual(read);
         expect(
-          unwrap(await remoteReadFileBytes({ ...remote, filePath: file, maxBytes: 100_000 })),
+          (await remoteReadFileBytes({ ...remote, filePath: file, maxBytes: 100_000 })).unwrap(),
         ).toEqual(bytes);
-        expect(unwrap(await remoteEditFile({ ...remote, input: editInput }))).toMatchObject({
+        expect((await remoteEditFile({ ...remote, input: editInput })).unwrap()).toMatchObject({
           success: false,
           error: edit.error,
         });
@@ -604,7 +589,7 @@ describe("remote filesystem parity", () => {
         ]) {
           const patchText = `*** Begin Patch\n${hunk}\n*** End Patch`;
           const applied = (
-            await applyHunksResult(root, unwrap(parsePatchResult(patchText)), { denyPaths })
+            await applyHunksResult(root, parsePatchResult(patchText).unwrap(), { denyPaths })
           ).match<{ ok: true; output: string } | { ok: false; error: string }>({
             ok: (output) => ({ ok: true, output }),
             err: (error) => ({ ok: false, error: error.message }),
@@ -635,14 +620,14 @@ describe("remote filesystem parity", () => {
       if (edit.success) throw new Error("expected a refusal");
       expect(edit.error.message).toContain("not valid UTF-8 text");
       const remote = { host: HOST, cwd: root, denyPaths };
-      expect(unwrap(await remoteEditFile({ ...remote, input }))).toMatchObject({
+      expect((await remoteEditFile({ ...remote, input })).unwrap()).toMatchObject({
         success: false,
         error: edit.error,
       });
 
       const patchText =
         "*** Begin Patch\n*** Update File: invalid.txt\n@@\n-line one\n+line 1\n*** End Patch";
-      const patched = await applyHunksResult(root, unwrap(parsePatchResult(patchText)));
+      const patched = await applyHunksResult(root, parsePatchResult(patchText).unwrap());
       expect(patched).toMatchObject({ status: "error", error: { message: edit.error.message } });
       expect(await remoteApplyPatch({ host: HOST, cwd: root, patchText })).toEqual({
         ok: false,

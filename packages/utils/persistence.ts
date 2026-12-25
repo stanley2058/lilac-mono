@@ -122,49 +122,40 @@ export function runBunSqliteTransaction<T, TOperationError, TDriverError extends
     }),
     catch: (cause) => ({ cause }),
   });
-  const transactionOutcome = transaction.match<
-    | { readonly kind: "value"; readonly value: T }
-    | { readonly kind: "cause"; readonly cause: unknown }
-  >({
-    ok: ({ value }) => ({ kind: "value", value }),
-    err: ({ cause }) => ({ kind: "cause", cause }),
-  });
-  if (transactionOutcome.kind === "value") return Result.ok(transactionOutcome.value);
-  const cause = transactionOutcome.cause;
-  if (rollbackSentinel !== undefined && cause === rollbackSentinel) {
-    return rollbackSentinel.result();
-  }
+  if (transaction.isErr()) {
+    const cause = transaction.error.cause;
+    if (rollbackSentinel !== undefined && cause === rollbackSentinel) {
+      return rollbackSentinel.result();
+    }
 
-  const panicObservation = Result.try({
-    try: () => {
-      if (Panic.is(cause)) throw cause;
-    },
-    catch: () => true,
-  });
-  const panicMustRethrow = panicObservation.match({
-    ok: () => false,
-    err: (value) => value,
-  });
-  if (panicMustRethrow) throw cause;
-
-  if (rollbackSentinel !== undefined || callbackCompleted) {
-    throw new Panic({
-      message: "Bun SQLite transaction finalization failed; atomicity is unknown",
-      cause,
+    const panicObservation = Result.try({
+      try: () => {
+        if (Panic.is(cause)) throw cause;
+      },
+      catch: () => true,
     });
+    if (panicObservation.isErr()) throw cause;
+
+    if (rollbackSentinel !== undefined || callbackCompleted) {
+      throw new Panic({
+        message: "Bun SQLite transaction finalization failed; atomicity is unknown",
+        cause,
+      });
+    }
+
+    const causeIsError = Result.try({
+      try: () => cause instanceof Error,
+      catch: () => false,
+    }).match({
+      ok: (value) => value,
+      err: (value) => value,
+    });
+    if (!causeIsError) throw cause;
+    if (!(cause instanceof Error)) throw cause;
+
+    const driverFailure = classifyBunSqliteDriverFailure(cause, classifyDriverFailure);
+    if (driverFailure !== undefined) return Result.err(driverFailure);
+    throw cause;
   }
-
-  const causeIsError = Result.try({
-    try: () => cause instanceof Error,
-    catch: () => false,
-  }).match({
-    ok: (value) => value,
-    err: (value) => value,
-  });
-  if (!causeIsError) throw cause;
-  if (!(cause instanceof Error)) throw cause;
-
-  const driverFailure = classifyBunSqliteDriverFailure(cause, classifyDriverFailure);
-  if (driverFailure !== undefined) return Result.err(driverFailure);
-  throw cause;
+  return Result.ok(transaction.value.value);
 }

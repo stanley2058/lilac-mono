@@ -32,15 +32,6 @@ export function expandTilde(input: string, home: string = homedir()) {
   return input;
 }
 
-function resultOutcome<T, E>(
-  result: ResultType<T, E>,
-): { ok: true; value: T } | { ok: false; error: E } {
-  return result.match<{ ok: true; value: T } | { ok: false; error: E }>({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 function asBuffer(bytes: Uint8Array): Buffer {
   return Buffer.isBuffer(bytes)
     ? bytes
@@ -110,18 +101,16 @@ function compileEditRegex(pattern: string): ResultType<RegExp, EditOperationFail
     try: () => new RegExp(pattern, "gm"),
     catch: (cause) => ({ cause }),
   });
-  const outcome = captured.match<{ readonly value: RegExp } | { readonly cause: unknown }>({
-    ok: (value) => ({ value }),
-    err: ({ cause }) => ({ cause }),
-  });
-  if ("value" in outcome) return Result.ok(outcome.value);
-  if (Panic.is(outcome.cause)) throw outcome.cause;
-  return Result.err(
-    new EditOperationFailed({
-      code: "INVALID_REGEX",
-      message: `Invalid regex: ${outcome.cause instanceof Error ? outcome.cause.message : "unknown error"}`,
-    }),
-  );
+  if (captured.isErr()) {
+    if (Panic.is(captured.error.cause)) throw captured.error.cause;
+    return Result.err(
+      new EditOperationFailed({
+        code: "INVALID_REGEX",
+        message: `Invalid regex: ${captured.error.cause instanceof Error ? captured.error.cause.message : "unknown error"}`,
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 export type ReadFileSuccessBase = {
@@ -459,10 +448,10 @@ export class FileSystem {
     dangerouslyAllow = false,
     canonicalize = (target: string) => this.host.realpath(target),
   ): Promise<ResultType<string, FileSystemOperationFailed>> {
-    const allowed = resultOutcome(this.assertAllowed(resolvedPath, op, dangerouslyAllow));
-    if (!allowed.ok) return Result.err(allowed.error);
-    const canonical = resultOutcome(await canonicalize(resolvedPath));
-    if (!canonical.ok) return Result.err(canonical.error);
+    const allowed = this.assertAllowed(resolvedPath, op, dangerouslyAllow);
+    if (allowed.isErr()) return Result.err(allowed.error);
+    const canonical = await canonicalize(resolvedPath);
+    if (canonical.isErr()) return Result.err(canonical.error);
     return this.assertAllowed(canonical.value, op, dangerouslyAllow).map(() => canonical.value);
   }
 
@@ -493,10 +482,8 @@ export class FileSystem {
         dangerouslyAllow = false,
       } = opts;
 
-      const allowed = resultOutcome(
-        await this.resolveAllowed(resolvedPath, "readFile", dangerouslyAllow),
-      );
-      if (!allowed.ok) return Result.err(allowed.error);
+      const allowed = await this.resolveAllowed(resolvedPath, "readFile", dangerouslyAllow);
+      if (allowed.isErr()) return Result.err(allowed.error);
       const canonicalPath = allowed.value;
 
       const requestedMaxBytes =
@@ -514,8 +501,8 @@ export class FileSystem {
         });
       }
       const request = textScanRequest({ start, maxLines, maxCharacters });
-      const scanned = resultOutcome(await this.host.scanText(canonicalPath, request));
-      if (!scanned.ok) return Result.err(scanned.error);
+      const scanned = await this.host.scanText(canonicalPath, request);
+      if (scanned.isErr()) return Result.err(scanned.error);
       this.fileAccessRecord.set(resolvedPath, scanned.value.fileHash);
       return Result.ok(
         renderTextScan(request, scanned.value, {
@@ -525,8 +512,8 @@ export class FileSystem {
         }),
       );
     })();
-    const outcome = resultOutcome(readResult);
-    return outcome.ok ? outcome.value : this.readFailure(resolvedPath, outcome.error);
+    if (readResult.isErr()) return this.readFailure(resolvedPath, readResult.error);
+    return readResult.value;
   }
 
   private async readFileBytePrefix(
@@ -541,8 +528,8 @@ export class FileSystem {
         resolvedPath,
         error: { code: "UNKNOWN", message: "Prefix size must be between 1 and 65536 bytes" },
       });
-    const prefix = resultOutcome(await this.host.readBytePrefix(canonicalPath, limit));
-    if (!prefix.ok) return Result.err(prefix.error);
+    const prefix = await this.host.readBytePrefix(canonicalPath, limit);
+    if (prefix.isErr()) return Result.err(prefix.error);
     return Result.ok<ReadFileBytesResult>({
       success: true,
       resolvedPath,
@@ -571,18 +558,16 @@ export class FileSystem {
     const readResult = await (async (): Promise<
       ResultType<ReadFileBytesResult, FileSystemOperationFailed>
     > => {
-      const allowed = resultOutcome(
-        await this.resolveAllowed(resolvedPath, "readFile", dangerouslyAllow),
-      );
-      if (!allowed.ok) return Result.err(allowed.error);
+      const allowed = await this.resolveAllowed(resolvedPath, "readFile", dangerouslyAllow);
+      if (allowed.isErr()) return Result.err(allowed.error);
       const canonicalPath = allowed.value;
 
       if (prefixBytes !== undefined)
         return this.readFileBytePrefix(canonicalPath, resolvedPath, prefixBytes);
 
       if (maxBytes !== undefined) {
-        const stats = resultOutcome(await this.host.stat(canonicalPath));
-        if (!stats.ok) return Result.err(stats.error);
+        const stats = await this.host.stat(canonicalPath);
+        if (stats.isErr()) return Result.err(stats.error);
         if (stats.value.type === "file" && stats.value.size > maxBytes) {
           return Result.ok<ReadFileBytesResult>({
             success: false,
@@ -595,8 +580,8 @@ export class FileSystem {
         }
       }
 
-      const read = resultOutcome(await this.host.readBytes(canonicalPath));
-      if (!read.ok) return Result.err(read.error);
+      const read = await this.host.readBytes(canonicalPath);
+      if (read.isErr()) return Result.err(read.error);
       const bytes = read.value;
       const fileHash = this.hash(bytes);
 
@@ -610,8 +595,8 @@ export class FileSystem {
         bytesLength: bytes.byteLength,
       });
     })();
-    const outcome = resultOutcome(readResult);
-    return outcome.ok ? outcome.value : this.readBytesFailure(resolvedPath, outcome.error);
+    if (readResult.isErr()) return this.readBytesFailure(resolvedPath, readResult.error);
+    return readResult.value;
   }
 
   async writeFile(
@@ -634,17 +619,17 @@ export class FileSystem {
     const writeResult = await (async (): Promise<
       ResultType<WriteFileResult, FileSystemOperationFailed>
     > => {
-      const allowed = resultOutcome(
-        await this.resolveAllowed(resolvedPath, "writeFile", false, (target) =>
-          this.host.canonicalizeAsFarAsExists(target),
-        ),
+      const allowed = await this.resolveAllowed(resolvedPath, "writeFile", false, (target) =>
+        this.host.canonicalizeAsFarAsExists(target),
       );
-      if (!allowed.ok) return Result.err(allowed.error);
+      if (allowed.isErr()) return Result.err(allowed.error);
       const canonicalPath = allowed.value;
 
-      const inspected = resultOutcome(await this.host.readBytes(canonicalPath));
-      if (!inspected.ok && inspected.error.code !== "ENOENT") return Result.err(inspected.error);
-      const existing = inspected.ok ? Buffer.from(inspected.value).toString("utf8") : null;
+      const inspected = await this.host.readBytes(canonicalPath);
+      if (inspected.isErr()) {
+        if (inspected.error.code !== "ENOENT") return Result.err(inspected.error);
+      }
+      const existing = inspected.map((bytes) => Buffer.from(bytes).toString("utf8")).unwrapOr(null);
       const existed = existing !== null;
       const currentHash = existing === null ? undefined : this.hash(existing);
 
@@ -684,10 +669,8 @@ export class FileSystem {
         }
       }
 
-      const written = resultOutcome(
-        await this.host.writeText(canonicalPath, content, { createParents }),
-      );
-      if (!written.ok) return Result.err(written.error);
+      const written = await this.host.writeText(canonicalPath, content, { createParents });
+      if (written.isErr()) return Result.err(written.error);
       const fileHash = this.hash(content);
 
       this.fileAccessRecord.set(resolvedPath, fileHash);
@@ -700,8 +683,8 @@ export class FileSystem {
         fileHash,
       });
     })();
-    const outcome = resultOutcome(writeResult);
-    return outcome.ok ? outcome.value : this.writeFailure(resolvedPath, outcome.error);
+    if (writeResult.isErr()) return this.writeFailure(resolvedPath, writeResult.error);
+    return writeResult.value;
   }
 
   /** By default, edits are atomic: if any edit fails, the file is not written. */
@@ -921,8 +904,8 @@ export class FileSystem {
         lines = replaced.result.split("\n");
         replacementsMade += replaced.replacementsMade;
       } else {
-        const compiled = resultOutcome(compileEditRegex(target));
-        if (!compiled.ok) {
+        const compiled = compileEditRegex(target);
+        if (compiled.isErr()) {
           return this.editOperationFailure(resolvedPath, oldHash, compiled.error);
         }
         const matchesFound = countRegexMatches(content, compiled.value);
@@ -982,8 +965,8 @@ export class FileSystem {
     if (loaded.failure) return loaded.failure;
     const { resolvedPath, oldHash, file } = loaded;
 
-    const applied = resultOutcome(applyHashlineEdits({ content: file, edits }));
-    if (!applied.ok) {
+    const applied = applyHashlineEdits({ content: file, edits });
+    if (applied.isErr()) {
       return this.editOperationFailure(resolvedPath, oldHash, applied.error);
     }
     return this.commitEdit(loaded, applied.value.content, applied.value.appliedEditCount);
@@ -997,13 +980,12 @@ export class FileSystem {
   ): Promise<{ readonly failure: EditFileResult } | LoadedEditFile> {
     const resolvedPath = this.resolvePath(path, cwd);
     const lastSeenHash = this.fileAccessRecord.get(resolvedPath);
-    const allowed = resultOutcome(
-      await this.resolveAllowed(resolvedPath, "editFile", dangerouslyAllow),
-    );
-    if (!allowed.ok) return { failure: this.editFilesystemFailure(resolvedPath, allowed.error) };
+    const allowed = await this.resolveAllowed(resolvedPath, "editFile", dangerouslyAllow);
+    if (allowed.isErr())
+      return { failure: this.editFilesystemFailure(resolvedPath, allowed.error) };
     const canonicalPath = allowed.value;
-    const read = resultOutcome(await this.host.readText(canonicalPath));
-    if (!read.ok) return { failure: this.editFilesystemFailure(resolvedPath, read.error) };
+    const read = await this.host.readText(canonicalPath);
+    if (read.isErr()) return { failure: this.editFilesystemFailure(resolvedPath, read.error) };
 
     const file = read.value;
     const oldHash = this.hash(file);
@@ -1035,10 +1017,8 @@ export class FileSystem {
     const newHash = this.hash(content);
     const changesMade = newHash !== oldHash;
     if (changesMade) {
-      const written = resultOutcome(
-        await this.host.writeText(canonicalPath, content, { createParents: false }),
-      );
-      if (!written.ok) return this.editFilesystemFailure(resolvedPath, written.error);
+      const written = await this.host.writeText(canonicalPath, content, { createParents: false });
+      if (written.isErr()) return this.editFilesystemFailure(resolvedPath, written.error);
     }
 
     this.fileAccessRecord.set(resolvedPath, newHash);
@@ -1053,10 +1033,8 @@ export class FileSystem {
       dangerouslyAllow = false,
     } = opts;
     const resolvedBaseDir = this.resolvePath(baseDir);
-    const allowed = resultOutcome(
-      await this.resolveAllowed(resolvedBaseDir, "glob", dangerouslyAllow),
-    );
-    if (!allowed.ok) return this.globFailure(mode, allowed.error);
+    const allowed = await this.resolveAllowed(resolvedBaseDir, "glob", dangerouslyAllow);
+    if (allowed.isErr()) return this.globFailure(mode, allowed.error);
     const canonicalBaseDir = allowed.value;
     const includes: string[] = [];
     const excludes: string[] = [];
@@ -1124,8 +1102,8 @@ export class FileSystem {
 
       const values: GlobEntry[] = backendResult.entries ? [...backendResult.entries] : [];
       for (const entry of backendResult.entries ? [] : backendResult.paths) {
-        const stats = resultOutcome(await this.host.stat(join(canonicalBaseDir, entry)));
-        if (!stats.ok) {
+        const stats = await this.host.stat(join(canonicalBaseDir, entry));
+        if (stats.isErr()) {
           if (isSkippableTraversalError(stats.error)) continue;
           return this.globFailure(mode, stats.error);
         }
@@ -1139,18 +1117,16 @@ export class FileSystem {
       };
     }
 
-    const collected = resultOutcome(
-      await this.host.globWalk({
-        resolvedBaseDir: canonicalBaseDir,
-        includes,
-        excludes,
-        maxEntries,
-        withStats: mode !== "default",
-        denyPaths: this.denyPaths,
-        dangerouslyAllow,
-      }),
-    );
-    if (!collected.ok) return this.globFailure(mode, collected.error);
+    const collected = await this.host.globWalk({
+      resolvedBaseDir: canonicalBaseDir,
+      includes,
+      excludes,
+      maxEntries,
+      withStats: mode !== "default",
+      denyPaths: this.denyPaths,
+      dangerouslyAllow,
+    });
+    if (collected.isErr()) return this.globFailure(mode, collected.error);
     const { paths, entries, truncated } = collected.value;
     if (mode === "default") {
       return {
@@ -1180,10 +1156,8 @@ export class FileSystem {
   }): Promise<FuzzySearchResult> {
     const { baseDir = this.root, maxResults = 50, dangerouslyAllow = false } = opts;
     const resolvedBaseDir = this.resolvePath(baseDir);
-    const allowed = resultOutcome(
-      await this.resolveAllowed(resolvedBaseDir, "fuzzySearch", dangerouslyAllow),
-    );
-    if (!allowed.ok) return this.fuzzyFailure(allowed.error.message);
+    const allowed = await this.resolveAllowed(resolvedBaseDir, "fuzzySearch", dangerouslyAllow);
+    if (allowed.isErr()) return this.fuzzyFailure(allowed.error.message);
     const canonicalBaseDir = allowed.value;
     if (this.fsBackend !== "fff") {
       return this.fuzzyFailure("fuzzy_search requires tools.fsBackend='fff'");
@@ -1226,13 +1200,11 @@ export class FileSystem {
     } = opts;
 
     const resolvedBaseDir = this.resolvePath(baseDir);
-    const allowed = resultOutcome(
-      await this.resolveAllowed(resolvedBaseDir, "grep", dangerouslyAllow),
-    );
-    if (!allowed.ok) return this.grepFailure(mode, allowed.error.message);
+    const allowed = await this.resolveAllowed(resolvedBaseDir, "grep", dangerouslyAllow);
+    if (allowed.isErr()) return this.grepFailure(mode, allowed.error.message);
     const canonicalBaseDir = allowed.value;
-    const stats = resultOutcome(await this.host.stat(canonicalBaseDir));
-    if (!stats.ok) return this.grepFailure(mode, stats.error.message);
+    const stats = await this.host.stat(canonicalBaseDir);
+    if (stats.isErr()) return this.grepFailure(mode, stats.error.message);
     const targetStats = stats.value;
     if (targetStats.type !== "directory" && targetStats.type !== "file") {
       return this.grepFailure(
@@ -1257,18 +1229,16 @@ export class FileSystem {
       }
     }
 
-    const searched = resultOutcome(
-      await this.host.search.grep({
-        pattern,
-        regex,
-        cwd: searchCwd,
-        searchPath,
-        maxMatches: maxResults,
-        globs,
-        signal: opts.signal,
-      }),
-    );
-    if (!searched.ok) return this.grepFailure(mode, searched.error.message);
+    const searched = await this.host.search.grep({
+      pattern,
+      regex,
+      cwd: searchCwd,
+      searchPath,
+      maxMatches: maxResults,
+      globs,
+      signal: opts.signal,
+    });
+    if (searched.isErr()) return this.grepFailure(mode, searched.error.message);
     const ripgrepResult = searched.value;
     const fileMatchesExtensions =
       !isFileTarget ||
@@ -1302,8 +1272,8 @@ export class FileSystem {
         .map((match) =>
           isFileTarget ? canonicalBaseDir : this.resolvePath(match.file, resolvedBaseDir),
         );
-      const hashed = resultOutcome(await this.host.hashTextFiles([...new Set(hashTargets)]));
-      if (!hashed.ok) {
+      const hashed = await this.host.hashTextFiles([...new Set(hashTargets)]);
+      if (hashed.isErr()) {
         const hint = hashed.error.code === "EILSEQ" ? " Use mode='default' to search it." : "";
         return this.grepFailure(mode, `${hashed.error.message}${hint}`);
       }

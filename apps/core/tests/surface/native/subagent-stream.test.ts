@@ -12,7 +12,7 @@ import {
   type DisplayStreamTarget,
   type ReplayReply,
 } from "@stanley2058/lilac-client-protocol";
-import { createNativeIntegrationFixture, integrationValue } from "./integration-fixture";
+import { createNativeIntegrationFixture } from "./integration-fixture";
 import { seedNativeSubagent } from "../../../../../packages/native-store/tests/subagent-fixture";
 
 async function fixture() {
@@ -95,7 +95,7 @@ test("thread and child subscriptions share display projection, deltas, completed
       label: "bash cat report.md",
       detail: "bash cat report.md",
     });
-    integrationValue(await f.publisher.captureBarrier());
+    (await f.publisher.captureBarrier()).unwrap();
     const next = await events.next();
     const nextEvent = threadEventSchema.parse(next.value);
     if (nextEvent.kind !== "replay") throw new Error("Missing stream delta");
@@ -115,7 +115,7 @@ test("thread and child subscriptions share display projection, deltas, completed
     });
     f.publisher.textStart({ partId: "answer", stepId: "step", phase: "final_answer" });
     f.publisher.textDelta("answer", "Verified answer.");
-    integrationValue(await f.publisher.terminal("complete"));
+    (await f.publisher.terminal("complete")).unwrap();
     const stream = f.store.findAgentStream(f.child.run.runId).unwrap()!;
     await new Promise<void>((resolve) => {
       const finished = () => {
@@ -247,14 +247,14 @@ test("workflow cancellation settles an observed child even before model output a
       detail: "Stopped",
     });
     expect(changed).toBe(true);
-    integrationValue(
+    (
       await f.bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
         runId: f.child.run.runId,
         revisionId: f.child.run.revisionId,
         state: "cancelled",
         ts: Date.now(),
-      }),
-    );
+      })
+    ).unwrap();
     expect(await next).toMatchObject({
       value: {
         kind: "replay",
@@ -348,7 +348,7 @@ test("child attachments and HTML previews use the parent resource authority", as
       "preview",
       "Report ready.\n\n```html-preview-file\nchild-report.html\n```\n",
     );
-    integrationValue(await f.publisher.terminal("complete"));
+    (await f.publisher.terminal("complete")).unwrap();
     const stream = f.store.findAgentStream(f.child.run.runId).unwrap()!;
     await new Promise<void>((resolve) => {
       const complete = () => {
@@ -448,7 +448,7 @@ test("rewinding a later parent turn preserves an earlier child's subscription", 
       state: "complete",
       detail: "Still retained",
     });
-    integrationValue(await f.publisher.captureBarrier());
+    (await f.publisher.captureBarrier()).unwrap();
     expect(await next).toMatchObject({ value: { kind: "replay", reply: { kind: "delta" } } });
     f.store.finishMutation(parent.id, parent.historyGeneration + 1).unwrap();
     expect(await f.client.streams.sync({ target: f.target })).toMatchObject({ kind: "window" });
@@ -473,7 +473,7 @@ test("child activity text left out of replay loads through the child stream", as
       output,
       exitCode: 0,
     });
-    integrationValue(await f.publisher.captureBarrier());
+    (await f.publisher.captureBarrier()).unwrap();
     const reply = await f.client.streams.sync({ target: f.target });
     const slot = reply.kind === "window" ? reply.slots.findLast((s) => s.kind === "ready") : null;
     if (slot?.kind !== "ready") throw new Error("Missing child turn");
@@ -509,7 +509,7 @@ test("a restarted run saves the preview page of the answer that it had finished"
     f.publisher.textDelta("answer", answer);
     f.publisher.stepEnd("stop");
     const { barrier, frontier } = f.publisher.captureCheckpoint();
-    integrationValue(await barrier);
+    (await barrier).unwrap();
 
     const restarted = f.runtime.createOutput({
       getSafetyMode: () => "trusted",
@@ -521,7 +521,7 @@ test("a restarted run saves the preview page of the answer that it had finished"
       recoveryOutputFrontier: frontier,
       recoveredTexts: [answer],
     });
-    integrationValue(await restarted!.terminal("complete"));
+    (await restarted!.terminal("complete")).unwrap();
 
     const reply = await f.client.streams.sync({ target: f.target });
     if (reply.kind !== "window") throw new Error("Missing child window");

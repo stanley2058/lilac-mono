@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import Redis from "ioredis";
-import { Result, type Result as ResultType } from "better-result";
+import { Result } from "better-result";
 import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
 import {
   createLilacBus,
@@ -24,11 +24,6 @@ import {
   createLilacBusRequestDeliveryPublisher,
   createRequestDeliveryPostCommitObserver,
 } from "../../src";
-
-export function requireBusOk<T, E>(result: ResultType<T, E>): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
 
 export async function withBusDeadline<T>(
   operation: Promise<T>,
@@ -62,9 +57,9 @@ export async function createRealCoreBusFixture() {
     setupCleanups.push(() => redis.disconnect());
     await redis.connect();
     await redis.ping();
-    const blobs = requireBusOk(await createMemoryBlobStore());
+    const blobs = (await createMemoryBlobStore()).unwrap();
     setupCleanups.push(async () => {
-      requireBusOk(await blobs.close({ deadlineAtMs: Date.now() + 1_000 }));
+      (await blobs.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
     });
     const store = new SqliteRequestDeliveryStore({
       dbPath: join(directory, "request-delivery.sqlite"),
@@ -175,7 +170,7 @@ export async function createRealCoreBusFixture() {
             cleanupFailures.push(error);
           }
         };
-        await attempt(async () => requireBusOk(await bus.close()));
+        await attempt(async () => (await bus.close()).unwrap());
         await attempt(async () => {
           await Promise.all(subscriptionCompletions);
         });
@@ -186,7 +181,7 @@ export async function createRealCoreBusFixture() {
         await attempt(() => removeBusKeys(redis, keyPrefix));
         await attempt(() => store.close());
         await attempt(async () => {
-          requireBusOk(await blobs.close({ deadlineAtMs: Date.now() + 1_000 }));
+          (await blobs.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
         });
         await attempt(async () => {
           await redis.quit();

@@ -16,7 +16,7 @@ import type {
   FunctionTool,
   Tool,
 } from "openai/resources/responses/responses";
-import { captureResultOutcome, isRecord } from "@stanley2058/lilac-utils/runtime-utils";
+import { isRecord } from "@stanley2058/lilac-utils/runtime-utils";
 import { AgentAdapterFailure } from "../../agent-adapter";
 import {
   captureAgentOperation,
@@ -45,8 +45,8 @@ function unsupported(message: string): Encoded<never> {
 }
 
 function jsonOperation(operation: () => OpaqueAgentValue): Encoded<OpenAIJson> {
-  const captured = captureResultOutcome(captureAgentOperation(operation));
-  if (!captured.ok) {
+  const captured = captureAgentOperation(operation);
+  if (captured.isErr()) {
     rethrowAgentPanic(captured.error);
     return unsupported("OpenAI request contains invalid JSON data");
   }
@@ -344,12 +344,12 @@ function assistantMessage(
         if (policy.hasConversation && id) break;
         if (part.providerExecuted)
           return unsupported("Provider-executed tools require the AI SDK adapter");
-        const encodedArguments = captureResultOutcome(jsonText(part.input ?? {}));
-        if (!encodedArguments.ok) return Result.err(encodedArguments.error);
+        const encodedArguments = jsonText(part.input ?? {});
+        if (encodedArguments.isErr()) return Result.err(encodedArguments.error);
         const argumentsJson = encodedArguments.value;
         if (policy.nativeToolSearch && options.toolSearchCall === true) {
-          const argumentsValue = captureResultOutcome(parseJson(argumentsJson));
-          if (!argumentsValue.ok) return Result.err(argumentsValue.error);
+          const argumentsValue = parseJson(argumentsJson);
+          if (argumentsValue.isErr()) return Result.err(argumentsValue.error);
           items.push({
             type: "tool_search_call",
             id,
@@ -371,10 +371,11 @@ function assistantMessage(
       }
       case "tool-result": {
         if (policy.hasConversation) break;
-        const encodedOutput = captureResultOutcome(
-          toolOutput(part.output, policy.outputSchemaToolNames?.includes(part.toolName) ?? false),
+        const encodedOutput = toolOutput(
+          part.output,
+          policy.outputSchemaToolNames?.includes(part.toolName) ?? false,
         );
-        if (!encodedOutput.ok) return Result.err(encodedOutput.error);
+        if (encodedOutput.isErr()) return Result.err(encodedOutput.error);
         const output = encodedOutput.value;
         items.push({ type: "function_call_output", call_id: part.toolCallId, output });
         break;
@@ -406,13 +407,11 @@ function toolSearchOutput(
   policy: EncodingPolicy,
 ): Encoded<OpenAIInputItem | undefined> {
   if (!policy.nativeToolSearch) return Result.ok(undefined);
-  const loaded = captureResultOutcome(
-    readToolLoadingDefinitions(part.providerOptions, "toolSearchTools"),
-  );
-  if (!loaded.ok) return Result.err(loaded.error);
+  const loaded = readToolLoadingDefinitions(part.providerOptions, "toolSearchTools");
+  if (loaded.isErr()) return Result.err(loaded.error);
   if (!loaded.value) return Result.ok(undefined);
-  const definitions = captureResultOutcome(encodeToolDefinitions(loaded.value));
-  if (!definitions.ok) return Result.err(definitions.error);
+  const definitions = encodeToolDefinitions(loaded.value);
+  if (definitions.isErr()) return Result.err(definitions.error);
   return Result.ok({
     type: "tool_search_output",
     call_id: part.toolCallId,
@@ -436,13 +435,11 @@ function encodeMessages(
   const items: OpenAIInputItem[] = [];
   for (const message of history.messages) {
     if (policy.nativeToolSearch) {
-      const seed = captureResultOutcome(
-        readToolLoadingDefinitions(message.providerOptions, "toolSearchSeed"),
-      );
-      if (!seed.ok) return Result.err(seed.error);
+      const seed = readToolLoadingDefinitions(message.providerOptions, "toolSearchSeed");
+      if (seed.isErr()) return Result.err(seed.error);
       if (seed.value) {
-        const definitions = captureResultOutcome(encodeToolDefinitions(seed.value));
-        if (!definitions.ok) return Result.err(definitions.error);
+        const definitions = encodeToolDefinitions(seed.value);
+        if (definitions.isErr()) return Result.err(definitions.error);
         items.push({ type: "additional_tools", role: "developer", tools: definitions.value });
       }
     }
@@ -465,19 +462,18 @@ function encodeMessages(
         break;
       }
       case "user": {
-        const encodedContent = captureResultOutcome(
+        const encodedContent =
           typeof message.content === "string"
             ? Result.ok<ResponseInputContent[]>([{ type: "input_text", text: message.content }])
-            : Result.all(message.content.map((part) => userContent(part, policy))),
-        );
-        if (!encodedContent.ok) return Result.err(encodedContent.error);
+            : Result.all(message.content.map((part) => userContent(part, policy)));
+        if (encodedContent.isErr()) return Result.err(encodedContent.error);
         const content = encodedContent.value;
         items.push({ role: "user", content });
         break;
       }
       case "assistant": {
-        const assistant = captureResultOutcome(assistantMessage(message, policy));
-        if (!assistant.ok) return Result.err(assistant.error);
+        const assistant = assistantMessage(message, policy);
+        if (assistant.isErr()) return Result.err(assistant.error);
         items.push(...assistant.value);
         break;
       }
@@ -485,16 +481,17 @@ function encodeMessages(
         for (const part of message.content) {
           if (part.type !== "tool-result")
             return unsupported("Provider approval messages require the AI SDK adapter");
-          const searchOutput = captureResultOutcome(toolSearchOutput(part, policy));
-          if (!searchOutput.ok) return Result.err(searchOutput.error);
+          const searchOutput = toolSearchOutput(part, policy);
+          if (searchOutput.isErr()) return Result.err(searchOutput.error);
           if (searchOutput.value) {
             items.push(searchOutput.value);
             continue;
           }
-          const encodedOutput = captureResultOutcome(
-            toolOutput(part.output, policy.outputSchemaToolNames?.includes(part.toolName) ?? false),
+          const encodedOutput = toolOutput(
+            part.output,
+            policy.outputSchemaToolNames?.includes(part.toolName) ?? false,
           );
-          if (!encodedOutput.ok) return Result.err(encodedOutput.error);
+          if (encodedOutput.isErr()) return Result.err(encodedOutput.error);
           const output = encodedOutput.value;
           items.push({ type: "function_call_output", call_id: part.toolCallId, output });
         }
@@ -579,15 +576,14 @@ function encodeToolDefinitions(
 ): Encoded<FunctionTool[]> {
   const tools: FunctionTool[] = [];
   for (const tool of definitions) {
-    const encodedParameters = captureResultOutcome(parseJson(tool.inputSchemaJson));
-    if (!encodedParameters.ok) return Result.err(encodedParameters.error);
+    const encodedParameters = parseJson(tool.inputSchemaJson);
+    if (encodedParameters.isErr()) return Result.err(encodedParameters.error);
     const parameters = encodedParameters.value;
     if (!isRecord(parameters))
       return unsupported("OpenAI tool parameters must be a JSON schema object");
-    const encodedOutputSchema = captureResultOutcome(
-      tool.outputSchemaJson === undefined ? Result.ok(undefined) : parseJson(tool.outputSchemaJson),
-    );
-    if (!encodedOutputSchema.ok) return Result.err(encodedOutputSchema.error);
+    const encodedOutputSchema =
+      tool.outputSchemaJson === undefined ? Result.ok(undefined) : parseJson(tool.outputSchemaJson);
+    if (encodedOutputSchema.isErr()) return Result.err(encodedOutputSchema.error);
     const outputSchema = encodedOutputSchema.value;
     if (outputSchema !== undefined && !isRecord(outputSchema))
       return unsupported("OpenAI tool output must be a JSON schema object");
@@ -627,20 +623,18 @@ function encodeRequest(
     [...systemMessages, ...input.context.messages],
     input.context.nativeToolSearch,
   );
-  const encodedMessages = captureResultOutcome(
-    encodeMessages(history, {
-      nativeToolSearch: input.context.nativeToolSearch,
-      store: options.store !== false,
-      hasConversation: options.conversation != null,
-      hasPreviousResponseId: options.previousResponseId != null,
-      systemMode,
-      passThroughUnsupportedFiles: options.passThroughUnsupportedFiles === true,
-      outputSchemaToolNames: input.context.tools
-        .filter((tool) => tool.outputSchemaJson !== undefined)
-        .map((tool) => tool.name),
-    }),
-  );
-  if (!encodedMessages.ok) return Result.err(encodedMessages.error);
+  const encodedMessages = encodeMessages(history, {
+    nativeToolSearch: input.context.nativeToolSearch,
+    store: options.store !== false,
+    hasConversation: options.conversation != null,
+    hasPreviousResponseId: options.previousResponseId != null,
+    systemMode,
+    passThroughUnsupportedFiles: options.passThroughUnsupportedFiles === true,
+    outputSchemaToolNames: input.context.tools
+      .filter((tool) => tool.outputSchemaJson !== undefined)
+      .map((tool) => tool.name),
+  });
+  if (encodedMessages.isErr()) return Result.err(encodedMessages.error);
   const messages = encodedMessages.value;
   const request: OpenAIResponseRequest = {
     type: "response.create",
@@ -652,10 +646,10 @@ function encodeRequest(
   const deferred = new Set(
     input.context.nativeToolSearch ? input.context.deferredTools?.map((tool) => tool.name) : [],
   );
-  const encodedTools = captureResultOutcome(
-    encodeToolDefinitions(input.context.tools.filter((tool) => !deferred.has(tool.name))),
+  const encodedTools = encodeToolDefinitions(
+    input.context.tools.filter((tool) => !deferred.has(tool.name)),
   );
-  if (!encodedTools.ok) return Result.err(encodedTools.error);
+  if (encodedTools.isErr()) return Result.err(encodedTools.error);
   const tools: Tool[] = encodedTools.value.map((tool) =>
     input.context.nativeToolSearch && tool.name === "find_tools"
       ? {

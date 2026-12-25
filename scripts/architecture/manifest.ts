@@ -9,7 +9,6 @@ import {
 import {
   CORE_FATAL_SIGNAL_IDENTITIES,
   CORE_PRECISE_EXCEPTION_IDENTITIES,
-  CORE_REVIEWED_PANIC_IDENTITIES,
   PRECISE_EXCEPTION_IDENTITIES,
   type PreciseExceptionIdentity,
 } from "./precise-exception-identities.ts";
@@ -485,7 +484,7 @@ function finalIdentities(
 /** Checked in whichever workspace holds the callable. */
 export const FINAL_EXCEPTION_IDENTITIES: FinalExceptionIdentities = {
   signals: finalIdentities(CORE_PRECISE_EXCEPTION_IDENTITIES),
-  reviewedPanics: finalIdentities(CORE_REVIEWED_PANIC_IDENTITIES),
+  reviewedPanics: [],
   fatalSignals: finalIdentities(CORE_FATAL_SIGNAL_IDENTITIES),
 };
 
@@ -5187,7 +5186,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "e0ba964250a201d4e1418f4f267428dc1f4f196457ed9cdce8ef14d99e418a2d";
+  "c31b9191e179b5552d856f69e09288da0386f9a3006bde6d635c2c8b2159aff4";
 
 export const architectureManifest = {
   version: 1,

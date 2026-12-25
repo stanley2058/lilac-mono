@@ -436,8 +436,7 @@ export class NativeClient {
       catch: captureFailure,
     });
     if (this.stopped || attempt !== this.connectionAttempt) return false;
-    const error = prepared.match({ ok: () => undefined, err: (error) => error });
-    if (error) {
+    if (prepared.isErr()) {
       this.disconnected();
       return false;
     }
@@ -473,7 +472,7 @@ export class NativeClient {
       return;
     }
     const opened = Result.try({ try: this.options.openSocket, catch: captureFailure });
-    const socket = opened.match({ ok: (value) => value, err: () => undefined });
+    const socket = opened.unwrapOr(undefined);
     if (!socket) {
       this.disconnected();
       return;
@@ -535,21 +534,17 @@ export class NativeClient {
     });
     if (generation !== this.generation || this.stopped || sequence !== this.bootstrapSequence)
       return;
-    const outcome = captured.match<{ reply: BootstrapReply } | { error: ClientFailure }>({
-      ok: (reply) => ({ reply }),
-      err: (error) => ({ error }),
-    });
-    if ("error" in outcome) {
-      if (outcome.error.kind === "forbidden") {
+    if (captured.isErr()) {
+      if (captured.error.kind === "forbidden") {
         await this.logout();
         return;
       }
       // Nothing works without this reply, so a refusal is tried again as after an outage.
-      const { kind, message } = outcome.error;
+      const { kind, message } = captured.error;
       await this.failure({ kind: kind === "rejected" ? "network" : kind, message });
       return;
     }
-    const reply = outcome.reply;
+    const reply = captured.value;
     this.credentialRetry = false;
     if (
       reply.installationId !== this.options.scope.installationId ||
@@ -790,9 +785,8 @@ export class NativeClient {
     });
     if (controller.signal.aborted) return;
     this.streams.delete(CATALOG_STREAM);
-    const error = captured.match({ ok: () => undefined, err: (failure) => failure });
-    if (error) {
-      await this.failure(error);
+    if (captured.isErr()) {
+      await this.failure(captured.error);
       return;
     }
     if (!this.stopped) this.retryBootstrap();
@@ -1078,26 +1072,23 @@ export class NativeClient {
       this.stopped
     )
       return { kind: "uncertain", commandId: input.commandId };
-    const outcome = captured.match<{ receipt: NativeInputReceipt } | { error: ClientFailure }>({
-      ok: (value) => ({ receipt: value }),
-      err: (error) => ({ error }),
-    });
-    if ("receipt" in outcome) {
+    if (captured.isErr()) {
+      if (captured.error.kind === "network")
+        return { kind: "uncertain", commandId: input.commandId };
       this.pending.delete(input.commandId);
-      this.receipts.set(input.commandId, {
-        input: structuredClone(input),
-        receipt: outcome.receipt,
-      });
-      if (this.receipts.size > 256) {
-        const oldest = this.receipts.keys().next().value;
-        if (oldest) this.receipts.delete(oldest);
-      }
-      return { kind: "accepted", receipt: outcome.receipt };
+      if (captured.error.kind === "auth") await this.logout();
+      return { kind: "rejected", error: captured.error };
     }
-    if (outcome.error.kind === "network") return { kind: "uncertain", commandId: input.commandId };
     this.pending.delete(input.commandId);
-    if (outcome.error.kind === "auth") await this.logout();
-    return { kind: "rejected", error: outcome.error };
+    this.receipts.set(input.commandId, {
+      input: structuredClone(input),
+      receipt: captured.value,
+    });
+    if (this.receipts.size > 256) {
+      const oldest = this.receipts.keys().next().value;
+      if (oldest) this.receipts.delete(oldest);
+    }
+    return { kind: "accepted", receipt: captured.value };
   }
   async retry(commandId: string): Promise<CommandOutcome> {
     const input = this.pending.get(commandId);

@@ -94,11 +94,10 @@ export function nativeRuntimeFailureToHost(error: Error): never {
 }
 
 export function nativeRuntimeResultToHost<T>(result: ResultType<T, Error>): T {
-  const settle = result.match({
-    ok: (value) => () => value,
-    err: (error) => () => nativeRuntimeFailureToHost(error),
-  });
-  return settle();
+  if (result.isErr()) {
+    return nativeRuntimeFailureToHost(result.error);
+  }
+  return result.value;
 }
 
 /** Output of all threads is applied in one order, so an event that is retried holds up every thread. */
@@ -169,11 +168,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     storageRetentionMaxAgeMs: legacy.storageRetentionMaxAgeMs,
     crossThreadSend: legacy.crossThreadSend,
   });
-  const deploymentInitializationError = deploymentInitialized.match({
-    ok: () => null,
-    err: (error) => error,
-  });
-  if (deploymentInitializationError) return Result.err(deploymentInitializationError);
+  if (deploymentInitialized.isErr()) return Result.err(deploymentInitialized.error);
   const deployment = () => nativeRuntimeResultToHost(store.getDeployment()).settings;
   const metrics = createNativeMetrics();
   let skills: readonly DiscoveredSkill[] = (
@@ -279,8 +274,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     .initialize()
     .andThen(() => resources.reconcileReferences())
     .map(() => undefined);
-  const initializationError = initialized.match({ ok: () => null, err: (error) => error });
-  if (initializationError) return Result.err(initializationError);
+  if (initialized.isErr()) return Result.err(initialized.error);
   const kick = (threadId: string) => {
     flushSurfaceSends(threadId).match({
       ok: () => undefined,
@@ -510,7 +504,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
           .authorizeThread(principal.userId, thread.id)
           .map(() => thread.starterId === principal.userId),
       )
-      .match({ ok: (value) => value, err: () => false });
+      .unwrapOr(false);
     return allowed ? resources.scopedAccess(principal.userId) : undefined;
   };
 
@@ -568,16 +562,15 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   function linkDeferredSends() {
     return Result.gen(function* () {
       for (const { id, link } of yield* store.listDeferredSendLinks()) {
-        const failure = link
-          .andThen(linkMessages)
-          .match<NativeStoreError | null>({ ok: () => null, err: (error) => error });
-        if (!failure) continue;
-        if (failure._tag === "NativeStoreFailure" && failure.code === "sqlite")
-          return Result.err(failure);
-        options.warn(
-          "Native deferred send was not linked to its request",
-          nativeFailure("invalid", `Deferred send ${id}: ${failure.message}`),
-        );
+        const linked = link.andThen(linkMessages);
+        if (linked.isErr()) {
+          if (linked.error._tag === "NativeStoreFailure" && linked.error.code === "sqlite")
+            return Result.err(linked.error);
+          options.warn(
+            "Native deferred send was not linked to its request",
+            nativeFailure("invalid", `Deferred send ${id}: ${linked.error.message}`),
+          );
+        }
       }
       return Result.ok(undefined);
     });
@@ -667,9 +660,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
               metrics.handoffFailure("projection", message.data.threadId, message.data.requestId);
             });
             if (relink) yield* linkProjectedMessages(message.data.requestId);
-            const thread = store
-              .getThreadRecord(message.data.threadId)
-              .match({ ok: (value) => value, err: () => undefined });
+            const thread = store.getThreadRecord(message.data.threadId).unwrapOr(undefined);
             if (thread)
               metrics.committed(
                 thread.id,
@@ -696,11 +687,10 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
             : Result.ok(undefined),
         () => "retry",
       );
-      const workflowError = workflowStarted.match({ ok: () => null, err: (error) => error });
-      if (workflowError) {
+      if (workflowStarted.isErr()) {
         yield* Result.await(handle.stop());
         output = undefined;
-        return Result.err(workflowError);
+        return Result.err(workflowStarted.error);
       }
       const workflowHandle = yield* workflowStarted;
       yield* workflows.seedActive();
@@ -712,13 +702,12 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
         store,
         flush: flushSurfaceSends,
       });
-      const sendError = sendStarted.match({ ok: () => undefined, err: (error) => error });
-      if (sendError) {
+      if (sendStarted.isErr()) {
         yield* Result.await(workflowHandle.stop());
         yield* Result.await(handle.stop());
         workflowOutput = undefined;
         output = undefined;
-        return Result.err(sendError);
+        return Result.err(sendStarted.error);
       }
       const sendHandle = yield* sendStarted;
       sendOutput = sendHandle;
@@ -731,9 +720,8 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   const publishOutput = createNativeBusOutputSink(options.bus);
   async function publishDurableOutput(event: NativeOutputEvent) {
     const published = await publishOutput(event);
-    const failure = published.match({ ok: () => undefined, err: (error) => error });
     // Recovery owns the retained run once publication fences its checkpoint and terminal output.
-    if (failure) options.reportFatalError(failure);
+    if (published.isErr()) options.reportFatalError(published.error);
     return published;
   }
 
@@ -1006,7 +994,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     const actorId = input.userId ?? thread.starterId;
     const authorized = store.authorizeThread(actorId, thread.id, true);
     if (authorized.isErr()) return wakeLookupFailure(authorized.error);
-    const model = resolveModel(thread.modelId).match({ ok: (value) => value, err: () => null });
+    const model = resolveModel(thread.modelId).unwrapOr(null);
     if (!model) return Result.ok("unavailable");
     return store
       .acceptSurfaceInput(

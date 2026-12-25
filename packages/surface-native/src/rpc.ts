@@ -71,11 +71,10 @@ export function nativeRpcFailure(error: NativeServiceError): never {
 }
 
 export function nativeRpcValue<T>(result: Result<T, NativeServiceError>): T {
-  const settle = result.match({
-    ok: (value) => () => value,
-    err: (error) => () => nativeRpcFailure(error),
-  });
-  return settle();
+  if (result.isErr()) {
+    return nativeRpcFailure(result.error);
+  }
+  return result.value;
 }
 
 /** Looks the method up on each call, so a service method replaced after the router starts is used. */

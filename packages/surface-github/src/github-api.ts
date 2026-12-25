@@ -1,3 +1,4 @@
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { RetryBudget, retryTemporary } from "@stanley2058/lilac-utils/retry-temporary";
 import { createAppAuth } from "@octokit/auth-app";
@@ -132,7 +133,7 @@ export async function decodeGithubApiErrorResponse(
       status: response.status,
       statusText: response.statusText,
       path,
-      body: body.match({ ok: (value) => value, err: () => "" }),
+      body: body.unwrapOr(""),
       headers: response.headers,
     }),
   );
@@ -179,22 +180,16 @@ async function captureGithubApiExternal<T, E>(
   run: () => Promise<T>,
   mapError: (cause: Error) => E,
 ): Promise<ResultType<T, E>> {
-  const captured = (
-    await Result.tryPromise({
-      try: run,
-      catch: captureError,
-    })
-  ).match<
-    | { readonly kind: "success"; readonly value: T }
-    | { readonly kind: "failure"; readonly failure: Error }
-  >({
-    ok: (value) => ({ kind: "success", value }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
+  const captured = await Result.tryPromise({
+    try: run,
+    catch: captureError,
   });
-  if (captured.kind === "success") return Result.ok(captured.value);
-  const cause = captured.failure;
-  if (Panic.is(cause)) throw cause;
-  return Result.err(mapError(cause));
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (Panic.is(cause)) throw cause;
+    return Result.err(mapError(cause));
+  }
+  return Result.ok(captured.value);
 }
 
 async function captureGithubResponseText(response: Response): Promise<ResultType<string, Error>> {
@@ -220,7 +215,7 @@ async function ctxResult(): Promise<ResultType<GithubApiCtx, GithubAuthFailed | 
 }
 
 async function ctx(): Promise<GithubApiCtx> {
-  return adaptGithubApiResultToHost(await ctxResult());
+  return adaptToolResultToHost(await ctxResult());
 }
 
 type GithubJsonRequest<T> = {
@@ -272,20 +267,9 @@ async function githubFetchJsonResult<T>(
   return Result.ok(decoded.data);
 }
 
-function adaptGithubApiResultToHost<T>(
-  result: ResultType<T, GithubApiError | GithubAuthFailed>,
-): T {
-  return result.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
-}
-
 async function githubFetchJson<T>(input: GithubJsonRequest<T>): Promise<T> {
   const kind = (input.method ?? "GET") === "GET" ? "read" : "write";
-  return adaptGithubApiResultToHost(
+  return adaptToolResultToHost(
     await retryGithubRequest(kind, () => githubFetchJsonResult(input), input.retries),
   );
 }
@@ -316,9 +300,7 @@ async function githubFetchNoBodyResult(
 }
 
 async function githubFetchNoBody(input: GithubNoBodyRequest): Promise<void> {
-  adaptGithubApiResultToHost(
-    await retryGithubRequest("write", () => githubFetchNoBodyResult(input)),
-  );
+  adaptToolResultToHost(await retryGithubRequest("write", () => githubFetchNoBodyResult(input)));
 }
 
 export async function addEyesReactionToIssue(input: {
@@ -582,7 +564,7 @@ export async function getPreferredGithubActorLoginOrNull(): Promise<string | nul
  */
 export async function getGithubWebBaseUrl(): Promise<string> {
   const user = await readGithubUserTokenSecretResult(env.dataDir);
-  const userSecret = user.match({ ok: (value) => value, err: () => null });
+  const userSecret = user.unwrapOr(null);
   const app = userSecret ? null : await readGithubAppSecretResult(env.dataDir);
   const secret = userSecret ?? app?.match({ ok: (value) => value, err: () => null });
   return githubWebBaseUrl({ host: secret?.host, apiBaseUrl: secret?.apiBaseUrl });
@@ -659,7 +641,7 @@ export async function hasGithubCollaboratorPermission(input: {
   login: string;
 }): Promise<boolean> {
   // Failing to get a token says nothing about this person either.
-  const auth = adaptGithubApiResultToHost(await getCollaboratorLookupAuthResult());
+  const auth = adaptToolResultToHost(await getCollaboratorLookupAuthResult());
   if (!auth) return false;
   const permission = await retryGithubRequest("read", () =>
     githubFetchJsonResult({
@@ -673,7 +655,7 @@ export async function hasGithubCollaboratorPermission(input: {
     const error = permission.error;
     // An outage says nothing about this person.
     if (isGithubOutage(error) || error.rateLimit) {
-      return adaptGithubApiResultToHost(Result.err(error));
+      return adaptToolResultToHost(Result.err(error));
     }
     return false;
   }

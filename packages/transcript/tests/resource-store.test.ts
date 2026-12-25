@@ -5,18 +5,12 @@ import os from "node:os";
 import path from "node:path";
 
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
-import type { Result as ResultType } from "better-result";
 
 import type { ResourceCacheV1, ResourceId } from "../src/resource/contracts";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   SqliteTranscriptStore,
 } from "../src/transcript-store";
-
-function value<T, E>(result: ResultType<T, E>): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
 
 function resourceId(hexPair: string): ResourceId {
   return `r1_${hexPair.repeat(16)}`;
@@ -39,8 +33,8 @@ function resourceMessage(id: ResourceId, filename = "notes.txt"): StoredMessageV
 }
 
 function register(store: SqliteTranscriptStore, id: ResourceId, messageId = "message") {
-  return value(
-    store.registerOrGet({
+  return store
+    .registerOrGet({
       candidateResourceId: id,
       origin: {
         version: 1,
@@ -54,8 +48,8 @@ function register(store: SqliteTranscriptStore, id: ResourceId, messageId = "mes
       declaredMediaType: "text/plain",
       reportedByteLength: 7,
       createdAt: 1,
-    }),
-  );
+    })
+    .unwrap();
 }
 
 const cache: ResourceCacheV1 = {
@@ -78,8 +72,8 @@ describe("Core resource SQLite store", () => {
     });
     expect(store.getRetained(id)).toMatchObject({ status: "ok", value: null });
 
-    const reused = value(
-      store.registerOrGet({
+    const reused = store
+      .registerOrGet({
         candidateResourceId: resourceId("13"),
         origin: {
           version: 1,
@@ -93,13 +87,13 @@ describe("Core resource SQLite store", () => {
         declaredMediaType: "text/plain",
         reportedByteLength: 9,
         createdAt: 9,
-      }),
-    );
+      })
+      .unwrap();
     expect(reused.kind).toBe("existing");
     if (reused.kind !== "collision") expect(reused.record.resourceId).toBe(id);
     expect(
-      value(
-        store.registerOrGet({
+      store
+        .registerOrGet({
           candidateResourceId: id,
           origin: {
             version: 1,
@@ -109,19 +103,19 @@ describe("Core resource SQLite store", () => {
             ordinal: 0,
           },
           createdAt: 10,
-        }),
-      ),
+        })
+        .unwrap(),
     ).toEqual({ kind: "collision" });
 
-    value(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "request",
         sessionId: "session",
         requestClient: "discord",
         messages: [resourceMessage(id)],
-      }),
-    );
-    expect(value(store.getRetained(id))?.resourceId).toBe(id);
+      })
+      .unwrap();
+    expect(store.getRetained(id).unwrap()?.resourceId).toBe(id);
     store.close();
   });
 
@@ -129,14 +123,14 @@ describe("Core resource SQLite store", () => {
     const store = new SqliteTranscriptStore(":memory:");
     const id = resourceId("21");
     register(store, id);
-    value(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "request",
         sessionId: "session",
         requestClient: "discord",
         messages: [resourceMessage(id)],
-      }),
-    );
+      })
+      .unwrap();
 
     const missingId = resourceId("22");
     expect(
@@ -147,23 +141,26 @@ describe("Core resource SQLite store", () => {
         messages: [resourceMessage(missingId)],
       }).status,
     ).toBe("error");
-    expect(value(store.getRequestTranscript({ requestId: "request" }))?.messages).toEqual([
+    expect(store.getRequestTranscript({ requestId: "request" }).unwrap()?.messages).toEqual([
       resourceMessage(id),
     ]);
-    expect(value(store.getRetained(id))?.resourceId).toBe(id);
+    expect(store.getRetained(id).unwrap()?.resourceId).toBe(id);
 
-    value(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "request",
         sessionId: "session",
         requestClient: "discord",
         messages: [{ role: "user", content: "replacement" }],
-      }),
-    );
-    expect(value(store.getRetained(id))).toBeNull();
-    expect(value(store.listUnretained({ limit: 10 })).map((record) => record.resourceId)).toEqual([
-      id,
-    ]);
+      })
+      .unwrap();
+    expect(store.getRetained(id).unwrap()).toBeNull();
+    expect(
+      store
+        .listUnretained({ limit: 10 })
+        .unwrap()
+        .map((record) => record.resourceId),
+    ).toEqual([id]);
     store.close();
   });
 
@@ -171,87 +168,87 @@ describe("Core resource SQLite store", () => {
     const store = new SqliteTranscriptStore(":memory:");
     const id = resourceId("31");
     register(store, id);
-    value(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "request",
         sessionId: "session",
         requestClient: "discord",
         messages: [resourceMessage(id)],
-      }),
-    );
+      })
+      .unwrap();
 
     expect(
-      value(
-        store.compareAndSwapCache({
+      store
+        .compareAndSwapCache({
           resourceId: id,
           next: cache,
           detectedMediaType: "text/plain",
-        }),
-      ),
+        })
+        .unwrap(),
     ).toMatchObject({ kind: "attached", record: { cache, detectedMediaType: "text/plain" } });
-    expect(value(store.clearCache({ resourceId: id, expected: { ...cache, cachedAt: 3 } }))).toBe(
+    expect(store.clearCache({ resourceId: id, expected: { ...cache, cachedAt: 3 } }).unwrap()).toBe(
       false,
     );
-    expect(value(store.clearCache({ resourceId: id, expected: cache }))).toBe(true);
+    expect(store.clearCache({ resourceId: id, expected: cache }).unwrap()).toBe(true);
     expect(
-      value(
-        store.compareAndSwapCache({
+      store
+        .compareAndSwapCache({
           resourceId: id,
           next: cache,
           detectedMediaType: "text/plain",
-        }),
-      ).kind,
+        })
+        .unwrap().kind,
     ).toBe("attached");
     expect(
-      value(
-        store.compareAndSwapCache({
+      store
+        .compareAndSwapCache({
           resourceId: id,
           next: { ...cache, cachedAt: 3 },
-        }),
-      ).kind,
+        })
+        .unwrap().kind,
     ).toBe("lost");
     expect(
-      value(
-        store.recordDetectedMediaType({
+      store
+        .recordDetectedMediaType({
           resourceId: id,
           expected: "application/pdf",
           next: "image/png",
-        }),
-      ),
+        })
+        .unwrap(),
     ).toBe(false);
 
-    value(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "request",
         sessionId: "session",
         requestClient: "discord",
         messages: [{ role: "user", content: "released" }],
-      }),
-    );
-    expect(value(store.listUnretained({ limit: 1 }))[0]?.cache).toEqual(cache);
+      })
+      .unwrap();
+    expect(store.listUnretained({ limit: 1 }).unwrap()[0]?.cache).toEqual(cache);
 
-    value(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "request",
         sessionId: "session",
         requestClient: "discord",
         messages: [resourceMessage(id)],
-      }),
-    );
-    const retained = value(store.finalizeUnretained({ resourceId: id, expectedCache: cache }));
+      })
+      .unwrap();
+    const retained = store.finalizeUnretained({ resourceId: id, expectedCache: cache }).unwrap();
     expect(retained).toMatchObject({ kind: "retained", record: { resourceId: id } });
     if (retained.kind === "retained") expect(retained.record.cache).toBeUndefined();
 
-    value(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "request",
         sessionId: "session",
         requestClient: "discord",
         messages: [{ role: "user", content: "released again" }],
-      }),
-    );
-    expect(value(store.finalizeUnretained({ resourceId: id }))).toEqual({ kind: "deleted" });
-    expect(value(store.finalizeUnretained({ resourceId: id }))).toEqual({ kind: "absent" });
+      })
+      .unwrap();
+    expect(store.finalizeUnretained({ resourceId: id }).unwrap()).toEqual({ kind: "deleted" });
+    expect(store.finalizeUnretained({ resourceId: id }).unwrap()).toEqual({ kind: "absent" });
     store.close();
   });
 
@@ -261,8 +258,8 @@ describe("Core resource SQLite store", () => {
     const store = new SqliteTranscriptStore(dbPath);
     const id = resourceId("41");
     register(store, id, "projection-message");
-    value(
-      store.admitCoreSurfaceProjection({
+    store
+      .admitCoreSurfaceProjection({
         requestClient: "discord",
         surfaceId: "discord:channel",
         sessionId: "channel",
@@ -271,15 +268,15 @@ describe("Core resource SQLite store", () => {
         canonicalMessages: [resourceMessage(id)],
         sourceFacts: {},
         ownedBlobs: [],
-      }),
-    );
-    expect(value(store.getRetained(id))?.resourceId).toBe(id);
+      })
+      .unwrap();
+    expect(store.getRetained(id).unwrap()?.resourceId).toBe(id);
     store.close();
 
     const restarted = new SqliteTranscriptStore(dbPath);
-    expect(value(restarted.getRetained(id))?.resourceId).toBe(id);
-    const reused = value(
-      restarted.registerOrGet({
+    expect(restarted.getRetained(id).unwrap()?.resourceId).toBe(id);
+    const reused = restarted
+      .registerOrGet({
         candidateResourceId: resourceId("42"),
         origin: {
           version: 1,
@@ -293,8 +290,8 @@ describe("Core resource SQLite store", () => {
         declaredMediaType: "text/plain",
         reportedByteLength: 8,
         createdAt: 3,
-      }),
-    );
+      })
+      .unwrap();
     expect(reused).toMatchObject({ kind: "existing", record: { resourceId: id } });
     restarted.close();
 
@@ -305,7 +302,7 @@ describe("Core resource SQLite store", () => {
     raw.close();
 
     const reopened = new SqliteTranscriptStore(dbPath);
-    expect(value(reopened.getRetained(id))).toBeNull();
+    expect(reopened.getRetained(id).unwrap()).toBeNull();
     reopened.close();
     await fs.rm(directory, { recursive: true, force: true });
   });
@@ -319,14 +316,14 @@ describe("Core resource SQLite store", () => {
     });
     const id = resourceId("51");
     register(store, id, "corrupt-resource");
-    value(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "corrupt-resource-owner",
         sessionId: "session",
         requestClient: "discord",
         messages: [resourceMessage(id)],
-      }),
-    );
+      })
+      .unwrap();
     const raw = new Database(dbPath);
     raw.run("UPDATE core_resources SET origin_json = '{' WHERE resource_id = ?", [id]);
 
@@ -363,32 +360,34 @@ it("persists image previews across reopen and rejects stale or unretained source
   };
   try {
     register(store, id);
-    value(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "preview-request",
         sessionId: "session",
         requestClient: "discord",
         messages: [resourceMessage(id)],
-      }),
-    );
-    value(store.compareAndSwapCache({ resourceId: id, next: cache }));
-    expect(value(store.setImagePreview({ resourceId: id, source: cache, preview }))).toBe(true);
+      })
+      .unwrap();
+    store.compareAndSwapCache({ resourceId: id, next: cache }).unwrap();
+    expect(store.setImagePreview({ resourceId: id, source: cache, preview }).unwrap()).toBe(true);
     store.close();
     store = new SqliteTranscriptStore(dbPath);
-    expect(value(store.getRetained(id))?.imagePreview).toEqual(preview);
-    expect(value(store.getRetained(id))?.cache).toEqual(cache);
+    expect(store.getRetained(id).unwrap()?.imagePreview).toEqual(preview);
+    expect(store.getRetained(id).unwrap()?.cache).toEqual(cache);
     expect(
-      value(store.setImagePreview({ resourceId: id, source: { ...cache, cachedAt: 99 }, preview })),
+      store
+        .setImagePreview({ resourceId: id, source: { ...cache, cachedAt: 99 }, preview })
+        .unwrap(),
     ).toBe(false);
-    value(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "preview-request",
         sessionId: "session",
         requestClient: "discord",
         messages: [{ role: "user", content: "removed" }],
-      }),
-    );
-    expect(value(store.setImagePreview({ resourceId: id, source: cache, preview }))).toBe(false);
+      })
+      .unwrap();
+    expect(store.setImagePreview({ resourceId: id, source: cache, preview }).unwrap()).toBe(false);
   } finally {
     store.close();
     await fs.rm(dir, { recursive: true, force: true });

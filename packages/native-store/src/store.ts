@@ -1996,10 +1996,7 @@ export class NativeStore {
         ) {
           // Older Core persisted changes without part-count bounds; an undecodable row falls back
           // to a bounded window instead of failing every sync from this checkpoint.
-          const decoded = Result.all(rows.map((row) => decodeNativeRecord(row))).match({
-            ok: (records) => records,
-            err: () => null,
-          });
+          const decoded = Result.all(rows.map((row) => decodeNativeRecord(row))).unwrapOr(null);
           // Rows written before activity text was left out still hold it.
           const changes = (decoded ?? []).flatMap((record) =>
             record.value.kind === "replay" ? record.value.value.changes.map(wireChange) : [],

@@ -42,10 +42,8 @@ export async function captureToolPromise<T, E>({
 
 /** Translate an internal Result back to a host API whose contract requires rejection. */
 export function adaptToolResultToHost<T, E extends Error>(result: ResultType<T, E>): T {
-  return result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
+  if (result.isErr()) {
+    throw result.error;
+  }
+  return result.value;
 }

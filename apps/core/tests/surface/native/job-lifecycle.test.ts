@@ -11,11 +11,7 @@ import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import type { NativeStore } from "@stanley2058/lilac-native-store/store";
-import {
-  createNativeIntegrationFixture,
-  integrationValue,
-  nativeFixtureTextResponse,
-} from "./integration-fixture";
+import { createNativeIntegrationFixture, nativeFixtureTextResponse } from "./integration-fixture";
 
 function waitForStore(store: NativeStore, predicate: () => boolean): Promise<void> {
   if (predicate()) return Promise.resolve();
@@ -78,12 +74,7 @@ async function harness() {
           redactedCommand: "sleep 60",
         },
       })
-    ).match({
-      ok: (job) => job,
-      err: (error) => {
-        throw error;
-      },
-    });
+    ).unwrap();
   const read = (jobId: string) =>
     jobStore.get(jobId).match<JobRecord | null>({ ok: (job) => job, err: () => null });
   const untilStopped = (jobId: string) =>
@@ -200,8 +191,7 @@ describe("rewinding", () => {
         });
         await waitForStore(
           h.fixture.store,
-          () =>
-            integrationValue(h.fixture.store.getInput(receipt.inputId)).completedAt !== undefined,
+          () => h.fixture.store.getInput(receipt.inputId).unwrap().completedAt !== undefined,
         );
         return receipt;
       };
@@ -236,7 +226,7 @@ describe("native job wakes", () => {
       text: "Background job update:\n- dev server exited with code 1",
     });
   const wake = (h: Awaited<ReturnType<typeof harness>>, wakeId = crypto.randomUUID()) =>
-    integrationValue(deliver(h, wakeId));
+    deliver(h, wakeId).unwrap();
   const idle = (h: Awaited<ReturnType<typeof harness>>) =>
     waitForStore(h.fixture.store, () =>
       h.fixture.store
@@ -255,7 +245,7 @@ describe("native job wakes", () => {
     });
     await waitForStore(
       h.fixture.store,
-      () => integrationValue(h.fixture.store.getInput(receipt.inputId)).completedAt !== undefined,
+      () => h.fixture.store.getInput(receipt.inputId).unwrap().completedAt !== undefined,
     );
   };
 
@@ -299,7 +289,7 @@ describe("native job wakes", () => {
       await idle(h);
 
       expect(wake(h, wakeId)).toBe("accepted");
-      expect(integrationValue(h.fixture.store.listPendingInputs(h.thread.id))).toEqual([]);
+      expect(h.fixture.store.listPendingInputs(h.thread.id).unwrap()).toEqual([]);
       await h.fixture.runtime.execution.kick(h.thread.id);
       expect(h.prompts).toHaveLength(sent + 1);
     } finally {
@@ -377,18 +367,18 @@ describe("a wake the agent answers", () => {
       });
       await waitForStore(
         fixture.store,
-        () => integrationValue(fixture.store.getInput(receipt.inputId)).completedAt !== undefined,
+        () => fixture.store.getInput(receipt.inputId).unwrap().completedAt !== undefined,
       );
 
       expect(
-        integrationValue(
-          fixture.runtime.deliverJobWake({
+        fixture.runtime
+          .deliverJobWake({
             wakeId: crypto.randomUUID(),
             threadId: thread.id,
             userId: thread.starterId,
             text: "Background job update",
-          }),
-        ),
+          })
+          .unwrap(),
       ).toBe("accepted");
       await waitForStore(
         fixture.store,

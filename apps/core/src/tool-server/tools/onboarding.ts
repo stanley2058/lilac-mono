@@ -86,13 +86,13 @@ function onboardingFailure(kind: ServerToolFailure["kind"], message: string): Se
 }
 
 function requireWorkspaceRoot(): ResultType<string, ServerToolFailure> {
-  return findWorkspaceRootResult().match<() => ResultType<string, ServerToolFailure>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => {
-      if (Panic.is(error)) return preserveToolPanic(error);
-      return Result.err(onboardingFailure("not_found", error.message));
-    },
-  })();
+  const result = findWorkspaceRootResult();
+  if (result.isErr()) {
+    const error = result.error;
+    if (Panic.is(error)) return preserveToolPanic(error);
+    return Result.err(onboardingFailure("not_found", error.message));
+  }
+  return Result.ok(result.value);
 }
 
 const githubBashEnvDocs = {
@@ -367,11 +367,7 @@ async function ensurePlaywrightChromiumInstalled(options: {
       ? $`bunx playwright install chromium --with-deps`.then(() => undefined)
       : $`bunx playwright install chromium`.then(() => undefined),
   );
-  const installFailure = installed.match({
-    ok: () => undefined,
-    err: (failure) => failure,
-  });
-  if (installFailure) return Result.err(installFailure);
+  if (installed.isErr()) return Result.err(installed.error);
 
   const nowExists = await Bun.file(pwPath).exists();
   if (!nowExists) {
@@ -652,15 +648,13 @@ async function fetchGithubLatestRelease(
     const raw = yield* Result.await(
       captureUnavailableOperation(async () => (await res.json()) as unknown),
     );
-    return decodeGithubReleaseResponse(raw).match<
-      () => ResultType<GithubRelease, ServerToolFailure>
-    >({
-      ok: (value) => () => Result.ok(value),
-      err: (error) => () => {
-        if (Panic.is(error)) return preserveToolPanic(error);
-        return Result.err(onboardingFailure("unavailable", `${error.message} for ${repo}`));
-      },
-    })();
+    const result = decodeGithubReleaseResponse(raw);
+    if (result.isErr()) {
+      const error = result.error;
+      if (Panic.is(error)) return preserveToolPanic(error);
+      return Result.err(onboardingFailure("unavailable", `${error.message} for ${repo}`));
+    }
+    return Result.ok(result.value);
   });
 }
 
@@ -1722,10 +1716,7 @@ export class Onboarding extends DefinedServerTool {
           const loginAttempt = await captureOperation(() =>
             this.dependencies.getGithubViewerLogin({ apiBaseUrl, token }),
           );
-          const login = loginAttempt.match({
-            ok: (value) => value,
-            err: () => null,
-          });
+          const login = loginAttempt.unwrapOr(null);
 
           const wrote = yield* Result.await(
             captureOperation(() =>

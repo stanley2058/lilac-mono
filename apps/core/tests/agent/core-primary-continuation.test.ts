@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { modelMessageSchema, type ModelMessage } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import { Result, type Result as ResultType } from "better-result";
+import { Result } from "better-result";
 import type {
   ClaudeNativeAttemptObservation,
   ClaudeNativeSessionStart,
@@ -37,11 +37,6 @@ import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/tra
 
 const directories: string[] = [];
 
-function resultValue<T, E>(result: ResultType<T, E>): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-
 afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true })));
 });
@@ -56,7 +51,7 @@ async function createStore(dbPath?: string) {
 function syntheticSegment(
   source: string,
   messages: readonly ModelMessage[],
-  canonicalMessages = resultValue(projectStoredMessagesV1(messages)),
+  canonicalMessages = projectStoredMessagesV1(messages).unwrap(),
 ) {
   const storedMessages = canonicalMessages;
   return {
@@ -64,7 +59,7 @@ function syntheticSegment(
       {
         kind: "synthetic" as const,
         source,
-        messageDigest: resultValue(hashCanonicalStoredMessagesV2(storedMessages)).hash,
+        messageDigest: hashCanonicalStoredMessagesV2(storedMessages).unwrap().hash,
       },
     ],
     canonicalMessages: storedMessages,
@@ -316,21 +311,19 @@ describe("Core primary Claude continuation", () => {
   });
 
   it("uses parallel stored resource identity for exact prefix selection", () => {
-    const historicalStored = resultValue(
-      projectStoredMessagesV1([
-        {
-          role: "user",
-          content: [
-            {
-              type: "resource",
-              uri: "resource://r1_00000000000000000000000000000001",
-              filename: "image.png",
-              mediaType: "image/png",
-            },
-          ],
-        },
-      ]),
-    );
+    const historicalStored = projectStoredMessagesV1([
+      {
+        role: "user",
+        content: [
+          {
+            type: "resource",
+            uri: "resource://r1_00000000000000000000000000000001",
+            filename: "image.png",
+            mediaType: "image/png",
+          },
+        ],
+      },
+    ]).unwrap();
     const historicalProvider = [
       {
         role: "user",
@@ -370,7 +363,7 @@ describe("Core primary Claude continuation", () => {
         canonicalMessages: [...historicalProvider, ...current],
         canonicalStoredMessages: [
           ...historicalStored,
-          ...resultValue(projectStoredMessagesV1(current)),
+          ...projectStoredMessagesV1(current).unwrap(),
         ],
         binding,
         executionScopeHash: "scope",
@@ -451,26 +444,24 @@ describe("Core primary Claude continuation", () => {
     const secondCurrent = [
       { role: "user", content: "another current message" },
     ] satisfies ModelMessage[];
-    const firstCurrentStored = resultValue(
-      projectStoredMessagesV1([
-        {
-          role: "user",
-          content: [
-            { type: "text", text: "new question" },
-            {
-              type: "blob",
-              blob: {
-                version: 1,
-                objectId: `b1_${"11".repeat(16)}`,
-                sha256: "22".repeat(32),
-                byteLength: 1,
-              },
-              mediaType: "image/png",
+    const firstCurrentStored = projectStoredMessagesV1([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "new question" },
+          {
+            type: "blob",
+            blob: {
+              version: 1,
+              objectId: `b1_${"11".repeat(16)}`,
+              sha256: "22".repeat(32),
+              byteLength: 1,
             },
-          ],
-        },
-      ]),
-    );
+            mediaType: "image/png",
+          },
+        ],
+      },
+    ]).unwrap();
     const lineage = buildCoreLineageManifestV2(
       [
         {
@@ -704,15 +695,15 @@ describe("Core primary Claude continuation", () => {
       { role: "assistant", content: "answer" },
     ] satisfies ModelMessage[];
     await firstRuntime.recordSuccessfulModelCall(firstTerminal);
-    resultValue(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "request-1",
         sessionId,
         requestClient: "discord",
-        messages: resultValue(projectStoredMessagesV1([firstTerminal[1]!])),
+        messages: projectStoredMessagesV1([firstTerminal[1]!]).unwrap(),
         corePrimaryLineage: firstManifest,
-      }),
-    );
+      })
+      .unwrap();
     const firstTranscript = store.getRequestTranscript({ requestId: "request-1" }).unwrap();
     if (!firstTranscript) throw new Error("first transcript missing");
     expect(
@@ -976,15 +967,15 @@ describe("Core primary Claude continuation", () => {
     const responseMessages = [{ role: "assistant", content: "published" }] satisfies ModelMessage[];
     const canonicalMessages = [...inputMessages, ...responseMessages];
     await runtime.recordSuccessfulModelCall(canonicalMessages);
-    resultValue(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "promotion-error",
         sessionId,
         requestClient: "discord",
-        messages: resultValue(projectStoredMessagesV1(responseMessages)),
+        messages: projectStoredMessagesV1(responseMessages).unwrap(),
         corePrimaryLineage: manifest,
-      }),
-    );
+      })
+      .unwrap();
     const terminal = store.getRequestTranscript({ requestId: "promotion-error" }).unwrap();
     if (!terminal) throw new Error("terminal transcript missing");
     store.promoteCorePrimaryClaudeSessionBinding = () =>

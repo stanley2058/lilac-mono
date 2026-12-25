@@ -4,17 +4,8 @@ import { statSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import type { Result } from "better-result";
 import { SqliteTranscriptStore } from "../src/transcript-store";
 
-function value<T, E>(result: Result<T, E>): T {
-  return result.match({
-    ok: (item) => item,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
 const directories: string[] = [];
 afterEach(async () => {
   await Promise.all(
@@ -32,14 +23,14 @@ async function fixture(options?: ConstructorParameters<typeof SqliteTranscriptSt
     requestClient: "native" | "discord" = "native",
     sessionId = requestClient === "native" ? "native:thread" : "discord:channel",
   ) =>
-    value(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId,
         requestClient,
         sessionId,
         messages: [{ role: "user", content: requestId }],
-      }),
-    );
+      })
+      .unwrap();
   const age = (...requestIds: string[]) => {
     using db = new Database(path);
     db.run(
@@ -47,7 +38,8 @@ async function fixture(options?: ConstructorParameters<typeof SqliteTranscriptSt
       [JSON.stringify(requestIds)],
     );
   };
-  const present = (requestId: string) => value(store.getRequestTranscript({ requestId })) !== null;
+  const present = (requestId: string) =>
+    store.getRequestTranscript({ requestId }).unwrap() !== null;
   return { store, path, save, age, present };
 }
 
@@ -164,7 +156,7 @@ test("an existing database switches to incremental vacuum and then shrinks in bo
 
   const reopened = new SqliteTranscriptStore(f.path);
   try {
-    expect(value(reopened.getRequestTranscript({ requestId: "kept" }))).not.toBeNull();
+    expect(reopened.getRequestTranscript({ requestId: "kept" }).unwrap()).not.toBeNull();
     using db = new Database(f.path);
     expect(db.query("PRAGMA auto_vacuum").get()).toEqual({ auto_vacuum: 2 });
     const freePages = () =>
@@ -177,10 +169,10 @@ test("an existing database switches to incremental vacuum and then shrinks in bo
 
     db.run("PRAGMA wal_checkpoint(TRUNCATE)");
     const size = statSync(f.path).size;
-    value(reopened.reclaimFreePages());
+    reopened.reclaimFreePages().unwrap();
     expect(freePages()).toBe(before - 2_000);
     expect(statSync(f.path).size).toBeLessThanOrEqual(size - 2_000 * 4_096);
-    for (let pass = 0; pass < 3; pass += 1) value(reopened.reclaimFreePages());
+    for (let pass = 0; pass < 3; pass += 1) reopened.reclaimFreePages().unwrap();
     expect(freePages()).toBe(2_000);
   } finally {
     reopened.close();
@@ -198,18 +190,18 @@ test("age pruning preserves active native canonical history and releases removed
   expect(f.present("first")).toBe(true);
   expect(f.present("second")).toBe(true);
   expect(f.present("unowned")).toBe(false);
-  value(
-    f.store.reconcileNativeTranscriptReferences({
+  f.store
+    .reconcileNativeTranscriptReferences({
       sessionId: "native:thread",
       requestIds: ["first", "latest"],
-    }),
-  );
+    })
+    .unwrap();
   f.save("trigger-2", "discord");
   expect(f.present("first")).toBe(true);
   expect(f.present("second")).toBe(false);
-  value(
-    f.store.reconcileNativeTranscriptReferences({ sessionId: "native:thread", requestIds: [] }),
-  );
+  f.store
+    .reconcileNativeTranscriptReferences({ sessionId: "native:thread", requestIds: [] })
+    .unwrap();
   f.save("trigger-3", "discord");
   expect(f.present("first")).toBe(false);
   f.store.close();
@@ -227,33 +219,33 @@ test("native pins are saved before count pruning and persist across restart", as
   const restarted = new SqliteTranscriptStore(f.path, undefined, undefined, {
     retention: { maxAgeMs: { kind: "unlimited" }, maxRequests: { kind: "bounded", value: 1 } },
   });
-  value(
-    restarted.reconcileNativeTranscriptReferences({
+  restarted
+    .reconcileNativeTranscriptReferences({
       sessionId: "native:thread",
       requestIds: ["second"],
-    }),
-  );
-  value(
-    restarted.saveRequestTranscript({
+    })
+    .unwrap();
+  restarted
+    .saveRequestTranscript({
       requestId: "third",
       requestClient: "native",
       sessionId: "native:thread",
       messages: [{ role: "user", content: "third" }],
-    }),
-  );
-  expect(value(restarted.getRequestTranscript({ requestId: "first" }))).not.toBeNull();
-  value(
-    restarted.saveRequestTranscript({
+    })
+    .unwrap();
+  expect(restarted.getRequestTranscript({ requestId: "first" }).unwrap()).not.toBeNull();
+  restarted
+    .saveRequestTranscript({
       requestId: "unowned",
       requestClient: "discord",
       sessionId: "discord:channel",
       messages: [{ role: "user", content: "unowned" }],
-    }),
-  );
-  expect(value(restarted.getRequestTranscript({ requestId: "first" }))).toBeNull();
-  expect(value(restarted.getRequestTranscript({ requestId: "unowned" }))).not.toBeNull();
-  expect(value(restarted.getRequestTranscript({ requestId: "second" }))).not.toBeNull();
-  expect(value(restarted.getRequestTranscript({ requestId: "third" }))).not.toBeNull();
+    })
+    .unwrap();
+  expect(restarted.getRequestTranscript({ requestId: "first" }).unwrap()).toBeNull();
+  expect(restarted.getRequestTranscript({ requestId: "unowned" }).unwrap()).not.toBeNull();
+  expect(restarted.getRequestTranscript({ requestId: "second" }).unwrap()).not.toBeNull();
+  expect(restarted.getRequestTranscript({ requestId: "third" }).unwrap()).not.toBeNull();
   restarted.close();
 });
 
@@ -292,9 +284,9 @@ test("count pruning also removes the requests that a pruned request released", a
     db.run(
       "INSERT INTO core_lineage_request_refs VALUES ('user', 0, 0, 'request', 'used', 'digest')",
     );
-    value(
-      f.store.reconcileNativeTranscriptReferences({ sessionId: "native:thread", requestIds: [] }),
-    );
+    f.store
+      .reconcileNativeTranscriptReferences({ sessionId: "native:thread", requestIds: [] })
+      .unwrap();
 
     f.save("newest", "discord");
     expect(f.present("user")).toBe(false);

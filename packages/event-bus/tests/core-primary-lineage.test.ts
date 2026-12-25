@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { type Result as ResultType } from "better-result";
 
 import {
   CORE_PRIMARY_LINEAGE_INITIAL_DIGEST_V2,
@@ -15,11 +14,6 @@ import {
   type CoreLineageManifestV2,
   type StoredMessageV1,
 } from "../index";
-
-function requireOk<TValue, TError>(result: ResultType<TValue, TError>): TValue {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
 
 const ATOMS = [
   {
@@ -103,7 +97,7 @@ describe("Core primary lineage v2", () => {
 
     let digest = CORE_PRIMARY_LINEAGE_INITIAL_DIGEST_V2;
     for (const [index, atom] of ATOMS.entries()) {
-      digest = requireOk(extendCoreLineagePrefixDigestV2(digest, index + 1, atom));
+      digest = extendCoreLineagePrefixDigestV2(digest, index + 1, atom).unwrap();
       expect(digest).toBe(PREFIX_DIGESTS[index]!);
     }
     expect(computeCoreLineagePrefixDigestV2(ATOMS)).toBe(PREFIX_DIGESTS[3]);
@@ -213,7 +207,7 @@ describe("Core primary lineage v2", () => {
     malformed.segments[0]!.cumulativePrefixDigest = "ff".repeat(32);
     expect(decodeCorePrimaryLineageV2(malformed, MESSAGES).status).toBe("error");
 
-    const freshOnly = requireOk(createCorePrimaryLineageFreshOnlyV2("malformed-manifest"));
+    const freshOnly = createCorePrimaryLineageFreshOnlyV2("malformed-manifest").unwrap();
     const decoded = decodeCorePrimaryLineageV2(freshOnly, MESSAGES);
     expect(decoded.status).toBe("ok");
     if (decoded.status === "ok") {
@@ -277,9 +271,9 @@ describe("Core primary lineage v2", () => {
         },
       ],
     };
-    const lineage = requireOk(
-      buildCoreLineageManifestV2([{ atoms: [atom], canonicalMessages: [firstMessage] }]),
-    );
+    const lineage = buildCoreLineageManifestV2([
+      { atoms: [atom], canonicalMessages: [firstMessage] },
+    ]).unwrap();
     const independentOwner = {
       ...firstMessage,
       content: [
@@ -340,9 +334,9 @@ describe("Core primary lineage v2", () => {
       topLevelMessage,
       toolResultMessage,
     ];
-    const lineage = requireOk(
-      buildCoreLineageManifestV2([{ atoms: [atom], canonicalMessages: messages }]),
-    );
+    const lineage = buildCoreLineageManifestV2([
+      { atoms: [atom], canonicalMessages: messages },
+    ]).unwrap();
 
     expect(decodeCorePrimaryLineageV2(lineage, structuredClone(messages)).status).toBe("ok");
 
@@ -371,7 +365,7 @@ describe("Core primary lineage v2", () => {
     const input: Record<string, unknown> = {};
     input.self = input;
     const decoded = decodeCorePrimaryLineageV2(
-      requireOk(createCorePrimaryLineageFreshOnlyV2("no-canonical-history")),
+      createCorePrimaryLineageFreshOnlyV2("no-canonical-history").unwrap(),
       [
         {
           role: "assistant",

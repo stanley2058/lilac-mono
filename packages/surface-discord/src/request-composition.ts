@@ -404,10 +404,7 @@ function appendPersistedSyntheticSuffix(input: {
     requestId: input.requestId,
   });
   if (!manifest) return true;
-  const manifestValue = manifest.match({
-    ok: (value) => value,
-    err: () => null,
-  });
+  const manifestValue = manifest.unwrapOr(null);
   if (
     !manifestValue ||
     !manifestValue.segments.some((segment) => segment.atoms[0]?.kind === "synthetic")
@@ -756,10 +753,7 @@ async function composeSelectedDiscordChain(input: {
           },
           ownedBlobs: [],
         });
-        const admittedValue = admitted.match({
-          ok: (value) => value,
-          err: () => null,
-        });
+        const admittedValue = admitted.unwrapOr(null);
         if (!admittedValue) {
           lineageComplete = false;
           continue;
@@ -983,37 +977,21 @@ async function composeSelectedDiscordChain(input: {
     },
     RequestCompositionPrimaryError
   > = outcome.value;
-  const cleanupFailedComposition = compositionResult.match<
-    () => Promise<
-      ResultType<
-        {
-          messages: RequestCompositionResult["messages"];
-          inputHandles: RequestCompositionResult["inputHandles"];
-          mergedGroups: Array<{ authorId: string; messageIds: string[] }>;
-          corePrimaryLineage: CorePrimaryLineageV2;
-        },
-        RequestCompositionError
-      >
-    >
-  >({
-    ok: (value) => async () => Result.ok(value),
-    err: (error) => async () => {
-      if (input.blobStore) {
-        const cleanup = await deleteRequestBlobHandles(input.blobStore, inputHandles);
-        return cleanup.match<ResultType<never, RequestCompositionError>>({
-          ok: () => Result.err(error),
-          err: () =>
-            Result.err(
-              new DiscordRequestCompositionAndCleanupFailed({
-                message: "Discord request composition and input handle cleanup failed",
-              }),
-            ),
-        });
+  if (compositionResult.isErr()) {
+    const error = compositionResult.error;
+    if (input.blobStore) {
+      const cleanup = await deleteRequestBlobHandles(input.blobStore, inputHandles);
+      if (cleanup.isErr()) {
+        return Result.err(
+          new DiscordRequestCompositionAndCleanupFailed({
+            message: "Discord request composition and input handle cleanup failed",
+          }),
+        );
       }
-      return Result.err(error);
-    },
-  });
-  return cleanupFailedComposition();
+    }
+    return Result.err(error);
+  }
+  return Result.ok(compositionResult.value);
 }
 
 function resolveTranscriptSnapshot(input: {
@@ -1032,7 +1010,7 @@ function resolveTranscriptSnapshot(input: {
     channelId: input.channelId,
     messageId: input.messageId,
   });
-  return transcript.match({ ok: (value) => value, err: () => null });
+  return transcript.unwrapOr(null);
 }
 
 function shouldIncludeInModelContext(msg: SurfaceMessage): boolean {
@@ -1787,10 +1765,7 @@ export async function composeRecentChannelMessages(
                 : undefined,
             })
           : Result.ok(null);
-        const divider = dividerResult.match({
-          ok: (value) => value,
-          err: () => null,
-        });
+        const divider = dividerResult.unwrapOr(null);
         const anchoredAfterDivider = divider
           ? anchored.filter(
               (message) =>

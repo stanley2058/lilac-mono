@@ -568,65 +568,60 @@ export class SupervisedBlobStore implements BlobStore {
     }
 
     const observed = await this.#readReservation(decoded.data.objectId);
-    const established = await observed.match<
-      Promise<ResultType<ReadableStream<Uint8Array>, BlobReadError>>
-    >({
-      ok: async (reservation) => {
-        if (reservation === null || reservation.state !== "ready") {
-          return Result.err(
-            new BlobObjectAbsent({
-              message: `Blob ${decoded.data.objectId} is absent`,
-            }),
-          );
-        }
-        if (JSON.stringify(reservation.ref) !== JSON.stringify(decoded.data)) {
-          return Result.err(
+    if (observed.isErr()) return Result.err(observed.error);
+    const reservation = observed.value;
+    if (reservation === null || reservation.state !== "ready") {
+      return Result.err(
+        new BlobObjectAbsent({
+          message: `Blob ${decoded.data.objectId} is absent`,
+        }),
+      );
+    }
+    if (JSON.stringify(reservation.ref) !== JSON.stringify(decoded.data)) {
+      return Result.err(
+        new BlobIntegrityFailure({
+          message: `Blob ${decoded.data.objectId} metadata is corrupt`,
+        }),
+      );
+    }
+    const technicalMetadata = await this.#backend.readMetadata(reservation.contentKey);
+    const current = await this.#readReservation(decoded.data.objectId);
+    const absent = current.map((value) => value === null || value.state === "deleted");
+    const isAbsent = absent.unwrapOr(false);
+    if (isAbsent)
+      return Result.err(
+        new BlobObjectAbsent({
+          message: `Blob ${decoded.data.objectId} is absent`,
+        }),
+      );
+    const verifiedMetadata = technicalMetadata.andThen((serialized) =>
+      serialized === `${JSON.stringify(decoded.data)}\n`
+        ? Result.ok(undefined)
+        : Result.err(
             new BlobIntegrityFailure({
               message: `Blob ${decoded.data.objectId} metadata is corrupt`,
             }),
-          );
-        }
-        const technicalMetadata = await this.#backend.readMetadata(reservation.contentKey);
-        const current = await this.#readReservation(decoded.data.objectId);
-        const absent = current.map((value) => value === null || value.state === "deleted");
-        const isAbsent = absent.match({ ok: (value) => value, err: () => false });
-        if (isAbsent)
+          ),
+    );
+    const established = await Result.gen(async function* (this: SupervisedBlobStore) {
+      yield* verifiedMetadata;
+      const stream = yield* Result.await(this.#backend.openContent(reservation.contentKey));
+      if (stream === null) {
+        const current = yield* Result.await(this.#readReservation(decoded.data.objectId));
+        if (current === null || current.state === "deleted")
           return Result.err(
             new BlobObjectAbsent({
               message: `Blob ${decoded.data.objectId} is absent`,
             }),
           );
-        const verifiedMetadata = technicalMetadata.andThen((serialized) =>
-          serialized === `${JSON.stringify(decoded.data)}\n`
-            ? Result.ok(undefined)
-            : Result.err(
-                new BlobIntegrityFailure({
-                  message: `Blob ${decoded.data.objectId} metadata is corrupt`,
-                }),
-              ),
+        return Result.err(
+          new BlobIntegrityFailure({
+            message: `Blob ${decoded.data.objectId} content is corrupt`,
+          }),
         );
-        return Result.gen(async function* (this: SupervisedBlobStore) {
-          yield* verifiedMetadata;
-          const stream = yield* Result.await(this.#backend.openContent(reservation.contentKey));
-          if (stream === null) {
-            const current = yield* Result.await(this.#readReservation(decoded.data.objectId));
-            if (current === null || current.state === "deleted")
-              return Result.err(
-                new BlobObjectAbsent({
-                  message: `Blob ${decoded.data.objectId} is absent`,
-                }),
-              );
-            return Result.err(
-              new BlobIntegrityFailure({
-                message: `Blob ${decoded.data.objectId} content is corrupt`,
-              }),
-            );
-          }
-          return Result.ok(stream);
-        }, this);
-      },
-      err: async (error) => Result.err(error),
-    });
+      }
+      return Result.ok(stream);
+    }, this);
     return established.map((stream) => createVerifiedRead(decoded.data, stream));
   }
 
@@ -657,62 +652,56 @@ export class SupervisedBlobStore implements BlobStore {
     }
     return this.#withObjectLock(objectId, async () => {
       const observed = await this.#readReservation(objectId);
-      return observed.match<Promise<ResultType<"deleted" | "absent", BlobDeleteError>>>({
-        ok: async (reservation) => {
-          if (reservation === null) return Result.ok("absent");
-          if (reservation.state === "deleted") return this.#cleanupDeletedReservation(reservation);
-          if (
-            decodedRef.success &&
-            (reservation.state === "ready" || reservation.state === "staged") &&
-            JSON.stringify(reservation.ref) !== JSON.stringify(decodedRef.data)
-          ) {
-            return Result.err(
-              new BlobIntegrityFailure({
-                message: `Blob ${objectId} metadata is corrupt`,
+      if (observed.isErr()) return Result.err(observed.error);
+      const reservation = observed.value;
+      if (reservation === null) return Result.ok("absent");
+      if (reservation.state === "deleted") return this.#cleanupDeletedReservation(reservation);
+      if (
+        decodedRef.success &&
+        (reservation.state === "ready" || reservation.state === "staged") &&
+        JSON.stringify(reservation.ref) !== JSON.stringify(decodedRef.data)
+      ) {
+        return Result.err(
+          new BlobIntegrityFailure({
+            message: `Blob ${objectId} metadata is corrupt`,
+          }),
+        );
+      }
+      const active = this.#active.get(reservation.objectId);
+      const fence = await this.#persistDeletedFence(reservation);
+      if (fence.isErr()) {
+        const failure = fence.error;
+        if (active !== undefined && active.phase !== "completed") {
+          active.completion.resolve(
+            Result.err(
+              new BlobUploadFailed({
+                reason: "write",
+                message: `Blob upload ${reservation.objectId} deletion fence failed`,
+              }),
+            ),
+          );
+        }
+        return failure instanceof BlobIntegrityFailure
+          ? Result.err(failure)
+          : Result.err(
+              new BlobDeleteFailed({
+                failure,
+                message: `Could not fence blob ${reservation.objectId} for deletion`,
               }),
             );
-          }
-          const active = this.#active.get(reservation.objectId);
-          const fence = await this.#persistDeletedFence(reservation);
-          return fence.match<Promise<ResultType<"deleted", BlobDeleteError>>>({
-            ok: async (fenced) => {
-              if (active !== undefined && active.phase !== "completed") {
-                active.completion.resolve(
-                  Result.err(
-                    new BlobUploadFailed({
-                      reason: "fenced",
-                      message: `Blob upload ${reservation.objectId} was deleted`,
-                    }),
-                  ),
-                );
-              }
-              this.#active.delete(reservation.objectId);
-              return this.#cleanupDeletedReservation(fenced);
-            },
-            err: async (failure) => {
-              if (active !== undefined && active.phase !== "completed") {
-                active.completion.resolve(
-                  Result.err(
-                    new BlobUploadFailed({
-                      reason: "write",
-                      message: `Blob upload ${reservation.objectId} deletion fence failed`,
-                    }),
-                  ),
-                );
-              }
-              return failure instanceof BlobIntegrityFailure
-                ? Result.err(failure)
-                : Result.err(
-                    new BlobDeleteFailed({
-                      failure,
-                      message: `Could not fence blob ${reservation.objectId} for deletion`,
-                    }),
-                  );
-            },
-          });
-        },
-        err: async (error) => Result.err(error),
-      });
+      }
+      if (active !== undefined && active.phase !== "completed") {
+        active.completion.resolve(
+          Result.err(
+            new BlobUploadFailed({
+              reason: "fenced",
+              message: `Blob upload ${reservation.objectId} was deleted`,
+            }),
+          ),
+        );
+      }
+      this.#active.delete(reservation.objectId);
+      return this.#cleanupDeletedReservation(fence.value);
     });
   }
 
@@ -933,13 +922,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (active.reservation.stagingExpiresAt !== undefined && active.contentWritesSettled === true) {
       await this.#retireSettledCleanup(active.reservation.objectId);
     }
-    const settled = upload.match<
-      | { readonly ok: true; readonly value: BlobRefV1 }
-      | { readonly ok: false; readonly error: BlobWriteError }
-    >({
-      ok: (value) => ({ ok: true, value }),
-      err: (error) => ({ ok: false, error }),
-    });
     if (
       active.phase === "interrupted" ||
       active.phase === "deleted" ||
@@ -952,19 +934,12 @@ export class SupervisedBlobStore implements BlobStore {
       });
       return;
     }
-    if (settled.ok) {
-      this.#debug("blob upload completed", {
-        objectId: active.reservation.objectId,
-        byteLength: settled.value.byteLength,
-        retention: active.reservation.retention.kind,
-        durationMs: Date.now() - active.reservation.createdAt,
-      });
-    } else {
-      const failureReason = uploadFailureReason(settled.error);
+    if (upload.isErr()) {
+      const failureReason = uploadFailureReason(upload.error);
       this.#error("blob upload failed", {
         objectId: active.reservation.objectId,
-        errorClass: settled.error.name,
-        errorMessage: settled.error.message,
+        errorClass: upload.error.name,
+        errorMessage: upload.error.message,
         ...(failureReason === undefined ? {} : { failureReason }),
         ...(active.expectedByteLength === undefined
           ? {}
@@ -974,9 +949,16 @@ export class SupervisedBlobStore implements BlobStore {
           : { observedByteLength: active.observedByteLength }),
         durationMs: Date.now() - active.reservation.createdAt,
       });
+    } else {
+      this.#debug("blob upload completed", {
+        objectId: active.reservation.objectId,
+        byteLength: upload.value.byteLength,
+        retention: active.reservation.retention.kind,
+        durationMs: Date.now() - active.reservation.createdAt,
+      });
+      active.phase = "completed";
     }
-    active.phase = settled.ok ? "completed" : active.phase;
-    active.completion.resolve(settled.ok ? Result.ok(settled.value) : Result.err(settled.error));
+    active.completion.resolve(upload);
     this.#active.delete(active.reservation.objectId);
   }
 
@@ -1056,14 +1038,11 @@ export class SupervisedBlobStore implements BlobStore {
           serializeReservation(reservation),
           serializeReservation(interrupted),
         );
-        const applied = persisted.match<boolean>({
-          ok: (value) => value,
-          err: () => false,
-        });
+        const applied = persisted.unwrapOr(false);
         if (applied) return Result.ok(true);
       }
       return Result.ok(false);
-    }).then((result) => result.match({ ok: (value) => value, err: () => false }));
+    }).then((result) => result.unwrapOr(false));
   }
 
   async #transfer(active: ActiveUpload): Promise<ResultType<BlobRefV1, BlobWriteError>> {
@@ -1145,19 +1124,15 @@ export class SupervisedBlobStore implements BlobStore {
         errorMessage: finished.error.message,
       });
       const aborted = await sink.abort();
-      const cleanupFailure = aborted.match<BlobAdapterFailure | null>({
-        ok: () => null,
-        err: (failure) => failure,
-      });
       const recorded = await this.#recordUploadFailure(active, "write");
-      return cleanupFailure === null
-        ? recorded
-        : Result.err(
-            new BlobOperationAndCleanupFailed({
-              primary: finished.error,
-              message: `Blob upload ${active.reservation.objectId} failed to finish and clean up temporary content`,
-            }),
-          );
+      if (aborted.isErr())
+        return Result.err(
+          new BlobOperationAndCleanupFailed({
+            primary: finished.error,
+            message: `Blob upload ${active.reservation.objectId} failed to finish and clean up temporary content`,
+          }),
+        );
+      return recorded;
     }
 
     active.contentWritesSettled = true;
@@ -1227,19 +1202,15 @@ export class SupervisedBlobStore implements BlobStore {
           metadataKey(contentKey),
           temporaryKey(active.reservation.objectId, active.reservation.generation),
         ]);
-        const cleanupFailure = cleaned.match<BlobAdapterFailure | null>({
-          ok: () => null,
-          err: (failure) => failure,
-        });
         const recorded = await this.#recordUploadFailureUnlocked(active, "write");
-        return cleanupFailure === null
-          ? recorded
-          : Result.err(
-              new BlobOperationAndCleanupFailed({
-                primary: committed.error,
-                message: `Blob upload ${active.reservation.objectId} failed to commit and clean up content`,
-              }),
-            );
+        if (cleaned.isErr())
+          return Result.err(
+            new BlobOperationAndCleanupFailed({
+              primary: committed.error,
+              message: `Blob upload ${active.reservation.objectId} failed to commit and clean up content`,
+            }),
+          );
+        return recorded;
       }
       active.contentWritesSettled = true;
       const afterCommitPhase = this.#uploadPhase(active);

@@ -18,17 +18,18 @@ import { withRegularFile } from "./regular-file";
 import { fuzzyFileSearch, fzfFileSearch, nodeRgBackend } from "./search-backend";
 import { scanLocalTextFile } from "./text-scan";
 
-function resultOutcome<T, E>(
-  result: ResultType<T, E>,
-): { ok: true; value: T } | { ok: false; error: E } {
-  return result.match<{ ok: true; value: T } | { ok: false; error: E }>({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 /** The limit of Linux. `realpath` does not see a cycle that passes through a missing directory. */
 const MAX_FOLLOWED_SYMLINKS = 40;
+
+function missingPathAsNull<T>(
+  result: ResultType<T, FileSystemOperationFailed>,
+): ResultType<T | null, FileSystemOperationFailed> {
+  if (result.isErr()) {
+    const { code } = result.error;
+    return code === "ENOENT" || code === "ENOTDIR" ? Result.ok(null) : Result.err(result.error);
+  }
+  return Result.ok(result.value);
+}
 
 export async function canonicalizeLocalPathAsFarAsExists(
   inputPath: string,
@@ -38,17 +39,17 @@ export async function canonicalizeLocalPathAsFarAsExists(
   let followedSymlinks = 0;
 
   while (true) {
-    const canonical = resultOutcome(await captureFilesystemOperation(() => fs.realpath(current)));
-    if (canonical.ok) return Result.ok(resolve(canonical.value, ...missingSegments));
-    if (canonical.error.code !== "ENOENT" && canonical.error.code !== "ENOTDIR") {
-      return Result.err(canonical.error);
+    const canonical = missingPathAsNull(
+      await captureFilesystemOperation(() => fs.realpath(current)),
+    );
+    if (canonical.isErr()) return Result.err(canonical.error);
+    if (canonical.value !== null) {
+      return Result.ok(resolve(canonical.value, ...missingSegments));
     }
 
-    const stats = resultOutcome(await captureFilesystemOperation(() => fs.lstat(current)));
-    if (!stats.ok && stats.error.code !== "ENOENT" && stats.error.code !== "ENOTDIR") {
-      return Result.err(stats.error);
-    }
-    if (stats.ok && stats.value.isSymbolicLink()) {
+    const stats = missingPathAsNull(await captureFilesystemOperation(() => fs.lstat(current)));
+    if (stats.isErr()) return Result.err(stats.error);
+    if (stats.value?.isSymbolicLink()) {
       followedSymlinks += 1;
       if (followedSymlinks > MAX_FOLLOWED_SYMLINKS) {
         return Result.err(
@@ -58,8 +59,8 @@ export async function canonicalizeLocalPathAsFarAsExists(
           }),
         );
       }
-      const target = resultOutcome(await captureFilesystemOperation(() => fs.readlink(current)));
-      if (!target.ok) return Result.err(target.error);
+      const target = await captureFilesystemOperation(() => fs.readlink(current));
+      if (target.isErr()) return Result.err(target.error);
       current = isAbsolute(target.value)
         ? resolve(target.value)
         : resolve(dirname(current), target.value);
@@ -150,8 +151,8 @@ export const nodeFileSystemHost: FileSystemHost = {
     const hashes = new Map<string, string>();
     for (const path of paths) {
       if (hashes.has(path)) continue;
-      const read = resultOutcome(await readUtf8File(path));
-      if (!read.ok) return Result.err(read.error);
+      const read = await readUtf8File(path);
+      if (read.isErr()) return Result.err(read.error);
       hashes.set(path, sha256(read.value));
     }
     return Result.ok(hashes);
@@ -159,10 +160,10 @@ export const nodeFileSystemHost: FileSystemHost = {
 
   async writeText(path, content, options) {
     if (options.createParents) {
-      const created = resultOutcome(
-        await captureFilesystemOperation(() => fs.mkdir(dirname(path), { recursive: true })),
+      const created = await captureFilesystemOperation(() =>
+        fs.mkdir(dirname(path), { recursive: true }),
       );
-      if (!created.ok) return Result.err(created.error);
+      if (created.isErr()) return Result.err(created.error);
     }
     return withRegularFile(path, OVERWRITE_FLAGS, (handle) => handle.writeFile(content));
   },

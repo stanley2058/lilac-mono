@@ -59,12 +59,7 @@ describe("generated surface output materialization", () => {
 
     completion.resolve(Result.ok({ sha256: ref.sha256, byteLength: ref.byteLength }));
     const outcome = await materialized;
-    const attachment = outcome.match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const attachment = outcome.unwrap();
     expect(attachment.filename).toBe("verified.txt");
     expect(new TextDecoder().decode(attachment.bytes)).toBe("verified");
   });

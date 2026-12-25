@@ -80,20 +80,15 @@ function captureStoreOperation<T>(
   effect: () => Awaited<T>,
 ): ResultType<T, JobStoreFailed> {
   const captured = Result.try({ try: effect, catch: captureRuntimeError });
-  const outcome = captured.match<
-    | { readonly kind: "ok"; readonly value: T }
-    | { readonly kind: "error"; readonly captured: ReturnType<typeof captureRuntimeError> }
-  >({
-    ok: (value) => ({ kind: "ok", value }),
-    err: (error) => ({ kind: "error", captured: error }),
-  });
-  if (outcome.kind === "ok") return Result.ok(outcome.value);
-  const cause = preserveToolPanic(
-    projectCapturedRuntimeError(outcome.captured, "Opaque job store failure"),
-  );
-  const failure = storeFailure(operation, cause);
-  if (failure) return Result.err(failure);
-  return adaptToolResultToHost(Result.err(cause));
+  if (captured.isErr()) {
+    const cause = preserveToolPanic(
+      projectCapturedRuntimeError(captured.error, "Opaque job store failure"),
+    );
+    const failure = storeFailure(operation, cause);
+    if (failure) return Result.err(failure);
+    return adaptToolResultToHost(Result.err(cause));
+  }
+  return Result.ok(captured.value);
 }
 
 export function decodeJobRow(row: JobRow): ResultType<JobRecord, JobStoreCorrupt> {

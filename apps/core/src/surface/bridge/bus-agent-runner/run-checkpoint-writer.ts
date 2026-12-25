@@ -80,14 +80,13 @@ export function createRunCheckpointWriter(context: {
     const journal = activeAgentRunJournal;
     if (!journal) return false;
     const reset = journal.resetRun(input.requestDeliveryId);
-    const resetError = reset.match({ ok: () => null, err: (error) => error });
-    if (!resetError) {
-      releaseRunCheckpointBlobs(input);
-      return true;
+    if (reset.isErr()) {
+      logJournalReset({ ...input, error: reset.error });
+      activeAgentRunJournal = null;
+      return false;
     }
-    logJournalReset({ ...input, error: resetError });
-    activeAgentRunJournal = null;
-    return false;
+    releaseRunCheckpointBlobs(input);
+    return true;
   };
 
   const openRunJournal = (input: {
@@ -285,22 +284,18 @@ export function createRunCheckpointWriter(context: {
       try: () => drainRunCheckpointWriter(run),
       catch: captureError,
     });
-    const failure = completed.match({
-      ok: () => null,
-      err: ({ cause }) => ({ cause }),
-    });
     const inFlightInputIds = run.checkpointWriter.inFlightInputIds;
     run.checkpointWriter.inFlightInputIds = null;
     run.checkpointWriter.operation = null;
-    if (failure) {
+    if (completed.isErr()) {
       for (const inputId of inFlightInputIds ?? []) {
         run.checkpointWriter.retryInputIds.add(inputId);
       }
-      if (Panic.is(failure.cause)) {
-        reportFatalPanic(failure.cause);
+      if (Panic.is(completed.error.cause)) {
+        reportFatalPanic(completed.error.cause);
       } else {
         const error = projectBusAgentRunnerError(
-          failure.cause,
+          completed.error.cause,
           "Agent run checkpoint background write failed",
         );
         logger.error("agent run checkpoint background write failed", {

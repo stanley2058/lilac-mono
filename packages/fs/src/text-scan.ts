@@ -36,15 +36,6 @@ export type TextScan = {
   readonly hashlineOverflow?: { readonly line: number; readonly length: number };
 };
 
-function resultOutcome<T, E>(
-  result: ResultType<T, E>,
-): { ok: true; value: T } | { ok: false; error: E } {
-  return result.match<{ ok: true; value: T } | { ok: false; error: E }>({
-    ok: (value) => ({ ok: true, value }),
-    err: (error) => ({ ok: false, error }),
-  });
-}
-
 export async function scanLocalTextFile(
   canonicalPath: string,
   request: TextScanRequest,
@@ -94,42 +85,40 @@ export async function scanLocalTextFile(
   let streamHighWaterMark: number | undefined;
   let streamingText = start.type === "offset";
   if (start.type === "line") {
-    const stats = resultOutcome(await captureFilesystemOperation(() => fs.stat(canonicalPath)));
-    if (!stats.ok) return Result.err(stats.error);
+    const stats = await captureFilesystemOperation(() => fs.stat(canonicalPath));
+    if (stats.isErr()) return Result.err(stats.error);
     if (stats.value.isFile() && stats.value.size > BUFFERED_LINE_READ_MAX_BYTES) {
       streamingText = true;
     } else if (stats.value.isFile() && stats.value.size > 0) {
       streamHighWaterMark = stats.value.size + 1;
     }
   }
-  const streamed = resultOutcome(
-    await withRegularFile(canonicalPath, constants.O_RDONLY, async (handle) => {
-      for await (const chunk of handle.createReadStream({
-        autoClose: false,
-        highWaterMark: streamHighWaterMark,
-      })) {
-        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        if (!streamingText && bufferedBytes + bytes.length <= BUFFERED_LINE_READ_MAX_BYTES) {
-          bufferedChunks.push(bytes);
-          bufferedBytes += bytes.length;
-          continue;
-        }
-
-        if (!streamingText) {
-          streamingText = true;
-          for (const buffered of bufferedChunks) {
-            hasher.update(buffered);
-            consumeStreamBytes(buffered);
-          }
-          bufferedChunks.length = 0;
-        }
-
-        hasher.update(bytes);
-        consumeStreamBytes(bytes);
+  const streamed = await withRegularFile(canonicalPath, constants.O_RDONLY, async (handle) => {
+    for await (const chunk of handle.createReadStream({
+      autoClose: false,
+      highWaterMark: streamHighWaterMark,
+    })) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      if (!streamingText && bufferedBytes + bytes.length <= BUFFERED_LINE_READ_MAX_BYTES) {
+        bufferedChunks.push(bytes);
+        bufferedBytes += bytes.length;
+        continue;
       }
-    }),
-  );
-  if (!streamed.ok) return Result.err(streamed.error);
+
+      if (!streamingText) {
+        streamingText = true;
+        for (const buffered of bufferedChunks) {
+          hasher.update(buffered);
+          consumeStreamBytes(buffered);
+        }
+        bufferedChunks.length = 0;
+      }
+
+      hasher.update(bytes);
+      consumeStreamBytes(bytes);
+    }
+  });
+  if (streamed.isErr()) return Result.err(streamed.error);
 
   if (!streamingText) {
     const bytes =

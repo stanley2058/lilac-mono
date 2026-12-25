@@ -175,13 +175,8 @@ function normalizeEdit(
   if (!pos) {
     return hashlineEditFailure("INVALID_EDIT", `Invalid hashline anchor: ${edit.pos}`);
   }
-  const validatedPos = validateHashlineRef(lines, pos).match<
-    { value: number } | { error: HashlineEditFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in validatedPos) return Result.err(validatedPos.error);
+  const validatedPos = validateHashlineRef(lines, pos);
+  if (validatedPos.isErr()) return Result.err(validatedPos.error);
   const posLine = validatedPos.value;
 
   if (edit.op === "replace") {
@@ -191,13 +186,8 @@ function normalizeEdit(
       if (!end) {
         return hashlineEditFailure("INVALID_EDIT", `Invalid hashline anchor: ${edit.end}`);
       }
-      const validatedEnd = validateHashlineRef(lines, end).match<
-        { value: number } | { error: HashlineEditFailed }
-      >({
-        ok: (value) => ({ value }),
-        err: (error) => ({ error }),
-      });
-      if ("error" in validatedEnd) return Result.err(validatedEnd.error);
+      const validatedEnd = validateHashlineRef(lines, end);
+      if (validatedEnd.isErr()) return Result.err(validatedEnd.error);
       endLine = validatedEnd.value;
     }
 
@@ -292,23 +282,13 @@ export function applyHashlineEdits(params: {
   for (let index = 0; index < params.edits.length; index++) {
     const edit = params.edits[index];
     if (!edit) continue;
-    const decoded = normalizeEdit(edit, originalLines, index).match<
-      { value: NormalizedHashlineEdit } | { error: HashlineEditFailed }
-    >({
-      ok: (value) => ({ value }),
-      err: (error) => ({ error }),
-    });
-    if ("error" in decoded) return Result.err(decoded.error);
+    const decoded = normalizeEdit(edit, originalLines, index);
+    if (decoded.isErr()) return Result.err(decoded.error);
     normalized.push(decoded.value);
   }
 
-  const overlaps = validateNoOverlaps(normalized).match<
-    { value: void } | { error: HashlineEditFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in overlaps) return Result.err(overlaps.error);
+  const overlaps = validateNoOverlaps(normalized);
+  if (overlaps.isErr()) return Result.err(overlaps.error);
 
   const nextLines = [...originalLines];
   const sorted = [...normalized].sort((a, b) => {

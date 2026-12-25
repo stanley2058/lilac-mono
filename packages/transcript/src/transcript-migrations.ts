@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
-import type { DecodedPersistedValue, PersistedDataError } from "@stanley2058/lilac-utils";
+import type { PersistedDataError } from "@stanley2058/lilac-utils";
 import { storedSchemaTooOld } from "@stanley2058/lilac-utils/sqlite";
-import { Panic, Result, type Result as ResultType } from "better-result";
+import { Panic, Result } from "better-result";
 
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type {
@@ -401,21 +401,18 @@ export function migrateTranscriptSchema(
       schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
       recordId: "schema-version",
     });
-    const finishVersion = versionRow.match<
-      () => ResultType<DecodedPersistedValue<DecodedTranscriptMigrationVersionRow>, Panic>
-    >({
-      ok: (value) => () => Result.ok(value),
-      err: (error) => () => {
-        reportPersistenceError(error);
-        return Result.err(
+    if (versionRow.isErr()) {
+      reportPersistenceError(versionRow.error);
+      return adaptToolResultToHost<never, Panic>(
+        Result.err(
           new Panic({
             message: "Invalid transcript schema migration row",
-            cause: error,
+            cause: versionRow.error,
           }),
-        );
-      },
-    });
-    const version = adaptToolResultToHost(finishVersion()).value.version;
+        ),
+      );
+    }
+    const version = versionRow.value.value.version;
     if (version > TRANSCRIPT_SCHEMA_VERSION) {
       throw new Error(`Unsupported transcript schema version ${version}`);
     }
@@ -458,21 +455,18 @@ export function migrateTranscriptSchema(
           schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
           recordId: `foreign-key:${index}`,
         });
-        const finishForeignKeyFailure = decoded.match<
-          () => ResultType<DecodedTranscriptForeignKeyFailureRow, Panic>
-        >({
-          ok: (value) => () => Result.ok(value.value),
-          err: (error) => () => {
-            reportPersistenceError(error);
-            return Result.err(
+        if (decoded.isErr()) {
+          reportPersistenceError(decoded.error);
+          return adaptToolResultToHost<never, Panic>(
+            Result.err(
               new Panic({
                 message: "Invalid transcript foreign-key check row",
-                cause: error,
+                cause: decoded.error,
               }),
-            );
-          },
-        });
-        return adaptToolResultToHost(finishForeignKeyFailure());
+            ),
+          );
+        }
+        return decoded.value.value;
       });
     if (foreignKeyFailures.length > 0) {
       if (foreignKeyFailures.some((failure) => failure.parent === "core_owned_blobs")) {

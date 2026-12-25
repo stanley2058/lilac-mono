@@ -376,17 +376,14 @@ export async function startWorkflowActionResolver(input: {
             });
           return Result.ok({ action, event });
         });
-        return handled.match<() => Promise<ResultType<void, WorkflowActionResolverDeliveryError>>>({
-          err: (error) => async () => {
-            const lastAttempt =
-              ctx.mode !== "tail" && ctx.attempt === EVENT_DEAD_LETTER_MAX_ATTEMPTS;
-            if (lastAttempt && error._tag === "WorkflowActionPersistenceFailed") {
-              await reportFailedAction(message.data);
-            }
-            return Result.err(error);
-          },
-          ok: (value) => () => finishAction(value),
-        })();
+        if (handled.isErr()) {
+          const lastAttempt = ctx.mode !== "tail" && ctx.attempt === EVENT_DEAD_LETTER_MAX_ATTEMPTS;
+          if (lastAttempt && handled.error._tag === "WorkflowActionPersistenceFailed") {
+            await reportFailedAction(message.data);
+          }
+          return Result.err(handled.error);
+        }
+        return finishAction(handled.value);
 
         async function finishAction({
           action,

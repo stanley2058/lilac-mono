@@ -21,7 +21,7 @@ export function decodeDisplayPartFragment(json: string) {
   const value: unknown = Result.try({
     try: () => JSON.parse(json),
     catch: () => "invalid fragment",
-  }).match({ ok: (parsed) => parsed, err: () => undefined });
+  }).unwrapOr(undefined);
   const decoded = displayPartSchema.safeParse(value);
   return decoded.success ? decoded.data : undefined;
 }

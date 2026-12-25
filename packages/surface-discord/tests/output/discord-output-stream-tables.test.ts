@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { DiscordOutputStream, escapeDiscordMarkdown } from "../../src/output/discord-output-stream";
 import {
-  resultValue,
   createFakeDiscordClient,
   hasFiles,
   contentFromOptions,
@@ -58,7 +57,7 @@ describe.concurrent("plain flat table images", () => {
       finalSegments: [table, final],
     });
     expect(renders).toBe(0);
-    const result = resultValue(await out.finish());
+    const result = (await out.finish()).unwrap();
     expect(renders).toBe(1);
     const ids = result.created.map((ref) => ref.messageId);
     const sent = operations.filter((op) => ids.includes(op.messageId) && op.kind === "send");
@@ -91,7 +90,7 @@ describe.concurrent("plain flat table images", () => {
       renderTableImages: async () => [png],
     });
     await out.push({ type: "text.delta", delta: table });
-    const result = resultValue(await out.finish());
+    const result = (await out.finish()).unwrap();
     const sent = operations.find(
       (op) => op.kind === "send" && op.messageId === result.last.messageId,
     );
@@ -110,7 +109,7 @@ describe.concurrent("plain flat table images", () => {
     await out.push({ type: "text.delta", delta: table });
     for (let i = 0; i < 11; i++)
       await out.push({ type: "attachment.add", attachment: makeAttachment(i) });
-    const result = resultValue(await out.finish());
+    const result = (await out.finish()).unwrap();
     const sent = operations.filter(
       (op) => result.created.some((ref) => ref.messageId === op.messageId) && op.kind !== "edit",
     );
@@ -130,7 +129,7 @@ describe.concurrent("plain flat table images", () => {
       renderTableImages: async () => [null],
     });
     await out.push({ type: "text.delta", delta: `Before\n\n${table}\n\nAfter` });
-    const result = resultValue(await out.finish());
+    const result = (await out.finish()).unwrap();
     const sent = operations.find(
       (op) => op.kind === "send" && op.messageId === result.last.messageId,
     );
@@ -158,7 +157,7 @@ describe.concurrent("plain flat table images", () => {
       },
     });
     await out.push({ type: "text.delta", delta: table });
-    const result = resultValue(await out.finish());
+    const result = (await out.finish()).unwrap();
     expect(renders).toBe(0);
     if (override.markdownTableRender !== undefined || !("markdownTableRender" in override)) {
       const output = operations
@@ -187,7 +186,7 @@ describe.concurrent("plain flat table images", () => {
         },
       });
       await out.push({ type: "text.delta", delta: `Before\n\n${table}\n\nAfter` });
-      const result = resultValue(await out.finish());
+      const result = (await out.finish()).unwrap();
       expect(renders).toBe(0);
       expect(result.created).toHaveLength(1);
       const sent = operations.find(

@@ -58,13 +58,11 @@ async function withRemoteFileSystem<T>(
     timeoutMs: TIMEOUT_MS,
     signal: params.signal,
   });
-  return await created.match<Promise<ResultType<T, RemoteHostUnavailableError>>>({
-    err: async (error) => Result.err(error),
-    ok: async (host) =>
-      Result.ok(
-        await run(new FileSystem(params.cwd, { ...search, denyPaths: params.denyPaths, host })),
-      ),
-  });
+  if (created.isErr()) return Result.err(created.error);
+  const host = created.value;
+  return Result.ok(
+    await run(new FileSystem(params.cwd, { ...search, denyPaths: params.denyPaths, host })),
+  );
 }
 
 export async function remoteReadTextFile(params: {

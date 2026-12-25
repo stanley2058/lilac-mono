@@ -53,21 +53,19 @@ async function readBinary(
   ).mapError((captured) =>
     projectCapturedRuntimeError(captured, "Opaque remote runner binary read failure"),
   );
-  return read.match<() => ResultType<RemoteRunnerBinary, RemoteRunnerBinaryMissingError>>({
-    ok: (raw) => () =>
-      Result.ok({
-        hash: crypto.createHash("sha256").update(raw).digest("hex"),
-        gzipped: new Uint8Array(gzipSync(raw, { level: 9 })),
-        raw,
+  if (read.isErr()) {
+    return Result.err(
+      new RemoteRunnerBinaryMissingError({
+        cause: preserveToolPanic(read.error),
+        message: `The ${target} remote runner is not built (${filePath}); run bun run build:remote-runner`,
       }),
-    err: (error) => () =>
-      Result.err(
-        new RemoteRunnerBinaryMissingError({
-          cause: preserveToolPanic(error),
-          message: `The ${target} remote runner is not built (${filePath}); run bun run build:remote-runner`,
-        }),
-      ),
-  })();
+    );
+  }
+  return Result.ok({
+    hash: crypto.createHash("sha256").update(read.value).digest("hex"),
+    gzipped: new Uint8Array(gzipSync(read.value, { level: 9 })),
+    raw: read.value,
+  });
 }
 
 export function loadRemoteRunnerBinary(

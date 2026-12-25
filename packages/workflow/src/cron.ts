@@ -38,40 +38,34 @@ export function computeNextCronAtMsResult(
   input: CronScheduleInput,
   nowMs: number,
 ): ResultType<number, WorkflowCronInvalid> {
-  const compute = ensureFiveFieldCron(input.expr).match<
-    () => ResultType<number, WorkflowCronInvalid>
-  >({
-    err: (error) => () => Result.err(error),
-    ok: (expression) => () => {
-      const tz = input.tz ?? "UTC";
-      const startAtMs =
-        typeof input.startAtMs === "number" && Number.isFinite(input.startAtMs)
-          ? Math.trunc(input.startAtMs)
-          : undefined;
-      const baseMs = startAtMs !== undefined ? Math.max(nowMs, startAtMs) : nowMs;
+  const result = ensureFiveFieldCron(input.expr);
+  if (result.isErr()) {
+    return Result.err(result.error);
+  }
+  const tz = input.tz ?? "UTC";
+  const startAtMs =
+    typeof input.startAtMs === "number" && Number.isFinite(input.startAtMs)
+      ? Math.trunc(input.startAtMs)
+      : undefined;
+  const baseMs = startAtMs !== undefined ? Math.max(nowMs, startAtMs) : nowMs;
 
-      // cron-parser's next() is strict (> currentDate). Subtract 1ms so boundary-aligned
-      // schedules can fire exactly at baseMs.
-      const currentDate = new Date(baseMs - 1);
-      const parsed = Result.try({
-        try: () =>
-          CronExpressionParser.parse(expression, { currentDate, tz }).next().toDate().getTime(),
-        catch: captureRuntimeError,
-      }).mapError((captured) =>
-        projectCapturedRuntimeError(captured, "Opaque workflow cron failure"),
-      );
-      if (parsed.isErr()) {
-        const cause = preserveToolPanic(parsed.error);
-        return Result.err(
-          new WorkflowCronInvalid({
-            message: opaqueErrorMessage(cause, "Invalid workflow cron expression"),
-          }),
-        );
-      }
-      return Result.ok(parsed.value);
-    },
-  });
-  return compute();
+  // cron-parser's next() is strict (> currentDate). Subtract 1ms so boundary-aligned
+  // schedules can fire exactly at baseMs.
+  const currentDate = new Date(baseMs - 1);
+  const parsed = Result.try({
+    try: () =>
+      CronExpressionParser.parse(result.value, { currentDate, tz }).next().toDate().getTime(),
+    catch: captureRuntimeError,
+  }).mapError((captured) => projectCapturedRuntimeError(captured, "Opaque workflow cron failure"));
+  if (parsed.isErr()) {
+    const cause = preserveToolPanic(parsed.error);
+    return Result.err(
+      new WorkflowCronInvalid({
+        message: opaqueErrorMessage(cause, "Invalid workflow cron expression"),
+      }),
+    );
+  }
+  return Result.ok(parsed.value);
 }
 
 export function computeNextCronAtMs(input: CronScheduleInput, nowMs: number): number {

@@ -223,14 +223,6 @@ async function settleBashExecution(
   return captured.mapError(mapCapturedBashExecutionFailure);
 }
 
-function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  const select = result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => adaptToolResultToHost(Result.err(error)),
-  });
-  return select();
-}
-
 async function cleanupBashSpills(
   paths: readonly string[],
   operations: BashSpillFileOperations,
@@ -580,17 +572,16 @@ async function readOverflowTail(
   ).mapError((captured) =>
     projectCapturedRuntimeError(captured, "Opaque Bash overflow open failure"),
   );
-  const openError = opened.match({ ok: () => null, err: (error) => error });
-  if (openError) {
+  if (opened.isErr()) {
     return Result.err(
       new BashAdapterError({
-        cause: preserveToolPanic(openError),
+        cause: preserveToolPanic(opened.error),
         message: "Failed to open Bash overflow output",
       }),
     );
   }
 
-  const handle = selectResultValue(opened);
+  const handle = adaptToolResultToHost(opened);
   const readTail = async () => {
     const stat = await handle.stat();
     const readBytes = Math.min(stat.size, Math.max(4096, contentBudget * 4));
@@ -646,7 +637,7 @@ async function buildOverflowStreamPreview(params: {
   const contentBudget = Math.max(0, params.maxBytes - Buffer.byteLength(marker, "utf8"));
   const head = takeUtf8Edge(params.captured, Math.ceil(contentBudget / 2), false);
   const read = await readOverflowTail(params.overflowPath, contentBudget);
-  const readValue = read.match({ ok: (value) => value, err: () => null });
+  const readValue = read.unwrapOr(null);
   if (!readValue) return previewStream(params.captured, params.maxBytes);
   const sanitized = redactSecrets(
     stripAnsiEscapeSequences(readValue.toString("utf8")),
@@ -1205,14 +1196,12 @@ export async function executeBash(
     }).mapError((captured) =>
       projectCapturedRuntimeError(captured, "Opaque Bash process termination failure"),
     );
-    groupKill.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () => preserveToolPanic(error),
-    })();
-    processKill.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () => preserveToolPanic(error),
-    })();
+    if (groupKill.isErr()) {
+      preserveToolPanic(groupKill.error);
+    }
+    if (processKill.isErr()) {
+      preserveToolPanic(processKill.error);
+    }
   };
 
   const HARD_KILL_DELAY_MS = 2000;
@@ -1779,7 +1768,7 @@ export async function executeBash(
       executionError,
     };
   }
-  const output = selectResultValue(executed);
+  const output = adaptToolResultToHost(executed);
   if (cleanupFailure) {
     return surfaceBashCleanupFailure(output, cleanupFailure);
   }

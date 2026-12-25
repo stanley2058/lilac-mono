@@ -15,11 +15,9 @@ import {
   fictionalModelConfig,
   nativeRaw,
   startScriptedRunner,
-  transcriptResultValue,
   level1TestToolset,
   level1TextStep,
   level1ToolCallStep,
-  deferred,
   corePrimaryTestPluginManager,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
@@ -36,7 +34,7 @@ function skipReplyPluginManager() {
 }
 
 function deferredQuestion() {
-  const observed = deferred<void>();
+  const observed = Promise.withResolvers<void>();
   let listener: ((requestId: string) => void) | undefined;
   let call: QuestionCall | undefined;
   return {
@@ -89,7 +87,7 @@ describe("deferred questions in the production runner", () => {
   it("reports a native run as waiting until the answer resumes the model", async () => {
     const requestId = "native:wait:test";
     const requestDeliveryId = crypto.randomUUID();
-    const waiting = deferred<void>();
+    const waiting = Promise.withResolvers<void>();
     const reports: Array<{ requestId: string; waiting: boolean }> = [];
     let modelCalls = 0;
     const question = deferredQuestion();
@@ -190,7 +188,7 @@ describe("deferred questions in the production runner", () => {
       const pluginManager = skipReplyPluginManager();
       const requestId = "native:job-await:test";
       const requestDeliveryId = crypto.randomUUID();
-      const parked = deferred<void>();
+      const parked = Promise.withResolvers<void>();
       const gate = path.join(harness.dir, "gate");
       let jobId = "";
       let modelCalls = 0;
@@ -219,7 +217,7 @@ describe("deferred questions in the production runner", () => {
             label: "build",
             launch: launch(`until [ -e '${gate}' ]; do sleep 0.02; done; echo built`),
           });
-          jobId = transcriptResultValue(started).jobId;
+          jobId = started.unwrap().jobId;
           return level1ToolCallStep([
             {
               toolName: "skip_reply",
@@ -258,7 +256,7 @@ describe("deferred questions in the production runner", () => {
       await using harness = jobHarness();
       const requestId = "native:job-next:test";
       const requestDeliveryId = crypto.randomUUID();
-      const exited = deferred<void>();
+      const exited = Promise.withResolvers<void>();
       const unsubscribe = harness.jobs.subscribe(() => exited.resolve(undefined));
       const started = await harness.jobs.start({
         owner: jobOwner("earlier-request", "native:job-next"),
@@ -267,7 +265,7 @@ describe("deferred questions in the production runner", () => {
         label: "dev server",
         launch: launch("echo crashed; exit 1"),
       });
-      const jobId = transcriptResultValue(started).jobId;
+      const jobId = started.unwrap().jobId;
       await exited.promise;
       unsubscribe();
       let firstPrompt: unknown;
@@ -301,7 +299,7 @@ describe("deferred questions in the production runner", () => {
       await using harness = jobHarness();
       const requestId = "native:job-stop:test";
       const requestDeliveryId = crypto.randomUUID();
-      const parked = deferred<void>();
+      const parked = Promise.withResolvers<void>();
       const jobIds = { await: "", service: "" };
       await using scripted = await startScriptedRunner({
         jobs: harness.jobs,
@@ -322,7 +320,7 @@ describe("deferred questions in the production runner", () => {
               label: mode,
               launch: launch("sleep 60"),
             });
-            jobIds[mode] = transcriptResultValue(started).jobId;
+            jobIds[mode] = started.unwrap().jobId;
           }
           return level1TextStep("NO_REPLY");
         },
@@ -358,7 +356,7 @@ describe("deferred questions in the production runner", () => {
     it("stops await jobs when an interrupt cancels the run", async () => {
       await using harness = jobHarness();
       const requestId = "github:job-interrupt:test";
-      const started = deferred<string>();
+      const started = Promise.withResolvers<string>();
       await using scripted = await startScriptedRunner({
         jobs: harness.jobs,
         config: fictionalModelConfig("openai/job-test"),
@@ -370,7 +368,7 @@ describe("deferred questions in the production runner", () => {
             label: "build",
             launch: launch("sleep 60"),
           });
-          started.resolve(transcriptResultValue(job).jobId);
+          started.resolve(job.unwrap().jobId);
           return level1TextStep("NO_REPLY");
         },
       });
@@ -418,9 +416,7 @@ describe("deferred questions in the production runner", () => {
           sessionId,
           requestClient: "discord",
           text: "Background job update",
-          corePrimaryLineage: transcriptResultValue(
-            createCorePrimaryLineageFreshOnlyV2("job-wake", 0),
-          ),
+          corePrimaryLineage: createCorePrimaryLineageFreshOnlyV2("job-wake", 0).unwrap(),
           raw: requestId === wakeRequestId ? { ...raw, jobWake: true } : raw,
         });
         expect(await lifecycle.terminal, lifecycle.details.join("; ")).toBe("resolved");

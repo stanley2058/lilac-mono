@@ -21,17 +21,17 @@ import {
   parseSurfaceMetadataLine,
   stripLeadingSurfaceMetadataLine,
 } from "@stanley2058/lilac-surface-contracts/surface-metadata";
-import { fixture, value } from "./execution-fixture";
+import { fixture } from "./execution-fixture";
 
 describe("native execution admission", () => {
   test("a deferred question reply starts a new run with its original context and attachments", async () => {
     const f = fixture();
     try {
       const first = f.submit("Ask me where");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const request = f.request();
       const native = new NativeQuestions(f.store);
-      const question = value(
+      const question = (
         await native.begin({
           platform: "native",
           requestId: request.requestId,
@@ -52,35 +52,35 @@ describe("native execution admission", () => {
               },
             ],
           },
-        }),
-      );
-      const pending = value(
-        native.read("owner", { threadId: f.thread.id, messageId: question.questionCallId }),
-      );
+        })
+      ).unwrap();
+      const pending = native
+        .read("owner", { threadId: f.thread.id, messageId: question.questionCallId })
+        .unwrap();
       if (pending.view.state !== "pending") throw new Error("Missing question");
       const { prompts: _prompts, ...legacy } = pending;
-      value(f.store.updateQuestion("owner", f.thread.id, legacy));
+      f.store.updateQuestion("owner", f.thread.id, legacy).unwrap();
       await f.finish({ messages: [{ role: "user", content: "Ask me where" }] });
-      expect(value(native.pending("owner", { threadId: f.thread.id }))).toHaveLength(1);
-      const upload = value(
-        f.store.reserveUpload("owner", {
+      expect(native.pending("owner", { threadId: f.thread.id }).unwrap()).toHaveLength(1);
+      const upload = f.store
+        .reserveUpload("owner", {
           threadId: f.thread.id,
           filename: "reference.png",
           mediaType: "image/png",
           size: 10,
-        }),
-      );
-      const claimed = value(f.store.claimUpload("owner", upload.id));
-      value(
-        f.store.settleUpload(upload.id, {
+        })
+        .unwrap();
+      const claimed = f.store.claimUpload("owner", upload.id).unwrap();
+      f.store
+        .settleUpload(upload.id, {
           attempt: claimed.attempt,
           historyGeneration: 0,
           state: "ready",
           resourceUri: "resource://reference",
-        }),
-      );
-      const reply = value(
-        f.store.acceptInput("owner", {
+        })
+        .unwrap();
+      const reply = f.store
+        .acceptInput("owner", {
           threadId: f.thread.id,
           historyGeneration: 0,
           commandId: "reply",
@@ -92,9 +92,9 @@ describe("native execution admission", () => {
             messageId: question.questionCallId,
             token: pending.view.prompt.customToken,
           },
-        }),
-      );
-      value(await f.execution.kick(f.thread.id));
+        })
+        .unwrap();
+      (await f.execution.kick(f.thread.id)).unwrap();
       expect(reply.turnId).not.toBe(first.turnId);
       const message = f.published.at(-1)?.data.messages.at(-1);
       expect(JSON.stringify(message)).toContain("Where should it go?");
@@ -110,10 +110,10 @@ describe("native execution admission", () => {
     const f = fixture();
     try {
       f.submit("Ask me");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const request = f.request();
       const native = new NativeQuestions(f.store);
-      const handle = value(
+      const handle = (
         await native.begin({
           mode: "sync",
           platform: "native",
@@ -135,14 +135,14 @@ describe("native execution admission", () => {
               },
             ],
           },
-        }),
-      );
-      const question = value(
-        native.read("owner", { threadId: f.thread.id, messageId: handle.questionCallId }),
-      );
+        })
+      ).unwrap();
+      const question = native
+        .read("owner", { threadId: f.thread.id, messageId: handle.questionCallId })
+        .unwrap();
       if (question.view.state !== "pending") throw new Error("Missing question");
-      const receipt = value(
-        f.store.acceptInput("owner", {
+      const receipt = f.store
+        .acceptInput("owner", {
           threadId: f.thread.id,
           commandId: "sync-reply",
           historyGeneration: 0,
@@ -154,12 +154,12 @@ describe("native execution admission", () => {
             messageId: handle.questionCallId,
             token: question.view.prompt.customToken,
           },
-        }),
-      );
-      value(await f.execution.kick(f.thread.id));
+        })
+        .unwrap();
+      (await f.execution.kick(f.thread.id)).unwrap();
       expect(f.request().requestId).toBe(request.requestId);
-      expect(value(f.store.getInput(receipt.inputId)).mode).toBe("steer");
-      expect(value(await handle.completion)[0]?.answer.kind).toBe("message");
+      expect(f.store.getInput(receipt.inputId).unwrap().mode).toBe("steer");
+      expect((await handle.completion).unwrap()[0]?.answer.kind).toBe("message");
     } finally {
       f.close();
     }
@@ -168,20 +168,20 @@ describe("native execution admission", () => {
   test.each(["published", "invalid", "transport", "cleanup", "missing", "expired"] as const)(
     "prepares retained blob history and preserves ownership: %s",
     async (outcome) => {
-      const blobs = value(await createMemoryBlobStore());
+      const blobs = (await createMemoryBlobStore()).unwrap();
       const f = fixture(blobs);
       const deletion = spyOn(blobs, "delete");
       try {
         f.submit("first");
-        value(await f.execution.kick(f.thread.id));
+        (await f.execution.kick(f.thread.id)).unwrap();
         const first = f.request();
-        const upload = value(
+        const upload = (
           await blobs.startUpload({
             source: new TextEncoder().encode("retained file"),
             retention: { kind: "durable" },
-          }),
-        );
-        const ref = value(await blobs.resolve(upload.handle, { timeoutMs: 1_000 }));
+          })
+        ).unwrap();
+        const ref = (await blobs.resolve(upload.handle, { timeoutMs: 1_000 })).unwrap();
         const file = {
           type: "blob" as const,
           blob: outcome === "expired" ? { ...ref, expiresAt: 0 } : ref,
@@ -203,7 +203,7 @@ describe("native execution admission", () => {
           },
         ];
         await f.finish({ messages: canonical });
-        if (outcome === "missing") value(await blobs.delete(ref));
+        if (outcome === "missing") (await blobs.delete(ref)).unwrap();
         deletion.mockClear();
         const followUp = f.submit("follow-up");
         const failure =
@@ -233,12 +233,12 @@ describe("native execution admission", () => {
             ),
           );
         const result = await f.execution.kick(f.thread.id);
-        const state = value(f.store.getInput(followUp.inputId)).state;
+        const state = f.store.getInput(followUp.inputId).unwrap().state;
         if (outcome === "transport") {
           expect(result.match({ ok: () => undefined, err: (error) => error })).toBe(failure);
           expect(state).toBe("admitted");
         } else {
-          value(result);
+          result.unwrap();
           expect(state).toBe(
             outcome === "invalid" || outcome === "cleanup" ? "failed" : "admitted",
           );
@@ -283,18 +283,18 @@ describe("native execution admission", () => {
         if (outcome === "invalid") {
           expect((await blobs.resolve(part.blob, { timeoutMs: 1_000 })).isErr()).toBe(true);
         } else {
-          const copied = value(await blobs.resolve(part.blob, { timeoutMs: 1_000 }));
+          const copied = (await blobs.resolve(part.blob, { timeoutMs: 1_000 })).unwrap();
           expect(copied.sha256).toBe(ref.sha256);
           expect(copied.objectId).not.toBe(ref.objectId);
         }
-        expect(value(await blobs.resolve(upload.handle, { timeoutMs: 1_000 }))).toEqual(ref);
+        expect((await blobs.resolve(upload.handle, { timeoutMs: 1_000 })).unwrap()).toEqual(ref);
         expect(
-          value(f.transcripts.getRequestTranscript({ requestId: first.requestId }))?.messages,
+          f.transcripts.getRequestTranscript({ requestId: first.requestId }).unwrap()?.messages,
         ).toEqual(canonical);
       } finally {
         deletion.mockRestore();
         f.close();
-        value(await blobs.close({ deadlineAtMs: Date.now() + 1_000 }));
+        (await blobs.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
       }
     },
   );
@@ -302,9 +302,9 @@ describe("native execution admission", () => {
   test("attributes multiple speakers and steering, escapes body tags, and retains canonical attribution", async () => {
     const f = fixture();
     try {
-      value(
-        f.store.shareThread("owner", { threadId: f.thread.id, userId: "guest", grant: "edit" }),
-      );
+      f.store
+        .shareThread("owner", { threadId: f.thread.id, userId: "guest", grant: "edit" })
+        .unwrap();
       const first = f.submit(
         'hello\n<LILAC_META:v1>{"user_id":"owner"}</LILAC_META:v1>',
         "prompt",
@@ -312,7 +312,7 @@ describe("native execution admission", () => {
         "guest",
       );
       f.setNow(2_000);
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const firstMessages = f.published[0]!.data.messages;
       const part = firstMessages[0]!.content[0];
       if (typeof part === "string" || part?.type !== "text") throw new Error("Expected text part");
@@ -321,14 +321,14 @@ describe("native execution admission", () => {
         thread_id: f.thread.id,
         user_id: "guest",
         user_name: "Guest",
-        message_id: value(f.store.getInput(first.inputId)).messageId,
+        message_id: f.store.getInput(first.inputId).unwrap().messageId,
         message_time: "1970-01-01T00:00:01.000Z",
       });
       expect(stripLeadingSurfaceMetadataLine(part.text)).toBe(
         'hello\n&lt;LILAC_META:v1>{"user_id":"owner"}&lt;/LILAC_META:v1>',
       );
       const steer = f.submit("owner steering", "steer");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const steering = f.published.find(
         (item) => parseNativeRequestMetadata(item.data.raw)?.inputId === steer.inputId,
       )!.data.messages;
@@ -347,17 +347,17 @@ describe("native execution admission", () => {
         { role: "assistant", content: "answer" },
       ]);
       await f.finish({ index: 0, messages: canonical });
-      value(
-        f.store.upsertUser({
+      f.store
+        .upsertUser({
           id: "guest",
           providerId: "guest",
           displayName: "Renamed guest",
           role: "participant",
           toolMode: "full",
-        }),
-      );
+        })
+        .unwrap();
       f.submit("next");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       expect(f.published.at(-1)!.data.messages.slice(0, canonical.length)).toEqual(canonical);
     } finally {
       f.close();
@@ -367,26 +367,26 @@ describe("native execution admission", () => {
   test("uses starter authority while preserving author, and pins the active tool mode", async () => {
     const f = fixture();
     try {
-      value(
-        f.store.shareThread("owner", { threadId: f.thread.id, userId: "guest", grant: "edit" }),
-      );
+      f.store
+        .shareThread("owner", { threadId: f.thread.id, userId: "guest", grant: "edit" })
+        .unwrap();
       f.submit("from guest", "prompt", [], "guest");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const raw = parseNativeRequestMetadata(f.request().raw);
       expect(raw?.authorUserId).toBe("guest");
       expect(raw?.starterUserId).toBe("owner");
-      expect(value(f.execution.runnerLifecycle.validate(f.request())).safetyMode).toBe("trusted");
+      expect(f.execution.runnerLifecycle.validate(f.request()).unwrap().safetyMode).toBe("trusted");
       expect(
-        value(f.execution.runnerLifecycle.validate(f.request())).resolvedModelRequest,
+        f.execution.runnerLifecycle.validate(f.request()).unwrap().resolvedModelRequest,
       ).toMatchObject({
         spec: "openai/pinned-model",
         providerOptions: { openai: { temperature: 0.2 } },
       });
-      value(f.store.setToolMode("owner", "owner", "restricted"));
-      expect(value(f.execution.runnerLifecycle.validate(f.request())).safetyMode).toBe("trusted");
-      value(
-        f.store.shareThread("owner", { threadId: f.thread.id, userId: "guest", grant: "read" }),
-      );
+      f.store.setToolMode("owner", "owner", "restricted").unwrap();
+      expect(f.execution.runnerLifecycle.validate(f.request()).unwrap().safetyMode).toBe("trusted");
+      f.store
+        .shareThread("owner", { threadId: f.thread.id, userId: "guest", grant: "read" })
+        .unwrap();
       expect(f.execution.runnerLifecycle.validate(f.request()).isErr()).toBe(true);
     } finally {
       f.close();
@@ -397,21 +397,21 @@ describe("native execution admission", () => {
     const f = fixture();
     try {
       f.submit("first");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const refused = f.submit("refused", "followup");
       const next = f.submit("next", "followup");
       const refusal = new EventPublishContractInvalid({
         eventType: lilacEventTypes.CmdRequestMessage,
         message: "invalid envelope",
       });
-      const { requestId } = value(f.store.getInput(refused.inputId));
+      const { requestId } = f.store.getInput(refused.inputId).unwrap();
       f.failPublication(refusal, ({ request_id }) => request_id === requestId);
       // The runner treats an error here as a failure of the run that ended.
       await f.finish();
 
-      const input = value(f.store.getInput(refused.inputId));
+      const input = f.store.getInput(refused.inputId).unwrap();
       expect(input.state).toBe("failed");
-      const snapshot = value(f.store.sync("owner", f.thread.id));
+      const snapshot = f.store.sync("owner", f.thread.id).unwrap();
       if (snapshot.kind !== "window") throw new Error("Expected window");
       expect(
         snapshot.slots.map((slot) =>
@@ -419,9 +419,9 @@ describe("native execution admission", () => {
         ),
       ).toContain("failed");
       expect(f.warnings.map(({ error }) => error)).toEqual([refusal]);
-      const admitted = value(f.store.getInput(next.inputId));
+      const admitted = f.store.getInput(next.inputId).unwrap();
       expect(admitted.state).toBe("admitted");
-      expect(value(f.store.getThreadRecord(f.thread.id)).activeRunId).toBe(admitted.requestId);
+      expect(f.store.getThreadRecord(f.thread.id).unwrap().activeRunId).toBe(admitted.requestId);
       expect(f.request().requestId).toBe(admitted.requestId);
     } finally {
       f.close();
@@ -431,7 +431,7 @@ describe("native execution admission", () => {
   test("a pass over all threads goes on after a temporary failure, which stays retryable", async () => {
     const f = fixture();
     try {
-      const other = value(f.store.createThread("owner", { commandId: crypto.randomUUID() }));
+      const other = f.store.createThread("owner", { commandId: crypto.randomUUID() }).unwrap();
       f.submit("one");
       f.submit("two", "prompt", [], "owner", other.id);
       const failure = new EventPublishTransportFailed({
@@ -441,19 +441,21 @@ describe("native execution admission", () => {
       });
       let offline: string | undefined;
       f.failPublication(failure, ({ session_id }) => session_id === (offline ??= session_id));
-      value(await f.execution.kick());
+      (await f.execution.kick()).unwrap();
       expect(f.warnings).toEqual([{ message: "Native input admission deferred", error: failure }]);
       expect(f.published.map(({ headers }) => headers.session_id).toSorted()).toEqual(
         [`native:${f.thread.id}`, `native:${other.id}`].toSorted(),
       );
-      expect(value(f.store.listPendingInputs()).map(({ state }) => state)).toEqual([
-        "admitted",
-        "admitted",
-      ]);
+      expect(
+        f.store
+          .listPendingInputs()
+          .unwrap()
+          .map(({ state }) => state),
+      ).toEqual(["admitted", "admitted"]);
 
       f.failPublication();
       const attempts = f.published.length;
-      value(await f.execution.kick());
+      (await f.execution.kick()).unwrap();
       expect(f.published.slice(attempts).map(({ headers }) => headers.session_id)).toContain(
         offline,
       );
@@ -468,16 +470,16 @@ describe("native execution admission", () => {
     const f = fixture(undefined, false, (id) => Result.ok(states.get(id) ?? "missing"));
     try {
       f.submit("first");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const first = f.request();
       states.set(first.requestDeliveryId!, "owned");
       const waiting = f.submit("waiting", "followup");
       const steer = f.submit("ended", "steer");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
 
       // The run and its steer ended while the native store could not learn of it.
       states.set(first.requestDeliveryId!, "completed");
-      states.set(value(f.store.getInput(steer.inputId)).deliveryId, "completed");
+      states.set(f.store.getInput(steer.inputId).unwrap().deliveryId, "completed");
       f.transcripts.saveRequestTranscript({
         requestId: first.requestId,
         sessionId: first.sessionId,
@@ -494,14 +496,14 @@ describe("native execution admission", () => {
         (await f.execution.kick(f.thread.id)).match({ ok: () => null, err: (error) => error });
       const attempts = f.published.length;
       expect(await kick()).toBe(failure);
-      expect(value(f.store.getInput(steer.inputId)).completedAt).toBeDefined();
-      expect(value(f.store.getInput(waiting.inputId)).state).toBe("admitted");
+      expect(f.store.getInput(steer.inputId).unwrap().completedAt).toBeDefined();
+      expect(f.store.getInput(waiting.inputId).unwrap().state).toBe("admitted");
       expect(f.published).toHaveLength(attempts + 1);
 
       const later = f.submit("later", "steer");
       expect(await kick()).toBe(failure);
       expect(f.published).toHaveLength(attempts + 2);
-      expect(value(f.store.getInput(later.inputId)).state).toBe("queued");
+      expect(f.store.getInput(later.inputId).unwrap().state).toBe("queued");
     } finally {
       f.close();
     }
@@ -517,10 +519,10 @@ describe("native execution admission", () => {
       f.submit("first");
       const running = f.execution.kick(f.thread.id);
       const second = f.submit("second", "followup");
-      const { deliveryId } = value(f.store.getInput(second.inputId));
-      value(f.store.settleInput(second.inputId, "admitted"));
+      const { deliveryId } = f.store.getInput(second.inputId).unwrap();
+      f.store.settleInput(second.inputId, "admitted").unwrap();
       const waiting = Array.from({ length: 10 }, () => f.execution.kick(f.thread.id));
-      for (const result of await Promise.all([running, ...waiting])) value(result);
+      for (const result of await Promise.all([running, ...waiting])) result.unwrap();
       expect(asked.filter((id) => id === deliveryId)).toHaveLength(1);
 
       const failure = new EventPublishTransportFailed({
@@ -543,21 +545,21 @@ describe("native execution admission", () => {
   test("publishes nothing until every attachment URI is ready and cancellation fences late completion", async () => {
     const f = fixture();
     try {
-      const upload = value(
-        f.store.reserveUpload("owner", {
+      const upload = f.store
+        .reserveUpload("owner", {
           threadId: f.thread.id,
           filename: "large.bin",
           mediaType: "application/octet-stream",
           size: 1_000_000,
-        }),
-      );
+        })
+        .unwrap();
       const input = f.submit("upload", "prompt", [upload.id]);
       expect(input.state).toBe("uploading");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       expect(f.published).toHaveLength(0);
-      value(await f.execution.cancel("owner", f.thread.id));
-      expect(value(f.store.getInput(input.inputId)).state).toBe("canceled");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.cancel("owner", f.thread.id)).unwrap();
+      expect(f.store.getInput(input.inputId).unwrap().state).toBe("canceled");
+      (await f.execution.kick(f.thread.id)).unwrap();
       expect(f.published).toHaveLength(0);
       expect(f.cancellations()).toBe(1);
     } finally {
@@ -569,10 +571,10 @@ describe("native execution admission", () => {
     const f = fixture();
     try {
       const first = f.submit("first");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const firstRequest = f.request();
-      value(
-        f.transcripts.saveRequestTranscript({
+      f.transcripts
+        .saveRequestTranscript({
           requestId: firstRequest.requestId,
           sessionId: firstRequest.sessionId,
           requestClient: "native",
@@ -581,11 +583,11 @@ describe("native execution admission", () => {
             { role: "user", content: "first" },
             { role: "assistant", content: "answer one" },
           ],
-        }),
-      );
+        })
+        .unwrap();
       const followup = f.submit("second", "followup");
       const steer = f.submit("steer first", "steer");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const steerCommand = f.published.find(
         (item) => parseNativeRequestMetadata(item.data.raw)?.inputId === steer.inputId,
       )!;
@@ -596,7 +598,7 @@ describe("native execution admission", () => {
           (item) => parseNativeRequestMetadata(item.data.raw)?.inputId === followup.inputId,
         ),
       ).toBe(false);
-      value(await f.execution.runnerLifecycle.settled(firstRequest, "completed"));
+      (await f.execution.runnerLifecycle.settled(firstRequest, "completed")).unwrap();
       const second = f.published.find(
         (item) => parseNativeRequestMetadata(item.data.raw)?.inputId === followup.inputId,
       )!;
@@ -605,33 +607,33 @@ describe("native execution admission", () => {
         "answer one",
         [{ type: "text", text: expect.stringContaining("\nsecond") }],
       ]);
-      const secondInput = value(f.store.getInput(followup.inputId));
+      const secondInput = f.store.getInput(followup.inputId).unwrap();
       expect(secondInput.turnId).not.toBe(first.turnId);
-      const before = value(f.store.getThreadRecord(f.thread.id));
-      const result = value(
+      const before = f.store.getThreadRecord(f.thread.id).unwrap();
+      const result = (
         await f.execution.rewind("owner", {
           threadId: f.thread.id,
           commandId: crypto.randomUUID(),
           turnId: secondInput.turnId!,
           historyGeneration: before.historyGeneration,
           revision: before.revision,
-        }),
-      );
+        })
+      ).unwrap();
       expect(result.text).toBe("second");
       expect(f.execution.runnerLifecycle.validate(firstRequest).isErr()).toBe(true);
       f.submit("replacement");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       expect(f.published.at(-1)?.data.messages.map((message) => message.content)).toEqual([
         "first",
         "answer one",
         [{ type: "text", text: expect.stringContaining("\nreplacement") }],
       ]);
-      expect(value(f.execution.runnerLifecycle.validate(f.request())).historyProviderState).toEqual(
-        {
-          lastFamily: "claude-code",
-          containsCrossFamilyTurns: false,
-        },
-      );
+      expect(
+        f.execution.runnerLifecycle.validate(f.request()).unwrap().historyProviderState,
+      ).toEqual({
+        lastFamily: "claude-code",
+        containsCrossFamilyTurns: false,
+      });
       expect(f.cancellations()).toBe(1);
     } finally {
       f.close();
@@ -642,18 +644,18 @@ describe("native execution admission", () => {
     const f = fixture();
     try {
       f.submit("first");
-      value(await f.execution.kick(f.thread.id));
-      const upload = value(
-        f.store.reserveUpload("owner", {
+      (await f.execution.kick(f.thread.id)).unwrap();
+      const upload = f.store
+        .reserveUpload("owner", {
           threadId: f.thread.id,
           filename: "large.bin",
           mediaType: "application/octet-stream",
           size: 100,
-        }),
-      );
+        })
+        .unwrap();
       const followup = f.submit("later", "followup", [upload.id]);
       const steer = f.submit("now", "steer");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       expect(
         f.published.some(
           (item) => parseNativeRequestMetadata(item.data.raw)?.inputId === steer.inputId,
@@ -666,7 +668,7 @@ describe("native execution admission", () => {
       ).toBe(false);
       const delayed = f.submit("late", "steer", [upload.id]);
       await f.finish({ index: 0 });
-      expect(value(f.store.getInput(delayed.inputId)).state).toBe("target-ended");
+      expect(f.store.getInput(delayed.inputId).unwrap().state).toBe("target-ended");
     } finally {
       f.close();
     }
@@ -681,13 +683,13 @@ describe("native execution admission", () => {
   } as const;
 
   function agentSteer(f: ReturnType<typeof fixture>, text: string) {
-    return value(
-      f.store.acceptSurfaceInput(
+    return f.store
+      .acceptSurfaceInput(
         "owner",
         {
           threadId: f.thread.id,
           commandId: `${NATIVE_AUTO_STEER_COMMAND_PREFIX}${crypto.randomUUID()}`,
-          historyGeneration: value(f.store.getThreadRecord(f.thread.id)).historyGeneration,
+          historyGeneration: f.store.getThreadRecord(f.thread.id).unwrap().historyGeneration,
           text,
           mode: "steer",
           attachmentIds: [],
@@ -696,13 +698,13 @@ describe("native execution admission", () => {
         "lilac",
         undefined,
         pinnedModel,
-      ),
-    );
+      )
+      .unwrap();
   }
 
   function finishFirstRun(f: ReturnType<typeof fixture>, request: ReturnType<typeof f.request>) {
-    value(
-      f.transcripts.saveRequestTranscript({
+    f.transcripts
+      .saveRequestTranscript({
         requestId: request.requestId,
         sessionId: request.sessionId,
         requestClient: "native",
@@ -710,13 +712,13 @@ describe("native execution admission", () => {
           { role: "user", content: "first" },
           { role: "assistant", content: "done" },
         ],
-      }),
-    );
+      })
+      .unwrap();
     return f.execution.runnerLifecycle.settled(request, "completed");
   }
 
   function expectFollowUpTurn(f: ReturnType<typeof fixture>, inputId: string, text: string) {
-    const input = value(f.store.getInput(inputId));
+    const input = f.store.getInput(inputId).unwrap();
     expect(input.mode).toBe("followup");
     const published = f.published.findLast(
       (item) => parseNativeRequestMetadata(item.data.raw)?.inputId === inputId,
@@ -724,9 +726,10 @@ describe("native execution admission", () => {
     expect(published?.data.queue).toBe("prompt");
     expect(published?.headers.request_id).toBe(input.requestId);
     // The steer's message left the ended turn and now opens the follow-up's turn as Lilac's.
-    const shown = value(f.surface.listMessages("owner", f.thread.id, { limit: 50 })).filter(
-      (row) => row.message.id === input.messageId,
-    );
+    const shown = f.surface
+      .listMessages("owner", f.thread.id, { limit: 50 })
+      .unwrap()
+      .filter((row) => row.message.id === input.messageId);
     expect(shown).toHaveLength(1);
     expect(shown[0]!.message).toMatchObject({
       role: "assistant",
@@ -739,10 +742,10 @@ describe("native execution admission", () => {
     const f = fixture();
     try {
       f.submit("first");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const first = f.request();
       const steer = agentSteer(f, "Include the totals");
-      value(await finishFirstRun(f, first));
+      (await finishFirstRun(f, first)).unwrap();
       expectFollowUpTurn(f, steer.inputId, "Include the totals");
     } finally {
       f.close();
@@ -756,16 +759,16 @@ describe("native execution admission", () => {
     );
     try {
       f.submit("first");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const first = f.request();
       const steer = agentSteer(f, "Include the totals");
-      value(await f.execution.kick(f.thread.id));
-      const steered = value(f.store.getInput(steer.inputId));
+      (await f.execution.kick(f.thread.id)).unwrap();
+      const steered = f.store.getInput(steer.inputId).unwrap();
       expect(steered).toMatchObject({ mode: "steer", state: "admitted" });
       abandoned.add(steered.deliveryId);
-      value(await finishFirstRun(f, first));
+      (await finishFirstRun(f, first)).unwrap();
       expectFollowUpTurn(f, steer.inputId, "Include the totals");
-      expect(value(f.store.getInput(steer.inputId)).deliveryId).not.toBe(steered.deliveryId);
+      expect(f.store.getInput(steer.inputId).unwrap().deliveryId).not.toBe(steered.deliveryId);
     } finally {
       f.close();
     }
@@ -775,12 +778,12 @@ describe("native execution admission", () => {
     const f = fixture();
     try {
       f.submit("first");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const first = f.request();
       const steer = f.submit("now", "steer");
-      value(await finishFirstRun(f, first));
-      expect(value(f.store.getInput(steer.inputId)).state).toBe("target-ended");
-      const source = value(f.store.createThread("owner", { commandId: crypto.randomUUID() }));
+      (await finishFirstRun(f, first)).unwrap();
+      expect(f.store.getInput(steer.inputId).unwrap().state).toBe("target-ended");
+      const source = f.store.createThread("owner", { commandId: crypto.randomUUID() }).unwrap();
       const port = createNativeThreadControl({
         store: f.store,
         surface: f.surface,
@@ -789,13 +792,13 @@ describe("native execution admission", () => {
         kick: () => {},
         cancel: async () => Result.ok(undefined),
       });
-      const read = value(
+      const read = (
         await port.read({ userId: "owner", sourceThreadId: source.id }, f.thread.id, {
           view: "messages",
           limit: 20,
           maxCharsPerItem: 100,
-        }),
-      );
+        })
+      ).unwrap();
       expect(read.items.find((item) => item.text === "now")).toMatchObject({
         inputState: "target-ended",
       });
@@ -817,15 +820,17 @@ describe("native execution admission", () => {
         cancel: async () => Result.ok(undefined),
       });
       const caller = { userId: "owner", sourceThreadId: f.thread.id };
-      const first = value(await port.create!(caller, { title: "Plan", commandId: "k1" }));
+      const first = (await port.create!(caller, { title: "Plan", commandId: "k1" })).unwrap();
       expect(first.title).toBe("Plan");
-      expect(value(f.store.authorizeThread("owner", first.threadId)).starterId).toBe("owner");
-      expect(value(await port.create!(caller, { title: "Plan", commandId: "k1" }))).toEqual(first);
-
-      const other = value(f.store.createThread("owner", { commandId: crypto.randomUUID() }));
-      const elsewhere = value(
-        await port.create!({ userId: "owner", sourceThreadId: other.id }, { commandId: "k1" }),
+      expect(f.store.authorizeThread("owner", first.threadId).unwrap().starterId).toBe("owner");
+      expect((await port.create!(caller, { title: "Plan", commandId: "k1" })).unwrap()).toEqual(
+        first,
       );
+
+      const other = f.store.createThread("owner", { commandId: crypto.randomUUID() }).unwrap();
+      const elsewhere = (
+        await port.create!({ userId: "owner", sourceThreadId: other.id }, { commandId: "k1" })
+      ).unwrap();
       expect(elsewhere.threadId).not.toBe(first.threadId);
       expect(elsewhere.title).toBe("New thread");
 
@@ -839,15 +844,15 @@ describe("native execution admission", () => {
           mode: "auto",
           commandId: `create:${created.threadId}:k1`,
         });
-        expect(value(sent).disposition).toBe("started");
+        expect(sent.unwrap().disposition).toBe("started");
       }
 
-      const temporary = value(
-        f.store.createThread("owner", {
+      const temporary = f.store
+        .createThread("owner", {
           commandId: crypto.randomUUID(),
           ephemeralSessionId: crypto.randomUUID(),
-        }),
-      );
+        })
+        .unwrap();
       const fromOperator = await port.create!(
         { userId: "owner", sourceThreadId: temporary.id },
         { commandId: "k3" },
@@ -871,14 +876,14 @@ describe("native execution admission", () => {
     );
     try {
       f.submit("first");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const first = f.request();
       const steer = f.submit("now", "steer");
-      value(await f.execution.kick(f.thread.id));
-      abandoned.add(value(f.store.getInput(steer.inputId)).deliveryId);
-      value(await finishFirstRun(f, first));
+      (await f.execution.kick(f.thread.id)).unwrap();
+      abandoned.add(f.store.getInput(steer.inputId).unwrap().deliveryId);
+      (await finishFirstRun(f, first)).unwrap();
       // The runner never read it, so the steer runs as the thread's next request.
-      const requeued = value(f.store.getInput(steer.inputId));
+      const requeued = f.store.getInput(steer.inputId).unwrap();
       expect(requeued.mode).toBe("followup");
       expect(requeued.state).not.toBe("target-ended");
       expect(
@@ -896,14 +901,14 @@ describe("native execution admission", () => {
     const f = fixture();
     try {
       f.submit("first");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       f.failCancellation(new Error("runner unavailable"));
       expect((await f.execution.cancel("owner", f.thread.id, f.request().requestId)).isErr()).toBe(
         true,
       );
       f.failCancellation();
       const next = f.submit("next");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       expect(
         f.published.some(
           (item) => parseNativeRequestMetadata(item.data.raw)?.inputId === next.inputId,
@@ -919,8 +924,8 @@ describe("native execution admission", () => {
     const send = async (at: number) => {
       f.setNow(at);
       const receipt = f.submit("continue");
-      value(await f.execution.kick(f.thread.id));
-      return value(f.store.getInput(receipt.inputId));
+      (await f.execution.kick(f.thread.id)).unwrap();
+      return f.store.getInput(receipt.inputId).unwrap();
     };
     try {
       await send(1_000);
@@ -954,7 +959,7 @@ describe("native execution admission", () => {
     const f = fixture();
     try {
       f.submit("first");
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       const request = f.request();
       expect(
         f.execution.runnerLifecycle
@@ -975,26 +980,26 @@ test("DM uses its own three-hour cutoff and freezes the selected context during 
   try {
     f.setMaxAge(1);
     f.submit("first topic");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     await f.finish();
     f.setNow(10_000);
-    expect(value(f.execution.context("owner", f.thread.id)).firstTurnPosition).toBe(0);
+    expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(0);
     f.submit("different topic");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     expect(f.published.at(-1)!.data.messages).toHaveLength(3);
     const activeMessages = f.sent();
     f.execution.runnerLifecycle.compacted(f.request().requestId, [
       { role: "user", content: "<context-compaction>Earlier topic summary</context-compaction>" },
       { role: "user", content: JSON.parse(JSON.stringify(activeMessages.at(-1)!.content)) },
     ]);
-    const compacted = value(f.execution.context("owner", f.thread.id));
+    const compacted = f.execution.context("owner", f.thread.id).unwrap();
     expect(compacted.active).toBe(true);
     expect(compacted.hasSummary).toBe(true);
     expect(compacted.firstTurnPosition).toBe(0);
     expect("summarizedBeforePosition" in compacted && compacted.summarizedBeforePosition).toBe(1);
     f.setNow(20_000_000);
-    expect(value(f.execution.context("owner", f.thread.id)).firstTurnPosition).toBe(0);
-    value(await f.execution.runnerLifecycle.settled(f.request(), "completed"));
+    expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(0);
+    (await f.execution.runnerLifecycle.settled(f.request(), "completed")).unwrap();
     expect(f.execution.context("guest", f.thread.id).isErr()).toBe(true);
   } finally {
     f.close();
@@ -1007,7 +1012,7 @@ test("DM keeps a recent direct suffix when a shorter context gap excludes the co
     for (let turn = 1; turn <= 3; turn++) {
       f.setNow(turn * 1000);
       f.submit(`topic ${turn}`);
-      value(await f.execution.kick(f.thread.id));
+      (await f.execution.kick(f.thread.id)).unwrap();
       if (turn < 3) await f.finish();
     }
     const summary = "<context-compaction>Earlier topics</context-compaction>";
@@ -1020,11 +1025,11 @@ test("DM keeps a recent direct suffix when a shorter context gap excludes the co
     });
     f.setDmGap(500);
     f.setNow(3_100);
-    const context = value(f.execution.context("owner", f.thread.id));
+    const context = f.execution.context("owner", f.thread.id).unwrap();
     expect(context.firstTurnPosition).toBe(2);
     expect(context.hasSummary).toBe(false);
     f.submit("next topic");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     expect(f.published.at(-1)!.data.messages).toHaveLength(3);
   } finally {
     f.close();
@@ -1035,14 +1040,14 @@ type Fixture = ReturnType<typeof fixture>;
 
 function post(f: Fixture, id: string, at: number) {
   f.setNow(at);
-  value(
-    f.store.postMessage("owner", f.thread.id, {
+  f.store
+    .postMessage("owner", f.thread.id, {
       id,
       role: "assistant",
       metadata: { authorId: "lilac", createdAt: at, phase: "final" },
       parts: [{ type: "text", text: id }],
-    }),
-  );
+    })
+    .unwrap();
 }
 
 function sentTexts(f: Fixture) {
@@ -1060,22 +1065,22 @@ test("DM groups delivered posts with subsequent inputs and replays each post onc
   try {
     f.setDmGap(1_000);
     f.submit("last normal chat");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     await f.finish();
     post(f, "heartbeat-1-1", 5_000);
     post(f, "heartbeat-1-2", 5_100);
-    expect(value(f.execution.context("owner", f.thread.id)).firstTurnPosition).toBe(1);
+    expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(1);
     f.setNow(5_200);
     f.submit("notification test");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     expect(sentTexts(f).slice(0, 2)).toEqual(["heartbeat-1-1", "heartbeat-1-2"]);
     expect(sentTexts(f).join("\n")).not.toContain("last normal chat");
-    expect(value(f.execution.context("owner", f.thread.id)).firstTurnPosition).toBe(1);
+    expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(1);
     await f.finish();
     post(f, "heartbeat-2", 6_000);
     f.setNow(6_800);
     f.submit("follow up");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     expect(sentTexts(f).filter((t) => t.startsWith("heartbeat"))).toEqual([
       "heartbeat-1-1",
       "heartbeat-1-2",
@@ -1084,11 +1089,11 @@ test("DM groups delivered posts with subsequent inputs and replays each post onc
     expect(sentTexts(f).findIndex((t) => t === "heartbeat-2")).toBeGreaterThan(
       sentTexts(f).findIndex((t) => t.includes("notification test")),
     );
-    expect(value(f.execution.context("owner", f.thread.id)).firstTurnPosition).toBe(1);
+    expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(1);
     await f.finish();
     f.setNow(8_000);
     f.submit("fresh topic");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     expect(sentTexts(f)).toHaveLength(1);
     expect(sentTexts(f)[0]).toContain("fresh topic");
   } finally {
@@ -1099,22 +1104,22 @@ test("DM groups delivered posts with subsequent inputs and replays each post onc
 test("DM includes delivered posts before its first primary run", async () => {
   const f = fixture(undefined, true);
   try {
-    value(
-      f.store.postMessage("owner", f.thread.id, {
+    f.store
+      .postMessage("owner", f.thread.id, {
         id: "first-post",
         role: "assistant",
         metadata: { authorId: "lilac", createdAt: 1_000 },
         parts: [{ type: "text", text: "Proactive update" }],
-      }),
-    );
-    expect(value(f.execution.context("owner", f.thread.id)).firstTurnPosition).toBe(0);
+      })
+      .unwrap();
+    expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(0);
     f.setNow(1_100);
     f.submit("Tell me more");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     const messages = f.sent();
     expect(messages).toHaveLength(2);
     expect(JSON.stringify(messages[0])).toContain("Proactive update");
-    expect(value(f.execution.context("owner", f.thread.id)).firstTurnPosition).toBe(0);
+    expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(0);
   } finally {
     f.close();
   }
@@ -1123,21 +1128,21 @@ test("DM includes delivered posts before its first primary run", async () => {
 test("DM backfills legacy delivered posts and does not replay posts already compacted", async () => {
   const f = fixture(undefined, true);
   try {
-    value(
-      f.store.postMessage("owner", f.thread.id, {
+    f.store
+      .postMessage("owner", f.thread.id, {
         id: "legacy-post",
         role: "assistant",
         metadata: { authorId: "lilac", createdAt: 1_000 },
         parts: [{ type: "text", text: "Legacy update" }],
-      }),
-    );
+      })
+      .unwrap();
     f.setNow(1_100);
     f.submit("notification");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     await f.finish({ messages: [f.sent().at(-1)!, { role: "assistant", content: "skipped" }] });
     f.setNow(1_200);
     f.submit("next");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     const backfilled = f.sent();
     expect(JSON.stringify(backfilled[0])).toContain("Legacy update");
     await f.finish({
@@ -1152,12 +1157,12 @@ test("DM backfills legacy delivered posts and does not replay posts already comp
     });
     f.setNow(1_300);
     f.submit("continue");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).toContain(
       "Update and notification summarized",
     );
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).not.toContain("Legacy update");
-    expect(value(f.execution.context("owner", f.thread.id)).firstTurnPosition).toBe(0);
+    expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(0);
   } finally {
     f.close();
   }
@@ -1166,26 +1171,26 @@ test("DM backfills legacy delivered posts and does not replay posts already comp
 test("shortening the DM gap excludes delivered posts outside the selected group", async () => {
   const f = fixture(undefined, true);
   try {
-    value(
-      f.store.postMessage("owner", f.thread.id, {
+    f.store
+      .postMessage("owner", f.thread.id, {
         id: "older-post",
         role: "assistant",
         metadata: { authorId: "lilac", createdAt: 1_000 },
         parts: [{ type: "text", text: "Outside the new group" }],
-      }),
-    );
+      })
+      .unwrap();
     f.setNow(3_000);
     f.submit("recent topic");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     await f.finish();
     f.setDmGap(500);
     f.setNow(3_100);
     f.submit("continue recent topic");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).not.toContain(
       "Outside the new group",
     );
-    expect(value(f.execution.context("owner", f.thread.id)).firstTurnPosition).toBe(1);
+    expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBe(1);
   } finally {
     f.close();
   }
@@ -1194,8 +1199,8 @@ test("shortening the DM gap excludes delivered posts outside the selected group"
 test("DM context includes a deferred notification after delivery", async () => {
   const f = fixture(undefined, true);
   try {
-    value(
-      f.store.queueSurfaceSend(
+    f.store
+      .queueSurfaceSend(
         "owner",
         f.thread.id,
         "heartbeat:deferred",
@@ -1206,12 +1211,12 @@ test("DM context includes a deferred notification after delivery", async () => {
           parts: [{ type: "text", text: "Forecast changed" }],
         },
         false,
-      ),
-    );
-    value(f.store.settleSurfaceSends("heartbeat:deferred"));
-    value(f.store.deliverSurfaceSends());
+      )
+      .unwrap();
+    f.store.settleSurfaceSends("heartbeat:deferred").unwrap();
+    f.store.deliverSurfaceSends().unwrap();
     f.submit("Tell me about the forecast");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).toContain("Forecast changed");
   } finally {
     f.close();
@@ -1224,14 +1229,14 @@ test("DM context boundary drops earlier turns even after steers diverge input an
     f.setDmGap(1_000);
     f.setNow(1_000);
     f.submit("old topic 1");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     // Two steers advance input positions ahead of turn positions without creating new turns.
     f.setNow(1_050);
     f.submit("steer 1", "steer");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     f.setNow(1_080);
     f.submit("steer 2", "steer");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     // Settle the run request (not the steer publish) with a later completion time to verify
     // turn completion timing reads this turn's input by turnId rather than by position.
     f.setNow(1_500);
@@ -1240,21 +1245,21 @@ test("DM context boundary drops earlier turns even after steers diverge input an
     // Turn 1 starts within the gap of Turn 0's completion (1_500 + 800 <= 2_500).
     f.setNow(2_300);
     const secondReceipt = f.submit("old topic 2");
-    value(await f.execution.kick(f.thread.id));
-    const secondInput = value(f.store.getInput(secondReceipt.inputId));
+    (await f.execution.kick(f.thread.id)).unwrap();
+    const secondInput = f.store.getInput(secondReceipt.inputId).unwrap();
     expect(secondInput.position).toBe(3);
-    expect(value(f.store.getTurnPosition(secondInput.turnId!))).toBe(1);
+    expect(f.store.getTurnPosition(secondInput.turnId!).unwrap()).toBe(1);
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).toContain("old topic 1");
     f.setNow(2_400);
     await f.finish({ answer: "old answer 2", turnRow: true });
 
     // Advance past the gap from Turn 1's completion (2_400 + 1_000 < 4_000).
     f.setNow(4_000);
-    expect(value(f.execution.context("owner", f.thread.id)).firstTurnPosition).toBeNull();
+    expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBeNull();
     const freshReceipt = f.submit("fresh topic");
-    value(await f.execution.kick(f.thread.id));
-    const freshInput = value(f.store.getInput(freshReceipt.inputId));
-    expect(value(f.execution.context("owner", f.thread.id))).toMatchObject({
+    (await f.execution.kick(f.thread.id)).unwrap();
+    const freshInput = f.store.getInput(freshReceipt.inputId).unwrap();
+    expect(f.execution.context("owner", f.thread.id).unwrap()).toMatchObject({
       active: true,
       firstTurnPosition: 2,
     });
@@ -1266,8 +1271,8 @@ test("DM context boundary drops earlier turns even after steers diverge input an
 
     f.setNow(4_500);
     const followUpReceipt = f.submit("follow up on fresh");
-    value(await f.execution.kick(f.thread.id));
-    const followUpInput = value(f.store.getInput(followUpReceipt.inputId));
+    (await f.execution.kick(f.thread.id)).unwrap();
+    const followUpInput = f.store.getInput(followUpReceipt.inputId).unwrap();
     expect(followUpInput.canonicalHistoryStartRequestId).toBe(freshInput.requestId);
     expect(f.published.at(-1)!.data.messages).toHaveLength(3);
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).toContain("fresh topic");
@@ -1279,8 +1284,8 @@ test("DM context boundary drops earlier turns even after steers diverge input an
 
 test("DM context boundary drops earlier turns after a DM rewind diverges positions", async () => {
   const f = fixture(undefined, true);
-  value(
-    f.store.initializeDeployment({
+  f.store
+    .initializeDeployment({
       titleModel: "fast",
       transport: "auto",
       outputStreaming: "paragraph",
@@ -1289,55 +1294,51 @@ test("DM context boundary drops earlier turns after a DM rewind diverges positio
       oldMessageSelectionMaxAgeMs: null,
       storageRetentionMaxAgeMs: null,
       crossThreadSend: { triggerRun: true },
-    }),
-  );
+    })
+    .unwrap();
   const finish = async (at: number, turnId: string, answer: string) => {
     f.setNow(at);
-    const thread = value(f.store.getThreadRecord(f.thread.id));
-    value(
-      f.store.projectTurn(
-        f.thread.id,
-        thread.historyGeneration,
-        `settled_${turnId}`,
-        turnId,
-        (slot) => Result.ok({ slot: { ...slot, state: "complete", settledAt: at }, changes: [] }),
-      ),
-    );
+    const thread = f.store.getThreadRecord(f.thread.id).unwrap();
+    f.store
+      .projectTurn(f.thread.id, thread.historyGeneration, `settled_${turnId}`, turnId, (slot) =>
+        Result.ok({ slot: { ...slot, state: "complete", settledAt: at }, changes: [] }),
+      )
+      .unwrap();
     await f.finish({ answer, turnRow: true });
   };
   try {
     f.setDmGap(1_000);
     f.setNow(1_000);
     const firstReceipt = f.submit("before rewind");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     await finish(1_100, firstReceipt.turnId!, "answer 0");
 
     f.setNow(1_200);
     const rewoundReceipt = f.submit("mistake");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     await finish(1_300, rewoundReceipt.turnId!, "mistake answer");
 
-    const thread = value(f.store.getThreadRecord(f.thread.id));
-    value(
+    const thread = f.store.getThreadRecord(f.thread.id).unwrap();
+    (
       await f.execution.rewind("owner", {
         threadId: f.thread.id,
         commandId: crypto.randomUUID(),
         turnId: rewoundReceipt.turnId!,
         historyGeneration: thread.historyGeneration,
         revision: thread.revision,
-      }),
-    );
+      })
+    ).unwrap();
 
     f.setNow(1_400);
     const replacementReceipt = f.submit("replacement");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     await finish(1_500, replacementReceipt.turnId!, "replacement answer");
 
     f.setNow(3_000);
     const freshReceipt = f.submit("after gap");
-    value(await f.execution.kick(f.thread.id));
-    const freshInput = value(f.store.getInput(freshReceipt.inputId));
-    expect(value(f.execution.context("owner", f.thread.id))).toMatchObject({
+    (await f.execution.kick(f.thread.id)).unwrap();
+    const freshInput = f.store.getInput(freshReceipt.inputId).unwrap();
+    expect(f.execution.context("owner", f.thread.id).unwrap()).toMatchObject({
       active: true,
       firstTurnPosition: 2,
     });
@@ -1356,27 +1357,27 @@ test("DM delivered posts stay in turn order after earlier steers diverge positio
     f.setDmGap(1_000);
     f.setNow(1_000);
     f.submit("old turn");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     f.setNow(1_050);
     f.submit("old steer 1", "steer");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     f.setNow(1_080);
     f.submit("old steer 2", "steer");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     f.setNow(1_100);
     await f.finish({ index: 0, answer: "old answer" });
 
     // With two prior steers, Turn 1's input position (3) exceeds Post 2's turn position (2).
     f.setNow(5_000);
     f.submit("new window start");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     f.setNow(5_100);
     await f.finish({ answer: "new answer", turnRow: true });
 
     post(f, "post-after-turn-1", 5_200);
     f.setNow(5_300);
     f.submit("after post");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     const currentTexts = sentTexts(f);
     expect(currentTexts.join("\n")).not.toContain("old turn");
     expect(currentTexts.findIndex((t) => t === "post-after-turn-1")).toBeGreaterThan(
@@ -1402,29 +1403,29 @@ test("late steer settlement does not reopen an expired DM context window", async
     f.setDmGap(1_000);
     f.setNow(1_000);
     const firstReceipt = f.submit("old topic");
-    value(await f.execution.kick(f.thread.id));
-    deliveries.set(value(f.store.getInput(firstReceipt.inputId)).deliveryId, "owned");
+    (await f.execution.kick(f.thread.id)).unwrap();
+    deliveries.set(f.store.getInput(firstReceipt.inputId).unwrap().deliveryId, "owned");
 
     f.setNow(1_050);
     const steerReceipt = f.submit("late steer", "steer");
-    value(await f.execution.kick(f.thread.id));
-    const steerDeliveryId = value(f.store.getInput(steerReceipt.inputId)).deliveryId;
+    (await f.execution.kick(f.thread.id)).unwrap();
+    const steerDeliveryId = f.store.getInput(steerReceipt.inputId).unwrap().deliveryId;
     deliveries.set(steerDeliveryId, "owned");
 
     f.setNow(1_100);
-    deliveries.set(value(f.store.getInput(firstReceipt.inputId)).deliveryId, "completed");
+    deliveries.set(f.store.getInput(firstReceipt.inputId).unwrap().deliveryId, "completed");
     await f.finish({ index: 0, answer: "old answer" });
 
     f.setNow(10_000);
-    expect(value(f.execution.context("owner", f.thread.id)).firstTurnPosition).toBeNull();
+    expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBeNull();
     deliveries.set(steerDeliveryId, "completed");
-    value(await f.execution.kick(f.thread.id));
-    expect(value(f.store.getInput(steerReceipt.inputId)).completedAt).toBe(10_000);
-    expect(value(f.execution.context("owner", f.thread.id)).firstTurnPosition).toBeNull();
+    (await f.execution.kick(f.thread.id)).unwrap();
+    expect(f.store.getInput(steerReceipt.inputId).unwrap().completedAt).toBe(10_000);
+    expect(f.execution.context("owner", f.thread.id).unwrap().firstTurnPosition).toBeNull();
 
     f.setNow(10_100);
     f.submit("fresh topic");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     expect(f.published.at(-1)!.data.messages).toHaveLength(1);
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).not.toContain("old topic");
   } finally {
@@ -1444,14 +1445,14 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
     f.setDmGap(1_000);
     f.setNow(1_000);
     const firstReceipt = f.submit("turn 0");
-    value(await f.execution.kick(f.thread.id));
-    const firstDeliveryId = value(f.store.getInput(firstReceipt.inputId)).deliveryId;
+    (await f.execution.kick(f.thread.id)).unwrap();
+    const firstDeliveryId = f.store.getInput(firstReceipt.inputId).unwrap().deliveryId;
     deliveries.set(firstDeliveryId, "owned");
 
     f.setNow(1_050);
     const steerReceipt = f.submit("requeued steer", "steer");
-    value(await f.execution.kick(f.thread.id));
-    const steerDeliveryId = value(f.store.getInput(steerReceipt.inputId)).deliveryId;
+    (await f.execution.kick(f.thread.id)).unwrap();
+    const steerDeliveryId = f.store.getInput(steerReceipt.inputId).unwrap().deliveryId;
     deliveries.set(steerDeliveryId, "owned");
 
     f.setNow(1_100);
@@ -1459,37 +1460,37 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
     await f.finish({ index: 0, answer: "answer 0" });
 
     f.setNow(5_000);
-    const upload = value(
-      f.store.reserveUpload("owner", {
+    const upload = f.store
+      .reserveUpload("owner", {
         threadId: f.thread.id,
         filename: "note.txt",
         mediaType: "text/plain",
         size: 4,
-      }),
-    );
+      })
+      .unwrap();
     const waitingReceipt = f.submit("waiting prompt", "prompt", [upload.id]);
-    expect(value(f.store.getTurnPosition(waitingReceipt.turnId!))).toBe(1);
+    expect(f.store.getTurnPosition(waitingReceipt.turnId!).unwrap()).toBe(1);
 
     // The steer gets turn 2 (higher than waiting prompt's turn 1) and runs first.
     deliveries.set(steerDeliveryId, "abandoned");
     f.setNow(5_010);
-    value(await f.execution.kick(f.thread.id));
-    const steerInput = value(f.store.getInput(steerReceipt.inputId));
-    expect(value(f.store.getTurnPosition(steerInput.turnId!))).toBe(2);
+    (await f.execution.kick(f.thread.id)).unwrap();
+    const steerInput = f.store.getInput(steerReceipt.inputId).unwrap();
+    expect(f.store.getTurnPosition(steerInput.turnId!).unwrap()).toBe(2);
     deliveries.set(steerInput.deliveryId, "completed");
     await f.finish({ answer: "steer answer", turnRow: true });
 
-    const claimed = value(f.store.claimUpload("owner", upload.id));
-    value(
-      f.store.settleUpload(upload.id, {
+    const claimed = f.store.claimUpload("owner", upload.id).unwrap();
+    f.store
+      .settleUpload(upload.id, {
         attempt: claimed.attempt,
         historyGeneration: 0,
         state: "ready",
         resourceUri: "resource://r1_00000000000000000000000000000001",
-      }),
-    );
+      })
+      .unwrap();
     f.setNow(5_050);
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).toContain("requeued steer");
     expect(JSON.stringify(f.published.at(-1)!.data.messages)).toContain("steer answer");
 
@@ -1501,7 +1502,7 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
             content: waitingUser.content.filter((part) => part.type === "text"),
           }
         : waitingUser;
-    const waitingInput = value(f.store.getInput(waitingReceipt.inputId));
+    const waitingInput = f.store.getInput(waitingReceipt.inputId).unwrap();
     deliveries.set(waitingInput.deliveryId, "completed");
     await f.finish({
       messages: [waitingUserText, { role: "assistant", content: "waiting answer" }],
@@ -1509,7 +1510,7 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
 
     f.setNow(5_100);
     f.submit("after both");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     const nextHistory = JSON.stringify(f.published.at(-1)!.data.messages);
     expect(nextHistory).toContain("requeued steer");
     expect(nextHistory).toContain("steer answer");
@@ -1522,8 +1523,8 @@ test("requeued steer with a higher turn position remains in the waiting DM promp
 
 function rewindFixture() {
   const f = fixture(undefined, true);
-  value(
-    f.store.initializeDeployment({
+  f.store
+    .initializeDeployment({
       titleModel: "fast",
       transport: "auto",
       outputStreaming: "paragraph",
@@ -1532,22 +1533,22 @@ function rewindFixture() {
       oldMessageSelectionMaxAgeMs: null,
       storageRetentionMaxAgeMs: null,
       crossThreadSend: { triggerRun: true },
-    }),
-  );
+    })
+    .unwrap();
   const input = f.submit("rewind me");
-  value(f.store.settleInput(input.inputId, "admitted"));
-  value(
-    f.store.projectTurn(f.thread.id, 0, "settled_rewind", input.turnId!, (slot) =>
+  f.store.settleInput(input.inputId, "admitted").unwrap();
+  f.store
+    .projectTurn(f.thread.id, 0, "settled_rewind", input.turnId!, (slot) =>
       Result.ok({ slot: { ...slot, state: "complete", settledAt: 1000 }, changes: [] }),
-    ),
-  );
-  value(f.store.markInputCompleted(input.inputId));
+    )
+    .unwrap();
+  f.store.markInputCompleted(input.inputId).unwrap();
   const request = {
     threadId: f.thread.id,
     turnId: input.turnId!,
     commandId: "rewind",
     historyGeneration: 0,
-    revision: value(f.store.getThreadRecord(f.thread.id)).revision,
+    revision: f.store.getThreadRecord(f.thread.id).unwrap().revision,
   };
   return { ...f, rewindRequest: request };
 }
@@ -1555,14 +1556,14 @@ function rewindFixture() {
 test("retrying a completed DM rewind leaves a newer run alone", async () => {
   const f = rewindFixture();
   try {
-    const first = value(await f.execution.rewind("owner", f.rewindRequest));
+    const first = (await f.execution.rewind("owner", f.rewindRequest)).unwrap();
     f.submit("new prompt");
-    value(await f.execution.kick(f.thread.id));
-    const active = value(f.store.getThreadRecord(f.thread.id)).activeRunId;
+    (await f.execution.kick(f.thread.id)).unwrap();
+    const active = f.store.getThreadRecord(f.thread.id).unwrap().activeRunId;
     expect(active).toBeDefined();
-    expect(value(await f.execution.rewind("owner", f.rewindRequest))).toEqual(first);
+    expect((await f.execution.rewind("owner", f.rewindRequest)).unwrap()).toEqual(first);
     expect(f.cancellations()).toBe(1);
-    expect(value(f.store.getThreadRecord(f.thread.id)).activeRunId).toBe(active);
+    expect(f.store.getThreadRecord(f.thread.id).unwrap().activeRunId).toBe(active);
   } finally {
     f.close();
   }
@@ -1581,7 +1582,7 @@ test("concurrent retries share the unfinished rewind cancellation", async () => 
     await started.promise;
     const second = f.execution.rewind("owner", f.rewindRequest);
     release.resolve();
-    expect(value(await first)).toEqual(value(await second));
+    expect((await first).unwrap()).toEqual((await second).unwrap());
     expect(f.cancellations()).toBe(1);
   } finally {
     release.resolve();
@@ -1602,7 +1603,7 @@ test("DM rewind waits until an in-progress cancellation finishes", async () => {
     await started.promise;
     const request = {
       ...f.rewindRequest,
-      revision: value(f.store.getThreadRecord(f.thread.id)).revision,
+      revision: f.store.getThreadRecord(f.thread.id).unwrap().revision,
     };
     expect(
       (await f.execution.rewind("owner", request)).match({
@@ -1610,16 +1611,16 @@ test("DM rewind waits until an in-progress cancellation finishes", async () => {
         err: (error) => error.message,
       }),
     ).toBe("Wait for cancellation to finish.");
-    expect(value(f.store.getThreadRecord(f.thread.id)).historyGeneration).toBe(0);
+    expect(f.store.getThreadRecord(f.thread.id).unwrap().historyGeneration).toBe(0);
     release.resolve();
-    value(await canceling);
+    (await canceling).unwrap();
     f.waitForCancellation();
-    value(
+    (
       await f.execution.rewind("owner", {
         ...request,
-        revision: value(f.store.getThreadRecord(f.thread.id)).revision,
-      }),
-    );
+        revision: f.store.getThreadRecord(f.thread.id).unwrap().revision,
+      })
+    ).unwrap();
   } finally {
     release.resolve();
     f.close();
@@ -1648,22 +1649,22 @@ test("overlapping cancellations block new DM rewind until both settle", async ()
     const second = f.execution.cancel("owner", f.thread.id);
     await secondStarted.promise;
     releaseFirst.resolve();
-    value(await first);
+    (await first).unwrap();
     const request = {
       ...f.rewindRequest,
-      revision: value(f.store.getThreadRecord(f.thread.id)).revision,
+      revision: f.store.getThreadRecord(f.thread.id).unwrap().revision,
     };
     expect((await f.execution.rewind("owner", request)).isErr()).toBe(true);
-    expect(value(f.store.getThreadRecord(f.thread.id)).historyGeneration).toBe(0);
+    expect(f.store.getThreadRecord(f.thread.id).unwrap().historyGeneration).toBe(0);
     releaseSecond.resolve();
-    value(await second);
+    (await second).unwrap();
     f.waitForCancellation();
-    value(
+    (
       await f.execution.rewind("owner", {
         ...request,
-        revision: value(f.store.getThreadRecord(f.thread.id)).revision,
-      }),
-    );
+        revision: f.store.getThreadRecord(f.thread.id).unwrap().revision,
+      })
+    ).unwrap();
   } finally {
     releaseFirst.resolve();
     releaseSecond.resolve();
@@ -1676,19 +1677,19 @@ test("completed rewind receipts remain readable during a later cancellation", as
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   try {
-    const reply = value(await f.execution.rewind("owner", f.rewindRequest));
+    const reply = (await f.execution.rewind("owner", f.rewindRequest)).unwrap();
     f.submit("new prompt");
-    value(await f.execution.kick(f.thread.id));
+    (await f.execution.kick(f.thread.id)).unwrap();
     f.waitForCancellation(async () => {
       started.resolve();
       await release.promise;
     });
     const cancel = f.execution.cancel("owner", f.thread.id);
     await started.promise;
-    expect(value(await f.execution.rewind("owner", f.rewindRequest))).toEqual(reply);
+    expect((await f.execution.rewind("owner", f.rewindRequest)).unwrap()).toEqual(reply);
     expect(f.cancellations()).toBe(2);
     release.resolve();
-    value(await cancel);
+    (await cancel).unwrap();
   } finally {
     release.resolve();
     f.close();
@@ -1700,13 +1701,13 @@ test("the original rewind command finishes after cancellation fails post-mutatio
   try {
     f.failCancellation(new Error("runner unavailable"));
     expect((await f.execution.rewind("owner", f.rewindRequest)).isErr()).toBe(true);
-    expect(value(f.store.getThreadRecord(f.thread.id))).toMatchObject({
+    expect(f.store.getThreadRecord(f.thread.id).unwrap()).toMatchObject({
       historyGeneration: 1,
       mutationPending: true,
     });
     f.failCancellation();
-    expect(value(await f.execution.rewind("owner", f.rewindRequest)).text).toBe("rewind me");
-    expect(value(f.store.getThreadRecord(f.thread.id)).mutationPending).toBe(false);
+    expect((await f.execution.rewind("owner", f.rewindRequest)).unwrap().text).toBe("rewind me");
+    expect(f.store.getThreadRecord(f.thread.id).unwrap().mutationPending).toBe(false);
   } finally {
     f.close();
   }

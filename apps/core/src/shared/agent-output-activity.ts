@@ -22,8 +22,7 @@ export function createAgentOutputActivityPublisher(params: {
         try: () => params.publish(source),
         catch: captureError,
       });
-      const failure = published.match({ ok: () => null, err: ({ cause }) => ({ cause }) });
-      if (failure) params.onError?.(failure.cause);
+      if (published.isErr()) params.onError?.(published.error.cause);
     }
   };
 }

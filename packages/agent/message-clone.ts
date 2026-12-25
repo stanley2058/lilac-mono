@@ -1,9 +1,6 @@
 import type { AssistantModelMessage, ModelMessage, ToolModelMessage } from "ai";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
-import {
-  errorMessage,
-  captureResultOutcome as resultOutcome,
-} from "@stanley2058/lilac-utils/runtime-utils";
+import { errorMessage } from "@stanley2058/lilac-utils/runtime-utils";
 import {
   captureAgentOperation,
   rethrowAgentPanic,
@@ -52,20 +49,18 @@ function cloneSteeringValue(
   if (Array.isArray(value)) {
     const cloned: OpaqueAgentValue[] = [];
     for (const entry of value) {
-      const outcome = resultOutcome(cloneSteeringValue(entry, nestedAncestors));
-      if (!outcome.ok) return Result.err(outcome.error);
+      const outcome = cloneSteeringValue(entry, nestedAncestors);
+      if (outcome.isErr()) return Result.err(outcome.error);
       cloned.push(outcome.value);
     }
     return Result.ok(cloned);
   }
-  const inspected = resultOutcome(
-    captureAgentOperation(() => ({
-      prototype: Object.getPrototypeOf(value),
-      symbols: Object.getOwnPropertySymbols(value),
-      descriptors: Object.getOwnPropertyDescriptors(value),
-    })),
-  );
-  if (!inspected.ok) {
+  const inspected = captureAgentOperation(() => ({
+    prototype: Object.getPrototypeOf(value),
+    symbols: Object.getOwnPropertySymbols(value),
+    descriptors: Object.getOwnPropertyDescriptors(value),
+  }));
+  if (inspected.isErr()) {
     rethrowAgentPanic(inspected.error);
     return Result.err(
       new SteeringMessageCloneFailed({
@@ -101,8 +96,8 @@ function cloneSteeringValue(
         new SteeringMessageCloneFailed({ message: `accessor property '${key}' is unsupported` }),
       );
     }
-    const property = resultOutcome(cloneSteeringValue(descriptor.value, nestedAncestors));
-    if (!property.ok) return Result.err(property.error);
+    const property = cloneSteeringValue(descriptor.value, nestedAncestors);
+    if (property.isErr()) return Result.err(property.error);
     Object.defineProperty(cloned, key, {
       value: property.value,
       enumerable: true,
@@ -180,18 +175,19 @@ export function cloneAgentMessage(
 ): ResultType<ModelMessage, SteeringMessageCloneFailed> {
   if (committedMessages.has(message)) return Result.ok(message);
   const cloned = cloneSteeringValue(message, new Set());
-  const outcome = resultOutcome(cloned);
-  if (!outcome.ok) return Result.err(outcome.error);
-  if (!isClonedModelMessage(outcome.value)) {
+  if (cloned.isErr()) return Result.err(cloned.error);
+  if (!isClonedModelMessage(cloned.value)) {
     return Result.err(
       new SteeringMessageCloneFailed({ message: "cloned message lost its valid role" }),
     );
   }
-  return Result.ok(outcome.value);
+  return Result.ok(cloned.value);
 }
 
 export function snapshotAgentMessage(message: ModelMessage): ModelMessage {
-  const outcome = resultOutcome(cloneAgentMessage(message));
-  if (outcome.ok) return outcome.value;
-  throw new Error("Cannot snapshot canonical agent message", { cause: outcome.error });
+  const outcome = cloneAgentMessage(message);
+  if (outcome.isErr()) {
+    throw new Error("Cannot snapshot canonical agent message", { cause: outcome.error });
+  }
+  return outcome.value;
 }

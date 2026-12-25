@@ -8,5 +8,5 @@ self.onmessage = (event: MessageEvent<PageToParse>) => {
     try: () => parsePage(event.data),
     catch: () => ({ unavailable: true }),
   });
-  self.postMessage(parsed.match({ ok: (content) => content, err: () => undefined }));
+  self.postMessage(parsed.unwrapOr(undefined));
 };

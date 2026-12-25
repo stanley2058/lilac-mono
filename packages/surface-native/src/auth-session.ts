@@ -160,10 +160,7 @@ export function createNativeSessionAuthenticator(
       return Result.ok(Math.min(row.expires_at, row.provider_checked_at + DAY + HOUR));
     const unconfirmed = Math.min(row.expires_at, time + HOUR);
     if (time < (retryAt.get(row.provider_user_id) ?? 0)) return Result.ok(unconfirmed);
-    const active = (await providerCheck(row.provider_user_id)).match<boolean | undefined>({
-      ok: (value) => value,
-      err: () => undefined,
-    });
+    const active = (await providerCheck(row.provider_user_id)).unwrapOr(undefined);
     if (active === undefined) {
       retryAt.set(row.provider_user_id, time + PROVIDER_RETRY);
       return Result.ok(unconfirmed);

@@ -35,17 +35,8 @@ import {
   type RequestDeliveryPublisher,
 } from "../src";
 
-function value<T, E extends Error>(result: ResultType<T, E>): T {
-  return result.match({
-    ok: (resultValue) => resultValue,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
 async function resultValue<T, E extends Error>(result: Promise<ResultType<T, E>>): Promise<T> {
-  return value(await result);
+  return (await result).unwrap();
 }
 
 async function memoryBlobStore(): Promise<BlobStore> {
@@ -144,15 +135,15 @@ function prepareRequest(
   input: Parameters<typeof envelope>[0] & { readonly inputHandles?: readonly BlobHandleV1[] },
 ): CorePreparedRequestEnvelope {
   const preparedEnvelope = envelope(input);
-  value(
-    store.prepare({
+  store
+    .prepare({
       requestDeliveryId: input.requestDeliveryId,
       requestId: input.requestId,
       envelope: preparedEnvelope,
       inputHandles: input.inputHandles ?? [],
       createdAt: 1,
-    }),
-  );
+    })
+    .unwrap();
   return preparedEnvelope;
 }
 
@@ -190,13 +181,13 @@ describe("durable request delivery", () => {
     const transcripts = new TemporaryTranscriptStore();
     const blobs = await memoryBlobStore();
     try {
-      const upload = value(
+      const upload = (
         await blobs.startUpload({
           source: new TextEncoder().encode("retained image"),
           retention: { kind: "durable" },
-        }),
-      );
-      const ref = value(await blobs.resolve(upload.handle, { timeoutMs: 1_000 }));
+        })
+      ).unwrap();
+      const ref = (await blobs.resolve(upload.handle, { timeoutMs: 1_000 })).unwrap();
       const id = crypto.randomUUID();
       prepareRequest(store, {
         requestDeliveryId: id,
@@ -215,31 +206,33 @@ describe("durable request delivery", () => {
       });
       const accepted = await delivery.handleDelivery(id);
       if (accepted.disposition !== "accepted") throw new Error("Expected admission");
-      value(
-        transcripts.saveRequestTranscript({
+      transcripts
+        .saveRequestTranscript({
           requestId: "retained",
           sessionId: "session-1",
           requestClient: "discord",
           messages: accepted.record.work.data.messages,
-        }),
-      );
-      value(await delivery.terminalize({ requestDeliveryId: id, outcome: { kind: "completed" } }));
-      expect(value(store.load(id)).state).toBe("terminal");
-      expect(value(await blobs.resolve(upload.handle, { timeoutMs: 1_000 }))).toEqual(ref);
-      expect(value(await delivery.maintain()).failures).toHaveLength(1);
+        })
+        .unwrap();
+      (
+        await delivery.terminalize({ requestDeliveryId: id, outcome: { kind: "completed" } })
+      ).unwrap();
+      expect(store.load(id).unwrap().state).toBe("terminal");
+      expect((await blobs.resolve(upload.handle, { timeoutMs: 1_000 })).unwrap()).toEqual(ref);
+      expect((await delivery.maintain()).unwrap().failures).toHaveLength(1);
       ownershipAvailable = true;
-      expect(value(await delivery.maintain()).failures).toEqual([]);
+      expect((await delivery.maintain()).unwrap().failures).toEqual([]);
       expect(
-        value(
+        (
           await transcripts.maintainCoreOwnedBlobs({
             blobStore: blobs,
             limit: 10,
             now: Date.now() + 600_000,
-          }),
-        ).deleted,
+          })
+        ).unwrap().deleted,
       ).toBe(0);
-      const read = value(await blobs.open(ref));
-      expect(new TextDecoder().decode(value(await materializeBlobRead(read)))).toBe(
+      const read = (await blobs.open(ref)).unwrap();
+      expect(new TextDecoder().decode((await materializeBlobRead(read)).unwrap())).toBe(
         "retained image",
       );
     } finally {
@@ -273,16 +266,16 @@ describe("durable request delivery", () => {
     }
     events.length = 0;
     const recovered = coordinator({ store, blobStore: blobs, activity });
-    value(
+    (
       await recovered.recoverAccepted(async (record) => {
         expect(events.at(-1)).toBe(`start:${record.requestDeliveryId}`);
         return Result.ok(undefined);
-      }),
-    );
+      })
+    ).unwrap();
     expect(events).toHaveLength(3);
     for (const kind of ["completed", "cancelled", "abandoned"] as const) {
       const id = ids.get(kind)!;
-      value(await recovered.terminalize({ requestDeliveryId: id, outcome: { kind } }));
+      (await recovered.terminalize({ requestDeliveryId: id, outcome: { kind } })).unwrap();
       expect(events.at(-1)).toBe(`settle:${id}`);
       const count = events.length;
       await recovered.handleDelivery(id);
@@ -331,17 +324,19 @@ describe("durable request delivery", () => {
     await delivery.handleDelivery(id);
     expect(active.size).toBe(0);
     const recoveryError = new Error("Recovery unavailable");
-    const summary = value(
+    const summary = (
       await delivery.recoverAccepted(async () => {
         expect(active.has(id)).toBe(true);
         return Result.err(recoveryError);
-      }),
-    );
+      })
+    ).unwrap();
     expect(summary.failures).toEqual([{ requestDeliveryId: id, error: recoveryError }]);
     expect(active.size).toBe(0);
-    value(await delivery.recoverAccepted(async () => Result.ok(undefined)));
+    (await delivery.recoverAccepted(async () => Result.ok(undefined))).unwrap();
     expect(active.has(id)).toBe(true);
-    value(await delivery.terminalize({ requestDeliveryId: id, outcome: { kind: "completed" } }));
+    (
+      await delivery.terminalize({ requestDeliveryId: id, outcome: { kind: "completed" } })
+    ).unwrap();
     expect(active.size).toBe(0);
     active.add(id);
     const load = spyOn(store, "load").mockReturnValue(
@@ -367,7 +362,7 @@ describe("durable request delivery", () => {
     let publishedCount = 0;
     const raw = claimRawBus(() => {
       publishedCount += 1;
-      observedPrepared = value(store.load(requestDeliveryId)).state === "prepared";
+      observedPrepared = store.load(requestDeliveryId).unwrap().state === "prepared";
       return "100-0";
     });
     const transportBus = createLilacBus(raw);
@@ -377,7 +372,7 @@ describe("durable request delivery", () => {
       publisher: createLilacBusRequestDeliveryPublisher(transportBus),
     });
 
-    const published = value(
+    const published = (
       await durableBus.publish(
         lilacEventTypes.CmdRequestMessage,
         envelope({ requestDeliveryId, requestId: "request-proxy" }).data,
@@ -388,12 +383,12 @@ describe("durable request delivery", () => {
             request_client: "discord",
           },
         },
-      ),
-    );
+      )
+    ).unwrap();
 
     expect(observedPrepared).toBe(true);
     expect(published).toMatchObject({ id: "100-0", topic: "cmd.request" });
-    expect(value(store.load(requestDeliveryId)).publication?.streamId).toBe("100-0");
+    expect(store.load(requestDeliveryId).unwrap().publication?.streamId).toBe("100-0");
     await durableBus.publish(
       lilacEventTypes.CmdRequestMessage,
       envelope({ requestDeliveryId, requestId: "request-proxy" }).data,
@@ -482,7 +477,7 @@ describe("durable request delivery", () => {
 
     expect(publishedCount).toBe(deliveries.length);
     for (const command of deliveries) {
-      expect(value(store.load(command.requestDeliveryId))).toMatchObject({
+      expect(store.load(command.requestDeliveryId).unwrap()).toMatchObject({
         state: "prepared",
         requestDeliveryId: command.requestDeliveryId,
         requestId,
@@ -500,13 +495,13 @@ describe("durable request delivery", () => {
       }),
     );
     expect(
-      value(
-        delivery.registerOutputHandle({
+      delivery
+        .registerOutputHandle({
           requestDeliveryId: deliveries[0]!.requestDeliveryId,
           handle: output.handle,
           metadata: { mimeType: "text/plain" },
-        }),
-      ).requestDeliveryId,
+        })
+        .unwrap().requestDeliveryId,
     ).toBe(deliveries[0]!.requestDeliveryId);
     await resultValue(output.completion);
     await close(store, blobs);
@@ -533,7 +528,7 @@ describe("durable request delivery", () => {
       classifyFailure: () => ({ certainty: "ambiguous", code: "transport" }),
     };
 
-    const first = value(
+    const first = (
       await delivery.prepareAndPublish(
         {
           requestDeliveryId,
@@ -542,14 +537,14 @@ describe("durable request delivery", () => {
           inputHandles: [],
         },
         publisher,
-      ),
-    );
+      )
+    ).unwrap();
     expect(first.status).toBe("ambiguous");
-    expect(value(store.load(requestDeliveryId)).state).toBe("prepared");
+    expect(store.load(requestDeliveryId).unwrap().state).toBe("prepared");
 
-    const recovered = value(await delivery.recoverPreparedPublications(publisher));
+    const recovered = (await delivery.recoverPreparedPublications(publisher)).unwrap();
     expect(recovered.published).toBe(1);
-    const durable = value(store.load(requestDeliveryId));
+    const durable = store.load(requestDeliveryId).unwrap();
     expect(durable.state).toBe("prepared");
     expect(durable.publication?.streamId).toBe("100-0");
     await close(store, blobs);
@@ -573,7 +568,7 @@ describe("durable request delivery", () => {
       const waits: number[] = [];
       let polls = 0;
       let elapsedMs = 0;
-      const summary = value(
+      const summary = (
         await delivery.recoverPreparedPublications(
           {
             ...claims,
@@ -597,8 +592,8 @@ describe("durable request delivery", () => {
               onWait: (count) => waits.push(count),
             },
           },
-        ),
-      );
+        )
+      ).unwrap();
       return { summary, waits, polls, elapsedMs };
     };
 
@@ -642,7 +637,7 @@ describe("durable request delivery", () => {
         streamId: string;
       }> = [];
       const streamId = `race:${terminalBeforeReceipt}`;
-      const outcome = value(
+      const outcome = (
         await delivery.prepareAndPublish(
           {
             requestDeliveryId,
@@ -657,17 +652,17 @@ describe("durable request delivery", () => {
               expect((await delivery.handleDelivery(requestDeliveryId)).disposition).toBe(
                 "accepted",
               );
-              value(delivery.observeTransportCommit(requestDeliveryId, streamId));
+              delivery.observeTransportCommit(requestDeliveryId, streamId).unwrap();
               if (terminalBeforeReceipt) {
-                value(
+                (
                   await delivery.terminalize({
                     requestDeliveryId,
                     outcome: {
                       kind: "completed",
                       code: "finished-before-publish-receipt",
                     },
-                  }),
-                );
+                  })
+                ).unwrap();
               }
               return Result.ok({ streamId });
             },
@@ -683,8 +678,8 @@ describe("durable request delivery", () => {
               return Result.ok("confirmed");
             },
           },
-        ),
-      );
+        )
+      ).unwrap();
 
       expect(outcome).toMatchObject({
         status: "published",
@@ -730,7 +725,7 @@ describe("durable request delivery", () => {
       confirm: async () => Result.ok(confirmations[confirmationIndex++] ?? "fenced"),
     };
 
-    const first = value(
+    const first = (
       await delivery.prepareAndPublish(
         {
           requestDeliveryId,
@@ -739,16 +734,16 @@ describe("durable request delivery", () => {
           inputHandles: [],
         },
         publisher,
-      ),
-    );
+      )
+    ).unwrap();
     expect(first).toMatchObject({
       status: "ambiguous",
       publicationError: { name: "RequestDeliveryPublicationFenceRejected" },
     });
     expect(publications).toBe(1);
-    expect(value(store.load(requestDeliveryId)).publication?.streamId).toBe("confirmation:1");
+    expect(store.load(requestDeliveryId).unwrap().publication?.streamId).toBe("confirmation:1");
 
-    const reconciled = value(
+    const reconciled = (
       await delivery.prepareAndPublish(
         {
           requestDeliveryId,
@@ -757,8 +752,8 @@ describe("durable request delivery", () => {
           inputHandles: [],
         },
         publisher,
-      ),
-    );
+      )
+    ).unwrap();
     expect(reconciled.status).toBe("already-published");
     expect(publications).toBe(1);
     await close(store, blobs);
@@ -803,11 +798,11 @@ describe("durable request delivery", () => {
     );
     expect(retried.status).toBe("error");
     expect(publications).toBe(0);
-    const read = value(await blobs.open(reference));
-    expect(new TextDecoder().decode(value(await materializeBlobRead(read)))).toBe(
+    const read = (await blobs.open(reference)).unwrap();
+    expect(new TextDecoder().decode((await materializeBlobRead(read)).unwrap())).toBe(
       "accepted retry input",
     );
-    expect(value(store.load(requestDeliveryId))).toMatchObject({
+    expect(store.load(requestDeliveryId).unwrap()).toMatchObject({
       state: "accepted",
       inputReferences: [reference],
     });
@@ -872,15 +867,15 @@ describe("durable request delivery", () => {
       requestId: "request-2",
       handle: upload.handle,
     });
-    value(
-      store.prepare({
+    store
+      .prepare({
         requestDeliveryId,
         requestId: "request-2",
         envelope: preparedEnvelope,
         inputHandles: collectCoreRequestInputHandles(preparedEnvelope),
         createdAt: 1,
-      }),
-    );
+      })
+      .unwrap();
 
     let resolveCalls = 0;
     let openCalls = 0;
@@ -980,7 +975,7 @@ describe("durable request delivery", () => {
       reason: "terminalized",
     });
     expect(openCalls).toBe(1);
-    const terminal = value(store.load(requestDeliveryId));
+    const terminal = store.load(requestDeliveryId).unwrap();
     expect(terminal.state).toBe("terminal");
     if (terminal.state === "terminal") {
       expect(terminal.outcome).toEqual({
@@ -1035,7 +1030,7 @@ describe("durable request delivery", () => {
     const outcome = await delivery.handleDelivery(requestDeliveryId);
     expect(outcome).toEqual({ disposition: "commit", reason: "terminalized" });
     expect(observedTimeout).toBe(60_000);
-    const terminal = value(store.load(requestDeliveryId));
+    const terminal = store.load(requestDeliveryId).unwrap();
     expect(terminal.state).toBe("terminal");
     if (terminal.state === "terminal") {
       expect(terminal.outcome.kind).toBe("upload-timeout");
@@ -1097,7 +1092,7 @@ describe("durable request delivery", () => {
       disposition: "commit",
       reason: "terminalized",
     });
-    const terminal = value(store.load(requestDeliveryId));
+    const terminal = store.load(requestDeliveryId).unwrap();
     expect(terminal).toMatchObject({
       state: "terminal",
       outcome: { kind: "upload-failed", code: "BlobUploadFailed" },
@@ -1125,20 +1120,20 @@ describe("durable request delivery", () => {
     prepareRequest(store, { requestDeliveryId, requestId: "request-4" });
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
     await delivery.handleDelivery(requestDeliveryId);
-    value(
+    (
       await delivery.terminalize({
         requestDeliveryId,
         outcome: { kind: "completed" },
         transportCommitRequired: true,
-      }),
-    );
+      })
+    ).unwrap();
 
-    const beforeCommit = value(await delivery.maintain({ now: 10 }));
+    const beforeCommit = (await delivery.maintain({ now: 10 })).unwrap();
     expect(beforeCommit.tombstonesDeleted).toBe(0);
-    expect(value(store.load(requestDeliveryId)).state).toBe("terminal");
+    expect(store.load(requestDeliveryId).unwrap().state).toBe("terminal");
 
-    value(delivery.observeTransportCommit(requestDeliveryId, "transport:request-4"));
-    const afterCommit = value(await delivery.maintain({ now: 10 }));
+    delivery.observeTransportCommit(requestDeliveryId, "transport:request-4").unwrap();
+    const afterCommit = (await delivery.maintain({ now: 10 })).unwrap();
     expect(afterCommit.tombstonesDeleted).toBe(1);
     expect(store.load(requestDeliveryId).match({ ok: () => false, err: () => true })).toBe(true);
     await close(store, blobs);
@@ -1152,37 +1147,37 @@ describe("durable request delivery", () => {
     const requestDeliveryId = crypto.randomUUID();
     const requestId = "request-receipt";
     prepareRequest(store, { requestDeliveryId, requestId });
-    expect(value(store.hasReceipt(requestDeliveryId))).toBe(false);
-    value(store.recordPublication({ requestDeliveryId, streamId: "1-0", recordedAt: 2 }));
-    expect(value(store.hasReceipt(requestDeliveryId))).toBe(true);
+    expect(store.hasReceipt(requestDeliveryId).unwrap()).toBe(false);
+    store.recordPublication({ requestDeliveryId, streamId: "1-0", recordedAt: 2 }).unwrap();
+    expect(store.hasReceipt(requestDeliveryId).unwrap()).toBe(true);
 
     const delivery = coordinator({ store, blobStore: blobs, now: () => 3 });
     await delivery.handleDelivery(requestDeliveryId);
-    value(
+    (
       await delivery.terminalize({
         requestDeliveryId,
         outcome: { kind: "completed" },
         transportCommitRequired: false,
-      }),
-    );
-    const completed = value(await delivery.maintain({ now: 10 }));
+      })
+    ).unwrap();
+    const completed = (await delivery.maintain({ now: 10 })).unwrap();
     expect(completed).toMatchObject({ tombstonesDeleted: 1, receiptsDeleted: 0 });
     expect(store.load(requestDeliveryId).match({ ok: () => false, err: () => true })).toBe(true);
     store.close();
 
     const reopened = createStore(dbPath);
     const restarted = coordinator({ store: reopened, blobStore: blobs });
-    expect(value(reopened.hasReceipt(requestDeliveryId))).toBe(true);
-    const retained = value(
-      await restarted.maintain({ now: 2 + REQUEST_DELIVERY_RECEIPT_RETENTION_MS }),
-    );
+    expect(reopened.hasReceipt(requestDeliveryId).unwrap()).toBe(true);
+    const retained = (
+      await restarted.maintain({ now: 2 + REQUEST_DELIVERY_RECEIPT_RETENTION_MS })
+    ).unwrap();
     expect(retained.receiptsDeleted).toBe(0);
-    expect(value(reopened.hasReceipt(requestDeliveryId))).toBe(true);
-    const expired = value(
-      await restarted.maintain({ now: 3 + REQUEST_DELIVERY_RECEIPT_RETENTION_MS }),
-    );
+    expect(reopened.hasReceipt(requestDeliveryId).unwrap()).toBe(true);
+    const expired = (
+      await restarted.maintain({ now: 3 + REQUEST_DELIVERY_RECEIPT_RETENTION_MS })
+    ).unwrap();
     expect(expired.receiptsDeleted).toBe(1);
-    expect(value(reopened.hasReceipt(requestDeliveryId))).toBe(false);
+    expect(reopened.hasReceipt(requestDeliveryId).unwrap()).toBe(false);
     await close(reopened, blobs);
     rmSync(directory, { recursive: true, force: true });
   });
@@ -1193,7 +1188,7 @@ describe("durable request delivery", () => {
     const requestDeliveryId = crypto.randomUUID();
     prepareRequest(store, { requestDeliveryId, requestId: "request-accepted-first" });
     await coordinator({ store, blobStore: blobs, now: () => 2 }).handleDelivery(requestDeliveryId);
-    expect(value(store.hasReceipt(requestDeliveryId))).toBe(true);
+    expect(store.hasReceipt(requestDeliveryId).unwrap()).toBe(true);
     await close(store, blobs);
   });
 
@@ -1206,15 +1201,15 @@ describe("durable request delivery", () => {
     const preparedEnvelope = prepareRequest(store, { requestDeliveryId, requestId });
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
     await delivery.handleDelivery(requestDeliveryId);
-    value(
+    (
       await delivery.terminalize({
         requestDeliveryId,
         outcome: { kind: "cancelled" },
         transportCommitRequired: true,
-      }),
-    );
-    value(delivery.observeTransportCommit(requestDeliveryId, streamId));
-    expect(value(await delivery.maintain({ now: 10 })).tombstonesDeleted).toBe(1);
+      })
+    ).unwrap();
+    delivery.observeTransportCommit(requestDeliveryId, streamId).unwrap();
+    expect((await delivery.maintain({ now: 10 })).unwrap().tombstonesDeleted).toBe(1);
 
     const observer = createRequestDeliveryPostCommitObserver({
       observeTransportCommit: (deliveryId, observedStreamId) =>
@@ -1249,7 +1244,7 @@ describe("durable request delivery", () => {
       },
     );
 
-    expect(value(observed)).toBeUndefined();
+    expect(observed.unwrap()).toBeUndefined();
     await close(store, blobs);
   });
 
@@ -1262,16 +1257,16 @@ describe("durable request delivery", () => {
       prepareRequest(store, { requestDeliveryId, requestId: `prepared-${index}` });
     }
     for (const requestDeliveryId of preparedIds.slice(0, 12)) {
-      value(
-        store.recordPublication({
+      store
+        .recordPublication({
           requestDeliveryId,
           streamId: `published:${requestDeliveryId}`,
           recordedAt: 1,
-        }),
-      );
+        })
+        .unwrap();
     }
     const published: string[] = [];
-    const preparedSummary = value(
+    const preparedSummary = (
       await delivery.recoverPreparedPublications(
         {
           ...publicationClaimMethods(),
@@ -1285,8 +1280,8 @@ describe("durable request delivery", () => {
           }),
         },
         { limit: 10 },
-      ),
-    );
+      )
+    ).unwrap();
     expect(preparedSummary).toMatchObject({
       published: 93,
       alreadyPublished: 12,
@@ -1299,15 +1294,15 @@ describe("durable request delivery", () => {
       await delivery.handleDelivery(requestDeliveryId);
     }
     const resumed: string[] = [];
-    const acceptedSummary = value(
+    const acceptedSummary = (
       await delivery.recoverAccepted(
         async (record) => {
           resumed.push(record.requestDeliveryId);
           return Result.ok(undefined);
         },
         { limit: 10 },
-      ),
-    );
+      )
+    ).unwrap();
     expect(acceptedSummary.resumed).toBe(105);
     expect(resumed.toSorted()).toEqual(acceptedIds);
     await close(store, blobs);
@@ -1332,15 +1327,15 @@ describe("durable request delivery", () => {
     corrupt.close();
     const resumed: string[] = [];
     try {
-      const summary = value(
+      const summary = (
         await delivery.recoverAccepted(
           async (record) => {
             resumed.push(record.requestDeliveryId);
             return Result.ok(undefined);
           },
           { limit: 2 },
-        ),
-      );
+        )
+      ).unwrap();
       expect(summary.resumed).toBe(4);
       expect(summary.failures.map(({ requestDeliveryId }) => requestDeliveryId)).toEqual([ids[1]!]);
       expect(resumed).toEqual(ids.filter((id) => id !== ids[1]));
@@ -1373,23 +1368,23 @@ describe("durable request delivery", () => {
         "RequestDeliveryNotFound",
       );
       prepareRequest(store, { requestDeliveryId, requestId });
-      expect(value(store.state(requestDeliveryId))).toEqual({ state: "prepared" });
-      expect(value(store.listUnfinishedRequestIds())).toEqual([requestId]);
+      expect(store.state(requestDeliveryId).unwrap()).toEqual({ state: "prepared" });
+      expect(store.listUnfinishedRequestIds().unwrap()).toEqual([requestId]);
       await delivery.handleDelivery(requestDeliveryId);
       database.run("UPDATE request_delivery_records SET accepted_work_json = '{'");
-      expect(value(store.state(requestDeliveryId))).toEqual({ state: "accepted" });
-      expect(value(store.listUnfinishedRequestIds())).toEqual([requestId]);
+      expect(store.state(requestDeliveryId).unwrap()).toEqual({ state: "accepted" });
+      expect(store.listUnfinishedRequestIds().unwrap()).toEqual([requestId]);
       const outcome = { kind: "failed", code: "model" } as const;
-      value(
-        store.terminalize({
+      store
+        .terminalize({
           requestDeliveryId,
           outcome,
           terminalAt: 3,
           transportCommitRequired: false,
-        }),
-      );
-      expect(value(store.state(requestDeliveryId))).toEqual({ state: "terminal", outcome });
-      expect(value(store.listUnfinishedRequestIds())).toEqual([]);
+        })
+        .unwrap();
+      expect(store.state(requestDeliveryId).unwrap()).toEqual({ state: "terminal", outcome });
+      expect(store.listUnfinishedRequestIds().unwrap()).toEqual([]);
     } finally {
       database.close();
       await close(store, blobs);
@@ -1437,14 +1432,14 @@ describe("durable request delivery", () => {
     const ended = [await prepare("ended-0", true), await prepare("ended-1", true)];
     for (const requestDeliveryId of ended) {
       await delivery.handleDelivery(requestDeliveryId);
-      value(
-        store.terminalize({
+      store
+        .terminalize({
           requestDeliveryId,
           outcome: { kind: "completed" },
           terminalAt: 1,
           transportCommitRequired: false,
-        }),
-      );
+        })
+        .unwrap();
     }
     const corrupt = new Database(dbPath);
     corrupt.run(
@@ -1458,7 +1453,7 @@ describe("durable request delivery", () => {
     corrupt.close();
     try {
       const published: string[] = [];
-      const summary = value(
+      const summary = (
         await delivery.recoverPreparedPublications(
           {
             ...publicationClaimMethods(),
@@ -1469,13 +1464,13 @@ describe("durable request delivery", () => {
             classifyFailure: () => ({ certainty: "ambiguous", code: "unexpected" }),
           },
           { limit: 2 },
-        ),
-      );
+        )
+      ).unwrap();
       expect(published).toEqual(prepared.filter((id) => id !== prepared[1]));
       expect(summary.failures).toEqual([]);
       expect(errors).toEqual([prepared[1]]);
 
-      const maintained = value(await delivery.maintain({ now: 10 }));
+      const maintained = (await delivery.maintain({ now: 10 })).unwrap();
       expect(maintained).toMatchObject({ inputObjectsDeleted: 1, failures: [] });
       expect(errors).toEqual([prepared[1], ended[0]]);
     } finally {
@@ -1500,13 +1495,13 @@ describe("durable request delivery", () => {
         retention: { kind: "durable" },
       }),
     );
-    value(
-      delivery.registerOutputHandle({
+    delivery
+      .registerOutputHandle({
         requestDeliveryId,
         handle: outputUpload.handle,
         metadata: { mimeType: "text/plain" },
-      }),
-    );
+      })
+      .unwrap();
 
     const replacedWork: CoreAcceptedRequestWork = {
       ...accepted.record.work,
@@ -1517,28 +1512,28 @@ describe("durable request delivery", () => {
       },
       data: { ...accepted.record.work.data, queue: "prompt" },
     };
-    const replaced = value(
-      delivery.replaceAcceptedWork({
+    const replaced = delivery
+      .replaceAcceptedWork({
         requestDeliveryId,
         requestId: aliasRequestId,
         work: replacedWork,
-      }),
-    );
+      })
+      .unwrap();
     expect(replaced).toMatchObject({
       requestId: aliasRequestId,
       work: replacedWork,
     });
     expect(
-      value(
-        delivery.registerOutputHandle({
+      delivery
+        .registerOutputHandle({
           requestDeliveryId,
           handle: outputUpload.handle,
           metadata: { mimeType: "text/plain" },
-        }),
-      ).requestId,
+        })
+        .unwrap().requestId,
     ).toBe(aliasRequestId);
-    expect(value(store.listOutputsForRequest(originalRequestId))).toEqual([]);
-    expect(value(store.listOutputsForRequest(aliasRequestId))).toMatchObject([
+    expect(store.listOutputsForRequest(originalRequestId).unwrap()).toEqual([]);
+    expect(store.listOutputsForRequest(aliasRequestId).unwrap()).toMatchObject([
       {
         requestId: aliasRequestId,
         target: { kind: "handle", blob: outputUpload.handle },
@@ -1546,13 +1541,13 @@ describe("durable request delivery", () => {
       },
     ]);
     const resumed: string[] = [];
-    value(
+    (
       await delivery.recoverAccepted(async (record) => {
         expect(record.work.requestId).toBe(record.requestId);
         resumed.push(record.requestId);
         return Result.ok(undefined);
-      }),
-    );
+      })
+    ).unwrap();
     expect(resumed).toEqual([aliasRequestId]);
     await resultValue(outputUpload.completion);
     await close(store, blobs);
@@ -1572,31 +1567,31 @@ describe("durable request delivery", () => {
         retention: { kind: "durable" },
       }),
     );
-    value(
-      delivery.registerOutputHandle({
+    delivery
+      .registerOutputHandle({
         requestDeliveryId,
         handle: outputUpload.handle,
         metadata: { mimeType: "text/plain", filename: "output.txt" },
-      }),
-    );
+      })
+      .unwrap();
     const outputReference = await resultValue(outputUpload.completion);
-    value(delivery.observeTransportCommit(requestDeliveryId, "transport:request-5"));
-    value(
+    delivery.observeTransportCommit(requestDeliveryId, "transport:request-5").unwrap();
+    (
       await delivery.terminalize({
         requestDeliveryId,
         outcome: { kind: "completed" },
         finalReplayDeadline: 1_000,
-      }),
-    );
+      })
+    ).unwrap();
 
-    const early = value(await delivery.maintain({ now: 999 }));
+    const early = (await delivery.maintain({ now: 999 })).unwrap();
     expect(early.outputObjectsDeleted).toBe(0);
-    const earlyRead = value(await blobs.open(outputReference));
-    expect(new TextDecoder().decode(value(await materializeBlobRead(earlyRead)))).toBe(
+    const earlyRead = (await blobs.open(outputReference)).unwrap();
+    expect(new TextDecoder().decode((await materializeBlobRead(earlyRead)).unwrap())).toBe(
       "generated output",
     );
 
-    const due = value(await delivery.maintain({ now: 1_000 }));
+    const due = (await delivery.maintain({ now: 1_000 })).unwrap();
     expect(due.outputObjectsDeleted).toBe(1);
     expect(due.tombstonesDeleted).toBe(1);
     expect(
@@ -1618,7 +1613,7 @@ describe("durable request delivery", () => {
     await delivery.handleDelivery(requestDeliveryId);
     let resumes = 0;
 
-    const recovered = value(
+    const recovered = (
       await delivery.recoverAccepted(
         async () => {
           resumes += 1;
@@ -1633,8 +1628,8 @@ describe("durable request delivery", () => {
                 }
               : undefined,
         },
-      ),
-    );
+      )
+    ).unwrap();
 
     expect(recovered).toMatchObject({
       resumed: 0,
@@ -1642,7 +1637,7 @@ describe("durable request delivery", () => {
       failures: [],
     });
     expect(resumes).toBe(0);
-    expect(value(store.load(requestDeliveryId))).toMatchObject({
+    expect(store.load(requestDeliveryId).unwrap()).toMatchObject({
       state: "terminal",
       outcome: { kind: "completed", code: "journal-terminal" },
       finalReplayDeadline: 5_000,

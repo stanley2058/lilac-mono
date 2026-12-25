@@ -635,10 +635,10 @@ function captureBashOutputOperation<T>(params: {
   const captured = Result.try({ try: params.run, catch: captureRuntimeError }).mapError((error) =>
     projectCapturedRuntimeError(error, `Opaque Bash output ${params.operation} failure`),
   );
-  return captured.match<() => ResultType<T, BashOutputStreamError | Panic>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => Result.err(toBashOutputFailure(params.operation, error)),
-  })();
+  if (captured.isErr()) {
+    return Result.err(toBashOutputFailure(params.operation, captured.error));
+  }
+  return Result.ok(captured.value);
 }
 
 async function captureBashOutputPromise<T>(params: {
@@ -650,10 +650,10 @@ async function captureBashOutputPromise<T>(params: {
   ).mapError((error) =>
     projectCapturedRuntimeError(error, `Opaque Bash output ${params.operation} failure`),
   );
-  return captured.match<() => ResultType<T, BashOutputStreamError | Panic>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => Result.err(toBashOutputFailure(params.operation, error)),
-  })();
+  if (captured.isErr()) {
+    return Result.err(toBashOutputFailure(params.operation, captured.error));
+  }
+  return Result.ok(captured.value);
 }
 
 function combineBashOutputAndCleanup(
@@ -709,15 +709,13 @@ export async function readSanitizedStreamTextCappedResult(
 
   const recordCleanupAttempt = async (operation: string, run: () => Promise<void>) => {
     const attempt = await settleBashOutputCleanup(operation, run);
-    const continueAttempt = attempt.match<() => Panic | undefined>({
-      ok: () => () => undefined,
-      err: (error) => () => {
-        if (isPanic(error)) return error;
-        cleanupFailures.push(error);
-        return undefined;
-      },
-    });
-    return continueAttempt();
+    if (attempt.isErr()) {
+      const error = attempt.error;
+      if (isPanic(error)) return error;
+      cleanupFailures.push(error);
+      return undefined;
+    }
+    return undefined;
   };
 
   const failOverflow = async (params?: {
@@ -765,15 +763,12 @@ export async function readSanitizedStreamTextCappedResult(
     const written = await settleBashOutputCleanup("writing overflow output", () =>
       overflowSink!.write(chunk),
     );
-    const continueWritten = written.match<() => Promise<void>>({
-      ok: () => () => {
-        overflowFilePath = options.overflowFilePath;
-        return Promise.resolve();
-      },
-      err: (error) => () =>
-        isPanic(error) ? failOverflow({ panic: error }) : failOverflow({ primary: error }),
-    });
-    await continueWritten();
+    if (written.isErr()) {
+      const writeError = written.error;
+      await failOverflow(isPanic(writeError) ? { panic: writeError } : { primary: writeError });
+      return;
+    }
+    overflowFilePath = options.overflowFilePath;
   };
 
   const flushBufferedRaw = async () => {
@@ -925,12 +920,10 @@ export async function readSanitizedStreamTextCappedResult(
         const closed = await settleBashOutputCleanup("closing overflow output", () =>
           overflowSink!.close(),
         );
-        const continueClosed = closed.match<() => Promise<void>>({
-          ok: () => () => Promise.resolve(),
-          err: (error) => () =>
-            isPanic(error) ? failOverflow({ panic: error }) : failOverflow({ cleanup: error }),
-        });
-        await continueClosed();
+        if (closed.isErr()) {
+          const closeError = closed.error;
+          await failOverflow(isPanic(closeError) ? { panic: closeError } : { cleanup: closeError });
+        }
       }
       if (primaryError || deferredPanic) await failOverflow();
     } else {

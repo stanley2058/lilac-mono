@@ -185,12 +185,12 @@ export function watchNotifications(options: {
     const registration = await Result.tryPromise({
       try: async () => navigator.serviceWorker?.getRegistration(),
       catch: () => "Service worker unavailable",
-    }).then((result) => result.match({ ok: (value) => value, err: () => undefined }));
+    }).then((result) => result.unwrapOr(undefined));
     const captured = await Result.tryPromise({
       try: () => navigator.locks.query(),
       catch: () => "Lock unavailable",
     });
-    const locks = captured.match({ ok: (value) => value, err: () => undefined });
+    const locks = captured.unwrapOr(undefined);
     const prefs = preferences.store.getState();
     if (
       !locks ||
@@ -215,7 +215,7 @@ export function watchNotifications(options: {
     const content = await Result.tryPromise({
       try: async () => client.rpc?.notifications.read({ threadId: thread.id }),
       catch: () => "Notification unavailable",
-    }).then((result) => result.match({ ok: (value) => value, err: () => undefined }));
+    }).then((result) => result.unwrapOr(undefined));
     const latestPreferences = preferences.store.getState();
     if (
       disposed ||

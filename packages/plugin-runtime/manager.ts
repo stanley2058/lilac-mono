@@ -187,22 +187,17 @@ async function captureManagerHook<TInput, TOutput = TInput, E = never>(params: {
     },
     catch: (cause) => ({ restoreCause: () => cause }),
   });
-  const outcome = captured.match<
-    | { readonly kind: "result"; readonly result: ResultType<Awaited<TInput> | TOutput, E> }
-    | { readonly kind: "failure"; readonly restoreCause: () => unknown }
-  >({
-    ok: (result) => ({ kind: "result", result }),
-    err: ({ restoreCause }) => ({ kind: "failure", restoreCause }),
-  });
-  if (outcome.kind === "result") return outcome.result;
-  const cause = outcome.restoreCause();
-  if (isPluginPanic(cause)) throw cause;
-  return Result.err(
-    mapPluginManagerHookException({
-      ...params,
-      cause: safePluginExceptionCause(cause),
-    }),
-  );
+  if (captured.isErr()) {
+    const cause = captured.error.restoreCause();
+    if (isPluginPanic(cause)) throw cause;
+    return Result.err(
+      mapPluginManagerHookException({
+        ...params,
+        cause: safePluginExceptionCause(cause),
+      }),
+    );
+  }
+  return captured.value;
 }
 
 function cleanupError(failures: readonly ToolPluginCleanupFailure[]): ToolPluginCleanupError {

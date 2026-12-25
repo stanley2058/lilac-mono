@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { Result } from "better-result";
-import { createNativeIntegrationFixture, integrationValue } from "./integration-fixture";
+import { createNativeIntegrationFixture } from "./integration-fixture";
 import { seedNativeSubagent } from "../../../../../packages/native-store/tests/subagent-fixture";
 
 const fixture = await createNativeIntegrationFixture({
@@ -93,7 +93,7 @@ publisher.activity({
   label: "bash cat report.md",
   detail: "bash cat report.md",
 });
-integrationValue(await publisher.captureBarrier());
+(await publisher.captureBarrier()).unwrap();
 let stage = 0;
 const control = Bun.serve({
   hostname: "127.0.0.1",
@@ -116,7 +116,7 @@ const control = Bun.serve({
         "final",
         "The report is ready. All sources have been checked.\n\n```html-preview-file\nreport.html\n```",
       );
-      integrationValue(await publisher.terminal("complete"));
+      (await publisher.terminal("complete")).unwrap();
       fixture.workflows.transitionRun({
         runId: child.run.runId,
         from: "running",
@@ -142,7 +142,7 @@ const control = Bun.serve({
         exitCode: 0,
         durationMs: 15,
       });
-      integrationValue(await publisher.captureBarrier());
+      (await publisher.captureBarrier()).unwrap();
     }
     return Response.json({ stage });
   },
