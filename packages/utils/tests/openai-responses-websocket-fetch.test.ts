@@ -103,6 +103,9 @@ beforeEach(() => {
   originalWebSocket = globals.WebSocket;
   FakeWebSocket.reset();
   globals.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+  globals.fetch = (async () => {
+    throw new Error("should not fallback");
+  }) as unknown as typeof globalThis.fetch;
 });
 
 afterEach(() => {
@@ -139,6 +142,36 @@ function chunkedEventStreamResponse(chunks: readonly string[]): Response {
       "content-type": "text/event-stream",
     },
   });
+}
+
+function messageItem(text: string, extra: object = {}): object {
+  return {
+    id: "msg_1",
+    type: "message",
+    role: "assistant",
+    status: "completed",
+    content: [{ type: "output_text", text, ...extra }],
+  };
+}
+
+/** Streams a whole response: optional turn state, creation, output items and completion. */
+async function finishTurn(
+  response: Response,
+  socket: FakeWebSocket | undefined,
+  responseId: string,
+  items: readonly object[] = [],
+  turnState?: string,
+): Promise<string> {
+  const text = response.text();
+  const events: object[] = [
+    { type: "response.created", response: { id: responseId } },
+    ...items.map((item) => ({ type: "response.output_item.done", item })),
+    { type: "response.completed" },
+  ];
+  if (turnState)
+    events.unshift({ type: "response.metadata", headers: { "x-codex-turn-state": turnState } });
+  for (const event of events) socket?.emitMessage(JSON.stringify(event));
+  return await text;
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs = 2_000): Promise<T> {
@@ -551,10 +584,6 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
   });
 
   it("lets AI SDK consumers observe websocket terminal errors without hanging", async () => {
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     const wsFetch = createOpenAIResponsesWebSocketFetch({ mode: "websocket" });
     const openai = createOpenAI({ apiKey: "test-token", fetch: wsFetch });
     const requestSent = Promise.withResolvers<void>();
@@ -846,10 +875,6 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
   });
 
   it("errors when websocket closes before a terminal response event", async () => {
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     const wsFetch = createOpenAIResponsesWebSocketFetch({ mode: "websocket" });
     const response = await wsFetch("https://api.openai.com/v1/responses", {
       method: "POST",
@@ -864,10 +889,6 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
   });
 
   it("errors the stream when websocket event normalization fails", async () => {
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     const wsFetch = createOpenAIResponsesWebSocketFetch({
       mode: "websocket",
       createEventNormalizer: () => () => {
@@ -1075,10 +1096,6 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
   });
 
   it("supports concurrent websocket requests via dedicated connection", async () => {
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     const wsFetch = createOpenAIResponsesWebSocketFetch({ mode: "websocket" });
 
     const response1 = await wsFetch("https://api.openai.com/v1/responses", {
@@ -1110,10 +1127,6 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
   });
 
   it("uses a dedicated connection for concurrent requests while the reusable socket is still connecting", async () => {
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     const wsFetch = createOpenAIResponsesWebSocketFetch({ mode: "websocket" });
 
     const response1Promise = wsFetch("https://api.openai.com/v1/responses", {
@@ -1151,10 +1164,6 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
   });
 
   it("reuses previous response id and only sends delta input for default OpenAI requests", async () => {
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     const wsFetch = createOpenAIResponsesWebSocketFetch({ mode: "websocket" });
 
     const firstResponse = await wsFetch("https://api.openai.com/v1/responses", {
@@ -1168,30 +1177,13 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
     const socket = FakeWebSocket.instances[0];
     expect(socket).toBeDefined();
 
-    const firstTextPromise = firstResponse.text();
-    socket?.emitMessage(
-      JSON.stringify({
-        type: "response.metadata",
-        headers: { "x-codex-turn-state": "turn-state-1" },
-      }),
-    );
-    socket?.emitMessage(JSON.stringify({ type: "response.created", response: { id: "resp_1" } }));
-    socket?.emitMessage(
-      JSON.stringify({
-        type: "response.output_item.done",
-        item: {
-          id: "msg_1",
-          type: "message",
-          role: "assistant",
-          status: "completed",
-          content: [{ type: "output_text", text: "Let me check.", annotations: [] }],
-        },
-      }),
-    );
-    socket?.emitMessage(
-      JSON.stringify({
-        type: "response.output_item.done",
-        item: {
+    const firstText = await finishTurn(
+      firstResponse,
+      socket,
+      "resp_1",
+      [
+        messageItem("Let me check.", { annotations: [] }),
+        {
           id: "fc_1",
           type: "function_call",
           call_id: "call_1",
@@ -1199,10 +1191,9 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
           arguments: '{"path":"README.md"}',
           status: "completed",
         },
-      }),
+      ],
+      "turn-state-1",
     );
-    socket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-    const firstText = await firstTextPromise;
     expect(firstText).toContain('"type":"response.metadata"');
 
     const secondResponse = await wsFetch("https://api.openai.com/v1/responses", {
@@ -1225,18 +1216,11 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
       input: [{ type: "function_call_output", call_id: "call_1", output: "# Lilac" }],
     });
 
-    const secondTextPromise = secondResponse.text();
-    socket?.emitMessage(JSON.stringify({ type: "response.created", response: { id: "resp_2" } }));
-    socket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-    await secondTextPromise;
+    await finishTurn(secondResponse, socket, "resp_2");
     wsFetch.close();
   });
 
   it("replays codex response metadata turn state after a same-turn reconnect", async () => {
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     const wsFetch = createOpenAIResponsesWebSocketFetch({
       mode: "websocket",
       turnStateHeaderName: "x-codex-turn-state",
@@ -1254,30 +1238,13 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
     const socket = FakeWebSocket.instances[0];
     expect(socket).toBeDefined();
 
-    const firstTextPromise = firstResponse.text();
-    socket?.emitMessage(
-      JSON.stringify({
-        type: "response.metadata",
-        headers: { "x-codex-turn-state": "turn-state-1" },
-      }),
-    );
-    socket?.emitMessage(JSON.stringify({ type: "response.created", response: { id: "resp_1" } }));
-    socket?.emitMessage(
-      JSON.stringify({
-        type: "response.output_item.done",
-        item: {
-          id: "msg_1",
-          type: "message",
-          role: "assistant",
-          status: "completed",
-          content: [{ type: "output_text", text: "Checking the file.", annotations: [] }],
-        },
-      }),
-    );
-    socket?.emitMessage(
-      JSON.stringify({
-        type: "response.output_item.done",
-        item: {
+    await finishTurn(
+      firstResponse,
+      socket,
+      "resp_1",
+      [
+        messageItem("Checking the file.", { annotations: [] }),
+        {
           id: "fc_1",
           type: "function_call",
           call_id: "call_1",
@@ -1285,10 +1252,9 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
           arguments: '{"path":"README.md"}',
           status: "completed",
         },
-      }),
+      ],
+      "turn-state-1",
     );
-    socket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-    await firstTextPromise;
     socket?.close();
 
     const secondResponse = await wsFetch("https://chatgpt.com/backend-api/codex/responses", {
@@ -1329,20 +1295,11 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
       ],
     });
 
-    const secondTextPromise = secondResponse.text();
-    secondSocket?.emitMessage(
-      JSON.stringify({ type: "response.created", response: { id: "resp_2" } }),
-    );
-    secondSocket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-    await secondTextPromise;
+    await finishTurn(secondResponse, secondSocket, "resp_2");
     wsFetch.close();
   });
 
   it("does not replay codex turn state into a new logical turn", async () => {
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     const wsFetch = createOpenAIResponsesWebSocketFetch({
       mode: "websocket",
       turnStateHeaderName: "x-codex-turn-state",
@@ -1359,30 +1316,13 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
 
     const firstSocket = FakeWebSocket.instances[0];
     expect(firstSocket).toBeDefined();
-    const firstTextPromise = firstResponse.text();
-    firstSocket?.emitMessage(
-      JSON.stringify({
-        type: "response.metadata",
-        headers: { "x-codex-turn-state": "turn-state-1" },
-      }),
+    await finishTurn(
+      firstResponse,
+      firstSocket,
+      "resp_1",
+      [messageItem("First turn complete.")],
+      "turn-state-1",
     );
-    firstSocket?.emitMessage(
-      JSON.stringify({ type: "response.created", response: { id: "resp_1" } }),
-    );
-    firstSocket?.emitMessage(
-      JSON.stringify({
-        type: "response.output_item.done",
-        item: {
-          id: "msg_1",
-          type: "message",
-          role: "assistant",
-          status: "completed",
-          content: [{ type: "output_text", text: "First turn complete." }],
-        },
-      }),
-    );
-    firstSocket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-    await firstTextPromise;
 
     const secondResponse = await wsFetch("https://chatgpt.com/backend-api/codex/responses", {
       method: "POST",
@@ -1405,20 +1345,11 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
       input: [{ role: "user", content: [{ type: "input_text", text: "different" }] }],
     });
 
-    const secondTextPromise = secondResponse.text();
-    firstSocket?.emitMessage(
-      JSON.stringify({ type: "response.created", response: { id: "resp_2" } }),
-    );
-    firstSocket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-    await secondTextPromise;
+    await finishTurn(secondResponse, firstSocket, "resp_2");
     wsFetch.close();
   });
 
   it("retries codex incremental replay without previous response id when server forgot it", async () => {
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     const selections: unknown[] = [];
     const wsFetch = createOpenAIResponsesWebSocketFetch({
       mode: "websocket",
@@ -1438,30 +1369,13 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
     const socket = FakeWebSocket.instances[0];
     expect(socket).toBeDefined();
 
-    const firstTextPromise = firstResponse.text();
-    socket?.emitMessage(
-      JSON.stringify({
-        type: "response.metadata",
-        headers: { "x-codex-turn-state": "turn-state-1" },
-      }),
-    );
-    socket?.emitMessage(JSON.stringify({ type: "response.created", response: { id: "resp_1" } }));
-    socket?.emitMessage(
-      JSON.stringify({
-        type: "response.output_item.done",
-        item: {
-          id: "msg_1",
-          type: "message",
-          role: "assistant",
-          status: "completed",
-          content: [{ type: "output_text", text: "Checking the file.", annotations: [] }],
-        },
-      }),
-    );
-    socket?.emitMessage(
-      JSON.stringify({
-        type: "response.output_item.done",
-        item: {
+    await finishTurn(
+      firstResponse,
+      socket,
+      "resp_1",
+      [
+        messageItem("Checking the file.", { annotations: [] }),
+        {
           id: "fc_1",
           type: "function_call",
           call_id: "call_1",
@@ -1469,10 +1383,9 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
           arguments: "{}",
           status: "completed",
         },
-      }),
+      ],
+      "turn-state-1",
     );
-    socket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-    await firstTextPromise;
 
     const secondResponse = await wsFetch("https://chatgpt.com/backend-api/codex/responses", {
       method: "POST",
@@ -1570,10 +1483,6 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
   });
 
   it("does not reuse codex previous response id for unrelated input prefixes", async () => {
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     const wsFetch = createOpenAIResponsesWebSocketFetch({ mode: "websocket" });
 
     const firstResponse = await wsFetch("https://chatgpt.com/backend-api/codex/responses", {
@@ -1588,22 +1497,7 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
     const socket = FakeWebSocket.instances[0];
     expect(socket).toBeDefined();
 
-    const firstTextPromise = firstResponse.text();
-    socket?.emitMessage(JSON.stringify({ type: "response.created", response: { id: "resp_1" } }));
-    socket?.emitMessage(
-      JSON.stringify({
-        type: "response.output_item.done",
-        item: {
-          id: "msg_1",
-          type: "message",
-          role: "assistant",
-          status: "completed",
-          content: [{ type: "output_text", text: "Alpha summary" }],
-        },
-      }),
-    );
-    socket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-    await firstTextPromise;
+    await finishTurn(firstResponse, socket, "resp_1", [messageItem("Alpha summary")]);
 
     const secondResponse = await wsFetch("https://chatgpt.com/backend-api/codex/responses", {
       method: "POST",
@@ -1620,10 +1514,7 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
       input: [{ role: "user", content: [{ type: "input_text", text: "thread beta" }] }],
     });
 
-    const secondTextPromise = secondResponse.text();
-    socket?.emitMessage(JSON.stringify({ type: "response.created", response: { id: "resp_2" } }));
-    socket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-    await secondTextPromise;
+    await finishTurn(secondResponse, socket, "resp_2");
 
     const thirdResponse = await wsFetch("https://chatgpt.com/backend-api/codex/responses", {
       method: "POST",
@@ -1648,18 +1539,11 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
       ],
     });
 
-    const thirdTextPromise = thirdResponse.text();
-    socket?.emitMessage(JSON.stringify({ type: "response.created", response: { id: "resp_3" } }));
-    socket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-    await thirdTextPromise;
+    await finishTurn(thirdResponse, socket, "resp_3");
     wsFetch.close();
   });
 
   it("expires websocket continuation prefixes after thirty minutes", async () => {
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     const originalDateNow = Date.now;
     let now = 1_000;
     Date.now = () => now;
@@ -1678,22 +1562,7 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
       const socket = FakeWebSocket.instances[0];
       expect(socket).toBeDefined();
 
-      const firstTextPromise = firstResponse.text();
-      socket?.emitMessage(JSON.stringify({ type: "response.created", response: { id: "resp_1" } }));
-      socket?.emitMessage(
-        JSON.stringify({
-          type: "response.output_item.done",
-          item: {
-            id: "msg_1",
-            type: "message",
-            role: "assistant",
-            status: "completed",
-            content: [{ type: "output_text", text: "Let me check." }],
-          },
-        }),
-      );
-      socket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-      await firstTextPromise;
+      await finishTurn(firstResponse, socket, "resp_1", [messageItem("Let me check.")]);
 
       now += 30 * 60 * 1000 + 1;
       const secondResponse = await wsFetch("https://api.openai.com/v1/responses", {
@@ -1717,10 +1586,7 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
         ],
       });
 
-      const secondTextPromise = secondResponse.text();
-      socket?.emitMessage(JSON.stringify({ type: "response.created", response: { id: "resp_2" } }));
-      socket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-      await secondTextPromise;
+      await finishTurn(secondResponse, socket, "resp_2");
       wsFetch.close();
     } finally {
       Date.now = originalDateNow;
@@ -1729,10 +1595,6 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
 
   it("builds codex delta state from websocket deltas when done items are skeletal", async () => {
     const selections: Array<Record<string, unknown>> = [];
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     const wsFetch = createOpenAIResponsesWebSocketFetch({
       mode: "websocket",
       onTransportSelected: (details) => {
@@ -1864,10 +1726,6 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
   });
 
   it("clears continuation state after terminal websocket errors", async () => {
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     const wsFetch = createOpenAIResponsesWebSocketFetch({ mode: "websocket" });
 
     const firstResponse = await wsFetch("https://api.openai.com/v1/responses", {
@@ -1881,22 +1739,9 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
     const socket = FakeWebSocket.instances[0];
     expect(socket).toBeDefined();
 
-    const firstTextPromise = firstResponse.text();
-    socket?.emitMessage(JSON.stringify({ type: "response.created", response: { id: "resp_1" } }));
-    socket?.emitMessage(
-      JSON.stringify({
-        type: "response.output_item.done",
-        item: {
-          id: "msg_1",
-          type: "message",
-          role: "assistant",
-          status: "completed",
-          content: [{ type: "output_text", text: "Let me check.", annotations: [] }],
-        },
-      }),
-    );
-    socket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-    await firstTextPromise;
+    await finishTurn(firstResponse, socket, "resp_1", [
+      messageItem("Let me check.", { annotations: [] }),
+    ]);
 
     const secondResponse = await wsFetch("https://api.openai.com/v1/responses", {
       method: "POST",
@@ -1957,20 +1802,11 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
       ],
     });
 
-    const thirdTextPromise = thirdResponse.text();
-    thirdSocket?.emitMessage(
-      JSON.stringify({ type: "response.created", response: { id: "resp_3" } }),
-    );
-    thirdSocket?.emitMessage(JSON.stringify({ type: "response.completed" }));
-    await thirdTextPromise;
+    await finishTurn(thirdResponse, thirdSocket, "resp_3");
     wsFetch.close();
   });
 
   it("closes reusable websocket after idle timeout", async () => {
-    globals.fetch = (async () => {
-      throw new Error("should not fallback");
-    }) as unknown as typeof globalThis.fetch;
-
     jest.useFakeTimers({ now: 0 });
     try {
       const wsFetch = createOpenAIResponsesWebSocketFetch({
