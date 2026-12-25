@@ -2201,7 +2201,6 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         "addNormalizedArgFields",
         "normalizeRecordForOpenObserve",
         "emitTelemetryObservation",
-        "captureOpenObserveRequestFailure",
         "signalOpenObservePanic",
       ].map((exportName) => ({
         identity: { module: "logging.ts", exportName },

@@ -8,9 +8,9 @@ import {
   type TimerOptions,
   type WriteStream,
 } from "@stanley2058/simple-module-logger";
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { Panic, Result } from "better-result";
 
-import { captureResultOutcome, isPanic, isRecord, settleSyncResult } from "./runtime-utils";
+import { isPanic, isRecord, settlePromiseResult, settleSyncResult } from "./runtime-utils";
 import {
   isTelemetryErrorCaptureActive,
   observeTelemetryLog,
@@ -143,58 +143,10 @@ type SerializedOpenObserveRecord = {
 
 type OpenObserveFailureKind = "timeout" | "request" | "http";
 
-class OpenObserveTimeout extends TaggedError("OpenObserveTimeout")<{
-  readonly message: string;
-}> {}
-
-class OpenObserveRequestFailed extends TaggedError("OpenObserveRequestFailed")<{
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-class OpenObserveHttpFailed extends TaggedError("OpenObserveHttpFailed")<{
-  readonly status: number;
-  readonly message: string;
-}> {}
-
-type OpenObserveDeliveryFailure =
-  | OpenObserveTimeout
-  | OpenObserveRequestFailed
-  | OpenObserveHttpFailed;
-
-type CapturedOpenObservePanic = { readonly kind: "panic"; readonly panic: Panic };
-type CapturedOpenObserveRequestFailure =
-  | CapturedOpenObservePanic
-  | { readonly kind: "request"; readonly error: OpenObserveRequestFailed };
-
-function captureOpenObservePanic(restoreCause: () => unknown): CapturedOpenObservePanic {
-  const cause = restoreCause();
-  const panic = Result.try({
-    try: () => (Panic.is(cause) ? cause : undefined),
-    catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => undefined });
-  return {
-    kind: "panic",
-    panic:
-      panic ?? new Panic({ cause, message: "OpenObserve operation failed with an opaque defect" }),
-  };
-}
-
-function captureOpenObserveRequestFailure(
-  restoreCause: () => unknown,
-): CapturedOpenObserveRequestFailure {
-  const cause = restoreCause();
-  const panic = Result.try({
-    try: () => (Panic.is(cause) ? cause : undefined),
-    catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => undefined });
-  return panic
-    ? { kind: "panic", panic }
-    : {
-        kind: "request",
-        error: new OpenObserveRequestFailed({ cause, message: "OpenObserve request failed" }),
-      };
-}
+type OpenObserveDeliveryOutcome =
+  | { readonly kind: "delivered" }
+  | { readonly kind: "timeout" | "request" }
+  | { readonly kind: "http"; readonly status: number };
 
 function signalOpenObservePanic(cause: unknown): void {
   const panic = isPanic(cause)
@@ -464,24 +416,21 @@ class OpenObserveJsonlStream implements WriteStream {
     if (this.flushing) return;
     this.flushing = true;
 
-    const flushed = await Result.tryPromise({
-      try: async () => {
-        while (this.queue.length > 0) {
-          const batch = this.takeBatch();
-          const result = captureResultOutcome(await this.postBatch(batch.body));
-          if (result.ok) {
-            this.succeededBatches += 1;
-            this.lastSuccessAtMs = Date.now();
-            this.lastSuccessSequence = ++openObserveOutcomeSequence;
-          } else {
-            this.recordFailure(result.error);
-            reportOpenObserveDiagnostics();
-          }
-          this.activeBatch = [];
-          this.activeBytes = 0;
+    const flushed = await settlePromiseResult(async () => {
+      while (this.queue.length > 0) {
+        const batch = this.takeBatch();
+        const outcome = await this.postBatch(batch.body);
+        if (outcome.kind === "delivered") {
+          this.succeededBatches += 1;
+          this.lastSuccessAtMs = Date.now();
+          this.lastSuccessSequence = ++openObserveOutcomeSequence;
+        } else {
+          this.recordFailure(outcome);
+          reportOpenObserveDiagnostics();
         }
-      },
-      catch: (cause) => ({ restoreCause: () => cause }),
+        this.activeBatch = [];
+        this.activeBytes = 0;
+      }
     });
     this.activeBatch = [];
     this.activeBytes = 0;
@@ -489,11 +438,8 @@ class OpenObserveJsonlStream implements WriteStream {
     if (this.activeBatch.length === 0 && this.queue.length > 0) {
       this.scheduleFlush();
     }
-    const flushOutcome = flushed.match<{ readonly kind: "completed" } | CapturedOpenObservePanic>({
-      ok: () => ({ kind: "completed" }),
-      err: ({ restoreCause }) => captureOpenObservePanic(restoreCause),
-    });
-    if (flushOutcome.kind === "panic") signalOpenObservePanic(flushOutcome.panic);
+    if (flushed.kind === "panic") signalOpenObservePanic(flushed.panic);
+    if (flushed.kind === "failure") signalOpenObservePanic(flushed.restoreCause());
   }
 
   private takeBatch(): { readonly body: string } {
@@ -519,7 +465,7 @@ class OpenObserveJsonlStream implements WriteStream {
     return { body };
   }
 
-  private async postBatch(body: string): Promise<ResultType<void, OpenObserveDeliveryFailure>> {
+  private async postBatch(body: string): Promise<OpenObserveDeliveryOutcome> {
     const controller = new AbortController();
 
     const headers: Record<string, string> = {
@@ -529,105 +475,43 @@ class OpenObserveJsonlStream implements WriteStream {
       headers.Authorization = this.config.authorizationHeader;
     }
 
-    const request = Result.tryPromise({
-      try: () =>
-        fetch(this.config.endpoint, {
-          method: "POST",
-          headers,
-          body,
-          signal: controller.signal,
-        }),
-      catch: (cause) => ({ restoreCause: () => cause }),
-    });
-
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<{ readonly kind: "timeout"; readonly error: OpenObserveTimeout }>(
-      (resolve) => {
-        timeoutId = setTimeout(() => {
-          resolve({
-            kind: "timeout",
-            error: new OpenObserveTimeout({
-              message: "OpenObserve request exceeded its deadline",
-            }),
-          });
-        }, OPEN_OBSERVE_REQUEST_TIMEOUT_MS);
-        timeoutId.unref?.();
-      },
-    );
-
-    const outcome = await Promise.race([
-      request.then((result) => ({ kind: "response" as const, result })),
-      timeout,
-    ]);
-    let result: ResultType<void, OpenObserveDeliveryFailure>;
-    if (outcome.kind === "timeout") {
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
       controller.abort();
-      await request;
-      result = Result.err(outcome.error);
-    } else {
-      const response = outcome.result.match<
-        | { readonly kind: "response"; readonly response: Response }
-        | CapturedOpenObserveRequestFailure
-      >({
-        ok: (value) => ({ kind: "response", response: value }),
-        err: ({ restoreCause }) => captureOpenObserveRequestFailure(restoreCause),
-      });
-      if (response.kind !== "response") {
-        if (response.kind === "panic") {
-          signalOpenObservePanic(response.panic);
-          result = Result.err(
-            new OpenObserveRequestFailed({
-              cause: response.panic,
-              message: "OpenObserve request failed",
-            }),
-          );
-        } else {
-          result = Result.err(response.error);
-        }
-      } else {
-        result = response.response.ok
-          ? Result.ok(undefined)
-          : Result.err(
-              new OpenObserveHttpFailed({
-                status: response.response.status,
-                message: "OpenObserve rejected a log batch",
-              }),
-            );
-      }
-    }
-    const cleared = Result.try({
-      try: () => {
-        if (timeoutId) clearTimeout(timeoutId);
-      },
-      catch: (cause) => ({ restoreCause: () => cause }),
-    });
-    const clearOutcome = cleared.match<{ readonly kind: "completed" } | CapturedOpenObservePanic>({
-      ok: () => ({ kind: "completed" }),
-      err: ({ restoreCause }) => captureOpenObservePanic(restoreCause),
-    });
-    if (clearOutcome.kind === "panic") signalOpenObservePanic(clearOutcome.panic);
-    return result;
+    }, OPEN_OBSERVE_REQUEST_TIMEOUT_MS);
+    timeoutId.unref?.();
+    const request = await settlePromiseResult(() =>
+      fetch(this.config.endpoint, { method: "POST", headers, body, signal: controller.signal }),
+    );
+    clearTimeout(timeoutId);
+
+    if (timedOut) return { kind: "timeout" };
+    if (request.kind === "panic") signalOpenObservePanic(request.panic);
+    if (request.kind !== "value") return { kind: "request" };
+    if (request.value.ok) return { kind: "delivered" };
+    return { kind: "http", status: request.value.status };
   }
 
-  private recordFailure(error: OpenObserveDeliveryFailure): void {
+  private recordFailure(
+    failure: Exclude<OpenObserveDeliveryOutcome, { readonly kind: "delivered" }>,
+  ): void {
     this.failedBatches += 1;
     this.lastFailureAtMs = Date.now();
     this.lastFailureSequence = ++openObserveOutcomeSequence;
+    this.lastFailureKind = failure.kind;
     this.lastHttpStatus = null;
 
-    switch (error._tag) {
-      case "OpenObserveTimeout":
+    switch (failure.kind) {
+      case "timeout":
         this.timeoutFailures += 1;
-        this.lastFailureKind = "timeout";
         return;
-      case "OpenObserveRequestFailed":
+      case "request":
         this.requestFailures += 1;
-        this.lastFailureKind = "request";
         return;
-      case "OpenObserveHttpFailed":
+      case "http":
         this.httpFailures += 1;
-        this.lastFailureKind = "http";
-        this.lastHttpStatus = error.status;
+        this.lastHttpStatus = failure.status;
         return;
     }
   }
