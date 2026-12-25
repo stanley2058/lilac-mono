@@ -127,6 +127,35 @@ describe("plugin hook adapters", () => {
     );
   });
 
+  it("redacts authorization credentials from exception messages", () => {
+    const messages = [
+      "Authorization: Bearer abc123def456ghi",
+      "Authorization: Basic dXNlcjpwYXNz",
+      'headers {"Authorization":"Bearer abc123def456ghi"}',
+      "401 for Bearer abc123def456ghi",
+      "401 for Bearer abcdefghijklmnop",
+      "Bearer abc1234 rejected",
+      "Basic dXNlcjpwYXNz rejected",
+    ];
+    expect(messages.map((message) => opaquePluginExceptionMessage(new Error(message)))).toEqual([
+      "Authorization: <redacted>",
+      "Authorization: <redacted>",
+      'headers {"Authorization":<redacted>}',
+      "401 for Bearer <redacted>",
+      "401 for Bearer <redacted>",
+      "Bearer <redacted> rejected",
+      "Basic <redacted> rejected",
+    ]);
+  });
+
+  it.each([
+    "Basic authentication required",
+    "Bearer token missing",
+    'WWW-Authenticate: Bearer realm="api"',
+  ])("keeps the credential-free message %s", (message) => {
+    expect(opaquePluginExceptionMessage(new Error(message))).toBe(message);
+  });
+
   it("preserves the Level 1 receiver", () => {
     const spec = level1();
     let receiverMatches = false;
