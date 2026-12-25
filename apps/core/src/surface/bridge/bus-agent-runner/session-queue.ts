@@ -31,6 +31,7 @@ import { LineageToolAuthority } from "./lineage-tool-authority";
 import {
   parseBufferedForActiveRequestIdFromRaw,
   parseRequestControlFromRaw,
+  requestRawReferencesMessage,
   type AgentRunProfile,
   type AgentRunnerRaw,
 } from "./raw";
@@ -321,6 +322,36 @@ export type SessionQueue = {
   } | null;
   compactedToolCallIds: Set<string>;
 };
+
+/**
+ * Finds the cancel that a restart left behind the run it stops, with the input that the run would
+ * have taken before it. Later input stays queued, as it would after a live cancel.
+ */
+export function takeRecoveredCancel(
+  first: Enqueued,
+  queue: Enqueued[],
+  reservedQueueEntries: ReadonlySet<Enqueued>,
+): { readonly cancel: Enqueued; readonly cancelledInput: readonly Enqueued[] } | null {
+  const cancelIndex = queue.findIndex((entry) => {
+    const control = parseRequestControlFromRaw(entry.raw);
+    if (!control.cancel || reservedQueueEntries.has(entry)) return false;
+    if (entry.requestId === first.requestId) return true;
+    return (
+      control.cancelQueued &&
+      control.targetMessageId !== null &&
+      requestRawReferencesMessage(first.raw, control.targetMessageId)
+    );
+  });
+  const cancel = queue[cancelIndex];
+  if (!cancel) return null;
+  const cancelledInput = queue.slice(0, cancelIndex).filter((entry) => {
+    if (reservedQueueEntries.has(entry)) return false;
+    if (entry.requestId === first.requestId) return true;
+    return entry.queue !== "prompt" && parseRequestControlFromRaw(entry.raw).requiresActive;
+  });
+  removeQueuedEntriesByReference(queue, [cancel, ...cancelledInput]);
+  return { cancel, cancelledInput };
+}
 
 export function mergeQueuedControlsForRecovery(
   first: Enqueued,

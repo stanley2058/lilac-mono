@@ -1182,6 +1182,156 @@ describe("session queue admission", () => {
   });
 });
 
+describe("controls that a restart recovers", () => {
+  const sessionId = "recovered-controls";
+  const requestId = "github:recovered-controls:request";
+
+  /** Recovers the inputs in order; the first one is the run that the restart interrupted. */
+  async function recover(input: {
+    readonly checkpointed: boolean;
+    readonly controls: readonly {
+      readonly queue: "prompt" | "steer" | "followUp" | "interrupt";
+      readonly text?: string;
+      readonly requestId?: string;
+      readonly raw?: unknown;
+    }[];
+    readonly firstRaw?: unknown;
+    readonly failFirstRun?: boolean;
+  }) {
+    const terminalized: TerminalizedDelivery[] = [];
+    const prompts: string[] = [];
+    let agentsCreated = 0;
+    await using harness = await startScriptedRunner({
+      startPaused: true,
+      requestDelivery: recordingDelivery(terminalized),
+      createAgent: (options) => {
+        agentsCreated += 1;
+        if (input.failFirstRun && agentsCreated === 1) throw new Error("the agent did not start");
+        return scriptedAgent("recovered-controls", async ({ prompt }) => {
+          prompts.push(JSON.stringify(prompt.filter(({ role }) => role === "user")));
+          return level1TextStep("done");
+        })(options);
+      },
+    });
+    const first = acceptedRunnerDelivery({
+      requestDeliveryId: "first",
+      requestId,
+      sessionId,
+      queue: "prompt",
+      messages: [{ role: "user", content: "first request" }],
+      raw: input.firstRaw,
+    });
+    const lifecycle = await harness.observe(requestId);
+    transcriptResultValue(
+      await harness.runner.resumeAcceptedDelivery(
+        first,
+        input.checkpointed
+          ? {
+              handle: { runId: "first", requestId, sessionId, sequence: 1 },
+              state: "active",
+              createdAt: 1,
+              updatedAt: 1,
+              checkpoint: {
+                version: 1,
+                messages: [{ role: "user", content: "first request" }],
+                retainedRequestDeliveries: [],
+              },
+            }
+          : undefined,
+      ),
+    );
+    for (const [index, control] of input.controls.entries()) {
+      transcriptResultValue(
+        await harness.runner.resumeAcceptedDelivery(
+          acceptedRunnerDelivery({
+            requestDeliveryId: `control-${index}`,
+            requestId: control.requestId ?? requestId,
+            sessionId,
+            queue: control.queue,
+            messages: control.text ? [{ role: "user", content: control.text }] : [],
+            raw: control.raw,
+          }),
+        ),
+      );
+    }
+    harness.runner.activate();
+    await harness.runner.waitForIdle();
+    return {
+      prompts,
+      states: lifecycle.states,
+      outcomes: Object.fromEntries(
+        terminalized.map(({ requestDeliveryId, kind, code }) => [
+          requestDeliveryId,
+          code ? `${kind} ${code}` : kind,
+        ]),
+      ),
+    };
+  }
+
+  it.each([
+    { checkpointed: true, name: "with a checkpoint" },
+    { checkpointed: false, name: "without a checkpoint" },
+  ])("cancels a run $name whose cancel was accepted before the restart", async (test) => {
+    const recovered = await recover({
+      checkpointed: test.checkpointed,
+      controls: [
+        { queue: "steer", text: "before the cancel" },
+        { queue: "interrupt", raw: { cancel: true, requiresActive: true } },
+        { queue: "followUp", text: "after the cancel" },
+      ],
+    });
+    expect(recovered.states).toEqual(["running", "cancelled", "running", "resolved"]);
+    expect(recovered.prompts).toHaveLength(1);
+    expect(recovered.prompts[0]).toContain("after the cancel");
+    expect(recovered.prompts[0]).not.toContain("before the cancel");
+    expect(recovered.outcomes).toEqual({
+      first: "cancelled",
+      "control-0": "cancelled cancelled-while-queued",
+      "control-1": "completed active-cancel-applied",
+      "control-2": "completed",
+    });
+  });
+
+  it("cancels a recovered run that the cancel names by its message", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      firstRaw: { chainMessageIds: ["message-1"] },
+      controls: [
+        {
+          queue: "interrupt",
+          requestId: "github:recovered-controls:cancel",
+          raw: { cancel: true, cancelQueued: true, messageId: "message-1" },
+        },
+      ],
+    });
+    expect(recovered.prompts).toEqual([]);
+    expect(recovered.outcomes).toEqual({
+      first: "cancelled",
+      "control-0": "completed active-cancel-applied",
+    });
+  });
+
+  it("drops a recovered cancel whose target has ended, and runs the next request", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      controls: [
+        {
+          queue: "interrupt",
+          requestId: "github:recovered-controls:ended",
+          raw: { cancel: true },
+        },
+        { queue: "prompt", requestId: "github:recovered-controls:next", text: "next request" },
+      ],
+    });
+    expect(recovered.prompts).toHaveLength(2);
+    expect(recovered.outcomes).toEqual({
+      first: "completed",
+      "control-0": "abandoned control-target-absent",
+      "control-1": "completed",
+    });
+  });
+});
+
 describe("unconsumedControlDisposition", () => {
   it("runs a primary run's unconsumed controls as the next prompts", () => {
     expect(unconsumedControlDisposition({ ...ended, workflowRequest: false })).toBe("requeue");

@@ -362,6 +362,7 @@ import {
   removeQueuedEntriesByReference,
   settlesBefore,
   shouldCancelRunPolicyRequest,
+  takeRecoveredCancel,
   unconsumedControlDisposition,
 } from "./bus-agent-runner/session-queue";
 import {
@@ -3310,6 +3311,13 @@ export async function startBusAgentRunner(params: {
       await failUnmaterializableEntry(next, cause);
       startSessionQueueDrain(sessionId, state);
     };
+    if (isCancelControlEntry(next)) {
+      // Only a restart queues a cancel, and the run that it stops would have taken it.
+      await dropRecoveredCancel(next);
+      releaseDequeuedSession();
+      startSessionQueueDrain(sessionId, state);
+      return;
+    }
     if (next.requestClient === "native") {
       const validated = validateNativeRequest({
         requestId: next.requestId,
@@ -3384,7 +3392,9 @@ export async function startBusAgentRunner(params: {
       releaseDequeuedSession();
       return;
     }
-    if (next.recovery) {
+    const recoveredCancel = takeRecoveredCancel(next, state.queue, reservedQueueEntries);
+    if (recoveredCancel) retainRecoveredCancel(next, recoveredCancel);
+    if (next.recovery && !recoveredCancel) {
       const mergedControls = mergeQueuedControlsForRecovery(
         next,
         state.queue,
@@ -3952,6 +3962,7 @@ export async function startBusAgentRunner(params: {
         retainedPredecessorStoredMessages: next.previousRecoveryCheckpoint?.messages ?? [],
       },
     };
+    if (recoveredCancel) state.activeRun.cancel();
 
     let initialMessages: ModelMessage[] = [];
     const parsedCustomCommand = next.recovery ? null : parseCustomCommandFromRaw(next.raw);
@@ -8488,6 +8499,52 @@ export async function startBusAgentRunner(params: {
   }
 
   /** Lets the session queue continue. */
+  function retainRecoveredCancel(
+    entry: Enqueued,
+    { cancel, cancelledInput }: NonNullable<ReturnType<typeof takeRecoveredCancel>>,
+  ): void {
+    const retained = new Map(
+      entry.retainedRequestDeliveries?.map(
+        ({ requestDeliveryId, outcome }) => [requestDeliveryId, outcome] as const,
+      ),
+    );
+    const retain = (
+      requestDeliveryId: string | undefined,
+      outcome: RequestDeliveryTerminalOutcome,
+    ) => {
+      if (requestDeliveryId && !retained.has(requestDeliveryId))
+        retained.set(requestDeliveryId, outcome);
+    };
+    retain(cancel.requestDeliveryId, { kind: "completed", code: "active-cancel-applied" });
+    for (const input of cancelledInput)
+      retain(input.requestDeliveryId, { kind: "cancelled", code: "cancelled-while-queued" });
+    entry.retainedRequestDeliveries = [...retained].map(([requestDeliveryId, outcome]) => ({
+      requestDeliveryId,
+      outcome,
+    }));
+    releaseControlOwners([cancel, ...cancelledInput]);
+  }
+
+  async function dropRecoveredCancel(entry: Enqueued): Promise<void> {
+    releaseControlOwners([entry]);
+    if (!entry.requestDeliveryId || !params.requestDelivery) return;
+    const terminalized = await params.requestDelivery.terminalize({
+      requestDeliveryId: entry.requestDeliveryId,
+      outcome: { kind: "abandoned", code: "control-target-absent" },
+      transportCommitRequired: true,
+    });
+    const error = terminalized.match({ ok: () => null, err: (value) => value });
+    if (!error) return;
+    logger.error(
+      "recovered cancel could not be terminalized",
+      formatBridgeTaggedErrorForLog(error, {
+        requestId: entry.requestId,
+        sessionId: entry.sessionId,
+        requestDeliveryId: entry.requestDeliveryId,
+      }),
+    );
+  }
+
   async function failUnmaterializableEntry(entry: Enqueued, cause: Error): Promise<void> {
     const context = {
       requestId: entry.requestId,
