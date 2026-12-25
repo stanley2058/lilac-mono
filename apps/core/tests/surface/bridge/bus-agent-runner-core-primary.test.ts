@@ -757,7 +757,6 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
       eventSource: adapter,
       platform: "discord",
       bus,
-      subscriptionId: "production-primary-auto-inject-ingress",
       transcriptStore: store,
     });
     const requestBlobStore = await getTestBlobStore();

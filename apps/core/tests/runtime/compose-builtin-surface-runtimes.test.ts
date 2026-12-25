@@ -212,7 +212,7 @@ describe("built-in surface runtime composition", () => {
         {
           level: "debug",
           message: "bridgeAdapterToBus started",
-          context: { subscriptionId: "focused:adapter-to-bus" },
+          context: { platform: "discord" },
         },
         {
           level: "debug",

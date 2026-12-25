@@ -81,17 +81,13 @@ export function composeBuiltinSurfaceRuntimes(input: ComposeBuiltinSurfaceRuntim
             transcriptStore: input.getTranscriptStore,
             adapterIngress: {
               start: async () => {
-                const id = subscriptionId("adapter-to-bus");
                 const handle = await bridgeAdapterToBus({
                   eventSource: input.descriptorBoundDiscordEventSource,
                   platform: "discord",
                   bus: input.bus,
-                  subscriptionId: id,
                   transcriptStore: input.getTranscriptStore(),
                 });
-                input.logger.debug("bridgeAdapterToBus started", {
-                  subscriptionId: id,
-                });
+                input.logger.debug("bridgeAdapterToBus started", { platform: "discord" });
                 return { platform: "discord", stop: () => handle.stop() };
               },
             },

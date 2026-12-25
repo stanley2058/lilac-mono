@@ -192,7 +192,6 @@ async function ingress(f: Fixture, adapter: RecordingAdapter) {
     eventSource: adapter,
     platform: "discord",
     bus: f.bus,
-    subscriptionId: "ingress",
   });
   cleanups.push(() => bridge.stop());
 }

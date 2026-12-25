@@ -402,14 +402,10 @@ function parseRouterSessionMode(raw: string | undefined): "mention" | "active" |
 }
 
 type ActiveRelay = {
-  requestId: string;
   sessionId: string;
-  platform: RegisteredSurfacePlatform;
   stopTyping(): Promise<void>;
   stop(): Promise<void>;
   cancel(): Promise<void>;
-  startedAt: number;
-  firstOutLogged: boolean;
   reanchor(input: {
     inheritReplyTo: boolean;
     mode?: "steer" | "interrupt";
@@ -476,7 +472,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   const terminalLifecycleByRequestId = new Map<
     string,
     {
-      readonly platform: RegisteredSurfacePlatform;
       readonly sessionId: string;
       readonly at: number;
     }
@@ -501,8 +496,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         message: "Relay event platform or session does not match its request correlation",
       }),
     );
-  const matchesRelay = (relay: ActiveRelay, eventPlatform: string, eventSessionId: string) =>
-    relay.platform === eventPlatform && relay.sessionId === eventSessionId;
 
   const cmdRequestStarted = await bus.subscribeTopic(
     "cmd.request",
@@ -561,7 +554,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         });
         return Result.ok(undefined);
       }
-      if (!matchesRelay(relay, requestClient, sessionId)) return correlationError(msg.type);
+      if (relay.sessionId !== sessionId) return correlationError(msg.type);
 
       const cancelled = await captureBusToAdapterEffect("cancel-active-relay", () =>
         relay.cancel(),
@@ -630,7 +623,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         });
         return Result.ok(undefined);
       }
-      if (!matchesRelay(relay, requestClient, sessionId)) return correlationError(msg.type);
+      if (relay.sessionId !== sessionId) return correlationError(msg.type);
 
       let replyTo: MsgRef | undefined;
       if (msg.data.replyTo) {
@@ -747,14 +740,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       pruneTerminalLifecycleCache(Date.now());
 
       const activeRelay = activeRelays.get(requestId);
-      if (activeRelay && !matchesRelay(activeRelay, requestClient, sessionId)) {
+      if (activeRelay && activeRelay.sessionId !== sessionId) {
         return correlationError(msg.type);
       }
       const terminalLifecycle = terminalLifecycleByRequestId.get(requestId);
-      if (
-        terminalLifecycle &&
-        (terminalLifecycle.platform !== requestClient || terminalLifecycle.sessionId !== sessionId)
-      ) {
+      if (terminalLifecycle && terminalLifecycle.sessionId !== sessionId) {
         return correlationError(msg.type);
       }
 
@@ -765,7 +755,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           msg.data.state === "cancelled"
         ) {
           terminalLifecycleByRequestId.set(requestId, {
-            platform,
             sessionId,
             at: Date.now(),
           });
@@ -870,15 +859,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
       const relayStarted = await startRelayWhenConnected(
         {
-          adapter,
-          bus,
-          platform,
           requestId,
           sessionId,
           requestStartedAtMs: msg.ts,
           routerSessionMode,
-          requestClient,
-          idleTimeoutMs,
           initialReplyTo: initialReplyTarget.kind === "target" ? initialReplyTarget.ref : undefined,
         },
         ctx.mode === "tail" ? undefined : ctx.signal,
@@ -948,24 +932,19 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
   async function startRelayUnchecked(
     input: {
-      adapter: SurfaceAdapter;
-      bus: LilacBus;
-      platform: P;
       requestId: string;
       sessionId: string;
-      requestStartedAtMs?: number;
+      requestStartedAtMs: number;
       routerSessionMode?: "mention" | "active";
-      requestClient?: string;
-      idleTimeoutMs: number;
       initialReplyTo?: MsgRef;
     },
     startupResources: RelayStartupResources,
   ): Promise<ActiveRelay> {
-    const { requestId, sessionId, idleTimeoutMs } = input;
+    const { requestId, sessionId } = input;
     let stopped = false;
 
     const relayStartedAt = Date.now();
-    const requestStartedAtMs = Math.max(0, input.requestStartedAtMs ?? relayStartedAt);
+    const requestStartedAtMs = Math.max(0, input.requestStartedAtMs);
 
     const sessionRef: SessionRef = policy.refs.createSessionRef(sessionId);
     const baseReplyTo = input.initialReplyTo;
@@ -1021,7 +1000,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     let activeOutputRefKeys = new Set(
       activeOutputRefs.map((ref) => `${ref.platform}:${ref.channelId}:${ref.messageId}`),
     );
-    let lastOutCursor: string | undefined;
 
     const recordCreatedOutputRef = (msgRef: MsgRef) => {
       const key = `${msgRef.platform}:${msgRef.channelId}:${msgRef.messageId}`;
@@ -1057,7 +1035,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                 headers: {
                   request_id: requestId,
                   session_id: sessionId,
-                  request_client: input.platform,
+                  request_client: platform,
                 },
               },
             ),
@@ -1141,12 +1119,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       }
     };
 
-    const switchOutputLane = async (lane: {
-      replyTo?: MsgRef;
-      resolveReplyToAfterAbort?: () => MsgRef | undefined;
-      abortReason: "reanchor" | "reanchor_interrupt";
-      replayStatus: boolean;
-    }): Promise<void> => {
+    const switchOutputLane = async (
+      nextReplyTo: MsgRef | undefined,
+      abortReason: "reanchor" | "reanchor_interrupt",
+    ): Promise<void> => {
       // Make the new stream active before abort can create follow-up messages.
       streamToken += 1;
       recoveredOutputRefs = [];
@@ -1155,11 +1131,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       await runBusToAdapterBestEffort({
         operation: "abort-output",
         effect: async () => {
-          adaptSurfaceOperationToRelay("abort-output", await out.abort(lane.abortReason));
+          adaptSurfaceOperationToRelay("abort-output", await out.abort(abortReason));
         },
       });
 
-      const nextReplyTo = lane.resolveReplyToAfterAbort?.() ?? lane.replyTo;
       currentReplyTo = nextReplyTo;
       relayStream = {
         ...relayStream,
@@ -1183,7 +1158,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         await adapter.startOutput(sessionRef, buildStartOpts(nextReplyTo, streamToken)),
       );
 
-      if (!lane.replayStatus) return;
       if (typeof relayStream.reasoningStartedAtMs === "number") {
         recordOutputPartDisposition(
           adaptSurfaceOperationToRelay(
@@ -1562,21 +1536,18 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       outReqTopic(requestId),
       {
         mode: "tail",
-        offset: lastOutCursor ? { type: "cursor", cursor: lastOutCursor } : { type: "begin" },
+        offset: { type: "begin" },
         batch: { maxWaitMs: 250 },
       },
-      async (outMsg, outCtx): Promise<ResultType<void, OutReqDeliveryError>> => {
+      async (outMsg): Promise<ResultType<void, OutReqDeliveryError>> => {
         if (
           outMsg.headers?.request_id !== requestId ||
           outMsg.headers?.session_id !== sessionId ||
-          outMsg.headers?.request_client !== input.platform
+          outMsg.headers?.request_client !== platform
         ) {
           return correlationError(outMsg.type);
         }
-        if (stopped) {
-          lastOutCursor = outCtx.cursor;
-          return Result.ok(undefined);
-        }
+        if (stopped) return Result.ok(undefined);
         await startTyping();
 
         if (env.perf.log && !firstOutLogged) {
@@ -1678,7 +1649,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                 }
                 part = {
                   type: "attachment.add",
-                  attachment: selectResultValue(materialized).attachment,
+                  attachment: selectResultValue(materialized),
                 };
                 break;
               }
@@ -1917,7 +1888,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         });
 
         if (processingError) return Result.err(processingError);
-        lastOutCursor = outCtx.cursor;
         return Result.ok(undefined);
       },
       applyOutReqDeliveryPolicy,
@@ -2000,9 +1970,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     await startTyping();
 
     return {
-      requestId,
       sessionId,
-      platform: input.platform,
       stopTyping,
       stop: relayStop,
       cancel: async () => {
@@ -2025,18 +1993,13 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           await superviseBusToAdapterCleanup([() => aborted ?? abortOutput(), relayStop]);
         });
       },
-      startedAt: relayStartedAt,
-      firstOutLogged,
       reanchor: async (reanchorInput) => {
         await enqueue(async () => {
           const nextReplyTo = reanchorInput.inheritReplyTo ? currentReplyTo : reanchorInput.replyTo;
-          const reanchorAbortReason =
-            reanchorInput.mode === "interrupt" ? "reanchor_interrupt" : "reanchor";
-          await switchOutputLane({
-            replyTo: nextReplyTo,
-            abortReason: reanchorAbortReason,
-            replayStatus: true,
-          });
+          await switchOutputLane(
+            nextReplyTo,
+            reanchorInput.mode === "interrupt" ? "reanchor_interrupt" : "reanchor",
+          );
         });
       },
     };

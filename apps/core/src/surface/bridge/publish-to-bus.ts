@@ -31,7 +31,6 @@ export async function bridgeAdapterToBus(params: {
   eventSource: SurfaceAdapterEventSource;
   platform: RegisteredSurfacePlatform;
   bus: LilacBus;
-  subscriptionId: string;
   transcriptStore?: TranscriptStore;
 }) {
   const { eventSource, bus } = params;
