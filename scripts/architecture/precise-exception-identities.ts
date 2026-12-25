@@ -290,8 +290,6 @@ export const PRECISE_EXCEPTION_IDENTITIES: Readonly<
     ["src/fs-impl.ts", "compileEditRegex"],
     ["src/ripgrep.ts", "decodeRipgrepMatchLine"],
     ["src/ripgrep.ts", "ripgrep"],
-    ["src/search-backend.ts", "captureFffOperation"],
-    ["src/search-backend.ts", "captureFffSyncOperation"],
   ],
   "packages/plugin-runtime": [
     ["capabilities.ts", "capturePluginInspection"],

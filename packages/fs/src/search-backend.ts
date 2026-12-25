@@ -1,192 +1,43 @@
 import fs from "node:fs/promises";
-import { createHash } from "node:crypto";
-import type { Dir, Stats } from "node:fs";
 import { spawn } from "node:child_process";
-import { basename, join, relative, sep } from "node:path";
+import { join, sep } from "node:path";
 
-import type { FileFinderApi } from "@ff-labs/fff-node";
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
-import { AsyncFzf } from "fzf";
+import type { Result as ResultType } from "better-result";
 
 import { captureFilesystemOperation, type FileSystemOperationFailed } from "./filesystem-operation";
-import type { HostGlobEntry } from "./filesystem-host";
+import type { GlobWalkParams, GlobWalkResult } from "./filesystem-host";
 import { escapeGlobLiteral, matchesGlobWithDotfiles } from "./glob-match";
-import { denyPathPatterns } from "./glob-walk";
+import { collectLocalGlobMatches, denyPathPatterns } from "./glob-walk";
 import { ripgrep, type GrepOptions, type RipgrepError, type RipgrepResult } from "./ripgrep";
 
-export const FS_BACKENDS = ["fff", "node-rg"] as const;
-/** Selects whether `fuzzy_search` exists. `grep` and `glob` do not depend on it. */
-export type FsBackend = (typeof FS_BACKENDS)[number];
 /** `native` is the runner Core uploads to SSH hosts. */
 export type EffectiveSearchBackend = "node-rg" | "node-fs" | "native";
-export type EffectiveFuzzySearchBackend = "fff" | "fzf";
 
 export type GlobSearchResult = {
   paths: string[];
-  /** Entry types and sizes, when the backend already has them. */
-  entries?: HostGlobEntry[];
   truncated: boolean;
-  effectiveBackend: "node-rg" | "native";
-};
-
-export type FuzzyFileSearchResult = {
-  results: {
-    path: string;
-    fileName: string;
-    size: number;
-    gitStatus: string;
-    score?: number;
-    matchType?: string;
-  }[];
-  totalMatched: number;
-  totalFiles: number;
-  truncated: boolean;
-  effectiveBackend: EffectiveFuzzySearchBackend;
-};
-
-export type FffPrewarmResult = {
-  basePath: string;
-  ok: boolean;
-  skipped?: "not-directory" | "deny-path" | "unavailable";
+  effectiveBackend: "node-rg";
 };
 
 export type SearchBackend = {
   grep(options: GrepOptions): Promise<ResultType<RipgrepResult, RipgrepError>>;
-  glob(options: {
+};
+
+export type GlobBackend = {
+  search(options: {
     cwd: string;
     patterns: readonly string[];
     maxEntries: number;
-    /** The caller also needs the type and size of each entry. */
-    withStats: boolean;
     denyPaths: readonly string[];
     dangerouslyAllow: boolean;
     signal?: AbortSignal;
   }): Promise<GlobSearchResult | null>;
+  /** Used when `search` cannot answer. */
+  walk(params: GlobWalkParams): Promise<ResultType<GlobWalkResult, FileSystemOperationFailed>>;
 };
 
-export class SearchBackendUnavailable extends TaggedError("SearchBackendUnavailable")<{
-  readonly message: string;
-}> {}
-
-async function captureFffOperation<T>(
-  effect: () => Promise<T>,
-): Promise<ResultType<T, SearchBackendUnavailable>> {
-  const captured = await Result.tryPromise({
-    try: effect,
-    catch: (cause) =>
-      Panic.is(cause)
-        ? { kind: "panic" as const, panic: cause }
-        : {
-            kind: "error" as const,
-            error: new SearchBackendUnavailable({
-              message: cause instanceof Error ? cause.message : "FFF search backend is unavailable",
-            }),
-          },
-  });
-  if (captured.isErr()) {
-    if (captured.error.kind === "panic") throw captured.error.panic;
-    return Result.err(captured.error.error);
-  }
-  return Result.ok(captured.value);
-}
-
-function captureFffSyncOperation<T>(effect: () => T): ResultType<T, SearchBackendUnavailable> {
-  const captured = Result.try({
-    try: () => ({ value: effect() }),
-    catch: (cause) => ({ cause }),
-  });
-  if (captured.isErr()) {
-    if (Panic.is(captured.error.cause)) throw captured.error.cause;
-    return Result.err(
-      new SearchBackendUnavailable({
-        message:
-          captured.error.cause instanceof Error
-            ? captured.error.cause.message
-            : "FFF search backend is unavailable",
-      }),
-    );
-  }
-  return Result.ok(captured.value.value);
-}
-
-export const nodeRgBackend: SearchBackend = { grep: ripgrep, glob: fdGlob };
-
-type FffFinderEntry = {
-  finder: FileFinderApi;
-  ready: Promise<boolean>;
-};
-
-type FffStoragePaths = {
-  frecencyDbPath?: string;
-  historyDbPath?: string;
-};
-
-const MAX_FFF_FINDER_CACHE_ENTRIES = 8;
-const MAX_FZF_FILES = 10_000;
-const FZF_SCAN_BUDGET_MS = 10_000;
-const fffFindersByBasePath = new Map<string, FffFinderEntry>();
-const FFF_NODE_PACKAGE = ["@ff-labs", "fff-node"].join("/");
-
-function fffFinderCacheKey(basePath: string, cacheDir?: string): string {
-  return `${cacheDir ?? ""}\0${basePath}`;
-}
-
-function destroyFffFinder(entry: FffFinderEntry): void {
-  captureFffSyncOperation(() => entry.finder.destroy());
-}
-
-function cacheFffFinder(cacheKey: string, entry: FffFinderEntry): void {
-  fffFindersByBasePath.set(cacheKey, entry);
-
-  while (fffFindersByBasePath.size > MAX_FFF_FINDER_CACHE_ENTRIES) {
-    const oldest = fffFindersByBasePath.entries().next().value;
-    if (!oldest) return;
-    const [oldestCacheKey, oldestEntry] = oldest;
-    fffFindersByBasePath.delete(oldestCacheKey);
-    destroyFffFinder(oldestEntry);
-  }
-}
-
-function rootStorageKey(basePath: string): string {
-  return createHash("sha256").update(basePath).digest("hex").slice(0, 16);
-}
-
-async function resolveFffStoragePaths(
-  cacheDir: string | undefined,
-  basePath: string,
-): Promise<FffStoragePaths> {
-  if (!cacheDir) return {};
-
-  const rootDir = join(cacheDir, "roots", rootStorageKey(basePath));
-  const frecencyDbPath = join(rootDir, "frecency");
-  const historyDbPath = join(rootDir, "history");
-  const frecencyCreated = await captureFilesystemOperation(() =>
-    fs.mkdir(frecencyDbPath, { recursive: true }),
-  );
-  if (frecencyCreated.isErr()) return {};
-  const historyCreated = await captureFilesystemOperation(() =>
-    fs.mkdir(historyDbPath, { recursive: true }),
-  );
-  if (historyCreated.isErr()) return {};
-  return { frecencyDbPath, historyDbPath };
-}
-
-function shouldFallbackForDenyPaths(params: {
-  cwd: string;
-  denyPaths: readonly string[];
-  dangerouslyAllow: boolean;
-}): boolean {
-  if (params.dangerouslyAllow) return false;
-
-  for (const denyPath of params.denyPaths) {
-    const rel = relative(params.cwd, denyPath);
-    if (rel.length === 0) return true;
-    if (rel.startsWith("..") || rel.startsWith(sep)) continue;
-    return true;
-  }
-
-  return false;
-}
+export const nodeRgBackend: SearchBackend = { grep: ripgrep };
+export const nodeGlobBackend: GlobBackend = { search: fdGlob, walk: collectLocalGlobMatches };
 
 function isDeniedPath(path: string, denyPaths: readonly string[]): boolean {
   return denyPaths.some((denyPath) => path === denyPath || path.startsWith(`${denyPath}${sep}`));
@@ -199,274 +50,6 @@ function isSkippableTraversalError(error: FileSystemOperationFailed): boolean {
     error.code === "ENOENT" ||
     error.code === "ENOTDIR"
   );
-}
-
-async function getFffFinder(basePath: string, cacheDir?: string): Promise<FileFinderApi | null> {
-  const cacheKey = fffFinderCacheKey(basePath, cacheDir);
-  const cached = fffFindersByBasePath.get(cacheKey);
-  if (cached) {
-    fffFindersByBasePath.delete(cacheKey);
-    fffFindersByBasePath.set(cacheKey, cached);
-    await cached.ready;
-    return cached.finder;
-  }
-
-  const loaded = await captureFffOperation(async () => {
-    const fff = (await import(FFF_NODE_PACKAGE)) as typeof import("@ff-labs/fff-node");
-    if (!fff.FileFinder.isAvailable()) return null;
-
-    const storagePaths = await resolveFffStoragePaths(cacheDir, basePath);
-    const created = fff.FileFinder.create({
-      basePath,
-      aiMode: true,
-      ...storagePaths,
-      // Keep cached indexes fresh after background edits. Eviction destroys
-      // the finder, which also stops the native watcher for that base path.
-      disableWatch: false,
-    });
-    if (!created.ok) return null;
-
-    const finder = created.value;
-    const ready = captureFffOperation(() => finder.waitForIndexReady(10_000)).then((result) =>
-      result.match({ ok: (value) => value.ok && value.value, err: () => false }),
-    );
-    cacheFffFinder(cacheKey, { finder, ready });
-
-    await ready;
-    return finder;
-  });
-  return loaded.unwrapOr(null);
-}
-
-async function isDirectory(path: string): Promise<boolean> {
-  const stat = await captureFilesystemOperation(() => fs.stat(path));
-  return stat.match({ ok: (value) => value.isDirectory(), err: () => false });
-}
-
-export async function prewarmFffFinders(params: {
-  basePaths: readonly string[];
-  denyPaths: readonly string[];
-  cacheDir?: string;
-}): Promise<FffPrewarmResult[]> {
-  const results: FffPrewarmResult[] = [];
-  const seen = new Set<string>();
-  const canonicalDenyPaths: string[] = [];
-  for (const denyPath of params.denyPaths) {
-    const canonical = await captureFilesystemOperation(() => fs.realpath(denyPath));
-    canonicalDenyPaths.push(canonical.match({ ok: (value) => value, err: () => denyPath }));
-  }
-
-  for (const basePath of params.basePaths) {
-    if (seen.has(basePath)) continue;
-    seen.add(basePath);
-    const canonical = await captureFilesystemOperation(() => fs.realpath(basePath));
-    const canonicalBasePath = canonical.match({ ok: (value) => value, err: () => basePath });
-
-    if (!(await isDirectory(canonicalBasePath))) {
-      results.push({ basePath, ok: false, skipped: "not-directory" });
-      continue;
-    }
-
-    if (
-      shouldFallbackForDenyPaths({
-        cwd: canonicalBasePath,
-        denyPaths: canonicalDenyPaths,
-        dangerouslyAllow: false,
-      })
-    ) {
-      results.push({ basePath, ok: false, skipped: "deny-path" });
-      continue;
-    }
-
-    const finder = await getFffFinder(canonicalBasePath, params.cacheDir);
-    results.push(finder ? { basePath, ok: true } : { basePath, ok: false, skipped: "unavailable" });
-  }
-
-  return results;
-}
-
-export async function fuzzyFileSearch(params: {
-  cwd: string;
-  query: string;
-  maxResults: number;
-  denyPaths: readonly string[];
-  dangerouslyAllow: boolean;
-  cacheDir?: string;
-}): Promise<FuzzyFileSearchResult | null> {
-  if (
-    shouldFallbackForDenyPaths({
-      cwd: params.cwd,
-      denyPaths: params.denyPaths,
-      dangerouslyAllow: params.dangerouslyAllow,
-    })
-  ) {
-    return null;
-  }
-
-  const finder = await getFffFinder(params.cwd, params.cacheDir);
-  if (!finder) return null;
-
-  const limit = Math.max(1, params.maxResults);
-  const searched = captureFffSyncOperation(() =>
-    finder.fileSearch(params.query, { pageSize: limit + 1 }),
-  );
-  if (searched.isErr()) return null;
-  if (!searched.value.ok) return null;
-  const result = searched.value.value;
-  const items = result.items.slice(0, limit);
-  return {
-    results: items.map((item, index) => {
-      const score = result.scores[index];
-      return {
-        path: item.relativePath,
-        fileName: item.fileName,
-        size: item.size,
-        gitStatus: item.gitStatus,
-        score: score?.total,
-        matchType: score?.matchType,
-      };
-    }),
-    totalMatched: result.totalMatched,
-    totalFiles: result.totalFiles,
-    truncated: result.items.length > limit || result.totalMatched > limit,
-    effectiveBackend: "fff",
-  };
-}
-
-export async function fzfFileSearch(params: {
-  cwd: string;
-  query: string;
-  maxResults: number;
-  denyPaths: readonly string[];
-  dangerouslyAllow: boolean;
-}): Promise<FuzzyFileSearchResult | null> {
-  const files: string[] = [];
-  const pendingDirectories = [params.cwd];
-  const scanDeadline = Date.now() + FZF_SCAN_BUDGET_MS;
-  let scanTruncated = false;
-
-  while (pendingDirectories.length > 0) {
-    if (files.length >= MAX_FZF_FILES || Date.now() >= scanDeadline) {
-      scanTruncated = true;
-      break;
-    }
-    const directory = pendingDirectories.pop();
-    if (!directory) break;
-    if (!params.dangerouslyAllow && isDeniedPath(directory, params.denyPaths)) continue;
-
-    const directoryStats = await captureFilesystemOperation(() => fs.lstat(directory));
-    const stats = directoryStats.match<Stats | null | false>({
-      ok: (value) => value,
-      err: (error) => (isSkippableTraversalError(error) ? null : false),
-    });
-    if (stats === false) return null;
-    if (stats === null || !stats.isDirectory()) continue;
-
-    const opened = await captureFilesystemOperation(() => fs.opendir(directory));
-    const dir = opened.match<Dir | null | false>({
-      ok: (value) => value,
-      err: (error) => (isSkippableTraversalError(error) ? null : false),
-    });
-    if (dir === false) return null;
-    if (dir === null) continue;
-
-    const canonicalDirectory = await captureFilesystemOperation(() => fs.realpath(directory));
-    const canonicalPath = canonicalDirectory.match<string | null | false>({
-      ok: (value) => value,
-      err: (error) => (isSkippableTraversalError(error) ? null : false),
-    });
-    if (
-      canonicalPath === null ||
-      canonicalPath === false ||
-      canonicalPath !== directory ||
-      (!params.dangerouslyAllow && isDeniedPath(canonicalPath, params.denyPaths))
-    ) {
-      await captureFilesystemOperation(() => dir.close());
-      if (canonicalPath === false) return null;
-      continue;
-    }
-
-    const childDirectories: string[] = [];
-    const iterated = await captureFilesystemOperation(async () => {
-      for await (const dirent of dir) {
-        if (files.length >= MAX_FZF_FILES || Date.now() >= scanDeadline) {
-          scanTruncated = true;
-          break;
-        }
-        const absolutePath = join(directory, dirent.name);
-        if (!params.dangerouslyAllow && isDeniedPath(absolutePath, params.denyPaths)) continue;
-        if (dirent.isDirectory()) {
-          childDirectories.push(absolutePath);
-        } else if (dirent.isFile()) {
-          files.push(relative(params.cwd, absolutePath).split(sep).join("/"));
-        }
-      }
-    });
-    const iterationCompleted = iterated.match({
-      ok: () => true,
-      err: (error) => (isSkippableTraversalError(error) ? false : null),
-    });
-    if (iterationCompleted === null) return null;
-    if (!iterationCompleted) continue;
-
-    childDirectories.sort().reverse();
-    pendingDirectories.push(...childDirectories);
-  }
-
-  return await rankFuzzyCandidates({
-    files,
-    query: params.query,
-    maxResults: params.maxResults,
-    scanTruncated,
-    sizeOf: async (path) => {
-      const stats = await captureFilesystemOperation(() => fs.lstat(join(params.cwd, path)));
-      return stats.match<number | null | false>({
-        ok: (value) => (value.isFile() ? value.size : null),
-        err: (error) => (isSkippableTraversalError(error) ? null : false),
-      });
-    },
-  });
-}
-
-/**
- * `sizeOf` returns the file's size, `null` to skip a path that is no longer a file, or `false` to
- * abandon the search.
- */
-export async function rankFuzzyCandidates(params: {
-  readonly files: string[];
-  readonly query: string;
-  readonly maxResults: number;
-  readonly scanTruncated: boolean;
-  readonly sizeOf: (path: string) => Promise<number | null | false>;
-}): Promise<FuzzyFileSearchResult | null> {
-  const limit = Math.max(1, params.maxResults);
-  const files = [...params.files].sort();
-  const matches = await new AsyncFzf(files).find(params.query);
-  const results: FuzzyFileSearchResult["results"] = [];
-
-  for (const match of matches) {
-    if (results.length >= limit) break;
-    const size = await params.sizeOf(match.item);
-    if (size === false) return null;
-    if (size === null) continue;
-
-    results.push({
-      path: match.item,
-      fileName: basename(match.item),
-      size,
-      gitStatus: "unknown",
-      score: match.score,
-      matchType: "fuzzy",
-    });
-  }
-
-  return {
-    results,
-    totalMatched: matches.length,
-    totalFiles: files.length,
-    truncated: params.scanTruncated || matches.length > results.length,
-    effectiveBackend: "fzf",
-  };
 }
 
 function isFileLikeGlobPattern(pattern: string): boolean {

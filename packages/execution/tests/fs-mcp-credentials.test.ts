@@ -41,7 +41,7 @@ describe("Core filesystem MCP credential guards", () => {
     expect(output).toMatchObject({ success: false, error: { code: "PERMISSION" } });
   });
 
-  it("denies read, glob, grep, and edit access to MCP credential paths normally", async () => {
+  it("denies read, grep, and edit access to MCP credential paths normally", async () => {
     const tools = fsTool(dataDir, {
       includeEditFile: true,
       denyPaths: [path.join(dataDir, "secret")],
@@ -53,11 +53,6 @@ describe("Core filesystem MCP credential guards", () => {
       tools.read.execute!({ path: relativeCredentialPath }, toolOptions("read")),
     );
     expect(read).toMatchObject({ success: false, error: { code: "PERMISSION" } });
-
-    const glob = await resolveExecuteResult(
-      tools.glob.execute!({ patterns: ["secret/mcp-oauth/**/*.json"] }, toolOptions("glob")),
-    );
-    expect(glob).toMatchObject({ mode: "default", paths: [] });
 
     const grep = await resolveExecuteResult(
       tools.grep.execute!({ pattern: "credential-value" }, toolOptions("grep")),

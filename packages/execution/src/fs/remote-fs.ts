@@ -2,8 +2,6 @@ import {
   FileSystem,
   type EditFileResult,
   type FileEdit,
-  type FuzzySearchResult,
-  type GlobResult,
   type GrepResult,
   type HashlineEdit,
   type ReadFileBytesResult,
@@ -50,7 +48,6 @@ async function withRemoteFileSystem<T>(
     signal?: AbortSignal;
   },
   run: (fileSystem: FileSystem) => Promise<T>,
-  search?: { readonly fsBackend: "fff"; readonly fuzzySearchFallback: "fzf" },
 ): Promise<ResultType<T, RemoteHostUnavailableError>> {
   const created = await createRemoteFileSystemHost({
     host: params.host,
@@ -60,9 +57,7 @@ async function withRemoteFileSystem<T>(
   });
   if (created.isErr()) return Result.err(created.error);
   const host = created.value;
-  return Result.ok(
-    await run(new FileSystem(params.cwd, { ...search, denyPaths: params.denyPaths, host })),
-  );
+  return Result.ok(await run(new FileSystem(params.cwd, { denyPaths: params.denyPaths, host })));
 }
 
 export async function remoteReadTextFile(params: {
@@ -102,24 +97,6 @@ export async function remoteReadFileBytes(params: {
   );
 }
 
-export async function remoteGlob(params: {
-  host: string;
-  cwd: string;
-  patterns: readonly string[];
-  maxEntries?: number;
-  mode?: "default" | "detailed";
-  denyPaths: readonly string[];
-  signal?: AbortSignal;
-}): Promise<ResultType<GlobResult, RemoteHostUnavailableError>> {
-  return await withRemoteFileSystem(params, (fileSystem) =>
-    fileSystem.glob({
-      patterns: [...params.patterns],
-      maxEntries: params.maxEntries,
-      mode: params.mode ?? "default",
-    }),
-  );
-}
-
 export async function remoteGrep(params: {
   host: string;
   cwd: string;
@@ -143,28 +120,6 @@ export async function remoteGrep(params: {
       fileExtensions: params.input.fileExtensions?.map((extension) => extension.replace(/^\./, "")),
       mode: params.input.mode ?? "default",
     }),
-  );
-}
-
-export async function remoteFuzzySearch(params: {
-  host: string;
-  cwd: string;
-  input: {
-    query: string;
-    maxResults?: number;
-  };
-  denyPaths: readonly string[];
-  signal?: AbortSignal;
-}): Promise<ResultType<FuzzySearchResult, RemoteHostUnavailableError>> {
-  // Remote hosts have no fff index, so fuzzy search walks and ranks with fzf.
-  return await withRemoteFileSystem(
-    params,
-    (fileSystem) =>
-      fileSystem.fuzzySearchFiles({
-        query: params.input.query,
-        maxResults: params.input.maxResults,
-      }),
-    { fsBackend: "fff", fuzzySearchFallback: "fzf" },
   );
 }
 

@@ -3,9 +3,7 @@ import { chmod, mkdir, mkdtemp, mkdtempDisposable, rm, symlink, writeFile } from
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { FileSystem, type FsBackend } from "../src/index";
-
-const backends = ["node-rg", "fff"] satisfies readonly FsBackend[];
+import { FileSystem } from "../src/index";
 
 describe("search permission handling", () => {
   let baseDir: string;
@@ -30,35 +28,28 @@ describe("search permission handling", () => {
   it("glob skips inaccessible subdirectories", async () => {
     if (process.getuid?.() === 0) return;
 
-    for (const backend of backends) {
-      const fsTool = new FileSystem(baseDir, {
-        fsBackend: backend,
-        fffCacheDir: path.join(baseDir, `.fff-cache-${backend}`),
-      });
+    const fsTool = new FileSystem(baseDir);
 
-      const result = await fsTool.glob({ patterns: ["**/package.json"], mode: "default" });
+    const result = await fsTool.glob({ patterns: ["**/package.json"], mode: "default" });
 
-      expect(result.error).toBeUndefined();
-      expect(result.mode).toBe("default");
-      if (result.mode !== "default") {
-        throw new Error("expected default glob result");
-      }
-      expect(result.paths.map((p) => p.replace(/^\.\//, "")).sort()).toEqual(["ok/package.json"]);
-      expect(result.truncated).toBe(false);
-      expect(result.effectiveBackend).toBeDefined();
-      expect(["node-rg", "node-fs"]).toContain(result.effectiveBackend!);
+    expect(result.error).toBeUndefined();
+    expect(result.mode).toBe("default");
+    if (result.mode !== "default") {
+      throw new Error("expected default glob result");
     }
+    expect(result.paths.map((p) => p.replace(/^\.\//, "")).sort()).toEqual(["ok/package.json"]);
+    expect(result.truncated).toBe(false);
+    expect(result.effectiveBackend).toBeDefined();
+    expect(["node-rg", "node-fs"]).toContain(result.effectiveBackend!);
   });
 
   it("grep reports the matches it can read beside an inaccessible subdirectory", async () => {
     if (process.getuid?.() === 0) return;
 
-    for (const fsBackend of backends) {
-      const result = await new FileSystem(baseDir, { fsBackend }).grep({ pattern: "{}" });
+    const result = await new FileSystem(baseDir).grep({ pattern: "{}" });
 
-      expect(result.error).toBeUndefined();
-      expect(result.results.map((match) => match.file)).toEqual(["./ok/package.json"]);
-    }
+    expect(result.error).toBeUndefined();
+    expect(result.results.map((match) => match.file)).toEqual(["./ok/package.json"]);
   });
 });
 
@@ -93,57 +84,54 @@ describe("files that a search leaves out", () => {
     await writeFile(path.join(baseDir, ".git", "needle.ts"), "needle\n");
   }
 
-  function searches() {
-    const denyPaths = [path.join(baseDir, "private")];
-    return backends.map((fsBackend) => new FileSystem(baseDir, { fsBackend, denyPaths }));
+  function denyingFileSystem() {
+    return new FileSystem(baseDir, { denyPaths: [path.join(baseDir, "private")] });
   }
 
   for (const place of ["in a repository", "outside of a repository"]) {
     it(`grep finds hidden files, but no ignored, denied, or .git file ${place}`, async () => {
       if (place === "in a repository") await addGitDirectory();
+      const search = denyingFileSystem();
 
-      for (const search of searches()) {
-        const visible = ["./.github/ci.ts", "./src/.hidden.ts", "./src/a.ts"];
-        for (const [fileExtensions, expected] of [
-          [undefined, visible],
-          [["ts"], visible],
-          [["env"], []],
-          [["gen.ts"], []],
-        ] as const) {
-          const result = await search.grep({
-            pattern: "needle",
-            fileExtensions: fileExtensions && [...fileExtensions],
-          });
-          expect(result.error).toBeUndefined();
-          expect(result.results.map((match) => match.file)).toEqual([...expected]);
-        }
+      const visible = ["./.github/ci.ts", "./src/.hidden.ts", "./src/a.ts"];
+      for (const [fileExtensions, expected] of [
+        [undefined, visible],
+        [["ts"], visible],
+        [["env"], []],
+        [["gen.ts"], []],
+      ] as const) {
+        const result = await search.grep({
+          pattern: "needle",
+          fileExtensions: fileExtensions && [...fileExtensions],
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.results.map((match) => match.file)).toEqual([...expected]);
       }
     });
 
     it(`glob finds hidden files, but no ignored, denied, or .git file ${place}`, async () => {
       if (place === "in a repository") await addGitDirectory();
+      const search = denyingFileSystem();
 
-      for (const search of searches()) {
-        for (const [patterns, expected] of [
-          [["**/*.ts"], [".github/ci.ts", "src/.hidden.ts", "src/a.ts"]],
-          [["**/*.@(ts|js)"], [".github/ci.ts", "src/.hidden.ts", "src/a.ts"]],
-          [["src/!(b).ts"], ["src/.hidden.ts", "src/a.ts"]],
-          [["**/*.ts", "!**/@(ci|a).ts"], ["src/.hidden.ts"]],
-          [["**/.env"], []],
-          [["**/.@(env|gitignore)"], [".gitignore"]],
-          [["build/*.ts"], []],
-          [["private/**"], []],
-          [["@(private|src)/**"], ["src", "src/.hidden.ts", "src/a.gen.ts", "src/a.ts"]],
-          [[".git/**"], []],
-          [["build/**"], ["build", "build/out.ts"]],
-        ] as const) {
-          const result = await search.glob({ patterns: [...patterns] });
-          expect(result.error).toBeUndefined();
-          expect({ patterns, paths: result.mode === "default" && result.paths }).toEqual({
-            patterns,
-            paths: [...expected],
-          });
-        }
+      for (const [patterns, expected] of [
+        [["**/*.ts"], [".github/ci.ts", "src/.hidden.ts", "src/a.ts"]],
+        [["**/*.@(ts|js)"], [".github/ci.ts", "src/.hidden.ts", "src/a.ts"]],
+        [["src/!(b).ts"], ["src/.hidden.ts", "src/a.ts"]],
+        [["**/*.ts", "!**/@(ci|a).ts"], ["src/.hidden.ts"]],
+        [["**/.env"], []],
+        [["**/.@(env|gitignore)"], [".gitignore"]],
+        [["build/*.ts"], []],
+        [["private/**"], []],
+        [["@(private|src)/**"], ["src", "src/.hidden.ts", "src/a.gen.ts", "src/a.ts"]],
+        [[".git/**"], []],
+        [["build/**"], ["build", "build/out.ts"]],
+      ] as const) {
+        const result = await search.glob({ patterns: [...patterns] });
+        expect(result.error).toBeUndefined();
+        expect({ patterns, paths: result.mode === "default" && result.paths }).toEqual({
+          patterns,
+          paths: [...expected],
+        });
       }
     });
   }
@@ -199,19 +187,17 @@ describe("deny paths whose names look like patterns", () => {
       const denyPaths = denied.map((name) => path.join(baseDir, name));
       const expected = visible.map(fileIn).sort();
 
-      for (const fsBackend of backends) {
-        const search = new FileSystem(baseDir, { fsBackend, denyPaths });
-        const grepped = await search.grep({ pattern: "needle" });
-        expect(grepped.error).toBeUndefined();
-        expect(grepped.results.map(({ file }) => file.replace("./", "")).sort()).toEqual(expected);
+      const search = new FileSystem(baseDir, { denyPaths });
+      const grepped = await search.grep({ pattern: "needle" });
+      expect(grepped.error).toBeUndefined();
+      expect(grepped.results.map(({ file }) => file.replace("./", "")).sort()).toEqual(expected);
 
-        const globbed = await search.glob({ patterns: ["**/*"] });
-        expect(globbed.error).toBeUndefined();
-        const paths = globbed.mode === "default" ? globbed.paths : [];
-        expect(paths.filter((found) => expected.includes(found)).sort()).toEqual(expected);
-        const deniedTops = paths.filter((found) => denied.includes(found.split("/")[0]!));
-        expect(deniedTops).toEqual([]);
-      }
+      const globbed = await search.glob({ patterns: ["**/*"] });
+      expect(globbed.error).toBeUndefined();
+      const paths = globbed.mode === "default" ? globbed.paths : [];
+      expect(paths.filter((found) => expected.includes(found)).sort()).toEqual(expected);
+      const deniedTops = paths.filter((found) => denied.includes(found.split("/")[0]!));
+      expect(deniedTops).toEqual([]);
 
       const unrestricted = await new FileSystem(baseDir, { denyPaths }).grep({
         pattern: "needle",

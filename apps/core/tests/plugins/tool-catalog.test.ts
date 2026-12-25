@@ -82,7 +82,7 @@ describe("unified deferred tool catalog", () => {
     });
     expect((search as { description?: string }).description).toBe(
       [
-        "Search deferred plugin and MCP tools. Use keywords for ranked search, select:name,... for exact model-facing names, or +term to require a term in tool names. Returned tools become available on the next model step.",
+        "Search deferred built-in, plugin, and MCP tools. Use keywords for ranked search, select:name,... for exact model-facing names, or +term to require a term in tool names. Returned tools become available on the next model step.",
         "Available MCP namespaces:\nmcp_excalidraw.* — 37 tools: diagrams, presentations, scene editing, images, collections, workspace administration\nmcp_zeta.* — 2 tools",
       ].join("\n\n"),
     );

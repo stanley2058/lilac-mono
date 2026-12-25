@@ -185,7 +185,7 @@ export const profileLevel1Schema = z.object({
   tools: profileNamesSchema
     .meta(configUi({ kind: "toolName" }))
     .describe(
-      "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, glob, grep, fuzzy_search.",
+      "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, grep.",
     ),
   plugins: profileNamesSchema
     .meta(configUi({ kind: "toolPlugin" }))
@@ -208,6 +208,7 @@ export const profileLevel2Schema = z.object({
 const EXPLORE_PROFILE_DEFAULT: SubagentProfileConfigV2 = {
   modelSlot: "main",
   level1: {
+    // The retired names stay so that delegation still accepts profiles that list them.
     tools: ["bash", "read", "glob", "grep", "fuzzy_search"],
     plugins: ["builtin-local-tools"],
   },
@@ -710,7 +711,7 @@ const toolsSchema = z
       .enum(["fff", "node-rg"])
       .default("fff")
       .describe(
-        "Search tools: `fff` adds the `fuzzy_search` tool and keeps an fff file index for it, `node-rg` leaves both out. `grep` uses ripgrep and `glob` uses fd with either value. Version 2 and 3 default to fff.",
+        "Compatibility setting, ignored since the fuzzy_search tool was retired. `grep` always uses ripgrep.",
       ),
     web: webConfigSchemaV2.describe("Web fetching and extraction providers."),
     inspect: z
@@ -1580,7 +1581,7 @@ export function coreConfigV2ShapeToUniversal<
   // Zod default objects may be reused between parses. Isolate the decoded
   // config so runtime/test mutations cannot change a later parse's defaults.
   const isolated = structuredClone(parsed);
-  const { inspect: _inspect, batch: _batch, ...tools } = isolated.tools;
+  const { inspect: _inspect, batch: _batch, fsBackend: _fsBackend, ...tools } = isolated.tools;
   const {
     autoInjectMode: _autoInjectMode,
     decisionAutoInject: _decisionAutoInject,

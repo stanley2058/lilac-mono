@@ -180,9 +180,9 @@ describe("summarizeToolFailure", () => {
     expect(res.error).toBe("No such file");
   });
 
-  it("marks fuzzy_search errors as soft failures", () => {
+  it("marks grep errors as soft failures", () => {
     const res = summarizeBuiltinFailure({
-      toolName: "fuzzy_search",
+      toolName: "grep",
       isError: false,
       result: { error: "index unavailable" },
     });
@@ -190,13 +190,13 @@ describe("summarizeToolFailure", () => {
     expect(res).toEqual({
       ok: false,
       failureKind: "soft",
-      error: "fuzzy_search failed: index unavailable",
+      error: "grep failed: index unavailable",
     });
   });
 
   it("marks execution errors as hard failure", () => {
     const res = summarizeBuiltinFailure({
-      toolName: "glob",
+      toolName: "grep",
       isError: true,
       result: "validation failed",
     });

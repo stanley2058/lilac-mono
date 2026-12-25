@@ -150,7 +150,7 @@ wait`;
         watcher.close();
         await rm(file);
       };
-      const fileSystem = new FileSystem(binDir, { fsBackend: "node-rg" });
+      const fileSystem = new FileSystem(binDir);
       for (const search of [
         (signal: AbortSignal) => fileSystem.grep({ pattern: "a", signal }),
         (signal: AbortSignal) => fileSystem.glob({ patterns: ["**/*.ts"], signal }),

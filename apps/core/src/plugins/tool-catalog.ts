@@ -46,6 +46,11 @@ export type CatalogNamespaceSummary = {
   readonly description?: string;
 };
 
+export type DeferredBuiltinSummary = {
+  readonly name: string;
+  readonly summary: string;
+};
+
 export class UnifiedToolCatalogInvalid extends TaggedError("UnifiedToolCatalogInvalid")<{
   readonly reason: "duplicate-identity" | "name-collision" | "name-missing";
   readonly message: string;
@@ -360,6 +365,7 @@ function exactToolMatches(
 
 export function createPortableToolSearch(params: {
   catalog: readonly CatalogToolEntry[];
+  builtinSummaries?: readonly DeferredBuiltinSummary[];
   namespaceSummaries?: readonly CatalogNamespaceSummary[];
   onSelectCatalogIds?: (catalogIds: readonly string[]) => void;
 }) {
@@ -370,8 +376,14 @@ export function createPortableToolSearch(params: {
         left.toolCount - right.toolCount,
     )
     .map(formatCatalogNamespaceSummary);
+  const builtinCatalog = [...(params.builtinSummaries ?? [])]
+    .sort((left, right) => compareText(left.name, right.name))
+    .map(({ name, summary }) => `${name} — ${summary}`);
   const searchDescription = [
-    "Search deferred plugin and MCP tools. Use keywords for ranked search, select:name,... for exact model-facing names, or +term to require a term in tool names. Returned tools become available on the next model step.",
+    "Search deferred built-in, plugin, and MCP tools. Use keywords for ranked search, select:name,... for exact model-facing names, or +term to require a term in tool names. Returned tools become available on the next model step.",
+    ...(builtinCatalog.length === 0
+      ? []
+      : [`Built-in tools, loaded with select:name:\n${builtinCatalog.join("\n")}`]),
     ...(namespaceCatalog.length === 0
       ? []
       : [`Available MCP namespaces:\n${namespaceCatalog.join("\n")}`]),

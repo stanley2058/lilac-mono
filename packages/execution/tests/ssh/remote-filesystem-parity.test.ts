@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { FileSystem, fzfFileSearch, type ReadFileOptions } from "@stanley2058/lilac-fs";
+import { FileSystem, type ReadFileOptions } from "@stanley2058/lilac-fs";
 
 import {
   applyHunksResult,
@@ -12,8 +12,6 @@ import {
 import { remoteApplyPatch } from "../../src/apply-patch/remote-apply-patch";
 import {
   remoteEditFile,
-  remoteFuzzySearch,
-  remoteGlob,
   remoteGrep,
   remoteReadFileBytes,
   remoteReadTextFile,
@@ -205,57 +203,6 @@ describe("remote filesystem parity", () => {
   );
 
   it(
-    "globs the same entries",
-    async () => {
-      const cases: { patterns: string[]; mode?: "default" | "detailed"; maxEntries?: number }[] = [
-        { patterns: ["**/*.ts"] },
-        { patterns: ["src/**"] },
-        { patterns: ["*.txt"] },
-        { patterns: ["**/*.ts", "!**/*.test.ts"] },
-        { patterns: ["src/*"], mode: "detailed" },
-        { patterns: [".config/*"] },
-        { patterns: ["**/node_modules/**"] },
-        { patterns: ["linked/*"] },
-        { patterns: ["**/*.{ts,md}"] },
-        { patterns: ["src/lib/"] },
-        { patterns: ["+(src|docs)/**"] },
-        { patterns: ["**/*.json"], mode: "detailed" },
-        { patterns: ["secret/**"] },
-        { patterns: [path.join(tree, "docs/*.md")] },
-        { patterns: ["**/.env"] },
-        { patterns: ["build/*.ts"] },
-        { patterns: ["build/**"] },
-        { patterns: [".git/**"] },
-        { patterns: ["./src/*.ts"] },
-        { patterns: [".//src/**", "!./src/lib/**"] },
-        { patterns: ["./src/lib"] },
-      ];
-      const compareGlob = async (input: (typeof cases)[number]) => {
-        const expected = withoutBackend(
-          await local().glob({
-            patterns: input.patterns,
-            maxEntries: input.maxEntries,
-            mode: input.mode ?? "default",
-          }),
-        );
-        const actual = withoutBackend(
-          (await remoteGlob({ host: HOST, cwd: tree, denyPaths, ...input })).unwrap(),
-        );
-        const sorted = (value: typeof expected) =>
-          value.mode === "default"
-            ? { ...value, paths: [...value.paths].sort() }
-            : {
-                ...value,
-                entries: [...value.entries].sort((a, b) => a.path.localeCompare(b.path)),
-              };
-        expect({ input, result: sorted(actual) }).toEqual({ input, result: sorted(expected) });
-      };
-      await Promise.all(cases.map(compareGlob));
-    },
-    TEST_TIMEOUT_MS,
-  );
-
-  it(
     "greps the same matches",
     async () => {
       const cases: {
@@ -310,31 +257,6 @@ describe("remote filesystem parity", () => {
         expect({ input, result: sorted(actual) }).toEqual({ input, result: sorted(expected) });
       };
       await Promise.all(cases.map(compareGrep));
-    },
-    TEST_TIMEOUT_MS,
-  );
-
-  it(
-    "ranks fuzzy matches like the local fzf fallback",
-    async () => {
-      for (const query of ["util", "readme", "zzz"]) {
-        const expected = await fzfFileSearch({
-          cwd: tree,
-          query,
-          maxResults: 10,
-          denyPaths,
-          dangerouslyAllow: false,
-        });
-        const actual = (
-          await remoteFuzzySearch({
-            host: HOST,
-            cwd: tree,
-            denyPaths,
-            input: { query, maxResults: 10 },
-          })
-        ).unwrap();
-        expect(actual).toEqual(expected!);
-      }
     },
     TEST_TIMEOUT_MS,
   );
@@ -439,11 +361,6 @@ describe("remote filesystem parity", () => {
       const grepped = (await remoteGrep({ ...remote, input: { pattern: "needle" } })).unwrap();
       expect(grepped.error).toBeUndefined();
       expect(grepped.results.map(({ file }) => file.replace("./", "")).sort()).toEqual(expected);
-
-      const globbed = (await remoteGlob({ ...remote, patterns: ["**/*"] })).unwrap();
-      const paths = globbed.mode === "default" ? globbed.paths : [];
-      expect(paths.filter((found) => expected.includes(found)).sort()).toEqual(expected);
-      expect(paths.filter((found) => denied.includes(found.split("/")[0]!))).toEqual([]);
     },
     TEST_TIMEOUT_MS,
   );

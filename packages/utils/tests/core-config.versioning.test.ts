@@ -94,7 +94,6 @@ describe("core config versioning", () => {
       baseDelayMs: 2_000,
       maxDelayMs: 30_000,
     });
-    expect(parsed.tools.fsBackend).toBe("node-rg");
     expect(parsed.tools.web.fetch.mode).toBe("auto");
     expect(parsed.tools.editFile.hashline).toBe(false);
     expect(parsed.agent.subagents.permissions.restricted.level1.tools).toEqual([
@@ -112,7 +111,6 @@ describe("core config versioning", () => {
     const parsed = await parseCoreConfig({ configVersion: 3 });
 
     expect(parsed.configVersion).toBe(3);
-    expect(parsed.tools.fsBackend).toBe("fff");
     expect(parsed.agent.retry.enabled).toBe(true);
     expect(Object.keys(parsed.agent.subagents.permissions).sort()).toEqual(["full", "restricted"]);
   });
@@ -121,7 +119,6 @@ describe("core config versioning", () => {
     const parsed = await parseCoreConfig({ configVersion: 2 });
 
     expect(parsed.configVersion).toBe(2);
-    expect(parsed.tools.fsBackend).toBe("fff");
     expect(parsed.agent.subagents.permissions.restricted.level1.tools).toEqual([
       "bash",
       "read",
@@ -501,7 +498,7 @@ describe("core config versioning", () => {
       },
     });
 
-    expect(parsed.tools.fsBackend).toBe("node-rg");
+    expect(parsed.tools).not.toHaveProperty("fsBackend");
     expect(parsed.tools).not.toHaveProperty("inspect");
     expect(parsed.tools.editFile.hashline).toBe(false);
     expect(parsed.surface.discord.outputPreviewModeFinalStyle).toBe("embed");
@@ -555,7 +552,7 @@ describe("core config versioning", () => {
       },
     });
 
-    expect(parsed.tools.fsBackend).toBe("fff");
+    expect(parsed.tools).not.toHaveProperty("fsBackend");
     expect(parsed.tools).not.toHaveProperty("inspect");
     expect(parsed.tools.editFile.hashline).toBe(true);
     expect(parsed.surface.discord.outputPreviewModeFinalStyle).toBe("plain");

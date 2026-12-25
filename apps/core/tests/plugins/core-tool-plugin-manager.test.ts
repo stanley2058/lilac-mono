@@ -343,7 +343,6 @@ describe("core tool plugin manager", () => {
     });
     expect([...applyPatchTools.specs.keys()].sort()).toEqual([
       "bash",
-      "glob",
       "grep",
       "patch",
       "read",
@@ -367,15 +366,13 @@ describe("core tool plugin manager", () => {
     ]);
     expect([...applyPatchTools.directToolNames].sort()).toEqual([
       "bash",
-      "glob",
+      "find_tools",
       "grep",
       "patch",
       "read",
-      "read_video",
       "skip_reply",
       "subagent_delegate",
     ]);
-    expect(applyPatchTools.tools).not.toHaveProperty("find_tools");
 
     const editFileTools = await buildToolset(manager, cfg, dataDir, {
       editingToolMode: "edit_file",
@@ -383,7 +380,6 @@ describe("core tool plugin manager", () => {
     expect([...editFileTools.specs.keys()].sort()).toEqual([
       "bash",
       "edit",
-      "glob",
       "grep",
       "read",
       "read_video",
@@ -394,12 +390,13 @@ describe("core tool plugin manager", () => {
     const restrictedTools = await buildToolset(manager, cfg, dataDir, {
       runProfile: "restricted",
     });
-    expect([...restrictedTools.specs.keys()].sort()).toEqual(["bash", "glob", "grep", "read"]);
+    expect([...restrictedTools.specs.keys()].sort()).toEqual(["bash", "grep", "read"]);
+    expect(restrictedTools.tools).not.toHaveProperty("find_tools");
 
     const legacyExploreTools = await buildToolset(manager, cfg, dataDir, {
       runProfile: "explore",
     });
-    expect([...legacyExploreTools.specs.keys()].sort()).toEqual(["bash", "glob", "grep", "read"]);
+    expect([...legacyExploreTools.specs.keys()].sort()).toEqual(["bash", "grep", "read"]);
 
     const fullTools = await buildToolset(manager, cfg, dataDir, {
       runProfile: "full",
@@ -407,7 +404,7 @@ describe("core tool plugin manager", () => {
     });
     expect(Object.keys(fullTools.tools).sort()).toEqual([
       "bash",
-      "glob",
+      "find_tools",
       "grep",
       "patch",
       "read",
@@ -423,6 +420,44 @@ describe("core tool plugin manager", () => {
     expect(Object.keys(unknownTools.tools)).toEqual([]);
   });
 
+  it("defers rarely used builtins under their plain names until they are selected", async () => {
+    const dataDir = await temporaryDataDir();
+    const cfg = testConfigV3({ configVersion: 3 });
+    const manager = await initializedManager({ cfg, dataDir });
+    const toolset = await buildToolset(manager, cfg, dataDir, {
+      requestContext: {
+        requestId: "req:deferred",
+        sessionId: "session:deferred",
+        requestClient: "discord",
+        subagentDepth: 0,
+        subagentProfile: "primary",
+        safetyMode: "trusted",
+      },
+    });
+    const deferred = ["model_catalog", "orchestrate", "read_video"];
+
+    expect(toolset.catalog.map((entry) => entry.modelName).sort()).toEqual(deferred);
+    expect(new Set(toolset.catalog.map((entry) => entry.source))).toEqual(new Set(["builtin"]));
+    expect(Object.keys(toolset.catalogMetadata).sort()).toEqual(deferred);
+    expect(getToolDescription(toolset.tools, "find_tools")).toContain(
+      [
+        "Built-in tools, loaded with select:name:",
+        "model_catalog — list models, reasoning levels, and provider options for subagents",
+        "orchestrate — message, steer, or interrupt subagents and threads",
+        "read_video — watch or listen to a video file or resource",
+      ].join("\n"),
+    );
+    for (const name of deferred) {
+      expect(toolset.directToolNames.has(name)).toBe(false);
+      expect(toolset.genericOutputNormalizerBypassTools.has(name)).toBe(true);
+    }
+
+    const orchestrate = toolset.catalog.find((entry) => entry.modelName === "orchestrate")!;
+    const selected = selectedLevel1ToolNames(toolset, [orchestrate.stableId]);
+    expect(selected.has("orchestrate")).toBe(true);
+    expect(selected.has("read_video")).toBe(false);
+  });
+
   it("omits Bash when a profile disables execution", async () => {
     const dataDir = await temporaryDataDir();
     const cfg = testConfigV2({
@@ -436,7 +471,7 @@ describe("core tool plugin manager", () => {
     });
 
     expect(exploreTools.specs.has("bash")).toBe(false);
-    expect([...exploreTools.specs.keys()].sort()).toEqual(["fuzzy_search", "glob", "grep", "read"]);
+    expect([...exploreTools.specs.keys()].sort()).toEqual(["grep", "read"]);
   });
 
   it("hides unsandboxed local tools in restricted mode", async () => {
@@ -1028,7 +1063,7 @@ export default {
     expect(level1.specs.has("fixture_level1")).toBe(false);
     expect(level1.tools).toHaveProperty("plugin_fixture_plugin_fixture_level1");
     expect(level1.tools).not.toHaveProperty("fixture_level1");
-    expect(level1.catalog).toEqual([
+    expect(level1.catalog.filter((entry) => entry.source === "plugin")).toEqual([
       expect.objectContaining({
         source: "plugin",
         sourceId: "fixture-plugin",
@@ -1305,7 +1340,6 @@ export default {
           expect(toolset.tools[entry.modelName] !== undefined).toBe(allowed);
           expect(toolset.catalogMetadata[entry.modelName] !== undefined).toBe(allowed);
           expect(selectedLevel1ToolNames(toolset, selectedIds).has(entry.modelName)).toBe(allowed);
-          expect(toolset.directToolNames.has("find_tools")).toBe(allowed);
           if (allowed) await expectMcpExecution(toolset, entry.modelName);
           await toolset.release();
         }

@@ -1,7 +1,7 @@
 import type { Result as ResultType } from "better-result";
 
 import type { FileSystemOperationFailed } from "./filesystem-operation";
-import type { FuzzyFileSearchResult, SearchBackend } from "./search-backend";
+import type { GlobBackend, SearchBackend } from "./search-backend";
 import type { TextScan, TextScanRequest } from "./text-scan";
 
 export type HostFileType =
@@ -34,15 +34,6 @@ export type GlobWalkResult = {
   readonly truncated: boolean;
 };
 
-export type FuzzySearchParams = {
-  readonly cwd: string;
-  readonly query: string;
-  readonly maxResults: number;
-  readonly denyPaths: readonly string[];
-  readonly dangerouslyAllow: boolean;
-  readonly cacheDir?: string;
-};
-
 type HostResult<T> = Promise<ResultType<T, FileSystemOperationFailed>>;
 
 /** Paths are absolute host paths. */
@@ -67,8 +58,6 @@ export interface FileSystemHost {
   writeText(path: string, content: string, options: { createParents: boolean }): HostResult<void>;
   unlink(path: string): HostResult<void>;
   readonly search: SearchBackend;
-  /** Used when the search backend cannot answer. */
-  globWalk(params: GlobWalkParams): HostResult<GlobWalkResult>;
-  fffSearch(params: FuzzySearchParams): Promise<FuzzyFileSearchResult | null>;
-  fzfSearch(params: FuzzySearchParams): Promise<FuzzyFileSearchResult | null>;
+  /** Absent on SSH hosts, where only `grep` searches. */
+  readonly glob?: GlobBackend;
 }

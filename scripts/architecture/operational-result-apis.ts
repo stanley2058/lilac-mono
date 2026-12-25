@@ -195,9 +195,7 @@ export const OPERATIONAL_RESULT_APIS: Readonly<Record<string, readonly string[]>
   "packages/execution/src/fs/remote-fs.ts": [
     "remoteReadTextFile",
     "remoteReadFileBytes",
-    "remoteGlob",
     "remoteGrep",
-    "remoteFuzzySearch",
     "remoteEditFile",
   ],
   "packages/execution/src/ssh/ssh-config.ts": [
@@ -213,7 +211,6 @@ export const OPERATIONAL_RESULT_APIS: Readonly<Record<string, readonly string[]>
   "packages/fs/src/hashline.ts": ["applyHashlineEdits"],
   "packages/fs/src/node-host.ts": ["canonicalizeLocalPathAsFarAsExists"],
   "packages/fs/src/ripgrep.ts": ["decodeRipgrepMatchLine", "ripgrep"],
-  "packages/fs/src/search-backend.ts": ["captureFffOperation", "captureFffSyncOperation"],
   "packages/mcp/src/config-file.ts": ["withMcpConfigMutationLock", "readMcpConfigFile"],
   "packages/mcp/src/credential-file.ts": [
     "resolveMcpOAuthCredentialPathResult",

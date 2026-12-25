@@ -22,10 +22,10 @@
           "properties": {
             "fsBackend": {
               "default": "node-rg",
-              "description": "Search tools: `fff` adds the `fuzzy_search` tool and keeps an fff file index for it, `node-rg` leaves both out. `grep` uses ripgrep and `glob` uses fd with either value. Version 2 and 3 default to fff.",
+              "description": "Compatibility setting, ignored since the fuzzy_search tool was retired. `grep` always uses ripgrep.",
               "type": "string",
               "enum": ["fff", "node-rg"],
-              "markdownDescription": "Search tools: `fff` adds the `fuzzy_search` tool and keeps an fff file index for it, `node-rg` leaves both out. `grep` uses ripgrep and `glob` uses fd with either value. Version 2 and 3 default to fff."
+              "markdownDescription": "Compatibility setting, ignored since the fuzzy_search tool was retired. `grep` always uses ripgrep."
             },
             "web": {
               "description": "Web fetching and extraction providers.",
@@ -1502,10 +1502,10 @@
           "properties": {
             "fsBackend": {
               "default": "fff",
-              "description": "Search tools: `fff` adds the `fuzzy_search` tool and keeps an fff file index for it, `node-rg` leaves both out. `grep` uses ripgrep and `glob` uses fd with either value. Version 2 and 3 default to fff.",
+              "description": "Compatibility setting, ignored since the fuzzy_search tool was retired. `grep` always uses ripgrep.",
               "type": "string",
               "enum": ["fff", "node-rg"],
-              "markdownDescription": "Search tools: `fff` adds the `fuzzy_search` tool and keeps an fff file index for it, `node-rg` leaves both out. `grep` uses ripgrep and `glob` uses fd with either value. Version 2 and 3 default to fff."
+              "markdownDescription": "Compatibility setting, ignored since the fuzzy_search tool was retired. `grep` always uses ripgrep."
             },
             "web": {
               "description": "Web fetching and extraction providers.",
@@ -3624,10 +3624,10 @@
                             "tools": {
                               "default": [],
                               "x-lilac": { "kind": "toolName" },
-                              "description": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, glob, grep, fuzzy_search.",
+                              "description": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, grep.",
                               "type": "array",
                               "items": { "type": "string", "minLength": 1 },
-                              "markdownDescription": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, glob, grep, fuzzy_search."
+                              "markdownDescription": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, grep."
                             },
                             "plugins": {
                               "default": [],
@@ -3825,10 +3825,10 @@
                             "tools": {
                               "default": [],
                               "x-lilac": { "kind": "toolName" },
-                              "description": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, glob, grep, fuzzy_search.",
+                              "description": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, grep.",
                               "type": "array",
                               "items": { "type": "string", "minLength": 1 },
-                              "markdownDescription": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, glob, grep, fuzzy_search."
+                              "markdownDescription": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, grep."
                             },
                             "plugins": {
                               "default": [],
@@ -4004,10 +4004,10 @@
                             "tools": {
                               "default": [],
                               "x-lilac": { "kind": "toolName" },
-                              "description": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, glob, grep, fuzzy_search.",
+                              "description": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, grep.",
                               "type": "array",
                               "items": { "type": "string", "minLength": 1 },
-                              "markdownDescription": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, glob, grep, fuzzy_search."
+                              "markdownDescription": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, grep."
                             },
                             "plugins": {
                               "default": [],
@@ -4757,10 +4757,10 @@
           "properties": {
             "fsBackend": {
               "default": "fff",
-              "description": "Search tools: `fff` adds the `fuzzy_search` tool and keeps an fff file index for it, `node-rg` leaves both out. `grep` uses ripgrep and `glob` uses fd with either value. Version 2 and 3 default to fff.",
+              "description": "Compatibility setting, ignored since the fuzzy_search tool was retired. `grep` always uses ripgrep.",
               "type": "string",
               "enum": ["fff", "node-rg"],
-              "markdownDescription": "Search tools: `fff` adds the `fuzzy_search` tool and keeps an fff file index for it, `node-rg` leaves both out. `grep` uses ripgrep and `glob` uses fd with either value. Version 2 and 3 default to fff."
+              "markdownDescription": "Compatibility setting, ignored since the fuzzy_search tool was retired. `grep` always uses ripgrep."
             },
             "web": {
               "description": "Web fetching and extraction providers.",
@@ -6480,10 +6480,10 @@
                             "tools": {
                               "default": [],
                               "x-lilac": { "kind": "toolName" },
-                              "description": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, glob, grep, fuzzy_search.",
+                              "description": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, grep.",
                               "type": "array",
                               "items": { "type": "string", "minLength": 1 },
-                              "markdownDescription": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, glob, grep, fuzzy_search."
+                              "markdownDescription": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, grep."
                             },
                             "plugins": {
                               "default": [],
@@ -6608,10 +6608,10 @@
                             "tools": {
                               "default": [],
                               "x-lilac": { "kind": "toolName" },
-                              "description": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, glob, grep, fuzzy_search.",
+                              "description": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, grep.",
                               "type": "array",
                               "items": { "type": "string", "minLength": 1 },
-                              "markdownDescription": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, glob, grep, fuzzy_search."
+                              "markdownDescription": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, grep."
                             },
                             "plugins": {
                               "default": [],
@@ -6725,10 +6725,10 @@
                           "tools": {
                             "default": [],
                             "x-lilac": { "kind": "toolName" },
-                            "description": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, glob, grep, fuzzy_search.",
+                            "description": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, grep.",
                             "type": "array",
                             "items": { "type": "string", "minLength": 1 },
-                            "markdownDescription": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, glob, grep, fuzzy_search."
+                            "markdownDescription": "Allowed direct tool names. `*` includes every globally enabled tool contribution. Examples: bash, read, grep."
                           },
                           "plugins": {
                             "default": [],

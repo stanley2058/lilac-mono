@@ -35,7 +35,7 @@ export function denyPathPatterns(baseDir: string, denyPaths: readonly string[]):
     .map((denied) => `/${escapeGlobLiteral(denied)}`);
 }
 
-export function matchesAnyGlob(entryPath: string, patterns: readonly string[]): boolean {
+function matchesAnyGlob(entryPath: string, patterns: readonly string[]): boolean {
   return patterns.some(
     (pattern) =>
       matchesGlobWithDotfiles(entryPath, pattern) ||
@@ -64,7 +64,7 @@ function isSameOrChildPath(path: string, parent: string): boolean {
   return path === parent || path.startsWith(`${parent}/`);
 }
 
-export function getGlobSearchRoots(patterns: readonly string[]): string[] {
+function getGlobSearchRoots(patterns: readonly string[]): string[] {
   const roots = patterns.map(getLiteralSearchRoot).sort((a, b) => a.length - b.length);
   const deduped: string[] = [];
 

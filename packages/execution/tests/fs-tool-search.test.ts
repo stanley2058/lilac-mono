@@ -3,11 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import {
-  fuzzySearchInputSchema,
-  globInputSchema,
-  createReadFileInputSchema,
-} from "@stanley2058/lilac-coding-tools/schemas";
+import { createReadFileInputSchema } from "@stanley2058/lilac-coding-tools/schemas";
 import { fsTool } from "../src/fs/fs";
 import { resolveExecuteResult } from "./resolve-execute-result";
 
@@ -29,18 +25,6 @@ describe("fs tool search wrappers", () => {
     await rm(baseDir, { recursive: true, force: true });
   });
 
-  it("caps caller-controlled search accumulation limits", () => {
-    expect(globInputSchema.safeParse({ patterns: ["**/*"], maxEntries: 10_001 }).success).toBe(
-      false,
-    );
-    expect(
-      globInputSchema.safeParse({ patterns: Array.from({ length: 101 }, () => "**/*") }).success,
-    ).toBe(false);
-    expect(fuzzySearchInputSchema.safeParse({ query: "file", maxResults: 10_001 }).success).toBe(
-      false,
-    );
-  });
-
   it("exposes edit only when enabled", async () => {
     const defaultTools = fsTool(baseDir);
     const editEnabledTools = fsTool(baseDir, { includeEditFile: true });
@@ -49,37 +33,8 @@ describe("fs tool search wrappers", () => {
     expect("edit" in editEnabledTools).toBe(true);
   });
 
-  it("glob lists matching paths", async () => {
-    const tools = fsTool(baseDir);
-
-    const out = await resolveExecuteResult(
-      tools.glob.execute!({ patterns: ["src/**/*.ts"] }, toolOptions("g1")),
-    );
-
-    expect(out.mode).toBe("default");
-    expect(out.error).toBeUndefined();
-    if (out.mode !== "default") {
-      throw new Error("expected default glob output");
-    }
-    expect(out.paths.sort()).toEqual(["src/a.ts", "src/b.ts"]);
-  });
-
   it("projects structured search failures as errors", async () => {
-    const tools = fsTool(baseDir, { fsBackend: "fff" });
-    const globOutput = {
-      mode: "default" as const,
-      truncated: false,
-      paths: [],
-      error: "glob failed",
-    };
-    expect(
-      await tools.glob.toModelOutput!({
-        toolCallId: "glob-failure",
-        input: { patterns: ["**/*"] },
-        output: globOutput,
-      }),
-    ).toEqual({ type: "error-json", value: globOutput });
-
+    const tools = fsTool(baseDir);
     const grepOutput = {
       mode: "default" as const,
       truncated: false,
@@ -93,23 +48,6 @@ describe("fs tool search wrappers", () => {
         output: grepOutput,
       }),
     ).toEqual({ type: "error-json", value: grepOutput });
-
-    const fuzzy = tools.fuzzy_search;
-    if (!fuzzy) throw new Error("missing fuzzy_search tool");
-    const fuzzyOutput = {
-      results: [],
-      totalMatched: 0,
-      totalFiles: 0,
-      truncated: false,
-      error: "fuzzy failed",
-    };
-    expect(
-      await fuzzy.toModelOutput!({
-        toolCallId: "fuzzy-failure",
-        input: { query: "file" },
-        output: fuzzyOutput,
-      }),
-    ).toEqual({ type: "error-json", value: fuzzyOutput });
   });
 
   it("applies a serialized-size backstop without creating artifacts", async () => {
@@ -125,7 +63,7 @@ describe("fs tool search wrappers", () => {
   });
 
   it("bounds search errors without discarding their meaning", async () => {
-    const tools = fsTool(baseDir, { fsBackend: "fff", maxOutputBytes: 64 });
+    const tools = fsTool(baseDir, { maxOutputBytes: 64 });
     const out = await resolveExecuteResult(
       tools.grep.execute!({ pattern: "[", regex: true }, toolOptions("tiny-error")),
     );
@@ -138,22 +76,6 @@ describe("fs tool search wrappers", () => {
     expect(out.truncationHint).toContain("read");
     expect(Buffer.byteLength(JSON.stringify(out), "utf8")).toBeGreaterThan(64);
     expect(Buffer.byteLength(JSON.stringify(out), "utf8")).toBeLessThanOrEqual(512);
-  });
-
-  it("truncates bounded search strings without splitting Unicode characters", async () => {
-    const unicodeName = `${"😀".repeat(50)}.txt`;
-    await writeFile(path.join(baseDir, "src", unicodeName), "unicode\n");
-    const tools = fsTool(baseDir, { maxOutputBytes: 255 });
-    const out = await resolveExecuteResult(
-      tools.glob.execute!({ patterns: ["src/*.txt"] }, toolOptions("unicode-limit")),
-    );
-
-    expect(out.mode).toBe("default");
-    if (out.mode !== "default") throw new Error("expected default glob output");
-    expect(out.paths).toHaveLength(1);
-    expect(out.paths[0]).toContain("[truncated]");
-    expect(out.paths[0]).not.toMatch(/[\uD800-\uDFFF]/u);
-    expect(Buffer.byteLength(JSON.stringify(out), "utf8")).toBeLessThanOrEqual(255);
   });
 
   it("caps read pages at 40 KiB characters", () => {
@@ -180,70 +102,6 @@ describe("fs tool search wrappers", () => {
     expect(
       readFileInputSchema.safeParse({ path: "a.txt", start: { type: "line", line: 0 } }).success,
     ).toBe(false);
-  });
-
-  it("glob returns metadata in detailed mode", async () => {
-    const tools = fsTool(baseDir);
-
-    const out = await resolveExecuteResult(
-      tools.glob.execute!(
-        {
-          patterns: ["src/**/*.ts"],
-          mode: "detailed",
-        },
-        toolOptions("g2"),
-      ),
-    );
-
-    expect(out.mode).toBe("detailed");
-    expect(out.error).toBeUndefined();
-    if (out.mode !== "detailed") {
-      throw new Error("expected detailed glob output");
-    }
-    const paths = out.entries.map((e: { path: string }) => e.path).sort();
-    expect(paths).toEqual(["src/a.ts", "src/b.ts"]);
-    expect(out.entries.every((e: { size: number }) => typeof e.size === "number")).toBe(true);
-  });
-
-  it("glob applies negate patterns and dedupes overlapping includes", async () => {
-    const tools = fsTool(baseDir);
-    await mkdir(path.join(baseDir, "node_modules", "dep"), { recursive: true });
-    await writeFile(
-      path.join(baseDir, "node_modules", "dep", "ignored.ts"),
-      "export const ignored = true;\n",
-    );
-
-    const out = await resolveExecuteResult(
-      tools.glob.execute!(
-        {
-          patterns: ["**/*.ts", "src/**/*.ts", "!**/node_modules/**"],
-        },
-        toolOptions("g2b"),
-      ),
-    );
-
-    expect(out.mode).toBe("default");
-    if (out.mode !== "default") {
-      throw new Error("expected default glob output");
-    }
-
-    const sorted = out.paths.sort();
-    expect(sorted).toEqual(["src/a.ts", "src/b.ts"]);
-
-    const outShallowNegate = await resolveExecuteResult(
-      tools.glob.execute!(
-        {
-          patterns: ["**/*.ts", "!node_modules/**"],
-        },
-        toolOptions("g2c"),
-      ),
-    );
-
-    expect(outShallowNegate.mode).toBe("default");
-    if (outShallowNegate.mode !== "default") {
-      throw new Error("expected default glob output");
-    }
-    expect(outShallowNegate.paths.sort()).toEqual(["src/a.ts", "src/b.ts"]);
   });
 
   it("grep defaults to structured default output", async () => {
@@ -374,119 +232,8 @@ describe("fs tool search wrappers", () => {
     expect(defaults.truncated).toBe(true);
   });
 
-  it("supports the fff backend for local glob and grep", async () => {
-    const tools = fsTool(baseDir, { fsBackend: "fff" });
-
-    const globOut = await resolveExecuteResult(
-      tools.glob.execute!({ patterns: ["src/**/*.ts"] }, toolOptions("fff-glob")),
-    );
-
-    expect(globOut.mode).toBe("default");
-    expect(globOut.error).toBeUndefined();
-    if (globOut.mode !== "default") {
-      throw new Error("expected default glob output");
-    }
-    expect(globOut.paths.sort()).toEqual(["src/a.ts", "src/b.ts"]);
-
-    const grepOut = await resolveExecuteResult(
-      tools.grep.execute!(
-        {
-          pattern: "alpha",
-          fileExtensions: ["ts"],
-          mode: "detailed",
-        },
-        toolOptions("fff-grep"),
-      ),
-    );
-
-    expect(grepOut.mode).toBe("detailed");
-    expect(grepOut.error).toBeUndefined();
-    if (grepOut.mode !== "detailed") {
-      throw new Error("expected detailed grep output");
-    }
-
-    const files = grepOut.results.map((r: { file: string }) => r.file.replace(/^\.\//, "")).sort();
-    expect(files).toEqual(["src/a.ts", "src/b.ts"]);
-  });
-
-  it("fff backend preserves glob exclusions when early matches are excluded", async () => {
-    const tools = fsTool(baseDir, { fsBackend: "fff" });
-    await mkdir(path.join(baseDir, "aaa"), { recursive: true });
-    await mkdir(path.join(baseDir, "zzz"), { recursive: true });
-    for (let i = 0; i < 10; i++) {
-      await writeFile(path.join(baseDir, "aaa", `${i}.ts`), "export const excluded = true;\n");
-    }
-    await writeFile(path.join(baseDir, "zzz", "keep.ts"), "export const kept = true;\n");
-
-    const out = await resolveExecuteResult(
-      tools.glob.execute!(
-        {
-          patterns: ["**/*.ts", "!aaa/**"],
-          maxEntries: 1,
-        },
-        toolOptions("fff-glob-exclude"),
-      ),
-    );
-
-    expect(out.mode).toBe("default");
-    if (out.mode !== "default") {
-      throw new Error("expected default glob output");
-    }
-    expect(out.paths.length).toBe(1);
-    expect(out.paths[0]?.startsWith("aaa/")).toBe(false);
-  });
-
-  it("fff backend preserves explicit node_modules glob results", async () => {
-    const tools = fsTool(baseDir, { fsBackend: "fff" });
-    await mkdir(path.join(baseDir, "node_modules", "pkg"), { recursive: true });
-    await writeFile(
-      path.join(baseDir, "node_modules", "pkg", "types.ts"),
-      "export type T = string;\n",
-    );
-
-    const out = await resolveExecuteResult(
-      tools.glob.execute!(
-        {
-          patterns: ["node_modules/**/*.ts"],
-        },
-        toolOptions("fff-glob-node-modules"),
-      ),
-    );
-
-    expect(out.mode).toBe("default");
-    if (out.mode !== "default") {
-      throw new Error("expected default glob output");
-    }
-    expect(out.paths).toEqual(["node_modules/pkg/types.ts"]);
-  });
-
-  it("fff backend preserves directory-capable glob results", async () => {
-    const tools = fsTool(baseDir, { fsBackend: "fff" });
-    await mkdir(path.join(baseDir, "src", "nested"), { recursive: true });
-    await writeFile(path.join(baseDir, "src", "nested", "c.ts"), "export const gamma = 1;\n");
-
-    const out = await resolveExecuteResult(
-      tools.glob.execute!(
-        {
-          patterns: ["src/**"],
-          mode: "detailed",
-          maxEntries: 20,
-        },
-        toolOptions("fff-glob-dir"),
-      ),
-    );
-
-    expect(out.mode).toBe("detailed");
-    if (out.mode !== "detailed") {
-      throw new Error("expected detailed glob output");
-    }
-    expect(
-      out.entries.some((entry) => entry.path === "src/nested" && entry.type === "directory"),
-    ).toBe(true);
-  });
-
-  it("fff backend preserves multi-extension grep behavior", async () => {
-    const tools = fsTool(baseDir, { fsBackend: "fff" });
+  it("grep preserves multi-extension matching", async () => {
+    const tools = fsTool(baseDir);
     await writeFile(path.join(baseDir, "src", "component.tsx"), "export const alphaView = true;\n");
 
     const out = await resolveExecuteResult(
@@ -497,7 +244,7 @@ describe("fs tool search wrappers", () => {
           mode: "detailed",
           maxResults: 10,
         },
-        toolOptions("fff-grep-exts"),
+        toolOptions("grep-exts"),
       ),
     );
 
@@ -511,8 +258,8 @@ describe("fs tool search wrappers", () => {
     expect(files).toContain("src/component.tsx");
   });
 
-  it("fff backend preserves case-sensitive literal grep behavior", async () => {
-    const tools = fsTool(baseDir, { fsBackend: "fff" });
+  it("grep preserves case-sensitive literal matching", async () => {
+    const tools = fsTool(baseDir);
     await writeFile(path.join(baseDir, "src", "upper.ts"), "export const Alpha = 1;\n");
 
     const out = await resolveExecuteResult(
@@ -523,7 +270,7 @@ describe("fs tool search wrappers", () => {
           mode: "detailed",
           maxResults: 10,
         },
-        toolOptions("fff-grep-case"),
+        toolOptions("grep-case"),
       ),
     );
 
@@ -537,8 +284,8 @@ describe("fs tool search wrappers", () => {
     expect(files).not.toContain("src/upper.ts");
   });
 
-  it("fff backend preserves invalid regex errors", async () => {
-    const tools = fsTool(baseDir, { fsBackend: "fff" });
+  it("grep preserves invalid regex errors", async () => {
+    const tools = fsTool(baseDir);
 
     const out = await resolveExecuteResult(
       tools.grep.execute!(
@@ -547,55 +294,12 @@ describe("fs tool search wrappers", () => {
           regex: true,
           mode: "default",
         },
-        toolOptions("fff-grep-bad-regex"),
+        toolOptions("grep-bad-regex"),
       ),
     );
 
     expect(out.mode).toBe("default");
     expect(out.error).toBeDefined();
     expect(out.results).toEqual([]);
-  });
-
-  it("exposes fuzzy_search only for the fff backend", async () => {
-    const defaultTools = fsTool(baseDir);
-    expect("fuzzy_search" in defaultTools).toBe(false);
-
-    const fffTools = fsTool(baseDir, { fsBackend: "fff" }) as Record<string, unknown>;
-    expect("fuzzy_search" in fffTools).toBe(true);
-
-    const fuzzySearch = fffTools["fuzzy_search"] as {
-      execute?: (input: unknown, options: ReturnType<typeof toolOptions>) => unknown;
-    };
-    if (!fuzzySearch.execute) {
-      throw new Error("expected fuzzy_search execute");
-    }
-
-    const out = await resolveExecuteResult(
-      fuzzySearch.execute({ query: "src/a.ts", maxResults: 5 }, toolOptions("fuzzy-1")),
-    );
-
-    expect(out).toMatchObject({
-      truncated: false,
-    });
-    const result = out as { results: { path: string }[]; error?: string };
-    expect(result.error).toBeUndefined();
-    expect(Array.isArray(result.results)).toBe(true);
-  });
-
-  it("falls back to fzf when a denied descendant prevents FFF indexing", async () => {
-    const deniedDir = path.join(baseDir, "denied");
-    await mkdir(deniedDir);
-    await writeFile(path.join(deniedDir, "denied-target.ts"), "denied\n");
-    await writeFile(path.join(baseDir, "src", "allowed-target.ts"), "allowed\n");
-    const tools = fsTool(baseDir, { fsBackend: "fff", denyPaths: [deniedDir] });
-    const fuzzySearch = tools.fuzzy_search;
-    if (!fuzzySearch?.execute) throw new Error("expected fuzzy_search execute");
-
-    const out = await resolveExecuteResult(
-      fuzzySearch.execute({ query: "target", maxResults: 10 }, toolOptions("fuzzy-fallback")),
-    );
-
-    expect(out.error).toBeUndefined();
-    expect(out.results.map((entry) => entry.path)).toEqual(["src/allowed-target.ts"]);
   });
 });

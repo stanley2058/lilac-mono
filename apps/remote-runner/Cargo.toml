@@ -12,7 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 base64 = "0.23.1"
-globset = "0.4.21"
 grep-matcher = "0.1.9"
 grep-regex = "0.1.14"
 grep-searcher = "0.1.17"

@@ -186,6 +186,8 @@ plugins:
 
 - Built-in Level 1 names are reserved. External Level 1 names are qualified by plugin ID in the
   model-facing catalog, so different plugins may use the same raw name.
+- `find_tools` loads external Level 1 tools on demand. It also loads the built-in `orchestrate`,
+  `read_video`, and `model_catalog`, which keep their plain names.
 - Level 2 callable ids must be globally unique.
 - Level 2 tools can opt into a single string positional shortcut via `primaryPositional`, e.g. `tools fetch <url>`.
 - Core reloads plugins after a valid `core-config.yaml` change or an explicit reload through `/reload` with the operator token or `tools onboarding.reload_tools`. After rebuilding a plugin, request a reload to load its new entrypoint. `/list`, `/help/:callableId`, and `/call` use the installed catalog and do not trigger reload.
@@ -198,7 +200,7 @@ plugins:
 - Media and provider-reference content parts are not converted into text artifacts.
 - Truncation does not change whether the tool execution succeeded or failed.
 - `batch` is retired. `supportsBatch` and `editTargets` remain accepted for compatibility but do not affect scheduling.
-- Native calls execute in received order as parallel groups. Core classifies each call by tool name, ignoring an `mcp__lilac__` prefix. Read-only calls are `read`, `read_file`, `read_video`, `grep`, `glob`, `fuzzy_search`, and `model_catalog`. Exclusive calls are `write`, `write_file`, `edit`, `edit_file`, `patch`, and `apply_patch`. Every other call, including Bash and plugin tools, is side-effecting. Adjacent read-only calls share a group, adjacent side-effecting calls share a group, and each exclusive call runs alone. A group starts after the previous group finishes, so a read sees the effects of an earlier Bash call. Adjacent Bash calls may run concurrently.
+- Native calls execute in received order as parallel groups. Core classifies each call by tool name, ignoring an `mcp__lilac__` prefix. Read-only calls are `read`, `read_file`, `read_video`, `grep`, `model_catalog`, and the retired `glob` and `fuzzy_search`. Exclusive calls are `write`, `write_file`, `edit`, `edit_file`, `patch`, and `apply_patch`. Every other call, including Bash and plugin tools, is side-effecting. Adjacent read-only calls share a group, adjacent side-effecting calls share a group, and each exclusive call runs alone. A group starts after the previous group finishes, so a read sees the effects of an earlier Bash call. Adjacent Bash calls may run concurrently.
 - A Level 1 spec may implement `summarizeFailure({ isError, result })` to classify a model-visible
   result. It returns `{ ok: true }` for success or `{ ok: false, ... }` for failure. `failureKind`
   (`hard` or `soft`) and `error` remain optional compatibility fields. Structured failures may also

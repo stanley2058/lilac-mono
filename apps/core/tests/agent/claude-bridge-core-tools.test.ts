@@ -60,6 +60,7 @@ it("runs Core Level 1 tools through Claude permission correlation, MCP and the a
         modelId: "sonnet",
         cwd,
         tools: toolset.tools,
+        catalogMetadata: toolset.catalogMetadata,
         execute: (request) => executor.executeExternalToolCall(request),
         createModel: (id, options) => {
           settings.push(options);
@@ -80,12 +81,10 @@ it("runs Core Level 1 tools through Claude permission correlation, MCP and the a
         patchText:
           "*** Begin Patch\n*** Update File: note.txt\n@@\n-original needle\n+changed needle\n*** End Patch",
       },
-      glob: { patterns: ["*.txt"] },
       grep: { pattern: "needle", path: "note.txt" },
       bash: { command: "printf 'bash content\\n' > shell.txt; cat shell.txt" },
       model_catalog: {},
       skip_reply: { reason: "Already answered." },
-      fuzzy_search: { query: "note" },
     };
     const listed = (await client.listTools()).tools;
     expect(listed.map((entry) => entry.name).sort()).toEqual(
@@ -93,6 +92,12 @@ it("runs Core Level 1 tools through Claude permission correlation, MCP and the a
         .filter((name) => name !== "find_tools")
         .sort(),
     );
+    expect(
+      listed
+        .filter((entry) => entry._meta?.["anthropic/alwaysLoad"] !== true)
+        .map((entry) => entry.name)
+        .sort(),
+    ).toEqual(["model_catalog", "read_video"]);
     const ajv = new Ajv({ strict: false });
     for (const declaration of listed) {
       expect(samples[declaration.name], `Add a valid sample for ${declaration.name}`).toBeDefined();
@@ -151,7 +156,6 @@ it("runs Core Level 1 tools through Claude permission correlation, MCP and the a
     await call("patch");
     expect(await fs.readFile(path.join(cwd, "note.txt"), "utf8")).toBe("changed needle\n");
     expect(text(await call("read"))).toContain("changed needle");
-    expect(text(await call("glob"))).toContain("note.txt");
     expect(text(await call("grep"))).toContain("changed needle");
     expect(text(await call("bash"))).toContain("bash content");
     expect(await fs.readFile(path.join(cwd, "shell.txt"), "utf8")).toBe("bash content\n");

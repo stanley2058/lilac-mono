@@ -128,33 +128,6 @@ describe("formatToolArgsForDisplay", () => {
     ).toBe(" foo resource://r1_000000000...");
   });
 
-  it("formats glob as patterns + cwd", () => {
-    expect(
-      formatBuiltinArgs("glob", {
-        patterns: ["a", "b"],
-        cwd: "/c",
-      }),
-    ).toBe(" a,b /c");
-  });
-
-  it("formats fuzzy_search as query + cwd", () => {
-    expect(
-      formatBuiltinArgs("fuzzy_search", {
-        query: "agent runner",
-        cwd: "/repo/apps/core",
-      }),
-    ).toBe(" agent runner /repo/apps/core");
-  });
-
-  it("formats fuzzy_search remote cwd with host initials", () => {
-    expect(
-      formatBuiltinArgs("fuzzy_search", {
-        query: "agent",
-        cwd: "stanley-server:/repo/apps/core",
-      }),
-    ).toBe(" agent @SS:/repo/apps/core");
-  });
-
   it("formats subagent_delegate profile and task", () => {
     const display = formatBuiltinArgs("subagent_delegate", {
       profile: "general",
@@ -179,7 +152,6 @@ describe("formatToolArgsForDisplay", () => {
     expect(formatBuiltinArgs("read", { nope: true })).toBe("");
     expect(formatBuiltinArgs("patch", { nope: true })).toBe("");
     expect(formatBuiltinArgs("edit", { nope: true })).toBe("");
-    expect(formatBuiltinArgs("fuzzy_search", { nope: true })).toBe("");
   });
 
   it("preserves restored built-in argument formatter fallbacks", () => {
@@ -205,7 +177,7 @@ describe("formatToolArgsForDisplay", () => {
       ),
     ).toBe("");
 
-    const args = { pattern: "apps/core/src/surface/native/**/*.ts", cwd: "/workspace/lilac" };
+    const args = { pattern: "surface/native", path: "/workspace/lilac/apps/core/src" };
     const formatNative = (toolName: string, value: unknown) =>
       formatToolArgsForDisplayWithSpecs(
         toolName,
@@ -215,7 +187,7 @@ describe("formatToolArgsForDisplay", () => {
         undefined,
         8192,
       );
-    expect(formatNative("glob", args)).toBe(` ${JSON.stringify(args)}`);
+    expect(formatNative("grep", args)).toBe(` ${JSON.stringify(args)}`);
     expect(formatNative("plugin_without_formatter", args)).toBe(` ${JSON.stringify(args)}`);
     expect(formatNative("read", { filePath: "a".repeat(9000) })).toHaveLength(8193);
   });

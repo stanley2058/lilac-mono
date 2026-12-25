@@ -3,16 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { FileSystem, type FsBackend, type GlobResult } from "../src/index";
-
-const backends = ["node-rg", "fff"] satisfies readonly FsBackend[];
-
-function makeFs(root: string, backend: FsBackend): FileSystem {
-  return new FileSystem(root, {
-    fsBackend: backend,
-    fffCacheDir: `${root}-fff-cache-${backend}`,
-  });
-}
+import { FileSystem, type GlobResult } from "../src/index";
 
 function expectDefaultPaths(result: GlobResult, expected: readonly string[]): void {
   expect(result.error).toBeUndefined();
@@ -40,88 +31,72 @@ describe("absolute glob patterns", () => {
 
   afterEach(async () => {
     await rm(parentDir, { recursive: true, force: true });
-    for (const backend of backends) {
-      await rm(`${baseDir}-fff-cache-${backend}`, { recursive: true, force: true });
-      await rm(`${parentDir}-fff-cache-${backend}`, { recursive: true, force: true });
-    }
   });
 
   it("matches absolute patterns under the cwd", async () => {
-    for (const backend of backends) {
-      const result = await makeFs(baseDir, backend).glob({
-        patterns: [path.join(baseDir, "*")],
-        mode: "default",
-      });
+    const result = await new FileSystem(baseDir).glob({
+      patterns: [path.join(baseDir, "*")],
+      mode: "default",
+    });
 
-      expectDefaultPaths(result, ["root.txt", "src"]);
-    }
+    expectDefaultPaths(result, ["root.txt", "src"]);
   });
 
   it("matches absolute patterns from a parent cwd", async () => {
-    for (const backend of backends) {
-      const result = await makeFs(parentDir, backend).glob({
-        patterns: [path.join(baseDir, "src", "*.ts")],
-        mode: "default",
-      });
+    const result = await new FileSystem(parentDir).glob({
+      patterns: [path.join(baseDir, "src", "*.ts")],
+      mode: "default",
+    });
 
-      expectDefaultPaths(result, ["workspace/src/a.ts", "workspace/src/b.ts"]);
-    }
+    expectDefaultPaths(result, ["workspace/src/a.ts", "workspace/src/b.ts"]);
   });
 
   it("supports exact absolute file patterns", async () => {
-    for (const backend of backends) {
-      const result = await makeFs(baseDir, backend).glob({
-        patterns: [path.join(baseDir, "src", "a.ts")],
-        mode: "default",
-      });
+    const result = await new FileSystem(baseDir).glob({
+      patterns: [path.join(baseDir, "src", "a.ts")],
+      mode: "default",
+    });
 
-      expectDefaultPaths(result, ["src/a.ts"]);
-    }
+    expectDefaultPaths(result, ["src/a.ts"]);
   });
 
   it("supports absolute negated patterns", async () => {
-    for (const backend of backends) {
-      const result = await makeFs(baseDir, backend).glob({
-        patterns: [path.join(baseDir, "src", "*.ts"), `!${path.join(baseDir, "src", "b.ts")}`],
-        mode: "default",
-      });
+    const result = await new FileSystem(baseDir).glob({
+      patterns: [path.join(baseDir, "src", "*.ts"), `!${path.join(baseDir, "src", "b.ts")}`],
+      mode: "default",
+    });
 
-      expectDefaultPaths(result, ["src/a.ts"]);
-    }
+    expectDefaultPaths(result, ["src/a.ts"]);
   });
 
   it("does not descend into an excluded pruned search root", async () => {
-    for (const backend of backends) {
-      const globstarResult = await makeFs(baseDir, backend).glob({
-        patterns: ["src/**/*.ts", "!src"],
-        mode: "default",
-      });
-      const exactResult = await makeFs(baseDir, backend).glob({
-        patterns: ["src/a.ts", "!src"],
-        mode: "default",
-      });
+    const globstarResult = await new FileSystem(baseDir).glob({
+      patterns: ["src/**/*.ts", "!src"],
+      mode: "default",
+    });
+    const exactResult = await new FileSystem(baseDir).glob({
+      patterns: ["src/a.ts", "!src"],
+      mode: "default",
+    });
 
-      expectDefaultPaths(globstarResult, []);
-      expectDefaultPaths(exactResult, []);
-    }
+    expectDefaultPaths(globstarResult, []);
+    expectDefaultPaths(exactResult, []);
   });
 
   it("does not escape the cwd for absolute patterns outside the cwd", async () => {
-    for (const backend of backends) {
-      const result = await makeFs(baseDir, backend).glob({
-        patterns: [path.join(parentDir, "outside.ts")],
-        mode: "default",
-      });
+    const result = await new FileSystem(baseDir).glob({
+      patterns: [path.join(parentDir, "outside.ts")],
+      mode: "default",
+    });
 
-      expectDefaultPaths(result, []);
-    }
+    expectDefaultPaths(result, []);
   });
 
   it("keeps matching directories and symlinks on the native glob path", async () => {
     await mkdir(path.join(baseDir, "src", "generated.ts"));
     await symlink(path.join(baseDir, "src", "a.ts"), path.join(baseDir, "src", "alias.ts"));
 
-    const result = await makeFs(baseDir, "node-rg").glob({
+    const result = await new FileSystem(baseDir).glob({
       patterns: ["**/*.ts"],
       mode: "default",
     });
@@ -129,7 +104,7 @@ describe("absolute glob patterns", () => {
     expectDefaultPaths(result, ["src/a.ts", "src/alias.ts", "src/b.ts", "src/generated.ts"]);
     expect(result.effectiveBackend).toBe("node-rg");
 
-    const rooted = await makeFs(baseDir, "node-rg").glob({
+    const rooted = await new FileSystem(baseDir).glob({
       patterns: ["src/**"],
       mode: "default",
     });
@@ -139,13 +114,13 @@ describe("absolute glob patterns", () => {
   it("skips a broken symlink in detailed native glob results", async () => {
     await symlink(path.join(baseDir, "missing.ts"), path.join(baseDir, "broken.ts"));
 
-    const defaults = await makeFs(baseDir, "node-rg").glob({
+    const defaults = await new FileSystem(baseDir).glob({
       patterns: ["**/*.ts"],
       mode: "default",
     });
     expect(defaults.mode === "default" && defaults.paths).toContain("broken.ts");
 
-    const detailed = await makeFs(baseDir, "node-rg").glob({
+    const detailed = await new FileSystem(baseDir).glob({
       patterns: ["**/*.ts"],
       mode: "detailed",
     });
@@ -174,7 +149,7 @@ describe("absolute glob patterns", () => {
       },
     ];
     for (const { pattern, expected } of cases) {
-      const result = await makeFs(baseDir, "node-rg").glob({
+      const result = await new FileSystem(baseDir).glob({
         patterns: [pattern],
         mode: "default",
       });
@@ -184,7 +159,7 @@ describe("absolute glob patterns", () => {
   });
 
   it("returns native empty results without falling back to the filesystem walker", async () => {
-    const result = await makeFs(baseDir, "node-rg").glob({
+    const result = await new FileSystem(baseDir).glob({
       patterns: ["**/*.missing"],
       mode: "default",
     });
@@ -194,7 +169,7 @@ describe("absolute glob patterns", () => {
   });
 
   it("lists a new file at once, and no longer lists it once it is gone", async () => {
-    const fileSystem = makeFs(baseDir, "fff");
+    const fileSystem = new FileSystem(baseDir);
     const stalePath = path.join(baseDir, "stale.ts");
     await writeFile(stalePath, "export {};\n");
     expectDefaultPaths(await fileSystem.glob({ patterns: ["**/*.ts"], mode: "default" }), [

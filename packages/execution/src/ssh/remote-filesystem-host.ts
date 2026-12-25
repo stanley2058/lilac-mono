@@ -1,14 +1,8 @@
 import {
   FileSystemOperationFailed,
-  getGlobSearchRoots,
   HASHLINE_MAX_LINE_CHARS,
-  matchesAnyGlob,
-  rankFuzzyCandidates,
   RipgrepExecutionFailed,
   type FileSystemHost,
-  type GlobWalkParams,
-  type GlobWalkResult,
-  type HostGlobEntry,
   type RipgrepError,
   type RipgrepResult,
   type SearchBackend,
@@ -20,11 +14,6 @@ import { sshCallRunner } from "./ssh-exec";
 
 /** Cap on one runner response; file contents travel as JSON and base64. */
 const MAX_RESPONSE_CHARS = 128 * 1024 * 1024;
-/** Matches the local `fzf` fallback's scan bounds in `packages/fs/src/search-backend.ts`. */
-const FUZZY_MAX_FILES = 10_000;
-const FUZZY_BUDGET_MS = 10_000;
-/** Bound for listings that Core matches itself, used only for extended glob patterns. */
-const WALK_MAX_ENTRIES = 200_000;
 
 export class RemoteHostUnavailableError extends TaggedError("RemoteHostUnavailableError")<{
   readonly message: string;
@@ -61,25 +50,6 @@ const scanSchema = z.object({
   sourceOffset: z.number(),
   hashlineOverflow: z.object({ line: z.number(), length: z.number() }).optional(),
 });
-const entrySchema = z.object({ path: z.string(), type: fileTypeSchema, size: z.number() });
-const globSchema = z
-  .object({
-    paths: z.array(z.string()),
-    entries: z.array(entrySchema).optional(),
-    truncated: z.boolean(),
-  })
-  .nullable();
-const walkSchema = z.object({
-  entries: z.array(
-    z.object({
-      path: z.string(),
-      isDirectory: z.boolean(),
-      type: fileTypeSchema.optional(),
-      size: z.number().optional(),
-    }),
-  ),
-  truncated: z.boolean(),
-});
 const grepSchema = z.object({
   matches: z.array(
     z.object({
@@ -94,13 +64,6 @@ const grepSchema = z.object({
   ),
   truncated: z.boolean(),
 });
-const fuzzySchema = z
-  .object({
-    files: z.array(z.object({ path: z.string(), size: z.number() })),
-    truncated: z.boolean(),
-  })
-  .nullable();
-
 type RemoteEnv = {
   readonly home: string;
   readonly denyPaths: ReadonlyMap<string, readonly string[]>;
@@ -208,40 +171,6 @@ function decodeBase64(value: string): Uint8Array {
 
 function remoteSearchBackend(context: CallContext): SearchBackend {
   return {
-    async glob(options) {
-      const globbed = await call(
-        context,
-        "glob",
-        {
-          op: "glob",
-          cwd: options.cwd,
-          patterns: [...options.patterns],
-          maxEntries: options.maxEntries,
-          denyPaths: [...options.denyPaths],
-          dangerouslyAllow: options.dangerouslyAllow,
-          withStats: options.withStats,
-        },
-        globSchema,
-      );
-      const value = globbed.unwrapOr(null);
-      if (!value) return null;
-      // globset and Node's matcher can disagree, so keep only what Node's matcher accepts.
-      const includes = options.patterns.filter((pattern) => pattern && !pattern.startsWith("!"));
-      const excludes = options.patterns
-        .filter((pattern) => pattern.startsWith("!"))
-        .map((pattern) => pattern.slice(1));
-      const accepts = (entryPath: string) =>
-        matchesAnyGlob(entryPath, includes) && !isExcludedPath(entryPath, excludes);
-      const entries: HostGlobEntry[] | undefined = value.entries?.filter((entry) =>
-        accepts(entry.path),
-      );
-      return {
-        paths: entries ? entries.map((entry) => entry.path) : value.paths.filter(accepts),
-        entries,
-        truncated: value.truncated,
-        effectiveBackend: "native",
-      };
-    },
     async grep(options) {
       const grepped = await call(
         context,
@@ -264,75 +193,6 @@ function remoteSearchBackend(context: CallContext): SearchBackend {
       });
     },
   };
-}
-
-function isExcludedPath(entryPath: string, excludes: readonly string[]): boolean {
-  let candidate = entryPath;
-  while (candidate.length > 0) {
-    if (matchesAnyGlob(candidate, excludes)) return true;
-    const separator = candidate.lastIndexOf("/");
-    if (separator === -1) return false;
-    candidate = candidate.slice(0, separator);
-  }
-  return false;
-}
-
-/** Matches a remote listing the way `collectLocalGlobMatches` matches a local walk. */
-async function remoteGlobWalk(
-  context: CallContext,
-  params: GlobWalkParams,
-  roots: readonly string[],
-): Promise<ResultType<GlobWalkResult, FileSystemOperationFailed>> {
-  const listed = await call(
-    context,
-    "walk",
-    {
-      op: "walk",
-      base: params.resolvedBaseDir,
-      roots: [...roots],
-      denyPaths: [...params.denyPaths],
-      dangerouslyAllow: params.dangerouslyAllow,
-      maxEntries: WALK_MAX_ENTRIES,
-    },
-    walkSchema,
-  );
-  return listed.map((listing) => {
-    const paths: string[] = [];
-    const entries: HostGlobEntry[] = [];
-    const pruned = new Set<string>();
-    let truncated = false;
-    const underPruned = (entryPath: string) => {
-      let parent = entryPath;
-      while (parent.includes("/")) {
-        parent = parent.slice(0, parent.lastIndexOf("/"));
-        if (pruned.has(parent)) return true;
-      }
-      return false;
-    };
-    for (const entry of listing.entries) {
-      if (truncated) break;
-      if (underPruned(entry.path)) {
-        if (entry.isDirectory) pruned.add(entry.path);
-        continue;
-      }
-      if (matchesAnyGlob(entry.path, params.excludes)) {
-        if (entry.isDirectory) pruned.add(entry.path);
-        continue;
-      }
-      if (!matchesAnyGlob(entry.path, params.includes)) continue;
-      const count = params.withStats ? entries.length : paths.length;
-      if (count >= params.maxEntries) {
-        truncated = true;
-        break;
-      }
-      if (!params.withStats) {
-        paths.push(entry.path);
-      } else if (entry.type !== undefined && entry.size !== undefined) {
-        entries.push({ path: entry.path, type: entry.type, size: entry.size });
-      }
-    }
-    return { paths, entries, truncated: truncated || listing.truncated };
-  });
 }
 
 /**
@@ -424,32 +284,5 @@ function remoteHost(context: CallContext, env: RemoteEnv): FileSystemHost {
         result.map(() => undefined),
       ),
     search: remoteSearchBackend(context),
-    globWalk: (params) => remoteGlobWalk(context, params, getGlobSearchRoots(params.includes)),
-    fffSearch: async () => null,
-    fzfSearch: async (params) => {
-      const walked = await call(
-        context,
-        "fuzzy search",
-        {
-          op: "fuzzy_candidates",
-          cwd: params.cwd,
-          denyPaths: [...params.denyPaths],
-          dangerouslyAllow: params.dangerouslyAllow,
-          maxFiles: FUZZY_MAX_FILES,
-          budgetMs: FUZZY_BUDGET_MS,
-        },
-        fuzzySchema,
-      );
-      const candidates = walked.unwrapOr(null);
-      if (!candidates) return null;
-      const sizes = new Map(candidates.files.map((file) => [file.path, file.size]));
-      return await rankFuzzyCandidates({
-        files: candidates.files.map((file) => file.path),
-        query: params.query,
-        maxResults: params.maxResults,
-        scanTruncated: candidates.truncated,
-        sizeOf: async (candidate) => sizes.get(candidate) ?? null,
-      });
-    },
   };
 }

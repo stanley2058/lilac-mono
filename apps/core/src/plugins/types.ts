@@ -66,6 +66,7 @@ export type CoreToolPluginRuntime = {
 
 const BOUNDED_BUILTIN_OUTPUT = Symbol("bounded-builtin-output");
 const AGGREGATE_OUTPUT_BUDGET_EXEMPT = Symbol("aggregate-output-budget-exempt");
+const DEFERRED_TOOL_SUMMARY = Symbol("deferred-tool-summary");
 
 export type CoreLevel1ToolSpec = Level1ToolSpec<
   CoreToolPluginRuntime,
@@ -73,6 +74,7 @@ export type CoreLevel1ToolSpec = Level1ToolSpec<
 > & {
   [BOUNDED_BUILTIN_OUTPUT]?: true;
   [AGGREGATE_OUTPUT_BUDGET_EXEMPT]?: true;
+  [DEFERRED_TOOL_SUMMARY]?: string;
 };
 
 export function markBoundedBuiltinOutput<Spec extends CoreLevel1ToolSpec>(spec: Spec): Spec {
@@ -89,6 +91,15 @@ export function markAggregateOutputBudgetExempt<Spec extends CoreLevel1ToolSpec>
 
 export function isAggregateOutputBudgetExempt(spec: CoreLevel1ToolSpec): boolean {
   return spec[AGGREGATE_OUTPUT_BUDGET_EXEMPT] === true;
+}
+
+/** `find_tools` lists the tool with this one-line summary until the agent loads its definition. */
+export function markDeferred<Spec extends CoreLevel1ToolSpec>(summary: string, spec: Spec): Spec {
+  return { ...spec, [DEFERRED_TOOL_SUMMARY]: summary };
+}
+
+export function deferredToolSummary(spec: CoreLevel1ToolSpec): string | undefined {
+  return spec[DEFERRED_TOOL_SUMMARY];
 }
 
 export type CoreToolPlugin = LilacToolPlugin<

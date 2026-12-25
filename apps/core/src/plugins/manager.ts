@@ -40,12 +40,14 @@ import {
   type CatalogNamespaceSummary,
   type CatalogToolCandidate,
   type CatalogToolEntry,
+  type DeferredBuiltinSummary,
   type UnifiedToolCatalogInvalid,
 } from "./tool-catalog";
 import {
   assignCatalogToolNames,
   baseCatalogToolName,
   catalogToolStableId,
+  type CatalogToolIdentity,
 } from "@stanley2058/lilac-mcp/catalog-identity";
 import {
   createMcpBinaryResultMaterializer,
@@ -54,6 +56,7 @@ import {
 } from "@stanley2058/lilac-mcp/binary-result-materializer";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
+  deferredToolSummary,
   hasBoundedBuiltinOutput,
   isAggregateOutputBudgetExempt,
   type CoreLevel1ToolSpec,
@@ -111,6 +114,10 @@ function isMcpStructurallyAllowed(params: {
   );
 }
 
+function builtinCatalogIdentity(name: string): CatalogToolIdentity {
+  return { source: "builtin", sourceId: "lilac", rawToolName: name };
+}
+
 export type BuildLevel1ToolsetParams = {
   onMcpImageMaterialized?: McpBinaryResultMaterializerOptions["onImageMaterialized"];
   cwd: string;
@@ -136,7 +143,7 @@ export type BuildLevel1ToolsetParams = {
 export type BuiltLevel1Toolset = {
   mcpDiagnostics?: string;
   release(): Promise<ResultType<void, ToolPluginCleanupError>>;
-  /** Every executable tool, including deferred plugin and MCP tools. */
+  /** Every executable tool, including deferred tools. */
   tools: ToolSet;
   specs: ReadonlyMap<string, CoreLevel1ToolSpec>;
   /** Builtins that may be active before any deferred catalog selection. */
@@ -280,9 +287,9 @@ export function createCoreToolPluginManager(params: {
     const resolvedConfig = await resolveConfig();
 
     const tools: ToolSet = {} as ToolSet;
-    const directTools: ToolSet = {} as ToolSet;
+    const builtinTools: ToolSet = {} as ToolSet;
     const specs = new Map<string, CoreLevel1ToolSpec>();
-    const directSpecs = new Map<string, CoreLevel1ToolSpec>();
+    const builtinSpecsByName = new Map<string, CoreLevel1ToolSpec>();
     const contributionInfo = generation.level1ContributionInfo;
     const level1Capabilities = generation.level1Capabilities;
     const level1Specs = generation.level1;
@@ -347,7 +354,16 @@ export function createCoreToolPluginManager(params: {
           onImageMaterialized: buildParams.onMcpImageMaterialized,
         })
       : undefined;
+    const deferredBuiltins: DeferredBuiltinSummary[] = [];
+    const directToolNames = new Set<string>();
+    for (const spec of builtinSpecs) {
+      const name = nameForSpec(spec);
+      const summary = deferredToolSummary(spec);
+      if (summary === undefined) directToolNames.add(name);
+      else deferredBuiltins.push({ name, summary });
+    }
     const identities = [
+      ...deferredBuiltins.map(({ name }) => builtinCatalogIdentity(name)),
       ...externalSpecs.map((spec) => {
         const contribution = contributionForSpec(spec);
         const specName = nameForSpec(spec);
@@ -359,11 +375,11 @@ export function createCoreToolPluginManager(params: {
       }),
       ...allMcpTools.map((entry) => entry.identity),
     ];
-    const directToolNames = new Set(builtinSpecs.map(nameForSpec));
     const reservedNames = new Set(
       level1Specs.filter((spec) => contributionForSpec(spec).source === "builtin").map(nameForSpec),
     );
     reservedNames.add("find_tools");
+    for (const { name } of deferredBuiltins) reservedNames.delete(name);
     const nameAssignment = assignCatalogToolNames(identities, reservedNames);
     if (nameAssignment.collisions.length > 0) {
       return Result.err(
@@ -436,7 +452,7 @@ export function createCoreToolPluginManager(params: {
     for (const spec of builtinSpecs) {
       const specName = nameForSpec(spec);
       specs.set(specName, spec);
-      directSpecs.set(specName, spec);
+      builtinSpecsByName.set(specName, spec);
     }
     for (const spec of externalSpecs) {
       const contribution = contributionForSpec(spec);
@@ -459,8 +475,8 @@ export function createCoreToolPluginManager(params: {
 
     const buildContext = {
       ...runContext,
-      getTools: () => directTools,
-      getLevel1ToolSpecs: () => directSpecs,
+      getTools: () => builtinTools,
+      getLevel1ToolSpecs: () => builtinSpecsByName,
       resolveEditTargets: async <TArgs>(
         spec: CoreLevel1ToolSpec,
         args: TArgs,
@@ -480,6 +496,7 @@ export function createCoreToolPluginManager(params: {
       reportToolStatus: buildParams.reportToolStatus,
     };
 
+    const candidates: CatalogToolCandidate[] = [];
     for (const spec of builtinSpecs) {
       const contribution = contributionForSpec(spec);
       const specName = nameForSpec(spec);
@@ -494,11 +511,24 @@ export function createCoreToolPluginManager(params: {
         return Result.err(pluginOperationFailure("level1.createTool", executable.error));
       }
       const executableValue = adaptToolResultToHost(executable);
-      assignOpaqueTool(tools, specName, executableValue);
-      assignOpaqueTool(directTools, specName, executableValue);
+      assignOpaqueTool(builtinTools, specName, executableValue);
+      if (deferredToolSummary(spec) === undefined) {
+        assignOpaqueTool(tools, specName, executableValue);
+        continue;
+      }
+      const metadata = decodeLevel1ExecutableMetadata(contribution.pluginId, executableValue);
+      if (metadata.isErr()) {
+        return Result.err(pluginOperationFailure("level1.executableMetadata", metadata.error));
+      }
+      candidates.push({
+        identity: builtinCatalogIdentity(specName),
+        ...(metadata.value.description === undefined
+          ? {}
+          : { description: metadata.value.description }),
+        tool: executableValue,
+      });
     }
 
-    const candidates: CatalogToolCandidate[] = [];
     for (const spec of externalSpecs) {
       const contribution = contributionForSpec(spec);
       const specName = nameForSpec(spec);
@@ -575,6 +605,7 @@ export function createCoreToolPluginManager(params: {
       directToolNames.add("find_tools");
       const searchTool = createPortableToolSearch({
         catalog: catalog.entries,
+        builtinSummaries: deferredBuiltins,
         namespaceSummaries: mcpNamespaceSummaries,
         onSelectCatalogIds: buildParams.onSelectCatalogIds,
       });

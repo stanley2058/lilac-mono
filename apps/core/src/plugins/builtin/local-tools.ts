@@ -36,8 +36,6 @@ import {
   formatApplyPatchToolArgs,
   formatBashToolArgs,
   formatEditFileToolArgs,
-  formatFuzzySearchToolArgs,
-  formatGlobToolArgs,
   formatGrepToolArgs,
   formatReadFileToolArgs,
   formatSubagentDelegateToolArgs,
@@ -45,7 +43,7 @@ import {
 import { defineLevel1Tool } from "./define-level1-tool";
 import { resolveBackgroundJobModes } from "./job";
 import { LOCAL_TOOLS_PLUGIN_ID } from "./plugin-ids";
-import { type CoreLevel1ToolSpec, type CoreToolPlugin } from "../types";
+import { markDeferred, type CoreLevel1ToolSpec, type CoreToolPlugin } from "../types";
 import { isWebFetchAllowedForNativeProfile } from "@stanley2058/lilac-plugin-runtime/profile-authority";
 
 type CoreToolBuildContext = Parameters<CoreLevel1ToolSpec["createTool"]>[0];
@@ -124,7 +122,6 @@ function getFsTools(context: CoreToolBuildContext): ReturnType<typeof fsTool> {
     experimentalHashlineEdit:
       context.editingToolMode === "edit_file" &&
       context.runtime.config?.tools.editFile.hashline === true,
-    fsBackend: context.runtime.config?.tools.fsBackend,
     readFileDirectImageSupported: directMediaSupport.image,
     readFileDirectPdfSupported: directMediaSupport.pdf,
     readFileDirectAudioSupported: directMediaSupport.audio,
@@ -167,10 +164,7 @@ function getFsTools(context: CoreToolBuildContext): ReturnType<typeof fsTool> {
   return tools;
 }
 
-function getFsReadOnlyTool(
-  name: "read" | "glob" | "grep" | "fuzzy_search",
-  context: CoreToolBuildContext,
-): unknown {
+function getFsReadOnlyTool(name: "read" | "grep", context: CoreToolBuildContext): unknown {
   const tools = getFsTools(context);
   return tools[name];
 }
@@ -244,35 +238,22 @@ export const BUILTIN_LEVEL1_TOOLS = {
     summarizeFailure: ({ result }) => summarizeReadOrEditFailure(result, "read"),
     createTool: (context) => getFsReadOnlyTool("read", context),
   }),
-  read_video: defineLevel1Tool("bounded-and-aggregate-exempt", {
-    name: "read_video",
-    isEnabled: () => true,
-    formatArgs: formatReadFileToolArgs,
-    summarizeFailure: ({ result }) => summarizeSearchFailure(result, "read_video"),
-    createTool: (context) => getFsTools(context).read_video,
-  }),
-  glob: defineLevel1Tool("generic", {
-    name: "glob",
-    isEnabled: (context) => context.requestContext?.safetyMode !== "restricted",
-    formatArgs: formatGlobToolArgs,
-    summarizeFailure: ({ result }) => summarizeSearchFailure(result, "glob"),
-    createTool: (context) => getFsReadOnlyTool("glob", context),
-  }),
+  read_video: markDeferred(
+    "watch or listen to a video file or resource",
+    defineLevel1Tool("bounded-and-aggregate-exempt", {
+      name: "read_video",
+      isEnabled: () => true,
+      formatArgs: formatReadFileToolArgs,
+      summarizeFailure: ({ result }) => summarizeSearchFailure(result, "read_video"),
+      createTool: (context) => getFsTools(context).read_video,
+    }),
+  ),
   grep: defineLevel1Tool("bounded-and-aggregate-exempt", {
     name: "grep",
     isEnabled: (context) => context.requestContext?.safetyMode !== "restricted",
     formatArgs: formatGrepToolArgs,
     summarizeFailure: ({ result }) => summarizeSearchFailure(result, "grep"),
     createTool: (context) => getFsReadOnlyTool("grep", context),
-  }),
-  fuzzy_search: defineLevel1Tool("generic", {
-    name: "fuzzy_search",
-    isEnabled: (context) =>
-      context.runtime.config?.tools.fsBackend === "fff" &&
-      context.requestContext?.safetyMode !== "restricted",
-    formatArgs: formatFuzzySearchToolArgs,
-    summarizeFailure: ({ result }) => summarizeSearchFailure(result, "fuzzy_search"),
-    createTool: (context) => getFsReadOnlyTool("fuzzy_search", context),
   }),
   edit: defineLevel1Tool("bounded", {
     name: "edit",
@@ -292,54 +273,62 @@ export const BUILTIN_LEVEL1_TOOLS = {
     summarizeFailure: ({ result }) => summarizeApplyPatchFailure(result),
     createTool: (context) => getApplyPatchTool(context),
   }),
-  model_catalog: defineLevel1Tool("bounded", {
-    name: "model_catalog",
-    isEnabled: ({ runtime }) => runtime.config?.configVersion === 3,
-    formatArgs: () => "model catalog",
-    summarizeFailure: ({ result }) => summarizeSearchFailure(result, "model_catalog"),
-    createTool: ({ runtime }) =>
-      tool({
-        description:
-          "List or inspect models for subagent_delegate and orchestrate (page size 20; use offset when omittedModels > 0). Exact model lookup returns reasoning levels, defaults, and agentOptions schema (check provider docs if unclear). Any listed model is delegable.",
-        inputSchema: z.object({
-          provider: z.string().optional().describe("Filter by provider ID."),
-          search: z.string().optional().describe("Substring match on ID/label."),
-          model: z
-            .string()
-            .optional()
-            .describe("Exact alias or provider/model; includes defaults and agentOptions."),
-          offset: z.number().int().min(0).default(0).describe("Pagination offset (page size 20)."),
+  model_catalog: markDeferred(
+    "list models, reasoning levels, and provider options for subagents",
+    defineLevel1Tool("bounded", {
+      name: "model_catalog",
+      isEnabled: ({ runtime }) => runtime.config?.configVersion === 3,
+      formatArgs: () => "model catalog",
+      summarizeFailure: ({ result }) => summarizeSearchFailure(result, "model_catalog"),
+      createTool: ({ runtime }) =>
+        tool({
+          description:
+            "List or inspect models for subagent_delegate and orchestrate (page size 20; use offset when omittedModels > 0). Exact model lookup returns reasoning levels, defaults, and agentOptions schema (check provider docs if unclear). Any listed model is delegable.",
+          inputSchema: z.object({
+            provider: z.string().optional().describe("Filter by provider ID."),
+            search: z.string().optional().describe("Substring match on ID/label."),
+            model: z
+              .string()
+              .optional()
+              .describe("Exact alias or provider/model; includes defaults and agentOptions."),
+            offset: z
+              .number()
+              .int()
+              .min(0)
+              .default(0)
+              .describe("Pagination offset (page size 20)."),
+          }),
+          execute: async (input) => {
+            const config = runtime.config;
+            if (!config) return { providers: [], models: [], omittedModels: 0 };
+            const registry = await modelCatalogCache.read();
+            const search = input.search?.toLowerCase();
+            const models = projectModelCatalog(config, registry)
+              .filter(
+                (entry) =>
+                  (!input.provider || entry.provider === input.provider) &&
+                  (!input.model || entry.id === input.model) &&
+                  (!search || `${entry.id} ${entry.label}`.toLowerCase().includes(search)),
+              )
+              .sort((a, b) => Number(a.legacy) - Number(b.legacy) || a.id.localeCompare(b.id));
+            return {
+              providers: configuredCatalogProviders(config),
+              models: models.slice(input.offset, input.offset + 20).map((entry) => ({
+                ...entry,
+                ...(input.model
+                  ? {
+                      defaults: modelRuleDefaults(config, `${entry.provider}/${entry.model}`),
+                      aliasOptions: config.models.def[entry.id]?.options,
+                      agentOptions: agentProviderOptionSchema(entry.provider)?.schema ?? null,
+                    }
+                  : {}),
+              })),
+              omittedModels: Math.max(0, models.length - input.offset - 20),
+            };
+          },
         }),
-        execute: async (input) => {
-          const config = runtime.config;
-          if (!config) return { providers: [], models: [], omittedModels: 0 };
-          const registry = await modelCatalogCache.read();
-          const search = input.search?.toLowerCase();
-          const models = projectModelCatalog(config, registry)
-            .filter(
-              (entry) =>
-                (!input.provider || entry.provider === input.provider) &&
-                (!input.model || entry.id === input.model) &&
-                (!search || `${entry.id} ${entry.label}`.toLowerCase().includes(search)),
-            )
-            .sort((a, b) => Number(a.legacy) - Number(b.legacy) || a.id.localeCompare(b.id));
-          return {
-            providers: configuredCatalogProviders(config),
-            models: models.slice(input.offset, input.offset + 20).map((entry) => ({
-              ...entry,
-              ...(input.model
-                ? {
-                    defaults: modelRuleDefaults(config, `${entry.provider}/${entry.model}`),
-                    aliasOptions: config.models.def[entry.id]?.options,
-                    agentOptions: agentProviderOptionSchema(entry.provider)?.schema ?? null,
-                  }
-                : {}),
-            })),
-            omittedModels: Math.max(0, models.length - input.offset - 20),
-          };
-        },
-      }),
-  }),
+    }),
+  ),
   subagent_delegate: defineLevel1Tool("bounded", {
     name: "subagent_delegate",
     isEnabled: ({ runtime, subagentConfig, subagentDepth, requestContext }) =>

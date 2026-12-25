@@ -45,7 +45,6 @@ Use this map to find Lilac's own files and state under `DATA_DIR`. In the stock 
 | `discord-search.db`, `discovery.db` | Search and discovery indexes | `packages/utils/core-config.ts` |
 | `blobs/` | Core-managed bytes for the local blob store; `blobStorage` can move it | `apps/core/src/runtime/create-core-blob-store.ts` |
 | `tool-results/` | Overflow artifacts from large tool results | `apps/core/src/runtime/create-core-runtime.ts` |
-| `.cache/` | Rebuildable caches such as the `fff` file index | `packages/execution/src/fs/fs.ts` |
 
 Inspect databases read-only. Open one only when the request puts its contents in scope, and prefer
 existing Level 2 callables or the `tools` CLI when they answer the question.

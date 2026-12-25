@@ -111,7 +111,7 @@ describe("createDiscordContextReportProvider", () => {
     expect(report.status).toBe("ok");
     if (report.status === "error") throw report.error;
     expect(report.value.text).toContain("2 active");
-    expect(report.value.text).toContain("Catalog: 1 plugin · 1 MCP, loaded on demand");
+    expect(report.value.text).toContain("Catalog: 0 built-in · 1 plugin · 1 MCP, loaded on demand");
     expect(report.value.text).toContain("Active tool schemas");
     expect(report.value.text).toContain("128k tokens");
     expect(report.value.text).toContain("Unusable space          25.6k  20.0%");

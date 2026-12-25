@@ -11,11 +11,8 @@ import {
   READ_ERROR_CODES,
   expandTilde,
   grepText,
-  type EffectiveFuzzySearchBackend,
   type EffectiveSearchBackend,
   type FileEdit,
-  type FsBackend,
-  type FuzzySearchResult,
   type GrepMode,
   type ReadFileBytesResult,
   type ReadFileStart,
@@ -31,8 +28,6 @@ import {
   createEditFileInputSchema,
   createGrepInputSchema,
   createReadFileInputSchema,
-  fuzzySearchInputSchema,
-  globInputSchema,
 } from "@stanley2058/lilac-coding-tools/schemas";
 import { fileTypeFromBuffer } from "file-type";
 import { createHash } from "node:crypto";
@@ -70,9 +65,7 @@ import {
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { parseSshCwdTarget } from "../ssh/ssh-cwd";
 import {
-  remoteFuzzySearch,
   remoteGrep,
-  remoteGlob,
   remoteEditFile,
   remoteReadFileBytes,
   remoteReadTextFile,
@@ -89,7 +82,6 @@ const warningZod = z.object({
   actualLength: z.number(),
 });
 
-const FFF_CACHE_DIR = path.join(env.dataDir, ".cache", "fff");
 const RESOURCE_URI_PREFIX = "resource://";
 const REDACTED_RESOURCE_LOG_PATH = "resource://[redacted]";
 
@@ -130,66 +122,6 @@ function resolveRemoteDenyPaths(dangerouslyAllow?: boolean): readonly string[] {
 type ReadFileInput = Omit<z.infer<ReturnType<typeof createReadFileInputSchema>>, "format"> & {
   format?: "raw" | "numbered" | "hashline";
 };
-
-const globEntryTypeSchema = z.enum([
-  "symlink",
-  "file",
-  "directory",
-  "socket",
-  "block_device",
-  "character_device",
-  "fifo",
-  "unknown",
-]);
-
-type GlobInput = z.infer<typeof globInputSchema>;
-
-const globOutputZod = z.discriminatedUnion("mode", [
-  z.object({
-    mode: z.literal("default"),
-    truncated: z.boolean(),
-    paths: z.array(z.string()),
-    error: z.string().optional(),
-    truncationHint: z.string().optional(),
-  }),
-  z.object({
-    mode: z.literal("detailed"),
-    truncated: z.boolean(),
-    entries: z.array(
-      z.object({
-        path: z.string(),
-        type: globEntryTypeSchema,
-        size: z.number(),
-      }),
-    ),
-    error: z.string().optional(),
-    truncationHint: z.string().optional(),
-  }),
-]);
-
-type GlobOutput = z.infer<typeof globOutputZod>;
-
-type FuzzySearchInput = z.infer<typeof fuzzySearchInputSchema>;
-
-const fuzzySearchOutputZod = z.object({
-  results: z.array(
-    z.object({
-      path: z.string(),
-      fileName: z.string(),
-      size: z.number(),
-      gitStatus: z.string(),
-      score: z.number().optional(),
-      matchType: z.string().optional(),
-    }),
-  ),
-  totalMatched: z.number(),
-  totalFiles: z.number(),
-  truncated: z.boolean(),
-  error: z.string().optional(),
-  truncationHint: z.string().optional(),
-});
-
-type FuzzySearchOutput = z.infer<typeof fuzzySearchOutputZod>;
 
 type GrepInput = Omit<z.infer<ReturnType<typeof createGrepInputSchema>>, "mode"> & {
   mode?: GrepMode;
@@ -293,11 +225,6 @@ const editFileOutputZod = z.union([
 
 type EditFileOutput = z.infer<typeof editFileOutputZod>;
 
-function countGlobItems(output: GlobOutput): number {
-  if (output.mode === "default") return output.paths.length;
-  return output.entries.length;
-}
-
 function countGrepItems(output: GrepOutput): number {
   return output.results.length;
 }
@@ -314,27 +241,11 @@ function grepFailure(mode: GrepMode, error: string): GrepOutput {
 }
 
 type SearchBackendMetadata = { effectiveBackend?: EffectiveSearchBackend };
-type FuzzySearchBackendMetadata = { effectiveBackend?: EffectiveFuzzySearchBackend };
-
-function stripGlobMetadata(output: GlobOutput & SearchBackendMetadata): GlobOutput {
-  const { effectiveBackend: _effectiveBackend, ...rest } = output;
-  return rest;
-}
-
-function stripFuzzySearchMetadata(
-  output: FuzzySearchOutput & FuzzySearchBackendMetadata,
-): FuzzySearchOutput {
-  const { effectiveBackend: _effectiveBackend, ...rest } = output;
-  return rest;
-}
 
 function stripGrepMetadata(output: GrepOutput & SearchBackendMetadata): GrepOutput {
   const { effectiveBackend: _effectiveBackend, ...rest } = output;
   return rest;
 }
-
-const SEARCH_TRUNCATION_HINT =
-  "Search output reached the serialized-size limit. Narrow the query or inspect source files with read.";
 
 function buildInlineMediaLimitMessage(params: {
   filename: string;
@@ -348,140 +259,8 @@ function buildInlineMediaLimitMessage(params: {
   return `Cannot inline '${params.filename}' (${params.mimeType}): it exceeds the ${params.maxBytes}-byte media limit${params.detail ? ` (${params.detail})` : ""}. ${guidance}`;
 }
 
-function truncateUnicodeString(
-  value: string,
-  maxCharacters: number,
-  preservePrefixWhenTiny = false,
-): string {
-  const characters = Array.from(value);
-  if (characters.length <= maxCharacters) return value;
-
-  const marker = "...[truncated]";
-  if (maxCharacters <= marker.length) {
-    return preservePrefixWhenTiny
-      ? characters.slice(0, maxCharacters).join("")
-      : marker.slice(0, maxCharacters);
-  }
-  return `${characters.slice(0, maxCharacters - marker.length).join("")}${marker}`;
-}
-
-type BoundedSearchOutput = GlobOutput | FuzzySearchOutput | GrepOutput;
-type BoundedSearchEntry =
-  | string
-  | Extract<GlobOutput, { mode: "detailed" }>["entries"][number]
-  | FuzzySearchOutput["results"][number]
-  | GrepOutput["results"][number];
-
-function truncateSearchEntryStrings(
-  value: BoundedSearchEntry,
-  maxStringCharacters: number,
-): BoundedSearchEntry {
-  if (typeof value === "string") return truncateUnicodeString(value, maxStringCharacters);
-
-  const entries = Object.entries(value).map(([key, item]) => {
-    if (typeof item === "string") return [key, truncateUnicodeString(item, maxStringCharacters)];
-    if (Array.isArray(item)) {
-      return [
-        key,
-        item.map((submatch) => ({
-          ...submatch,
-          match: truncateUnicodeString(submatch.match, maxStringCharacters),
-        })),
-      ];
-    }
-    return [key, item];
-  });
-  return Object.fromEntries(entries) as BoundedSearchEntry;
-}
-
-function searchEntries(
-  output: BoundedSearchOutput,
-  entriesKey: "paths" | "entries" | "results",
-): BoundedSearchEntry[] {
-  if (entriesKey === "paths" && "paths" in output) return output.paths;
-  if (entriesKey === "entries" && "entries" in output) return output.entries;
-  if (entriesKey === "results" && "results" in output) return output.results;
-  return [];
-}
-
-function removeSearchDiagnostics(output: BoundedSearchOutput): void {
-  if ("warnings" in output) delete output.warnings;
-  if ("degradedFromHashline" in output) delete output.degradedFromHashline;
-}
-
-function hasSearchFailure(output: BoundedSearchOutput): boolean {
+function hasSearchFailure(output: GrepOutput): boolean {
   return typeof output.error === "string";
-}
-
-function boundSearchOutput<T extends BoundedSearchOutput>(
-  output: T,
-  entriesKey: "paths" | "entries" | "results",
-  maxBytes: number,
-): T {
-  const effectiveConfiguredMaxBytes = Math.max(2, maxBytes);
-  const serializedBytes = (value: BoundedSearchOutput) =>
-    Buffer.byteLength(JSON.stringify(value), "utf8");
-  if (serializedBytes(output) <= effectiveConfiguredMaxBytes) return output;
-
-  const next = structuredClone(output);
-  next.truncated = true;
-  next.truncationHint = SEARCH_TRUNCATION_HINT;
-  const entries = searchEntries(next, entriesKey);
-  const minimum = structuredClone(next);
-  searchEntries(minimum, entriesKey).splice(0);
-  removeSearchDiagnostics(minimum);
-  if (typeof minimum.error === "string") {
-    minimum.error = truncateUnicodeString(minimum.error, 160, true);
-  }
-  const effectiveMaxBytes = Math.max(effectiveConfiguredMaxBytes, serializedBytes(minimum));
-
-  while (entries.length > 1 && serializedBytes(next) > effectiveMaxBytes) entries.pop();
-
-  let maxStringCharacters = Math.max(1, Math.floor(effectiveMaxBytes / 4));
-  while (entries.length === 1 && serializedBytes(next) > effectiveMaxBytes) {
-    entries[0] = truncateSearchEntryStrings(entries[0]!, maxStringCharacters);
-    if (maxStringCharacters === 1) {
-      entries.pop();
-      break;
-    }
-    maxStringCharacters = Math.max(1, Math.floor(maxStringCharacters / 2));
-  }
-
-  if (serializedBytes(next) <= effectiveMaxBytes) return next;
-
-  // Error results should continue to communicate failure, even when their details are bounded.
-  const originalError = next.error;
-  removeSearchDiagnostics(next);
-
-  if (originalError !== undefined && serializedBytes(next) > effectiveMaxBytes) {
-    const errorCharacters = Array.from(originalError).length;
-    let low = 1;
-    let high = errorCharacters;
-    let best = "Error";
-
-    next.error = best;
-    while (low <= high) {
-      const middle = Math.floor((low + high) / 2);
-      const candidate = truncateUnicodeString(originalError, middle, true);
-      next.error = candidate;
-      if (serializedBytes(next) <= effectiveMaxBytes) {
-        best = candidate;
-        low = middle + 1;
-      } else {
-        high = middle - 1;
-      }
-    }
-    next.error = best;
-  }
-
-  if (serializedBytes(next) > effectiveMaxBytes) entries.splice(0);
-  if (serializedBytes(next) > effectiveMaxBytes && originalError !== undefined) {
-    next.error = "Error";
-  }
-
-  if (serializedBytes(next) > effectiveMaxBytes) return minimum;
-
-  return next;
 }
 
 const instructionFieldsZod = z.object({
@@ -812,7 +591,6 @@ export function fsTool(
   opts?: {
     includeEditFile?: boolean;
     experimentalHashlineEdit?: boolean;
-    fsBackend?: FsBackend;
     readFileDirectImageSupported?: boolean;
     readFileDirectPdfSupported?: boolean;
     readFileDirectAudioSupported?: boolean;
@@ -838,7 +616,6 @@ export function fsTool(
   });
   const includeEditFile = opts?.includeEditFile ?? false;
   const hashlineEnabled = opts?.experimentalHashlineEdit === true;
-  const fsBackend = opts?.fsBackend ?? "node-rg";
   const readFileDirectImageSupported = opts?.readFileDirectImageSupported === true;
   const readFileDirectPdfSupported = opts?.readFileDirectPdfSupported === true;
   const readFileDirectAudioSupported = opts?.readFileDirectAudioSupported === true;
@@ -906,12 +683,7 @@ export function fsTool(
     ...DEFAULT_FS_DENY_PATHS,
     ...(opts?.denyPaths ?? []),
   ];
-  const fileSystem = new FileSystem(cwd, {
-    denyPaths,
-    fsBackend,
-    fffCacheDir: FFF_CACHE_DIR,
-    fuzzySearchFallback: "fzf",
-  });
+  const fileSystem = new FileSystem(cwd, { denyPaths });
 
   const inlineMediaExts: ReadonlyMap<string, InlineMediaKind> = new Map([
     [".aac", "audio"],
@@ -1955,152 +1727,6 @@ export function fsTool(
         };
       },
     }),
-
-    glob: tool({
-      description:
-        "Match paths by glob (supports '!' negation). Includes hidden files, skips .git; file patterns respect .gitignore while directory patterns like 'build/**' list ignored trees.",
-      inputSchema: globInputSchema,
-      outputSchema: globOutputZod,
-      execute: async ({ cwd: opCwd, dangerouslyAllow, ...input }: GlobInput, options) => {
-        const mode = input.mode ?? "default";
-        const cwdTarget = parseSshCwdTarget(opCwd);
-        const remoteDenyPaths = resolveRemoteDenyPaths(dangerouslyAllow);
-
-        logger.info("fs.glob", {
-          patterns: input.patterns,
-          cwd: opCwd,
-          target: cwdTarget.kind,
-          maxEntries: input.maxEntries,
-          mode,
-          dangerouslyAllow: dangerouslyAllow === true,
-        });
-
-        if (cwdTarget.kind === "ssh") {
-          const remoteResult = await remoteGlob({
-            host: cwdTarget.host,
-            cwd: cwdTarget.cwd,
-            patterns: input.patterns,
-            maxEntries: input.maxEntries,
-            mode,
-            denyPaths: remoteDenyPaths,
-            signal: options.abortSignal,
-          });
-          const res = remoteResult.match({
-            ok: (value) => value,
-            err: (error) =>
-              mode === "default"
-                ? { mode, truncated: false, paths: [], error: error.message }
-                : { mode, truncated: false, entries: [], error: error.message },
-          });
-
-          const output = stripGlobMetadata(res);
-          return boundSearchOutput(
-            output,
-            output.mode === "default" ? "paths" : "entries",
-            maxOutputBytes,
-          );
-        }
-
-        const res = await fileSystem.glob({
-          patterns: input.patterns,
-          maxEntries: input.maxEntries,
-          baseDir: opCwd,
-          mode,
-          dangerouslyAllow,
-          signal: options.abortSignal,
-        });
-
-        logger.info("fs.glob done", {
-          entryCount: countGlobItems(res),
-          truncated: res.truncated,
-          failureMessage: res.error,
-          mode: res.mode,
-          effectiveBackend: res.effectiveBackend,
-        });
-
-        const output = stripGlobMetadata(res);
-        return boundSearchOutput(
-          output,
-          output.mode === "default" ? "paths" : "entries",
-          maxOutputBytes,
-        );
-      },
-      toModelOutput: ({ output }): ToolResultOutput =>
-        hasSearchFailure(output)
-          ? { type: "error-json", value: output }
-          : { type: "json", value: output },
-    }),
-
-    ...(fsBackend === "fff"
-      ? {
-          fuzzy_search: tool({
-            description: "Rank files by approximate name or path fragment (not contents).",
-            inputSchema: fuzzySearchInputSchema,
-            outputSchema: fuzzySearchOutputZod,
-            execute: async (
-              { cwd: opCwd, dangerouslyAllow, ...input }: FuzzySearchInput,
-              options,
-            ) => {
-              const cwdTarget = parseSshCwdTarget(opCwd);
-
-              logger.info("fs.fuzzySearch", {
-                query: input.query,
-                cwd: opCwd,
-                target: cwdTarget.kind,
-                maxResults: input.maxResults,
-                dangerouslyAllow: dangerouslyAllow === true,
-              });
-
-              if (cwdTarget.kind === "ssh") {
-                const remoteDenyPaths = resolveRemoteDenyPaths(dangerouslyAllow);
-                const remoteResult = await remoteFuzzySearch({
-                  host: cwdTarget.host,
-                  cwd: cwdTarget.cwd,
-                  input: {
-                    query: input.query,
-                    maxResults: input.maxResults,
-                  },
-                  denyPaths: remoteDenyPaths,
-                  signal: options.abortSignal,
-                });
-                const res = remoteResult.match<FuzzySearchResult>({
-                  ok: (value) => value,
-                  err: (error) => ({
-                    results: [],
-                    totalMatched: 0,
-                    totalFiles: 0,
-                    truncated: false,
-                    error: `remote fuzzy_search unavailable: ${error.message}`,
-                  }),
-                });
-
-                return boundSearchOutput(stripFuzzySearchMetadata(res), "results", maxOutputBytes);
-              }
-
-              const res = await fileSystem.fuzzySearchFiles({
-                query: input.query,
-                maxResults: input.maxResults,
-                baseDir: opCwd,
-                dangerouslyAllow,
-              });
-
-              logger.info("fs.fuzzySearch done", {
-                resultCount: res.results.length,
-                totalMatched: res.totalMatched,
-                truncated: res.truncated,
-                failureMessage: res.error,
-                effectiveBackend: res.effectiveBackend,
-              });
-
-              return boundSearchOutput(stripFuzzySearchMetadata(res), "results", maxOutputBytes);
-            },
-            toModelOutput: ({ output }): ToolResultOutput =>
-              hasSearchFailure(output)
-                ? { type: "error-json", value: output }
-                : { type: "json", value: output },
-          }),
-        }
-      : {}),
 
     grep: tool({
       description:

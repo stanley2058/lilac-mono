@@ -286,6 +286,27 @@ aliases for the old arguments, and stored transcripts keep the old calls as hist
 - The telemetry proxy Worker drops the `context` tool name and its argument keys until it is
   redeployed.
 
+### Retired search tools and tools loaded on demand
+
+The Level 1 `glob` and `fuzzy_search` tools are gone. Agents list files with `rg --files` or `fd` in
+Bash. `orchestrate`, `read_video`, and `model_catalog` stay available, but agents load them through
+`find_tools`, which lists them. With the `claude-code` provider, Claude Code's own `ToolSearch` finds and
+loads them instead.
+
+- `tools.fsBackend` is still accepted and has no effect. `grep` always uses ripgrep.
+- A custom subagent profile that lists `glob` or `fuzzy_search` still loads and ignores those names. If
+  the profile has no Bash, it can no longer list files by name.
+- Existing conversations start with the three deferred tools unloaded, even if they called one before.
+  A tool loaded with `find_tools` stays loaded in later turns of that conversation.
+- An OpenAI `allowedTools` option with `mode: required` that names only deferred tools can't be satisfied
+  on the first request. Remove such options before upgrading.
+- The SSH remote runner no longer accepts the `glob`, `walk`, and `fuzzy_candidates` operations. Core
+  deploys the matching runner.
+- `$DATA_DIR/.cache/fff` is no longer used and can be deleted.
+- A customized `TOOLS.md` in the data directory is not rewritten. Update any text that names the
+  retired tools.
+- Stored loaded-tool lists can contain IDs with the new source `builtin`. Older builds ignore them.
+
 ### Discord threads inherit the channel allowlist
 
 A channel in `surface.discord.allowedChannelIds` now also admits its threads and forum posts for

@@ -13,9 +13,9 @@ import {
   FileSystemOperationFailed,
 } from "./filesystem-operation";
 import type { FileSystemHost, HostStats } from "./filesystem-host";
-import { collectLocalGlobMatches, fileTypeFromStats } from "./glob-walk";
+import { fileTypeFromStats } from "./glob-walk";
 import { withRegularFile } from "./regular-file";
-import { fuzzyFileSearch, fzfFileSearch, nodeRgBackend } from "./search-backend";
+import { nodeGlobBackend, nodeRgBackend } from "./search-backend";
 import { scanLocalTextFile } from "./text-scan";
 
 /** The limit of Linux. `realpath` does not see a cycle that passes through a missing directory. */
@@ -173,16 +173,5 @@ export const nodeFileSystemHost: FileSystemHost = {
   },
 
   search: nodeRgBackend,
-
-  globWalk(params) {
-    return collectLocalGlobMatches(params);
-  },
-
-  fffSearch(params) {
-    return fuzzyFileSearch(params);
-  },
-
-  fzfSearch(params) {
-    return fzfFileSearch(params);
-  },
+  glob: nodeGlobBackend,
 };

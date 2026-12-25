@@ -84,14 +84,3 @@ fn describe(error: &io::Error) -> (&'static str, &'static str) {
         _ => ("UNKNOWN", "unknown error"),
     }
 }
-
-/// Matches `isSkippableTraversalError` in `packages/fs`.
-pub fn is_skippable(error: &io::Error) -> bool {
-    matches!(
-        error.raw_os_error().map(Errno::from_raw),
-        Some(Errno::EACCES | Errno::EPERM | Errno::ENOENT | Errno::ENOTDIR)
-    ) || matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-    )
-}

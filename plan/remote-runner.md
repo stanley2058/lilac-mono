@@ -5,6 +5,9 @@ Stages 1 to 5 are implemented on `main` (uncommitted) and `bun run check` passes
 Mac. A run against real OpenSSH 10 in a container confirmed deployment, ControlMaster reuse,
 cancellation of a `setsid`-escaped job, timeouts, Core dying mid-command, and every file tool.
 
+The `glob`, `walk`, and fuzzy-search parts below were later removed with the `glob` and `fuzzy_search`
+tools.
+
 ## Problem
 
 Core reaches SSH hosts through three mechanisms:

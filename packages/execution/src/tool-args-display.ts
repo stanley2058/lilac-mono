@@ -141,31 +141,11 @@ function getPathArg(value: unknown): string | null {
   return isRecord(value) && typeof value["path"] === "string" ? value["path"] : null;
 }
 
-function getGlobArgs(value: unknown): { patterns: string[]; cwd?: string } | null {
-  if (!isRecord(value)) return null;
-  const rawPatterns = value["patterns"];
-  if (!Array.isArray(rawPatterns)) return null;
-  const patterns = rawPatterns.filter((item): item is string => typeof item === "string");
-  if (patterns.length === 0) return null;
-  return {
-    patterns,
-    cwd: typeof value["cwd"] === "string" ? value["cwd"] : undefined,
-  };
-}
-
 function getGrepArgs(value: unknown): { pattern: string; path?: string } | null {
   if (!isRecord(value) || typeof value["pattern"] !== "string") return null;
   return {
     pattern: value["pattern"],
     path: typeof value["path"] === "string" ? value["path"] : undefined,
-  };
-}
-
-function getFuzzySearchArgs(value: unknown): { query: string; cwd?: string } | null {
-  if (!isRecord(value) || typeof value["query"] !== "string") return null;
-  return {
-    query: value["query"],
-    cwd: typeof value["cwd"] === "string" ? value["cwd"] : undefined,
   };
 }
 
@@ -200,22 +180,6 @@ export const formatBashToolArgs: ToolArgsFormatter = (args) => {
   );
 };
 
-export const formatGlobToolArgs: ToolArgsFormatter = (args) => {
-  const parsed = getGlobArgs(args);
-  if (!parsed) return "";
-
-  const joinedPatterns = parsed.patterns
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .join(",");
-  if (!joinedPatterns) return "";
-
-  const cwd = normalizeRemoteCwdDisplay(parsed.cwd ?? "");
-  const raw = cwd ? `${joinedPatterns} ${cwd}` : joinedPatterns;
-  const display = raw.replace(/\s+/g, " ").trim();
-  return " " + truncateEnd(display, DISPLAY_MAX_LEN);
-};
-
 export const formatGrepToolArgs: ToolArgsFormatter = (args) => {
   const parsed = getGrepArgs(args);
   if (!parsed) return "";
@@ -231,20 +195,6 @@ export const formatGrepToolArgs: ToolArgsFormatter = (args) => {
     .replace(/\s+/g, " ")
     .trim();
   const raw = target ? `${pattern} ${target}` : pattern;
-  return " " + truncateEnd(raw, DISPLAY_MAX_LEN);
-};
-
-export const formatFuzzySearchToolArgs: ToolArgsFormatter = (args) => {
-  const parsed = getFuzzySearchArgs(args);
-  if (!parsed) return "";
-
-  const query = parsed.query.replace(/\s+/g, " ").trim();
-  if (!query) return "";
-
-  const cwd = normalizeRemoteCwdDisplay(parsed.cwd ?? "")
-    .replace(/\s+/g, " ")
-    .trim();
-  const raw = cwd ? `${query} ${cwd}` : query;
   return " " + truncateEnd(raw, DISPLAY_MAX_LEN);
 };
 

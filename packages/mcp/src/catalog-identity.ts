@@ -4,7 +4,7 @@ export const CATALOG_TOOL_ID_VERSION = 1 as const;
 export const MAX_MODEL_TOOL_NAME_LENGTH = 64;
 
 export type CatalogToolIdentity = {
-  source: "plugin" | "mcp";
+  source: "builtin" | "plugin" | "mcp";
   sourceId: string;
   rawToolName: string;
 };
@@ -51,6 +51,8 @@ function appendHash(base: string, identity: CatalogToolIdentity): string {
 
 /** Candidate before catalog-wide collision resolution. */
 export function baseCatalogToolName(identity: CatalogToolIdentity): string {
+  // Other tool descriptions and permission profiles refer to built-in tools by their plain names.
+  if (identity.source === "builtin") return identity.rawToolName;
   const namespace = catalogToolNamespaceName(identity);
   const rawToolName = normalizeNameSegment(identity.rawToolName) || "tool";
   const base = `${namespace}_${rawToolName}`;

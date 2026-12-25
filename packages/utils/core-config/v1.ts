@@ -612,7 +612,7 @@ const toolsSchema = z
       .enum(["fff", "node-rg"])
       .default("node-rg")
       .describe(
-        "Search tools: `fff` adds the `fuzzy_search` tool and keeps an fff file index for it, `node-rg` leaves both out. `grep` uses ripgrep and `glob` uses fd with either value. Version 2 and 3 default to fff.",
+        "Compatibility setting, ignored since the fuzzy_search tool was retired. `grep` always uses ripgrep.",
       ),
     web: webExtractConfigSchema.describe("Web fetching and extraction providers."),
     experimental_hashline_edit: z
@@ -961,7 +961,11 @@ function coreConfigV1ToUniversal(
       options.onUnknownKey(path);
     }
   }
-  const { experimental_hashline_edit: hashline, ...toolsRest } = parsed.tools;
+  const {
+    experimental_hashline_edit: hashline,
+    fsBackend: _fsBackend,
+    ...toolsRest
+  } = parsed.tools;
   const { previewFinalOutputStyle, experimental, ...discordRest } = parsed.surface.discord;
   const { subagents, ...agentRest } = parsed.agent;
 
@@ -972,7 +976,6 @@ function coreConfigV1ToUniversal(
     plugins: parsed.plugins,
     tools: {
       ...toolsRest,
-      fsBackend: parsed.tools.fsBackend,
       editFile: {
         hashline,
       },
@@ -1063,6 +1066,7 @@ function coreConfigV1ToUniversal(
               ? { promptOverlay: subagents.profiles.explore.promptOverlay }
               : {}),
             level1: {
+              // The retired names stay so that delegation still accepts profiles that list them.
               tools: ["read", "glob", "grep", "fuzzy_search"],
               plugins: ["builtin-local-tools"],
             },

@@ -102,6 +102,7 @@ function formatReport(input: {
   compactionTrigger: number | null;
   activeToolCount: number;
   selectedToolCount: number;
+  builtinCatalogCount: number;
   pluginCatalogCount: number;
   mcpCatalogCount: number;
 }): DiscordContextReport {
@@ -125,7 +126,7 @@ function formatReport(input: {
       ...rows,
       "```",
       `**Tools**\n${input.activeToolCount} active${selected}`,
-      `Catalog: ${input.pluginCatalogCount} plugin · ${input.mcpCatalogCount} MCP, loaded on demand`,
+      `Catalog: ${input.builtinCatalogCount} built-in · ${input.pluginCatalogCount} plugin · ${input.mcpCatalogCount} MCP, loaded on demand`,
       "",
       "Estimated text composition. Media payloads are omitted.",
     ]
@@ -285,6 +286,7 @@ export function createDiscordContextReportProvider(params: {
           compactionTrigger,
           activeToolCount: activeToolNames.size,
           selectedToolCount,
+          builtinCatalogCount: toolset.catalog.filter((entry) => entry.source === "builtin").length,
           pluginCatalogCount: toolset.catalog.filter((entry) => entry.source === "plugin").length,
           mcpCatalogCount: toolset.catalog.filter((entry) => entry.source === "mcp").length,
         }),

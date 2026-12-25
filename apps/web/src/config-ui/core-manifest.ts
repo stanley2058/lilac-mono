@@ -52,16 +52,7 @@ function slot(prefix: "models.main" | "models.fast"): FieldEntry<P>[] {
   ];
 }
 
-const KNOWN_TOOLS = [
-  "*",
-  "bash",
-  "read",
-  "glob",
-  "grep",
-  "fuzzy_search",
-  "edit_file",
-  "write_file",
-];
+const KNOWN_TOOLS = ["*", "bash", "read", "grep", "edit_file", "write_file"];
 const KNOWN_CALLABLES = [
   "*",
   "fetch",
@@ -105,6 +96,7 @@ export const coreManifest: Manifest<P> = {
     "surface.discord.attachmentCache.ttl":
       "Ignored; attachments are managed resources without a cache lifetime.",
     "tools.batch.maxCalls": "Ignored; the batch tool is retired.",
+    "tools.fsBackend": "Ignored; the fuzzy_search tool is retired.",
   },
   pages: [
     {
@@ -1056,12 +1048,6 @@ export const coreManifest: Manifest<P> = {
         {
           title: "Files",
           entries: [
-            {
-              path: "tools.fsBackend",
-              label: "Search backend",
-              help: "`fff` adds the `fuzzy_search` tool and keeps a file index for it. `ripgrep` leaves both out. `grep` and `glob` work the same with either.",
-              options: { '"fff"': "fff", '"node-rg"': "ripgrep" },
-            },
             {
               path: "tools.editFile.hashline",
               label: "Hashline edits",

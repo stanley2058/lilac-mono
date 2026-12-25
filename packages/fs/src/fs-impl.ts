@@ -19,12 +19,7 @@ import {
 import { nodeFileSystemHost } from "./node-host";
 import type { GrepMatch } from "./ripgrep";
 import { renderTextScan, textScanRequest } from "./text-scan-render";
-import {
-  type EffectiveSearchBackend,
-  type EffectiveFuzzySearchBackend,
-  type FsBackend,
-  type FuzzyFileSearchResult,
-} from "./search-backend";
+import type { EffectiveSearchBackend } from "./search-backend";
 
 export function expandTilde(input: string, home: string = homedir()) {
   if (input === "~") return home;
@@ -326,19 +321,6 @@ export type GrepResult =
       error?: string;
     };
 
-export type FuzzySearchResult =
-  | (FuzzyFileSearchResult & {
-      error?: undefined;
-    })
-  | {
-      results: [];
-      totalMatched: 0;
-      totalFiles: 0;
-      truncated: false;
-      effectiveBackend?: EffectiveFuzzySearchBackend;
-      error: string;
-    };
-
 const MAX_MATCH_TEXT_CHARS = 512;
 
 /** Shows only the start of a long line, so that one match does not take the room of all others. */
@@ -392,9 +374,6 @@ export class FileSystem {
   private readonly fileAccessRecord = new Map<string, string>();
 
   private readonly denyPaths: readonly string[];
-  private readonly fsBackend: FsBackend;
-  private readonly fffCacheDir: string | undefined;
-  private readonly fuzzySearchFallback: "fzf" | undefined;
   private readonly host: FileSystemHost;
 
   constructor(
@@ -402,9 +381,6 @@ export class FileSystem {
     opts?: {
       /** Absolute or ~ paths. */
       denyPaths?: readonly string[];
-      fsBackend?: FsBackend;
-      fffCacheDir?: string;
-      fuzzySearchFallback?: "fzf";
       host?: FileSystemHost;
     },
   ) {
@@ -413,9 +389,6 @@ export class FileSystem {
     this.denyPaths = (opts?.denyPaths ?? []).flatMap((p) =>
       this.host.canonicalizeDenyPath(resolve(expandTilde(p, home))),
     );
-    this.fsBackend = opts?.fsBackend ?? "node-rg";
-    this.fffCacheDir = opts?.fffCacheDir ? resolve(expandTilde(opts.fffCacheDir)) : undefined;
-    this.fuzzySearchFallback = opts?.fuzzySearchFallback;
   }
 
   private isDeniedPath(resolvedPath: string): boolean {
@@ -1032,6 +1005,16 @@ export class FileSystem {
       mode = "default",
       dangerouslyAllow = false,
     } = opts;
+    const globber = this.host.glob;
+    if (!globber) {
+      return this.globFailure(
+        mode,
+        new FileSystemOperationFailed({
+          code: "ENOTSUP",
+          message: "glob is unavailable on this host",
+        }),
+      );
+    }
     const resolvedBaseDir = this.resolvePath(baseDir);
     const allowed = await this.resolveAllowed(resolvedBaseDir, "glob", dangerouslyAllow);
     if (allowed.isErr()) return this.globFailure(mode, allowed.error);
@@ -1071,11 +1054,10 @@ export class FileSystem {
     }
 
     const normalizedPatterns = [...includes, ...excludes.map((pattern) => `!${pattern}`)];
-    const backendResult = await this.host.search.glob({
+    const backendResult = await globber.search({
       cwd: canonicalBaseDir,
       patterns: normalizedPatterns,
       maxEntries,
-      withStats: mode !== "default",
       denyPaths: this.denyPaths,
       dangerouslyAllow,
       signal: opts.signal,
@@ -1100,8 +1082,8 @@ export class FileSystem {
         };
       }
 
-      const values: GlobEntry[] = backendResult.entries ? [...backendResult.entries] : [];
-      for (const entry of backendResult.entries ? [] : backendResult.paths) {
+      const values: GlobEntry[] = [];
+      for (const entry of backendResult.paths) {
         const stats = await this.host.stat(join(canonicalBaseDir, entry));
         if (stats.isErr()) {
           if (isSkippableTraversalError(stats.error)) continue;
@@ -1117,7 +1099,7 @@ export class FileSystem {
       };
     }
 
-    const collected = await this.host.globWalk({
+    const collected = await globber.walk({
       resolvedBaseDir: canonicalBaseDir,
       includes,
       excludes,
@@ -1143,50 +1125,6 @@ export class FileSystem {
       entries,
       effectiveBackend: "node-fs",
     };
-  }
-
-  async fuzzySearchFiles({
-    query,
-    ...opts
-  }: {
-    query: string;
-    baseDir?: string;
-    maxResults?: number;
-    dangerouslyAllow?: boolean;
-  }): Promise<FuzzySearchResult> {
-    const { baseDir = this.root, maxResults = 50, dangerouslyAllow = false } = opts;
-    const resolvedBaseDir = this.resolvePath(baseDir);
-    const allowed = await this.resolveAllowed(resolvedBaseDir, "fuzzySearch", dangerouslyAllow);
-    if (allowed.isErr()) return this.fuzzyFailure(allowed.error.message);
-    const canonicalBaseDir = allowed.value;
-    if (this.fsBackend !== "fff") {
-      return this.fuzzyFailure("fuzzy_search requires tools.fsBackend='fff'");
-    }
-
-    let result = await this.host.fffSearch({
-      cwd: canonicalBaseDir,
-      query,
-      maxResults,
-      denyPaths: this.denyPaths,
-      dangerouslyAllow,
-      cacheDir: this.fffCacheDir,
-    });
-
-    if (!result && this.fuzzySearchFallback === "fzf") {
-      result = await this.host.fzfSearch({
-        cwd: canonicalBaseDir,
-        query,
-        maxResults,
-        denyPaths: this.denyPaths,
-        dangerouslyAllow,
-      });
-    }
-
-    if (!result) {
-      return this.fuzzyFailure("fuzzy file search is unavailable for this path");
-    }
-
-    return result;
   }
 
   async grep({ pattern, ...opts }: GrepOpts & { pattern: string }): Promise<GrepResult> {
@@ -1405,16 +1343,6 @@ export class FileSystem {
       return { mode, truncated: false, paths: [], error: error.message };
     }
     return { mode, truncated: false, entries: [], error: error.message };
-  }
-
-  private fuzzyFailure(message: string): FuzzySearchResult {
-    return {
-      results: [],
-      totalMatched: 0,
-      totalFiles: 0,
-      truncated: false,
-      error: message,
-    };
   }
 
   private grepFailure(mode: GrepMode, message: string): GrepResult {

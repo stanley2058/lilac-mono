@@ -41,6 +41,7 @@ const FULL_PERMISSIONS_DEFAULT: SubagentPermissionProfileConfig = {
 
 const RESTRICTED_PERMISSIONS_DEFAULT: SubagentPermissionProfileConfig = {
   level1: {
+    // The retired names stay so that delegation still accepts profiles that list them.
     tools: ["bash", "read", "glob", "grep", "fuzzy_search", "context"],
     plugins: ["builtin-local-tools", "builtin-context"],
   },

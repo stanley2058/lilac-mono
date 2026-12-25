@@ -30,6 +30,18 @@ describe("source-neutral catalog identity", () => {
     ).toBe("mcp_linear_create_issue");
   });
 
+  it("keeps the plain name of a built-in tool", () => {
+    const identity: CatalogToolIdentity = {
+      source: "builtin",
+      sourceId: "lilac",
+      rawToolName: "orchestrate",
+    };
+    expect(baseCatalogToolName(identity)).toBe("orchestrate");
+    expect(catalogToolStableId(identity)).toBe(
+      '["lilac.catalog-tool",1,"builtin","lilac","orchestrate"]',
+    );
+  });
+
   it("deterministically hashes normalization collisions and reserved names", () => {
     const identities: CatalogToolIdentity[] = [
       { source: "mcp", sourceId: "a-b", rawToolName: "lookup" },

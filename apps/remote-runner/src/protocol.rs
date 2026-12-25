@@ -15,10 +15,7 @@ pub enum Request {
     HashTextFiles(PathsRequest),
     WriteText(WriteTextRequest),
     Unlink(PathRequest),
-    Glob(GlobRequest),
-    Walk(WalkRequest),
     Grep(GrepRequest),
-    FuzzyCandidates(FuzzyCandidatesRequest),
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,27 +81,6 @@ pub struct WriteTextRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GlobRequest {
-    pub cwd: String,
-    pub patterns: Vec<String>,
-    pub max_entries: u64,
-    pub deny_paths: Vec<String>,
-    pub dangerously_allow: bool,
-    pub with_stats: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WalkRequest {
-    pub base: String,
-    pub roots: Vec<String>,
-    pub deny_paths: Vec<String>,
-    pub dangerously_allow: bool,
-    pub max_entries: u64,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GrepRequest {
     pub cwd: String,
     pub search_path: Option<String>,
@@ -112,14 +88,4 @@ pub struct GrepRequest {
     pub regex: bool,
     pub globs: Vec<String>,
     pub max_matches: u64,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FuzzyCandidatesRequest {
-    pub cwd: String,
-    pub deny_paths: Vec<String>,
-    pub dangerously_allow: bool,
-    pub max_files: u64,
-    pub budget_ms: u64,
 }

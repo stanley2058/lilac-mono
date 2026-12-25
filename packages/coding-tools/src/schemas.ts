@@ -4,9 +4,7 @@ export const LEVEL1_TOOL_NAMES = [
   "bash",
   "read",
   "read_video",
-  "glob",
   "grep",
-  "fuzzy_search",
   "edit",
   "patch",
   "model_catalog",
@@ -97,24 +95,6 @@ export const readVideoInputSchema = z.object({
 });
 
 export type ReadVideoInput = z.infer<typeof readVideoInputSchema>;
-
-export const globInputSchema = z.object({
-  patterns: z.array(z.string().min(1)).min(1).max(100).describe("Glob patterns ('!' negates)."),
-  cwd: z.string().optional().describe("Base dir (~ or '<host>:<path>')."),
-  maxEntries: z.number().int().positive().max(10_000).optional().describe("Default 100."),
-  mode: z
-    .enum(["default", "detailed"])
-    .optional()
-    .describe("'default' (paths only) or 'detailed' (adds type/size)."),
-  dangerouslyAllow: z.boolean().optional().describe("Bypass denylist."),
-});
-
-export const fuzzySearchInputSchema = z.object({
-  query: z.string().min(1),
-  cwd: z.string().optional().describe("Base dir (~ or '<host>:<path>')."),
-  maxResults: z.number().int().positive().max(10_000).optional().describe("Default 50."),
-  dangerouslyAllow: z.boolean().optional().describe("Bypass denylist."),
-});
 
 export function createGrepInputSchema(hashlineEnabled = false) {
   return z.strictObject({

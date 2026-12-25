@@ -218,12 +218,12 @@ V2 uses the runtime field names. Apply these conversions before advancing to v3:
 - Replace profile `execution: true` with `execution: native`; `false` remains valid.
 - Model aliases cannot contain `/`; alias targets must use `provider/model`.
 
-Review changed defaults: v2 enables `fuzzy_search` (`tools.fsBackend: fff`) and hashline editing, enables
-transient retries, uses detailed reasoning display, and uses Discord preview output with flat
-plain-text final replies, notifications, and Unicode table rendering. Explicit overrides retain
-precedence. Built-in profiles use native Bash on trusted surfaces; frozen v1 profiles retain their
-historical authority. V2 adds configurable retention, blob storage, model fallback, and conversation
-memory; consult schema hover for the complete current field reference.
+Review changed defaults: v2 enables hashline editing, enables transient retries, uses detailed
+reasoning display, and uses Discord preview output with flat plain-text final replies, notifications,
+and Unicode table rendering. Explicit overrides retain precedence. Built-in profiles use native Bash
+on trusted surfaces; frozen v1 profiles retain their historical authority. V2 adds configurable
+retention, blob storage, model fallback, and conversation memory; consult schema hover for the
+complete current field reference.
 
 ## Other deployment adjustments
 

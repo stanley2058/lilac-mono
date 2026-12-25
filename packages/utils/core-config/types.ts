@@ -214,7 +214,6 @@ export type UniversalCoreConfig = {
   telemetry: TelemetryConfig;
 
   tools: {
-    fsBackend: "fff" | "node-rg";
     web: {
       extract: {
         providers: Array<"tavily" | "exa" | "firecrawl">;

@@ -8,8 +8,6 @@
 mod errors;
 mod exec;
 mod fsops;
-mod fuzzy;
-mod glob;
 mod grep;
 mod protocol;
 mod scan;
@@ -80,10 +78,7 @@ fn answer_read_only(request: Request) -> ExitCode {
         Request::ReadBytes(request) => respond(fsops::read_bytes(&request.path)),
         Request::ReadText(request) => respond(fsops::read_text(&request.path)),
         Request::HashTextFiles(request) => respond(fsops::hash_text_files(&request.paths)),
-        Request::Glob(request) => respond(glob::glob(&request)),
-        Request::Walk(request) => respond(glob::walk(&request)),
         Request::Grep(request) => respond(grep::grep(&request)),
-        Request::FuzzyCandidates(request) => respond(Ok(fuzzy::fuzzy_candidates(&request))),
         Request::Exec(_) | Request::WriteText(_) | Request::Unlink(_) => {
             protocol_failure("operation dispatched as read-only")
         }

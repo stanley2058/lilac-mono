@@ -191,7 +191,6 @@ import type { SurfacePrincipal } from "@stanley2058/lilac-surface-contracts/type
 import { composeBuiltinSurfaceRuntimes } from "./compose-builtin-surface-runtimes";
 import { ConfigFiles } from "./config-files";
 import { createCoreBlobStore, type CoreBlobStoreCreateError } from "./create-core-blob-store";
-import { prewarmFffFinders } from "@stanley2058/lilac-fs";
 import { SqliteQuestionStore } from "@stanley2058/lilac-request-delivery/question-store";
 import { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import {
@@ -534,10 +533,6 @@ function runtimeFsDenyPaths(): readonly string[] {
     path.resolve(env.dataDir, "tool-results"),
     ...(home ? [path.join(home, ".ssh"), path.join(home, ".aws"), path.join(home, ".gnupg")] : []),
   ];
-}
-
-function fffCacheDir(): string {
-  return path.join(env.dataDir, ".cache", "fff");
 }
 
 export function openCoreDurableStoresInStartupOrder(input: {
@@ -1775,18 +1770,6 @@ export async function createCoreRuntime(
             ok: () => undefined,
           });
           const workflowProgressPorts = createSurfaceWorkflowProgressPortMap(registry);
-          if (startupConfig.tools.fsBackend === "fff") {
-            void prewarmFffFinders({
-              basePaths: ["/data", "/data/workspace", "/app", cwd],
-              denyPaths: runtimeFsDenyPaths(),
-              cacheDir: fffCacheDir(),
-            }).then((results) => {
-              logger.debug("fff finder prewarm completed", {
-                results,
-              });
-            });
-          }
-
           await startCoreConfigWatcher();
 
           const discordSearchDbPath = resolveDiscordSearchDbPath();
