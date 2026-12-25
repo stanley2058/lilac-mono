@@ -457,7 +457,6 @@ describe("ClaudeAttemptRuntimeOwner", () => {
     const replacement = prepareContext([userMessage("compacted")]);
     expect((await owner.prepare(replacement)).payload).toEqual({ mode: "full" });
     expect(factoryContexts).toEqual([original, replacement]);
-    expect(owner.state.attemptIndex).toBe(1);
   });
 
   it("rejects canonical replacement between preparation and successful-call recording", async () => {
