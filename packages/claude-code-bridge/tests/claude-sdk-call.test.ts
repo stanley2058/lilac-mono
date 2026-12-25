@@ -81,7 +81,6 @@ function fixture(frames: SDKMessage[]) {
       normalizeNewAssistantMessage: async (message) => message,
       clearNormalizedToolCallIds() {},
       markProviderTool() {},
-      markLocalToolDraft() {},
       onErrorPhase() {},
       getAbortReason: () => "cancel",
       abortModel: () => {

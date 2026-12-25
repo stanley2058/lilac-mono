@@ -55,7 +55,6 @@ export interface AiSdkModelCallInput {
     normalizeNewAssistantMessage(message: AssistantModelMessage): Promise<AssistantModelMessage>;
     clearNormalizedToolCallIds(): void;
     markProviderTool(): void;
-    markLocalToolDraft(toolCallId: string): void;
     onErrorPhase(phase: TurnErrorPhase): void;
     getAbortReason(): TurnAbortReason;
     abortModel(reason: TurnAbortReason): never;
@@ -280,8 +279,6 @@ export async function executeAiSdkModelCall(
         checkpointDraft();
         if (part.providerExecuted === true) {
           input.host.markProviderTool();
-        } else {
-          input.host.markLocalToolDraft(part.id);
         }
         emitUpdate({ type: "toolcall_start", toolCallId: part.id, toolName: part.toolName });
         break;
@@ -311,8 +308,6 @@ export async function executeAiSdkModelCall(
         const { toolCallId, toolName, input: toolInput } = part;
         if (part.providerExecuted === true) {
           input.host.markProviderTool();
-        } else {
-          input.host.markLocalToolDraft(toolCallId);
         }
         partialAssistant.content.push({
           type: "tool-call",

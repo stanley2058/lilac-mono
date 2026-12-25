@@ -60,7 +60,6 @@ export type ExecutionFailureContext = {
   modelTurnCompleted: boolean;
   providerExecutedTool: boolean;
   phase: TurnErrorPhase;
-  localToolDraftIds: ReadonlySet<string>;
 };
 export type AgentExecutionState<TOOLS extends ToolSet = ToolSet> = Omit<
   Readonly<AgentState<TOOLS>>,

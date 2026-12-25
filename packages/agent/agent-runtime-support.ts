@@ -107,7 +107,6 @@ export type AgentEvent<TOOLS extends ToolSet = ToolSet> =
   | {
       type: "turn_retry";
       hadPartialOutput: boolean;
-      abandonedToolCallIds: string[];
     }
   | {
       type: "turn_warnings";

@@ -145,7 +145,6 @@ export class AiSdkAgentAdapter<TOOLS extends ToolSet = ToolSet> implements Agent
       if (control === "again") continue;
       let modelTurnCompleted = false;
       let phase: TurnErrorPhase = "before-step";
-      const localToolDraftIds = new Set<string>();
       const attempt = resultOutcome(
         await captureAgentPromise(async () => {
           if (activePersistentAttemptIdentity === undefined) providerExecutedTool = false;
@@ -226,9 +225,6 @@ export class AiSdkAgentAdapter<TOOLS extends ToolSet = ToolSet> implements Agent
               markProviderTool: () => {
                 providerExecutedTool = true;
               },
-              markLocalToolDraft: (id) => {
-                localToolDraftIds.add(id);
-              },
               onErrorPhase: (value) => {
                 phase = value;
                 if (value === "post-model") modelTurnCompleted = true;
@@ -278,7 +274,6 @@ export class AiSdkAgentAdapter<TOOLS extends ToolSet = ToolSet> implements Agent
         modelTurnCompleted,
         providerExecutedTool,
         phase,
-        localToolDraftIds,
       });
       if (decision === "break") return;
     }

@@ -2118,7 +2118,6 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       textStream("answer", "done"),
     ]);
     let executions = 0;
-    const abandonedToolCalls: string[][] = [];
     const retriesWithPartialOutput: boolean[] = [];
     const agent = createAgent({
       model,
@@ -2131,17 +2130,13 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
       turnErrorHandler: (_error, context) => (context.retrySafety.canRetry ? "retry" : "fail"),
     });
     agent.subscribe((event) => {
-      if (event.type === "turn_retry") {
-        abandonedToolCalls.push(event.abandonedToolCallIds);
-        retriesWithPartialOutput.push(event.hadPartialOutput);
-      }
+      if (event.type === "turn_retry") retriesWithPartialOutput.push(event.hadPartialOutput);
     });
 
     await agent.prompt("look it up");
 
     expect(model.doStreamCalls).toHaveLength(3);
     expect(executions).toBe(1);
-    expect(abandonedToolCalls).toEqual([["draft-call"]]);
     expect(retriesWithPartialOutput).toEqual([true]);
     expect(JSON.stringify(agent.state.messages)).not.toContain("draft-call");
     expect(JSON.stringify(agent.state.messages)).toContain("completed-call");

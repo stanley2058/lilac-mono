@@ -1339,7 +1339,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
         this.emit({
           type: "turn_retry",
           hadPartialOutput,
-          abandonedToolCallIds: [...context.localToolDraftIds],
         });
         return "continue";
       }
@@ -2215,7 +2214,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
         );
       }
       if (handled.value === "retry" && canRetry && !abortSignal.aborted) {
-        this.emit({ type: "turn_retry", hadPartialOutput, abandonedToolCallIds: [] });
+        this.emit({ type: "turn_retry", hadPartialOutput });
         setup = "inputs";
         continue;
       }
