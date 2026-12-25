@@ -2147,13 +2147,6 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         },
         category: "projection",
       },
-      {
-        identity: {
-          module: "model-capability.ts",
-          exportName: "ModelCapability.loadRegistryResult.<callback>",
-        },
-        category: "wire",
-      },
       ...["openAIMessagePhase", "decodeOpenAICompactionPart"].map((exportName) => ({
         identity: { module: "model-message-provider-options.ts", exportName },
         category: "projection" as const,
@@ -5418,7 +5411,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "531952112c93e5f3682472c8feae16cd5392589f6e3b8711b773b1b739365ace";
+  "032b0052e499ea0cf3e3e9a4d409350db6afd730bdb7584840d020b2de09986e";
 
 export const architectureManifest = {
   version: 1,

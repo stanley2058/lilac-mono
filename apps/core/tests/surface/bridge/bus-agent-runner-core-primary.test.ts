@@ -1795,7 +1795,7 @@ describe("Core-primary local compaction replacement", () => {
         | undefined;
       const detach = await attachAutoCompaction(agent, {
         model: "claude-code/sonnet",
-        modelCapability: new ModelCapability({ fetch: globalThis.fetch }),
+        modelCapability: new ModelCapability(),
         summaryModel,
         resolveContextLimit: async () => ({ context: 2_000, output: 200 }),
         resolveSummaryContextLimit: () => 2_000,

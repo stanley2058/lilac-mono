@@ -727,7 +727,6 @@ export const PRECISE_EXCEPTION_IDENTITIES: Readonly<
     ["logging.ts", "reportOpenObserveDiagnostics", "signal"],
     ["logging.ts", "safeJsonStringify", "signal"],
     ["logging.ts", "signalOpenObservePanic.queueMicrotask.<callback@1>", "signal"],
-    ["model-capability.ts", "ModelCapability.loadRegistryResult.<callback>", "signal"],
     ["model-capability.ts", "ModelCapability.resolve", "signal"],
     ["codex-provider-auth.ts", "createCodexOAuthAuthorization.<callback>", "signal"],
     ["codex-provider-auth.ts", "refreshCodexOAuthTokens", "signal"],

@@ -1,17 +1,8 @@
 import type { LanguageModelUsage } from "ai";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
-import {
-  decodeModelsDevRegistry,
-  registryModelCatalog,
-  type ModelCatalog,
-  type ModelsDevProviderInfo,
-  type ModelsDevModel,
-} from "./model-catalog-schema";
+import type { ModelCatalog, ModelsDevProviderInfo, ModelsDevModel } from "./model-catalog-schema";
 import { bundledCodexAstra, modelCatalogCache } from "./model-catalog-cache";
 import { claudeAliasTarget } from "./model-catalog-family";
-export { decodeModelsDevRegistry } from "./model-catalog-schema";
-
-import { capturePromiseResult, captureResultOutcome, isPanic } from "./runtime-utils";
 
 export type ModelSpecifier = string;
 
@@ -77,8 +68,8 @@ export type ModelCapabilityOptions = {
   overrides?: ModelCapabilityOverrides;
   providerAliases?: Record<string, string>;
   forceUnknownProviders?: readonly string[];
-  apiUrl?: string;
-  fetch?: typeof fetch;
+  /** Defaults to the shared models.dev cache. */
+  catalog?: ModelCatalog;
 };
 
 const DEFAULT_PROVIDER_ALIASES = {
@@ -107,7 +98,6 @@ export class ModelCapabilityResolutionFailed extends TaggedError(
   "ModelCapabilityResolutionFailed",
 )<{
   readonly spec: string;
-  readonly cause?: unknown;
   readonly message: string;
 }> {}
 
@@ -136,12 +126,7 @@ export class ModelCapability {
   private readonly overrides: ModelCapabilityOverrides;
   private readonly providerAliases: Record<string, string>;
   private readonly forceUnknownProviders: ReadonlySet<string>;
-  private readonly apiUrl: string;
-  private readonly fetchFn: typeof fetch;
-
-  private registryPromise: Promise<
-    ResultType<ModelCatalog, ModelCapabilityResolutionFailed>
-  > | null = null;
+  private readonly catalog: ModelCatalog | undefined;
 
   constructor(options?: ModelCapabilityOptions) {
     this.overrides = options?.overrides ?? {};
@@ -152,8 +137,7 @@ export class ModelCapability {
     this.forceUnknownProviders = new Set(
       (options?.forceUnknownProviders ?? []).map((provider) => provider.trim().toLowerCase()),
     );
-    this.apiUrl = options?.apiUrl ?? "https://models.dev/api.json";
-    this.fetchFn = options?.fetch ?? fetch;
+    this.catalog = options?.catalog;
   }
 
   private normalizeProvider(provider: string): string {
@@ -303,64 +287,6 @@ export class ModelCapability {
     return inputTokens;
   }
 
-  private async loadRegistryResult(
-    signal?: AbortSignal,
-  ): Promise<ResultType<ModelCatalog, ModelCapabilityResolutionFailed>> {
-    if (this.fetchFn === fetch && this.apiUrl === "https://models.dev/api.json") {
-      return Result.ok(await modelCatalogCache.read());
-    }
-    if (!this.registryPromise) {
-      this.registryPromise = (async () => {
-        const fetched = await capturePromiseResult(() => this.fetchFn(this.apiUrl, { signal }));
-        const fetchOutcome = captureResultOutcome(fetched);
-        if (!fetchOutcome.ok && isPanic(fetchOutcome.error)) throw fetchOutcome.error;
-        if (!fetchOutcome.ok) {
-          return Result.err(
-            new ModelCapabilityResolutionFailed({
-              spec: this.apiUrl,
-              cause: fetchOutcome.error,
-              message: "Failed to fetch models.dev registry",
-            }),
-          );
-        }
-        const response = fetchOutcome.value;
-        if (!response.ok) {
-          return Result.err(
-            new ModelCapabilityResolutionFailed({
-              spec: this.apiUrl,
-              message: `Failed to fetch models.dev registry (${response.status} ${response.statusText})`,
-            }),
-          );
-        }
-
-        const decoded = await capturePromiseResult(() => response.json() as Promise<unknown>);
-        const decodeOutcome = captureResultOutcome(decoded);
-        if (!decodeOutcome.ok && isPanic(decodeOutcome.error)) throw decodeOutcome.error;
-        if (!decodeOutcome.ok) {
-          return Result.err(
-            new ModelCapabilityResolutionFailed({
-              spec: this.apiUrl,
-              cause: decodeOutcome.error,
-              message: "models.dev registry response was not valid JSON",
-            }),
-          );
-        }
-        const payload = decodeOutcome.value;
-        const registry = decodeModelsDevRegistry(payload);
-        return registry
-          ? Result.ok(registryModelCatalog(registry))
-          : Result.err(
-              new ModelCapabilityResolutionFailed({
-                spec: this.apiUrl,
-                message: "models.dev registry JSON has an invalid shape",
-              }),
-            );
-      })();
-    }
-
-    return await this.registryPromise;
-  }
-
   private cloneCost(cost: ModelCost | undefined): ModelCost | undefined {
     if (!cost) return undefined;
     return {
@@ -489,10 +415,6 @@ export class ModelCapability {
 
   private async resolveFromRegistryResult(
     spec: ModelSpecifier,
-    options?: {
-      signal?: AbortSignal;
-      bypassForceUnknown?: boolean;
-    },
   ): Promise<ResultType<ModelCapabilityInfo, ModelCapabilityError>> {
     const parsed = parseModelSpecifierResult(spec);
     const parsedSpec = parsed.match<ParsedModelSpecifier | ModelSpecifierInvalid>({
@@ -502,9 +424,8 @@ export class ModelCapability {
     if (ModelSpecifierInvalid.is(parsedSpec)) return Result.err(parsedSpec);
     const provider = this.normalizeProvider(parsedSpec.provider);
     if (
-      !options?.bypassForceUnknown &&
-      (this.forceUnknownProviders.has(parsedSpec.provider.trim().toLowerCase()) ||
-        this.forceUnknownProviders.has(provider.toLowerCase()))
+      this.forceUnknownProviders.has(parsedSpec.provider.trim().toLowerCase()) ||
+      this.forceUnknownProviders.has(provider.toLowerCase())
     ) {
       return Result.err(
         new ModelCapabilityResolutionFailed({
@@ -514,12 +435,7 @@ export class ModelCapability {
       );
     }
 
-    const catalogResult = await this.loadRegistryResult(options?.signal);
-    const catalog = catalogResult.match<ModelCatalog | ModelCapabilityResolutionFailed>({
-      ok: (value) => value,
-      err: (error) => error,
-    });
-    if (ModelCapabilityResolutionFailed.is(catalog)) return Result.err(catalog);
+    const catalog = this.catalog ?? (await modelCatalogCache.read());
     const lookedUp = this.lookupWithFallback({
       spec,
       catalog,
@@ -576,7 +492,7 @@ export class ModelCapability {
 
   private async resolveWithOverridesResult(
     spec: ModelSpecifier,
-    options: { signal?: AbortSignal; stack: readonly string[] },
+    stack: readonly string[],
   ): Promise<ResultType<ModelCapabilityInfo, ModelCapabilityError>> {
     const parsed = parseModelSpecifierResult(spec);
     const parsedSpec = parsed.match<ParsedModelSpecifier | ModelSpecifierInvalid>({
@@ -586,11 +502,11 @@ export class ModelCapability {
     if (ModelSpecifierInvalid.is(parsedSpec)) return Result.err(parsedSpec);
     const override = this.overrides[spec];
     if (!override) {
-      return this.resolveFromRegistryResult(spec, { signal: options.signal });
+      return this.resolveFromRegistryResult(spec);
     }
 
-    if (options.stack.includes(spec)) {
-      const chain = [...options.stack, spec].join(" -> ");
+    if (stack.includes(spec)) {
+      const chain = [...stack, spec].join(" -> ");
       return Result.err(
         new ModelCapabilityResolutionFailed({
           spec,
@@ -601,17 +517,14 @@ export class ModelCapability {
 
     let base: ModelCapabilityInfo | null = null;
     if (!override.inherit) {
-      const upstream = await this.resolveFromRegistryResult(spec, { signal: options.signal });
+      const upstream = await this.resolveFromRegistryResult(spec);
       base = upstream.match({
         ok: (value) => value,
         err: () => null,
       });
     }
     if (override.inherit) {
-      const inherited = await this.resolveWithOverridesResult(override.inherit, {
-        signal: options.signal,
-        stack: [...options.stack, spec],
-      });
+      const inherited = await this.resolveWithOverridesResult(override.inherit, [...stack, spec]);
       const inheritedValue = inherited.match<ModelCapabilityInfo | ModelCapabilityError>({
         ok: (value) => value,
         err: (error) => error,
@@ -678,35 +591,14 @@ export class ModelCapability {
 
   async resolveResult(
     spec: ModelSpecifier,
-    options?: { signal?: AbortSignal },
   ): Promise<ResultType<ModelCapabilityInfo, ModelCapabilityError>> {
-    return await this.resolveWithOverridesResult(spec, {
-      signal: options?.signal,
-      stack: [],
-    });
+    return await this.resolveWithOverridesResult(spec, []);
   }
 
-  async resolve(
-    spec: ModelSpecifier,
-    options?: { signal?: AbortSignal },
-  ): Promise<ModelCapabilityInfo> {
-    const result = await this.resolveResult(spec, options);
-    const resolved = result.match<
-      { readonly value: ModelCapabilityInfo } | { readonly error: ModelCapabilityError }
-    >({
-      ok: (value) => ({ value }),
-      err: (error) => ({ error }),
-    });
-    if ("error" in resolved) {
-      if (
-        resolved.error._tag === "ModelCapabilityResolutionFailed" &&
-        Object.hasOwn(resolved.error, "cause")
-      ) {
-        throw resolved.error.cause;
-      }
-      throw new Error(resolved.error.message);
-    }
-    return resolved.value;
+  async resolve(spec: ModelSpecifier): Promise<ModelCapabilityInfo> {
+    const result = await this.resolveResult(spec);
+    if (result.isErr()) throw new Error(result.error.message);
+    return result.value;
   }
 
   estimateCostUsd(

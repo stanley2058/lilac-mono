@@ -16,6 +16,7 @@ import { z } from "zod";
 
 import { createLogger } from "@stanley2058/lilac-utils/logging";
 import { ModelCapability } from "@stanley2058/lilac-utils/model-capability";
+import { registryModelCatalog } from "@stanley2058/lilac-utils/model-catalog-schema";
 
 import {
   attachAutoCompaction,
@@ -67,14 +68,7 @@ async function chooseBoundary(params: {
   return { suffixStart: await chooseTail(params) };
 }
 
-function createRegistryFetch(registry: unknown): typeof fetch {
-  return (async () => {
-    return new Response(JSON.stringify(registry), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  }) as unknown as typeof fetch;
-}
+const emptyCatalog = registryModelCatalog({});
 
 function fakeModel(): LanguageModel {
   return {} as LanguageModel;
@@ -217,7 +211,7 @@ describe("auto-compaction internals", () => {
       });
       const detach = await attachAutoCompaction(agent, {
         model: "test/main",
-        modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+        modelCapability: new ModelCapability({ catalog: emptyCatalog }),
         summaryModel,
         resolveContextLimit: async () => ({ context: 10_000, output: 2_000 }),
         keepRecentTurns: 1,
@@ -751,8 +745,7 @@ describe("auto-compaction internals", () => {
     const detach = await attachAutoCompaction(agent, {
       model: "custom/private-model",
       modelCapability: new ModelCapability({
-        apiUrl: "https://example.invalid/models.dev/api.json",
-        fetch: createRegistryFetch({}),
+        catalog: emptyCatalog,
       }),
       onUnknownCapability: ({ spec, reason }) => {
         unknownCapabilityEvents.push({ spec, reason });
@@ -778,7 +771,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       resolveContextLimit: async () => ({ context: 100_000, output: 10_000 }),
       prepareFullModelView: () => {
         throw transformError;
@@ -853,7 +846,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       resolveContextLimit: async () => ({ context: 1_000_000, output: 200_000 }),
     });
@@ -925,7 +918,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
     });
@@ -1010,7 +1003,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
     });
@@ -1083,7 +1076,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       thresholdInputSource: "usage",
       resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
@@ -1126,7 +1119,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       thresholdInputSource: "usage",
       keepRecentTurns: 1,
@@ -1169,7 +1162,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       thresholdInputSource: "usage",
       resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
@@ -1246,7 +1239,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       thresholdInputSource: "usage",
       resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
@@ -1324,7 +1317,7 @@ describe("auto-compaction internals", () => {
     let completedBudget = 0;
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
       onCompactionEnd: ({ status, estimatedInputTokensAfter, budget }) => {
@@ -1388,7 +1381,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       thresholdInputSource: "transcript-estimate",
       keepRecentTurns: 1,
@@ -1411,7 +1404,8 @@ describe("auto-compaction internals", () => {
   });
 
   it("uses explicit context and output limits without fetching model capabilities", async () => {
-    let capabilityFetches = 0;
+    const modelCapability = new ModelCapability({ catalog: emptyCatalog });
+    const resolveCapability = spyOn(modelCapability, "resolve");
     const agent = new AiSdkPiAgent({
       system: "test",
       model: fakeModel(),
@@ -1422,20 +1416,12 @@ describe("auto-compaction internals", () => {
       agent,
       options: {
         model: "custom/private-model",
-        modelCapability: new ModelCapability({
-          fetch: Object.assign(
-            async () => {
-              capabilityFetches += 1;
-              throw new Error("model capability fetch must not run");
-            },
-            { preconnect() {} },
-          ),
-        }),
+        modelCapability,
         resolveContextLimit: async () => ({ context: 32_000, output: 12_000 }),
       },
     });
 
-    expect(capabilityFetches).toBe(0);
+    expect(resolveCapability).not.toHaveBeenCalled();
     expect(resolved).toMatchObject({
       known: true,
       contextLimit: 32_000,
@@ -1444,7 +1430,8 @@ describe("auto-compaction internals", () => {
   });
 
   it("keeps numeric explicit context resolvers compatible", async () => {
-    let capabilityFetches = 0;
+    const modelCapability = new ModelCapability({ catalog: emptyCatalog });
+    const resolveCapability = spyOn(modelCapability, "resolve");
     const agent = new AiSdkPiAgent({
       system: "test",
       model: fakeModel(),
@@ -1455,20 +1442,12 @@ describe("auto-compaction internals", () => {
       agent,
       options: {
         model: "custom/private-model",
-        modelCapability: new ModelCapability({
-          fetch: Object.assign(
-            async () => {
-              capabilityFetches += 1;
-              throw new Error("model capability fetch must not run");
-            },
-            { preconnect() {} },
-          ),
-        }),
+        modelCapability,
         resolveContextLimit: async () => 32_000,
       },
     });
 
-    expect(capabilityFetches).toBe(0);
+    expect(resolveCapability).not.toHaveBeenCalled();
     expect(resolved).toMatchObject({ known: true, contextLimit: 32_000, outputLimit: 0 });
   });
 
@@ -1884,7 +1863,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       thresholdInputSource: "transcript-estimate",
       thresholdFraction: 0.25,
@@ -1956,7 +1935,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main-a",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       thresholdInputSource: "transcript-estimate",
       thresholdFraction: 0.25,
@@ -2009,7 +1988,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
       thresholdFraction: 0.25,
@@ -2068,7 +2047,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       thresholdInputSource: "transcript-estimate",
       keepRecentTurns: 1,
@@ -2144,7 +2123,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       thresholdInputSource: "transcript-estimate",
       keepRecentTurns: 1,
@@ -2206,7 +2185,7 @@ describe("auto-compaction internals", () => {
     let endEstimate = 0;
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       thresholdInputSource: "transcript-estimate",
       keepRecentTurns: 1,
@@ -2273,7 +2252,7 @@ describe("auto-compaction internals", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
       inputEstimateFloor: () => Number.NaN,
     });
@@ -2327,7 +2306,7 @@ describe("text estimate", () => {
     });
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       enabled: false,
       compactOnStart: true,
       resolveContextLimit: async () => ({ context: 5_000, output: 1_000 }),
@@ -2384,7 +2363,7 @@ it("counts tool results that came after the last known usage", async () => {
   });
   const detach = await attachAutoCompaction(agent, {
     model: "test/main",
-    modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+    modelCapability: new ModelCapability({ catalog: emptyCatalog }),
     summaryModel: new MockLanguageModelV4({ doStream: async () => summaryResponse() }),
     resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
     onCompactionStart: ({ reason, observedInputTokens }) =>
@@ -2447,7 +2426,7 @@ it("does not compact again when the call after a compaction is retried", async (
   });
   const detach = await attachAutoCompaction(agent, {
     model: "test/main",
-    modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+    modelCapability: new ModelCapability({ catalog: emptyCatalog }),
     summaryModel,
     baseTurnErrorHandler: async () => "retry" as const,
     keepRecentTurns: 1,
@@ -2535,7 +2514,7 @@ describe("tool definition estimate", () => {
     expect(JSON.stringify(agent.state.tools).length / 4).toBeGreaterThan(8_000);
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       keepRecentTurns: 1,
       summaryModel,
       resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
@@ -2577,7 +2556,7 @@ describe("summary request errors", () => {
     const statuses: string[] = [];
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       enabled: false,
       compactOnStart: true,
       resolveContextLimit: async () => ({ context: 100_000, output: 1_000 }),
@@ -2653,7 +2632,7 @@ it("manually compacts small context once even when automatic compaction is disab
   await agent.prompt("Discuss project B");
   const detach = await attachAutoCompaction(agent, {
     model: "test/main",
-    modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+    modelCapability: new ModelCapability({ catalog: emptyCatalog }),
     enabled: false,
     compactOnStart: true,
     keepRecentTurns: 1,
@@ -2698,7 +2677,7 @@ it("compaction reserves system and tool tokens and summarizes an oversized answe
   });
   const detach = await attachAutoCompaction(agent, {
     model: "test/main",
-    modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+    modelCapability: new ModelCapability({ catalog: emptyCatalog }),
     enabled: false,
     compactOnStart: true,
     resolveContextLimit: async () => ({ context: 8_000, output: 1_000 }),
@@ -2741,7 +2720,7 @@ it("sizes the retained tail after reserving system prompt tokens", async () => {
   });
   const detach = await attachAutoCompaction(agent, {
     model: "test/main",
-    modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+    modelCapability: new ModelCapability({ catalog: emptyCatalog }),
     thresholdInputSource: "transcript-estimate",
     keepRecentTurns: 3,
     keepRecentTokens: 100_000,
@@ -2773,7 +2752,7 @@ it("rejects a failed transcript replacement before reporting compaction success"
   const statuses: string[] = [];
   const detach = await attachAutoCompaction(agent, {
     model: "test/main",
-    modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+    modelCapability: new ModelCapability({ catalog: emptyCatalog }),
     enabled: false,
     compactOnStart: true,
     resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
@@ -2841,7 +2820,7 @@ it("drops a reconstructed threshold trailer when a real user prompt supersedes i
   });
   const detach = await attachAutoCompaction(agent, {
     model: "test/main",
-    modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+    modelCapability: new ModelCapability({ catalog: emptyCatalog }),
     summaryModel,
     resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
   });
@@ -2892,7 +2871,7 @@ it("compacts an over-budget restored transcript after removing a superseded trai
   });
   const detach = await attachAutoCompaction(agent, {
     model: "test/main",
-    modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+    modelCapability: new ModelCapability({ catalog: emptyCatalog }),
     summaryModel,
     thresholdInputSource: "transcript-estimate",
     keepRecentTurns: 1,
@@ -2983,7 +2962,7 @@ describe("newest user message", () => {
     const contextLimit = input.contextLimit === undefined ? 10_000 : input.contextLimit;
     const detach = await attachAutoCompaction(agent, {
       model: "test/main",
-      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
       summaryModel,
       thresholdInputSource: "transcript-estimate",
       thresholdFraction: input.thresholdFraction,
