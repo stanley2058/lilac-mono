@@ -18,6 +18,7 @@ import {
 
 import { nodeFileSystemHost } from "./node-host";
 import type { GrepMatch } from "./ripgrep";
+import { renderTextScan, textScanRequest } from "./text-scan-render";
 import {
   type EffectiveSearchBackend,
   type EffectiveFuzzySearchBackend,
@@ -485,9 +486,9 @@ export class FileSystem {
       ResultType<ReadFileResult, FileSystemOperationFailed>
     > => {
       const {
-        start = { type: "line", line: 1 },
-        maxLines = 2000,
-        maxCharacters = 10000,
+        start,
+        maxLines,
+        maxCharacters,
         maxBytes,
         format = "raw",
         dangerouslyAllow = false,
@@ -499,17 +500,6 @@ export class FileSystem {
       if (!allowed.ok) return Result.err(allowed.error);
       const canonicalPath = allowed.value;
 
-      const requestedStartLine = start.type === "line" ? Math.max(1, Math.floor(start.line)) : 1;
-      const requestedStartColumn =
-        start.type === "line" ? Math.max(0, Math.floor(start.column ?? 0)) : 0;
-      const requestedStartOffset =
-        start.type === "offset" ? Math.max(0, Math.floor(start.offset)) : undefined;
-      const requestedMaxLines = Number.isFinite(maxLines)
-        ? Math.max(1, Math.floor(maxLines))
-        : 2000;
-      const requestedMaxCharacters = Number.isFinite(maxCharacters)
-        ? Math.max(1, Math.floor(maxCharacters))
-        : 10000;
       const requestedMaxBytes =
         maxBytes !== undefined && Number.isFinite(maxBytes)
           ? Math.max(1, Math.floor(maxBytes))
@@ -524,160 +514,17 @@ export class FileSystem {
           },
         });
       }
-      const scanned = resultOutcome(
-        await this.host.scanText(canonicalPath, {
-          start:
-            start.type === "line"
-              ? { type: "line", line: requestedStartLine, column: requestedStartColumn }
-              : { type: "offset", offset: requestedStartOffset ?? 0 },
-          maxLines: requestedMaxLines,
-          maxCharacters: requestedMaxCharacters,
+      const request = textScanRequest({ start, maxLines, maxCharacters });
+      const scanned = resultOutcome(await this.host.scanText(canonicalPath, request));
+      if (!scanned.ok) return Result.err(scanned.error);
+      this.fileAccessRecord.set(resolvedPath, scanned.value.fileHash);
+      return Result.ok(
+        renderTextScan(request, scanned.value, {
+          resolvedPath,
+          maxBytes: requestedMaxBytes,
+          format,
         }),
       );
-      if (!scanned.ok) return Result.err(scanned.error);
-      const {
-        fileHash,
-        windowLines,
-        totalLines,
-        selectedLineCount,
-        firstSelectedLineCharacters,
-        offsetStartLine,
-        offsetStartColumn,
-        normalizedStartOffset,
-        selectedNextLineOffset,
-        sourceOffset,
-      } = scanned.value;
-      const hashlineOverflow = scanned.value.hashlineOverflow
-        ? buildHashlineWarning(
-            scanned.value.hashlineOverflow.line,
-            scanned.value.hashlineOverflow.length,
-          )
-        : undefined;
-      const normalizedStartLine =
-        start.type === "line"
-          ? Math.min(requestedStartLine, totalLines + 1)
-          : (offsetStartLine ?? totalLines);
-      const normalizedStartColumn =
-        start.type === "line"
-          ? Math.min(requestedStartColumn, firstSelectedLineCharacters)
-          : (offsetStartColumn ?? 0);
-      const windowEndLine = normalizedStartLine + selectedLineCount - 1;
-
-      let output: string;
-      let warnings: HashlineWarning[] | undefined;
-      let degradedFromHashline = false;
-      let effectiveFormat: "raw" | "numbered" | "hashline" = format;
-
-      if (format === "numbered") {
-        const digits = Math.max(1, String(Math.max(windowEndLine, normalizedStartLine)).length);
-        output = windowLines
-          .map((line, i) => `${String(normalizedStartLine + i).padStart(digits, " ")}| ${line}`)
-          .join("\n");
-      } else if (format === "hashline") {
-        const overflow = hashlineOverflow;
-        if (normalizedStartColumn > 0) {
-          effectiveFormat = "raw";
-          degradedFromHashline = true;
-          output = windowLines.join("\n");
-        } else if (overflow) {
-          effectiveFormat = "raw";
-          degradedFromHashline = true;
-          warnings = [overflow];
-          output = windowLines.join("\n");
-        } else {
-          output = formatHashlineWindow(windowLines, normalizedStartLine);
-        }
-      } else {
-        output = windowLines.join("\n");
-      }
-      const includesOffsetBoundaryNewline =
-        start.type === "offset" &&
-        selectedLineCount >= requestedMaxLines &&
-        selectedNextLineOffset !== undefined;
-      if (includesOffsetBoundaryNewline) output += "\n";
-
-      let outputCharacters = Array.from(output);
-      if (
-        (outputCharacters.length > requestedMaxCharacters ||
-          Buffer.byteLength(output, "utf8") > requestedMaxBytes) &&
-        effectiveFormat !== "raw"
-      ) {
-        effectiveFormat = "raw";
-        degradedFromHashline ||= format === "hashline";
-        output = windowLines.join("\n") + (includesOffsetBoundaryNewline ? "\n" : "");
-        outputCharacters = Array.from(output);
-      }
-      const truncatedByChars = outputCharacters.length > requestedMaxCharacters;
-      const boundedCharacters: string[] = [];
-      let outputBytes = 0;
-      for (const character of outputCharacters.slice(0, requestedMaxCharacters)) {
-        const characterBytes = Buffer.byteLength(character, "utf8");
-        if (outputBytes + characterBytes > requestedMaxBytes) break;
-        boundedCharacters.push(character);
-        outputBytes += characterBytes;
-      }
-      const truncatedByBytes =
-        boundedCharacters.length < Math.min(outputCharacters.length, requestedMaxCharacters);
-      output = boundedCharacters.join("");
-      const truncated = truncatedByChars || truncatedByBytes;
-      const completeLines = truncated ? output.split("\n").length - 1 : selectedLineCount;
-      const endLine = truncated ? normalizedStartLine + completeLines - 1 : windowEndLine;
-      const hasMoreLines = truncated || endLine < totalLines;
-      let nextStart: ReadFileStart | undefined;
-      if (hasMoreLines) {
-        if (start.type === "offset") {
-          nextStart = {
-            type: "offset",
-            offset: truncated
-              ? (normalizedStartOffset ?? sourceOffset) + Array.from(output).length
-              : (selectedNextLineOffset ?? normalizedStartOffset ?? sourceOffset),
-          };
-        } else if (truncated) {
-          nextStart = {
-            type: "line",
-            line: normalizedStartLine + completeLines,
-            column:
-              completeLines === 0
-                ? normalizedStartColumn + Array.from(output).length
-                : Array.from(output.slice(output.lastIndexOf("\n") + 1)).length,
-          };
-        } else {
-          nextStart = {
-            type: "line",
-            line:
-              selectedLineCount > 0 ? normalizedStartLine + selectedLineCount : normalizedStartLine,
-            ...(selectedLineCount === 0 && normalizedStartColumn > 0
-              ? { column: normalizedStartColumn }
-              : {}),
-          };
-        }
-      }
-
-      this.fileAccessRecord.set(resolvedPath, fileHash);
-
-      const base: ReadFileSuccessBase = {
-        success: true,
-        resolvedPath,
-        fileHash,
-        startLine: normalizedStartLine,
-        endLine,
-        totalLines,
-        hasMoreLines,
-        truncatedByChars,
-        ...(nextStart ? { nextStart } : {}),
-        ...(warnings ? { warnings } : {}),
-        ...(degradedFromHashline ? { degradedFromHashline } : {}),
-      };
-
-      if (effectiveFormat === "numbered") {
-        return Result.ok<ReadFileResult>({ ...base, format: "numbered", numberedContent: output });
-      }
-
-      if (effectiveFormat === "hashline") {
-        return Result.ok<ReadFileResult>({ ...base, format: "hashline", hashlineContent: output });
-      }
-
-      return Result.ok<ReadFileResult>({ ...base, format: "raw", content: output });
     })();
     const outcome = resultOutcome(readResult);
     return outcome.ok ? outcome.value : this.readFailure(resolvedPath, outcome.error);
