@@ -1,5 +1,6 @@
 use crate::cx::{Cx, Fallible};
-use crate::model::{PackageSymbolIdentity, SymbolIdentity};
+use crate::identity::{NodeIdentity, identity_owns};
+use crate::model::{PackageSymbolIdentity, SymbolIdentity, Workspace};
 use crate::paths::{ProductionFiles, module_path};
 use crate::ts::*;
 
@@ -54,6 +55,23 @@ pub fn production_modules(
         .collect()
 }
 
+pub fn fixture_modules(
+    program: &'static tsrs_compiler::Program,
+    workspace: &Workspace,
+    root: &str,
+) -> Map<String, SourceFile> {
+    let catalogs: Set<&str> = workspace
+        .persisted_codecs
+        .iter()
+        .map(|codec| codec.fixture_catalog.module.as_str())
+        .collect();
+    let files = program.get_source_files().iter().copied();
+    files
+        .map(|file| (module_path(root, file.get().file_name()), file))
+        .filter(|(module, _)| catalogs.contains(module.as_str()))
+        .collect()
+}
+
 impl Cx<'_> {
     fn modules_in(&mut self, root: &'static str) -> &'static Map<String, SourceFile> {
         if root == self.root {
@@ -105,6 +123,43 @@ impl Cx<'_> {
         let declarations: &'static _ = Box::leak(Box::new(declarations));
         self.facts.declarations.insert(key, declarations);
         declarations
+    }
+
+    fn callable_identities(&mut self, module: &str) -> &'static [&'static NodeIdentity] {
+        let Some(file) = self.production_module(module) else {
+            return &[];
+        };
+        if let Some(&known) = self.facts.callable_identities.get(&file) {
+            return known;
+        }
+        let mut identities = Vec::new();
+        each_node(file.node(), &mut |node| {
+            if is_function_like(node) {
+                identities.push(self.identity(node));
+            }
+        });
+        let identities: &'static [_] = identities.leak();
+        self.facts.callable_identities.insert(file, identities);
+        identities
+    }
+
+    pub fn assert_unknown_owner_resolves(
+        &mut self,
+        description: &str,
+        identity: &SymbolIdentity,
+    ) -> Fallible {
+        let callables = self.callable_identities(&identity.module);
+        if callables
+            .iter()
+            .any(|callable| identity_owns(identity, callable))
+        {
+            return Ok(());
+        }
+        Err(format!(
+            "{description} {}/{} must resolve to a callable.",
+            self.ws.name,
+            identity.key(),
+        ))
     }
 
     pub fn registered_nodes(

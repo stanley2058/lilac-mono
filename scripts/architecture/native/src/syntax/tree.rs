@@ -6,6 +6,7 @@ use tsrs_ast::{ModifierFlags, SourceFileParseOptions};
 use tsrs_core::ScriptKind;
 
 use super::SyntaxFinding;
+use crate::identity::{callable_path, number_equal_callables, path_or_module};
 use crate::ts::*;
 
 pub struct Tree {
@@ -16,7 +17,7 @@ pub struct Tree {
     path: String,
     binding_counts: OnceCell<Map<&'static str, usize>>,
     mutated_bindings: OnceCell<Set<&'static str>>,
-    numbered_callbacks: OnceCell<Map<Node, String>>,
+    numbered_callables: OnceCell<Map<Node, String>>,
 }
 
 impl Tree {
@@ -39,7 +40,7 @@ impl Tree {
             path: path.to_owned(),
             binding_counts: OnceCell::new(),
             mutated_bindings: OnceCell::new(),
-            numbered_callbacks: OnceCell::new(),
+            numbered_callables: OnceCell::new(),
         }
     }
 
@@ -110,14 +111,9 @@ impl Tree {
     /// The path of the callables and classes around a node.
     pub fn containing_symbol(&self, node: Node) -> String {
         let numbered = self
-            .numbered_callbacks
-            .get_or_init(|| number_equal_callbacks(&self.nodes));
-        symbol_path(node, |callable| {
-            numbered
-                .get(&callable)
-                .cloned()
-                .or_else(|| symbol_part(callable))
-        })
+            .numbered_callables
+            .get_or_init(|| number_equal_callables(self.nodes.iter().copied()));
+        path_or_module(&callable_path(node.up(), numbered))
     }
 
     /// How many bindings of the file have each name.
@@ -190,10 +186,6 @@ impl Import {
 
     fn bindings(&self) -> Option<Node> {
         self.clause?.as_import_clause().named_bindings()
-    }
-
-    pub fn default_name(&self) -> Option<&'static str> {
-        self.clause?.name().map(NodeExt::txt)
     }
 
     pub fn namespace(&self) -> Option<&'static str> {
@@ -414,132 +406,9 @@ fn mutated_bindings(nodes: &[Node]) -> Set<&'static str> {
     mutated
 }
 
-fn member_name(name: Node) -> Option<&'static str> {
-    (is_identifier(name) || is_string_literal(name) || is_numeric_literal(name)).then(|| name.txt())
-}
-
-fn declared_name(node: Node) -> Option<&'static str> {
-    node.name().and_then(member_name)
-}
-
-fn variable_name(node: Node) -> Option<&'static str> {
-    is_variable_declaration(node)
-        .then(|| identifier_name(node.name()?))
-        .flatten()
-}
-
-fn property_path(property: Node) -> Option<String> {
-    let name = declared_name(property)?;
-    let object = property
-        .parent()
-        .filter(|parent| is_object_literal_expression(*parent));
-    match object.and_then(object_path) {
-        Some(owner) => Some(format!("{owner}.{name}")),
-        None => Some(name.to_owned()),
-    }
-}
-
-fn object_path(object: Node) -> Option<String> {
-    let parent = object.parent()?;
-    if let Some(name) = variable_name(parent) {
-        return Some(name.to_owned());
-    }
-    if is_property_assignment(parent) {
-        return property_path(parent);
-    }
-    is_property_declaration(parent)
-        .then(|| declared_name(parent).map(str::to_owned))
-        .flatten()
-}
-
-fn callback_part(function: Node) -> Option<String> {
-    let parent = function.up();
-    if let Some(name) = variable_name(parent) {
-        return Some(name.to_owned());
-    }
-    if is_property_declaration(parent) {
-        return declared_name(parent).map(str::to_owned);
-    }
-    if is_property_assignment(parent) {
-        return property_path(parent);
-    }
-    if is_call_expression(parent)
-        && let Some(index) = parent
-            .get()
-            .arguments()
-            .iter()
-            .position(|argument| *argument == function)
-        && let Some(called) = called_name(callee(parent))
-    {
-        return Some(format!("{called}.<callback@{}>", index + 1));
-    }
-    let owner = function.ancestors().find(|owner| {
-        !matches!(
-            owner.kind(),
-            Kind::CallExpression
-                | Kind::PropertyAccessExpression
-                | Kind::ElementAccessExpression
-                | Kind::ParenthesizedExpression
-        )
-    });
-    Some(match owner.and_then(variable_name) {
-        Some(name) => format!("{name}.<callback>"),
-        None => "<callback>".to_owned(),
-    })
-}
-
 pub fn called_name(callee: Node) -> Option<&'static str> {
     if is_property_access_expression(callee) {
         return callee.name().map(NodeExt::txt);
     }
     identifier_name(callee)
-}
-
-fn symbol_part(node: Node) -> Option<String> {
-    let name = match node.kind() {
-        Kind::MethodDeclaration | Kind::GetAccessor | Kind::SetAccessor => {
-            Some(declared_name(node).unwrap_or("<computed-method>"))
-        }
-        Kind::Constructor => Some("constructor"),
-        Kind::FunctionDeclaration | Kind::ClassDeclaration => node.name().map(NodeExt::txt),
-        Kind::ClassExpression => match node.name() {
-            Some(name) => Some(name.txt()),
-            None => node.parent().and_then(variable_name),
-        },
-        Kind::FunctionExpression | Kind::ArrowFunction => return callback_part(node),
-        _ => None,
-    };
-    name.map(str::to_owned)
-}
-
-fn symbol_path(node: Node, part: impl Fn(Node) -> Option<String>) -> String {
-    let mut parts: Vec<String> = node.ancestors().filter_map(part).collect();
-    if parts.is_empty() {
-        return "<module>".to_owned();
-    }
-    parts.reverse();
-    parts.join(".")
-}
-
-/// Numbers the callbacks whose symbol paths would be equal.
-fn number_equal_callbacks(nodes: &[Node]) -> Map<Node, String> {
-    let mut groups: Map<String, Vec<Node>> = Map::default();
-    for &node in nodes {
-        if is_function_value(node)
-            && let Some(body) = node.body()
-        {
-            groups
-                .entry(symbol_path(body, symbol_part))
-                .or_default()
-                .push(node);
-        }
-    }
-    let mut numbered = Map::default();
-    for group in groups.values().filter(|group| group.len() > 1) {
-        for (index, &node) in group.iter().enumerate() {
-            let part = callback_part(node).unwrap_or_else(|| "<callback>".to_owned());
-            numbered.insert(node, format!("{part}@{}", index + 1));
-        }
-    }
-    numbered
 }

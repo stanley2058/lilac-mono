@@ -11,7 +11,7 @@ export const themeIdSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,63}$/, "expected lowercase letters, digits and hyphens");
 
-const colorKeySchema = z.string().regex(/^[A-Za-z0-9.\-]{1,128}$/);
+const colorKeySchema = z.string().regex(/^[A-Za-z0-9.-]{1,128}$/);
 const scopeSchema = z
   .string()
   .max(8192)

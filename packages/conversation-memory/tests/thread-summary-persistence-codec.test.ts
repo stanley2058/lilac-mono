@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test";
 
 import {
-  conversationThreadSummaryRowCodecCases,
   decodeConversationThreadAboutness,
   decodeConversationThreadImportance,
   decodeConversationThreadStringArray,
   decodeConversationThreadSummaryRow,
 } from "../src/thread-summary-persistence-codec";
+import { conversationThreadSummaryRowCodecCases } from "./helpers/thread-summary-persistence-codec-cases";
 
 describe("conversation thread summary persistence codecs", () => {
   it("executes every exported six-case row compatibility assertion", () => {

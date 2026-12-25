@@ -1,6 +1,3 @@
-use sha2::{Digest, Sha256};
-use tsrs_scanner::Scanner;
-
 use crate::cx::{Cx, SourceIndex};
 use crate::model::{Finding, Location, SymbolIdentity};
 use crate::paths::module_path;
@@ -83,7 +80,9 @@ fn property_path(property: Node) -> String {
 fn raw_callable_part(node: Node) -> Option<String> {
     match node.kind() {
         Kind::ClassDeclaration | Kind::ClassExpression => {
-            Some(node.name().map_or("<class>", NodeExt::txt).to_owned())
+            let name = node.name().map(NodeExt::txt);
+            let name = name.or_else(|| node.parent().and_then(variable_name));
+            Some(name.unwrap_or("<class>").to_owned())
         }
         Kind::FunctionDeclaration => node.name().map(|name| name.txt().to_owned()),
         Kind::MethodDeclaration | Kind::GetAccessor | Kind::SetAccessor => Some(name_text(node)),
@@ -144,12 +143,41 @@ fn joined_path(node: Node, part: impl Fn(Node) -> Option<String>) -> Vec<String>
     parts
 }
 
-fn path_or_module(parts: &[String]) -> String {
+pub fn path_or_module(parts: &[String]) -> String {
     if parts.is_empty() {
         "<module>".to_owned()
     } else {
         parts.join(".")
     }
+}
+
+/// Numbers the callables whose symbol paths would be equal.
+pub fn number_equal_callables(nodes: impl IntoIterator<Item = Node>) -> Map<Node, String> {
+    let mut groups: Map<String, Vec<Node>> = Map::default();
+    for node in nodes {
+        if is_function_value(node) && node.body().is_some() {
+            let path = path_or_module(&joined_path(node, raw_callable_part));
+            groups.entry(path).or_default().push(node);
+        }
+    }
+    let mut numbered = Map::default();
+    for group in groups.values().filter(|group| group.len() > 1) {
+        for (index, &node) in group.iter().enumerate() {
+            let part = raw_callable_part(node).unwrap_or_else(|| "<callback>".to_owned());
+            numbered.insert(node, format!("{part}@{}", index + 1));
+        }
+    }
+    numbered
+}
+
+/// The names of the callables and classes from the outermost one down to the node.
+pub fn callable_path(node: Node, numbered: &Map<Node, String>) -> Vec<String> {
+    joined_path(node, |current| {
+        numbered
+            .get(&current)
+            .cloned()
+            .or_else(|| raw_callable_part(current))
+    })
 }
 
 impl Cx<'_> {
@@ -177,23 +205,9 @@ impl Cx<'_> {
         if let Some(&known) = self.facts.callable_parts.get(&file) {
             return known;
         }
-        let mut groups: Map<String, Vec<Node>> = Map::default();
-        each_node(file.node(), &mut |node| {
-            if is_function_value(node)
-                && let Some(body) = node.body()
-            {
-                let path = path_or_module(&joined_path(body, raw_callable_part));
-                groups.entry(path).or_default().push(node);
-            }
-        });
-        let mut parts: Map<Node, String> = Map::default();
-        for group in groups.values().filter(|group| group.len() > 1) {
-            for (index, &node) in group.iter().enumerate() {
-                let part = raw_callable_part(node).unwrap_or_else(|| "<callback>".to_owned());
-                parts.insert(node, format!("{part}@{}", index + 1));
-            }
-        }
-        let parts: &'static Map<Node, String> = Box::leak(Box::new(parts));
+        let mut nodes = Vec::new();
+        each_node(file.node(), &mut |node| nodes.push(node));
+        let parts: &'static Map<Node, String> = Box::leak(Box::new(number_equal_callables(nodes)));
         self.facts.callable_parts.insert(file, parts);
         parts
     }
@@ -208,12 +222,7 @@ impl Cx<'_> {
             return known;
         }
         let disambiguated = self.disambiguated_parts(node.source_file());
-        let parts = joined_path(node, |current| {
-            disambiguated
-                .get(&current)
-                .cloned()
-                .or_else(|| raw_callable_part(current))
-        });
+        let parts = callable_path(node, disambiguated);
         let contract = signature_contract_path(node);
         let declared = (is_interface_declaration(node) || is_type_alias_declaration(node))
             .then(|| node.name().map(|name| name.txt().to_owned()))
@@ -316,123 +325,6 @@ fn index_source(file: SourceFile) -> SourceIndex {
     index
 }
 
-fn structural_context(node: Node) -> String {
-    let mut scanner = Scanner::new();
-    scanner.set_skip_trivia(false);
-    scanner.set_language_variant(node.source_file().language_variant());
-    scanner.set_text(node.source_text());
-    let mut tokens: Vec<&'static str> = Vec::new();
-    loop {
-        match scanner.scan() {
-            Kind::EndOfFile => return tokens.join(" "),
-            Kind::WhitespaceTrivia
-            | Kind::NewLineTrivia
-            | Kind::SingleLineCommentTrivia
-            | Kind::MultiLineCommentTrivia => {}
-            _ => tokens.push(scanner.token_text()),
-        }
-    }
-}
-
-/// Fingerprints number equal sites by this older, shorter form of the symbol path.
-fn lexical_part(node: Node) -> Option<String> {
-    if !is_function_value(node) {
-        return raw_callable_part(node);
-    }
-    if is_function_expression(node)
-        && let Some(name) = node.name()
-    {
-        return Some(name.txt().to_owned());
-    }
-    let parent = node.up();
-    if let Some(name) = variable_name(parent) {
-        return Some(name.to_owned());
-    }
-    if is_property_assignment(parent) {
-        return Some(name_text(parent));
-    }
-    Some("<callback>".to_owned())
-}
-
-fn structural_occurrence(node: Node, symbol_path: &str, context: &str) -> usize {
-    let mut occurrence = 1;
-    let mut found = false;
-    count_before(
-        node.source_file().node(),
-        node,
-        symbol_path,
-        context,
-        &mut occurrence,
-        &mut found,
-    );
-    occurrence
-}
-
-fn count_before(
-    candidate: Node,
-    node: Node,
-    symbol_path: &str,
-    context: &str,
-    occurrence: &mut usize,
-    found: &mut bool,
-) {
-    if *found {
-        return;
-    }
-    if candidate == node {
-        *found = true;
-        return;
-    }
-    if candidate.kind() == node.kind()
-        && path_or_module(&joined_path(candidate, lexical_part)) == symbol_path
-        && structural_context(candidate) == context
-    {
-        *occurrence += 1;
-    }
-    each_child(candidate, |child| {
-        count_before(child, node, symbol_path, context, occurrence, found);
-    });
-}
-
-fn encode_uri_component(value: &str) -> String {
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
-}
-
-pub struct Fingerprint {
-    pub identity: String,
-    pub value: String,
-}
-
-pub fn fingerprint(
-    workspace: &str,
-    rule: &str,
-    module: &str,
-    symbol_path: &str,
-    node: Node,
-) -> Fingerprint {
-    let context = structural_context(node);
-    let kind = syntax_kind_name(node);
-    let site = structural_occurrence(node, symbol_path, &context);
-    let identity = format!("{module}#{symbol_path}[{kind}]@{site}");
-    let digest = Sha256::digest(format!("{workspace}\0{rule}\0{identity}\0{context}"));
-    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    let value = format!(
-        "arch-v2|workspace={}|rule={}|identity={}|sha256={digest}",
-        encode_uri_component(workspace),
-        encode_uri_component(rule),
-        encode_uri_component(&identity),
-    );
-    Fingerprint { identity, value }
-}
-
 pub fn finding(
     cx: &mut Cx,
     rule: &'static str,
@@ -444,19 +336,17 @@ pub fn finding(
     let file = node.source_file();
     let (line, column) =
         tsrs_scanner::get_ecma_line_and_utf16_character_of_position(file.get(), node.start());
-    let fingerprint = fingerprint(&cx.ws.name, rule, &owner.module, &owner.symbol_path, node);
     Finding {
         rule: rule.to_owned(),
-        severity: "error".to_owned(),
         workspace: cx.ws.name.clone(),
         message,
         suggestion,
-        identity: fingerprint.identity,
-        fingerprint: fingerprint.value,
+        identity: format!("{}#{}", owner.module, owner.symbol_path),
         location: Location {
             file: cx.module_of(node),
             line: line + 1,
             column: column as usize + 1,
         },
+        span: (node.start(), node.stop()),
     }
 }

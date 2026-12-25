@@ -184,6 +184,7 @@ function isLogoutReceipt(message: string | ArrayBufferLike | Uint8Array): boolea
 
 /** Bun splits the body of a wrapped request in two and keeps all of the half that nobody reads. */
 function takeRequest(request: Request, signal: AbortSignal): Request {
+  // oxlint-disable-next-line unicorn/no-invalid-fetch-options -- the wrapped request brings the method
   return new Request(request, { body: request.body, signal });
 }
 
@@ -439,7 +440,7 @@ export function createNativeGateway(options: NativeGatewayOptions) {
       released = true;
       viewerAdmissions--;
     };
-    using admission = {
+    using _admission = {
       [Symbol.dispose]() {
         if (!transferred) release();
       },

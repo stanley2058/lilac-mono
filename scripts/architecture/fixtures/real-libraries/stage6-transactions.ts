@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { Panic, Result, TaggedError, type Err, type Result as ResultType } from "better-result";
 
 class FixtureOperationFailed extends TaggedError("FixtureOperationFailed")<{
   readonly message: string;
@@ -11,7 +11,7 @@ class FixtureDriverFailed extends TaggedError("FixtureDriverFailed")<{
 }> {}
 
 class FixtureRollback<T, E> {
-  constructor(readonly result: ResultType<T, E> & { readonly status: "error" }) {}
+  constructor(readonly result: Err<T, E>) {}
 }
 
 export class ExportedFixtureRollback<T, E> {
@@ -37,7 +37,7 @@ export function runFixtureSqliteTransaction<T, E>(
           const result = operation();
           const inspectAdapterOwnedStatus = (): string => result.status;
           void inspectAdapterOwnedStatus;
-          if (result.status === "error") {
+          if (result.isErr()) {
             rollbackSentinel = new FixtureRollback(result);
             throw rollbackSentinel;
           }
@@ -91,19 +91,9 @@ export function rawDriverCallbackReturningErr(database: Database) {
     .immediate();
 }
 
-export function createFixtureDatabase(): Database {
-  const database = new Database(":memory:");
-  database.run("CREATE TABLE fixture_values (value TEXT NOT NULL)");
-  return database;
-}
-
 export function fixtureRowCount(database: Database): number {
   const row = database
     .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM fixture_values")
     .get();
   return row?.count ?? 0;
-}
-
-export function fixturePanic(): Panic {
-  return new Panic({ message: "fixture panic" });
 }

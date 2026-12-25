@@ -9,7 +9,6 @@ import { deliver, type Delivery } from "./harness/tools";
 
 const KIB = 1024;
 const MIB = 1024 * KIB;
-const FULL = process.env.LILAC_STRESS_TIER === "full";
 /** `tools.output.maxPreviewBytes`: the most that a result holds itself. */
 const PREVIEW = 40 * KIB;
 

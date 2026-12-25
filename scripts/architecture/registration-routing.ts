@@ -32,7 +32,7 @@ export interface RegistrationRouter {
 }
 
 /** References that the analyzer also resolves in another workspace, by its package. */
-const CROSS_WORKSPACE_REFERENCES = new Set(["adapter", "canonicalTools", "codecs"]);
+const CROSS_WORKSPACE_REFERENCES = new Set(["adapter", "codecs"]);
 
 function isModuleReference(value: unknown): value is ModuleReference {
   return (

@@ -81,6 +81,7 @@ function utf8Bytes(value: string): number {
 }
 
 function removeUnsafeControls(value: string): string {
+  // oxlint-disable-next-line no-control-regex
   return stripVTControlCharacters(value).replace(/[\0-\x08\x0b-\x1f]/g, "");
 }
 

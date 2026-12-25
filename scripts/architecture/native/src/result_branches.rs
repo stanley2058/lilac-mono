@@ -1,7 +1,5 @@
 use crate::captures::implemented_declarations;
 use crate::cx::Cx;
-use crate::identity::{identity_matches, identity_owns};
-use crate::model::SqliteTransactionAdapterRegistration;
 use crate::result_matches::ALIAS_DECLARATIONS;
 use crate::symbols::{is_const_variable, selected_property};
 use crate::ts::*;
@@ -44,120 +42,11 @@ fn assignment_pattern_source(property: Node) -> Option<Node> {
     (is_assignment(assignment) && left(assignment) == pattern).then(|| right(assignment))
 }
 
-fn enclosing_inline_callback_call(node: Node) -> Option<(Node, Node)> {
-    let callback = std::iter::once(node)
-        .chain(node.ancestors())
-        .find(|current| is_function_like(*current))
-        .filter(|callback| is_function_value(*callback))?;
-    let argument = outside_parentheses(callback);
-    let call = argument.up();
-    (is_call_expression(call) && call.arguments().contains(&argument)).then_some((callback, call))
-}
-
 fn is_status_name(name: Node) -> bool {
     (is_identifier(name) || is_string_literal(name)) && name.txt() == "status"
 }
 
 impl Cx<'_> {
-    fn same_expression_symbol(&mut self, left: Node, right: Node) -> bool {
-        let left = unwrap_expression(left);
-        let right = unwrap_expression(right);
-        if left == right {
-            return true;
-        }
-        let symbol = self.symbol_at(left);
-        symbol.is_some() && symbol == self.symbol_at(right)
-    }
-
-    fn throws_sentinel_for_result(
-        &mut self,
-        node: Node,
-        statement: Node,
-        result: Node,
-        adapter: &SqliteTransactionAdapterRegistration,
-    ) -> bool {
-        if node != statement && is_function_like(node) {
-            return false;
-        }
-        if is_throw_statement(node) && self.is_sentinel_for_result(node.inner(), result, adapter) {
-            return true;
-        }
-        any_child(node, |child| {
-            self.throws_sentinel_for_result(child, statement, result, adapter)
-        })
-    }
-
-    fn is_sentinel_for_result(
-        &mut self,
-        thrown: Node,
-        result: Node,
-        adapter: &SqliteTransactionAdapterRegistration,
-    ) -> bool {
-        let mut thrown = unwrap_expression(thrown);
-        if is_identifier(thrown)
-            && let Some(symbol) = self.symbol_at(thrown)
-            && let Some(source) = self.latest_symbol_source(symbol, thrown)
-        {
-            thrown = unwrap_expression(source);
-        }
-        if !is_new_expression(thrown) {
-            return false;
-        }
-        let Some(&argument) = thrown.arguments().first() else {
-            return false;
-        };
-        let sentinel = self
-            .canonical_symbol_at(unwrap_expression(thrown.inner()))
-            .and_then(|symbol| symbol.declarations().first().copied());
-        sentinel.is_some_and(|declaration| {
-            identity_matches(&adapter.rollback_sentinel, self.identity(declaration))
-        }) && self.same_expression_symbol(argument, result)
-    }
-
-    fn is_registered_sqlite_rollback_status_read(&mut self, access: Node, result: Node) -> bool {
-        let Some((callback, call)) = enclosing_inline_callback_call(access) else {
-            return false;
-        };
-        let signature = self.resolved_signature(call);
-        if !self.signature_comes_from(signature, "bun:sqlite")
-            || signature_name(signature) != Some("transaction")
-        {
-            return false;
-        }
-        let workspace = self.ws;
-        let owner = self.identity(callback);
-        let Some(adapter) = workspace
-            .sqlite_transaction_adapters
-            .iter()
-            .find(|adapter| identity_owns(&adapter.identity, owner))
-        else {
-            return false;
-        };
-        let compared = outside_wrappers(access);
-        let comparison = compared.up();
-        if !is_binary_expression(comparison)
-            || !matches!(
-                operator(comparison),
-                Kind::EqualsEqualsEqualsToken | Kind::EqualsEqualsToken
-            )
-        {
-            return false;
-        }
-        let discriminator = if left(comparison) == compared {
-            right(comparison)
-        } else {
-            left(comparison)
-        };
-        if self.literal_property_name(Some(discriminator)).as_deref() != Some("error") {
-            return false;
-        }
-        let Some(branch) = conditional_branch(outside_parentheses(comparison)) else {
-            return false;
-        };
-        let statement = branch.as_if_statement().then_statement;
-        self.throws_sentinel_for_result(statement, statement, result, adapter)
-    }
-
     fn branch_member(
         &mut self,
         expression: Node,
@@ -286,10 +175,6 @@ impl Cx<'_> {
         if !self.is_direct_result_type(source_type)
             || !self.symbol_comes_from_package(status, BETTER_RESULT)
         {
-            return;
-        }
-        let is_access = is_property_access_expression(node) || is_element_access_expression(node);
-        if is_access && self.is_registered_sqlite_rollback_status_read(node, node.inner()) {
             return;
         }
         self.report(

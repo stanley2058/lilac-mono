@@ -1883,7 +1883,6 @@ export class WorkflowEngine {
     sessionId: string;
     publishRequest: boolean;
   }): Promise<AgentRequestResult> {
-    let output = "";
     let usage: WorkflowUsage | null = null;
     let detail: string | null = null;
     let settled = false;
@@ -2057,10 +2056,7 @@ export class WorkflowEngine {
         return;
       }
       resetIdle();
-      if (message.type === lilacEventTypes.EvtAgentOutputDeltaText) output += message.data.delta;
-      if (message.type === lilacEventTypes.EvtAgentOutputTextReset) output = message.data.text;
       if (message.type === lilacEventTypes.EvtAgentOutputResponseText) {
-        output = message.data.finalText;
         usage = message.data.usage ?? null;
       }
     };

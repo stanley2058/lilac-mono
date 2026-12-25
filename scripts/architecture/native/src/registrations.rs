@@ -73,17 +73,36 @@ pub fn registration_checks(ws: &'static Workspace) -> Vec<RegistrationCheck> {
     );
     checks.join_failures_since(start);
     checks.add(
-        std::slice::from_ref(ws),
-        |_| "",
-        |cx, _| cx.assert_final_exception_adapters_resolve(),
-    );
-    checks.add(
         &ws.event_delivery_consumers,
         |consumer| &consumer.identity.module,
         |cx, consumer| cx.assert_event_delivery_consumer_resolves(consumer),
     );
     add_infrastructure_checks(ws, &mut checks);
+    add_unknown_owner_checks(ws, &mut checks);
     checks.0
+}
+
+/// These registrations only remove findings, so no rule notices when their symbol is gone.
+fn add_unknown_owner_checks(ws: &'static Workspace, checks: &mut Checks) {
+    let start = checks.0.len();
+    checks.add(
+        &ws.boundary_decoders,
+        |decoder| &decoder.identity.module,
+        |cx, decoder| cx.assert_unknown_owner_resolves("Boundary decoder", &decoder.identity),
+    );
+    checks.add(
+        &ws.opaque_unknown,
+        |opaque| &opaque.identity.module,
+        |cx, opaque| cx.assert_unknown_owner_resolves("Opaque unknown", &opaque.identity),
+    );
+    checks.add(
+        &ws.capability_predicates,
+        |predicate| &predicate.identity.module,
+        |cx, predicate| {
+            cx.assert_unknown_owner_resolves("Capability predicate", &predicate.identity)
+        },
+    );
+    checks.join_failures_since(start);
 }
 
 fn add_infrastructure_checks(ws: &'static Workspace, checks: &mut Checks) {
@@ -99,31 +118,11 @@ fn add_infrastructure_checks(ws: &'static Workspace, checks: &mut Checks) {
         },
     );
     checks.add(
-        &ws.tool_codec_registries,
-        |registry| &registry.identity.module,
-        |cx, registry| {
-            cx.where_rule_covers(
-                "complete-tool-codec-registry",
-                &registry.identity.module,
-                |cx| cx.analyze_tool_codec_registry(registry),
-            )
-        },
-    );
-    checks.add(
         &ws.result_decoders,
         |decoder| &decoder.identity.module,
         |cx, decoder| {
             cx.where_rule_covers("result-decoder-contract", &decoder.identity.module, |cx| {
                 cx.analyze_result_decoder(decoder)
-            })
-        },
-    );
-    checks.add(
-        &ws.unknown_free_modules,
-        |registration| &registration.module,
-        |cx, registration| {
-            cx.where_rule_covers("unknown-free-module", &registration.module, |cx| {
-                cx.analyze_unknown_free_module(registration)
             })
         },
     );

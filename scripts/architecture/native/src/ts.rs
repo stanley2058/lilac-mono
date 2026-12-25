@@ -3,11 +3,11 @@ pub use tsrs_ast::{
     Kind, NodeFlags, SourceFile as SourceFileData, SymbolFlags, is_array_binding_pattern,
     is_array_literal_expression, is_arrow_function, is_await_expression, is_binary_expression,
     is_block, is_call_expression, is_call_signature_declaration, is_class_declaration,
-    is_computed_property_name, is_conditional_expression, is_constructor_declaration,
-    is_default_clause, is_element_access_expression, is_external_module_reference,
-    is_function_declaration, is_function_expression, is_function_type_node, is_heritage_clause,
-    is_identifier, is_if_statement, is_import_declaration, is_import_specifier,
-    is_interface_declaration, is_literal_type_node, is_mapped_type_node, is_method_declaration,
+    is_computed_property_name, is_conditional_expression, is_default_clause,
+    is_element_access_expression, is_external_module_reference, is_function_declaration,
+    is_function_expression, is_function_type_node, is_heritage_clause, is_identifier,
+    is_if_statement, is_import_declaration, is_import_specifier, is_interface_declaration,
+    is_literal_type_node, is_mapped_type_node, is_method_declaration,
     is_method_signature_declaration, is_module_declaration, is_namespace_import, is_new_expression,
     is_no_substitution_template_literal, is_numeric_literal, is_object_binding_pattern,
     is_object_literal_expression, is_parenthesized_expression, is_parenthesized_type_node,
@@ -192,25 +192,6 @@ pub fn is_string_literal_like(node: Node) -> bool {
     is_string_literal(node) || is_no_substitution_template_literal(node)
 }
 
-/// Syntax names are stored in registered identities and fingerprints, so a heritage operand keeps
-/// the name it had when those were recorded.
-pub fn syntax_kind_name(node: Node) -> String {
-    if is_heritage_type_reference(node) {
-        return "ExpressionWithTypeArguments".into();
-    }
-    // The compiler's JavaScript enum reports the marker it declares last for these kinds.
-    match node.kind() {
-        Kind::NumericLiteral => "FirstLiteralToken".into(),
-        Kind::NoSubstitutionTemplateLiteral => "FirstTemplateToken".into(),
-        Kind::QualifiedName => "FirstNode".into(),
-        Kind::TypePredicate => "FirstTypeNode".into(),
-        Kind::ImportType => "LastTypeNode".into(),
-        Kind::VariableStatement => "FirstStatement".into(),
-        Kind::DebuggerStatement => "LastStatement".into(),
-        kind => format!("{kind:?}"),
-    }
-}
-
 pub fn operator(node: Node) -> Kind {
     node.as_binary_expression().operator_token.kind()
 }
@@ -225,6 +206,11 @@ pub fn right(node: Node) -> Node {
 
 pub fn is_assignment(node: Node) -> bool {
     is_binary_expression(node) && operator(node) == Kind::EqualsToken
+}
+
+pub fn first_argument(call: Node) -> Option<Node> {
+    let argument = call.arguments().first().copied()?;
+    (!is_spread_element(argument)).then_some(argument)
 }
 
 pub fn element_argument(node: Node) -> Node {

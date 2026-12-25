@@ -95,23 +95,6 @@ pub struct Policy {
     pub architecture_rules: Vec<String>,
     pub production_file_exclusions: Vec<String>,
     pub persisted_codec_fixture_cases: Vec<String>,
-    pub final_exception_identities: FinalExceptionIdentities,
-}
-
-/// Callables whose exception adapters must keep exactly the reviewed metadata.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FinalExceptionIdentities {
-    pub signals: Vec<FinalExceptionIdentity>,
-    pub reviewed_panics: Vec<FinalExceptionIdentity>,
-    pub fatal_signals: Vec<FinalExceptionIdentity>,
-}
-
-#[derive(Deserialize)]
-pub struct FinalExceptionIdentity {
-    pub workspace: String,
-    #[serde(flatten)]
-    pub callable: SymbolIdentity,
 }
 
 #[derive(Deserialize)]
@@ -121,7 +104,6 @@ pub struct Analysis {
     pub package_roots: Vec<PackageRoot>,
     pub event_delivery_api_packages: Vec<String>,
     pub persistence: ActivePersistenceInfrastructure,
-    pub approved_exception_adapters: Vec<ApprovedExceptionAdapter>,
     /// Callables of every workspace that signal a host failure.
     pub signal_hosts: Vec<PackageIdentity>,
 }
@@ -143,13 +125,13 @@ pub struct Location {
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Finding {
     pub rule: String,
-    pub severity: String,
     pub workspace: String,
     pub message: String,
     pub suggestion: String,
     pub identity: String,
-    pub fingerprint: String,
     pub location: Location,
+    #[serde(skip)]
+    pub span: (u32, u32),
 }
 
 #[derive(Clone, Deserialize)]
@@ -233,19 +215,6 @@ pub struct ExceptionAdapter {
     pub category: String,
     pub external_api: ExternalSymbolIdentity,
     pub direction: String,
-    pub reason: String,
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApprovedExceptionAdapter {
-    pub workspace: String,
-    pub callable: SymbolIdentity,
-    pub category: String,
-    pub external_api: ExternalSymbolIdentity,
-    pub mode: String,
-    pub relationship: String,
-    pub reason: String,
 }
 
 #[derive(Deserialize)]
@@ -265,11 +234,6 @@ pub struct OpenProtocolAdapter {
 }
 
 #[derive(Deserialize)]
-pub struct PanicSite {
-    pub fingerprint: String,
-}
-
-#[derive(Deserialize)]
 pub struct RuleZone {
     pub include: String,
 }
@@ -285,22 +249,9 @@ pub struct EventCodecRegistryRegistration {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ToolCodecRegistryRegistration {
-    pub identity: SymbolIdentity,
-    pub aliases: Vec<SymbolIdentity>,
-    pub canonical_tools: PackageSymbolIdentity,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ResultDecoderRegistration {
     pub identity: SymbolIdentity,
     pub input_parameter: usize,
-}
-
-#[derive(Deserialize)]
-pub struct UnknownFreeModuleRegistration {
-    pub module: String,
 }
 
 #[derive(Deserialize)]
@@ -377,8 +328,6 @@ pub struct PackageIdentity {
 pub struct ActivePersistenceInfrastructure {
     pub persisted_codecs: Vec<PackageIdentity>,
     pub sqlite_transaction_adapters: Vec<PackageIdentity>,
-    #[serde(default)]
-    pub scan_all_production_modules: bool,
 }
 
 #[derive(Deserialize)]
@@ -394,15 +343,12 @@ pub struct Workspace {
     pub capability_predicates: Vec<Registration>,
     pub exception_adapters: Vec<ExceptionAdapter>,
     pub open_protocol_adapters: Vec<OpenProtocolAdapter>,
-    pub panic_sites: Vec<PanicSite>,
     pub compatibility_outputs: Vec<CompatibilityOutput>,
     pub structured_loggers: Vec<StructuredLogger>,
     pub tagged_error_formatters: Vec<CompatibilitySink>,
     pub operational_result_apis: Vec<SymbolIdentity>,
     pub event_codec_registries: Vec<EventCodecRegistryRegistration>,
-    pub tool_codec_registries: Vec<ToolCodecRegistryRegistration>,
     pub result_decoders: Vec<ResultDecoderRegistration>,
-    pub unknown_free_modules: Vec<UnknownFreeModuleRegistration>,
     pub persisted_codecs: Vec<PersistedCodecRegistration>,
     pub persisted_store_consumers: Vec<PersistedStoreConsumerRegistration>,
     pub sqlite_transaction_adapters: Vec<SqliteTransactionAdapterRegistration>,

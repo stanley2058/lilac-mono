@@ -1,6 +1,6 @@
 use crate::cx::Cx;
 use crate::driver::ActiveRules;
-use crate::identity::{finding, identity_owns};
+use crate::identity::identity_owns;
 pub use crate::registry::function_return_expressions as handler_return_expressions;
 use crate::ts::*;
 use crate::types::{BETTER_RESULT, ERR, signature_is_default_library, signature_name};
@@ -234,20 +234,12 @@ impl Cx<'_> {
         if call.member_of(BETTER_RESULT) != Some("panic") {
             return;
         }
-        let finding = finding(
-            self,
+        self.report(
             "architecture/registered-panic-site",
             call.node,
-            "Panic callsite is not registered as a hard invariant.".to_owned(),
-            "Register this exact fingerprint with an invariant reason, or return a typed expected error.".to_owned(),
+            "Production code calls better-result panic.",
+            "Return a typed expected error.",
         );
-        let sites = &self.ws.panic_sites;
-        if !sites
-            .iter()
-            .any(|site| site.fingerprint == finding.fingerprint)
-        {
-            self.findings.push(finding);
-        }
     }
 
     fn analyze_wire_output(&mut self, call: &ResolvedCall) {

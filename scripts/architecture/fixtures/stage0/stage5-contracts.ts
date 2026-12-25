@@ -1,11 +1,3 @@
-export interface ImportedMethodContract {
-  decode(value: unknown): string;
-}
-
-export interface ImportedCallContract {
-  (value: unknown): string;
-}
-
 export interface ImportedNestedContract {
   readonly child: {
     render(value: unknown): string;

@@ -31,14 +31,11 @@ const NO_REGISTRATIONS = {
   capabilityPredicates: [],
   exceptionAdapters: [],
   openProtocolAdapters: [],
-  panicSites: [],
   compatibilityOutputs: [],
   structuredLoggers: [],
   taggedErrorFormatters: [],
   eventCodecRegistries: [],
-  toolCodecRegistries: [],
   resultDecoders: [],
-  unknownFreeModules: [],
   sqliteTransactionAdapters: [],
   sqliteTransactionConsumers: [],
   rawEventMessageBoundaries: [],
@@ -306,7 +303,7 @@ describe.concurrent("path-routed registrations", () => {
       manifest,
     );
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("identity=src%2Fstore.ts%23logOther%5B");
+    expect(lines[0]).toContain("[src/store.ts#logOther]");
   });
 
   test("recognizes a sink from another workspace by its package and module", () => {

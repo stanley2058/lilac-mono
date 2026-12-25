@@ -17,7 +17,6 @@ import { tmpdir } from "node:os";
 import { beforeAll, describe, expect, test } from "bun:test";
 
 import type {
-  ApprovedExceptionAdapter,
   ArchitectureManifest,
   ExceptionAdapter,
   OpenProtocolAdapter,
@@ -25,12 +24,10 @@ import type {
   ResultDecoderRegistration,
   SqliteTransactionAdapterRegistration,
   SqliteTransactionConsumerRegistration,
-  ToolCodecRegistryRegistration,
   WorkspaceArchitecture,
 } from "./manifest.ts";
 import {
   ACTIVE_WORKSPACES,
-  APPROVED_EXCEPTION_ADAPTER_CATALOG,
   architectureManifest,
   assertArchitectureManifestIntegrity,
   EXACT_REGISTRATION_ARCHITECTURE_RULES,
@@ -52,7 +49,6 @@ import {
 } from "./workspace-inventory.ts";
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dir, "../..");
-const FIXTURE_ROOT = path.join(import.meta.dir, "fixtures/stage0");
 const FIXTURE_TSCONFIG = "scripts/architecture/fixtures/stage0/tsconfig.json";
 const PERMANENT_RULE_ZONES = Object.fromEntries(
   FINAL_PACKAGE_WIDE_ARCHITECTURE_RULES.map((rule) => [rule, [{ include: "**" }]]),
@@ -69,15 +65,12 @@ const BASE_WORKSPACE = {
   capabilityPredicates: [],
   exceptionAdapters: [],
   openProtocolAdapters: [],
-  panicSites: [],
   compatibilityOutputs: [],
   structuredLoggers: [],
   taggedErrorFormatters: [],
   operationalResultApis: [],
   eventCodecRegistries: [],
-  toolCodecRegistries: [],
   resultDecoders: [],
-  unknownFreeModules: [],
   persistedCodecs: [],
   persistedStoreConsumers: [],
   sqliteTransactionAdapters: [],
@@ -150,9 +143,7 @@ async function analyze(
         packageName: adapter.package ?? packageName,
         identity: adapter,
       })),
-      scanAllProductionModules: false,
     },
-    approvedExceptionAdapters: APPROVED_EXCEPTION_ADAPTER_CATALOG,
     signalHosts: [],
     ...analysis,
   } satisfies WorkspaceAnalysis;
@@ -254,7 +245,7 @@ describe.concurrent("deprecated API references", () => {
         "vendor/ignored.ts": 'import { old } from "old-api"; old();',
         "declaration.ts": "/** @deprecated Use modern instead. */\nexport const old = 1;",
       },
-      async ({ repositoryRoot, workspaceRoot, workspace }) => {
+      async ({ repositoryRoot, workspace }) => {
         const enabled = {
           ...workspace,
           ruleZones: { "architecture/no-deprecated": [{ include: "**" }] },
@@ -272,8 +263,6 @@ describe.concurrent("deprecated API references", () => {
         expect(lines).not.toContain(10);
         expect(lines).not.toContain(11);
         expect(findings.every((finding) => finding.location?.file === "usage.ts")).toBe(true);
-        expect(findings.every((finding) => finding.severity === "error")).toBe(true);
-        expect(new Set(findings.map((finding) => finding.fingerprint)).size).toBe(findings.length);
         expect(findings.find((finding) => finding.location?.line === 3)?.suggestion).toBe(
           "Pass a number instead.",
         );
@@ -309,47 +298,6 @@ describe.concurrent("deprecated API references", () => {
   });
 });
 
-function fixtureExceptionSyntaxKinds(
-  direction: ExceptionAdapter["direction"],
-): ApprovedExceptionAdapter["syntaxKinds"] {
-  switch (direction) {
-    case "signal-host":
-      return ["throw-statement", "host-rejection-call", "registered-host-signal-call"];
-    case "observe-panic":
-      return ["panic-observation"];
-  }
-}
-
-function fixtureExceptionRelationship(
-  adapter: ExceptionAdapter,
-): ApprovedExceptionAdapter["relationship"] {
-  if (adapter.externalApi.package === "global" || adapter.externalApi.package === "Intl") {
-    return "language-runtime";
-  }
-  if (adapter.externalApi.package === "better-result") return "panic-brand";
-  if (adapter.direction === "signal-host" && adapter.category === "result-to-framework") {
-    return "host-contract";
-  }
-  return "external-package";
-}
-
-function fixtureExceptionApproval(
-  adapter: ExceptionAdapter,
-  workspace: string = BASE_WORKSPACE.name,
-): ApprovedExceptionAdapter {
-  return {
-    workspace,
-    callable: adapter.identity,
-    category: adapter.category,
-    externalApi: adapter.externalApi,
-    mode: adapter.direction,
-    syntaxKinds: fixtureExceptionSyntaxKinds(adapter.direction),
-    relationship: fixtureExceptionRelationship(adapter),
-    provenance: "workspace-reviewed-manifest",
-    reason: adapter.reason,
-  };
-}
-
 async function findingsFor(
   rule: ArchitectureRule,
   file: string,
@@ -360,13 +308,7 @@ async function findingsFor(
     ...overrides,
     ruleZones: { [rule]: [{ include: file }] },
   } satisfies WorkspaceArchitecture;
-  return analyze(workspace, {
-    analysis: {
-      approvedExceptionAdapters: workspace.exceptionAdapters.map((adapter) =>
-        fixtureExceptionApproval(adapter),
-      ),
-    },
-  });
+  return analyze(workspace);
 }
 
 function expectMentions(
@@ -397,15 +339,13 @@ function findingsOf(
   return findings.filter((finding) => finding.rule === rule);
 }
 
-type AdapterFreeWorkspace = WorkspaceArchitecture & { readonly exceptionAdapters: readonly [] };
-
-function expectValidManifest(workspace: AdapterFreeWorkspace): void {
+function expectValidManifest(workspace: WorkspaceArchitecture): void {
   expect(() =>
     assertArchitectureManifestIntegrity({ version: 1, workspaces: [workspace] }),
   ).not.toThrow();
 }
 
-function expectManifestError(message: string, workspace: AdapterFreeWorkspace): void {
+function expectManifestError(message: string, workspace: WorkspaceArchitecture): void {
   expect(() =>
     assertArchitectureManifestIntegrity({ version: 1, workspaces: [workspace] }),
   ).toThrow(message);
@@ -491,74 +431,14 @@ function fixtureDeliveryApi(exportName: string, deliveryPolicy: string) {
   };
 }
 
-function fixtureToolCodecRegistry(exportName: string): ToolCodecRegistryRegistration {
-  return {
-    identity: { module: "stage5-tools.ts", exportName },
-    aliases: [],
-    canonicalTools: { module: "stage5-tools.ts", exportName: "canonicalTuiToolNames" },
-  };
-}
-
-function toolRegistryFindings(
-  exportName: string,
-  overrides: Partial<ToolCodecRegistryRegistration> = {},
-) {
-  return findingsFor("architecture/complete-tool-codec-registry", "stage5-tools.ts", {
-    toolCodecRegistries: [{ ...fixtureToolCodecRegistry(exportName), ...overrides }],
-  });
-}
-
 function fixtureResultDecoder(exportName: string): ResultDecoderRegistration {
   return {
     identity: { module: "stage5-tools.ts", exportName },
-    category: "projection",
     inputParameter: 0,
   };
 }
 
 describe.concurrent("boundary validation rules", () => {
-  test("rejects stale, broad, and fabricated final exception registrations", async () => {
-    const signalRegistration = (exportName: string) =>
-      signalHostAdapter("stage7-boundary.ts", exportName, "Fixture host signal.");
-    const verify = async (
-      exportName: string,
-      registration = signalRegistration(exportName),
-    ): Promise<void> => {
-      const workspace = {
-        ...BASE_WORKSPACE,
-        name: "packages/moved",
-        exceptionAdapters: [registration],
-      } satisfies WorkspaceArchitecture;
-      await analyze(workspace, {
-        analysis: {
-          approvedExceptionAdapters: [fixtureExceptionApproval(registration, workspace.name)],
-        },
-        finalExceptionIdentities: {
-          signals: [{ workspace: workspace.name, module: "stage7-boundary.ts", exportName }],
-          reviewedPanics: [],
-          fatalSignals: [],
-        },
-      });
-    };
-
-    await Promise.all([
-      expect(verify("signalExceptionBoundary")).resolves.toBeUndefined(),
-      expect(verify("ClassFieldExceptionBoundary.signal")).resolves.toBeUndefined(),
-      expect(verify("missingExceptionBoundary")).rejects.toThrow(
-        "does not resolve to production code",
-      ),
-      expect(verify("unrelatedExceptionBoundary")).rejects.toThrow(
-        "has no recognizable externalApi or host relationship",
-      ),
-      expect(
-        verify("signalExceptionBoundary", {
-          ...signalRegistration("signalExceptionBoundary"),
-          externalApi: { package: "global", exportName: "fabricated signal" },
-        }),
-      ).rejects.toThrow("has fabricated or mismatched signal-host metadata"),
-    ]);
-  });
-
   test("requires a registered callable that uses its external API to signal the host", async () => {
     const adapter = {
       identity: { module: "adapter.ts", exportName: "describeHost" },
@@ -574,15 +454,7 @@ describe.concurrent("boundary validation rules", () => {
     };
     await withProgramFixture(files, async ({ repositoryRoot, workspace }) => {
       await expect(
-        analyze(
-          { ...workspace, exceptionAdapters: [adapter] },
-          {
-            repositoryRoot,
-            analysis: {
-              approvedExceptionAdapters: [fixtureExceptionApproval(adapter, workspace.name)],
-            },
-          },
-        ),
+        analyze({ ...workspace, exceptionAdapters: [adapter] }, { repositoryRoot }),
       ).rejects.toThrow("has no smallest-callable signal-host relationship");
     });
   });
@@ -612,7 +484,6 @@ describe.concurrent("boundary validation rules", () => {
                 },
                 { packageName: "@fixture/linked", root: path.join(repositoryRoot, "linked") },
               ],
-              approvedExceptionAdapters: [fixtureExceptionApproval(adapter, workspace.name)],
               signalHosts,
             },
           },
@@ -624,32 +495,21 @@ describe.concurrent("boundary validation rules", () => {
     });
   });
 
-  test("validates every exception adapter registration outside the Core catalogs", async () => {
+  test("validates every exception adapter registration", async () => {
     const registration = (exportName: string) =>
       signalHostAdapter("stage7-boundary.ts", exportName, "Fixture host signal.");
-    const verify = async (adapter: ExceptionAdapter, approved = true): Promise<void> => {
-      const workspaceName = "apps/tool-bridge";
-      await analyze(
-        { ...BASE_WORKSPACE, name: workspaceName, exceptionAdapters: [adapter] },
-        {
-          analysis: {
-            approvedExceptionAdapters: approved
-              ? [fixtureExceptionApproval(adapter, workspaceName)]
-              : [],
-          },
-        },
-      );
+    const verify = async (adapter: ExceptionAdapter): Promise<void> => {
+      await analyze({ ...BASE_WORKSPACE, exceptionAdapters: [adapter] });
     };
 
     await Promise.all([
+      expect(verify(registration("signalExceptionBoundary"))).resolves.toBeUndefined(),
+      expect(verify(registration("ClassFieldExceptionBoundary.signal"))).resolves.toBeUndefined(),
       expect(verify(registration("missingExceptionBoundary"))).rejects.toThrow(
         "does not resolve to production code",
       ),
       expect(verify(registration("unrelatedExceptionBoundary"))).rejects.toThrow(
         "has no recognizable externalApi or host relationship",
-      ),
-      expect(verify(registration("signalExceptionBoundary"), false)).rejects.toThrow(
-        "is not an exact member of the approved global catalog",
       ),
       expect(
         verify({
@@ -660,69 +520,35 @@ describe.concurrent("boundary validation rules", () => {
     ]);
   });
 
-  function workspacesWithForged(adapter: ExceptionAdapter): readonly WorkspaceArchitecture[] {
-    return architectureManifest.workspaces.map((workspace) =>
-      workspace.name === "apps/tool-bridge"
-        ? { ...workspace, exceptionAdapters: [...workspace.exceptionAdapters, adapter] }
-        : workspace,
-    );
-  }
-
-  test("rejects a non-Core generic adapter appended outside the approved global catalog", () => {
-    const forgedAdapter = signalHostAdapter(
-      "client.ts",
-      "captureBridgeFailure",
-      "Copied generic host signal metadata.",
-    );
-    const forgedManifest: ArchitectureManifest = {
+  test("rejects exception adapters that the approved digest does not cover", () => {
+    const withBridgeAdapters = (
+      change: (adapters: readonly ExceptionAdapter[]) => readonly ExceptionAdapter[],
+    ): ArchitectureManifest => ({
       ...architectureManifest,
-      workspaces: workspacesWithForged(forgedAdapter),
-    };
+      workspaces: architectureManifest.workspaces.map((workspace) =>
+        workspace.name === "apps/tool-bridge"
+          ? { ...workspace, exceptionAdapters: change(workspace.exceptionAdapters) }
+          : workspace,
+      ),
+    });
+    const forged = signalHostAdapter("client.ts", "captureBridgeFailure", "Fixture host signal.");
 
-    expect(() => assertArchitectureManifestIntegrity(forgedManifest)).toThrow(
-      "is not an exact member of the approved global catalog",
-    );
-  });
-
-  test("rejects copied generic adapter approval when the required digest is omitted", () => {
-    const forgedAdapter = signalHostAdapter(
-      "client.ts",
-      "captureBridgeFailure",
-      "Copied generic host signal metadata and approval.",
-    );
-    const forgedManifest = {
-      version: architectureManifest.version,
-      approvedExceptionAdapters: [
-        ...architectureManifest.approvedExceptionAdapters,
-        fixtureExceptionApproval(forgedAdapter, "apps/tool-bridge"),
+    for (const [change, message] of [
+      [(adapters) => [...adapters, forged], "differ from the approved digest"],
+      [(adapters) => adapters.slice(1), "differ from the approved digest"],
+      [
+        (adapters) => adapters.map((adapter) => ({ ...adapter, reason: "Changed reason." })),
+        "differ from the approved digest",
       ],
-      workspaces: workspacesWithForged(forgedAdapter),
-    };
-
-    expect(() =>
-      // @ts-expect-error catalog and digest are an inseparable manifest contract
-      assertArchitectureManifestIntegrity(forgedManifest),
-    ).toThrow("must declare the approved global catalog and its exact digest");
-  });
-
-  test("rejects appended registration and approval when the catalog digest is stale", () => {
-    const forgedAdapter = signalHostAdapter(
-      "client.ts",
-      "captureBridgeFailure",
-      "Copied generic host signal metadata and approval with stale digest.",
-    );
-    const forgedManifest: ArchitectureManifest = {
-      ...architectureManifest,
-      approvedExceptionAdapters: [
-        ...architectureManifest.approvedExceptionAdapters,
-        fixtureExceptionApproval(forgedAdapter, "apps/tool-bridge"),
+      [
+        (adapters) => [...adapters, ...adapters.slice(0, 1)],
+        "Duplicate exception adapter registration",
       ],
-      workspaces: workspacesWithForged(forgedAdapter),
-    };
-
-    expect(() => assertArchitectureManifestIntegrity(forgedManifest)).toThrow(
-      "Approved global exception adapter catalog digest mismatch",
-    );
+    ] satisfies [Parameters<typeof withBridgeAdapters>[0], string][]) {
+      expect(() => assertArchitectureManifestIntegrity(withBridgeAdapters(change))).toThrow(
+        message,
+      );
+    }
   });
 
   test("resolves imported schemas and aliases but permits registered decoder ownership", async () => {
@@ -881,6 +707,32 @@ describe.concurrent("boundary validation rules", () => {
     });
     expect(findings.some((finding) => finding.location?.line === 56)).toBeFalse();
     expect(findings.some((finding) => finding.location?.line === 57)).toBeTrue();
+  });
+
+  test("fails for owners of unknown that no longer resolve to a callable", async () => {
+    const identity = (exportName: string, module = "domain.ts") => ({ module, exportName });
+    const reason = "Fixture registration.";
+    const stale = analyze({
+      ...BASE_WORKSPACE,
+      boundaryDecoders: [
+        { identity: identity("opaqueStringify"), category: "projection" },
+        { identity: identity("removedDecoder"), category: "projection" },
+        { identity: identity("opaqueStringify", "removed.ts"), category: "projection" },
+      ],
+      opaqueUnknown: [
+        { identity: identity("OpaqueContract.accept"), reason },
+        { identity: identity("OpaqueContract.removed"), reason },
+      ],
+      capabilityPredicates: [{ identity: identity("removedPredicate"), reason }],
+    });
+    await expect(stale).rejects.toThrow(
+      [
+        "Boundary decoder fixture/domain.ts#removedDecoder must resolve to a callable.",
+        "Boundary decoder fixture/removed.ts#opaqueStringify must resolve to a callable.",
+        "Opaque unknown fixture/domain.ts#OpaqueContract.removed must resolve to a callable.",
+        "Capability predicate fixture/domain.ts#removedPredicate must resolve to a callable.",
+      ].join("\n"),
+    );
   });
 
   test("does not exempt unknown parameters through exception capture registrations", async () => {
@@ -1046,10 +898,7 @@ describe.concurrent("failure flow rules", () => {
     });
     const verify = async (exportName: string): Promise<void> => {
       const adapter = observer(exportName);
-      await analyze(
-        { ...BASE_WORKSPACE, exceptionAdapters: [adapter] },
-        { analysis: { approvedExceptionAdapters: [fixtureExceptionApproval(adapter)] } },
-      );
+      await analyze({ ...BASE_WORKSPACE, exceptionAdapters: [adapter] });
     };
 
     await Promise.all([
@@ -1072,19 +921,8 @@ describe.concurrent("failure flow rules", () => {
     ]);
   });
 
-  test("registers Panic by movement-tolerant exact callsite fingerprint", async () => {
-    const initial = await findingsFor("architecture/registered-panic-site", "result.ts");
-    expect(initial).toHaveLength(2);
-    const findings = await findingsFor("architecture/registered-panic-site", "result.ts", {
-      panicSites: [
-        {
-          fingerprint: initial[0]?.fingerprint ?? "missing",
-          reason: "The fixture proves exact hard-invariant registration.",
-        },
-      ],
-    });
-    expect(findings).toHaveLength(1);
-    expect(findings[0]?.fingerprint).not.toBe(initial[0]?.fingerprint);
+  test("rejects every direct Panic call", async () => {
+    expect(await findingsFor("architecture/registered-panic-site", "result.ts")).toHaveLength(2);
   });
 
   test("uses resolved Result and TaggedError types only at registered outputs", async () => {
@@ -1319,29 +1157,11 @@ describe.concurrent("Stage 2 union rules", () => {
         { identity: { module: "domain.ts", exportName: "<module>" }, reason: "broad" },
       ],
     });
-    expect(() =>
-      assertArchitectureManifestIntegrity({
-        version: 1,
-        approvedExceptionAdapters: architectureManifest.approvedExceptionAdapters,
-        approvedExceptionAdapterCatalogSha256:
-          architectureManifest.approvedExceptionAdapterCatalogSha256,
-        workspaces: [
-          {
-            ...BASE_WORKSPACE,
-            ruleZones: PERMANENT_RULE_ZONES,
-            exceptionAdapters: [
-              {
-                identity: { module: "adapter.ts", exportName: "signalFailure" },
-                category: "result-to-framework",
-                externalApi: { package: "fixture", exportName: "host failure contract" },
-                direction: "signal-host",
-                reason: "",
-              },
-            ],
-          },
-        ],
-      }),
-    ).toThrow("reason must be nonempty");
+    expectManifestError("reason must be nonempty", {
+      ...BASE_WORKSPACE,
+      ruleZones: PERMANENT_RULE_ZONES,
+      exceptionAdapters: [signalHostAdapter("adapter.ts", "signalFailure", "")],
+    });
   });
 });
 
@@ -1384,24 +1204,6 @@ describe.concurrent("Stage 4 event architecture rules", () => {
     expect(complete).toEqual([]);
   });
 
-  test("rejects event catalog entries with missing metadata", async () => {
-    const findings = await codecRegistryFindings(
-      "missingMetadataFixtureEventCodecs",
-      "missingMetadataFixtureEvents",
-    );
-
-    expectOnlyFinding(findings, "nonempty literal family");
-  });
-
-  test("rejects duplicate event wire types", async () => {
-    const findings = await codecRegistryFindings(
-      "duplicateWireTypeFixtureEventCodecs",
-      "duplicateWireTypeFixtureEvents",
-    );
-
-    expectOnlyFinding(findings, "duplicate wire type fixture.duplicate");
-  });
-
   test("rejects spread, computed, and nonliteral event catalog input", async () => {
     await Promise.all(
       (
@@ -1418,52 +1220,22 @@ describe.concurrent("Stage 4 event architecture rules", () => {
     );
   });
 
-  test("rejects the reserved __proto__ catalog entry name", async () => {
+  test.each([
+    ["missingMetadata", "missingMetadata", "nonempty literal family"],
+    ["duplicateWireType", "duplicateWireType", "duplicate wire type fixture.duplicate"],
+    ["reservedName", "reservedName", "catalog entry name __proto__ is reserved"],
+    ["wrongHelper", "wrongHelper", "defineLilacEvents symbol"],
+    ["sameNameImpostor", "sameNameImpostor", "registered defineLilacEvents symbol"],
+    ["mismatched", "valid", "registered catalog symbol"],
+    ["wrongProjectionHelper", "valid", "createLilacEventCodecRegistry symbol"],
+    ["sameNameImpostorProjection", "valid", "registered createLilacEventCodecRegistry symbol"],
+  ])("rejects the %s codec registry of the %s catalog", async (registry, catalog, expected) => {
     const findings = await codecRegistryFindings(
-      "reservedNameFixtureEventCodecs",
-      "reservedNameFixtureEvents",
+      `${registry}FixtureEventCodecs`,
+      `${catalog}FixtureEvents`,
     );
 
-    expectOnlyFinding(findings, "catalog entry name __proto__ is reserved");
-  });
-
-  test("rejects a catalog built by the wrong helper symbol", async () => {
-    const findings = await codecRegistryFindings(
-      "wrongHelperFixtureEventCodecs",
-      "wrongHelperFixtureEvents",
-    );
-
-    expectOnlyFinding(findings, "defineLilacEvents symbol");
-  });
-
-  test("rejects a catalog built by a same-named unregistered helper", async () => {
-    const findings = await codecRegistryFindings(
-      "sameNameImpostorFixtureEventCodecs",
-      "sameNameImpostorFixtureEvents",
-    );
-
-    expectOnlyFinding(findings, "registered defineLilacEvents symbol");
-  });
-
-  test("rejects a registry projected from a different catalog symbol", async () => {
-    const findings = await codecRegistryFindings(
-      "mismatchedFixtureEventCodecs",
-      "validFixtureEvents",
-    );
-
-    expectOnlyFinding(findings, "registered catalog symbol");
-  });
-
-  test("rejects a registry built by the wrong projection helper symbol", async () => {
-    const findings = await codecRegistryFindings("wrongProjectionHelperFixtureEventCodecs");
-
-    expectOnlyFinding(findings, "createLilacEventCodecRegistry symbol");
-  });
-
-  test("rejects a registry built by a same-named unregistered projection helper", async () => {
-    const findings = await codecRegistryFindings("sameNameImpostorProjectionFixtureEventCodecs");
-
-    expectOnlyFinding(findings, "registered createLilacEventCodecRegistry symbol");
+    expectOnlyFinding(findings, expected);
   });
 
   test("requires raw receive handlers to expose Message<unknown> without specialization assertions", async () => {
@@ -1650,146 +1422,13 @@ describe.concurrent("Stage 4 event architecture rules", () => {
 });
 
 describe.concurrent("Stage 5 presentation architecture rules", () => {
-  test("requires an explicit exhaustive tool codec registry without spread, broad, missing, or extra keys", async () => {
-    const [
-      complete,
-      validAlias,
-      invalidAlias,
-      incomplete,
-      extra,
-      broadTyped,
-      duplicateCatalog,
-      broadCatalog,
-    ] = await Promise.all([
-      toolRegistryFindings("completeToolCodecs"),
-      toolRegistryFindings("completeToolCodecs", {
-        aliases: [{ module: "stage5-tools.ts", exportName: "completeToolCodecsAlias" }],
-      }),
-      toolRegistryFindings("completeToolCodecs", {
-        aliases: [{ module: "stage5-tools.ts", exportName: "invalidToolCodecsAlias" }],
-      }),
-      toolRegistryFindings("incompleteToolCodecs"),
-      toolRegistryFindings("extraToolCodecs"),
-      toolRegistryFindings("broadTypedToolCodecs"),
-      toolRegistryFindings("completeToolCodecs", {
-        canonicalTools: { module: "stage5-tools.ts", exportName: "duplicateCanonicalTuiToolNames" },
-      }),
-      toolRegistryFindings("completeToolCodecs", {
-        canonicalTools: { module: "stage5-tools.ts", exportName: "broadCanonicalTuiToolNames" },
-      }),
-    ]);
-    expect(complete).toEqual([]);
-    expect(validAlias).toEqual([]);
-    expectOnlyFinding(invalidAlias, "aliases do not reference");
-
-    await Promise.all(
-      [
-        "spreadToolCodecs",
-        "broadToolCodecs",
-        "broadTypedToolCodecs",
-        "incompleteToolCodecs",
-        "extraToolCodecs",
-      ].map(async (exportName) => {
-        const findings = await toolRegistryFindings(exportName);
-        expect(findings).toHaveLength(1);
-      }),
-    );
-    expect(incomplete[0]?.message).toContain("codecs missing");
-    expect(extra[0]?.message).toContain("future_tool");
-    expect(broadTyped[0]?.message).toContain("broad index signature");
-    expectOnlyFinding(duplicateCatalog, "catalog contains duplicates");
-    expectOnlyFinding(broadCatalog, "not a literal tuple");
-  });
-
-  test("resolves a shared cross-workspace tool catalog and reports protocol drift", async () => {
-    const registration = {
-      ...fixtureToolCodecRegistry("completeToolCodecs"),
-      canonicalTools: {
-        package: "fixture-shared-protocol",
-        module: "tool-catalog.ts",
-        exportName: "SHARED_TOOL_NAMES",
-      },
-    } satisfies ToolCodecRegistryRegistration;
-    const workspace = {
-      ...BASE_WORKSPACE,
-      ruleZones: {
-        "architecture/complete-tool-codec-registry": [{ include: "stage5-tools.ts" }],
-      },
-      toolCodecRegistries: [registration],
-    } satisfies WorkspaceArchitecture;
-    const packageRoots = [
-      { packageName: workspace.packageName, root: FIXTURE_ROOT },
-      {
-        packageName: "fixture-shared-protocol",
-        root: path.join(FIXTURE_ROOT, "shared-protocol"),
-      },
-    ];
-
-    expect(await analyze(workspace, { analysis: { packageRoots } })).toEqual([]);
-    const drifted = {
-      ...workspace,
-      toolCodecRegistries: [
-        {
-          ...registration,
-          canonicalTools: {
-            ...registration.canonicalTools,
-            exportName: "DRIFTED_SHARED_TOOL_NAMES",
-          },
-        },
-      ],
-    } satisfies WorkspaceArchitecture;
-    const findings = await analyze(drifted, { analysis: { packageRoots } });
-    expectOnlyFinding(findings, "future_tool");
-  });
-
-  test("rejects duplicate values, unresolved packages, and non-exact tool registry declarations in manifest integrity", () => {
-    const registry = fixtureToolCodecRegistry("completeToolCodecs");
-    const valid = {
-      ...BASE_WORKSPACE,
-      ruleZones: {
-        ...PERMANENT_RULE_ZONES,
-        "architecture/complete-tool-codec-registry": [{ include: "stage5-tools.ts" }],
-      },
-      toolCodecRegistries: [registry],
-    } satisfies WorkspaceArchitecture;
-    expectValidManifest(valid);
-    expectManifestError("Duplicate tool codec registry registration", {
-      ...valid,
-      toolCodecRegistries: [registry, registry],
-    });
-    expectManifestError("Duplicate tool codec registry value registration", {
-      ...valid,
-      toolCodecRegistries: [{ ...registry, aliases: [registry.identity] }],
-    });
-    expectManifestError("is not an active workspace package", {
-      ...valid,
-      toolCodecRegistries: [
-        {
-          ...registry,
-          canonicalTools: {
-            package: "@fixture/missing-protocol",
-            module: "tool-catalog.ts",
-            exportName: "TOOL_NAMES",
-          },
-        },
-      ],
-    });
-    expectManifestError("must name an exact symbol", {
-      ...valid,
-      ruleZones: {
-        ...valid.ruleZones,
-        "architecture/complete-tool-codec-registry": [{ include: "stage5-*.ts" }],
-      },
-      toolCodecRegistries: [
-        { ...registry, identity: { module: "stage5-*.ts", exportName: "completeToolCodecs" } },
-      ],
-    });
-  });
-
   test("requires exact non-generic Result decoders with unknown boundary input and decoded outputs", async () => {
     expect(
       await findingsFor("architecture/result-decoder-contract", "stage5-tools.ts", {
-        resultDecoders: [fixtureResultDecoder("decodeKnownToolObservation")],
+        resultDecoders: [
+          fixtureResultDecoder("decodeKnownToolObservation"),
+          fixtureResultDecoder("recursiveToolDecoder"),
+        ],
       }),
     ).toEqual([]);
     await Promise.all(
@@ -1801,6 +1440,8 @@ describe.concurrent("Stage 5 presentation architecture rules", () => {
         "nestedUnknownErrorToolDecoder",
         "nestedAnyErrorToolDecoder",
         "nestedNeverErrorToolDecoder",
+        "nestedMethodToolDecoder",
+        "overBudgetToolDecoder",
         "typedInputToolDecoder",
       ].map(async (exportName) => {
         const findings = await findingsFor(
@@ -1849,71 +1490,6 @@ describe.concurrent("Stage 5 presentation architecture rules", () => {
       resultDecoders: [decoder],
     });
     expect(findings).toHaveLength(1);
-  });
-
-  test("recursively rejects unknown in parameters, returns, aliases, properties, generics, maps, unions, and locals", async () => {
-    const findings = await findingsFor("architecture/unknown-free-module", "stage5-render-bad.ts", {
-      unknownFreeModules: [{ module: "stage5-render-bad.ts" }],
-    });
-    expectMentions(findings, "message", {
-      present: [
-        "type alias DirectUnknownAlias",
-        "type alias NestedUnknownAlias",
-        "property payload",
-        "parameter value",
-        "return type",
-        "local local",
-        "parameter contract",
-      ],
-    });
-    expectMentions(findings, "identity", {
-      present: [
-        "importedMethodOnly",
-        "importedCallOnly",
-        "importedNestedMethod",
-        "importedOverBudget",
-      ],
-      absent: ["importedRecursive"],
-    });
-
-    expect(
-      await findingsFor("architecture/unknown-free-module", "stage5-render-good.ts", {
-        unknownFreeModules: [{ module: "stage5-render-good.ts" }],
-      }),
-    ).toEqual([]);
-  });
-
-  test("forbids every decoder registration inside an unknown-free render module", () => {
-    const identity = { module: "stage5-render-good.ts", exportName: "renderToolProjection" };
-    const workspace = {
-      ...BASE_WORKSPACE,
-      ruleZones: {
-        ...PERMANENT_RULE_ZONES,
-        "architecture/unknown-free-module": [{ include: "stage5-render-good.ts" }],
-      },
-      unknownFreeModules: [{ module: "stage5-render-good.ts" }],
-    } satisfies WorkspaceArchitecture;
-    expectManifestError("cannot own boundary decoder", {
-      ...workspace,
-      boundaryDecoders: [{ identity, category: "projection" }],
-    });
-    expectManifestError("cannot own Result decoder", {
-      ...workspace,
-      ruleZones: {
-        ...workspace.ruleZones,
-        "architecture/result-decoder-contract": [{ include: "stage5-render-good.ts" }],
-      },
-      resultDecoders: [{ ...fixtureResultDecoder("renderToolProjection"), identity }],
-      operationalResultApis: [identity],
-    });
-    expectManifestError("cannot own tool codec registry", {
-      ...workspace,
-      ruleZones: {
-        ...workspace.ruleZones,
-        "architecture/complete-tool-codec-registry": [{ include: "stage5-render-good.ts" }],
-      },
-      toolCodecRegistries: [{ ...fixtureToolCodecRegistry("renderToolProjection"), identity }],
-    });
   });
 
   test("keeps ToolProjection switches closed and exhaustive", async () => {
@@ -2125,6 +1701,8 @@ describe.concurrent("Stage 6 persistence and SQLite architecture", () => {
 
   test("requires exact captured-cause, thrown Panic, and callback-state SQLite proofs", async () => {
     const source = readFileSync(path.join(realRoot, "stage6-transactions.ts"), "utf8");
+    const errBranch =
+      "if (result.isErr()) {\n            rollbackSentinel = new FixtureRollback(result);\n            throw rollbackSentinel;\n          }";
     const mutations = [
       [
         "const driverFailure = classifyFixtureSqliteDriverError(cause);",
@@ -2177,6 +1755,41 @@ describe.concurrent("Stage 6 persistence and SQLite architecture", () => {
         "raw driver callback does not throw the rollback sentinel",
       ],
       [
+        "if (result.isErr()) {",
+        "if (result.isErr() && callbackCompleted) {",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
+        errBranch,
+        "if (result.isErr()) {\n            void 0;\n          } else {\n            rollbackSentinel = new FixtureRollback(result);\n            throw rollbackSentinel;\n          }",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
+        errBranch,
+        "if (result.isErr()) {\n            rollbackSentinel = new FixtureRollback(result);\n          }\n          if (callbackCompleted) throw rollbackSentinel;",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
+        errBranch,
+        "if (result.isErr()) {\n            rollbackSentinel = new FixtureRollback(result);\n          } else {\n            throw rollbackSentinel;\n          }",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
+        errBranch,
+        "if (result.isErr()) {\n            const rollBack = () => {\n              rollbackSentinel = new FixtureRollback(result);\n              throw rollbackSentinel;\n            };\n            void rollBack;\n          }",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
+        errBranch,
+        "if (result.isErr()) {\n            rollbackSentinel = new FixtureRollback(result);\n            const rollBack = () => {\n              throw rollbackSentinel;\n            };\n            void rollBack;\n          }",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
+        errBranch,
+        "if (result.isErr()) {\n            rollbackSentinel = new FixtureRollback(result);\n            rollbackSentinel = undefined;\n            throw rollbackSentinel;\n          }",
+        "raw driver callback does not throw the rollback sentinel",
+      ],
+      [
         'throw new Panic({ message: "fixture transaction atomicity is unknown", cause });',
         'void new Panic({ message: "fixture transaction atomicity is unknown", cause });',
         "escalate unknown transaction atomicity",
@@ -2226,7 +1839,7 @@ describe.concurrent("Stage 6 persistence and SQLite architecture", () => {
     await Promise.all(mutations.map(verify));
   }, 30_000);
 
-  test("manifest integrity requires exact Panic identity and operational linkage", () => {
+  test("manifest integrity requires exact Panic identity", () => {
     const base = {
       ...realWorkspaceBase,
       ruleZones: {
@@ -2251,10 +1864,6 @@ describe.concurrent("Stage 6 persistence and SQLite architecture", () => {
           panicClassifier: { package: "better-result", exportName: "Panic" },
         },
       ],
-    });
-    expectManifestError("must also be listed in operationalResultApis", {
-      ...base,
-      operationalResultApis: [transactionAdapter.identity],
     });
   });
 
@@ -2312,24 +1921,10 @@ describe.concurrent("Stage 6 persistence and SQLite architecture", () => {
               identity: { module: "missing-transaction.ts", exportName: "transaction" },
             },
           ],
-          scanAllProductionModules: true,
         },
       },
     });
     expect(findings).toEqual([]);
-  });
-
-  test("executes real better-result codecs and bun:sqlite commit, rollback, driver, and Panic fixtures", async () => {
-    const process = Bun.spawn(
-      ["bun", "scripts/architecture/fixtures/real-libraries/stage6-runtime.ts"],
-      { cwd: REPOSITORY_ROOT, stdout: "pipe", stderr: "pipe" },
-    );
-    const [exitCode, stderr] = await Promise.all([
-      process.exited,
-      new Response(process.stderr).text(),
-    ]);
-    expect(stderr).toBe("");
-    expect(exitCode).toBe(0);
   });
 });
 
@@ -2352,7 +1947,7 @@ describe.concurrent("permanent architecture governance", () => {
     expect(() => assertArchitectureManifestIntegrity(architectureManifest)).not.toThrow();
   });
 
-  test("retains the canonical event catalog and representative delivery consumers", () => {
+  test("retains the canonical event catalog", () => {
     const eventBus = architectureManifest.workspaces.find(
       ({ name }) => name === "packages/event-bus",
     );
@@ -2367,100 +1962,6 @@ describe.concurrent("permanent architecture governance", () => {
         exportName: "createLilacEventCodecRegistry",
       },
     });
-
-    const consumers = new Set(
-      architectureManifest.workspaces.flatMap((workspace) =>
-        workspace.eventDeliveryConsumers.map(
-          ({ identity, operations }) =>
-            `${workspace.root}/${identity.module}#${identity.exportName}:${[...operations].sort().join(",")}`,
-        ),
-      ),
-    );
-    for (const required of [
-      "apps/core/src/surface/bridge/bus-agent-runner.ts#startBusAgentRunner:subscribeTopic",
-      "packages/workflow/src/workflow-engine.ts#WorkflowEngine.waitForAgentRequest:fetchTopic,subscribeTopic",
-      "packages/workflow/src/workflow-progress-projector.ts#WorkflowProgressProjector.startWorkflowProgressSubscriptionResult:subscribeTopic",
-    ]) {
-      expect(consumers).toContain(required);
-    }
-  });
-
-  test("retains representative persisted codec fixture registrations", () => {
-    const registrations = new Set(
-      architectureManifest.workspaces.flatMap((workspace) =>
-        workspace.persistedCodecs.map(
-          ({ identity, fixtureCatalog }) =>
-            `${workspace.root}/${identity.module}#${identity.exportName}->${workspace.root}/${fixtureCatalog.module}#${fixtureCatalog.exportName}`,
-        ),
-      ),
-    );
-
-    for (const required of [
-      "packages/workflow/src/workflow-persistence-codec.ts#decodeWorkflowPersistenceRow->packages/workflow/src/workflow-persistence-codec.ts#workflowPersistenceRowCodecCases",
-      "packages/utils/codex-oauth.ts#decodeCodexTokens->packages/utils/codex-oauth.ts#codexTokensCodecCases",
-    ]) {
-      expect(registrations).toContain(required);
-    }
-  });
-
-  test("retains representative boundary decoders", () => {
-    const decoders = new Set(
-      architectureManifest.workspaces.flatMap((workspace) =>
-        workspace.boundaryDecoders.map(
-          ({ identity, category }) =>
-            `${workspace.root}/${identity.module}#${identity.exportName}:${category}`,
-        ),
-      ),
-    );
-    for (const required of [
-      "apps/tui/src/session.ts#decodeTuiBootstrap:wire",
-      "apps/tui/src/auth.ts#decodeOperatorSession:wire",
-      "apps/core/src/tool-server/create-tool-server.ts#normalizeSuccessfulToolValue:plugin",
-      "apps/core/src/surface/bridge/bus-agent-runner/raw.ts#parseRequestControlFromRaw:projection",
-      "packages/workflow/src/workflow-action-resolver.ts#decodeWorkflowActionOutboxEvent:persistence",
-      "apps/tool-bridge/client.ts#projectBridgeFailure:wire",
-      "packages/plugin-runtime/server-tool-result.ts#decodeServerToolResult:plugin",
-      "packages/plugin-runtime/server-tool-result.ts#transform.<callback@1>@2:plugin",
-      "packages/utils/custom-commands.ts#decodeCustomCommandResult:plugin",
-    ]) {
-      expect(decoders).toContain(required);
-    }
-  });
-
-  test("retains critical exact exception registrations and approvals", () => {
-    const registrations = new Set(
-      architectureManifest.workspaces.flatMap((workspace) =>
-        workspace.exceptionAdapters.map(
-          ({ identity, category, externalApi, direction }) =>
-            `${workspace.root}/${identity.module}#${identity.exportName}:${category}:${externalApi.package}#${externalApi.exportName}:${direction}`,
-        ),
-      ),
-    );
-    const approvals = new Set(
-      architectureManifest.approvedExceptionAdapters.map(
-        ({ workspace, callable, category, externalApi, mode }) =>
-          `${workspace}/${callable.module}#${callable.exportName}:${category}:${externalApi.package}#${externalApi.exportName}:${mode}`,
-      ),
-    );
-    const required = [
-      "packages/surface-contracts/src/produced-ref-guard.ts#signalSurfaceAdapterContractViolation:defect-supervisor:better-result#Panic:signal-host",
-    ];
-
-    for (const identity of required) {
-      expect(registrations).toContain(identity);
-      expect(approvals).toContain(identity);
-    }
-
-    for (const stale of [
-      "apps/core/src/tool-server/tools/mcp.ts#resultToMcpToolValue.err.<callback>",
-      "apps/core/src/tool-server/tools/attachment.ts#adaptAttachmentResultToToolHost.err.<callback>",
-      "apps/core/src/tool-server/tools/programmatic-workflow.ts#adaptWorkflowToolResultToHost.err.<callback>",
-      "apps/core/src/tool-server/create-tool-server.ts#isToolInputValidationCause",
-      "packages/plugin-runtime/define-server-tool.ts#adaptServerToolDispatchResultToHost",
-    ]) {
-      expect([...registrations].some((registration) => registration.startsWith(stale))).toBeFalse();
-      expect([...approvals].some((approval) => approval.startsWith(stale))).toBeFalse();
-    }
   });
 
   test("retains Level-2 operational Result boundaries", () => {
@@ -2530,17 +2031,21 @@ describe.concurrent("permanent architecture governance", () => {
     });
   });
 
-  test("requires registered Result boundaries in the operational catalog", () => {
-    const decoder = fixtureResultDecoder("decodeKnownToolObservation");
-    const workspace = {
-      ...BASE_WORKSPACE,
-      ruleZones: {
-        ...PERMANENT_RULE_ZONES,
-        "architecture/result-decoder-contract": [{ include: decoder.identity.module }],
-      },
-      resultDecoders: [decoder],
-    } satisfies WorkspaceArchitecture;
-    expectManifestError("must also be listed in operationalResultApis", workspace);
+  test("makes every registered Result boundary an operational Result API", () => {
+    for (const workspace of architectureManifest.workspaces) {
+      expect(workspace.operationalResultApis).toEqual(
+        expect.arrayContaining(
+          [
+            workspace.resultDecoders,
+            workspace.persistedCodecs,
+            workspace.persistedStoreConsumers,
+            workspace.sqliteTransactionAdapters,
+            workspace.sqliteTransactionConsumers,
+            workspace.eventDeliveryApis,
+          ].flatMap((registrations) => registrations.map(({ identity }) => identity)),
+        ),
+      );
+    }
   });
 
   test("rejects stale operational Result identities", async () => {
@@ -2646,7 +2151,6 @@ describe.concurrent("real declaration integration", () => {
   test("recursively rejects unknown error payloads through real better-result declarations", async () => {
     const resultDecoder = (exportName: string): ResultDecoderRegistration => ({
       identity: { module: "fixture.ts", exportName },
-      category: "projection",
       inputParameter: 0,
     });
     const findings = await analyze({
@@ -2836,7 +2340,7 @@ describe.concurrent("architecture Program construction", () => {
         "tests/contracts.d.ts": "declare const fixtureContract: unknown;\n",
         "dist/generated.ts": "export const generated = true;\n",
       },
-      async ({ repositoryRoot, workspaceRoot, workspace }) => {
+      async ({ repositoryRoot, workspace }) => {
         const findings = await analyze(
           {
             ...workspace,
@@ -2883,19 +2387,51 @@ describe.concurrent("architecture Program construction", () => {
         await expect(analyze(nonProductionOperationalApi, { repositoryRoot })).rejects.toThrow(
           "must resolve to exactly one callable implementation; found 0",
         );
-
-        const nonProductionUnknownFreeModule = {
-          ...workspace,
-          ruleZones: {
-            "architecture/unknown-free-module": [{ include: "tests/support.ts" }],
-          },
-          unknownFreeModules: [{ module: "tests/support.ts" }],
-        } satisfies WorkspaceArchitecture;
-        await expect(analyze(nonProductionUnknownFreeModule, { repositoryRoot })).rejects.toThrow(
-          "must resolve to exactly one source module; found 0",
-        );
       },
     );
+  });
+
+  test("reads a registered persisted codec catalog from a test module", async () => {
+    const judge = (cases: string) =>
+      withProgramFixture(
+        {
+          "src/codec.ts": "export function decodeStored(value: string) { return value; }\n",
+          "tests/codec-cases.ts": cases,
+        },
+        async ({ repositoryRoot, workspace }) => {
+          const module = "src/codec.ts";
+          const findings = await analyze(
+            {
+              ...workspace,
+              ruleZones: { "architecture/persisted-codec-fixture-catalog": [{ include: module }] },
+              persistedCodecs: [
+                {
+                  identity: { module, exportName: "decodeStored" },
+                  inputParameter: 0,
+                  fixtureCatalog: {
+                    module: "tests/codec-cases.ts",
+                    exportName: "storedCodecCases",
+                  },
+                  provenance: ["current"],
+                },
+              ],
+            },
+            { repositoryRoot },
+          );
+          return findingsOf(findings, "architecture/persisted-codec-fixture-catalog");
+        },
+      );
+
+    expectOnlyFinding(
+      await judge('export const storedCodecCases = { current: { input: "a", outcome: "ok" } };\n'),
+      "missing corrupt-fields, legacy, malformed-serialization",
+    );
+    await expect(judge("const storedCodecCases = {};\n")).rejects.toThrow(
+      "Persisted codec fixture catalog program-fixture/tests/codec-cases.ts#storedCodecCases must resolve to exactly one declaration; found 0",
+    );
+    await expect(
+      judge("export const storedCodecCases = {}, otherCodecCases = {};\n"),
+    ).rejects.toThrow("Unregistered persisted codec fixture catalog");
   });
 
   test("requests blocking syntactic diagnostics only for production sources", async () => {
@@ -2974,40 +2510,21 @@ describe.concurrent("gate infrastructure", () => {
     );
   });
 
-  test("fingerprints tolerate line movement and unrelated surrounding edits", async () => {
-    const assertion = [
-      "export function decode(input: unknown) {",
-      "  return input as { id: string };",
-      "}",
-    ];
-    const before = await programFindings("architecture/no-unknown-assertion", {
-      "a.ts": assertion.join("\n"),
-    });
-    const after = await programFindings("architecture/no-unknown-assertion", {
-      "a.ts": ["const unrelated = 1;", "", "", ...assertion].join("\n"),
-    });
-
-    expect(before).toHaveLength(1);
-    expect(after[0]?.location?.line).toBe(5);
-    expect(after.map(({ fingerprint }) => fingerprint)).toEqual(
-      before.map(({ fingerprint }) => fingerprint),
-    );
-  });
-
-  test("fingerprints separate same-named symbols across modules and classes", async () => {
-    const source = ["Left", "Right"]
-      .map(
-        (name) =>
-          `export class ${name} { decode(input: unknown) { return input as { id: string }; } }`,
-      )
-      .join("\n");
+  test("reports each of two equal sites in one inline callback", async () => {
     const findings = await programFindings("architecture/no-unknown-assertion", {
-      "same.ts": source,
-      "other.ts": source,
+      "a.ts": [
+        "declare function register(callback: (input: unknown) => unknown[]): void;",
+        "register((input) => [",
+        "  input as { id: string },",
+        "  input as { id: string },",
+        "]);",
+      ].join("\n"),
     });
 
-    expect(findings).toHaveLength(4);
-    expect(new Set(findings.map(({ fingerprint }) => fingerprint)).size).toBe(4);
+    expect(findings.map(({ identity, location }) => [identity, location?.line])).toEqual([
+      ["a.ts#register.<callback@1>", 3],
+      ["a.ts#register.<callback@1>", 4],
+    ]);
   });
 
   test("judges each workspace of a manifest as it would on its own", async () => {
@@ -3447,17 +2964,9 @@ describe.concurrent("gate infrastructure", () => {
       expect(line).toMatch(
         /^fixture-findings\/fixture\.ts:\d+:\d+ error architecture\/no-unknown-assertion: /,
       );
-      const fingerprint = line.match(
-        /\[arch-v2\|workspace=([^|]+)\|rule=([^|]+)\|identity=([^|]+)\|sha256=([0-9a-f]{64})\]$/,
-      );
-      expect(fingerprint?.[1]).toBe("fixture-findings");
-      expect(decodeURIComponent(fingerprint?.[2] ?? "")).toBe("architecture/no-unknown-assertion");
-      return decodeURIComponent(fingerprint?.[3] ?? "");
+      return line.match(/\[([^[\]]+)\]$/)?.[1];
     });
-    expect(identities).toEqual([
-      "fixture.ts#firstProjection[AsExpression]@1",
-      "fixture.ts#secondProjection[AsExpression]@1",
-    ]);
+    expect(identities).toEqual(["fixture.ts#firstProjection", "fixture.ts#secondProjection"]);
 
     const branching = await check("/manual-result");
     expect(branching.hasFindings).toBeTrue();

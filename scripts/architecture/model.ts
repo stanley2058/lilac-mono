@@ -11,9 +11,7 @@ export const ARCHITECTURE_RULES = [
   "architecture/open-protocol-normalization",
   "architecture/raw-event-message-boundary",
   "architecture/complete-event-codec-registry",
-  "architecture/complete-tool-codec-registry",
   "architecture/result-decoder-contract",
-  "architecture/unknown-free-module",
   "architecture/persisted-codec-contract",
   "architecture/persisted-codec-fixture-catalog",
   "architecture/event-handler-result",
@@ -43,11 +41,9 @@ export interface SourceLocation {
 
 export interface ArchitectureDiagnostic {
   readonly rule: ArchitectureRule;
-  readonly severity: "error" | "warning";
   readonly workspace: string;
   readonly message: string;
   readonly suggestion: string;
   readonly identity: string;
-  readonly fingerprint: string;
   readonly location?: SourceLocation;
 }

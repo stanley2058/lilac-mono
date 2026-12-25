@@ -10,17 +10,9 @@ impl Cx<'_> {
         if self.rule_applies("architecture/persisted-codec-fixture-catalog", &module) {
             self.assert_fixture_catalogs_registered(file, &module)?;
         }
-        let workspace = self.ws;
         let active = &self.shared.analysis.persistence;
-        let every_module = active.scan_all_production_modules;
-        let scans_codecs = !active.persisted_codecs.is_empty()
-            && (every_module || uses_codecs(workspace, &module));
-        let scans_transactions = !active.sqlite_transaction_adapters.is_empty()
-            && (every_module
-                || workspace
-                    .sqlite_transaction_consumers
-                    .iter()
-                    .any(|consumer| consumer.identity.module == module));
+        let scans_codecs = !active.persisted_codecs.is_empty();
+        let scans_transactions = !active.sqlite_transaction_adapters.is_empty();
         if !scans_codecs && !scans_transactions {
             return Ok(());
         }
@@ -48,33 +40,44 @@ impl Cx<'_> {
 
     fn assert_fixture_catalogs_registered(&self, file: SourceFile, module: &str) -> Fallible {
         let workspace = self.ws;
-        let statements = file.get().statements().nodes();
-        let exported = statements.iter().filter(|statement| {
-            is_variable_statement(**statement) && has_export_modifier(**statement)
-        });
-        for &statement in exported {
-            let list = statement.as_variable_statement().declaration_list;
-            for declaration in list.as_variable_declaration_list().declarations().nodes() {
-                let name = declaration.name().filter(|name| is_identifier(*name));
-                let Some(name) = name
-                    .map(NodeExt::txt)
-                    .filter(|name| name.ends_with("CodecCases"))
-                else {
-                    continue;
-                };
-                let registered = workspace.persisted_codecs.iter().any(|codec| {
-                    codec.fixture_catalog.module == module
-                        && codec.fixture_catalog.export_name == name
-                });
-                if !registered {
-                    return Err(format!(
-                        "Unregistered persisted codec fixture catalog in {}: {module}#{name}.",
-                        workspace.name,
-                    ));
-                }
+        for name in exported_variables(file).filter_map(NodeExt::name_node) {
+            let name = name.txt();
+            let registered = workspace.persisted_codecs.iter().any(|codec| {
+                codec.fixture_catalog.module == module && codec.fixture_catalog.export_name == name
+            });
+            if name.ends_with("CodecCases") && !registered {
+                return Err(format!(
+                    "Unregistered persisted codec fixture catalog in {}: {module}#{name}.",
+                    workspace.name,
+                ));
             }
         }
         Ok(())
+    }
+
+    pub fn require_fixture_catalog(&self, identity: &SymbolIdentity) -> Fallible<Node> {
+        let test_module = self.shared.fixture_modules.get(&identity.module).copied();
+        let file = self.production_module(&identity.module).or(test_module);
+        let catalogs: Vec<Node> = file
+            .into_iter()
+            .flat_map(exported_variables)
+            .filter(|variable| {
+                variable.initializer().is_some()
+                    && variable
+                        .name_node()
+                        .is_some_and(|name| name.txt() == identity.export_name)
+            })
+            .collect();
+        let (Some(file), [catalog]) = (file, catalogs.as_slice()) else {
+            return Err(format!(
+                "Persisted codec fixture catalog {}/{} must resolve to exactly one declaration; found {}.",
+                self.ws.name,
+                identity.key(),
+                catalogs.len(),
+            ));
+        };
+        self.assert_fixture_catalogs_registered(file, &identity.module)?;
+        Ok(*catalog)
     }
 
     pub fn declares(&mut self, declaration: Node, target: &PackageIdentity) -> bool {
@@ -206,23 +209,16 @@ impl Cx<'_> {
     }
 }
 
-fn uses_codecs(workspace: &Workspace, module: &str) -> bool {
-    let consumers = workspace
-        .persisted_store_consumers
-        .iter()
-        .map(|consumer| &consumer.identity);
-    let decoders = workspace
-        .boundary_decoders
-        .iter()
-        .map(|decoder| &decoder.identity);
-    let codecs = workspace
-        .persisted_codecs
-        .iter()
-        .map(|codec| &codec.identity);
-    consumers
-        .chain(decoders)
-        .chain(codecs)
-        .any(|identity| identity.module == module)
+fn exported_variables(file: SourceFile) -> impl Iterator<Item = Node> {
+    let statements = file.get().statements().nodes().iter().copied();
+    statements
+        .filter(|statement| is_variable_statement(*statement) && has_export_modifier(*statement))
+        .flat_map(|statement| {
+            let list = statement.as_variable_statement().declaration_list;
+            list.as_variable_declaration_list().declarations().nodes()
+        })
+        .copied()
+        .filter(|variable| variable.name_node().is_some_and(is_identifier))
 }
 
 pub fn is_target(

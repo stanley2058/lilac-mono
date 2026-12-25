@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
+import { decodeWorkflowValueArtifact } from "../src/workflow-artifact-persistence-codec";
 import {
   readWorkflowValueArtifact,
   writeWorkflowValueArtifact,
@@ -9,8 +10,19 @@ import {
 import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
 import type { JsonValue } from "../src/workflow-domain";
 import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
+import { workflowValueArtifactCodecCases } from "./helpers/workflow-artifact-persistence-codec-cases";
 
 describe("workflow artifact store", () => {
+  it("decodes current, legacy, and defaulted value artifacts and rejects the rest", () => {
+    for (const fixture of Object.values(workflowValueArtifactCodecCases)) {
+      const decoded = decodeWorkflowValueArtifact(fixture.input);
+      expect(decoded.status).toBe(fixture.outcome);
+      expect(decoded.map(({ provenance }) => provenance).unwrapOr(undefined)).toBe(
+        "provenance" in fixture ? fixture.provenance : undefined,
+      );
+    }
+  });
+
   it("stores one durable blob for one content-addressed value identity", async () => {
     const blobStore = await createWorkflowTestBlobStore();
     const workflowStore = new DurableWorkflowStore(migratedWorkflowDb());

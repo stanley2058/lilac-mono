@@ -6,7 +6,7 @@ import type { DecodedPersistedValue } from "@stanley2058/lilac-utils";
 import { canonicalJson, sha256 } from "./workflow-definition";
 import { jsonValueSchema, type JsonValue, type WorkflowArtifactReference } from "./workflow-domain";
 
-export const WORKFLOW_VALUE_ARTIFACT_FORMAT_VERSION = 1;
+const WORKFLOW_VALUE_ARTIFACT_FORMAT_VERSION = 1;
 
 const WORKFLOW_VALUE_ARTIFACT_FORMAT = "lilac-workflow-value";
 const WORKFLOW_VALUE_ARTIFACT_ENCODING = "canonical-json";
@@ -150,77 +150,3 @@ export function decodeWorkflowValueArtifact(
     provenance: current.data.encoding === undefined ? "missing-defaulted" : "current",
   });
 }
-
-const fixtureValue: JsonValue = { nested: ["fixture", 1, true] };
-const fixturePayload = canonicalJson(fixtureValue);
-const fixtureHash = sha256(fixturePayload);
-const fixtureCurrent = encodeWorkflowValueArtifact(fixtureValue).encoded;
-const fixtureMissingEncoding = canonicalJson({
-  format: WORKFLOW_VALUE_ARTIFACT_FORMAT,
-  value: fixtureValue,
-  version: WORKFLOW_VALUE_ARTIFACT_FORMAT_VERSION,
-});
-
-export const workflowValueArtifactCodecCases = {
-  current: {
-    input: {
-      encoded: fixtureCurrent,
-      expectedHash: fixtureHash,
-      maxValueBytes: 1024,
-    },
-    outcome: "ok",
-    provenance: "current",
-  },
-  legacy: {
-    input: {
-      encoded: fixturePayload,
-      expectedHash: fixtureHash,
-      maxValueBytes: 1024,
-    },
-    outcome: "ok",
-    provenance: "migrated",
-  },
-  "missing-defaulted": {
-    input: {
-      encoded: fixtureMissingEncoding,
-      expectedHash: fixtureHash,
-      maxValueBytes: 1024,
-    },
-    outcome: "ok",
-    provenance: "missing-defaulted",
-  },
-  "unsupported-version": {
-    input: {
-      encoded: canonicalJson({
-        encoding: WORKFLOW_VALUE_ARTIFACT_ENCODING,
-        format: WORKFLOW_VALUE_ARTIFACT_FORMAT,
-        value: fixtureValue,
-        version: 2,
-      }),
-      expectedHash: fixtureHash,
-      maxValueBytes: 1024,
-    },
-    outcome: "error",
-  },
-  "malformed-serialization": {
-    input: {
-      encoded: "{",
-      expectedHash: fixtureHash,
-      maxValueBytes: 1024,
-    },
-    outcome: "error",
-  },
-  "corrupt-fields": {
-    input: {
-      encoded: canonicalJson({
-        encoding: "unknown",
-        format: WORKFLOW_VALUE_ARTIFACT_FORMAT,
-        value: fixtureValue,
-        version: WORKFLOW_VALUE_ARTIFACT_FORMAT_VERSION,
-      }),
-      expectedHash: fixtureHash,
-      maxValueBytes: 1024,
-    },
-    outcome: "error",
-  },
-} as const;

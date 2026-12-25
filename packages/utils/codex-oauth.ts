@@ -166,55 +166,6 @@ export function decodeCodexTokens(input: {
   );
 }
 
-const CODEX_TOKEN_FIXTURE_PATH = "/fixture/codex.json";
-const CODEX_TOKEN_FIXTURE_FIELDS = {
-  access: "fixture-access",
-  refresh: "fixture-refresh",
-  expires: 1,
-} as const;
-
-export const codexTokensCodecCases = {
-  current: {
-    input: {
-      serialized: JSON.stringify({ type: "oauth", ...CODEX_TOKEN_FIXTURE_FIELDS }),
-      storagePath: CODEX_TOKEN_FIXTURE_PATH,
-    },
-    outcome: "ok",
-    provenance: "current",
-  },
-  legacy: {
-    input: {
-      serialized: JSON.stringify(CODEX_TOKEN_FIXTURE_FIELDS),
-      storagePath: CODEX_TOKEN_FIXTURE_PATH,
-    },
-    outcome: "ok",
-    provenance: "migrated",
-  },
-  "missing-defaulted": {
-    input: { serialized: null, storagePath: CODEX_TOKEN_FIXTURE_PATH },
-    outcome: "ok",
-    provenance: "missing-defaulted",
-  },
-  "unsupported-version": {
-    input: {
-      serialized: JSON.stringify({ type: "future", ...CODEX_TOKEN_FIXTURE_FIELDS }),
-      storagePath: CODEX_TOKEN_FIXTURE_PATH,
-    },
-    outcome: "error",
-  },
-  "malformed-serialization": {
-    input: { serialized: "{", storagePath: CODEX_TOKEN_FIXTURE_PATH },
-    outcome: "error",
-  },
-  "corrupt-fields": {
-    input: {
-      serialized: JSON.stringify({ type: "oauth", ...CODEX_TOKEN_FIXTURE_FIELDS, expires: "1" }),
-      storagePath: CODEX_TOKEN_FIXTURE_PATH,
-    },
-    outcome: "error",
-  },
-} as const;
-
 function parseJwtClaims(token: string): Record<string, unknown> | undefined {
   const parts = token.split(".");
   if (parts.length !== 3) return undefined;
@@ -378,7 +329,7 @@ export async function saveRotatedCodexTokens(
   expected: CodexOAuthTokens,
   next: CodexOAuthTokens,
 ): Promise<CodexWriteResult<CodexOAuthTokens | null>> {
-  using lock = await lockCodexTokenStore();
+  using _lock = await lockCodexTokenStore();
   const latest = await readCodexTokens();
   if (latest?.refresh !== expected.refresh || latest.access !== expected.access)
     return Result.ok(latest);
@@ -390,7 +341,7 @@ export async function writeCodexTokensResult(
   tokens: CodexOAuthTokens,
   storagePath: string = STORAGE_PATH,
 ): Promise<CodexWriteResult> {
-  using lock = await lockCodexTokenStore();
+  using _lock = await lockCodexTokenStore();
   return await writeValidatedCodexTokens(tokens, storagePath);
 }
 
@@ -429,7 +380,7 @@ export async function clearCodexTokensResult(
     | CodexTokensWriteAndCleanupFailed
   >
 > {
-  using lock = await lockCodexTokenStore();
+  using _lock = await lockCodexTokenStore();
   const file = Bun.file(storagePath);
   const inspectOutcome = await settlePromiseResult(() => file.exists());
   if (inspectOutcome.kind === "panic") throw inspectOutcome.panic;

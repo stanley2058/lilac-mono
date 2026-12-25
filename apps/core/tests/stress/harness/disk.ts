@@ -14,11 +14,9 @@ export type SmallDisk = {
 /** Mounts a memory disk over `directory` in a namespace of its own, which needs no root. */
 export async function mountSmallDisk(directory: string, bytes: number): Promise<SmallDisk> {
   const script = `mount -t tmpfs -o size=${bytes} tmpfs "$1" && echo mounted && exec cat`;
+  const namespace = ["unshare", "--user", "--map-current-user", "--keep-caps", "--mount"];
   const holder = Bun.spawn(
-    [
-      ...["unshare", "--user", "--map-current-user", "--keep-caps", "--mount"],
-      ...["sh", "-c", script, "sh", directory],
-    ],
+    [...namespace, "sh", "-c", script, "sh", directory],
     // The input ends with this process, and the disk with it.
     { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
   );
@@ -28,10 +26,7 @@ export async function mountSmallDisk(directory: string, bytes: number): Promise<
   await cp(directory, mounted, { recursive: true });
   const filler = path.join(mounted, "filler");
   return {
-    enter: [
-      ...["nsenter", "--target", String(holder.pid), "--user", "--mount"],
-      "--preserve-credentials",
-    ],
+    enter: ["nsenter", `--target=${holder.pid}`, "--user", "--mount", "--preserve-credentials"],
     path: mounted,
     async fill() {
       // dd stops with an error when the disk is full, which is the goal.

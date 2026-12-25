@@ -2,17 +2,11 @@ import path from "node:path";
 
 import { ANALYZER_BINARY, ANALYZER_TARGET } from "./build.ts";
 import type {
-  ApprovedExceptionAdapter,
   BlobStorageArchitecturePolicy,
-  FinalExceptionIdentities,
   SymbolIdentity,
   WorkspaceArchitecture,
 } from "./manifest.ts";
-import {
-  BLOB_STORAGE_ARCHITECTURE_POLICY,
-  FINAL_EXCEPTION_IDENTITIES,
-  PERSISTED_CODEC_FIXTURE_CASES,
-} from "./manifest.ts";
+import { BLOB_STORAGE_ARCHITECTURE_POLICY, PERSISTED_CODEC_FIXTURE_CASES } from "./manifest.ts";
 import { ARCHITECTURE_RULES, type ArchitectureDiagnostic } from "./model.ts";
 import {
   CANONICAL_RECORD_GUARDS,
@@ -35,7 +29,6 @@ interface PackageIdentity {
 export interface ActivePersistenceInfrastructure {
   readonly persistedCodecs: readonly PackageIdentity[];
   readonly sqliteTransactionAdapters: readonly PackageIdentity[];
-  readonly scanAllProductionModules: boolean;
 }
 
 export interface WorkspaceAnalysis {
@@ -43,7 +36,6 @@ export interface WorkspaceAnalysis {
   readonly packageRoots: readonly WorkspacePackageRoot[];
   readonly eventDeliveryApiPackages: readonly string[];
   readonly persistence: ActivePersistenceInfrastructure;
-  readonly approvedExceptionAdapters: readonly ApprovedExceptionAdapter[];
   /** Callables of every workspace that signal a host failure. */
   readonly signalHosts: readonly PackageIdentity[];
 }
@@ -81,7 +73,6 @@ export interface AnalysisOptions {
   /** Checkers per workspace, in place of the number that suits its size. */
   readonly checkers?: number;
   readonly cacheFile?: string;
-  readonly finalExceptionIdentities?: FinalExceptionIdentities;
 }
 
 /** Answers in the order of the workspaces. Uses the analyzer as built. */
@@ -90,18 +81,10 @@ export async function analyzeWorkspaces(
   analyses: readonly WorkspaceAnalysis[],
   options: AnalysisOptions = {},
 ): Promise<readonly WorkspaceOutcome[]> {
-  const analyzer = Bun.spawn({
-    cmd: [ANALYZER_BINARY],
-    stdin: encodeRequest(repositoryRoot, analyses, options),
-    stdout: "pipe",
-    stderr: "inherit",
-  });
-  const [output, exitCode] = await Promise.all([
-    new Response(analyzer.stdout).text(),
-    analyzer.exited,
-  ]);
-  if (exitCode !== 0) throw analyzerStopped(analyzer);
-  return decodeResponse(output, analyses.length).outcomes;
+  const analyzer = startAnalyzer(encodeRequest(repositoryRoot, analyses, options));
+  const { outcomes } = await readResponse(analyzer, analyses.length);
+  if ((await analyzer.exited) !== 0) throw analyzerStopped(analyzer);
+  return outcomes;
 }
 
 /** Judges the workspaces and scans for the syntax rules. */
@@ -167,7 +150,6 @@ function encodeRequest(
       architectureRules: ARCHITECTURE_RULES,
       productionFileExclusions,
       persistedCodecFixtureCases: PERSISTED_CODEC_FIXTURE_CASES,
-      finalExceptionIdentities: options.finalExceptionIdentities ?? FINAL_EXCEPTION_IDENTITIES,
     },
     analyses,
     syntax: scan && {
