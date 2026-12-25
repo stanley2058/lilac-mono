@@ -95,8 +95,6 @@ describe("tool call ID normalization", () => {
     const secondId =
       assistant.content[1]?.type === "tool-call" ? assistant.content[1].toolCallId : null;
 
-    expect(firstId).toBeTruthy();
-    expect(secondId).toBeTruthy();
     expect(firstId).toMatch(/^[a-zA-Z0-9_-]+$/);
     expect(secondId).toMatch(/^[a-zA-Z0-9_-]+$/);
     expect(firstId).not.toBe(secondId);

@@ -106,9 +106,6 @@ describe("canonical head hash v1", () => {
       '{"messages":[{"content":[{"text":"policy","type":"text"}],"role":"system"},{"content":[{"text":"hello","type":"text"},{"filename":"plot.png","identity":{"algorithm":"sha256","digest":"039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81","kind":"content"},"mediaType":"image/png","type":"file"}],"role":"user"},{"content":[{"text":"checking","type":"text"},{"input":{"entries":[{"key":"a","value":{"entries":[{"key":"b","value":{"type":"number","value":2}}],"type":"object"}},{"key":"z","value":{"type":"number","value":1}}],"type":"object"},"providerExecuted":true,"toolCallId":"call-1","toolName":"read_file","type":"tool-call"},{"outcome":"error","output":{"entries":[{"key":"a","value":{"type":"number","value":1}},{"key":"z","value":{"type":"number","value":2}}],"type":"object"},"providerExecuted":false,"toolCallId":"call-1","toolName":"read_file","type":"tool-result"}],"role":"assistant"},{"content":[{"outcome":"denied","output":{"type":"string","value":"blocked"},"providerExecuted":false,"toolCallId":"call-2","toolName":"bash","type":"tool-result"}],"role":"tool"}],"version":1}',
     );
     expect(result.hash).toBe("2fb314c246f6996e4783647edef2a9ff5110bd0406f4b9ec76a9f9c5424b5d25");
-    expect(result.serialized).not.toContain("secret");
-    expect(result.serialized).not.toContain("drop");
-    expect(result.serialized).not.toContain("1,2,3");
   });
 
   it("is invariant to object key order and decorations, but sensitive to semantics", () => {

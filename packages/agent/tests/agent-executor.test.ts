@@ -172,10 +172,7 @@ describe("provider-neutral agent executor", () => {
       execution.emit({ type: "terminal", outcome: { status: "failed", error: failure } });
 
       const error = await observed;
-      expect(error).toBeInstanceOf(Error);
       expect(error).toBe(failure);
-      expect((error as Error).message).toBe(message);
-      expect((error as Error).cause).toBe(cause);
       expect(execution.disposed).toBe(true);
     },
   );

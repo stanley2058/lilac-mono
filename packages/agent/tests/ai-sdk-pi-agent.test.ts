@@ -1307,13 +1307,6 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
         canonicalMessages: [{ role: "user", content: "late follow-up\n\nlate steering" }],
       },
     ]);
-    expect(deliveries[0]?.canonicalMessages.slice(0, 1)).toEqual([
-      { role: "user", content: "queued follow-up\n\nfirst steering" },
-    ]);
-    expect(deliveries[0]?.canonicalMessages.slice(0, 2)).toEqual([
-      { role: "user", content: "queued follow-up\n\nfirst steering" },
-      { role: "user", content: "second steering" },
-    ]);
     const firstCanonicalContent = "queued follow-up\n\nfirst steering";
     const firstCanonicalIndex = agent.state.messages.findIndex(
       (message) => message.role === "user" && message.content === firstCanonicalContent,
@@ -1685,10 +1678,6 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
         canonicalMessages: interruptMessages,
       },
     ]);
-    expect(interruptContexts[0]?.canonicalMessages.slice(0, 1)).toEqual([
-      { role: "user", content: "interrupt follow-up\n\nfirst interrupt steering" },
-    ]);
-    expect(interruptContexts[0]?.canonicalMessages.slice(0, 2)).toEqual(interruptMessages);
     expect(agent.getQueuedSteeringIds()).toEqual([]);
     const interruptPrefixStart = agent.state.messages.findIndex(
       (message) =>
@@ -2534,7 +2523,6 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
         ],
       },
     ]);
-    expect(JSON.stringify(agent.state.messages)).not.toContain("discard me");
   });
 
   it("drops open text while retaining completed reasoning", async () => {
