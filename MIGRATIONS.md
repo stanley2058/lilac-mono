@@ -4,8 +4,10 @@ Read this before changing deployed binaries or stored-data formats. Configuratio
 in [Core configuration upgrades](docs/core-config-migrations.md); native setup is in
 [Native surface](docs/native-surface.md).
 
-This file covers upgrades from release `build-36f8bfddc577-46383573740-1` (2026-11-30) or later. For an
-older installation, first follow that release's copy, then the entries below:
+This file covers upgrades from release `build-36f8bfddc577-46383573740-1` (2026-11-30) or later. An older
+installation must run that release first; see
+[Upgrades from before 2026-11-30](#upgrades-from-before-2026-11-30-breaking). Follow that release's copy of
+this file, then the entries below:
 
 ```sh
 git show build-36f8bfddc577-46383573740-1:MIGRATIONS.md
@@ -20,9 +22,10 @@ git show build-36f8bfddc577-46383573740-1:MIGRATIONS.md
 3. Back up Core databases, managed blob storage, and required Redis state as one consistent set.
    Use a coordinated shutdown or consistent SQLite backup; copying a live database without its WAL
    can lose accepted work. Preserve configuration and credential files privately.
-4. If transcript storage predates schema 6 or workflow storage predates schema 26, run the
-   [offline blob migration](#core-unified-blob-storage-clean-break) before starting current Core. Later
-   schema migrations run at startup.
+4. If the installation is older than release `build-36f8bfddc577-46383573740-1`, start that release once
+   with the data before you start current Core. If transcript storage also predates schema 6 or workflow
+   storage predates schema 26, run the [offline blob migration](#core-unified-blob-storage-clean-break)
+   before that. Later schema migrations run at startup.
 5. Apply configuration and caller conversions. Upgrade Core, tools, web, TUI, shared clients, and the
    optional computer gateway together, even when the protocol number is unchanged, because their strict
    codecs reject unknown fields. Reload old browser tabs.
@@ -49,6 +52,37 @@ Recovery is at least once. A restart can repeat model calls, tool calls, externa
 output.
 
 ## Changes
+
+### Upgrades from before 2026-11-30 (breaking)
+
+Core no longer contains the upgrades that release `build-36f8bfddc577-46383573740-1` and later releases have
+already run. Data that this release or a later one has opened needs no action. For older data:
+
+1. Back up as in [Plan the cutover](#plan-the-cutover), then follow that release's `MIGRATIONS.md`.
+2. Start that release once with the data and wait until it is healthy. It upgrades every store in the table.
+3. If an older Core left its workflow reply consumer group in Redis, that release does not start, and logs
+   that the consumer-group retirement failed. Stop every older Core, then start that release with
+   `LILAC_CONFIRM_SINGLE_VERSION_WORKFLOW_WAIT_RESOLVER=1`. Current Core ignores this variable.
+4. Stop it, then start current Core.
+
+| Store | Oldest supported version | If the data is older |
+| --- | --- | --- |
+| `agent-transcripts.db` | Schema 15 | Core does not start |
+| Workflow database | Schema 26 | Core does not start |
+| `native-surface.db` | Every version | Core upgrades it at startup, as before |
+| Agent-run journal in `request-delivery.db` | Schema 2 | Core does not start |
+| Questions in `request-delivery.db` | `platform` accepts `native`, and `mode` exists | Core does not start |
+| `background-jobs.db` | `platform` accepts `github` and `unknown` | Core does not start |
+| `discord-search.db` | `attachments_hash`, and the attachment cache columns `blob_ref_version` to `blob_cached_at`, exist | Core does not start |
+| Conversation-memory index | `conversation_index_v3` marker with `discord_rebuild_pending` | Core rebuilds it, as before |
+| Redis `evt.adapter` stream | No `workflow-waits` consumer group | Core does not trim the stream past that group |
+
+When Core refuses a file, it keeps the data in it. The message names the file and that release. For a workflow
+database below schema 26, it names the offline blob migration instead. Do not delete the file to get past the
+message.
+
+Core also no longer recognizes `subagent_result` tool calls in stored run checkpoints, and no longer deletes the
+message cache tables that Core used in `discord-surface.db` until February 2026.
 
 ### Shorter transcript retention
 
@@ -195,8 +229,8 @@ to roll back.
 
 ## Core unified blob storage clean break
 
-Runtime startup does not read or rewrite blob state from before transcript schema 6 or workflow schema
-26. It stops and prints the migration command. Commit `f2c90667` is the last one that contains the
+Runtime startup does not read or rewrite blob state from before transcript schema 6 or workflow schema 26. Core stops, and so does release `build-36f8bfddc577-46383573740-1`, which prints the migration command.
+Run the migration before you start that release. Commit `f2c90667` is the last one that contains the
 migration tools. Check it out, stop Core, back up its data, and run:
 
 ```sh
