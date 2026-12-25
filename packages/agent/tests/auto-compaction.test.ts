@@ -11,7 +11,7 @@ import {
   type ModelMessage,
   type ToolSet,
 } from "ai";
-import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 
 import { createLogger } from "@stanley2058/lilac-utils/logging";
@@ -32,6 +32,7 @@ import {
   type OpenAIServerCompactionArtifact,
 } from "../openai-server-compaction";
 import { createTransientModelRetryController } from "../transient-model-retry";
+import { finish, streamOf, textParts, toolCallPart, usage } from "./test-support";
 
 function legacyAutoContinueMessage(): ModelMessage {
   return {
@@ -80,37 +81,14 @@ function fakeModel(): LanguageModel {
   return {} as LanguageModel;
 }
 
-function zeroUsage() {
-  return {
-    inputTokens: {
-      total: 0,
-      noCache: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-    },
-    outputTokens: {
-      total: 0,
-      text: 0,
-      reasoning: 0,
-    },
-  };
-}
-
-function summaryResponse(summary = "Condensed prior work.") {
-  return {
-    stream: simulateReadableStream({
-      chunks: [
-        { type: "text-start" as const, id: "summary" },
-        { type: "text-delta" as const, id: "summary", delta: summary },
-        { type: "text-end" as const, id: "summary" },
-        {
-          type: "finish" as const,
-          finishReason: { unified: "stop" as const, raw: "stop" },
-          usage: zeroUsage(),
-        },
-      ],
-    }),
-  };
+function summaryResponse(
+  summary = "Condensed prior work.",
+  options: { finishReason?: "stop" | "length"; usage?: ReturnType<typeof usage> } = {},
+) {
+  return streamOf(
+    ...textParts("summary", summary),
+    finish(options.finishReason ?? "stop", options.usage),
+  );
 }
 
 function serverCompactionArtifact(
@@ -158,39 +136,20 @@ describe("auto-compaction internals", () => {
         doStream: async () => {
           calls += 1;
           if (reason === "overflow" && (calls === 3 || calls === 6)) {
-            return {
-              stream: simulateReadableStream({
-                chunks: [{ type: "error", error: new Error("maximum context length exceeded") }],
-              }),
-            };
+            return streamOf({ type: "error", error: new Error("maximum context length exceeded") });
           }
           if (completedRounds === 4) return summaryResponse("task complete");
           completedRounds += 1;
-          return {
-            stream: simulateReadableStream({
-              chunks: [
-                ...["a", "b"].map((suffix) => ({
-                  type: "tool-call" as const,
-                  toolCallId: `round-${completedRounds}-${suffix}`,
-                  toolName: "read",
-                  input: JSON.stringify({ id: `round-${completedRounds}-${suffix}` }),
-                })),
-                {
-                  type: "finish",
-                  finishReason: { unified: "tool-calls", raw: "tool_calls" },
-                  usage: {
-                    ...zeroUsage(),
-                    inputTokens: {
-                      total: reason === "threshold" && completedRounds % 2 === 0 ? 9_000 : 100,
-                      noCache: reason === "threshold" && completedRounds % 2 === 0 ? 9_000 : 100,
-                      cacheRead: 0,
-                      cacheWrite: 0,
-                    },
-                  },
-                },
-              ],
+          return streamOf(
+            ...["a", "b"].map((suffix) => {
+              const id = `round-${completedRounds}-${suffix}`;
+              return toolCallPart(id, "read", JSON.stringify({ id }));
             }),
-          };
+            finish(
+              "tool-calls",
+              usage(reason === "threshold" && completedRounds % 2 === 0 ? 9_000 : 100),
+            ),
+          );
         },
       });
       const tools = {
@@ -777,47 +736,13 @@ describe("auto-compaction internals", () => {
 
   it("does not compact or auto-continue a terminal stop turn", async () => {
     const mainModel = new MockLanguageModelV4({
-      doStream: async () => ({
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start" as const, id: "text" },
-            { type: "text-delta" as const, id: "text", delta: "final answer" },
-            { type: "text-end" as const, id: "text" },
-            {
-              type: "finish" as const,
-              finishReason: { unified: "stop" as const, raw: "stop" },
-              usage: {
-                ...zeroUsage(),
-                inputTokens: {
-                  total: 900_000,
-                  noCache: 100_000,
-                  cacheRead: 800_000,
-                  cacheWrite: 0,
-                },
-              },
-            },
-          ],
-        }),
-      }),
+      doStream: async () => summaryResponse("final answer", { usage: usage(900_000, 800_000) }),
     });
     let summaryCalls = 0;
     const summaryModel = new MockLanguageModelV4({
       doStream: async () => {
         summaryCalls += 1;
-        return {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start" as const, id: "summary" },
-              { type: "text-delta" as const, id: "summary", delta: "## Objective\n- Continue." },
-              { type: "text-end" as const, id: "summary" },
-              {
-                type: "finish" as const,
-                finishReason: { unified: "stop" as const, raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        };
+        return summaryResponse("## Objective\n- Continue.");
       },
     });
     const agent = new AiSdkPiAgent({
@@ -866,20 +791,8 @@ describe("auto-compaction internals", () => {
   });
 
   it("compacts and resumes an ordinary length-truncated turn once", async () => {
-    const response = (text: string, finishReason: "length" | "stop") => ({
-      stream: simulateReadableStream({
-        chunks: [
-          { type: "text-start" as const, id: text },
-          { type: "text-delta" as const, id: text, delta: text },
-          { type: "text-end" as const, id: text },
-          {
-            type: "finish" as const,
-            finishReason: { unified: finishReason, raw: finishReason },
-            usage: zeroUsage(),
-          },
-        ],
-      }),
-    });
+    const response = (text: string, finishReason: "length" | "stop") =>
+      summaryResponse(text, { finishReason });
     const mainModel = new MockLanguageModelV4({
       doStream: [response("truncated answer", "length"), response("finished answer", "stop")],
     });
@@ -921,23 +834,10 @@ describe("auto-compaction internals", () => {
   it("does not execute a length-truncated tool call and closes it before recovery", async () => {
     const mainModel = new MockLanguageModelV4({
       doStream: [
-        {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call",
-                toolCallId: "truncated-call",
-                toolName: "write_file",
-                input: '{"path":"partial.txt"}',
-              },
-              {
-                type: "finish",
-                finishReason: { unified: "length", raw: "length" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        },
+        streamOf(
+          toolCallPart("truncated-call", "write_file", '{"path":"partial.txt"}'),
+          finish("length"),
+        ),
         summaryResponse("recovered without running the truncated call"),
       ],
     });
@@ -1021,23 +921,7 @@ describe("auto-compaction internals", () => {
   });
 
   it("does not let the estimate override known usage for usage-source providers", async () => {
-    const response = (text: string) => ({
-      stream: simulateReadableStream({
-        chunks: [
-          { type: "text-start" as const, id: "text" },
-          { type: "text-delta" as const, id: "text", delta: text },
-          { type: "text-end" as const, id: "text" },
-          {
-            type: "finish" as const,
-            finishReason: { unified: "stop" as const, raw: "stop" },
-            usage: {
-              ...zeroUsage(),
-              inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 },
-            },
-          },
-        ],
-      }),
-    });
+    const response = (text: string) => summaryResponse(text, { usage: usage(100) });
     let mainCalls = 0;
     const mainModel = new MockLanguageModelV4({
       doStream: async () => {
@@ -1179,37 +1063,11 @@ describe("auto-compaction internals", () => {
     const summaryModel = new MockLanguageModelV4({
       doStream: async () => {
         summaryCalls += 1;
-        return {
-          stream: simulateReadableStream({
-            chunks: [
-              { type: "text-start" as const, id: "summary" },
-              { type: "text-delta" as const, id: "summary", delta: "## Objective\n- Continue." },
-              { type: "text-end" as const, id: "summary" },
-              {
-                type: "finish" as const,
-                finishReason: { unified: "stop" as const, raw: "stop" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        };
+        return summaryResponse("## Objective\n- Continue.");
       },
     });
     const mainModel = new MockLanguageModelV4({
-      doStream: async () => ({
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start" as const, id: "text" },
-            { type: "text-delta" as const, id: "text", delta: "new answer" },
-            { type: "text-end" as const, id: "text" },
-            {
-              type: "finish" as const,
-              finishReason: { unified: "stop" as const, raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      }),
+      doStream: async () => summaryResponse("new answer"),
     });
     const agent = new AiSdkPiAgent({
       system: `large system ${"s".repeat(20_000)}`,
@@ -1244,28 +1102,8 @@ describe("auto-compaction internals", () => {
   });
 
   it("restores a final threshold trailer and preserves it across a failed compaction retry", async () => {
-    const response = (text: string, inputTokens: number) => ({
-      stream: simulateReadableStream({
-        chunks: [
-          { type: "text-start" as const, id: "text" },
-          { type: "text-delta" as const, id: "text", delta: text },
-          { type: "text-end" as const, id: "text" },
-          {
-            type: "finish" as const,
-            finishReason: { unified: "stop" as const, raw: "stop" },
-            usage: {
-              ...zeroUsage(),
-              inputTokens: {
-                total: inputTokens,
-                noCache: inputTokens,
-                cacheRead: 0,
-                cacheWrite: 0,
-              },
-            },
-          },
-        ],
-      }),
-    });
+    const response = (text: string, inputTokens: number) =>
+      summaryResponse(text, { usage: usage(inputTokens) });
     let mainCalls = 0;
     const mainModel = new MockLanguageModelV4({
       doStream: async () => {
@@ -1648,11 +1486,7 @@ describe("auto-compaction internals", () => {
         mainCalls += 1;
         prompts.push(JSON.stringify(prompt));
         if (mainCalls === 1) {
-          return {
-            stream: simulateReadableStream({
-              chunks: [{ type: "error" as const, error: nativeReplayError }],
-            }),
-          };
+          return streamOf({ type: "error", error: nativeReplayError });
         }
         return summaryResponse("portable retry succeeded");
       },
@@ -1767,11 +1601,7 @@ describe("auto-compaction internals", () => {
         mainCalls += 1;
         prompts.push(JSON.stringify(prompt));
         if (mainCalls === 1) {
-          return {
-            stream: simulateReadableStream({
-              chunks: [{ type: "error" as const, error: firstModelError }],
-            }),
-          };
+          return streamOf({ type: "error", error: firstModelError });
         }
         return summaryResponse("replacement model response");
       },
@@ -2107,21 +1937,7 @@ it("counts tool results that came after the last known usage", async () => {
     doStream: async ({ prompt }) => {
       requests.push(JSON.stringify(prompt).length);
       if (requests.length > 1) return summaryResponse("done");
-      return {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "tool-call" as const, toolCallId: "call", toolName: "read", input: "{}" },
-            {
-              type: "finish" as const,
-              finishReason: { unified: "tool-calls" as const, raw: "tool_calls" },
-              usage: {
-                ...zeroUsage(),
-                inputTokens: { total: 1_000, noCache: 1_000, cacheRead: 0, cacheWrite: 0 },
-              },
-            },
-          ],
-        }),
-      };
+      return streamOf(toolCallPart("call", "read"), finish("tool-calls", usage(1_000)));
     },
   });
   const agent = new AiSdkPiAgent({
@@ -2161,28 +1977,10 @@ it("does not compact again when the call after a compaction is retried", async (
     doStream: async () => {
       calls += 1;
       if (calls === 2) {
-        return {
-          stream: simulateReadableStream({
-            chunks: [{ type: "error" as const, error: new Error("server overloaded") }],
-          }),
-        };
+        return streamOf({ type: "error", error: new Error("server overloaded") });
       }
       if (calls > 2) return summaryResponse("done");
-      return {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "tool-call" as const, toolCallId: "call", toolName: "read", input: "{}" },
-            {
-              type: "finish" as const,
-              finishReason: { unified: "tool-calls" as const, raw: "tool_calls" },
-              usage: {
-                ...zeroUsage(),
-                inputTokens: { total: 9_000, noCache: 9_000, cacheRead: 0, cacheWrite: 0 },
-              },
-            },
-          ],
-        }),
-      };
+      return streamOf(toolCallPart("call", "read"), finish("tool-calls", usage(9_000)));
     },
   });
   const summaryModel = new MockLanguageModelV4({ doStream: async () => summaryResponse() });
@@ -2373,18 +2171,14 @@ describe("summary request errors", () => {
     const { agent, statuses } = await compactWith(async () => {
       calls += 1;
       if (calls > 1) return summaryResponse("Complete summary.");
-      return {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start" as const, id: "summary" },
-            { type: "text-delta" as const, id: "summary", delta: "Partial sum" },
-            {
-              type: "error" as const,
-              error: { code: "server_is_overloaded", message: "Our servers are overloaded." },
-            },
-          ],
-        }),
-      };
+      return streamOf(
+        { type: "text-start", id: "summary" },
+        { type: "text-delta", id: "summary", delta: "Partial sum" },
+        {
+          type: "error",
+          error: { code: "server_is_overloaded", message: "Our servers are overloaded." },
+        },
+      );
     }, hooks);
 
     expect(calls).toBe(2);
@@ -2558,20 +2352,7 @@ it("drops a reconstructed threshold trailer when a real user prompt supersedes i
   const model = new MockLanguageModelV4({
     doStream: async ({ prompt }) => {
       modelInput = JSON.stringify(prompt);
-      return {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start" as const, id: "text" },
-            { type: "text-delta" as const, id: "text", delta: "new response" },
-            { type: "text-end" as const, id: "text" },
-            {
-              type: "finish" as const,
-              finishReason: { unified: "stop" as const, raw: "stop" },
-              usage: zeroUsage(),
-            },
-          ],
-        }),
-      };
+      return summaryResponse("new response");
     },
   });
   let summaryCalls = 0;
@@ -2696,23 +2477,7 @@ describe("newest user message", () => {
         calls += 1;
         input.onMainCall?.(calls);
         if (calls > (input.toolRounds ?? 0)) return summaryResponse("answer");
-        return {
-          stream: simulateReadableStream({
-            chunks: [
-              {
-                type: "tool-call" as const,
-                toolCallId: `call-${calls}`,
-                toolName: "read",
-                input: "{}",
-              },
-              {
-                type: "finish" as const,
-                finishReason: { unified: "tool-calls" as const, raw: "tool_calls" },
-                usage: zeroUsage(),
-              },
-            ],
-          }),
-        };
+        return streamOf(toolCallPart(`call-${calls}`, "read"), finish("tool-calls"));
       },
     });
     const summaryModel = new MockLanguageModelV4({

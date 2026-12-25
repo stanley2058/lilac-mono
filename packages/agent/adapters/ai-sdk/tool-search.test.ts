@@ -1,8 +1,9 @@
 import { createOverflowReferenceNormalizer } from "../../../tool-results/src/tool-result-output-normalizer";
 import { expect, test } from "bun:test";
 import { jsonSchema, tool, type ModelMessage } from "ai";
-import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import { AiSdkPiAgent } from "../../ai-sdk-pi-agent";
+import { done, toolCallStream } from "../../tests/test-support";
 import { prepareAnthropicToolSearch } from "./tool-search";
 
 const schema = jsonSchema({ type: "object", properties: {}, additionalProperties: false });
@@ -103,7 +104,7 @@ test("search activates execution authority without changing the provider declara
   const provider = new MockLanguageModelV4({
     provider: "anthropic.messages",
     modelId: "claude-opus-5-5",
-    doStream: [call("find_tools", "search"), call("lookup", "lookup"), done()],
+    doStream: [toolCallStream("search", "find_tools"), toolCallStream("lookup", "lookup"), done()],
   });
   const agent = new AiSdkPiAgent({
     system: "test",
@@ -137,47 +138,12 @@ test("search activates execution authority without changing the provider declara
   expect(JSON.stringify(provider.doStreamCalls[1]?.prompt)).toContain("tool-reference");
 });
 
-const usage = {
-  inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-  outputTokens: { total: 1, text: 1, reasoning: 0 },
-};
-function call(toolName: string, toolCallId: string) {
-  return {
-    stream: simulateReadableStream({
-      chunks: [
-        { type: "tool-call" as const, toolName, toolCallId, input: "{}" },
-        {
-          type: "finish" as const,
-          finishReason: { unified: "tool-calls" as const, raw: "tool_use" },
-          usage,
-        },
-      ],
-    }),
-  };
-}
-function done() {
-  return {
-    stream: simulateReadableStream({
-      chunks: [
-        { type: "text-start" as const, id: "text" },
-        { type: "text-delta" as const, id: "text", delta: "done" },
-        { type: "text-end" as const, id: "text" },
-        {
-          type: "finish" as const,
-          finishReason: { unified: "stop" as const, raw: "end_turn" },
-          usage,
-        },
-      ],
-    }),
-  };
-}
-
 test("deferred declarations do not authorize execution before discovery", async () => {
   let executed = 0;
   const provider = new MockLanguageModelV4({
     provider: "anthropic.messages",
     modelId: "claude-opus-5-5",
-    doStream: [call("lookup", "lookup"), done()],
+    doStream: [toolCallStream("lookup", "lookup"), done()],
   });
   const agent = new AiSdkPiAgent({
     system: "test",
@@ -207,7 +173,7 @@ test("retains native references across production output overflow and checkpoint
   const provider = new MockLanguageModelV4({
     provider: "anthropic.messages",
     modelId: "claude-opus-5-5",
-    doStream: [call("find_tools", "search"), done()],
+    doStream: [toolCallStream("search", "find_tools"), done()],
   });
   const normalize = createOverflowReferenceNormalizer({
     owner: { scopeId: "test", requestId: "search" },
@@ -280,7 +246,7 @@ test("retains inherited selection after signed history without moving the existi
   const provider = new MockLanguageModelV4({
     provider: "anthropic.messages",
     modelId: "claude-opus-5-5",
-    doStream: [call("lookup", "lookup"), done(), done()],
+    doStream: [toolCallStream("lookup", "lookup"), done(), done()],
   });
   let searches = 0;
   let executions = 0;

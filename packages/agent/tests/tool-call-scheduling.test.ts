@@ -1,13 +1,9 @@
 import { expect, test } from "bun:test";
 import { jsonSchema, tool } from "ai";
-import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import { AiSdkPiAgent } from "../ai-sdk-pi-agent";
 import { ToolCallScheduler, groupToolCalls } from "../tool-call-scheduling";
-
-const usage = {
-  inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
-  outputTokens: { total: 0, text: 0, reasoning: 0 },
-};
+import { finish, streamOf, toolCallPart } from "./test-support";
 
 test("groups read-only and side-effect calls separately in received order", () => {
   expect(
@@ -84,28 +80,13 @@ test("AI SDK runs reads after side effects and retains result order", async () =
   const calls = ["read", "grep", "bash", "read", "patch", "read"];
   let step = 0;
   const model = new MockLanguageModelV4({
-    doStream: async () => ({
-      stream: simulateReadableStream({
-        chunks: [
-          ...(++step === 1
-            ? calls.map((toolName, index) => ({
-                type: "tool-call" as const,
-                toolCallId: String(index),
-                toolName,
-                input: "{}",
-              }))
-            : []),
-          {
-            type: "finish" as const,
-            finishReason: {
-              unified: step === 1 ? ("tool-calls" as const) : ("stop" as const),
-              raw: "stop",
-            },
-            usage,
-          },
-        ],
-      }),
-    }),
+    doStream: async () =>
+      ++step === 1
+        ? streamOf(
+            ...calls.map((toolName, index) => toolCallPart(String(index), toolName)),
+            finish("tool-calls"),
+          )
+        : streamOf(finish("stop")),
   });
   const tools = Object.fromEntries(
     [...new Set(calls)].map((name) => [

@@ -1,32 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import type { ModelMessage } from "ai";
 import { AiSdkPiAgent, type AiSdkPiAgentOptions } from "../ai-sdk-pi-agent";
 import { AiSdkAgentAdapter } from "../adapters/ai-sdk/adapter";
 import type { AgentAdapter } from "../agent-adapter";
 import type { AgentExecutionHost } from "../agent-execution-host";
+import { textStream } from "./test-support";
 
 type FactoryOptions = Omit<AiSdkPiAgentOptions, "adapterFactory">;
-
-function textResponse(text: string): Awaited<ReturnType<MockLanguageModelV4["doStream"]>> {
-  return {
-    stream: simulateReadableStream({
-      chunks: [
-        { type: "text-start", id: "text" },
-        { type: "text-delta", id: "text", delta: text },
-        { type: "text-end", id: "text" },
-        {
-          type: "finish",
-          finishReason: { unified: "stop", raw: "stop" },
-          usage: {
-            inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-            outputTokens: { total: 1, text: 1, reasoning: 0 },
-          },
-        },
-      ],
-    }),
-  };
-}
 
 function trackedSdkAdapter(
   settings: FactoryOptions,
@@ -67,10 +48,12 @@ describe("agent adapter factory", () => {
     const original = new MockLanguageModelV4({
       doStream: async () => {
         originalCalls += 1;
-        return textResponse("old");
+        return textStream("text", "old");
       },
     });
-    const replacement = new MockLanguageModelV4({ doStream: async () => textResponse("new") });
+    const replacement = new MockLanguageModelV4({
+      doStream: async () => textStream("text", "new"),
+    });
     const received: FactoryOptions[] = [];
     const agent = new AiSdkPiAgent({
       model: original,
@@ -99,8 +82,12 @@ describe("agent adapter factory", () => {
   });
 
   test("idle setModel reaches the next factory with current options and keeps the facade history reference", async () => {
-    const first = new MockLanguageModelV4({ doStream: async () => textResponse("first answer") });
-    const second = new MockLanguageModelV4({ doStream: async () => textResponse("second answer") });
+    const first = new MockLanguageModelV4({
+      doStream: async () => textStream("text", "first answer"),
+    });
+    const second = new MockLanguageModelV4({
+      doStream: async () => textStream("text", "second answer"),
+    });
     const received: FactoryOptions[] = [];
     const agent = new AiSdkPiAgent({
       model: first,
@@ -141,7 +128,7 @@ describe("agent adapter factory", () => {
     const second = new MockLanguageModelV4({
       doStream: async () => {
         timeline.push("call:second");
-        return textResponse("recovered");
+        return textStream("text", "recovered");
       },
     });
     const received: FactoryOptions[] = [];
@@ -188,12 +175,14 @@ describe("agent adapter factory", () => {
   });
 
   test("changing the model after a final answer waits for the next prompt when the boundary adds no work", async () => {
-    const first = new MockLanguageModelV4({ doStream: async () => textResponse("first answer") });
+    const first = new MockLanguageModelV4({
+      doStream: async () => textStream("text", "first answer"),
+    });
     let secondCalls = 0;
     const second = new MockLanguageModelV4({
       doStream: async () => {
         secondCalls += 1;
-        return textResponse("second answer");
+        return textStream("text", "second answer");
       },
     });
     const received: FactoryOptions[] = [];
@@ -225,10 +214,12 @@ describe("agent adapter factory", () => {
     const first = new MockLanguageModelV4({
       doStream: async () => {
         firstCalls += 1;
-        return textResponse("first answer");
+        return textStream("text", "first answer");
       },
     });
-    const second = new MockLanguageModelV4({ doStream: async () => textResponse("second answer") });
+    const second = new MockLanguageModelV4({
+      doStream: async () => textStream("text", "second answer"),
+    });
     let boundaries = 0;
     const agent = new AiSdkPiAgent({
       model: first,

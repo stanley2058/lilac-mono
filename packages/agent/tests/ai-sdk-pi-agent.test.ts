@@ -8,8 +8,17 @@ import {
   type ToolExecuteFunction,
   type ToolModelMessage,
 } from "ai";
-import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import { INTERRUPTED_TOOL_CALL_ERROR } from "../recovery-checkpoint";
+import {
+  finish,
+  streamOf,
+  textParts,
+  textStream,
+  toolCallPart,
+  toolCallStream,
+  type StreamPart,
+} from "./test-support";
 
 import {
   AiSdkPiAgent,
@@ -22,53 +31,12 @@ function fakeModel(): LanguageModel {
   return {} as LanguageModel;
 }
 
-function zeroUsage() {
-  return {
-    inputTokens: {
-      total: 0,
-      noCache: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-    },
-    outputTokens: {
-      total: 0,
-      text: 0,
-      reasoning: 0,
-    },
-  };
-}
-
 function deferred() {
   let resolve = () => {};
   const promise = new Promise<void>((done) => {
     resolve = done;
   });
   return { promise, resolve };
-}
-
-type StreamPart =
-  Awaited<ReturnType<MockLanguageModelV4["doStream"]>>["stream"] extends ReadableStream<infer PART>
-    ? PART
-    : never;
-
-function finish(reason: "stop" | "tool-calls"): StreamPart {
-  return {
-    type: "finish",
-    finishReason: { unified: reason, raw: reason },
-    usage: zeroUsage(),
-  };
-}
-
-function textParts(id: string, text: string): StreamPart[] {
-  return [
-    { type: "text-start", id },
-    { type: "text-delta", id, delta: text },
-    { type: "text-end", id },
-  ];
-}
-
-function toolCallPart(toolCallId: string, toolName: string): StreamPart {
-  return { type: "tool-call", toolCallId, toolName, input: "{}" };
 }
 
 function providerToolCallPart(toolCallId: string, toolName: string, input: string): StreamPart {
@@ -104,18 +72,6 @@ function interruptedCall(prompt: string, toolCallId: string, toolName: string): 
     { role: "assistant", content: [{ type: "tool-call", toolCallId, toolName, input: {} }] },
     interruptedResult(toolCallId, toolName),
   ];
-}
-
-function streamOf(...chunks: StreamPart[]) {
-  return { stream: simulateReadableStream({ chunks }) };
-}
-
-function textStream(id: string, text: string) {
-  return streamOf(...textParts(id, text), finish("stop"));
-}
-
-function toolCallStream(toolCallId: string, toolName: string) {
-  return streamOf(toolCallPart(toolCallId, toolName), finish("tool-calls"));
 }
 
 type MockModelOptions = NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]>;
