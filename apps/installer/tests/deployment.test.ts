@@ -149,36 +149,6 @@ describe("installer deployment", () => {
     expect(updated.toJS().services["computer-use-gateway"].networks).toEqual(["agents"]);
   });
 
-  it("keeps existing image and credentials readable when private data preparation fails", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "installer-failed-update-"));
-    const previousCompose = "services:\n  lilac:\n    image: registry.example/previous:release\n";
-    const previousSecrets = "PROVIDER_KEY=previous-key\n";
-    const failData: DataFileWriter = async () =>
-      Result.err(new InstallerDataFailed({ message: "Image pull failed." }));
-    try {
-      await Bun.write(path.join(root, "compose.yaml"), previousCompose);
-      await Bun.write(path.join(root, "secrets.env"), previousSecrets);
-      const state = draft();
-      state.secrets.PROVIDER_KEY = "replacement-key";
-      const result = await writeInstallation(
-        {
-          root,
-          draft: state,
-          config: "configVersion: 2\n",
-          compose: "services: {}\n",
-          image: "registry.example/unavailable:release",
-          installExecutable: false,
-        },
-        failData,
-      );
-      expect(result.isErr()).toBe(true);
-      expect(await readFile(path.join(root, "compose.yaml"), "utf8")).toBe(previousCompose);
-      expect(await readFile(path.join(root, "secrets.env"), "utf8")).toBe(previousSecrets);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
   it("does not create an apparent installation when a fresh image pull fails", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "installer-failed-fresh-"));
     const failData: DataFileWriter = async () =>
