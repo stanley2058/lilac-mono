@@ -1,9 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
 import {
-  DataUrlInvalidError,
-  decodeDataUrl,
-  decodeDataUrlResult,
   RestrictedToolPathError,
   resolveToolPathForRequestContext,
   resolveToolPathForRequestContextResult,
@@ -19,16 +16,5 @@ describe("attachment utils", () => {
     expect(resolved.status).toBe("error");
     if (resolved.status === "error") expect(RestrictedToolPathError.is(resolved.error)).toBeTrue();
     expect(() => resolveToolPathForRequestContext(params)).toThrow(RestrictedToolPathError);
-  });
-
-  it("returns a typed malformed data URL failure while preserving decoded bytes", () => {
-    const malformed = decodeDataUrlResult("data:text/plain");
-    expect(malformed.status).toBe("error");
-    if (malformed.status === "error") expect(DataUrlInvalidError.is(malformed.error)).toBeTrue();
-    expect(() => decodeDataUrl("data:text/plain")).toThrow(DataUrlInvalidError);
-    expect(decodeDataUrl("data:text/plain;base64,aGk=")).toEqual({
-      bytes: Buffer.from("hi"),
-      mimeType: "text/plain",
-    });
   });
 });

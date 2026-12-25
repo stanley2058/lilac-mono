@@ -3,23 +3,6 @@ import { z } from "zod";
 
 const filesystemFailureSchema = z.object({ code: z.string() }).loose();
 
-export type CapturedFilesystemOutcome<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: unknown };
-
-export async function capturePromiseResult<T>(
-  effect: () => Promise<T>,
-): Promise<CapturedFilesystemOutcome<T>> {
-  const captured = await Result.tryPromise({
-    try: effect,
-    catch: (cause) => ({ restoreCause: () => cause }),
-  });
-  return captured.match<CapturedFilesystemOutcome<T>>({
-    ok: (value) => ({ ok: true, value }),
-    err: ({ restoreCause }) => ({ ok: false, error: restoreCause() }),
-  });
-}
-
 export class FileSystemOperationFailed extends TaggedError("FileSystemOperationFailed")<{
   readonly operation: string;
   readonly code: string;

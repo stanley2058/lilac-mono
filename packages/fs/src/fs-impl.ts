@@ -16,7 +16,7 @@ import {
   formatHashlineWindow,
 } from "./hashline";
 
-import { canonicalizeLocalPathAsFarAsExists, nodeFileSystemHost } from "./node-host";
+import { nodeFileSystemHost } from "./node-host";
 import type { GrepMatch } from "./ripgrep";
 import {
   type EffectiveSearchBackend,
@@ -44,12 +44,6 @@ function asBuffer(bytes: Uint8Array): Buffer {
   return Buffer.isBuffer(bytes)
     ? bytes
     : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-}
-
-export function canonicalizePathAsFarAsExists(
-  inputPath: string,
-): Promise<ResultType<string, FileSystemOperationFailed>> {
-  return canonicalizeLocalPathAsFarAsExists(inputPath);
 }
 
 function normalizeGlobPatternForBase(
@@ -250,8 +244,6 @@ export interface ReadFileOptions {
   /** Bypass denylist guardrails for this call. */
   dangerouslyAllow?: boolean;
 }
-
-export type HashlineEditFileResult = EditFileResult;
 
 export type FileEdit =
   | {
@@ -1054,42 +1046,6 @@ export class FileSystem {
     return outcome.ok ? outcome.value : this.writeFailure(resolvedPath, outcome.error);
   }
 
-  async deleteFile({
-    path,
-    cwd,
-  }: {
-    path: string;
-    cwd?: string;
-  }): Promise<{ success: true; error?: undefined } | { success: false; error: string }> {
-    const resolvedPath = this.resolvePath(path, cwd);
-    const deletedResult = await (async (): Promise<
-      ResultType<{ success: true }, FileSystemOperationFailed>
-    > => {
-      const allowedPath = resultOutcome(this.assertAllowed(resolvedPath, "deleteFile"));
-      if (!allowedPath.ok) return Result.err(allowedPath.error);
-      const resolvedParent = resultOutcome(await this.host.realpath(dirname(resolvedPath)));
-      if (!resolvedParent.ok) return Result.err(resolvedParent.error);
-      const allowedCanonical = resultOutcome(
-        this.assertAllowed(resolve(resolvedParent.value, basename(resolvedPath)), "deleteFile"),
-      );
-      if (!allowedCanonical.ok) return Result.err(allowedCanonical.error);
-
-      const deleted = resultOutcome(await this.host.unlink(resolvedPath));
-      if (!deleted.ok) return Result.err(deleted.error);
-      this.fileAccessRecord.delete(resolvedPath);
-
-      this.fireEvent({
-        type: "deleteFile",
-        path: resolvedPath,
-        accessAt: Date.now(),
-      });
-
-      return Result.ok({ success: true as const });
-    })();
-    const outcome = resultOutcome(deletedResult);
-    return outcome.ok ? outcome.value : { success: false as const, error: outcome.error.message };
-  }
-
   /** By default, edits are atomic: if any edit fails, the file is not written. */
   async editFile(
     {
@@ -1641,7 +1597,7 @@ export class FileSystem {
       dangerouslyAllow?: boolean;
     },
     cwd?: string,
-  ): Promise<HashlineEditFileResult> {
+  ): Promise<EditFileResult> {
     const resolvedPath = this.resolvePath(path, cwd);
     const lastAccess = this.fileAccessRecord.get(resolvedPath);
     const prepared = await (async (): Promise<

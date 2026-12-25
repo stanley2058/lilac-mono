@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { canonicalizePathAsFarAsExists } from "@stanley2058/lilac-fs";
+import { canonicalizeLocalPathAsFarAsExists } from "@stanley2058/lilac-fs";
 
 import { applyHunks, parsePatchResult } from "../src/apply-patch-core";
 
@@ -31,7 +31,9 @@ describe("apply_patch canonicalization failures", () => {
         "\n",
       ),
     );
-    const canonical = await canonicalizePathAsFarAsExists(path.join(cyclicPath, "created.txt"));
+    const canonical = await canonicalizeLocalPathAsFarAsExists(
+      path.join(cyclicPath, "created.txt"),
+    );
     expect(canonical.status).toBe("error");
     if (canonical.status === "ok") return;
 

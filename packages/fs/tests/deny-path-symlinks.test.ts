@@ -124,22 +124,4 @@ describe("filesystem deny paths through symlinks", () => {
     expect(hashlineResult.success ? undefined : hashlineResult.error.code).toBe("PERMISSION");
     expect(await Bun.file(protectedFile).text()).toBe("secret\n");
   });
-
-  it("blocks deletes through denied parent aliases without following final symlinks", async () => {
-    const aliasDir = path.join(baseDir, "delete-alias");
-    await symlink(protectedDir, aliasDir);
-    const allowedFileAlias = path.join(baseDir, "allowed-file-alias");
-    await symlink(protectedFile, allowedFileAlias);
-    const fileSystem = new FileSystem(baseDir, { denyPaths: [protectedDir] });
-
-    const deniedResult = await fileSystem.deleteFile({
-      path: path.join(aliasDir, "secret.txt"),
-    });
-    const allowedResult = await fileSystem.deleteFile({ path: allowedFileAlias });
-
-    expect(deniedResult.success).toBe(false);
-    expect(deniedResult.error).toContain("Access denied");
-    expect(allowedResult.success).toBe(true);
-    expect(await Bun.file(protectedFile).text()).toBe("secret\n");
-  });
 });

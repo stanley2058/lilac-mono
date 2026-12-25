@@ -701,7 +701,7 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         module: "src/filesystem-operation.ts",
         exportName: "captureFilesystemOperationSync",
       },
-      { module: "src/fs-impl.ts", exportName: "canonicalizePathAsFarAsExists" },
+      { module: "src/node-host.ts", exportName: "canonicalizeLocalPathAsFarAsExists" },
       { module: "src/fs-impl.ts", exportName: "compileEditRegex" },
       { module: "src/hashline.ts", exportName: "applyHashlineEdits" },
       { module: "src/ripgrep.ts", exportName: "decodeRipgrepMatchLine" },
@@ -4973,10 +4973,10 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           module: "apps/core/src/shared/tool-server-context.ts",
           exportName: "decodeToolServerHeaders",
         },
-        ...["resolveToolPathForRequestContextResult", "decodeDataUrlResult"].map((exportName) => ({
+        {
           module: "packages/fs/src/attachment-utils.ts",
-          exportName,
-        })),
+          exportName: "resolveToolPathForRequestContextResult",
+        },
         ...["readConfiguredSshHostsResult", "requireConfiguredSshHostResult"].map((exportName) => ({
           module: "packages/execution/src/ssh/ssh-config.ts",
           exportName,
@@ -5421,7 +5421,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "004c50eab5554de3d37d1f77d0ca012e06453a48344f4d159636f00c1ab181d0";
+  "a7c30920ee5cf94285d57c5f03af192f6acf57949ff0798c1583ea30a7c82a40";
 
 export const architectureManifest = {
   version: 1,
