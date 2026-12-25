@@ -575,9 +575,7 @@ export const PRECISE_EXCEPTION_IDENTITIES: Readonly<
     ["claude-code-tools.ts", "createClaudeCodeToolBridgeResult", "signal"],
     ["claude-code-tools.ts", "createClaudeCodeToolBridgeResult.close", "signal"],
     ["claude-code-tools.ts", "createClaudeCodeToolBridgeResult.closeResult", "signal"],
-    ["claude-code-tools.ts", "mapToolResultOutputToMcp", "signal"],
     ["claude-code-tools.ts", "stringifyJson", "signal"],
-    ["claude-code-tools.ts", "validateClaudeCodeBuiltInTools", "signal"],
   ],
   "packages/coding-tools": [
     ["src/buffered-file-sink.ts", "BufferedFileSink.open", "signal"],

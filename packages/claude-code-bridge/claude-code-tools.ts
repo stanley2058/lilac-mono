@@ -172,14 +172,6 @@ export function validateClaudeCodeBuiltInToolsResult(
   );
 }
 
-export function validateClaudeCodeBuiltInTools(
-  names: readonly string[] = [],
-): ClaudeCodeBuiltInTool[] {
-  const validated = resultOutcome(validateClaudeCodeBuiltInToolsResult(names));
-  if (!validated.ok) throw validated.error;
-  return validated.value;
-}
-
 function toolError(message: string): CallToolResult {
   return { isError: true, content: [{ type: "text", text: message }] };
 }
@@ -369,15 +361,6 @@ export function mapToolResultOutputToMcpResult(
       return _exhaustive;
     }
   }
-}
-
-export function mapToolResultOutputToMcp(
-  output: ToolResultOutput,
-  isError: boolean,
-): CallToolResult {
-  const mapped = resultOutcome(mapToolResultOutputToMcpResult(output, isError));
-  if (!mapped.ok) throw mapped.error;
-  return mapped.value;
 }
 
 function pruneCorrelations(pending: Map<string, PendingCorrelation>, now: number): void {

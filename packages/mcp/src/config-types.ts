@@ -56,20 +56,3 @@ export type UniversalMcpConfig = {
 export function createEmptyMcpConfig(): UniversalMcpConfig {
   return { configVersion: MCP_CONFIG_VERSION, servers: {} };
 }
-
-export function isHttpMcpServer(
-  definition: McpServerDefinition,
-): definition is McpServerDefinition & { transportConfig: McpHttpTransportConfig } {
-  return definition.transportConfig.transport === "http";
-}
-
-export function isStdioMcpServer(
-  definition: McpServerDefinition,
-): definition is McpServerDefinition & { transportConfig: McpStdioTransportConfig } {
-  return definition.transportConfig.transport === "stdio";
-}
-
-export function usesAuthorizationCodeOAuth(definition: McpServerDefinition): boolean {
-  const transport = definition.transportConfig;
-  return transport.transport === "http" && transport.auth?.grant === "authorization_code";
-}
