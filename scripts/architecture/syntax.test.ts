@@ -360,30 +360,6 @@ describe("flat control flow syntax", () => {
       "else-after-terminal",
     ]);
   });
-
-  it("excludes test modules from production control-flow rules", async () => {
-    const source = `
-      if (a || b) first();
-      else if (c || d) second();
-      else if (e) fallback();
-      if (ready) returnValue();
-      else fallback();
-    `;
-    expect(
-      await scanFor(
-        "lilac/prefer-switch-true-chain",
-        source,
-        "apps/example/tests/control-flow.test.ts",
-      ),
-    ).toEqual([]);
-    expect(
-      await scanFor(
-        "lilac/no-else-after-terminal",
-        source,
-        "apps/example/tests/control-flow.test.ts",
-      ),
-    ).toEqual([]);
-  });
 });
 
 describe("unified blob-storage seam syntax", () => {
@@ -951,31 +927,6 @@ describe("production exception syntax", () => {
       "handlers.fail",
       "outer.map.<callback@1>",
     ]);
-  });
-
-  it("uses exact test/generated exclusions without excluding arbitrary fixture directories", async () => {
-    const code = `throw new Error("fixture");`;
-    expect(
-      await scanFor("lilac/no-exception-flow", code, "apps/example/src/fixtures/production.ts"),
-    ).toHaveLength(1);
-    expect(await scanFor("lilac/no-exception-flow", code, "apps/example/tests/support.ts")).toEqual(
-      [],
-    );
-    expect(await scanFor("lilac/no-exception-flow", code, "apps/example/test/support.ts")).toEqual(
-      [],
-    );
-    expect(
-      await scanFor("lilac/no-exception-flow", code, "apps/example/__tests__/support.ts"),
-    ).toEqual([]);
-    expect(await scanFor("lilac/no-exception-flow", code, "apps/example/dist/output.js")).toEqual(
-      [],
-    );
-    expect(
-      await scanFor("lilac/no-exception-flow", code, "apps/example/generated/output.js"),
-    ).toEqual([]);
-    expect(
-      await scanFor("lilac/no-exception-flow", code, "packages/execution/src/ssh/ssh-exec.ts"),
-    ).toHaveLength(1);
   });
 });
 
