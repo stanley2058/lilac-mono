@@ -195,13 +195,6 @@ export type ToolResultArtifactAvailability<T> =
   | ({ readonly ok: true } & T)
   | { readonly ok: false };
 
-export type ToolResultArtifactReadMaintenancePolicy =
-  | { readonly kind: "none" }
-  | {
-      readonly kind: "maintain-after-unavailable";
-      readonly onMaintenanceError: "reject" | "unavailable";
-    };
-
 export type ToolResultArtifactStore = {
   readonly rootDir: string;
   init(): Promise<ResultType<void, ToolResultArtifactError>>;
@@ -259,33 +252,6 @@ export function adaptToolResultArtifactReadToAvailability<T extends object>(
     throw new RangeError(outcome.error.message);
   }
   return outcome.type === "available" ? { ok: true, ...outcome.value } : { ok: false };
-}
-
-export async function adaptToolResultArtifactReadToUnavailablePolicy<T extends object>(
-  store: ToolResultArtifactStore,
-  result: ResultType<T, ToolResultArtifactError>,
-  policy: ToolResultArtifactReadMaintenancePolicy = {
-    kind: "maintain-after-unavailable",
-    onMaintenanceError: "unavailable",
-  },
-): Promise<ToolResultArtifactAvailability<T>> {
-  const unavailable = result.match({
-    ok: () => false,
-    err: (error) =>
-      !(
-        error instanceof ToolResultArtifactInvalidInput ||
-        error instanceof ToolResultArtifactReadTooLarge ||
-        error instanceof ToolResultArtifactReadCancelled
-      ),
-  });
-  if (unavailable && policy.kind === "maintain-after-unavailable") {
-    const maintained = await store.maintain();
-    const maintenanceError = maintained.match({ ok: () => null, err: (error) => error });
-    if (maintenanceError && policy.onMaintenanceError === "reject") {
-      throw maintenanceError;
-    }
-  }
-  return adaptToolResultArtifactReadToAvailability(result);
 }
 
 export function adaptToolResultArtifactStoreInitToHost(

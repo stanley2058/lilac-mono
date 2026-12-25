@@ -44,7 +44,7 @@ import path from "node:path";
 import { Panic, Result, type Result as ResultType } from "better-result";
 
 import {
-  adaptToolResultArtifactReadToUnavailablePolicy,
+  adaptToolResultArtifactReadToAvailability,
   TOOL_RESULT_UNAVAILABLE_MESSAGE,
   type ToolResultArtifactStore,
 } from "@stanley2058/lilac-tool-results/core-artifact-store";
@@ -1752,18 +1752,16 @@ export function fsTool(
             return await executeResourceRead(input, options);
           }
           if (isCoreToolResultResourceUri(input.path)) {
-            const artifact =
-              transientResourceAccess && toolResultArtifactStore
-                ? await adaptToolResultArtifactReadToUnavailablePolicy(
-                    toolResultArtifactStore,
-                    await transientResourceAccess.readWindow(input.path, {
-                      start: input.start ?? { type: "offset", offset: 0 },
-                      maxCharacters: Math.max(1, input.maxCharacters ?? 10_000),
-                      maxLines: Math.max(1, input.maxLines ?? 2_000),
-                      maxOutputBytes,
-                    }),
-                  )
-                : { ok: false as const };
+            const artifact = transientResourceAccess
+              ? adaptToolResultArtifactReadToAvailability(
+                  await transientResourceAccess.readWindow(input.path, {
+                    start: input.start ?? { type: "offset", offset: 0 },
+                    maxCharacters: Math.max(1, input.maxCharacters ?? 10_000),
+                    maxLines: Math.max(1, input.maxLines ?? 2_000),
+                    maxOutputBytes,
+                  }),
+                )
+              : { ok: false as const };
             if (!artifact.ok) {
               return {
                 success: false as const,
@@ -2351,13 +2349,11 @@ export function fsTool(
           return result;
         }
         if (targetPath && isCoreToolResultResourceUri(targetPath)) {
-          const artifact =
-            transientResourceAccess && toolResultArtifactStore
-              ? await adaptToolResultArtifactReadToUnavailablePolicy(
-                  toolResultArtifactStore,
-                  await transientResourceAccess.read(targetPath),
-                )
-              : { ok: false as const };
+          const artifact = transientResourceAccess
+            ? adaptToolResultArtifactReadToAvailability(
+                await transientResourceAccess.read(targetPath),
+              )
+            : { ok: false as const };
           if (!artifact.ok) {
             return boundGrepOutput(
               grepFailure(mode, TOOL_RESULT_UNAVAILABLE_MESSAGE),

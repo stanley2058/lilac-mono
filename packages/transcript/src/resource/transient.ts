@@ -6,7 +6,6 @@ import { Panic, Result, type Result as ResultType } from "better-result";
 import { errorCode } from "@stanley2058/lilac-utils";
 
 import {
-  adaptToolResultArtifactReadToUnavailablePolicy,
   coreToolResultArtifactIdFromUri,
   isCoreToolResultResourceUri,
   ToolResultArtifactContentMismatch,
@@ -156,15 +155,6 @@ function artifactFailure(uri: string, error: ToolResultArtifactError): ResourceA
   });
 }
 
-async function settleArtifactReadFailure(
-  store: ToolResultArtifactStore,
-  uri: string,
-  error: ToolResultArtifactError,
-): Promise<ResourceAccessError> {
-  await adaptToolResultArtifactReadToUnavailablePolicy(store, Result.err(error));
-  return artifactFailure(uri, error);
-}
-
 function readDecision(
   result: ResultType<ToolResultArtifactRead, ToolResultArtifactError>,
 ):
@@ -249,7 +239,7 @@ async function readTransientResourceContent(input: {
     }),
   );
   if (read.kind === "error") {
-    return Result.err(await settleArtifactReadFailure(input.store, input.uri, read.error));
+    return Result.err(artifactFailure(input.uri, read.error));
   }
   if (read.read.bytes > input.maxBytes) {
     return Result.err(
