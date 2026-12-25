@@ -1498,19 +1498,25 @@ describe("durable request delivery", () => {
     expect(again.record.publication?.streamId).toBe("1-0");
     expect(value(store.state(requestDeliveryId)).state).toBe("terminal");
     expect(value(await delivery.maintain()).tombstonesDeleted).toBe(1);
-    const duringMaintenance = value(
-      await delivery.prepareAndPublish(request, {
-        ...publisher,
-        publish: async () => {
-          expect(value(await delivery.maintain()).tombstonesDeleted).toBe(1);
-          return Result.ok({ streamId: "1-0" });
-        },
-      }),
-    );
-    expect(duringMaintenance).toMatchObject({
-      status: "already-published",
-      record: { publication: { streamId: "1-0" } },
-    });
+    const maintainDuring: RequestDeliveryPublisher<CorePreparedRequestEnvelope> = {
+      ...publisher,
+      acquire: async (input) => {
+        expect(value(await delivery.maintain()).tombstonesDeleted).toBe(0);
+        return publisher.acquire(input);
+      },
+      publish: async (input) => {
+        expect(value(await delivery.maintain()).tombstonesDeleted).toBe(0);
+        return publisher.publish(input);
+      },
+    };
+    // The first call publishes, and the second finds the publication.
+    for (let call = 0; call < 2; call += 1) {
+      expect(value(await delivery.prepareAndPublish(request, maintainDuring))).toMatchObject({
+        status: "already-published",
+        record: { state: "terminal", publication: { streamId: "1-0" } },
+      });
+    }
+    expect(value(await delivery.maintain()).tombstonesDeleted).toBe(1);
     // The second entry can arrive after that.
     expect(value(await delivery.handleDelivery(requestDeliveryId))).toEqual({
       disposition: "commit",

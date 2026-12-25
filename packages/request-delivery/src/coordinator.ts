@@ -17,7 +17,6 @@ import {
   RequestDeliveryAdmissionRejected,
   type RequestDeliveryCodecFailure,
   RequestDeliveryDeleteFailed,
-  RequestDeliveryNotFound,
   RequestDeliveryPublicationFenceRejected,
   RequestDeliveryResolutionFailed,
   RequestDeliveryPreparationCleanupFailed,
@@ -121,6 +120,8 @@ export class RequestDeliveryCoordinator<
   readonly #logger?: RequestDeliveryLogger;
   readonly #activity?: RequestDeliveryActivity;
   readonly #inputBlobRetained?: (objectId: string) => ResultType<boolean, Error>;
+  /** Maintenance keeps the ended records meanwhile, because a publication reads its record again. */
+  #runningPublications = 0;
 
   constructor(options: RequestDeliveryCoordinatorOptions<TEnvelope, TWork, TOutputMetadata>) {
     this.#store = options.store;
@@ -253,7 +254,17 @@ export class RequestDeliveryCoordinator<
       });
   }
 
-  async #publishPrepared(
+  #publishPrepared(
+    record: RequestDeliveryRecord<TEnvelope, TWork>,
+    publisher: RequestDeliveryPublisher<TEnvelope>,
+  ): Promise<ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>> {
+    this.#runningPublications += 1;
+    return this.#claimAndPublish(record, publisher).finally(() => {
+      this.#runningPublications -= 1;
+    });
+  }
+
+  async #claimAndPublish(
     sourceRecord: RequestDeliveryRecord<TEnvelope, TWork>,
     publisher: RequestDeliveryPublisher<TEnvelope>,
   ): Promise<ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>> {
@@ -410,18 +421,11 @@ export class RequestDeliveryCoordinator<
         }));
       },
       ok: (receipt) => async () => {
-        const publication = { streamId: receipt.streamId, recordedAt: this.#now() };
-        const recorded = this.#store
-          .recordPublication({
-            requestDeliveryId: current.record.requestDeliveryId,
-            ...publication,
-          })
-          // Maintenance can already have deleted the record that ended above.
-          .tryRecover((error) =>
-            deliveredBefore.value && RequestDeliveryNotFound.is(error)
-              ? Result.ok({ ...current.record, publication })
-              : Result.err(error),
-          );
+        const recorded = this.#store.recordPublication({
+          requestDeliveryId: current.record.requestDeliveryId,
+          streamId: receipt.streamId,
+          recordedAt: this.#now(),
+        });
         if (recorded.isErr()) return Result.err(recorded.error);
         return this.#confirmRecordedPublication({
           claim: acquisition.claim,
@@ -836,7 +840,11 @@ export class RequestDeliveryCoordinator<
       outputObjectsDeleted += 1;
     }
 
-    return this.#store.deleteEligibleTombstones({ limit }).andThen((tombstonesDeleted) =>
+    const deletedTombstones =
+      this.#runningPublications === 0
+        ? this.#store.deleteEligibleTombstones({ limit })
+        : Result.ok(0);
+    return deletedTombstones.andThen((tombstonesDeleted) =>
       this.#store
         .deleteExpiredReceipts({
           publishedBefore: now - REQUEST_DELIVERY_RECEIPT_RETENTION_MS,
