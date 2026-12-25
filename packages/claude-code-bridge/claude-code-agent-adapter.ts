@@ -13,7 +13,7 @@ import {
   type AiSdkPiAgentOptions,
   type PrepareModelCall,
 } from "@stanley2058/lilac-agent";
-import { ModelCallAgentAdapter } from "@stanley2058/lilac-agent/adapters/ai-sdk/adapter";
+import { AiSdkAgentAdapter } from "@stanley2058/lilac-agent/adapters/ai-sdk/adapter";
 import { executeClaudeSdkCall } from "./claude-sdk-call";
 import { createAgentEventChannel } from "@stanley2058/lilac-agent/agent-execution-events";
 import type { AgentExecutionHost } from "@stanley2058/lilac-agent/agent-execution-host";
@@ -174,7 +174,7 @@ export class ClaudeCodeAgentAdapter<TOOLS extends ToolSet = ToolSet> implements 
         return decision;
       },
     };
-    const sdk = new ModelCallAgentAdapter(
+    const sdk = new AiSdkAgentAdapter(
       {
         ...this.options,
         prepareModelCall: this.lifecycle.prepareModelCall ?? this.options.prepareModelCall,

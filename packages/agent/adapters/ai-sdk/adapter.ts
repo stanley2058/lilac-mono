@@ -20,13 +20,13 @@ import { normalizeModelMessagesToolCallIds } from "../../tool-call-id-normalizat
 import { executeAiSdkModelCall } from "./model-call";
 import type { AiSdkPiAgentOptions, ModelCallRuntime, PrepareModelCall } from "./support";
 
-export class ModelCallAgentAdapter<TOOLS extends ToolSet = ToolSet> implements AgentAdapter<
+export class AiSdkAgentAdapter<TOOLS extends ToolSet = ToolSet> implements AgentAdapter<
   AgentExecutionHost<TOOLS>
 > {
-  private model: LanguageModel;
-  private modelSpecifier: string | undefined;
+  private readonly model: LanguageModel;
+  private readonly modelSpecifier: string | undefined;
   private readonly prepareModelCall: PrepareModelCall | undefined;
-  private download: DownloadFunction | undefined;
+  private readonly download: DownloadFunction | undefined;
   private readonly sendTools: boolean;
   private readonly maxRetries: number | undefined;
   constructor(
@@ -39,16 +39,6 @@ export class ModelCallAgentAdapter<TOOLS extends ToolSet = ToolSet> implements A
     this.download = options.experimentalDownload;
     this.sendTools = options.sendToolsToModel !== false;
     this.maxRetries = options.streamTextMaxRetries;
-  }
-  getModel(): LanguageModel {
-    return this.model;
-  }
-  setModel(model: LanguageModel, modelSpecifier?: string): void {
-    this.model = model;
-    this.modelSpecifier = modelSpecifier;
-  }
-  setExperimentalDownload(download: DownloadFunction | undefined): void {
-    this.download = download;
   }
   createExecution(
     context: Parameters<AgentAdapter<AgentExecutionHost<TOOLS>>["createExecution"]>[0],
@@ -295,7 +285,3 @@ export class ModelCallAgentAdapter<TOOLS extends ToolSet = ToolSet> implements A
     }
   }
 }
-
-export class AiSdkAgentAdapter<
-  TOOLS extends ToolSet = ToolSet,
-> extends ModelCallAgentAdapter<TOOLS> {}
