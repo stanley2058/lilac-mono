@@ -652,9 +652,6 @@ describe("OpenAI Responses native execution", () => {
     expect(supportsOpenAINativeSteering(eligible, undefined)).toBe(true);
     for (const model of ["gpt-6-astra-preview", "gpt-6", "gpt-5.4", "openai/gpt-6-astra"])
       expect(supportsOpenAINativeSteering({ ...eligible, model }, undefined)).toBe(false);
-    expect(
-      supportsOpenAINativeSteering({ ...eligible, executionMode: "multi-agent" }, undefined),
-    ).toBe(false);
     for (const openai of [
       { conversation: "c1" },
       { contextManagement: [{ type: "compaction" }] },

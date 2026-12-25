@@ -179,7 +179,6 @@ export function createCoreAgentAdapter(
       ...options,
       model: createOpenAIResponsesSseModelProvider().responses(resolved.modelId),
     }),
-    executionMode: "single-agent",
   });
 }
 function signalCompositionHost(error: Error): never {

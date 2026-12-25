@@ -39,7 +39,6 @@ export type OpenAIResponsesAdapterOptions = {
   readonly transport: "auto" | "websocket";
   readonly connect: OpenAIResponsesConnect;
   readonly fallback?: AgentAdapter<AgentExecutionHost>;
-  readonly executionMode?: "single-agent" | "multi-agent";
   readonly nativeSteering?: boolean;
   readonly nativeToolSearch?: boolean;
   readonly requestCodec?: OpenAIRequestCodec;
@@ -90,13 +89,12 @@ function failure(
 }
 
 export function supportsOpenAINativeSteering(
-  options: Pick<OpenAIResponsesAdapterOptions, "model" | "transport" | "executionMode">,
+  options: Pick<OpenAIResponsesAdapterOptions, "model" | "transport">,
   providerOptions: ReturnType<AgentExecutionHost["readState"]>["providerOptions"],
 ): boolean {
   const settings = providerOptions?.openai;
   return (
     options.model === "gpt-6-astra" &&
-    options.executionMode !== "multi-agent" &&
     !settings?.conversation &&
     !settings?.contextManagement &&
     !settings?.compactionTrigger
