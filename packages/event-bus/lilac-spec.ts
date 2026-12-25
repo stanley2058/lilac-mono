@@ -65,7 +65,6 @@ export const requestOriginSchema = z.strictObject({
   kind: z.literal("heartbeat"),
   reason: z.enum(["interval", "retry"]),
 });
-export type RequestOrigin = z.output<typeof requestOriginSchema>;
 
 const cmdRequestMessageDataShapeSchema = z.strictObject({
   requestDeliveryId: z.uuid(),
@@ -160,7 +159,6 @@ const adapterMessageDataShape = {
 export const evtAdapterMessageCreatedDataSchema = z.strictObject(adapterMessageDataShape);
 export type EvtAdapterMessageCreatedData = z.output<typeof evtAdapterMessageCreatedDataSchema>;
 export const evtAdapterMessageUpdatedDataSchema = z.strictObject(adapterMessageDataShape);
-export type EvtAdapterMessageUpdatedData = z.output<typeof evtAdapterMessageUpdatedDataSchema>;
 
 export const evtAdapterMessageDeletedDataSchema = z.strictObject({
   platform: adapterPlatformSchema,
@@ -186,7 +184,6 @@ const adapterReactionDataShape = {
 export const evtAdapterReactionAddedDataSchema = z.strictObject(adapterReactionDataShape);
 export type EvtAdapterReactionAddedData = z.output<typeof evtAdapterReactionAddedDataSchema>;
 export const evtAdapterReactionRemovedDataSchema = z.strictObject(adapterReactionDataShape);
-export type EvtAdapterReactionRemovedData = z.output<typeof evtAdapterReactionRemovedDataSchema>;
 
 export const evtAdapterActionInvokedDataSchema = z.strictObject({
   actionId: nonemptyStringSchema,

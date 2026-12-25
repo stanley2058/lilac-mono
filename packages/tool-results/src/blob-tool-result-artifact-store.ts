@@ -784,7 +784,6 @@ export function createBlobBackedToolResultArtifactStore(
           return Result.err(
             new ToolResultArtifactReadTooLarge({
               maxBytes: options.maxBytes,
-              actualBytes: metadata.value.bytes,
               message: `Tool result artifact exceeds the ${options.maxBytes}-byte read limit`,
             }),
           );

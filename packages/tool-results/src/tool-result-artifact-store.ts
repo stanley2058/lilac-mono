@@ -79,7 +79,6 @@ export class ToolResultArtifactUnavailable extends TaggedError("ToolResultArtifa
 
 export class ToolResultArtifactReadTooLarge extends TaggedError("ToolResultArtifactReadTooLarge")<{
   readonly maxBytes: number;
-  readonly actualBytes: number;
   readonly message: string;
 }> {}
 

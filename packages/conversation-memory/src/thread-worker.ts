@@ -96,11 +96,6 @@ export class ConversationThreadSummarizationTransportError extends TaggedError(
   readonly message: string;
 }> {}
 
-export type ConversationThreadSummarizationRuntimeOperation =
-  | "materializer-flush"
-  | "configuration"
-  | "in-process";
-
 export class ConversationThreadSummarizationRuntimeError extends TaggedError(
   "ConversationThreadSummarizationRuntimeError",
 )<{
