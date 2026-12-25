@@ -777,7 +777,7 @@ const UTILS_CODEX_TOKENS_PERSISTED_CODEC = {
   identity: { module: "codex-oauth.ts", exportName: "decodeCodexTokens" },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "codex-oauth.ts",
+    module: "tests/helpers/codex-oauth-cases.ts",
     exportName: "codexTokensCodecCases",
   },
   provenance: ["current", "migrated", "missing-defaulted"],
@@ -800,7 +800,7 @@ const CORE_NATIVE_RECORD_PERSISTED_CODEC = {
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "packages/native-store/src/codec.ts",
+    module: "packages/native-store/tests/helpers/codec-cases.ts",
     exportName: "nativeRecordCodecCases",
   },
   provenance: ["current"],
@@ -840,7 +840,8 @@ const CORE_THREAD_PERSISTED_CODECS = [
     },
     inputParameter: 0,
     fixtureCatalog: {
-      module: "packages/conversation-memory/src/thread-summary-persistence-codec.ts",
+      module:
+        "packages/conversation-memory/tests/helpers/thread-summary-persistence-codec-cases.ts",
       exportName: "conversationThreadSummaryRowCodecCases",
     },
     provenance: ["current", "missing-defaulted"],
@@ -874,7 +875,7 @@ const CORE_TRANSCRIPT_PERSISTED_CODECS = [
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "packages/transcript/src/transcript-persistence-codec.ts",
+    module: "packages/transcript/tests/helpers/transcript-persistence-codec-cases.ts",
     exportName: fixtureExportName,
   },
   provenance:
@@ -892,7 +893,7 @@ const CORE_RESOURCE_PERSISTED_CODEC = {
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "packages/transcript/src/transcript-persistence-codec.ts",
+    module: "packages/transcript/tests/helpers/transcript-persistence-codec-cases.ts",
     exportName: "resourceRecordRowCodecCases",
   },
   provenance: ["current"],
@@ -945,7 +946,7 @@ const CORE_WORKFLOW_ARTIFACT_PERSISTED_CODEC = {
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "packages/workflow/src/workflow-artifact-persistence-codec.ts",
+    module: "packages/workflow/tests/helpers/workflow-artifact-persistence-codec-cases.ts",
     exportName: "workflowValueArtifactCodecCases",
   },
   provenance: ["current", "migrated", "missing-defaulted"],
@@ -958,7 +959,7 @@ const CORE_ANTHROPIC_FALLBACK_CACHE_PERSISTED_CODEC = {
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "apps/core/src/agent/anthropic-fallback-cache-codec.ts",
+    module: "apps/core/tests/helpers/anthropic-fallback-cache-codec-cases.ts",
     exportName: "anthropicFallbackCacheCodecCases",
   },
   provenance: ["current"],
@@ -980,7 +981,7 @@ const CORE_WORKFLOW_ROW_PERSISTED_CODEC = {
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "packages/workflow/src/workflow-persistence-codec.ts",
+    module: "packages/workflow/tests/helpers/workflow-persistence-codec-cases.ts",
     exportName: "workflowPersistenceRowCodecCases",
   },
   provenance: ["current", "migrated", "missing-defaulted"],
@@ -1018,7 +1019,7 @@ const CORE_AGENT_RUN_OPENED_PERSISTED_CODEC = {
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "packages/request-delivery/src/agent-run-journal/index.ts",
+    module: "packages/request-delivery/tests/helpers/agent-run-journal-codec-cases.ts",
     exportName: "agentRunOpenedPayloadCodecCases",
   },
   provenance: ["current"],
@@ -1032,7 +1033,7 @@ const CORE_AGENT_RUN_CHECKPOINT_PERSISTED_CODEC = {
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "packages/request-delivery/src/agent-run-journal/index.ts",
+    module: "packages/request-delivery/tests/helpers/agent-run-journal-codec-cases.ts",
     exportName: "agentRunCheckpointPayloadCodecCases",
   },
   provenance: ["current"],
@@ -1046,7 +1047,7 @@ const CORE_AGENT_RUN_CHECKPOINT_DELTA_PERSISTED_CODEC = {
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "packages/request-delivery/src/agent-run-journal/index.ts",
+    module: "packages/request-delivery/tests/helpers/agent-run-journal-codec-cases.ts",
     exportName: "agentRunCheckpointDeltaPayloadCodecCases",
   },
   provenance: ["current"],
@@ -1060,7 +1061,7 @@ const CORE_AGENT_RUN_TERMINAL_PERSISTED_CODEC = {
   },
   inputParameter: 0,
   fixtureCatalog: {
-    module: "packages/request-delivery/src/agent-run-journal/index.ts",
+    module: "packages/request-delivery/tests/helpers/agent-run-journal-codec-cases.ts",
     exportName: "agentRunTerminalPayloadCodecCases",
   },
   provenance: ["current"],

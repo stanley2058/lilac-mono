@@ -163,12 +163,13 @@ production `src/fixtures` is checked, while fixtures under test-support trees ar
 
 ### Persisted Codecs
 
-Each `persistedCodecs` registration names one exact Result-returning callable, its persisted input
-parameter, one exact fixture catalog, and its complete success-provenance union. Success has the shape
-`{ value: Decoded; provenance }`; `current` is required. A normal compatibility codec also requires
-`migrated`. A clean-break codec declares `legacyOutcome: "rejected"`, omits `migrated`, and must reject
-its legacy fixture. `missing-defaulted` is allowed only for a genuine missing-value default contract.
-Decoded values and owned errors recursively exclude `any`, `unknown`, and `never`.
+Each `persistedCodecs` registration names one exact Result-returning callable, its persisted input parameter,
+one exported fixture catalog, and its complete success-provenance union. The catalog belongs in a test module,
+where a test decodes each of its cases. Success has the shape `{ value: Decoded; provenance }`; `current` is
+required. A normal compatibility codec also requires `migrated`. A clean-break codec declares
+`legacyOutcome: "rejected"`, omits `migrated`, and must reject its legacy fixture. `missing-defaulted` is
+allowed only for a genuine missing-value default contract. Decoded values and owned errors recursively exclude
+`any`, `unknown`, and `never`.
 
 The fixture catalog contains exactly `current`, `legacy`, `missing-defaulted`, `unsupported-version`,
 `malformed-serialization`, and `corrupt-fields`. The current fixture succeeds with current provenance.

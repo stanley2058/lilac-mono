@@ -11,8 +11,18 @@ import {
   AgentRunJournalConflict,
   SqliteAgentRunJournal,
   createAgentRunCheckpoint,
+  decodeAgentRunCheckpointDelta,
+  decodeAgentRunCheckpointPayload,
+  decodeAgentRunOpenedPayload,
+  decodeAgentRunTerminalPayload,
   type AgentRunCheckpointV1,
 } from "../src/agent-run-journal";
+import {
+  agentRunCheckpointDeltaPayloadCodecCases,
+  agentRunCheckpointPayloadCodecCases,
+  agentRunOpenedPayloadCodecCases,
+  agentRunTerminalPayloadCodecCases,
+} from "./helpers/agent-run-journal-codec-cases";
 import type { CoreAcceptedRequestWork } from "../src";
 
 const directories: string[] = [];
@@ -79,6 +89,19 @@ async function acceptedFixture() {
   insertAccepted(dbPath, accepted);
   return { dbPath, accepted };
 }
+
+describe("agent run journal payload codecs", () => {
+  it.each([
+    ["opened", decodeAgentRunOpenedPayload, agentRunOpenedPayloadCodecCases],
+    ["checkpoint", decodeAgentRunCheckpointPayload, agentRunCheckpointPayloadCodecCases],
+    ["checkpoint delta", decodeAgentRunCheckpointDelta, agentRunCheckpointDeltaPayloadCodecCases],
+    ["terminal", decodeAgentRunTerminalPayload, agentRunTerminalPayloadCodecCases],
+  ] as const)("decodes only the current %s payload", (_name, decode, cases) => {
+    for (const fixture of Object.values(cases)) {
+      expect(decode(fixture.input).status).toBe(fixture.outcome);
+    }
+  });
+});
 
 describe("SqliteAgentRunJournal", () => {
   it("restores the latest checkpoint and one predecessor after reopen", async () => {

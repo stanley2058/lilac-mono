@@ -2394,6 +2394,49 @@ describe.concurrent("architecture Program construction", () => {
     );
   });
 
+  test("reads a registered persisted codec catalog from a test module", async () => {
+    const judge = (cases: string) =>
+      withProgramFixture(
+        {
+          "src/codec.ts": "export function decodeStored(value: string) { return value; }\n",
+          "tests/codec-cases.ts": cases,
+        },
+        async ({ repositoryRoot, workspace }) => {
+          const module = "src/codec.ts";
+          const findings = await analyze(
+            {
+              ...workspace,
+              ruleZones: { "architecture/persisted-codec-fixture-catalog": [{ include: module }] },
+              persistedCodecs: [
+                {
+                  identity: { module, exportName: "decodeStored" },
+                  inputParameter: 0,
+                  fixtureCatalog: {
+                    module: "tests/codec-cases.ts",
+                    exportName: "storedCodecCases",
+                  },
+                  provenance: ["current"],
+                },
+              ],
+            },
+            { repositoryRoot },
+          );
+          return findingsOf(findings, "architecture/persisted-codec-fixture-catalog");
+        },
+      );
+
+    expectOnlyFinding(
+      await judge('export const storedCodecCases = { current: { input: "a", outcome: "ok" } };\n'),
+      "missing corrupt-fields, legacy, malformed-serialization",
+    );
+    await expect(judge("const storedCodecCases = {};\n")).rejects.toThrow(
+      "Persisted codec fixture catalog program-fixture/tests/codec-cases.ts#storedCodecCases must resolve to exactly one declaration; found 0",
+    );
+    await expect(
+      judge("export const storedCodecCases = {}, otherCodecCases = {};\n"),
+    ).rejects.toThrow("Unregistered persisted codec fixture catalog");
+  });
+
   test("requests blocking syntactic diagnostics only for production sources", async () => {
     const judge = (files: Readonly<Record<string, string>>) =>
       withProgramFixture(files, ({ repositoryRoot, workspace }) =>

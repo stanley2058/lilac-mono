@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 
+import { decodeWorkflowPersistenceRow } from "../src/workflow-persistence-codec";
 import {
-  decodeWorkflowPersistenceRow,
-  workflowPersistenceRowFamilyFixtures,
   workflowPersistenceRowCodecCases,
-} from "../src/workflow-persistence-codec";
+  workflowPersistenceRowFamilyFixtures,
+} from "./helpers/workflow-persistence-codec-cases";
 
 describe("workflow persistence row codec catalog", () => {
   it("executes and classifies all six outcomes for every persisted row family", () => {
@@ -56,6 +56,20 @@ describe("workflow persistence row codec catalog", () => {
           expect(result.error._tag).toBe(errorTags[outcome as keyof typeof errorTags]);
         }
       }
+    }
+  });
+
+  it("classifies the registered fixture of every outcome", () => {
+    for (const fixture of Object.values(workflowPersistenceRowCodecCases)) {
+      const { input } = fixture;
+      const decoded =
+        input.kind === "run"
+          ? decodeWorkflowPersistenceRow(input)
+          : decodeWorkflowPersistenceRow(input);
+      expect(decoded.status).toBe(fixture.outcome);
+      expect(decoded.isOk() ? decoded.value.provenance : undefined).toBe(
+        "provenance" in fixture ? fixture.provenance : undefined,
+      );
     }
   });
 

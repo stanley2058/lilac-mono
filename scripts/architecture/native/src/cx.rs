@@ -30,6 +30,8 @@ pub struct Shared {
     /// The module path of each of `files`.
     pub file_modules: Vec<String>,
     pub modules: Map<String, SourceFile>,
+    /// Test modules that hold the fixture catalogs of persisted codecs.
+    pub fixture_modules: Map<String, SourceFile>,
     /// Functions whose `catch` and `match` roles the first pass proved.
     pub callbacks: OnceLock<ResultBoundaries>,
     pub classifiers: OnceLock<Set<Node>>,

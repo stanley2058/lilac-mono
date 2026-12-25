@@ -11,7 +11,7 @@ use crate::load::{CriticalImports, blocking_diagnostics, fail_on_diagnostics, lo
 use crate::model::{Analysis, Finding, Policy};
 use crate::paths::ProductionFiles;
 use crate::registrations;
-use crate::registry::production_modules;
+use crate::registry::{fixture_modules, production_modules};
 use crate::ts::*;
 use crate::types::alias_expanded_names;
 
@@ -133,6 +133,7 @@ pub fn analyze_workspace(
         files: modules.iter().map(|(_, file)| *file).collect(),
         file_modules: modules.iter().map(|(module, _)| module.clone()).collect(),
         modules: modules.into_iter().collect(),
+        fixture_modules: fixture_modules(loaded.program, workspace, loaded.root),
         callbacks: OnceLock::new(),
         classifiers: OnceLock::new(),
     }));

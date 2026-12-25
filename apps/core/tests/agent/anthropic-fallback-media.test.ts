@@ -11,10 +11,8 @@ import {
 } from "@stanley2058/lilac-blob-storage";
 
 import { buildExperimentalDownloadForAnthropicFallback } from "../../src/agent/anthropic-fallback-media";
-import {
-  anthropicFallbackCacheCodecCases,
-  decodeAnthropicFallbackCacheRecord,
-} from "../../src/agent/anthropic-fallback-cache-codec";
+import { decodeAnthropicFallbackCacheRecord } from "../../src/agent/anthropic-fallback-cache-codec";
+import { anthropicFallbackCacheCodecCases } from "../helpers/anthropic-fallback-cache-codec-cases";
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1_000;
 

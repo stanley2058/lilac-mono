@@ -6,7 +6,6 @@ import path from "node:path";
 
 import {
   clearCodexTokensResult,
-  codexTokensCodecCases,
   decodeCodexTokens,
   exchangeCodeForTokensResult,
   parseCodexOAuthCallback,
@@ -19,6 +18,7 @@ import {
   type CodexOAuthFetch,
   type CodexOAuthTokens,
 } from "../codex-oauth";
+import { codexTokensCodecCases } from "./helpers/codex-oauth-cases";
 import { createLogger } from "../logging";
 import { formatTaggedErrorForLog } from "../tagged-error-log";
 import { closeFault, replacedDirectoryFault } from "./helpers/file-write-fault";

@@ -9,8 +9,6 @@ import { storedMessagesV1Schema } from "@stanley2058/lilac-event-bus";
 import { z } from "zod";
 
 import {
-  coreLineageManifestRowCodecCases,
-  coreSurfaceProjectionRowCodecCases,
   decodeResourceRecordRow,
   decodeCoreLineageManifestRow,
   decodeCoreSurfaceProjectionRow,
@@ -21,18 +19,22 @@ import {
   decodeTranscriptMessages,
   decodeTranscriptProviderState,
   decodeTranscriptRow,
+  hashCanonicalStoredMessagesV2,
+  normalizeStoredMessagesV1,
+  type StoredMessageV1,
+} from "../src/transcript-persistence-codec";
+import {
+  coreLineageManifestRowCodecCases,
+  coreSurfaceProjectionRowCodecCases,
   discoveryRecordRowCodecCases,
   recentAgentWriteRowCodecCases,
   resourceRecordRowCodecCases,
-  hashCanonicalStoredMessagesV2,
-  normalizeStoredMessagesV1,
   surfaceMessageLinkRowCodecCases,
   transcriptCompactionContextCodecCases,
   transcriptProviderStateCodecCases,
   transcriptRowCodecCases,
   transcriptStoreRowFixtures,
-  type StoredMessageV1,
-} from "../src/transcript-persistence-codec";
+} from "./helpers/transcript-persistence-codec-cases";
 import { SqliteTranscriptStore } from "../src/transcript-store";
 
 function expectCatalog(

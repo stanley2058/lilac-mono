@@ -1,6 +1,6 @@
 use crate::cx::{Cx, Fallible};
 use crate::identity::{NodeIdentity, identity_owns};
-use crate::model::{PackageSymbolIdentity, SymbolIdentity};
+use crate::model::{PackageSymbolIdentity, SymbolIdentity, Workspace};
 use crate::paths::{ProductionFiles, module_path};
 use crate::ts::*;
 
@@ -52,6 +52,23 @@ pub fn production_modules(
             !is_declaration_file_name(name) && production.contains(name, root)
         })
         .map(|file| (module_path(root, file.get().file_name()), file))
+        .collect()
+}
+
+pub fn fixture_modules(
+    program: &'static tsrs_compiler::Program,
+    workspace: &Workspace,
+    root: &str,
+) -> Map<String, SourceFile> {
+    let catalogs: Set<&str> = workspace
+        .persisted_codecs
+        .iter()
+        .map(|codec| codec.fixture_catalog.module.as_str())
+        .collect();
+    let files = program.get_source_files().iter().copied();
+    files
+        .map(|file| (module_path(root, file.get().file_name()), file))
+        .filter(|(module, _)| catalogs.contains(module.as_str()))
         .collect()
 }
 

@@ -4,7 +4,8 @@ import { nativeThreadSchema } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
 import { NativeStore } from "../src/store";
 import { NativeSearchStore } from "../src/store-search";
-import { decodeNativeRecord, nativeRecordCodecCases } from "../src/codec";
+import { decodeNativeRecord } from "../src/codec";
+import { nativeRecordCodecCases } from "./helpers/codec-cases";
 import { nativeFailure } from "../src/errors";
 
 function fixture(db = new Database(":memory:")) {

@@ -1,7 +1,6 @@
 use crate::cx::{Cx, Fallible};
 use crate::infrastructure::{
-    UNDECODED, is_initialized_variable, missing_values, object_literal_initializer,
-    string_literal_text,
+    UNDECODED, missing_values, object_literal_initializer, string_literal_text,
 };
 use crate::model::{
     PackageSymbolIdentity, PersistedCodecRegistration, PersistedStoreConsumerRegistration,
@@ -97,12 +96,7 @@ impl Cx<'_> {
             is_callable_implementation,
         )?;
         self.analyze_codec_contract(registration, declaration);
-        let catalog = self.require_registered_node(
-            "Persisted codec fixture catalog",
-            None,
-            &registration.fixture_catalog,
-            is_initialized_variable,
-        )?;
+        let catalog = self.require_fixture_catalog(&registration.fixture_catalog)?;
         self.analyze_fixture_catalog(registration, catalog);
         Ok(())
     }
