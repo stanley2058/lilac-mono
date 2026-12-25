@@ -107,26 +107,6 @@ describe("reasoning snapshot cap", () => {
 });
 
 describe("withBlankLineBetweenTextParts", () => {
-  it("extends an existing trailing newline to a blank line", () => {
-    const out = withBlankLineBetweenTextParts({
-      accumulatedText: "Part one.\n",
-      delta: "Part two.",
-      partChanged: true,
-    });
-
-    expect(out).toBe("\nPart two.");
-  });
-
-  it("does not duplicate existing blank-line separation", () => {
-    const out = withBlankLineBetweenTextParts({
-      accumulatedText: "Part one.\n\n",
-      delta: "Part two.",
-      partChanged: true,
-    });
-
-    expect(out).toBe("Part two.");
-  });
-
   it("keeps provider whitespace when delta already starts with whitespace", () => {
     const out = withBlankLineBetweenTextParts({
       accumulatedText: "Part one.",
@@ -145,16 +125,6 @@ describe("withBlankLineBetweenTextParts", () => {
     });
 
     expect(out).toBe("Part two.");
-  });
-
-  it("supports restart recovery boundaries with prior visible text", () => {
-    const out = withBlankLineBetweenTextParts({
-      accumulatedText: "Sure! Triggering now - see you on the other side.",
-      delta: "...and I'm back.",
-      partChanged: true,
-    });
-
-    expect(out).toBe("\n\n...and I'm back.");
   });
 
   it("does not add separator when there is no prior visible text", () => {
@@ -190,6 +160,7 @@ describe("withBlankLineBetweenTextParts", () => {
     const join = (accumulatedText: string) =>
       withBlankLineBetweenTextParts({ accumulatedText, delta: "b", partChanged: true });
 
+    expect(join("a\n")).toBe("\nb");
     expect(join(`a${run}`)).toBe("b");
     expect(join(`a${run}a`)).toBe("\n\nb");
   });
