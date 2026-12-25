@@ -8,6 +8,7 @@ import endLeases from "./lua/end-leases.lua" with { type: "text" };
 import finalizeTerminal from "./lua/finalize-terminal.lua" with { type: "text" };
 import heartbeat from "./lua/heartbeat.lua" with { type: "text" };
 import park from "./lua/park.lua" with { type: "text" };
+import removeIdleConsumer from "./lua/remove-idle-consumer.lua" with { type: "text" };
 import scheduleRetry from "./lua/schedule-retry.lua" with { type: "text" };
 import stageTerminal from "./lua/stage-terminal.lua" with { type: "text" };
 
@@ -22,3 +23,4 @@ export const END_LEASES_SCRIPT = [common, endLeases].join("\n");
 export const BEGIN_TERMINAL_SCRIPT = [common, beginTerminal].join("\n");
 export const STAGE_TERMINAL_SCRIPT = [common, stageTerminal].join("\n");
 export const FINALIZE_TERMINAL_SCRIPT = [common, finalizeTerminal].join("\n");
+export const REMOVE_IDLE_CONSUMER_SCRIPT = removeIdleConsumer;

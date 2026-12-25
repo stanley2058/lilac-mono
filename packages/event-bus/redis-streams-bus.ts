@@ -43,6 +43,7 @@ import {
   type ManagedLease,
   type ManagedTerminalMaterial,
 } from "./redis-managed-delivery";
+import { REMOVE_IDLE_CONSUMER_SCRIPT } from "./redis-managed-delivery/lua";
 import type {
   Cursor,
   FetchOptions,
@@ -423,9 +424,6 @@ const redisOldestPendingResponseSchema = z
   .length(1)
   .pipe(z.tuple([redisOldestPendingEntrySchema]))
   .transform(([entry]) => entry);
-const redisCleanupPendingPresenceSchema = z
-  .array(z.unknown())
-  .transform((entries) => ({ hasPendingEntries: entries.length > 0 }));
 
 function decodeRedisReadResponse(
   response: unknown,
@@ -555,19 +553,6 @@ function decodeRedisOldestPendingIdle(
     return {
       status: "error",
       message: "Redis XPENDING returned an invalid oldest entry",
-    };
-  }
-  return { status: "ok", value: decoded.data };
-}
-
-function decodeRedisCleanupPendingPresence(
-  response: unknown,
-): RedisResponseDecodeResult<{ readonly hasPendingEntries: boolean }> {
-  const decoded = redisCleanupPendingPresenceSchema.safeParse(response);
-  if (!decoded.success) {
-    return {
-      status: "error",
-      message: "Redis XPENDING returned an invalid cleanup response",
     };
   }
   return { status: "ok", value: decoded.data };
@@ -2890,31 +2875,20 @@ export class RedisStreamsBus implements RawBus {
             ).clearAllState();
             this.scheduleAcknowledgedTrim(topic, streamKey);
           } else {
-            const pending = (await this.redis.xpending(
+            const removed = await this.redis.eval(
+              REMOVE_IDLE_CONSUMER_SCRIPT,
+              1,
               streamKey,
               group,
-              "-",
-              "+",
-              1,
               consumerId,
-            )) as unknown;
-            const pendingPresence = decodeRedisCleanupPendingPresence(pending);
-            if (pendingPresence.status === "error") {
+            );
+            if (removed !== 0 && removed !== 1) {
               return {
                 status: "error",
-                failure: ownedRedisStreamsFailure(new Error(pendingPresence.message)),
+                failure: ownedRedisStreamsFailure(
+                  new Error("Redis consumer removal returned an invalid cleanup response"),
+                ),
               };
-            }
-            if (!pendingPresence.value.hasPendingEntries) {
-              const removed = await this.redis.xgroup("DELCONSUMER", streamKey, group, consumerId);
-              if (typeof removed !== "number" || !isRedisCount(removed)) {
-                return {
-                  status: "error",
-                  failure: ownedRedisStreamsFailure(
-                    new Error("Redis XGROUP DELCONSUMER returned an invalid cleanup response"),
-                  ),
-                };
-              }
             }
           }
         }

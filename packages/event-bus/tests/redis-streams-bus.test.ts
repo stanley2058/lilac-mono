@@ -26,7 +26,11 @@ import {
   type RedisMessageDecodeFailure,
 } from "../index";
 import { RedisConnectionPool } from "../redis-connection-pool";
-import { COMMIT_SCRIPT, HEARTBEAT_SCRIPT } from "../redis-managed-delivery/lua";
+import {
+  COMMIT_SCRIPT,
+  HEARTBEAT_SCRIPT,
+  REMOVE_IDLE_CONSUMER_SCRIPT,
+} from "../redis-managed-delivery/lua";
 import { removeBusKeys, TEST_REDIS_URL } from "./helpers/test-redis";
 
 function randomId(prefix: string): string {
@@ -87,6 +91,13 @@ function consumerGroupNames(groups: unknown): readonly string[] {
 
 function ephemeralGroupNames(groups: unknown): readonly string[] {
   return consumerGroupNames(groups).filter((group) => group.startsWith("__lilac_ephemeral__:"));
+}
+
+function replaceConsumerRemoval(redis: Redis, remove: () => Promise<unknown>): void {
+  const evaluate = redis.eval.bind(redis);
+  Reflect.set(redis, "eval", (...args: Parameters<Redis["eval"]>) =>
+    args[0] === REMOVE_IDLE_CONSUMER_SCRIPT ? remove() : evaluate(...args),
+  );
 }
 
 function observeSubscriberRead(redis: Redis): Promise<void> {
@@ -555,8 +566,7 @@ describe("RedisStreamsBus", () => {
     let duplicateCalls = 0;
     let subscriberDisconnectCalls = 0;
     let managedDisconnectCalls = 0;
-    let pendingCalls = 0;
-    let delconsumerCalls = 0;
+    let removalCalls = 0;
     Reflect.set(redis, "duplicate", () => {
       duplicateCalls += 1;
       return duplicateCalls === 1 ? subscriberRedis : managedRedis;
@@ -574,12 +584,8 @@ describe("RedisStreamsBus", () => {
     Reflect.set(managedRedis, "disconnect", () => {
       managedDisconnectCalls += 1;
     });
-    Reflect.set(redis, "xpending", async () => {
-      pendingCalls += 1;
-      return [];
-    });
-    Reflect.set(redis, "xgroup", async (command: string) => {
-      if (command === "DELCONSUMER") delconsumerCalls += 1;
+    replaceConsumerRemoval(redis, async () => {
+      removalCalls += 1;
       throw new Error("consumer cleanup failed");
     });
     const raw = createRedisStreamsBus({ redis, subscriberPool: { max: 1 } });
@@ -605,8 +611,7 @@ describe("RedisStreamsBus", () => {
     );
     expect(await doneCause).toBe(panic);
     expect(await stopCause).toBe(panic);
-    expect(pendingCalls).toBe(1);
-    expect(delconsumerCalls).toBe(1);
+    expect(removalCalls).toBe(1);
     expect(subscriberDisconnectCalls).toBe(2);
     expect(managedDisconnectCalls).toBe(2);
     expect(subscriberPoolStats(raw)).toEqual({
@@ -617,6 +622,78 @@ describe("RedisStreamsBus", () => {
     });
     await raw.close();
     redis.disconnect();
+  });
+
+  it("keeps an entry that a read takes while its consumer is removed", async () => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const keyPrefix = `test:lilac-event-bus:${randomId("late-read")}`;
+    const streamKey = `${keyPrefix}:topic`;
+    const group = managedRedisPhysicalGroup("work", "late-read");
+    const duplicate = redis.duplicate.bind(redis);
+    const readStarted = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<never>();
+    let duplicateCalls = 0;
+    Reflect.set(redis, "duplicate", () => {
+      const client = duplicate();
+      duplicateCalls += 1;
+      if (duplicateCalls > 1) return client;
+      Reflect.set(client, "xreadgroup", () => {
+        readStarted.resolve();
+        return closed.promise;
+      });
+      client.once("end", () => closed.reject(new Error("Connection is closed.")));
+      return client;
+    });
+    let readArrived = false;
+    const letReadArrive = async <T>(reply: T): Promise<T> => {
+      if (!readArrived) {
+        readArrived = true;
+        await redis.xreadgroup("GROUP", group, "stopping", "STREAMS", streamKey, ">");
+      }
+      return reply;
+    };
+    const pending = redis.xpending.bind(redis) as (...args: unknown[]) => Promise<unknown>;
+    Reflect.set(redis, "xpending", async (...args: unknown[]) =>
+      letReadArrive(await pending(...args)),
+    );
+    const evaluate = redis.eval.bind(redis);
+    Reflect.set(redis, "eval", async (...args: Parameters<Redis["eval"]>) => {
+      const reply = await evaluate(...args);
+      return args[0] === REMOVE_IDLE_CONSUMER_SCRIPT ? letReadArrive(reply) : reply;
+    });
+    const raw = createRedisStreamsBus({ redis, keyPrefix });
+    const subscribe = async (consumerId: string, received: (id: string) => void) =>
+      requireOk(
+        await raw.subscribe(
+          "topic",
+          { mode: "work", subscriptionId: "late-read", consumerId, startFrom: "beginning" },
+          async (_message, { cursor }) => {
+            received(cursor);
+            return { disposition: "commit" };
+          },
+        ),
+      );
+
+    try {
+      const stopping = await subscribe("stopping", () => {});
+      await readStarted.promise;
+      const { id } = await raw.publish(
+        { topic: "topic", type: "test", data: null },
+        { topic: "topic", type: "test" },
+      );
+      requireOk(await stopping.stop());
+      expect(readArrived).toBe(true);
+      expect(await pendingCount(redis, streamKey, group)).toBe(1);
+
+      const received = Promise.withResolvers<string>();
+      const next = await subscribe("next", received.resolve);
+      expect(await received.promise).toBe(id);
+      requireOk(await next.stop());
+    } finally {
+      await raw.close();
+      await removeBusKeys(redis, keyPrefix);
+      redis.disconnect();
+    }
   });
 
   it.each([true, false])(
@@ -643,8 +720,7 @@ describe("RedisStreamsBus", () => {
         managedDisconnectCalls += 1;
         if (managedDisconnectCalls === 1) operation.reject(rejection);
       });
-      Reflect.set(redis, "xpending", async () => []);
-      Reflect.set(redis, "xgroup", async () => 0);
+      replaceConsumerRemoval(redis, async () => 1);
       const raw = createRedisStreamsBus({ redis, subscriberPool: { max: 1 } });
       const subscription = requireOk(
         await raw.subscribe(
