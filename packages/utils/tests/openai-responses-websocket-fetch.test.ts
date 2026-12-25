@@ -305,7 +305,7 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
     let normalizedEvents = 0;
     const wsFetch = createOpenAIResponsesWebSocketFetch({
       mode: "websocket",
-      normalizeEvent: (event) => {
+      createEventNormalizer: () => (event) => {
         normalizedEvents += 1;
         return event;
       },
@@ -440,7 +440,6 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
 
     const wsFetch = createOpenAIResponsesWebSocketFetch({
       mode: "websocket",
-      completionEventTypes: ["response.completed", "response.done"],
       createEventNormalizer: () => {
         normalizerCount += 1;
         return (event) => {
@@ -681,7 +680,7 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
       const failure = new Error("SSE unavailable");
       const wsFetch = createOpenAIResponsesWebSocketFetch({
         mode: "auto",
-        normalizeEvent: (event) =>
+        createEventNormalizer: () => (event) =>
           event.type === "response.done" ? { ...event, type: "response.completed" } : event,
         fetch: (async () => {
           if (fails) throw failure;
@@ -827,7 +826,7 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
 
     const wsFetch = createOpenAIResponsesWebSocketFetch({
       mode: "websocket",
-      normalizeEvent: () => {
+      createEventNormalizer: () => () => {
         throw new Error("normalization failed");
       },
     });
@@ -855,7 +854,7 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
       onTransportSelected: (details) => {
         selections.push(details as unknown as Record<string, unknown>);
       },
-      normalizeEvent: (event) => {
+      createEventNormalizer: () => (event) => {
         if (event.type !== "response.done") return event;
         return {
           ...event,

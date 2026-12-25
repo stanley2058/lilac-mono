@@ -14,13 +14,12 @@ import {
 const WEBSOCKET_OPEN_STATE = 1;
 const CONTINUATION_CACHE_TTL_MS = 30 * 60 * 1000;
 const RESPONSES_WEBSOCKET_TIMEOUT_MS = 30_000;
+const TERMINAL_EVENT_TYPES = new Set(["response.completed", "response.incomplete", "error"]);
 
 export type CreateOpenAIResponsesWebSocketFetchOptions = {
   mode: ResponsesTransportMode;
-  url?: string | ((requestUrl: URL) => string);
+  url?: string;
   fetch?: typeof globalThis.fetch;
-  completionEventTypes?: readonly string[];
-  normalizeEvent?: (event: Record<string, unknown>) => Record<string, unknown>;
   createEventNormalizer?: () => (event: Record<string, unknown>) => Record<string, unknown>;
   idleTimeoutMs?: number;
   turnStateHeaderName?: string;
@@ -188,8 +187,6 @@ export function createOpenAIResponsesWebSocketFetch(
   options: CreateOpenAIResponsesWebSocketFetchOptions,
 ): OpenAIResponsesWebSocketFetch {
   const fetchFn = options.fetch ?? globalThis.fetch;
-  const completionEventTypes = new Set(options.completionEventTypes ?? ["response.completed"]);
-  completionEventTypes.add("response.incomplete");
   const idleTimeoutMs = options.idleTimeoutMs ?? RESPONSES_WEBSOCKET_TIMEOUT_MS;
 
   const sockets = new Set<WebSocket>();
@@ -232,13 +229,6 @@ export function createOpenAIResponsesWebSocketFetch(
       optimizationEnabled: details.optimizationEnabled,
       optimizationReason: details.optimizationReason,
     });
-  }
-
-  function getWebSocketUrl(requestUrl: URL): string {
-    if (typeof options.url === "function") return options.url(requestUrl);
-    if (typeof options.url === "string" && options.url.length > 0) return options.url;
-
-    return openAIResponsesWebSocketUrl(requestUrl);
   }
 
   function closeSocket(socket: WebSocket | null): void {
@@ -432,7 +422,7 @@ export function createOpenAIResponsesWebSocketFetch(
     const method = getRequestMethod(input, init);
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
     const isResponsesRequest = method === "POST" && requestUrl.pathname.endsWith("/responses");
-    const normalizeEvent = options.createEventNormalizer?.() ?? options.normalizeEvent;
+    const normalizeEvent = options.createEventNormalizer?.();
 
     const forwardWithSseNormalization = async (): Promise<Response> => {
       const response = await fetchFn(input, init);
@@ -441,7 +431,6 @@ export function createOpenAIResponsesWebSocketFetch(
         requestUrl,
         method,
         normalizeEvent,
-        completionEventTypes,
       });
     };
 
@@ -474,7 +463,7 @@ export function createOpenAIResponsesWebSocketFetch(
     }
 
     const wsHeaders = toOpenAIResponsesWebSocketHeaders(getRequestHeaders(input, init));
-    const socketUrl = getWebSocketUrl(requestUrl);
+    const socketUrl = options.url || openAIResponsesWebSocketUrl(requestUrl);
 
     const useReusableConnection = !reusableBusy;
     if (useReusableConnection) {
@@ -729,7 +718,7 @@ export function createOpenAIResponsesWebSocketFetch(
                   if (type === "error") {
                     canPersistContinuation = false;
                   }
-                  if (completionEventTypes.has(type) || type === "error") {
+                  if (TERMINAL_EVENT_TYPES.has(type)) {
                     if (
                       useReusableConnection &&
                       canPersistContinuation &&
@@ -1081,8 +1070,7 @@ function extractTurnState(
   headerName: string | undefined,
 ): string | null {
   if (!headerName || readString(event.type) !== "response.metadata") return null;
-  const value = readHeaderValue(event.headers, headerName);
-  return typeof value === "string" && value.length > 0 ? value : null;
+  return readHeaderValue(event.headers, headerName) || null;
 }
 
 function responseNeedsClientFollowUp(outputItems: readonly JsonObject[]): boolean {
@@ -1559,9 +1547,8 @@ function maybeNormalizeResponsesSseResponse(input: {
   requestUrl: URL;
   method: string;
   normalizeEvent?: (event: Record<string, unknown>) => Record<string, unknown>;
-  completionEventTypes: ReadonlySet<string>;
 }): Response {
-  const { response, requestUrl, method, normalizeEvent, completionEventTypes } = input;
+  const { response, requestUrl, method, normalizeEvent } = input;
 
   if (!response.body) return response;
   if (method !== "POST" || !requestUrl.pathname.endsWith("/responses")) return response;
@@ -1597,7 +1584,7 @@ function maybeNormalizeResponsesSseResponse(input: {
   const flushFrame = (controller: ReadableStreamDefaultController<Uint8Array>, frame: string) => {
     if (frame.length === 0) return;
     const next = normalizeSseFrame(frame, normalizeEvent);
-    if (completionEventTypes.has(next.type) || next.type === "error") {
+    if (TERMINAL_EVENT_TYPES.has(next.type)) {
       sawTerminalEvent = true;
     }
     controller.enqueue(encoder.encode(next.frame));
@@ -1937,39 +1924,15 @@ function getRequestHeaders(input: FetchInput, init?: FetchInit): Record<string, 
   };
 }
 
-function readHeaderValue(headers: unknown, name: string): string | null | undefined {
-  if (headers instanceof Headers) return headers.get(name);
-
-  const record = asRecord(headers);
-  if (!record) return undefined;
-
-  const getter = record.get;
-  if (typeof getter === "function") {
-    const value = Reflect.apply(getter, headers, [name]);
-    if (typeof value === "string") return value;
-    if (value === null) return null;
-    if (value !== undefined) return String(value);
-  }
-
+function readHeaderValue(headers: unknown, name: string): string | undefined {
   const lowerName = name.toLowerCase();
-  const directValue = record[name] ?? record[lowerName];
-  if (typeof directValue === "string") return directValue;
-  if (Array.isArray(directValue)) {
-    const firstString = directValue.find((entry) => typeof entry === "string");
-    return typeof firstString === "string" ? firstString : null;
-  }
-
-  for (const [key, value] of Object.entries(record)) {
+  for (const [key, value] of Object.entries(asRecord(headers) ?? {})) {
     if (key.toLowerCase() !== lowerName) continue;
-    if (typeof value === "string") return value;
-    if (Array.isArray(value)) {
-      const firstString = value.find((entry) => typeof entry === "string");
-      return typeof firstString === "string" ? firstString : null;
-    }
-    return value === undefined ? undefined : String(value);
+    return Array.isArray(value)
+      ? value.find((entry) => typeof entry === "string")
+      : readString(value);
   }
-
-  return null;
+  return undefined;
 }
 
 async function decodeRequestBody(input: FetchInput, init?: FetchInit): Promise<string | undefined> {
