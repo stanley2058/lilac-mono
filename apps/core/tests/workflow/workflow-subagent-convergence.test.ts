@@ -308,7 +308,7 @@ describe("workflow subagent convergence", () => {
     let free = false;
     let refused = Promise.withResolvers<void>();
     const bus = createLilacBus(
-      createInMemoryDeliveryBus(undefined, undefined, undefined, (topic) => {
+      createInMemoryDeliveryBus(undefined, undefined, (topic) => {
         if (topic !== childTopic || free) return false;
         refused.resolve();
         return true;
@@ -361,7 +361,6 @@ describe("workflow subagent convergence", () => {
         ({ topic, disposition }) => {
           if (topic === "evt.workflow") dispositions.push(disposition);
         },
-        undefined,
         undefined,
         (topic) => topic === childTopic && refusals-- > 0,
       ),

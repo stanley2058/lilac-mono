@@ -69,7 +69,6 @@ function createDeliveryContext(
 
 export function createInMemoryDeliveryBus(
   onDelivery?: (observation: DeliveryObservation) => void,
-  waitForTailStop?: () => Promise<void>,
   completeSurfaceOutputHeaders = true,
   failStartForTopic?: (topic: string) => boolean,
 ): RawBus {
@@ -246,7 +245,6 @@ export function createInMemoryDeliveryBus(
           deliverySubs.delete(subscription);
           subscription.stopping.abort();
           done.resolve(Result.ok(undefined));
-          if (opts.mode === "tail") await waitForTailStop?.();
           return Result.ok(undefined);
         },
       });
@@ -260,28 +258,5 @@ export function createInMemoryDeliveryBus(
     },
     watermark: async (topic) => topics.get(topic)?.at(-1)?.id ?? null,
     close: async () => undefined,
-  };
-}
-
-export function createInMemoryDeliveryBusWithBlockingTailStop(): {
-  readonly raw: RawBus;
-  releaseTailStops(): void;
-} {
-  let tailStopGatePromise: Promise<void> | null = null;
-  let tailStopGateResolve: (() => void) | null = null;
-  const ensureTailStopGate = () => {
-    if (tailStopGatePromise) return tailStopGatePromise;
-    tailStopGatePromise = new Promise<void>((resolve) => {
-      tailStopGateResolve = resolve;
-    });
-    return tailStopGatePromise;
-  };
-  return {
-    raw: createInMemoryDeliveryBus(undefined, ensureTailStopGate),
-    releaseTailStops: () => {
-      tailStopGateResolve?.();
-      tailStopGateResolve = null;
-      tailStopGatePromise = null;
-    },
   };
 }

@@ -367,9 +367,7 @@ async function startRelay(
     sessionId?: string;
   } = {},
 ) {
-  const bus = createLilacBus(
-    createInMemoryRawBus(onDelivery, undefined, undefined, failStartForTopic),
-  );
+  const bus = createLilacBus(createInMemoryRawBus(onDelivery, undefined, failStartForTopic));
   const bridge = await bridgeBusToAdapter({
     adapter,
     bus,
@@ -1797,7 +1795,7 @@ describe("bridgeBusToAdapter", () => {
   it("dead-letters incomplete headers only after an output becomes surface-bound", async () => {
     const deliveries: DeliveryObservation[] = [];
     const bus = createLilacBus(
-      createInMemoryRawBus((delivery) => deliveries.push(delivery), undefined, false),
+      createInMemoryRawBus((delivery) => deliveries.push(delivery), false),
     );
     const adapter = new FakeAdapter();
     const requestId = "discord:chan:missing-output-correlation";
