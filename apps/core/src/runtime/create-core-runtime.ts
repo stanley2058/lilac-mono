@@ -1048,13 +1048,10 @@ export async function createCoreRuntime(
           });
         },
         openWorkflow: () => {
-          durableWorkflowStore = new DurableWorkflowStore(undefined, {
-            deferStartupRecovery: true,
-          });
+          durableWorkflowStore = new DurableWorkflowStore();
         },
       });
       transcriptStore?.initializeStartupRecovery();
-      durableWorkflowStore?.initializeStartupRecovery();
       durableWorkflowStore?.releaseClaimsOfEndedProcess();
     },
     catch: captureRuntimeError,
