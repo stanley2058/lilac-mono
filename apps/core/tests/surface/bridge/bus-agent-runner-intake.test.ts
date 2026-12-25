@@ -1412,6 +1412,70 @@ describe("storage errors at intake", () => {
     expect(harness.runner.isSessionBusy("storage-failed")).toBe(false);
   });
 
+  function deadLetteredRecord(requestId: string, sessionId: string) {
+    const requestDeliveryId = crypto.randomUUID();
+    return {
+      state: "prepared" as const,
+      requestDeliveryId,
+      requestId,
+      envelope: {
+        headers: { request_id: requestId, session_id: sessionId, request_client: "discord" },
+        data: {
+          requestDeliveryId,
+          queue: "prompt" as const,
+          messages: [{ role: "user" as const, content: "question" }],
+        },
+      },
+      inputHandles: [],
+      publication: { streamId: "1-0", recordedAt: 1 },
+      createdAt: 1,
+    };
+  }
+
+  it("ends a dead-lettered request as failed with a visible text once resumed runs are active", async () => {
+    const storage = failingDelivery(() => true);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      startPaused: true,
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const requestId = "discord:dead-lettered:input";
+    const lifecycle = await harness.observe(requestId);
+    const output = await observeOutput(harness.bus, requestId);
+    const ending = harness.runner.endDeadLetteredRequest(
+      deadLetteredRecord(requestId, "dead-lettered"),
+      "1-0",
+    );
+    expect(storage.outcomes).toEqual([]);
+    harness.runner.activate();
+
+    expect((await ending).isOk()).toBe(true);
+    await expect(lifecycle.terminal).resolves.toBe("failed");
+    expect(output).toEqual([
+      {
+        type: lilacEventTypes.EvtAgentOutputResponseText,
+        data: { finalText: `Error: ${failureText}` },
+      },
+    ]);
+    expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+  });
+
+  it("keeps a dead-lettered request for the next start when Core stops before its runs are active", async () => {
+    const storage = failingDelivery(() => true);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      startPaused: true,
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const ending = harness.runner.endDeadLetteredRequest(
+      deadLetteredRecord("discord:dead-lettered-stop:input", "dead-lettered-stop"),
+      "1-0",
+    );
+    await harness.runner.stop();
+    expect((await ending).isErr()).toBe(true);
+    expect(storage.outcomes).toEqual([]);
+  });
+
   it("fails the agent operation of a workflow whose request cannot be stored", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "workflow-intake-failed-"));
     const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));

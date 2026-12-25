@@ -91,6 +91,11 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["apps/core/src/runtime/core-config-watch.ts", "captureCoreConfigWatchRead", "signal"],
   [
     "apps/core/src/runtime/core-event-bus.ts",
+    "adaptCoreDeadLetterSettlementToHost.err.<callback>",
+    "signal",
+  ],
+  [
+    "apps/core/src/runtime/core-event-bus.ts",
     "adaptCoreEventBusCleanupResultToHost.err.<callback>",
     "signal",
   ],

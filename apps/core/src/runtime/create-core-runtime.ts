@@ -88,6 +88,7 @@ import {
   createCoreRequestDelivery,
   createDurableCoreRequestBus,
   createLilacBusRequestDeliveryPublisher,
+  createRequestDeadLetters,
   createRequestDeliveryPostCommitObserver,
   startRequestPublicationRetry,
   type CoreRequestOutputMetadata,
@@ -1090,6 +1091,13 @@ export async function createCoreRuntime(
     observeTransportCommit: (requestDeliveryId, streamId) =>
       requestDeliveryCoordinator.observeTransportCommit(requestDeliveryId, streamId),
   });
+  const agentRunnerSubscriptionId = subId(subscriptionPrefix, "agent-runner");
+  const requestDeadLetters = createRequestDeadLetters({
+    store: requestDeliverySelection.delivery.store,
+    coordinator: requestDeliveryCoordinator,
+    runnerSubscriptionId: agentRunnerSubscriptionId,
+    logger: requestDeliveryLogger,
+  });
 
   const redisUrl = env.redisUrl;
   let eventBusSetup: CoreEventBusSetupOutcome;
@@ -1114,6 +1122,7 @@ export async function createCoreRuntime(
       logger,
       reportFatalError,
       postCommitObserver: requestDeliveryPostCommitObserver,
+      settleDeadLetter: requestDeadLetters.settle,
     });
   }
   if (eventBusSetup.kind === "panic") {
@@ -2847,7 +2856,7 @@ export async function createCoreRuntime(
               });
             },
             ...(agentRunJournal ? { agentRunJournal } : {}),
-            subscriptionId: subId(subscriptionPrefix, "agent-runner"),
+            subscriptionId: agentRunnerSubscriptionId,
             reportFatalPanic: reportFatalError,
             pluginManager,
             customCommands,
@@ -2919,6 +2928,7 @@ export async function createCoreRuntime(
             },
           });
           stopAgentRunner = startedAgentRunner;
+          requestDeadLetters.attach(startedAgentRunner.endDeadLetteredRequest);
           if (nativeRuntime) {
             nativeRuntimeResultToHost(await nativeRuntime.recoverOperator());
             nativeRuntimeResultToHost(await nativeRuntime.execution.recoverMutations());

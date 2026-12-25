@@ -476,6 +476,23 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     );
   }
 
+  findByPublication(
+    streamId: string,
+  ): ResultType<RequestDeliveryRecord<TEnvelope, TWork> | null, RequestDeliveryStoreError> {
+    return transaction(
+      this.#database,
+      "find-by-publication",
+      (): ResultType<RequestDeliveryRecord<TEnvelope, TWork> | null, RequestDeliveryStoreError> => {
+        const row = this.#database
+          .query<RequestDeliveryRow, [string]>(
+            "SELECT * FROM request_delivery_records WHERE publication_stream_id = ?",
+          )
+          .get(streamId);
+        return row ? this.#decodeRow(row) : Result.ok(null);
+      },
+    );
+  }
+
   /** Leaves out the request itself, which holds the whole history that the model gets. */
   state(requestDeliveryId: string): ResultType<RequestDeliveryState, RequestDeliveryStoreError> {
     return transaction(

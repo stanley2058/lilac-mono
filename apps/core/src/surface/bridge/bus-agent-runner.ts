@@ -186,7 +186,10 @@ import type {
   RequestDeliveryCoordinator,
   RequestDeliveryTerminalOutcome,
 } from "@stanley2058/lilac-request-delivery";
-import type { AcceptedRequestDelivery } from "@stanley2058/lilac-request-delivery/types";
+import type {
+  AcceptedRequestDelivery,
+  PreparedRequestDelivery,
+} from "@stanley2058/lilac-request-delivery/types";
 import {
   type AgentRunJournal,
   type AgentRunRecoveryHead,
@@ -8366,6 +8369,38 @@ export async function startBusAgentRunner(params: {
     return Result.ok(undefined);
   }
 
+  /** Ends a request that the bus gave up on while Core could not end it, for example after repeated crashes. */
+  async function endDeadLetteredRequest(
+    record: PreparedRequestDelivery<CorePreparedRequestEnvelope>,
+    streamId: string,
+  ): Promise<ResultType<void, BusAgentRunnerRecoveryStopped>> {
+    // Resumed runs come first. Without them, input for one of them would look like a request of its own.
+    if ((await runnerActivation) === "stopped") {
+      return Result.err(
+        new BusAgentRunnerRecoveryStopped({
+          message: "Paused agent recovery stopped before it could end a dead-lettered request",
+        }),
+      );
+    }
+    const message: CmdRequestMessage = {
+      id: streamId,
+      topic: "cmd.request",
+      type: lilacEventTypes.CmdRequestMessage,
+      ts: record.createdAt,
+      key: record.requestId,
+      headers: record.envelope.headers,
+      data: record.envelope.data,
+    };
+    await endFailedIntake(
+      message,
+      new BusAgentRunnerIntakeFailed({
+        cause: undefined,
+        message: "Request delivery stopped after its last attempt",
+      }),
+    );
+    return Result.ok(undefined);
+  }
+
   function failedIntakeKind(
     msg: CmdRequestMessage,
     requestId: string,
@@ -8876,6 +8911,7 @@ export async function startBusAgentRunner(params: {
     getActiveLevel1Work,
     resumeAcceptedDelivery,
     discardPausedRecoveredDelivery,
+    endDeadLetteredRequest,
     cancelNativeSession,
     isSessionBusy(sessionId: string): boolean {
       const state = bySession.get(sessionId);
