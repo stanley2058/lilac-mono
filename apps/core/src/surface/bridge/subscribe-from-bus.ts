@@ -61,14 +61,6 @@ class CmdRequestRequiredHeadersMissing extends TaggedError("CmdRequestRequiredHe
   readonly message: string;
 }> {}
 
-function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  const select = result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => adaptToolResultToHost(Result.err(error)),
-  });
-  return select();
-}
-
 class CmdRequestCancelFailed extends TaggedError("CmdRequestCancelFailed")<{
   readonly cause: BusToAdapterEffectFailed;
   readonly message: string;
@@ -631,20 +623,19 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           ref: msg.data.replyTo,
           expectedSessionId: sessionId,
         });
-        const decodedError = decoded.match({ ok: () => null, err: (error) => error });
-        if (decodedError) {
+        if (decoded.isErr()) {
           logger.warn(
             "relay reanchor target rejected",
-            formatBridgeTaggedErrorForLog(decodedError, { requestId, sessionId, platform }),
+            formatBridgeTaggedErrorForLog(decoded.error, { requestId, sessionId, platform }),
           );
           return Result.err(
             new CmdSurfaceReplyTargetInvalid({
-              cause: decodedError,
+              cause: decoded.error,
               message: "Output reanchor target is invalid",
             }),
           );
         }
-        replyTo = selectResultValue(decoded);
+        replyTo = decoded.value;
       }
 
       const reanchored = await captureBusToAdapterEffect("reanchor-output", () =>
@@ -676,8 +667,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     },
     applyCmdSurfaceDeliveryPolicy,
   );
-  const cmdSurfaceStartError = cmdSurfaceStarted.match({ ok: () => null, err: (error) => error });
-  if (cmdSurfaceStartError) {
+  if (cmdSurfaceStarted.isErr()) {
     await runBusToAdapterBestEffort({
       operation: "stop-output-subscription",
       effect: () => stopResultSubscription(cmdRequestSub),
@@ -764,14 +754,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             const stoppedTyping = await captureBusToAdapterEffect("stop-typing", () =>
               relay.stopTyping(),
             );
-            const stoppedTypingError = stoppedTyping.match({
-              ok: () => null,
-              err: (error) => error,
-            });
-            if (stoppedTypingError) {
+            if (stoppedTyping.isErr()) {
               logger.debug(
                 "failed to stop relay typing from lifecycle event",
-                formatBridgeTaggedErrorForLog(stoppedTypingError, {
+                formatBridgeTaggedErrorForLog(stoppedTyping.error, {
                   requestId,
                   sessionId,
                   lifecycleState: msg.data.state,
@@ -779,7 +765,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
               );
               return Result.err(
                 new EvtRequestStopTypingFailed({
-                  cause: stoppedTypingError,
+                  cause: stoppedTyping.error,
                   message: "Failed to stop relay typing from lifecycle event",
                 }),
               );
@@ -876,15 +862,14 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         const stoppedTyping = await captureBusToAdapterEffect("stop-typing", () =>
           relay.stopTyping(),
         );
-        const stoppedTypingError = stoppedTyping.match({ ok: () => null, err: (error) => error });
-        if (stoppedTypingError) {
+        if (stoppedTyping.isErr()) {
           logger.debug(
             "failed to stop relay typing after delayed terminal lifecycle",
-            formatBridgeTaggedErrorForLog(stoppedTypingError, { requestId, sessionId }),
+            formatBridgeTaggedErrorForLog(stoppedTyping.error, { requestId, sessionId }),
           );
           return Result.err(
             new EvtRequestStopTypingFailed({
-              cause: stoppedTypingError,
+              cause: stoppedTyping.error,
               message: "Failed to stop relay typing after delayed terminal lifecycle",
             }),
           );
@@ -896,8 +881,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     },
     applyEvtRequestDeliveryPolicy,
   );
-  const subStartError = subStarted.match({ ok: () => null, err: (error) => error });
-  if (subStartError) {
+  if (subStarted.isErr()) {
     await superviseBusToAdapterCleanup([
       () =>
         runBusToAdapterBestEffort({
@@ -957,32 +941,25 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         try: () => listSurfaceMessages.call(params.transcriptStore, { requestId }),
         catch: captureError,
       });
-      const outcome = listed.match<
-        | { readonly kind: "refs"; readonly refs: readonly MsgRef[] }
-        | { readonly kind: "failed"; readonly cause: Error }
-      >({
-        ok: (refs) => ({ kind: "refs", refs }),
-        err: (error) => ({ kind: "failed", cause: error.cause }),
-      });
-      if (outcome.kind === "failed") {
-        rethrowBusToAdapterPanic(outcome.cause);
+      if (listed.isErr()) {
+        rethrowBusToAdapterPanic(listed.error.cause);
         logger.warn("failed to resolve recovered surface output", {
           requestId,
           sessionId,
-          errorTag: outcome.cause.name,
+          errorTag: listed.error.cause.name,
         });
         return [];
       }
 
       const refs: MsgRef[] = [];
-      for (const ref of outcome.refs) {
+      for (const ref of listed.value) {
         if (ref.platform !== platform || ref.channelId !== sessionId) continue;
         const decoded = policy.refs.decodeReanchorTarget({
           ref,
           expectedSessionId: sessionId,
         });
-        const resumeAt = decoded.match({ ok: (value) => value, err: () => undefined });
-        if (resumeAt) refs.push(resumeAt);
+        if (decoded.isErr()) continue;
+        refs.push(decoded.value);
       }
       return refs;
     };
@@ -1068,13 +1045,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           catch: captureError,
         });
         endedLaneOutputRefs = [];
-        const linkError = linked.match({ ok: () => null, err: (error) => error.cause });
-        if (linkError) {
-          rethrowBusToAdapterPanic(linkError);
+        if (linked.isErr()) {
+          rethrowBusToAdapterPanic(linked.error.cause);
           logger.warn("failed to persist active surface output", {
             requestId,
             sessionId,
-            errorTag: linkError.name,
+            errorTag: linked.error.cause.name,
           });
         }
       }
@@ -1249,11 +1225,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           ref,
           expectedSessionId: sessionId,
         });
-        const decodedError = decoded.match({ ok: () => null, err: (error) => error });
-        if (decodedError) {
+        if (decoded.isErr()) {
           logger.warn(
             "skipped output cleanup ref rejected",
-            formatBridgeTaggedErrorForLog(decodedError, { requestId, sessionId, platform }),
+            formatBridgeTaggedErrorForLog(decoded.error, { requestId, sessionId, platform }),
           );
           continue;
         }
@@ -1261,13 +1236,13 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           runBusToAdapterBestEffort({
             operation: "cleanup-skipped-output",
             effect: async () => {
-              await cleanup({ ref: selectResultValue(decoded) });
+              await cleanup({ ref: decoded.value });
               const unlinked = params.transcriptStore?.unlinkSurfaceMessage?.({
                 platform: ref.platform,
                 channelId: ref.channelId,
                 messageId: ref.messageId,
               });
-              if (unlinked) selectResultValue(unlinked);
+              if (unlinked) adaptToolResultToHost(unlinked);
             },
             logger,
             logLevel: "debug",
@@ -1352,7 +1327,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             runBusToAdapterBestEffort({
               operation: "unlink-output",
               effect: async () => {
-                selectResultValue(
+                adaptToolResultToHost(
                   unlink.call(params.transcriptStore, {
                     platform: ref.platform,
                     channelId: ref.channelId,
@@ -1390,24 +1365,22 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const cleared = await captureBusToAdapterEffect("clear-ingress-acknowledgement", () =>
         clear({ requestId, sessionId }),
       );
-      const clearError = cleared.match({ ok: () => null, err: (error) => error });
-      if (clearError) {
+      if (cleared.isErr()) {
         logger.warn(
           "failed to clear ingress acknowledgement",
-          formatBridgeTaggedErrorForLog(clearError, {
+          formatBridgeTaggedErrorForLog(cleared.error, {
             requestId,
             sessionId,
-            causeErrorMessage: clearError.causeErrorMessage,
+            causeErrorMessage: cleared.error.causeErrorMessage,
           }),
         );
         return;
       }
-      const clearResult = selectResultValue(cleared);
-      const clearResultError = clearResult.match({ ok: () => null, err: (error) => error });
-      if (clearResultError) {
+      const clearResult = cleared.value;
+      if (clearResult.isErr()) {
         logIngressAcknowledgementCleanupFailure({
           logger,
-          error: clearResultError,
+          error: clearResult.error,
           requestId,
           sessionId,
         });
@@ -1634,22 +1607,18 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   blobStore: params.blobStore,
                   ...outMsg.data,
                 });
-                const materializationError = materialized.match({
-                  ok: () => undefined,
-                  err: (error) => error,
-                });
-                if (materializationError) {
+                if (materialized.isErr()) {
                   logger.error("failed to materialize generated surface output", {
                     requestId,
                     sessionId,
-                    ...formatTaggedErrorForLog(materializationError),
+                    ...formatTaggedErrorForLog(materialized.error),
                   });
-                  processingError = materializationError;
+                  processingError = materialized.error;
                   return { status: "return", value: undefined } as const;
                 }
                 part = {
                   type: "attachment.add",
-                  attachment: selectResultValue(materialized),
+                  attachment: materialized.value,
                 };
                 break;
               }
@@ -1764,12 +1733,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                     type: "meta.stats",
                     line: statsLine,
                   });
-                  const pushedStatsError = pushedStats.match({
-                    ok: () => undefined,
-                    err: (error) => error,
-                  });
-                  if (pushedStatsError) {
-                    processingError = pushedStatsError;
+                  if (pushedStats.isErr()) {
+                    processingError = pushedStats.error;
                     return { status: "return", value: undefined } as const;
                   }
                 }
@@ -1825,25 +1790,17 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   phase: relayStream.textPhase,
                   ...(finalSegments === undefined ? {} : { finalSegments }),
                 });
-                const pushedFinalError = pushedFinal.match({
-                  ok: () => undefined,
-                  err: (error) => error,
-                });
-                if (pushedFinalError) {
-                  processingError = pushedFinalError;
+                if (pushedFinal.isErr()) {
+                  processingError = pushedFinal.error;
                   return { status: "return", value: undefined } as const;
                 }
-                recordOutputPartDisposition(selectResultValue(pushedFinal));
+                recordOutputPartDisposition(pushedFinal.value);
                 const finished = await finishOutput();
-                const finishError = finished.match({
-                  ok: () => undefined,
-                  err: (error) => error,
-                });
-                if (finishError) {
-                  processingError = finishError;
+                if (finished.isErr()) {
+                  processingError = finished.error;
                   return { status: "return", value: undefined } as const;
                 }
-                const res = selectResultValue(finished);
+                const res = finished.value;
 
                 await superviseBusToAdapterCleanup([
                   () => unlinkDiscardedFinishedOutputRefs(res),
@@ -1866,12 +1823,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
             if (part) {
               const pushed = await pushOutputPart(part);
-              const pushError = pushed.match({ ok: () => undefined, err: (error) => error });
-              if (pushError) {
-                processingError = pushError;
+              if (pushed.isErr()) {
+                processingError = pushed.error;
                 return { status: "return", value: undefined } as const;
               }
-              recordOutputPartDisposition(selectResultValue(pushed));
+              recordOutputPartDisposition(pushed.value);
             }
 
             return { status: "continue" } as const;
@@ -1940,19 +1896,18 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           },
         }),
       );
-      const capturedError = captured.match({ ok: () => null, err: (error) => error });
-      if (capturedError) {
+      if (captured.isErr()) {
         logger.warn(
           "surface typing indicator unavailable",
-          formatBridgeTaggedErrorForLog(capturedError, {
+          formatBridgeTaggedErrorForLog(captured.error, {
             requestId,
             sessionId,
-            causeErrorMessage: capturedError.causeErrorMessage,
+            causeErrorMessage: captured.error.causeErrorMessage,
           }),
         );
         return;
       }
-      selectResultValue(captured).match({
+      captured.value.match({
         ok: (subscription) => {
           typing = subscription;
           startupResources.typing = typing;
