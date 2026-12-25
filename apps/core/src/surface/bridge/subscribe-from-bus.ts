@@ -206,9 +206,6 @@ type BusToAdapterEffect =
 
 export class BusToAdapterEffectFailed extends TaggedError("BusToAdapterEffectFailed")<{
   readonly operation: BusToAdapterEffect;
-  readonly failureKind: "external-effect" | "partial-completion" | "permanent" | "transient";
-  readonly surfaceErrorTag: SurfaceOperationError["_tag"] | null;
-  readonly created: MsgRef | null;
   readonly cause: unknown;
   /** Set for a plain throw only, so provider text from a surface error stays out of the logs. */
   readonly causeErrorMessage?: string;
@@ -256,9 +253,6 @@ export async function captureBusToAdapterEffect<T>(
     return Result.err(
       new BusToAdapterEffectFailed({
         operation,
-        failureKind: "external-effect",
-        surfaceErrorTag: null,
-        created: null,
         cause,
         causeErrorMessage: cause.message,
         message: `Bus-to-adapter effect failed: ${operation}`,
@@ -268,48 +262,16 @@ export async function captureBusToAdapterEffect<T>(
   return attempt.value;
 }
 
-function classifySurfaceOperationForRelay(
+/** Keeps only the tag, because the message of a surface error can hold provider text. */
+function relaySurfaceOperationFailure(
   operation: BusToAdapterEffect,
   error: SurfaceOperationError,
 ): BusToAdapterEffectFailed {
-  switch (error._tag) {
-    case "SurfaceOperationUnsupported":
-    case "SurfacePlatformMismatch":
-    case "SurfaceSessionMismatch":
-    case "SurfaceInvalidInput":
-    case "SurfaceMessageNotFound":
-    case "SurfacePermissionDenied":
-      return new BusToAdapterEffectFailed({
-        operation,
-        failureKind: "permanent",
-        surfaceErrorTag: error._tag,
-        created: null,
-        cause: { errorTag: error._tag },
-        message: `Surface relay operation '${operation}' was rejected permanently (${error._tag})`,
-      });
-    case "SurfaceRateLimited":
-    case "SurfaceUnavailable":
-      return new BusToAdapterEffectFailed({
-        operation,
-        failureKind: "transient",
-        surfaceErrorTag: error._tag,
-        created: null,
-        cause:
-          error._tag === "SurfaceRateLimited"
-            ? { errorTag: error._tag, retryAfterMs: error.retryAfterMs }
-            : { errorTag: error._tag },
-        message: `Surface relay operation '${operation}' failed transiently (${error._tag})`,
-      });
-    case "SurfaceOperationPartiallyCompleted":
-      return new BusToAdapterEffectFailed({
-        operation,
-        failureKind: "partial-completion",
-        surfaceErrorTag: error._tag,
-        created: error.created,
-        cause: { errorTag: error._tag },
-        message: `Surface relay operation '${operation}' partially completed`,
-      });
-  }
+  return new BusToAdapterEffectFailed({
+    operation,
+    cause: { errorTag: error._tag },
+    message: `Surface relay operation '${operation}' failed (${error._tag})`,
+  });
 }
 
 export function adaptSurfaceOperationToRelay<T>(
@@ -319,7 +281,7 @@ export function adaptSurfaceOperationToRelay<T>(
   return result.match({
     ok: (value) => () => value,
     err: (error) => () => {
-      throw classifySurfaceOperationForRelay(operation, error);
+      throw relaySurfaceOperationFailure(operation, error);
     },
   })();
 }
@@ -1575,7 +1537,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           formatBridgeTaggedErrorForLog(error, { requestId, sessionId }),
         );
         return new OutReqPushFailed({
-          cause: classifySurfaceOperationForRelay("push-output", error),
+          cause: relaySurfaceOperationFailure("push-output", error),
           message: "Failed to push relay output",
         });
       });
@@ -1593,7 +1555,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           formatBridgeTaggedErrorForLog(error, { requestId, sessionId }),
         );
         return new OutReqFinishFailed({
-          cause: classifySurfaceOperationForRelay("finish-output", error),
+          cause: relaySurfaceOperationFailure("finish-output", error),
           message: "Failed to finish relay output",
         });
       });

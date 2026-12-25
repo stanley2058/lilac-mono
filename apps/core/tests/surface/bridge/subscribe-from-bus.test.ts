@@ -11,16 +11,8 @@ import {
   mergeContinuationText,
 } from "../../../src/surface/bridge/subscribe-from-bus";
 import {
-  SurfaceInvalidInput,
-  SurfaceMessageNotFound,
-  SurfaceOperationPartiallyCompleted,
-  SurfaceOperationUnsupported,
   SurfacePermissionDenied,
-  SurfacePlatformMismatch,
-  SurfaceRateLimited,
-  SurfaceSessionMismatch,
   SurfaceUnavailable,
-  type SurfaceOperationError,
 } from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   SurfaceFinalTextMode,
@@ -449,17 +441,6 @@ async function uploadTestBlob(bytes: Uint8Array): Promise<BlobHandleV1> {
   return upload.handle;
 }
 
-function relayFailure(error: SurfaceOperationError): BusToAdapterEffectFailed {
-  try {
-    adaptSurfaceOperationToRelay("push-output", Result.err(error));
-    throw new Error("expected relay adaptation failure");
-  } catch (cause) {
-    expect(cause).toBeInstanceOf(BusToAdapterEffectFailed);
-    if (!(cause instanceof BusToAdapterEffectFailed)) throw cause;
-    return cause;
-  }
-}
-
 describe("mergeContinuationText", () => {
   it("drops only the longest replayed overlap", () => {
     expect(mergeContinuationText("hello wor", "world")).toBe("hello world");
@@ -477,100 +458,31 @@ describe("mergeContinuationText", () => {
   });
 });
 
-describe("surface operation relay adaptation", () => {
-  it.each([
-    new SurfaceOperationUnsupported({
-      platform: "discord",
-      operation: "push-output",
-      message: "unsupported secret=hidden",
-    }),
-    new SurfacePlatformMismatch({
-      operation: "push-output",
-      refRole: "sessionRef",
-      expectedPlatform: "discord",
-      receivedPlatform: "github",
-      message: "platform mismatch secret=hidden",
-    }),
-    new SurfaceSessionMismatch({
-      operation: "push-output",
-      refRole: "replyTo",
-      expectedSessionId: "expected",
-      receivedSessionId: "received",
-      message: "session mismatch secret=hidden",
-    }),
-    new SurfaceInvalidInput({
-      platform: "discord",
-      operation: "push-output",
-      field: "content",
-      message: "invalid secret=hidden",
-    }),
-    new SurfaceMessageNotFound({
-      platform: "discord",
-      operation: "push-output",
-      message: "missing secret=hidden",
-    }),
-    new SurfacePermissionDenied({
-      platform: "discord",
-      operation: "push-output",
-      message: "forbidden secret=hidden",
-    }),
-  ])("classifies $error._tag as a safe permanent failure", (error) => {
-    const failure = relayFailure(error);
-
-    expect(failure).toMatchObject({
-      operation: "push-output",
-      failureKind: "permanent",
-      surfaceErrorTag: error._tag,
-      created: null,
-      cause: { errorTag: error._tag },
+describe("adaptSurfaceOperationToRelay", () => {
+  it("names the surface error without exposing the provider message", () => {
+    const failure = Result.try({
+      try: () =>
+        adaptSurfaceOperationToRelay(
+          "push-output",
+          Result.err(
+            new SurfacePermissionDenied({
+              platform: "discord",
+              operation: "push-output",
+              message: "forbidden secret=hidden",
+            }),
+          ),
+        ),
+      catch: (cause) => cause,
     });
-    expect(JSON.stringify(failure)).not.toContain("secret=hidden");
-  });
+    if (failure.isOk()) throw new Error("expected relay adaptation failure");
 
-  it.each([
-    new SurfaceRateLimited({
-      platform: "discord",
+    expect(failure.error).toBeInstanceOf(BusToAdapterEffectFailed);
+    expect(failure.error).toMatchObject({
       operation: "push-output",
-      retryAfterMs: 2500,
-      message: "rate limited secret=hidden",
-    }),
-    new SurfaceUnavailable({
-      platform: "discord",
-      operation: "push-output",
-      message: "unavailable secret=hidden",
-    }),
-  ])("classifies $error._tag as a safe transient failure", (error) => {
-    const failure = relayFailure(error);
-
-    expect(failure).toMatchObject({
-      operation: "push-output",
-      failureKind: "transient",
-      surfaceErrorTag: error._tag,
-      created: null,
-      cause: { errorTag: error._tag },
+      cause: { errorTag: "SurfacePermissionDenied" },
+      message: "Surface relay operation 'push-output' failed (SurfacePermissionDenied)",
     });
-    expect(JSON.stringify(failure)).not.toContain("secret=hidden");
-  });
-
-  it("preserves partial-completion context without exposing the provider message", () => {
-    const created = { platform: "discord" as const, channelId: "channel", messageId: "message" };
-    const failure = relayFailure(
-      new SurfaceOperationPartiallyCompleted({
-        platform: "discord",
-        operation: "push-output",
-        created,
-        message: "partial secret=hidden",
-      }),
-    );
-
-    expect(failure).toMatchObject({
-      operation: "push-output",
-      failureKind: "partial-completion",
-      surfaceErrorTag: "SurfaceOperationPartiallyCompleted",
-      created,
-      cause: { errorTag: "SurfaceOperationPartiallyCompleted" },
-    });
-    expect(JSON.stringify(failure)).not.toContain("secret=hidden");
+    expect(JSON.stringify(failure.error)).not.toContain("secret=hidden");
   });
 });
 
