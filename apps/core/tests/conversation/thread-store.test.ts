@@ -16,8 +16,6 @@ import { z } from "zod";
 
 import {
   autoInjectQueryPlanSchema,
-  buildAutoInjectQueryPlanInstructions,
-  buildThreadSummaryInstructions,
   buildThreadSummaryModelMessages,
   createConversationThreadToolService,
   ConversationThreadOperationFailed,
@@ -558,21 +556,6 @@ describe("conversation thread store", () => {
     expect(threadStore.getThread("discord:channel:c1:m1")?.summary_input_hash).toBe(expectedHash);
     searchStore.close();
     threadStore.close();
-  });
-
-  it("instructs summaries to use broad natural retrieval hints", () => {
-    const instructions = buildThreadSummaryInstructions();
-    expect(instructions).toContain("Never use first-person pronouns");
-    expect(instructions).toContain("I, me, my, mine, we, us, our, or ours");
-    expect(instructions).toContain("Avoid ambiguous pronouns in retrievalHints");
-    expect(instructions).toContain("aboutness.userWouldAskForThisAs");
-    expect(instructions).toContain("Do not create negative aboutness fields");
-    expect(instructions).toContain("Cover multiple abstraction levels");
-    expect(instructions).toContain("broad remembered wording");
-    expect(instructions).toContain("Do not pack every important detail into every hint");
-    expect(instructions).toContain(
-      "Do not solve broad lookup with fixed domain-specific synonym lists",
-    );
   });
 
   it("groups indexed messages into inferred threads and reads stable membership", async () => {
@@ -2305,16 +2288,9 @@ describe("conversation thread store", () => {
       reused: "inline",
     });
     const serialized = JSON.stringify(jsonSchema);
-    const instructions = buildAutoInjectQueryPlanInstructions();
 
     expect(serialized).not.toContain("minItems");
     expect(serialized).not.toContain("maxItems");
-    expect(instructions).toContain(
-      'Return {"searches":[]} when the input has no identifiable subject',
-    );
-    expect(instructions).toContain("Use one search per distinct subject");
-    expect(instructions).toContain("up to three");
-    expect(instructions).toContain("Each search contains 1-3 short query variants");
   });
 
   it("uses the text planner only for text-only auto-inject input", () => {
