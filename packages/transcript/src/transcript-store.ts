@@ -1471,9 +1471,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     if (preparedLineageResult.isErr()) return Result.err(preparedLineageResult.error);
     const preparedLineage = preparedLineageResult.value;
 
-    // Repair provider-shaped stringified assistant tool inputs into canonical object form so
-    // resumed sessions remain executable. Do not prune/compact tool outputs here; do that (if
-    // needed) only in the model-facing view right before sending.
+    // Do not prune/compact tool outputs here; do that (if needed) only in the model-facing view
+    // right before sending.
     const finalJson = JSON.stringify(normalizedMessages);
     const contextMetaJson = input.contextMeta ? JSON.stringify(input.contextMeta) : null;
     const providerStateJson = providerState ? JSON.stringify(providerState) : null;
