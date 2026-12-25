@@ -15,7 +15,6 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/adapter";
 import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import type {
-  ContentOpts,
   MsgRef,
   SessionRef,
   SurfaceMessage,
@@ -29,7 +28,7 @@ import {
   publishBusRequest,
   type DiscordRequestDeliveryPort,
 } from "@stanley2058/lilac-surface-discord/discord-request-router/publish";
-import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
+import { SurfaceAdapterStub } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-stub";
 import {
   createRealCoreBusFixture,
   withBusDeadline as deadline,
@@ -89,7 +88,7 @@ function deliveryPort(f: Fixture): DiscordRequestDeliveryPort {
   };
 }
 
-class RecordingAdapter extends SurfaceAdapterTestBase {
+class RecordingAdapter extends SurfaceAdapterStub {
   readonly handlers = new Set<AdapterEventHandler>();
   readonly messages = new Map<string, SurfaceMessage>();
   readonly parts: SurfaceOutputPart[] = [];
@@ -110,15 +109,7 @@ class RecordingAdapter extends SurfaceAdapterTestBase {
       },
     };
   }
-  async connect() {}
-  async disconnect() {}
-  async getSelf() {
-    return { platform: "discord" as const, userId: "bot", userName: "lilac" };
-  }
-  async listSessions() {
-    return Result.ok([]);
-  }
-  async startOutput(session: SessionRef, options?: StartOutputOpts) {
+  override async startOutput(session: SessionRef, options?: StartOutputOpts) {
     this.starts.push({ session, options });
     const ref: MsgRef = { platform: "discord", channelId: session.channelId, messageId: "output" };
     let created = false;
@@ -151,36 +142,14 @@ class RecordingAdapter extends SurfaceAdapterTestBase {
       },
     });
   }
-  async sendMsg(session: SessionRef, _content: ContentOpts) {
-    return Result.ok({
-      platform: "discord" as const,
-      channelId: session.channelId,
-      messageId: "sent",
-    });
-  }
-  async readMsg(ref: MsgRef) {
+  override async readMsg(ref: MsgRef) {
     return Result.ok(this.messages.get(ref.messageId) ?? null);
   }
-  async listMsg() {
+  override async listMsg() {
     return Result.ok([...this.messages.values()]);
   }
-  async editMsg() {
-    return Result.ok(undefined);
-  }
-  async deleteMsg() {
-    return Result.ok(undefined);
-  }
-  async getReplyContext() {
+  override async getReplyContext() {
     return Result.ok([...this.messages.values()]);
-  }
-  async addReaction() {
-    return Result.ok(undefined);
-  }
-  async removeReaction() {
-    return Result.ok(undefined);
-  }
-  async listReactions() {
-    return Result.ok([]);
   }
 }
 

@@ -40,11 +40,10 @@ import type {
   SendOpts,
   SessionRef,
   SurfaceMessage,
-  SurfaceSelf,
   SurfaceSessionParticipantsResult,
   SurfaceSession,
 } from "@stanley2058/lilac-surface-contracts/types";
-import { SurfaceAdapterTestBase } from "../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
+import { SurfaceAdapterStub } from "../../../packages/surface-contracts/tests/helpers/surface-adapter-stub";
 
 function testConfig(input: unknown): CoreConfig {
   const cfg = parseCoreConfigV1ToUniversal(input);
@@ -119,7 +118,7 @@ class Surface extends ProductionSurface {
   }
 }
 
-class FakeAdapter extends SurfaceAdapterTestBase {
+class FakeAdapter extends SurfaceAdapterStub {
   public sendCalls: Array<{
     sessionRef: SessionRef;
     content: ContentOpts;
@@ -147,37 +146,22 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     return { guildId: guildId ?? null, parentChannelId: parentChannelId ?? null };
   }
 
-  async connect(): Promise<void> {
+  override async connect(): Promise<void> {
     throw new Error("not implemented");
   }
-  async disconnect(): Promise<void> {
+  override async disconnect(): Promise<void> {
     throw new Error("not implemented");
   }
 
-  async getSelf(): Promise<SurfaceSelf> {
-    return { platform: "discord", userId: "bot", userName: "lilac" };
-  }
-
-  async listSessions() {
+  override async listSessions() {
     return Result.ok(this.sessions);
-  }
-
-  async startOutput() {
-    return Result.ok({
-      push: async () => Result.ok("visible" as const),
-      finish: async () => {
-        const ref = { platform: "discord" as const, channelId: "channel", messageId: "message" };
-        return Result.ok({ created: [ref], last: ref });
-      },
-      abort: async () => Result.ok(undefined),
-    });
   }
 
   override async startTyping() {
     return Result.ok({ stop: async () => Result.ok(undefined) });
   }
 
-  async sendMsg(sessionRef: SessionRef, content: ContentOpts, opts?: SendOpts) {
+  override async sendMsg(sessionRef: SessionRef, content: ContentOpts, opts?: SendOpts) {
     this.sendCalls.push({ sessionRef, content, opts });
     return Result.ok({
       platform: "discord",
@@ -186,13 +170,13 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     } as const);
   }
 
-  async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
+  override async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
     this.readCalls.push(msgRef);
     const msgs = this.messagesByChannelId[msgRef.channelId] ?? [];
     return Result.ok(msgs.find((m) => m.ref.messageId === msgRef.messageId) ?? null);
   }
 
-  async listMsg(sessionRef: SessionRef, opts?: LimitOpts) {
+  override async listMsg(sessionRef: SessionRef, opts?: LimitOpts) {
     this.listCalls.push({ sessionRef, opts });
 
     const msgs = this.messagesByChannelId[sessionRef.channelId] ?? [];
@@ -204,18 +188,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     return Result.ok(msgs.slice(0, limit));
   }
 
-  async editMsg() {
-    return Result.ok(undefined);
-  }
-
-  async deleteMsg() {
-    return Result.ok(undefined);
-  }
-
-  async getReplyContext() {
-    return Result.ok([]);
-  }
-
   override async planReplyChain() {
     return Result.ok([]);
   }
@@ -224,17 +196,17 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     return Result.ok([]);
   }
 
-  async addReaction(msgRef: MsgRef, reaction: string) {
+  override async addReaction(msgRef: MsgRef, reaction: string) {
     this.addReactionCalls.push({ msgRef, reaction });
     return Result.ok(undefined);
   }
 
-  async removeReaction(msgRef: MsgRef, reaction: string) {
+  override async removeReaction(msgRef: MsgRef, reaction: string) {
     this.removeReactionCalls.push({ msgRef, reaction });
     return Result.ok(undefined);
   }
 
-  async listReactions(_msgRef: MsgRef) {
+  override async listReactions(_msgRef: MsgRef) {
     return Result.ok(["👍"]);
   }
 

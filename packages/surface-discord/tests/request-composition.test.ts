@@ -7,11 +7,7 @@ import {
 } from "../src/request-composition";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { Result } from "better-result";
-import type {
-  AdapterSubscription,
-  SurfaceOperationResult,
-  SurfaceOutputStream,
-} from "@stanley2058/lilac-surface-contracts/adapter";
+import type { SurfaceOperationResult } from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   SurfaceOperationUnsupported,
   SurfacePermissionDenied,
@@ -39,7 +35,7 @@ import type {
   ResourceDescriptor,
 } from "@stanley2058/lilac-transcript/resource/contracts";
 import { ResourceStoreFailure } from "@stanley2058/lilac-transcript/resource/errors";
-import { SurfaceAdapterTestBase } from "../../surface-contracts/tests/helpers/surface-adapter-test-base";
+import { SurfaceAdapterStub } from "../../surface-contracts/tests/helpers/surface-adapter-stub";
 
 async function composeRecentChannelMessages(
   ...args: Parameters<typeof composeRecentChannelMessagesResult>
@@ -79,67 +75,50 @@ function transcriptStoreFor(
   };
 }
 
-class HistoryAdapter extends SurfaceAdapterTestBase {
+class HistoryAdapter extends SurfaceAdapterStub {
   constructor(protected readonly messages: readonly SurfaceMessage[]) {
     super();
   }
 
-  async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
+  override async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
     const message = this.messages.find(
       (m) => m.session.channelId === msgRef.channelId && m.ref.messageId === msgRef.messageId,
     );
     return Result.ok(message ?? null);
   }
 
-  async listMsg(
+  override async listMsg(
     _sessionRef: SessionRef,
     _opts?: LimitOpts,
   ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
     throw new Error("not implemented");
   }
 
-  async getReplyContext(
-    _msgRef: MsgRef,
-    _opts?: LimitOpts,
-  ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-    return Result.ok([]);
-  }
-
-  async listReactions(_msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>> {
-    return Result.ok([]);
-  }
-
-  async connect(): Promise<void> {
+  override async connect(): Promise<void> {
     throw new Error("not implemented");
   }
-  async disconnect(): Promise<void> {
+  override async disconnect(): Promise<void> {
     throw new Error("not implemented");
   }
-  async getSelf(): Promise<SurfaceSelf> {
+  override async getSelf(): Promise<SurfaceSelf> {
     throw new Error("not implemented");
   }
-  async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
+  override async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
     throw new Error("not implemented");
   }
-  async startOutput(): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
+  override async sendMsg(): Promise<SurfaceOperationResult<MsgRef>> {
     throw new Error("not implemented");
   }
-  async sendMsg(): Promise<SurfaceOperationResult<MsgRef>> {
+  override async editMsg(): Promise<SurfaceOperationResult<void>> {
     throw new Error("not implemented");
   }
-  async editMsg(): Promise<SurfaceOperationResult<void>> {
+  override async deleteMsg(): Promise<SurfaceOperationResult<void>> {
     throw new Error("not implemented");
   }
-  async deleteMsg(): Promise<SurfaceOperationResult<void>> {
+  override async addReaction(): Promise<SurfaceOperationResult<void>> {
     throw new Error("not implemented");
   }
-  async addReaction(): Promise<SurfaceOperationResult<void>> {
-    throw new Error("not implemented");
-  }
-  async removeReaction(): Promise<SurfaceOperationResult<void>> {
-    throw new Error("not implemented");
-  }
-  async subscribe(): Promise<AdapterSubscription> {
+  override async removeReaction(): Promise<SurfaceOperationResult<void>> {
     throw new Error("not implemented");
   }
 }

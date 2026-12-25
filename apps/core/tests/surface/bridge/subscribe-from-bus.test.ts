@@ -276,10 +276,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
   async listReactions(_msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>> {
     throw new Error("not implemented");
   }
-
-  async subscribe(): Promise<{ stop(): Promise<void> }> {
-    throw new Error("not implemented");
-  }
 }
 
 async function bridgeBusToAdapter(
