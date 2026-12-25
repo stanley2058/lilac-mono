@@ -460,14 +460,6 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
       })),
       {
         identity: {
-          module: "apps/core/src/runtime/core-runtime-cleanup.ts",
-          exportName: "createCoreRuntimeCleanupSupervisor.runOutcome",
-        },
-        reason:
-          "Carries an owned cleanup Result error opaquely to the runtime diagnostic formatter.",
-      },
-      {
-        identity: {
           module: "apps/core/src/surface/bridge/bus-agent-runner/raw.ts",
           exportName: "preserveAgentRunnerRaw",
         },
@@ -485,14 +477,6 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
   [
     "packages/claude-code-bridge",
     [
-      {
-        identity: {
-          module: "claude-code-run.ts",
-          exportName: "ClaudeCodeRunModelSettings.onSdkMessage",
-        },
-        reason:
-          "Carries the SDK callback value opaquely to the registered Claude message projector and optional observer.",
-      },
       {
         identity: {
           module: "claude-code-tools.ts",
@@ -551,22 +535,6 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
           exportName: "Level1ToolSpec.formatArgs",
         },
         reason: "Public plugin hook formats its plugin-owned tool argument shape opaquely.",
-      },
-      {
-        identity: {
-          module: "types.ts",
-          exportName: "Level1ToolSpec.summarizeFailure",
-        },
-        reason:
-          "Public plugin hook receives the host tool result as an opaque compatibility value.",
-      },
-      {
-        identity: {
-          module: "manager.ts",
-          exportName: "ToolPluginManagerOptions.getPluginConfig",
-        },
-        reason:
-          "Public plugin configuration remains opaque until the selected plugin interprets it.",
       },
     ],
   ],
@@ -1360,16 +1328,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           reason: "Formats an opaque external exception without inspecting domain structure.",
         },
         ...[
-          [
-            "packages/conversation-memory/src/discovery-service.ts",
-            "DiscoveryService.searchResult.catch",
-          ],
-          [
-            "packages/conversation-memory/src/discovery-service.ts",
-            "DiscoveryService.closeResult.catch",
-          ],
-          ["apps/core/src/heartbeat/heartbeat-service.ts", "reloadHeartbeatCoreConfig"],
-          ["apps/core/src/heartbeat/heartbeat-service.ts", "computeHeartbeatCronAtMs"],
           ["apps/core/src/shared/agent-output-activity.ts", "createAgentOutputActivityPublisher"],
         ].map(([module, exportName]) => ({
           identity: { module: module!, exportName: exportName! },
