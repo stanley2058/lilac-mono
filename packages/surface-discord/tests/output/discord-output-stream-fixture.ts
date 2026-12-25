@@ -19,7 +19,8 @@ export function createFakeDiscordClient(opts?: {
   onReply?: (attempt: number) => void;
   replyFailure?: unknown;
   failResumeFetch?: boolean;
-  resumeFetchFailure?: unknown;
+  /** The next message fetches fail with these errors, in order. */
+  messageFetchFailures?: Error[];
   onEdit?: (options: unknown) => void;
   guildPremiumTier?: number;
 }): {
@@ -183,7 +184,8 @@ export function createFakeDiscordClient(opts?: {
     },
     messages: {
       fetch: async (messageId: string) => {
-        if (opts?.resumeFetchFailure) throw opts.resumeFetchFailure;
+        const failure = opts?.messageFetchFailures?.shift();
+        if (failure) throw failure;
         if (opts?.failResumeFetch) throw new Error("resume fetch failed");
         return messages.get(messageId) ?? null;
       },

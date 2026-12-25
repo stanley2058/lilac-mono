@@ -816,6 +816,10 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   // Only an answer waits for Discord. A cancel, a tool call, or a notice gets one attempt.
   private finalRetries = RetryBudget.none();
   private finishing: Promise<SurfaceOperationResult<SurfaceOutputResult>> | null = null;
+  /** True once `finish` or `abort` runs, so that no later push can start the output. */
+  private ending = false;
+  /** A recovered message that Discord did not serve. It still shows its Cancel button. */
+  private unfetchedRecoveredRef: MsgRef | null = null;
   private previewNonce: string | null = null;
   private isSilentReply = false;
   private finalTextSegments: readonly string[] | null = null;
@@ -1023,8 +1027,28 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   private async deleteMessageRef(ref: MsgRef): Promise<void> {
+    const msg = await this.fetchMessageRef(ref);
+    if (!msg) return;
+    settleSurfaceFallback(
+      await Result.tryPromise({
+        try: () => msg.delete(),
+        catch: (cause) =>
+          Panic.is(cause)
+            ? { kind: "panic", panic: cause, fallback: undefined }
+            : { kind: "fallback", fallback: undefined },
+      }),
+    );
+  }
+
+  private async removeUnfetchedCancelButton(): Promise<void> {
+    if (!this.unfetchedRecoveredRef) return;
+    const msg = await this.fetchMessageRef(this.unfetchedRecoveredRef);
+    if (msg) await safeEdit(msg, { components: [] });
+  }
+
+  private async fetchMessageRef(ref: MsgRef): Promise<Message | null> {
     const { client } = this.deps;
-    if (ref.platform !== "discord") return;
+    if (ref.platform !== "discord") return null;
 
     const fetchedChannel = settleSurfaceFallback(
       await Result.tryPromise({
@@ -1037,7 +1061,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     );
     const channel = fetchedChannel.match({ ok: (value) => value, err: () => null });
     if (!channel || !("messages" in channel) || !channel.messages?.fetch) {
-      return;
+      return null;
     }
 
     const fetchedMessage = settleSurfaceFallback(
@@ -1049,17 +1073,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
             : { kind: "fallback", fallback: null },
       }),
     );
-    const msg = fetchedMessage.match({ ok: (value) => value, err: () => null });
-    if (!msg) return;
-    settleSurfaceFallback(
-      await Result.tryPromise({
-        try: () => msg.delete(),
-        catch: (cause) =>
-          Panic.is(cause)
-            ? { kind: "panic", panic: cause, fallback: undefined }
-            : { kind: "fallback", fallback: undefined },
-      }),
-    );
+    return fetchedMessage.match({ ok: (value) => value, err: () => null });
   }
 
   private shouldShowProgressTitle(): boolean {
@@ -1224,6 +1238,38 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     return adaptDiscordOutputResultToHost(fetched);
   }
 
+  /** While the run goes on, a temporary failure leaves the start to the next push or the end. */
+  private async fetchRecoveredMessage(
+    resumeAt: MsgRef,
+    fetch: () => Promise<Message>,
+  ): Promise<Message | null> {
+    const fetched = await retryTemporary(
+      this.finalRetries,
+      () => captureDiscordCall(fetch),
+      discordRetryAfterMs,
+    );
+    this.unfetchedRecoveredRef = null;
+    if (fetched.isErr()) {
+      const { error } = fetched;
+      if (classifyDiscordSurfaceError("read-message", error) instanceof SurfaceMessageNotFound) {
+        return null;
+      }
+      this.unfetchedRecoveredRef = resumeAt;
+      this.trackTransientPreviewRef(resumeAt);
+      if (!this.ending && discordRetryAfterMs(error) !== null) {
+        return adaptDiscordOutputResultToHost(Result.err(error));
+      }
+      outputLogger.warn("recovered discord output could not be fetched; posting a new message", {
+        requestId: this.deps.opts?.requestId,
+        channelId: resumeAt.channelId,
+        messageId: resumeAt.messageId,
+        errorMessage: redactErrorTextForLog(error.message),
+      });
+      return null;
+    }
+    return fetched.value;
+  }
+
   /** The preview timer and a push can ask at the same time, and must share one first message. */
   private startOnce(): Promise<void> {
     this.starting ??= this.ensureStarted().finally(() => {
@@ -1250,16 +1296,9 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       "messages" in channel &&
       channel.messages?.fetch
     ) {
-      const fetched = settleSurfaceFallback(
-        await Result.tryPromise({
-          try: () => channel.messages.fetch(resumeAt.messageId),
-          catch: (cause) =>
-            Panic.is(cause)
-              ? { kind: "panic", panic: cause, fallback: null }
-              : { kind: "fallback", fallback: null },
-        }),
+      recoveredMessage = await this.fetchRecoveredMessage(resumeAt, () =>
+        channel.messages.fetch(resumeAt.messageId),
       );
-      recoveredMessage = fetched.match({ ok: (message) => message, err: () => null });
     }
 
     this.cancelCustomId = (() => {
@@ -1906,6 +1945,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   async finish(): Promise<SurfaceOperationResult<SurfaceOutputResult>> {
+    this.ending = true;
     this.finishing = this.captureFinishOutput(() => this.finishOutput());
     return await this.finishing;
   }
@@ -2015,6 +2055,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     if (this.firstMsg && this.cancelCustomId) {
       await safeEdit(this.firstMsg, { components: [] });
     }
+    await this.removeUnfetchedCancelButton();
 
     const { sessionRef } = this.deps;
     if (isDiscordSessionRef(sessionRef) && this.pendingAttachments.length > 0) {
@@ -2056,6 +2097,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   private async abortOutput(_reason?: string): Promise<void> {
+    this.ending = true;
     const reason = _reason;
     const isReanchor = reason === "reanchor" || reason === "reanchor_interrupt";
     const isInterruptReanchor = reason === "reanchor_interrupt";
@@ -2077,8 +2119,11 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       this.textAcc = "Cancelled.";
     }
 
-    if (isCancel && (this.pendingAttachments.length > 0 || isUnseenCancel) && !this.firstMsg) {
-      // Ensure there is a message that shows the cancel and anchors buffered attachments.
+    const isStartOverdue = this.unfetchedRecoveredRef !== null && !this.finishing;
+    const cancelNeedsMessage = isCancel && (this.pendingAttachments.length > 0 || isUnseenCancel);
+    if ((isStartOverdue || cancelNeedsMessage) && !this.firstMsg) {
+      // Ensure there is a message that shows the cancel or the text no push could show, and that
+      // anchors buffered attachments.
       await this.displayBestEffort(() => this.startOnce());
     }
 
@@ -2117,6 +2162,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     if (this.firstMsg && this.cancelCustomId) {
       await safeEdit(this.firstMsg, { components: [] });
     }
+    await this.removeUnfetchedCancelButton();
 
     if (isReanchor || isCancel) {
       const { sessionRef } = this.deps;
