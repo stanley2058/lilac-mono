@@ -2814,12 +2814,16 @@ export class DurableWorkflowStore {
     return row?.dispatch_epoch ?? null;
   }
 
-  expireWorkflowRequest(requestId: string, now: number, ownerId?: string): boolean {
-    const result = ownerId
+  expireWorkflowRequest(
+    requestId: string,
+    now: number,
+    owner?: { readonly ownerId: string; readonly dispatchEpoch: string },
+  ): boolean {
+    const result = owner
       ? this.db.run(
           `UPDATE workflow_request_dispatches SET active = 0, updated_at = ?
-           WHERE request_id = ? AND owner_id = ? AND active = 1`,
-          [now, requestId, ownerId],
+           WHERE request_id = ? AND dispatch_epoch = ? AND owner_id = ? AND active = 1`,
+          [now, requestId, owner.dispatchEpoch, owner.ownerId],
         )
       : this.db.run(
           `UPDATE workflow_request_dispatches SET active = 0, updated_at = ?

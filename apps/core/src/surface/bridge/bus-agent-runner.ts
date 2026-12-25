@@ -7910,14 +7910,14 @@ export async function startBusAgentRunner(params: {
         }
         if (workflowHint && !preserveWorkflowClaim && params.durableWorkflowStore) {
           const durableWorkflowStore = params.durableWorkflowStore;
+          const dispatchEpoch = workflowHint.dispatchEpoch;
           terminalCleanups.push({
             label: "workflow-request-expire",
             run: () => {
-              durableWorkflowStore.expireWorkflowRequest(
-                next.requestId,
-                Date.now(),
-                workflowRunnerOwnerId,
-              );
+              durableWorkflowStore.expireWorkflowRequest(next.requestId, Date.now(), {
+                ownerId: workflowRunnerOwnerId,
+                dispatchEpoch,
+              });
             },
           });
         }
@@ -7986,11 +7986,10 @@ export async function startBusAgentRunner(params: {
         if (workflowClaimTimer) clearInterval(workflowClaimTimer);
         if (controlCapability) params.expireControlCapability?.(next.requestId);
         if (workflowHint && !preserveWorkflowClaim) {
-          params.durableWorkflowStore?.expireWorkflowRequest(
-            next.requestId,
-            Date.now(),
-            workflowRunnerOwnerId,
-          );
+          params.durableWorkflowStore?.expireWorkflowRequest(next.requestId, Date.now(), {
+            ownerId: workflowRunnerOwnerId,
+            dispatchEpoch: workflowHint.dispatchEpoch,
+          });
         }
         runIdleWatchdog?.stop();
         rejectPreAgentCancellation = null;
