@@ -1,4 +1,4 @@
-import { Result } from "better-result";
+import { Result, type Result as ResultType } from "better-result";
 import type { ConversationThreadToolService } from "@stanley2058/lilac-conversation-memory/thread-service";
 import {
   resolveTimeWindow,
@@ -9,6 +9,7 @@ import {
   type DiscoverySearchResult,
 } from "@stanley2058/lilac-conversation-memory/discovery-service";
 import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
+import type { NativeAuthError } from "./auth";
 import { linkedDiscordIds, type NativeClerkAuthenticator } from "./auth-clerk";
 import {
   NativeStore,
@@ -84,11 +85,11 @@ export class NativeSearchService {
     },
   ) {}
 
-  async linkedDiscordIds(userId: string): Promise<readonly string[]> {
+  async linkedDiscordIds(userId: string): Promise<ResultType<readonly string[], NativeAuthError>> {
     const provider = this.params.profileProvider;
-    if (!provider) return [];
+    if (!provider) return Result.ok([]);
     const user = this.params.store.getUser(userId).match({ ok: (value) => value, err: () => null });
-    if (!user) return [];
+    if (!user) return Result.ok([]);
     return linkedDiscordIds(provider, user.providerId);
   }
 

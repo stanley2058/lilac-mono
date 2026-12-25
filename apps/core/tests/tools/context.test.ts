@@ -7,6 +7,7 @@ import { Result } from "better-result";
 
 import type { SurfaceThreadControlPort } from "@stanley2058/lilac-surface-contracts/thread-control";
 import { createContextTool, type ContextToolOptions } from "../../src/tools/context";
+import { authFailure, type NativeAuthError } from "../../../../packages/surface-native/src/auth";
 import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import {
   CONFIG,
@@ -348,9 +349,9 @@ describe("context tool", () => {
     } as typeof CONFIG;
     const threadCalls: unknown[] = [];
     const sessionLimits: (number | undefined)[] = [];
-    let links = ["d-owner"];
+    let links: Result<readonly string[], NativeAuthError> = Result.ok(["d-owner"]);
     const native = {
-      linkedDiscordIds: async (userId: string) => (userId === "owner" ? links : []),
+      linkedDiscordIds: async (userId: string) => (userId === "owner" ? links : Result.ok([])),
       threads: (userId: string, input: unknown) => {
         threadCalls.push({ userId, input });
         return Result.ok({
@@ -431,9 +432,14 @@ describe("context tool", () => {
       call(unlinked, { action: "list", scope: "user", client: "discord" }),
     ).rejects.toThrow(/no linked discord account/u);
 
-    links = [];
+    links = Result.ok([]);
     await expect(call(built, { action: "list", scope: "user", client: "discord" })).rejects.toThrow(
       /no linked discord account/u,
+    );
+
+    links = Result.err(authFailure("unavailable", "Provider user is unavailable"));
+    await expect(call(built, { action: "list", scope: "user", client: "discord" })).rejects.toThrow(
+      /account provider is unavailable/u,
     );
   });
 
@@ -519,7 +525,7 @@ describe("context tool", () => {
     };
     const built = build({
       threadControl: { resolve: (platform) => (platform === "native" ? nativePort : null) },
-      directory: { native: { linkedDiscordIds: async () => [] } as never },
+      directory: { native: { linkedDiscordIds: async () => Result.ok([]) } as never },
     });
     await expect(call(built, { action: "read", ref: child.runId })).rejects.toThrow(/cannot read/u);
   });
@@ -607,7 +613,7 @@ describe("context tool", () => {
     function directory(options: { memory?: boolean; linked?: boolean } = {}) {
       return {
         native: {
-          linkedDiscordIds: async () => (options.linked ? ["d-owner"] : []),
+          linkedDiscordIds: async () => Result.ok(options.linked ? ["d-owner"] : []),
           canRead: (_userId: string, threadId: string) => threadId === "t-mine",
         } as never,
         ...(options.memory ? { conversationThreads: { search: async () => ({}) } as never } : {}),
@@ -850,7 +856,7 @@ describe("context tool", () => {
     function sources(calls: Record<string, unknown>[]) {
       return {
         native: {
-          linkedDiscordIds: async () => [],
+          linkedDiscordIds: async () => Result.ok([]),
           memoryMessages: (input: object) => {
             calls.push({ source: "memory", ...input });
             return Result.ok([
@@ -993,7 +999,7 @@ describe("context tool", () => {
         config,
         directory: {
           native: {
-            linkedDiscordIds: async () => [],
+            linkedDiscordIds: async () => Result.ok([]),
             userMessages: () =>
               Result.ok([message("t1", "m1", `${"a".repeat(500)} jwt ${"b".repeat(500)}`)]),
           } as never,

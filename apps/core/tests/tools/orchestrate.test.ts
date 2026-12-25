@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { asSchema } from "ai";
 import { Result } from "better-result";
+
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import type { LilacBus } from "@stanley2058/lilac-event-bus";
 
@@ -15,6 +16,8 @@ import {
   requireBusOk,
   withBusDeadline,
 } from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
+import { authFailure } from "../../../../packages/surface-native/src/auth";
+import { linkedDiscordIds } from "../../../../packages/surface-native/src/auth-clerk";
 import {
   CONFIG,
   createTargetFixture,
@@ -741,7 +744,7 @@ describe("orchestrate tool", () => {
     };
     const linked = build({
       threadControl: { resolve: (platform) => (platform === "discord" ? discordPort : null) },
-      native: { linkedDiscordIds: async () => ["d-owner"] },
+      native: { linkedDiscordIds: async () => Result.ok(["d-owner"]) },
     });
 
     expect(
@@ -781,6 +784,18 @@ describe("orchestrate tool", () => {
     ]);
   });
 
+  it("says when the account provider is down instead of calling the user unlinked", async () => {
+    const lookupUser = async () =>
+      Result.err(authFailure("unavailable", "Provider user is unavailable"));
+    const built = build({
+      threadControl: { resolve: () => null },
+      native: { linkedDiscordIds: (userId) => linkedDiscordIds({ lookupUser }, userId) },
+    });
+    await expect(
+      call(built, { action: "send", ref: "discord:111", message: "Hi" }),
+    ).rejects.toThrow(/account provider is unavailable/u);
+  });
+
   it("takes the thread or run in a ref, and refuses a place in a channel", async () => {
     const child = seedRun({ id: "positioned", subagent: { parentSessionId: PARENT_SESSION } });
     const sent: string[] = [];
@@ -801,7 +816,7 @@ describe("orchestrate tool", () => {
     };
     const built = build({
       threadControl: { resolve: () => port },
-      native: { linkedDiscordIds: async () => ["d-owner"] },
+      native: { linkedDiscordIds: async () => Result.ok(["d-owner"]) },
     });
     const send = (ref: string) => call(built, { action: "send", ref, message: "Hi" });
 

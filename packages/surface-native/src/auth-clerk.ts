@@ -58,16 +58,14 @@ export function providerProfile(user: {
   };
 }
 
-/** Returns none when the lookup fails. */
 export async function linkedDiscordIds(
   provider: Pick<NativeClerkAuthenticator, "lookupUser">,
   providerUserId: string,
-): Promise<readonly string[]> {
+): Promise<Result<readonly string[], NativeAuthError>> {
   const profile = await provider.lookupUser(providerUserId);
-  return profile.match({
-    ok: (value) => (value.providerUserId === providerUserId ? (value.discordUserIds ?? []) : []),
-    err: () => [],
-  });
+  return profile.map((value) =>
+    value.providerUserId === providerUserId ? (value.discordUserIds ?? []) : [],
+  );
 }
 
 export interface NativeClerkAuthenticator extends NativeAuthenticator {
