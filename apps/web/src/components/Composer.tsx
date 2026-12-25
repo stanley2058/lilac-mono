@@ -729,7 +729,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             aria-label="Attach files"
             multiple
             disabled={disabled || props.attachmentDisabled}
-            className="sr-only absolute w-px h-px overflow-hidden [clip:rect(0,_0,_0,_0)] whitespace-nowrap"
+            className="sr-only"
             tabIndex={-1}
             onChange={(event) => {
               props.onAttach([...(event.target.files ?? [])]);

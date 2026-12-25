@@ -1,5 +1,3 @@
-"use client";
-
 import { useSurfaceOpen } from "./surface-visibility";
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 import { cn } from "cn";

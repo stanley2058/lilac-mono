@@ -256,11 +256,7 @@ function AttachmentElement(props: NodeViewProps) {
                 {file && state !== "missing" ? attachmentSize(file.size) : "Reattach file"}
               </small>
             </Button>
-            {state === "reserving" ? (
-              <span className="sr-only absolute w-px h-px overflow-hidden [clip:rect(0,_0,_0,_0)] whitespace-nowrap">
-                Preparing upload
-              </span>
-            ) : null}
+            {state === "reserving" ? <span className="sr-only">Preparing upload</span> : null}
             {state === "uploading" ? (
               <progress value={attachment?.progress} max={1} aria-label={`Uploading ${name}`} />
             ) : null}

@@ -55,7 +55,6 @@ export function Settings({
   const animation = useStore(preferences, (state) => state.animation);
   const [drafts] = useState(createConfigStoreHolder);
   const [confirmClose, setConfirmClose] = useState(false);
-  const [error, setError] = useState<string>();
   const popup = useRef<HTMLDivElement>(null);
   // Tabs activate on focus, so opening on the first section would replace a `?settings=` deep link.
   const focusSelectedSection = () =>
@@ -81,9 +80,7 @@ export function Settings({
           initialFocus={focusSelectedSection}
           className="settings-dialog flex w-[min(64rem,_calc(100vw_-_calc(var(--ui-space-unit)*8)))] max-w-none sm:max-w-none h-[min(48rem,_calc(100dvh_-_calc(var(--ui-space-unit)*8)))] p-6 overflow-hidden"
         >
-          <DialogTitle className="sr-only absolute w-px h-px overflow-hidden [clip:rect(0,_0,_0,_0)] whitespace-nowrap">
-            Settings
-          </DialogTitle>
+          <DialogTitle className="sr-only">Settings</DialogTitle>
           <Tabs
             className="settings-layout flex-1 min-w-0 min-h-0 gap-6"
             orientation={narrow ? "horizontal" : "vertical"}
@@ -100,7 +97,6 @@ export function Settings({
                 value === "users"
               ) {
                 onTabChange(value);
-                setError(undefined);
               }
             }}
           >
@@ -154,10 +150,6 @@ export function Settings({
               ) : null}
             </TabsList>
             <div className="settings-options flex-1 min-w-0 min-h-0 my-4 p-6 overflow-y-auto wrap-anywhere rounded-lg bg-background text-foreground">
-              <ErrorNotice
-                message={error}
-                onDismiss={error ? () => setError(undefined) : undefined}
-              />
               <TabsContent value="account" className="settings-section">
                 {accountProfile ?? (
                   <>

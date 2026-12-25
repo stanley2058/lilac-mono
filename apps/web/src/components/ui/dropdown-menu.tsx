@@ -1,5 +1,3 @@
-"use client";
-
 import { useSurfaceOpen } from "./surface-visibility";
 import * as React from "react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
