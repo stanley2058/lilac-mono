@@ -6,7 +6,7 @@ import type { DecodedPersistedValue } from "@stanley2058/lilac-utils";
 import { canonicalJson, sha256 } from "./workflow-definition";
 import { jsonValueSchema, type JsonValue, type WorkflowArtifactReference } from "./workflow-domain";
 
-export const WORKFLOW_VALUE_ARTIFACT_FORMAT_VERSION = 1;
+const WORKFLOW_VALUE_ARTIFACT_FORMAT_VERSION = 1;
 
 const WORKFLOW_VALUE_ARTIFACT_FORMAT = "lilac-workflow-value";
 const WORKFLOW_VALUE_ARTIFACT_ENCODING = "canonical-json";
