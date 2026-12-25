@@ -5,7 +5,9 @@ import {
   IDBIndex,
   IDBKeyRange,
   IDBObjectStore,
+  IDBOpenDBRequest,
   IDBTransaction,
+  IDBVersionChangeEvent,
 } from "fake-indexeddb";
 import { NativeClient, type CachePatch, type CacheScope } from "@stanley2058/lilac-client";
 import type { BootstrapReply } from "@stanley2058/lilac-client-protocol";
@@ -1120,5 +1122,27 @@ describe("failed draft storage", () => {
     await first.purge(scope);
     remove.mockRestore();
     expect(await factory.databases()).toEqual([]);
+  });
+
+  test.each([
+    ["fails is reported", "error" as const, "rejects"],
+    ["waits for another tab is not reported", "blocked" as const, "resolves"],
+  ])("a sign-out whose database deletion %s", async (_, event, outcome) => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    await first.saveDraft(scope, "thread", { text: "Private", skillIds: [] });
+    const remove = failDeletes(Infinity);
+    const drop = spyOn(factory, "deleteDatabase").mockImplementation(() => {
+      const request = new IDBOpenDBRequest();
+      queueMicrotask(() => request[`on${event}`]?.(new IDBVersionChangeEvent(event)));
+      return request;
+    });
+    const settled = await first.purge(scope).then(
+      () => "resolves",
+      () => "rejects",
+    );
+    remove.mockRestore();
+    drop.mockRestore();
+    expect(settled).toBe(outcome);
   });
 });

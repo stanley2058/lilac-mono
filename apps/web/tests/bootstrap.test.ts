@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { ORPCError } from "@orpc/client";
 import { Result } from "better-result";
 import { createNativeHttpRPC, type CacheScope } from "@stanley2058/lilac-client";
@@ -370,6 +370,21 @@ test("a rejected provider loader still clears the session and private cache", as
     message: "Could not sign out of the authentication provider. Try again.",
   });
   expect(await test.cache.readLatestBootstrap()).toBeUndefined();
+});
+
+test("a sign-out says when the browser keeps cached conversations", async () => {
+  const test = setup();
+  await test.controller.start();
+  const purge = spyOn(test.cache, "purge").mockRejectedValue(new Error("Storage failed"));
+  await test.controller.logout();
+  expect(test.controller.getSnapshot()).toMatchObject({
+    kind: "login",
+    logoutFailed: false,
+    message: expect.stringContaining("Clear this site's data"),
+  });
+  purge.mockRestore();
+  await test.controller.logout();
+  expect(test.controller.getSnapshot()).toMatchObject({ kind: "login", message: undefined });
 });
 
 test.each(["rejection", "result"] as const)(

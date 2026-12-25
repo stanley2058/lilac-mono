@@ -437,21 +437,22 @@ export class WebNativeCache implements NativeCache {
       await assertCommitted(done);
     });
   }
-  private async deleteDatabase(): Promise<void> {
+  /** A blocked deletion counts as done, because the browser finishes it when other tabs let go. */
+  private async deleteDatabase(): Promise<boolean> {
     const factory = this.factory;
-    if (!factory) return;
+    if (!factory) return true;
     this.close();
     const deleted = await Result.tryPromise({
       try: () =>
-        new Promise<void>((resolve) => {
+        new Promise<boolean>((resolve) => {
           const request = factory.deleteDatabase(this.name);
-          request.onsuccess = () => resolve();
-          request.onerror = () => resolve();
-          request.onblocked = () => resolve();
+          request.onsuccess = () => resolve(true);
+          request.onerror = () => resolve(false);
+          request.onblocked = () => resolve(true);
         }),
       catch: () => undefined,
     });
-    deleted.match({ ok: () => {}, err: () => {} });
+    return deleted.match({ ok: (value) => value, err: () => false });
   }
   async read(scope: CacheScope, threadId: string): Promise<ThreadCheckpoint | undefined> {
     const epoch = this.epoch;
@@ -722,7 +723,10 @@ export class WebNativeCache implements NativeCache {
       await assertCommitted(done);
     });
     // Private data must not stay after a sign-out.
-    if ("failed" in purged) await this.deleteDatabase();
+    if ("failed" in purged && !(await this.deleteDatabase()))
+      signalWebCacheFailure(
+        new Error("This browser could not delete its copies of your conversations."),
+      );
   }
   async saveBootstrap(scope: CacheScope, bootstrap: BootstrapReply): Promise<void> {
     if (

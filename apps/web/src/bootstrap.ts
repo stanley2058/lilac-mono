@@ -110,6 +110,7 @@ export class WebSessionController {
   private stopEvents: (() => void) | undefined;
   private startup = new AbortController();
   private cleanup: Promise<void> = Promise.resolve();
+  private purgeFailure: string | undefined;
   private readonly saves = new Set<Promise<void>>();
   private readonly cache: WebNativeCache;
   private readonly openSocket: () => WebSocket;
@@ -329,8 +330,7 @@ export class WebSessionController {
     const providerMessage = providerResult
       .andThen((value) => value)
       .match({ ok: () => undefined, err: (error) => error.message });
-    const message = remoteMessage ?? providerMessage;
-    this.logoutFailed = !!message;
+    this.logoutFailed = !!(remoteMessage ?? providerMessage);
     this.pendingSignouts.delete(id);
     this.broadcast({ kind: "ended", id, failed: this.logoutFailed });
     if (!this.disposed)
@@ -338,7 +338,7 @@ export class WebSessionController {
         kind: "login",
         signingOut: this.pendingSignouts.size > 0,
         logoutFailed: this.logoutFailed,
-        message,
+        message: remoteMessage ?? providerMessage ?? this.purgeFailure,
       });
   }
   private broadcast(notice: z.infer<typeof sessionNoticeSchema>): void {
@@ -381,9 +381,12 @@ export class WebSessionController {
         const identity = scope ?? (await this.cache.readLatestBootstrap())?.scope;
         if (identity) await this.cache.purge(identity);
       },
-      catch: () => undefined,
+      catch: () =>
+        "This browser could not delete its copies of your conversations. Clear this site's data to remove them.",
     });
-    result.match({ ok: () => {}, err: () => {} });
+    this.purgeFailure = result.match({ ok: () => undefined, err: (message) => message });
+    if (this.purgeFailure && this.state.kind === "login" && !this.state.message)
+      this.set({ ...this.state, message: this.purgeFailure });
   }
   async dispose(): Promise<void> {
     this.disposed = true;
