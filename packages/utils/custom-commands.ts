@@ -114,13 +114,6 @@ export type CustomCommandContext = {
   reportActivity?: () => void;
 };
 
-export type CustomCommandModule = {
-  execute(
-    args: unknown[],
-    ctx: CustomCommandContext,
-  ): Promise<CustomCommandResult> | CustomCommandResult;
-};
-
 export type DiscoveredCustomCommand = {
   def: CustomCommandDef;
   dir: string;

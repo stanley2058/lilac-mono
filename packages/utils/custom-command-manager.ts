@@ -5,7 +5,6 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 import {
   buildCustomCommandTextName,
   CUSTOM_COMMAND_TEXT_PREFIX,
-  CUSTOM_COMMAND_TOOL_NAME,
   decodeCustomCommandResult,
   discoverCustomCommands,
   type CustomCommandArgDef,
@@ -680,11 +679,4 @@ export class CustomCommandManager {
     };
     return continueInvocation(parseAt(0), () => validateRequiredAt(0));
   }
-}
-
-export function buildCustomCommandToolDisplay(input: {
-  command: LoadedCustomCommand;
-  text: string;
-}): string {
-  return `${CUSTOM_COMMAND_TOOL_NAME} ${input.text}`;
 }

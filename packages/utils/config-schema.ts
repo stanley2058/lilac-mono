@@ -2,7 +2,6 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
 import {
-  isConfigArray,
   isConfigObject,
   readConfigValue,
   type ConfigPath,
@@ -303,17 +302,4 @@ export function enumerateConfigFields(
   };
   visit(root, "", 0);
   return fields;
-}
-
-export function matchesConfigPattern(pattern: string, path: ConfigPath): boolean {
-  const parts = pattern.split(".");
-  if (parts.length !== path.length) return false;
-  return parts.every((part, index) => part === "*" || part === String(path[index]));
-}
-
-export function configValueKind(value: ConfigValue | undefined): string {
-  if (value === undefined) return "missing";
-  if (value === null) return "null";
-  if (isConfigArray(value)) return "array";
-  return typeof value;
 }
