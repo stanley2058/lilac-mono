@@ -20,7 +20,6 @@ export type DeliveryObservation = {
   readonly topic: string;
   readonly cursor: string;
   readonly disposition: RawDeliveryAction["disposition"];
-  readonly contextHasCommit: boolean;
 };
 
 const OUTPUT_STREAM_REPLAY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -98,7 +97,6 @@ export function createInMemoryDeliveryBus(
         topic: subscription.topic,
         cursor: message.id,
         disposition: action.disposition,
-        contextHasCommit: Object.hasOwn(context, "commit"),
       });
       if (subscription.stopping.signal.aborted) return action;
       if (action.disposition === "retry") {

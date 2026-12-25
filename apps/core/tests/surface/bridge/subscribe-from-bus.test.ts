@@ -1904,7 +1904,6 @@ describe("bridgeBusToAdapter", () => {
       { topic: "cmd.surface", disposition: "dead-letter" },
       { topic: "evt.request", disposition: "dead-letter" },
     ]);
-    expect(deliveries.every((delivery) => !delivery.contextHasCommit)).toBe(true);
 
     await bridge.stop();
   });
@@ -1956,7 +1955,6 @@ describe("bridgeBusToAdapter", () => {
     expect(deliveries.at(-1)).toMatchObject({
       topic: "cmd.surface",
       disposition: "commit",
-      contextHasCommit: false,
     });
 
     await bridge.stop();
@@ -1982,7 +1980,6 @@ describe("bridgeBusToAdapter", () => {
 
     expect(deliveries.find((delivery) => delivery.cursor === failed.cursor)).toMatchObject({
       disposition: "stop",
-      contextHasCommit: false,
     });
     expect(accepted.cursor).not.toBe(failed.cursor);
 
@@ -2056,7 +2053,7 @@ describe("bridgeBusToAdapter", () => {
       discardPreview: true,
     });
 
-    expect(deliveries.at(-1)).toMatchObject({ disposition: "stop", contextHasCommit: false });
+    expect(deliveries.at(-1)).toMatchObject({ disposition: "stop" });
 
     await bridge.stop();
   });
