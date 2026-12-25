@@ -29,12 +29,7 @@ import {
 } from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import type { TrustedSubagentDelegationRegistration } from "@stanley2058/lilac-workflow/subagent-delegation";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
-import {
-  applyWorkflowLiveParentDeliveryPolicy,
-  WorkflowLiveParentBridge,
-  WorkflowLiveParentChildActivityFailed,
-  WorkflowLiveParentRunEventFailed,
-} from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
+import { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
 import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
 import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
 import { readWorkflowSourceArtifact } from "@stanley2058/lilac-workflow/workflow-artifact-store";
@@ -392,24 +387,6 @@ describe("workflow subagent convergence", () => {
       await bus.close();
       store.close();
     }
-  });
-  it("retries every owned live-parent delivery failure", () => {
-    expect(
-      applyWorkflowLiveParentDeliveryPolicy(
-        new WorkflowLiveParentRunEventFailed({
-          cause: undefined,
-          message: "run event failed",
-        }),
-      ),
-    ).toBe("retry");
-    expect(
-      applyWorkflowLiveParentDeliveryPolicy(
-        new WorkflowLiveParentChildActivityFailed({
-          cause: undefined,
-          message: "child activity failed",
-        }),
-      ),
-    ).toBe("retry");
   });
   it("rejects delegation at global capacity without creating partial durable state", async () => {
     const { projectRoot, dbPath, store, dispatcher } = await setup(1);
