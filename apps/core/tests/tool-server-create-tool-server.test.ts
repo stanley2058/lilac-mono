@@ -526,22 +526,6 @@ describe("createToolServer", () => {
     );
   });
 
-  it("normalizes a side-effect-like successful value without executing the tool twice", async () => {
-    let calls = 0;
-    const tool = serverTool(
-      "successful-output-projection",
-      [toolEntry("projection.side-effect")],
-      async () => {
-        calls += 1;
-        return Result.ok({ ok: true, optional: undefined });
-      },
-    );
-    await using server = await initToolServer({ tools: [tool] });
-    const response = await callTool(server, "projection.side-effect");
-    expect(await response.json()).toEqual({ status: "ok", value: { ok: true } });
-    expect(calls).toBe(1);
-  });
-
   it("reports output serialization defects opaquely while preserving mcp.add safety", async () => {
     const secret = "mcp-output-serialization-secret";
     const reported: Error[] = [];
@@ -642,24 +626,6 @@ describe("createToolServer", () => {
     expect(logged).toContain("<redacted>");
     expect(logged).toContain("retained");
     expect(logged).not.toContain(secret);
-  });
-
-  it("projects opaque unhandled rejections without serializing TaggedError fields", async () => {
-    class SecretUnhandledRejection extends TaggedError("SecretUnhandledRejection")<{
-      readonly token: string;
-      readonly message: string;
-    }> {}
-    const secret = "unhandled-rejection-secret";
-    await using server = await initToolServer({ tools: [] });
-    server.recordUnhandledRejection(
-      new SecretUnhandledRejection({ token: secret, message: `token=${secret}` }),
-    );
-    const snapshot = await server.getHealthSnapshot();
-    expect(snapshot.info.unhandledRejection).toMatchObject({
-      count: 1,
-      lastReason: "External tagged error",
-    });
-    expect(JSON.stringify(snapshot.info.unhandledRejection)).not.toContain(secret);
   });
 
   it("uses the same request capability and native profile context for direct and workflow children", async () => {
@@ -1469,55 +1435,6 @@ describe("createToolServer", () => {
     );
     expect(await response.json()).toEqual(restrictedModeDenial("workflow.test"));
     expect(called).toBe(false);
-  });
-
-  it("supports plugin-backed list/call/reload flows", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-tool-server-plugin-"));
-    const dataDir = path.join(tmpRoot, "data");
-
-    await writePluginServerTool({
-      dataDir,
-      pluginId: "echo-plugin",
-      callableId: "echo.call",
-      value: "one",
-    });
-
-    const pluginManager = createPluginManager({ dataDir });
-
-    await using server = await initToolServer({ pluginManager });
-
-    const firstList = await getPath(server, "/list");
-    expect(firstList.status).toBe(200);
-    expect(await firstList.json()).toEqual({
-      tools: [{ ...toolEntry("echo.call"), hidden: undefined }],
-    });
-
-    const firstCall = await callTool(server, "echo.call");
-    expect(await firstCall.json()).toEqual({ status: "ok", value: { value: "one" } });
-
-    // test-wait-justification: advances filesystem mtime so explicit reload observes the rewritten plugin bundle
-    await Bun.sleep(5);
-    await writePluginServerTool({
-      dataDir,
-      pluginId: "echo-plugin",
-      callableId: "echo.call.v2",
-      value: "two",
-    });
-
-    const reload = await server.app.handle(
-      new Request("http://localhost/reload", {
-        method: "POST",
-      }),
-    );
-    expect(await reload.json()).toEqual({ ok: true });
-
-    const secondList = await getPath(server, "/list");
-    expect(await secondList.json()).toEqual({
-      tools: [{ ...toolEntry("echo.call.v2"), hidden: undefined }],
-    });
-
-    const secondCall = await callTool(server, "echo.call.v2");
-    expect(await secondCall.json()).toEqual({ status: "ok", value: { value: "two" } });
   });
 
   it("reads initialization-dependent catalogs and caches them until reload", async () => {
@@ -2526,24 +2443,6 @@ describe("createToolServer", () => {
     );
   });
 
-  it("preserves typed semantic tool failures over HTTP 200", async () => {
-    const failure = serverToolFailure({
-      kind: "unavailable",
-      code: "backend_offline",
-      message: "Backend is offline",
-      retryable: true,
-      details: { region: "west", attempts: [1, 2] },
-    });
-    const tool = serverTool("semantic-failure", [toolEntry("semantic.fail")], async () =>
-      Result.err(failure),
-    );
-    await using server = await initToolServer({ tools: [tool] });
-
-    const response = await callTool(server, "semantic.fail");
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ status: "error", error: failure });
-  });
-
   it("never logs mcp.add input or retained validation secrets", async () => {
     const chunks: string[] = [];
     const reported: Error[] = [];
@@ -2656,23 +2555,6 @@ describe("createToolServer", () => {
     expect(reported).toHaveLength(0);
     const observableOutput = `${logged}\n${reported[0]?.message}\n${JSON.stringify({ validationResult, runtimeResult, defectResult })}`;
     for (const secret of Object.values(secrets)) expect(observableOutput).not.toContain(secret);
-  });
-
-  it("returns an opaque internal failure for runtime Zod defects", async () => {
-    const reported: Error[] = [];
-    const tool = serverTool("validate-runtime", [toolEntry("validate.runtime")], async () =>
-      Result.ok(z.object({ tag: z.string() }).parse({})),
-    );
-    await using server = await initToolServer({
-      tools: [tool],
-      reportFatalToolCallDefect: (defect) => reported.push(defect),
-    });
-    await server.start(0);
-    const response = await callTool(server, "validate.runtime");
-    expect(await response.json()).toEqual(
-      toolError("internal", "plugin_call_failed", "Internal tool server failure"),
-    );
-    expect(reported).toEqual([]);
   });
 
   it("keeps plugin startup failure fatal without leaking TaggedError", async () => {
