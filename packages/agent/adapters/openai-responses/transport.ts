@@ -69,6 +69,7 @@ function observeLease(
   diagnostics?: ResponsesDiagnostics,
 ): OpenAIResponsesSocket {
   let fullRequest: OpenAIResponseRequest | undefined;
+  let reportWireRequest: ((request: OpenAIResponseRequest) => void) | undefined;
   let optimized = false;
   let previousResponseId: string | undefined;
   let retried = false;
@@ -147,7 +148,7 @@ function observeLease(
   return {
     managesContinuation: true,
     isOpen: () => lease.isOpen?.() ?? true,
-    send(event: ResponsesClientEvent) {
+    send(event: ResponsesClientEvent, onWireRequest) {
       if (signal.aborted) return sendWire(event);
       active = true;
       if (event.type === "response.steer") {
@@ -168,6 +169,7 @@ function observeLease(
       );
       if (!normalized.ok) return Result.err(normalized.error);
       fullRequest = normalized.value;
+      reportWireRequest = onWireRequest;
       if (diagnostics && !isDeepStrictEqual(event, fullRequest))
         diagnostics.log("response.request_normalized", {
           inputItemsBefore: event.input.length,
@@ -191,6 +193,7 @@ function observeLease(
       pending = [];
       repair = createResponsesEventNormalizer();
       normalizeEvent = options.createEventNormalizer?.();
+      reportWireRequest?.(prepared.payload);
       return sendWire(withTurnState(prepared.payload, turnState)).mapError((error) => {
         retainFailure();
         return error;
@@ -245,6 +248,7 @@ function observeLease(
               pending = [];
               repair = createResponsesEventNormalizer();
               normalizeEvent = options.createEventNormalizer?.();
+              reportWireRequest?.(fullRequest);
               const sent = resultOutcome(sendWire(withTurnState(fullRequest, turnState)));
               if (!sent.ok) {
                 retainFailure();

@@ -32,6 +32,8 @@ import {
 } from "./diagnostics";
 import { openAIRequestCodec } from "./input";
 import type { OpenAIResponsesSocket } from "./socket";
+import { createOpenAIResponsesConnectionPool } from "./connection";
+import { createResponsesTransport } from "./transport";
 
 class Mailbox<T> {
   private values: T[] = [];
@@ -1410,6 +1412,63 @@ describe("OpenAI Responses native execution", () => {
     socket.finished("r2", "done");
     await run;
     expect(agent.state.messages.filter((message) => message.role === "tool")).toHaveLength(1);
+  });
+
+  test("records the request that a chaining transport sent, including its full retry", async () => {
+    const socket = new SocketFixture();
+    const transport = createResponsesTransport({
+      pool: createOpenAIResponsesConnectionPool({ connect: () => async () => Result.ok(socket) }),
+    });
+    const { agent } = fixture(
+      {
+        debug: { captureModelViewMessages: true },
+        tools: { lookup: tool({ inputSchema: z.object({}), execute: () => "answer" }) },
+      },
+      {
+        connect: (signal) =>
+          transport.connect(
+            {
+              baseUrl: "https://example.com/v1",
+              requestUrl: new URL("https://example.com/v1/responses"),
+              websocketUrl: "wss://example.com/v1/responses",
+              headers: {},
+              mode: "websocket",
+            },
+            signal,
+          ),
+      },
+    );
+    const run = agent.prompt("question");
+    const first = await socket.nextSend();
+    expect(agent.getLatestModelView()?.wireContext).toMatchObject({
+      usedPreviousResponseId: false,
+      sentItemCount: first.input.length,
+    });
+    socket.created("r1");
+    socket.finished("r1", "", false, [
+      { type: "function_call", id: "fc", call_id: "call", name: "lookup", arguments: "{}" },
+    ]);
+    const chained = await socket.nextSend();
+    expect(chained).toMatchObject({ previous_response_id: "r1" });
+    expect(chained.input).toHaveLength(1);
+    expect(agent.getLatestModelView()?.wireContext).toMatchObject({
+      usedPreviousResponseId: true,
+      sentItemCount: 1,
+    });
+    socket.emit({
+      type: "error",
+      error: { code: "previous_response_not_found", message: "Previous response was not found" },
+    });
+    const retried = await socket.nextSend();
+    expect(retried.previous_response_id).toBeUndefined();
+    expect(agent.getLatestModelView()?.wireContext).toMatchObject({
+      usedPreviousResponseId: false,
+      sentItemCount: retried.input.length,
+    });
+    socket.created("r2");
+    socket.finished("r2", "done");
+    await run;
+    transport.close();
   });
 
   test("recovers once from a length limit through an explicit continuation", async () => {

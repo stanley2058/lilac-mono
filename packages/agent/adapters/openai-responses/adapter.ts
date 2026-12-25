@@ -554,19 +554,21 @@ class OpenAIResponsesExecution implements AgentExecution {
     if (!optimized.ok) return Result.err(optimized.error);
     this.pendingRequest = { prepared: prepared.value, request: encoded.value };
     if (this.current?.complete?.calls.length) this.current.continuationSent = true;
-    this.context.host.recordModelView(
-      prepared.value.messages,
-      prepared.value.step,
-      prepared.value.canonicalMessages,
-      {
-        sendKind: "explicit",
-        adapterTransport: "openai-responses",
-        usedPreviousResponseId: optimized.value.previous_response_id != null,
-        sentItemCount: optimized.value.input.length,
-      },
-    );
+    const recordWireRequest = (request: OpenAIResponseRequest) =>
+      this.context.host.recordModelView(
+        prepared.value.messages,
+        prepared.value.step,
+        prepared.value.canonicalMessages,
+        {
+          sendKind: "explicit",
+          adapterTransport: "openai-responses",
+          usedPreviousResponseId: request.previous_response_id != null,
+          sentItemCount: request.input.length,
+        },
+      );
+    recordWireRequest(optimized.value);
     this.context.host.publish({ type: "model_request_sent" });
-    return this.socket!.send(optimized.value);
+    return this.socket!.send(optimized.value, recordWireRequest);
   }
   private async continuationRequest(
     request: OpenAIResponseRequest,

@@ -24,10 +24,15 @@ import {
 } from "../../failure-adapters";
 import { resultOutcome } from "../../agent-runtime-support";
 import type { ResponsesDiagnostics } from "./diagnostics";
+import type { OpenAIResponseRequest } from "./protocol";
 
 export interface OpenAIResponsesSocket {
   readonly events: AsyncIterable<ResultType<ResponsesServerEvent, AgentAdapterFailure>>;
-  send(payload: ResponsesClientEvent): ResultType<void, AgentAdapterFailure>;
+  send(
+    payload: ResponsesClientEvent,
+    /** A socket that manages continuation reports each request in the form it transmits. */
+    onWireRequest?: (request: OpenAIResponseRequest) => void,
+  ): ResultType<void, AgentAdapterFailure>;
   close(): void;
   isOpen?(): boolean;
   readonly managesContinuation?: boolean;
