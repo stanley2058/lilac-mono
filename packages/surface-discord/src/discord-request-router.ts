@@ -241,69 +241,32 @@ function logDiscordRequestCompositionFailure(
   sessionId: string,
   error: RequestCompositionError,
 ): void {
+  const policy = discordRequestCompositionFailurePolicy(error);
+  logCompositionFailureWithPolicy(logger, { requestId, sessionId }, error, policy);
+}
+
+function logCompositionFailureWithPolicy(
+  logger: Logger,
+  request: { readonly requestId: string; readonly sessionId: string },
+  error: RequestCompositionError,
+  { level, disposition, retryable }: DiscordRequestCompositionFailurePolicy,
+): void {
   if (error instanceof CoreOwnedBlobIntegrityError) {
-    logger.error("request composition failed", {
-      requestId,
-      sessionId,
-      disposition: "drop-integrity-failure",
-      retryable: false,
+    logger[level]("request composition failed", {
+      ...request,
+      disposition,
+      retryable,
       errorType: "CoreOwnedBlobIntegrityError",
       errorMessage: "Core owned blob integrity check failed",
     });
     return;
   }
-  if (
-    error._tag === "DiscordRequestCompositionAndCleanupFailed" ||
-    error._tag === "DiscordStoredBlobPreparationAndCleanupFailed" ||
-    error._tag === "DiscordStoredBlobPreparationFailed" ||
-    error._tag === "StoredMessageValidationError"
-  ) {
-    logger.error("request composition failed", {
-      requestId,
-      sessionId,
-      disposition: "drop-integrity-failure",
-      retryable: false,
-      ...formatTaggedErrorForLog(error),
-    });
-    return;
-  }
-  if (error._tag === "DiscordAttachmentPreparationFailed") {
-    logger.warn("request composition failed", {
-      requestId,
-      sessionId,
-      disposition: "drop-transient-gateway-event",
-      retryable: true,
-      ...formatTaggedErrorForLog(error),
-    });
-    return;
-  }
-  switch (error._tag) {
-    case "SurfaceRateLimited":
-    case "SurfaceUnavailable":
-      logger.warn("request composition failed", {
-        requestId,
-        sessionId,
-        disposition: "drop-transient-gateway-event",
-        retryable: true,
-        ...formatTaggedErrorForLog(error),
-      });
-      return;
-    case "SurfaceOperationUnsupported":
-    case "SurfacePlatformMismatch":
-    case "SurfaceSessionMismatch":
-    case "SurfaceInvalidInput":
-    case "SurfaceOperationPartiallyCompleted":
-    case "SurfaceMessageNotFound":
-    case "SurfacePermissionDenied":
-      logger.warn("request composition failed", {
-        requestId,
-        sessionId,
-        disposition: "drop-permanent-gateway-event",
-        retryable: false,
-        ...formatTaggedErrorForLog(error),
-      });
-      return;
-  }
+  logger[level]("request composition failed", {
+    ...request,
+    disposition,
+    retryable,
+    ...formatTaggedErrorForLog(error),
+  });
 }
 
 function logDiscordRequestPublishFailure(
@@ -3132,14 +3095,14 @@ export async function startDiscordRequestRouter(
       (error) => (error.unansweredRequest?.retryable && !superseded() ? 0 : null),
     );
     if (published.isErr()) {
-      releaseDebounceClaim(sessionId, requestId, previousActive);
+      releaseSessionClaim(sessionId, requestId, previousActive);
       if (!superseded()) {
         await reportUnansweredMessage(published.error, newestBufferedMessage?.msgRef);
       }
     }
   }
 
-  function releaseDebounceClaim(
+  function releaseSessionClaim(
     sessionId: string,
     requestId: string,
     previousActive: ActiveSessionState | undefined,
@@ -3330,7 +3293,7 @@ export async function startDiscordRequestRouter(
     }
 
     // If a request is running, the runner will queue it.
-    return publishComposedRequest({
+    const published = await publishComposedRequest({
       adapter,
       bus,
       cfg,
@@ -3350,6 +3313,8 @@ export async function startDiscordRequestRouter(
       ),
       transformUserTextForMessageId: msgRef.messageId,
     });
+    if (published.isErr()) releaseSessionClaim(sessionId, requestId, active);
+    return published;
   }
 
   async function publishBusRequest(input: PublishBusRequestInput) {
