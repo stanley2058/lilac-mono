@@ -275,7 +275,10 @@ function logDiscordRequestPublishFailure(
   sessionId: string,
   error: DiscordRequestPublishError,
 ): void {
-  if (error instanceof DiscordRequestDeliveryFailed) {
+  if (
+    error instanceof DiscordRequestDeliveryFailed ||
+    error instanceof DiscordRequestPublishAndCleanupFailed
+  ) {
     logger.error("request delivery failed", {
       requestId,
       sessionId,

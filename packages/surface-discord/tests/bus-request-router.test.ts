@@ -47,6 +47,7 @@ import {
   formatBufferedMessageForGateTranscript,
   shouldForwardByGate,
 } from "../src/discord-request-router/gate";
+import * as requestPublish from "../src/discord-request-router/publish";
 import {
   DiscordRequestDeliveryFailed,
   publishSingleMessagePrompt,
@@ -74,6 +75,7 @@ import {
   CoreOwnedBlobIntegrityError,
   type TranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
+import { DiscordRequestBlobCleanupFailed } from "@stanley2058/lilac-request-delivery/request-blob-handles";
 import type { ModelMessage } from "ai";
 import { SurfaceAdapterTestBase } from "../../surface-contracts/tests/helpers/surface-adapter-test-base";
 import { createTestResourceRegistry } from "../../transcript/tests/helpers/resource-registry";
@@ -4082,6 +4084,37 @@ describe("startBusRequestRouter", () => {
         errorMessage: "db locked",
       }),
     );
+    await stop();
+  });
+
+  it("logs a failed publication whose input handles could not be deleted", async () => {
+    const failure = new requestPublish.DiscordRequestPublishAndCleanupFailed({
+      primary: new DiscordRequestDeliveryFailed({ message: "invalid envelope" }),
+      cleanup: new DiscordRequestBlobCleanupFailed({
+        failures: [],
+        objectIds: [],
+        message: "cleanup failed",
+      }),
+      message: "publication and cleanup failed",
+    });
+    const publish = spyOn(requestPublish, "publishComposedRequest").mockResolvedValue(
+      Result.err(failure),
+    );
+    const logger = new Logger({ module: "bus-request-router-publish-test" });
+    const logged = spyOn(logger, "error").mockImplementation(() => undefined);
+    const { publishMessage, stop } = await startRouting({
+      messages: [discordMessage("chan", "m1", { text: "<@bot> hi" })],
+      logger,
+      config: routingConfig({ defaultMode: "mention" }),
+    });
+
+    await publishMessage("m1", { mentionsBot: true });
+
+    expect(logged).toHaveBeenCalledWith(
+      "request delivery failed",
+      expect.objectContaining({ errorTag: "DiscordRequestPublishAndCleanupFailed" }),
+    );
+    publish.mockRestore();
     await stop();
   });
 
