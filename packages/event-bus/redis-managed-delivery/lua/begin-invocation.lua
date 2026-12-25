@@ -4,6 +4,7 @@ if not type_is(KEYS[3], "zset", true) or not type_is(KEYS[4], "zset", true) or n
   return {"panic", "index-type"}
 end
 if redis.call("EXISTS", KEYS[2]) == 0 then return {"stale"} end
+if lease_released(KEYS[2], ARGV[1], ARGV[3]) then return {"stale"} end
 local completed = valid_completed_attempts(redis.call("HGET", KEYS[2], "attempt"))
 local deadline = valid_deadline(redis.call("HGET", KEYS[2], "lease_deadline"))
 if completed == nil or not deadline then return {"panic", "state-malformed"} end

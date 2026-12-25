@@ -697,6 +697,64 @@ describe("RedisStreamsBus", () => {
     }
   });
 
+  it("continues when another reader has settled and trimmed a recovered entry", async () => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const keyPrefix = `test:lilac-event-bus:${randomId("late-recovery")}`;
+    const streamKey = `${keyPrefix}:topic`;
+    const group = managedRedisPhysicalGroup("work", "late-recovery");
+    const state = `lilac:event-bus:managed-delivery:v2:${managedRedisGroupId(streamKey, group)}`;
+    const duplicate = redis.duplicate.bind(redis);
+    const settled = Promise.withResolvers<void>();
+    Reflect.set(redis, "duplicate", () => {
+      const client = duplicate();
+      const range = client.xrange.bind(client) as (...args: unknown[]) => Promise<unknown>;
+      Reflect.set(client, "xrange", async (...args: unknown[]) => {
+        const id = String(args[1]);
+        await redis
+          .multi()
+          .xack(streamKey, group, id)
+          .del(`${state}:message:${id}`)
+          .zrem(`${state}:lease`, id)
+          .xtrim(streamKey, "MAXLEN", 0)
+          .exec();
+        settled.resolve();
+        return range(...args);
+      });
+      return client;
+    });
+    const raw = createRedisStreamsBus({ redis, keyPrefix });
+    const publish = () =>
+      raw.publish({ topic: "topic", type: "test", data: null }, { topic: "topic", type: "test" });
+    try {
+      await publish();
+      await redis.xgroup("CREATE", streamKey, group, "0");
+      await redis.xreadgroup("GROUP", group, "crashed", "STREAMS", streamKey, ">");
+      const received = Promise.withResolvers<string>();
+      const subscription = requireOk(
+        await raw.subscribe(
+          "topic",
+          { mode: "work", subscriptionId: "late-recovery", batch: { maxWaitMs: 50 } },
+          async (_message, { cursor }) => {
+            received.resolve(cursor);
+            return { disposition: "commit" };
+          },
+        ),
+      );
+      await settled.promise;
+      const { id } = await publish();
+      const ended = subscription.done.then((done) => {
+        throw new Error("The subscription ended", { cause: done });
+      });
+      expect(await Promise.race([received.promise, ended])).toBe(id);
+      void ended.catch(() => {});
+      requireOk(await subscription.stop());
+    } finally {
+      await raw.close();
+      await removeBusKeys(redis, keyPrefix);
+      redis.disconnect();
+    }
+  });
+
   it.each([true, false])(
     "stop settles an unresolved managed operation without hiding unrelated failures (closed=%s)",
     async (closed) => {

@@ -2254,7 +2254,10 @@ export class RedisStreamsBus implements RawBus {
         };
       };
 
-      const loadRecoveryEntry = async (id: Cursor): Promise<CapturedTransport<RedisReadEntry>> =>
+      /** Null once another reader has settled the entry and a trim has removed it. */
+      const loadRecoveryEntry = async (
+        id: Cursor,
+      ): Promise<CapturedTransport<RedisReadEntry | null>> =>
         captureTransport(
           async () => {
             if (!managedRedisClient) {
@@ -2269,6 +2272,7 @@ export class RedisStreamsBus implements RawBus {
               "COUNT",
               1,
             )) as unknown;
+            if (Array.isArray(response) && response.length === 0) return null;
             const decoded = decodeRedisRangeResponse(response, topic, streamKey, id, this.logger);
             if (decoded.status === "error") throw new Error(decoded.message);
             return decoded.value;
@@ -2602,6 +2606,7 @@ export class RedisStreamsBus implements RawBus {
         if (loaded.status === "error") {
           return { status: "transport-error", error: loaded.error };
         }
+        if (loaded.value === null) return { status: "advance" };
         return beginDeadLetterManaged(
           loaded.value,
           lease,
@@ -2659,6 +2664,7 @@ export class RedisStreamsBus implements RawBus {
           case "prepare-terminal": {
             const loaded = await loadRecoveryEntry(recovery.id);
             if (loaded.status === "error") return Result.err(loaded.error);
+            if (loaded.value === null) continue;
             recoveryHandled = await deadLetterManaged(
               loaded.value,
               recovery.lease,
@@ -2676,6 +2682,7 @@ export class RedisStreamsBus implements RawBus {
           case "claimed": {
             const loaded = await loadRecoveryEntry(recovery.id);
             if (loaded.status === "error") return Result.err(loaded.error);
+            if (loaded.value === null) continue;
             recoveryHandled = await invokeManagedEntry(loaded.value, recovery.claim);
             break;
           }
