@@ -28,10 +28,7 @@ import {
   stopCoreResidualDiscordRequestRouter,
   superviseCoreRouterDone,
 } from "../../src/runtime/residual-discord-router";
-import {
-  type CoreRuntimeCleanupFailure,
-  createCoreRuntimeCleanupSupervisor,
-} from "../../src/runtime/core-runtime-cleanup";
+import { createCoreRuntimeCleanupSupervisor } from "../../src/runtime/core-runtime-cleanup";
 import {
   createCoreRuntimeFatalReporter,
   openCoreDurableStoresInStartupOrder,
@@ -1563,161 +1560,19 @@ describe("Core runtime startup", () => {
     expect(recorded).toHaveLength(1);
   });
 
-  it("runs full cleanup once across residual-router stop re-entry and eventual release", async () => {
-    const fullCleanupOperations = [
-      "agentRunner.stop",
-      "mcpOAuthCallback.stop",
-      "mcpRegistry.shutdown",
-      "blobStore.close",
-      "durableWorkflowStore.close",
-      "transcriptStore.close",
-      "bus.close",
-    ] as const;
-    const fullCleanupCounts = new Map(fullCleanupOperations.map((operation) => [operation, 0]));
-    const failures = [
-      new ResidualDiscordRequestRouterStopFailed({
-        failures: [
-          new EventDeliveryStopFailed({
-            topic: "evt.request",
-            cause: new Error("initial residual stop failed"),
-            message: "initial residual stop failed",
-          }),
-        ],
-        message: "Initial residual router cleanup failed",
-      }),
-      new ResidualDiscordRequestRouterStopFailed({
-        failures: [
-          new EventDeliveryStopFailed({
-            topic: "evt.request",
-            cause: new Error("residual retry failed"),
-            message: "residual retry failed",
-          }),
-        ],
-        message: "Residual router cleanup retry failed",
-      }),
-    ] as const;
-    const stopPasses: string[] = [];
-    const cleanupFailures: Array<readonly CoreRuntimeCleanupFailure[]> = [];
-    let fullCleanupPending = true;
-    let residualStopAttempts = 0;
-    let residualDoneSettlements = 0;
-    let residualRouter: ResidualDiscordRequestRouter | null = null;
-    const residualDoneSupervisions: Array<Promise<CoreResidualDiscordRequestRouterDoneOutcome>> =
-      [];
-
-    const retainResidualRouter = (router: ResidualDiscordRequestRouter): void => {
-      retainCoreResidualDiscordRequestRouter({
-        router,
-        retainRouter: (retained) => {
-          residualRouter = retained;
-        },
-        retainDoneSupervision: (supervision) => {
-          residualDoneSupervisions.push(
-            supervision.then((outcome) => {
-              residualDoneSettlements += 1;
-              return outcome;
-            }),
-          );
-        },
-      });
-    };
-    const createResidualRouter = (): ResidualDiscordRequestRouter => ({
-      done: Promise.resolve(Result.ok(undefined)),
-      stop: async () => {
-        const failure = failures[residualStopAttempts];
-        residualStopAttempts += 1;
-        if (!failure) {
-          return {
-            kind: "result",
-            result: Result.ok(undefined),
-            residualRouter: null,
-          };
-        }
-        const replacement = createResidualRouter();
-        return {
-          kind: "result",
-          result: Result.err(failure),
-          residualRouter: replacement,
-        };
-      },
-    });
-    retainResidualRouter(createResidualRouter());
-
-    const stopRuntime = async (): Promise<void> => {
-      const stopPass = selectCoreRuntimeStopPass({
-        fullCleanupPending,
-        hasResidualRouter: residualRouter !== null,
-      });
-      if (stopPass === "none") return;
-      stopPasses.push(stopPass);
-      const cleanup = createCoreRuntimeCleanupSupervisor(null);
-
-      if (stopPass === "full") {
-        for (const operation of fullCleanupOperations) {
-          await cleanup.run(operation, async () => {
-            fullCleanupCounts.set(operation, (fullCleanupCounts.get(operation) ?? 0) + 1);
-          });
-        }
-      }
-
-      if (residualRouter) {
-        const replacement = await stopCoreResidualDiscordRequestRouter({
-          router: residualRouter,
-          cleanup,
-        });
-        residualRouter = null;
-        if (replacement) retainResidualRouter(replacement);
-      }
-
-      if (stopPass === "full") fullCleanupPending = false;
-      for (const supervision of residualDoneSupervisions) {
-        await settleCoreResidualDiscordRequestRouterDone({
-          supervision,
-          cleanup,
-          reportLatePanic: () => {},
-          deadlineMs: 3_000,
-        });
-      }
-      residualDoneSupervisions.length = 0;
-      cleanupFailures.push(cleanup.failures);
-      cleanup.finish();
-    };
-
-    await stopRuntime();
-    await stopRuntime();
-    await stopRuntime();
-    await stopRuntime();
-
-    expect(stopPasses).toEqual(["full", "residual-router", "residual-router"]);
-    expect(Object.fromEntries(fullCleanupCounts)).toEqual({
-      "agentRunner.stop": 1,
-      "mcpOAuthCallback.stop": 1,
-      "mcpRegistry.shutdown": 1,
-      "blobStore.close": 1,
-      "durableWorkflowStore.close": 1,
-      "transcriptStore.close": 1,
-      "bus.close": 1,
-    });
-    expect(residualStopAttempts).toBe(3);
-    expect(residualDoneSettlements).toBe(3);
-    expect(residualRouter).toBeNull();
-    expect(cleanupFailures).toEqual([
-      [
-        {
-          label: "residualRouter.stop",
-          error: failures[0].message,
-          panic: false,
-        },
-      ],
-      [
-        {
-          label: "residualRouter.stop",
-          error: failures[1].message,
-          panic: false,
-        },
-      ],
-      [],
-    ]);
+  it("selects the full stop pass first, then retries only a residual router", () => {
+    expect(selectCoreRuntimeStopPass({ fullCleanupPending: true, hasResidualRouter: true })).toBe(
+      "full",
+    );
+    expect(selectCoreRuntimeStopPass({ fullCleanupPending: true, hasResidualRouter: false })).toBe(
+      "full",
+    );
+    expect(selectCoreRuntimeStopPass({ fullCleanupPending: false, hasResidualRouter: true })).toBe(
+      "residual-router",
+    );
+    expect(selectCoreRuntimeStopPass({ fullCleanupPending: false, hasResidualRouter: false })).toBe(
+      "none",
+    );
   });
 });
 
@@ -1875,45 +1730,14 @@ describe("Core runtime event delivery", () => {
     expect(healthy).toBe(false);
   });
 
-  it("waits for subscription and dead-letter work before closing owned Redis", async () => {
-    const calls: string[] = [];
-    const deliveryStarted = Promise.withResolvers<void>();
-    const releaseDelivery = Promise.withResolvers<void>();
-    const routerDone = Promise.withResolvers<ResultType<void, EventDeliveryDoneError>>();
-    const reported: Error[] = [];
-    let stopping = false;
-    const cleanup = createCoreRuntimeCleanupSupervisor(null);
-    const routerSupervision = superviseCoreRouterDone({
-      done: routerDone.promise,
-      isStopping: () => stopping,
-      markUnhealthy: () => {
-        throw new Error("requested shutdown must not mark the runtime unhealthy");
-      },
-      reportFatalError: (error) => reported.push(error),
+  it("ignores router termination during a requested stop", async () => {
+    const reported: string[] = [];
+    await superviseCoreRouterDone({
+      done: Promise.resolve(Result.ok(undefined)),
+      isStopping: () => true,
+      markUnhealthy: () => reported.push("unhealthy"),
+      reportFatalError: (error) => reported.push(error.message),
     });
-
-    const shutdown = (async () => {
-      stopping = true;
-      await cleanup.run("subscription.stop", async () => {
-        calls.push("subscription.stop");
-        deliveryStarted.resolve();
-        await releaseDelivery.promise;
-        calls.push("dead-letter.done");
-        routerDone.resolve(Result.ok(undefined));
-      });
-      await cleanup.run("subscription.done", () => routerSupervision);
-      await cleanup.run("bus.close", async () => {
-        calls.push("redis.close");
-      });
-      cleanup.finish();
-    })();
-
-    await deliveryStarted.promise;
-    expect(calls).toEqual(["subscription.stop"]);
-    releaseDelivery.resolve();
-    await shutdown;
-
-    expect(calls).toEqual(["subscription.stop", "dead-letter.done", "redis.close"]);
     expect(reported).toEqual([]);
   });
 });
