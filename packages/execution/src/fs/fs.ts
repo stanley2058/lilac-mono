@@ -17,8 +17,6 @@ import {
   type FsBackend,
   type FuzzySearchResult,
   type GrepMode,
-  type HashlineEdit,
-  type HashlineWarning,
   type ReadFileBytesResult,
   type ReadFileStart,
 } from "@stanley2058/lilac-fs";
@@ -137,14 +135,9 @@ function resolveRemoteDenyPaths(dangerouslyAllow?: boolean): readonly string[] {
   return dangerouslyAllow === true ? [] : DEFAULT_FS_DENY_PATHS;
 }
 
-type ReadFileInput = {
-  path: string;
-  cwd?: string;
-  start?: ReadFileStart;
-  maxLines?: number;
-  maxCharacters?: number;
+// The inferred type of the shared schemas loses the hashline choice.
+type ReadFileInput = Omit<z.infer<ReturnType<typeof createReadFileInputSchema>>, "format"> & {
   format?: "raw" | "numbered" | "hashline";
-  dangerouslyAllow?: boolean;
 };
 
 const globEntryTypeSchema = z.enum([
@@ -207,14 +200,8 @@ const fuzzySearchOutputZod = z.object({
 
 type FuzzySearchOutput = z.infer<typeof fuzzySearchOutputZod>;
 
-type GrepInput = {
-  pattern: string;
-  path?: string;
-  regex?: boolean;
-  maxResults?: number;
-  fileExtensions?: string[];
+type GrepInput = Omit<z.infer<ReturnType<typeof createGrepInputSchema>>, "mode"> & {
   mode?: GrepMode;
-  dangerouslyAllow?: boolean;
 };
 
 const grepOutputBase = z.object({
@@ -288,68 +275,11 @@ function buildGrepOutputZod(hashlineEnabled: boolean) {
   ]);
 }
 
-type GrepOutput =
-  | {
-      mode: "default";
-      truncated: boolean;
-      warnings?: HashlineWarning[];
-      degradedFromHashline?: boolean;
-      results: { file: string; line: number; text: string }[];
-      error?: string;
-      truncationHint?: string;
-    }
-  | {
-      mode: "detailed";
-      truncated: boolean;
-      warnings?: HashlineWarning[];
-      degradedFromHashline?: boolean;
-      results: {
-        file: string;
-        line: number;
-        column: number;
-        text: string;
-        submatches?: { match: string; start: number; end: number }[];
-      }[];
-      error?: string;
-      truncationHint?: string;
-    }
-  | {
-      mode: "hashline";
-      truncated: boolean;
-      warnings?: HashlineWarning[];
-      degradedFromHashline?: boolean;
-      results: {
-        file: string;
-        resolvedPath: string;
-        fileHash: string;
-        line: number;
-        text: string;
-      }[];
-      error?: string;
-      truncationHint?: string;
-    };
+type GrepOutput = z.infer<ReturnType<typeof buildGrepOutputZod>>;
 
-type LegacyEditFileInput = {
-  path: string;
-  cwd?: string;
-  oldText: string;
-  newText: string;
-  matching?: "exact" | "regex";
-  replaceAll?: boolean;
-  expectedMatches?: "any" | number;
-  expectedHash?: string;
-  dangerouslyAllow?: boolean;
-};
-
-type HashlineEditFileInput = {
-  path: string;
-  cwd?: string;
-  edits: HashlineEdit[];
-  expectedHash?: string;
-  dangerouslyAllow?: boolean;
-};
-
-type EditFileInput = LegacyEditFileInput | HashlineEditFileInput;
+type EditFileInput = z.infer<ReturnType<typeof createEditFileInputSchema>>;
+type LegacyEditFileInput = Extract<EditFileInput, { oldText: string }>;
+type HashlineEditFileInput = Exclude<EditFileInput, LegacyEditFileInput>;
 
 function isLegacyEditFileInput(input: EditFileInput): input is LegacyEditFileInput {
   return "oldText" in input;
@@ -664,78 +594,7 @@ function buildReadFileOutputZod(hashlineEnabled: boolean) {
   ]);
 }
 
-type InstructionFields = {
-  loadedInstructions?: string[];
-  instructionsText?: string;
-  warnings?: HashlineWarning[];
-  degradedFromHashline?: boolean;
-};
-
-type ReadFileOutput =
-  | {
-      success: true;
-      kind: "artifact";
-      resolvedPath: string;
-      content: string;
-      startOffset: number;
-      endOffset: number;
-      totalCharacters: number;
-      nextStart?: ReadFileStart;
-      hasMore: boolean;
-    }
-  | ({
-      success: true;
-      resolvedPath: string;
-      fileHash: string;
-      startLine: number;
-      endLine: number;
-      totalLines: number;
-      hasMoreLines: boolean;
-      truncatedByChars: boolean;
-      nextStart?: ReadFileStart;
-      format: "raw";
-      content: string;
-    } & InstructionFields)
-  | ({
-      success: true;
-      resolvedPath: string;
-      fileHash: string;
-      startLine: number;
-      endLine: number;
-      totalLines: number;
-      hasMoreLines: boolean;
-      truncatedByChars: boolean;
-      nextStart?: ReadFileStart;
-      format: "numbered";
-      numberedContent: string;
-    } & InstructionFields)
-  | ({
-      success: true;
-      resolvedPath: string;
-      fileHash: string;
-      startLine: number;
-      endLine: number;
-      totalLines: number;
-      hasMoreLines: boolean;
-      truncatedByChars: boolean;
-      nextStart?: ReadFileStart;
-      format: "hashline";
-      hashlineContent: string;
-    } & InstructionFields)
-  | ({
-      success: true;
-      kind: "attachment";
-      resolvedPath: string;
-      fileHash: string;
-      filename: string;
-      mimeType: string;
-      bytes: number;
-    } & InstructionFields)
-  | {
-      success: false;
-      resolvedPath: string;
-      error: { code: (typeof READ_ERROR_CODES)[number]; message: string };
-    };
+type ReadFileOutput = z.infer<ReturnType<typeof buildReadFileOutputZod>>;
 
 type ReadFileAttachmentOutput = Extract<ReadFileOutput, { success: true; kind: "attachment" }>;
 type ReadFileFailureOutput = Extract<ReadFileOutput, { success: false }>;
