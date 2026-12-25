@@ -3,12 +3,9 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import type { Root, RootContent } from "mdast";
 
-export type UnsafeZoneReason = "marker" | "link" | "image" | "html" | "fence-line";
-
 export interface UnsafeZone {
   start: number;
   end: number;
-  reason: UnsafeZoneReason;
 }
 
 export interface CodeFenceRange {
@@ -16,13 +13,10 @@ export interface CodeFenceRange {
   openerEnd: number;
   closeStart: number | null;
   end: number | null;
-  marker: "`" | "~";
-  markerLength: number;
   lang: string;
 }
 
-export interface BlockquoteRange {
-  lineStart: number;
+interface BlockquoteRange {
   contentStart: number;
   lineEnd: number;
   prefix: string;
@@ -32,7 +26,6 @@ export type MarkdownDelimiter = "**" | "*" | "__" | "_" | "~~";
 
 export interface MarkdownState {
   fence: null | {
-    markerLength: number;
     lang: string;
   };
   blockquote: null | {
@@ -47,7 +40,6 @@ export interface MarkdownState {
 export interface MarkdownIndex {
   unsafeZones: readonly UnsafeZone[];
   codeFences: readonly CodeFenceRange[];
-  blockquotes: readonly BlockquoteRange[];
   formattingRanges: readonly MarkdownFormattingRange[];
   inlineCodeRanges: readonly MarkdownInlineCodeRange[];
   getStateAt(offset: number): MarkdownState;
@@ -106,9 +98,9 @@ function isMarkdownFenceLanguage(lang: string): boolean {
   return normalized === "md" || normalized === "markdown";
 }
 
-function addZone(zones: UnsafeZone[], start: number, end: number, reason: UnsafeZoneReason): void {
+function addZone(zones: UnsafeZone[], start: number, end: number): void {
   if (end <= start) return;
-  zones.push({ start, end, reason });
+  zones.push({ start, end });
 }
 
 function inlineCodeMarkerLength(raw: string, start: number): number {
@@ -156,39 +148,35 @@ function collectAstUnsafeZones(
     switch (type) {
       case "strong": {
         const marker = raw.startsWith("__", start) ? "__" : "**";
-        addZone(zones, start, Math.min(end, start + marker.length), "marker");
-        addZone(zones, Math.max(start, end - marker.length), end, "marker");
+        addZone(zones, start, Math.min(end, start + marker.length));
+        addZone(zones, Math.max(start, end - marker.length), end);
         addFormattingRange(formattingRanges, start, end, marker);
         break;
       }
       case "emphasis": {
         const marker = raw.startsWith("_", start) ? "_" : "*";
-        addZone(zones, start, Math.min(end, start + marker.length), "marker");
-        addZone(zones, Math.max(start, end - marker.length), end, "marker");
+        addZone(zones, start, Math.min(end, start + marker.length));
+        addZone(zones, Math.max(start, end - marker.length), end);
         addFormattingRange(formattingRanges, start, end, marker);
         break;
       }
       case "delete":
-        addZone(zones, start, Math.min(end, start + 2), "marker");
-        addZone(zones, Math.max(start, end - 2), end, "marker");
+        addZone(zones, start, Math.min(end, start + 2));
+        addZone(zones, Math.max(start, end - 2), end);
         addFormattingRange(formattingRanges, start, end, "~~");
         break;
       case "inlineCode": {
         const len = inlineCodeMarkerLength(raw, start);
         const marker = "`".repeat(len);
-        addZone(zones, start, Math.min(end, start + len), "marker");
-        addZone(zones, Math.max(start, end - len), end, "marker");
+        addZone(zones, start, Math.min(end, start + len));
+        addZone(zones, Math.max(start, end - len), end);
         addInlineCodeRange(inlineCodeRanges, start, end, marker);
         break;
       }
       case "link":
-        addZone(zones, start, end, "link");
-        break;
       case "image":
-        addZone(zones, start, end, "image");
-        break;
       case "html":
-        addZone(zones, start, end, "html");
+        addZone(zones, start, end);
         break;
     }
   }
@@ -252,9 +240,9 @@ function scanCodeFences(raw: string, zones: UnsafeZone[]): CodeFenceRange[] {
     const closeStart = close?.start ?? null;
     const closeEnd = close?.end ?? null;
 
-    addZone(zones, pos, openerEnd, "fence-line");
+    addZone(zones, pos, openerEnd);
     if (closeStart !== null && closeEnd !== null) {
-      addZone(zones, closeStart, closeEnd, "fence-line");
+      addZone(zones, closeStart, closeEnd);
     }
 
     fences.push({
@@ -262,8 +250,6 @@ function scanCodeFences(raw: string, zones: UnsafeZone[]): CodeFenceRange[] {
       openerEnd,
       closeStart,
       end: closeEnd,
-      marker: opener.marker,
-      markerLength: opener.markerLength,
       lang: opener.lang,
     });
 
@@ -320,9 +306,8 @@ function scanBlockquotes(
         } else if (line.endsWith("\n")) {
           lineEnd = end - 1;
         }
-        addZone(zones, pos, contentStart, "marker");
+        addZone(zones, pos, contentStart);
         blockquotes.push({
-          lineStart: pos,
           contentStart,
           lineEnd,
           prefix: match[1],
@@ -379,10 +364,6 @@ function canOpenDelimiter(raw: string, pos: number, delimiter: MarkdownDelimiter
   const after = raw[pos + delimiter.length] ?? "";
   if (!after || /\s/u.test(after)) return false;
   if (/\w/u.test(before)) return false;
-
-  if ((delimiter === "_" || delimiter === "__") && /\w/u.test(before) && /\w/u.test(after)) {
-    return false;
-  }
 
   return true;
 }
@@ -530,7 +511,7 @@ function getMarkdownState(
   }
 
   return {
-    fence: fence ? { markerLength: fence.markerLength, lang: fence.lang } : null,
+    fence: fence ? { lang: fence.lang } : null,
     blockquote: blockquote ? { prefix: blockquote.prefix } : null,
     inlineCode: inlineCodeState,
     formatting: formatting.concat(extraFormatting),
@@ -558,8 +539,6 @@ export function buildMarkdownIndex(raw: string): MarkdownIndex {
   const blockquotes = scanBlockquotes(raw, codeFences, unsafeZones);
 
   unsafeZones.sort((a, b) => a.start - b.start || a.end - b.end);
-  codeFences.sort((a, b) => a.start - b.start || a.openerEnd - b.openerEnd);
-  blockquotes.sort((a, b) => a.lineStart - b.lineStart || a.lineEnd - b.lineEnd);
   formattingRanges.sort((a, b) => a.start - b.start || b.end - a.end);
   inlineCodeRanges.sort((a, b) => a.start - b.start || b.end - a.end);
 
@@ -568,7 +547,6 @@ export function buildMarkdownIndex(raw: string): MarkdownIndex {
   return {
     unsafeZones,
     codeFences,
-    blockquotes,
     formattingRanges,
     inlineCodeRanges,
     getStateAt: (offset) =>

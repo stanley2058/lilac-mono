@@ -20,7 +20,6 @@ type ParagraphRange = {
   start: number;
   end: number;
   directRoot: boolean;
-  hasHtml: boolean;
 };
 
 type MathCandidate = {
@@ -382,7 +381,6 @@ function collectCandidates(markdown: string): MathCandidate[] | null {
       const paragraph: ParagraphRange = {
         ...range,
         directRoot: current.parentType === "root",
-        hasHtml: false,
       };
       const display = paragraph.directRoot ? parseDisplayCandidate(markdown, paragraph) : null;
       if (display) {
