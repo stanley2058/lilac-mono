@@ -503,6 +503,13 @@ function prepareDiscordSendResult(
   return Result.ok(discordRef);
 }
 
+function discordUnavailable(
+  operation: SurfaceOperation,
+  message = "DiscordAdapter not connected",
+): ResultType<never, SurfaceUnavailable> {
+  return Result.err(new SurfaceUnavailable({ platform: "discord", operation, message }));
+}
+
 async function captureDiscordOperation<T>(
   operation: SurfaceOperation,
   effect: () => Promise<T>,
@@ -1132,16 +1139,8 @@ export class DiscordAdapter
   }
 
   async listSessions(opts?: { limit?: number }): Promise<SurfaceOperationResult<SurfaceSession[]>> {
-    const storeResult = this.storeResult();
-    if (storeResult.isErr()) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "list-sessions",
-          message: storeResult.error.message,
-        }),
-      );
-    }
+    const storeResult = this.storeResult("list-sessions");
+    if (storeResult.isErr()) return Result.err(storeResult.error);
     const store = storeResult.value;
     const sessions = store.listSessions(opts?.limit);
     return Result.ok(
@@ -1339,26 +1338,10 @@ export class DiscordAdapter
       if (resume.isErr()) return Result.err(resume.error);
     }
     const cfg = this.cfg;
-    const clientResult = this.clientResult();
-    if (clientResult.isErr()) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "start-output",
-          message: clientResult.error.message,
-        }),
-      );
-    }
+    const clientResult = this.clientResult("start-output");
+    if (clientResult.isErr()) return Result.err(clientResult.error);
     const client = clientResult.value;
-    if (!cfg) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "start-output",
-          message: "DiscordAdapter not connected",
-        }),
-      );
-    }
+    if (!cfg) return discordUnavailable("start-output");
     const markdownTableRender = resolveMarkdownTableRenderOptions(cfg);
     const markdownMathRender = resolveMarkdownMathRenderOptions(cfg);
 
@@ -1399,16 +1382,8 @@ export class DiscordAdapter
   > {
     const refResult = discordSessionRefResult("start-typing", sessionRef);
     if (refResult.isErr()) return Result.err(refResult.error);
-    const clientResult = this.clientResult();
-    if (clientResult.isErr()) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "start-typing",
-          message: clientResult.error.message,
-        }),
-      );
-    }
+    const clientResult = this.clientResult("start-typing");
+    if (clientResult.isErr()) return Result.err(clientResult.error);
     const client = clientResult.value;
     const discordRef = refResult.value;
 
@@ -1519,16 +1494,8 @@ export class DiscordAdapter
     await this.reloadCoreConfigIfNeeded();
 
     const cfg = this.cfg;
-    const clientResult = this.clientResult();
-    if (clientResult.isErr()) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "send-message",
-          message: clientResult.error.message,
-        }),
-      );
-    }
+    const clientResult = this.clientResult("send-message");
+    if (clientResult.isErr()) return Result.err(clientResult.error);
     const client = clientResult.value;
     const markdownTableRender = resolveMarkdownTableRenderOptions(cfg);
     const markdownMathRender = resolveMarkdownMathRenderOptions(cfg);
@@ -1613,14 +1580,10 @@ export class DiscordAdapter
     readonly origin: DiscordRelayOrigin;
     readonly replyToMessageId?: string;
   }): Promise<SurfaceOperationResult<MsgRef>> {
-    const unavailable = (message: string) =>
-      Result.err(
-        new SurfaceUnavailable({ platform: "discord", operation: "send-message", message }),
-      );
     const store = this.store;
     const client = this.client;
     const botUserId = client?.user?.id;
-    if (!store || !client || !botUserId) return unavailable("DiscordAdapter not connected");
+    if (!store || !client || !botUserId) return discordUnavailable("send-message");
 
     const content = this.entityMapper?.rewriteOutgoingText(input.text) ?? input.text;
     if (content.length > DISCORD_RELAY_MAX_MESSAGE_CHARS) {
@@ -1777,17 +1740,7 @@ export class DiscordAdapter
 
     if (!msg) return Result.ok(null);
 
-    const projected = this.toSurfaceMessageFromDiscordMessageResult(msg);
-    if (projected.isErr()) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "read-message",
-          message: projected.error.message,
-        }),
-      );
-    }
-    return Result.ok(projected.value);
+    return this.toSurfaceMessageFromDiscordMessageResult("read-message", msg);
   }
 
   async listMsg(
@@ -1813,16 +1766,8 @@ export class DiscordAdapter
 
     const projected: SurfaceMessage[] = [];
     for (const message of messages) {
-      const result = this.toSurfaceMessageFromDiscordMessageResult(message);
-      if (result.isErr()) {
-        return Result.err(
-          new SurfaceUnavailable({
-            platform: "discord",
-            operation: "list-messages",
-            message: result.error.message,
-          }),
-        );
-      }
+      const result = this.toSurfaceMessageFromDiscordMessageResult("list-messages", message);
+      if (result.isErr()) return Result.err(result.error);
       projected.push(result.value);
     }
     return Result.ok(projected);
@@ -1833,27 +1778,12 @@ export class DiscordAdapter
     if (color.isErr()) return Result.err(color.error);
     const refResult = discordMsgRefResult("edit-message", msgRef);
     if (refResult.isErr()) return Result.err(refResult.error);
-    const clientResult = this.clientResult();
-    if (clientResult.isErr()) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "edit-message",
-          message: clientResult.error.message,
-        }),
-      );
-    }
+    const clientResult = this.clientResult("edit-message");
+    if (clientResult.isErr()) return Result.err(clientResult.error);
     const client = clientResult.value;
     const discordRef = refResult.value;
-    if (!client.user) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "edit-message",
-          message: "Discord client user is unavailable",
-        }),
-      );
-    }
+    if (!client.user)
+      return discordUnavailable("edit-message", "Discord client user is unavailable");
 
     const channelResult = await captureDiscordOperation("edit-message", () =>
       client.channels.fetch(discordRef.channelId),
@@ -1954,16 +1884,8 @@ export class DiscordAdapter
   async deleteMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<void>> {
     const refResult = discordMsgRefResult("delete-message", msgRef);
     if (refResult.isErr()) return Result.err(refResult.error);
-    const clientResult = this.clientResult();
-    if (clientResult.isErr()) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "delete-message",
-          message: clientResult.error.message,
-        }),
-      );
-    }
+    const clientResult = this.clientResult("delete-message");
+    if (clientResult.isErr()) return Result.err(clientResult.error);
     const client = clientResult.value;
     const discordRef = refResult.value;
 
@@ -2010,16 +1932,8 @@ export class DiscordAdapter
 
     const projected: SurfaceMessage[] = [];
     for (const message of messages) {
-      const result = this.toSurfaceMessageFromDiscordMessageResult(message);
-      if (result.isErr()) {
-        return Result.err(
-          new SurfaceUnavailable({
-            platform: "discord",
-            operation: "get-reply-context",
-            message: result.error.message,
-          }),
-        );
-      }
+      const result = this.toSurfaceMessageFromDiscordMessageResult("get-reply-context", message);
+      if (result.isErr()) return Result.err(result.error);
       projected.push(result.value);
     }
     return Result.ok(
@@ -2103,15 +2017,7 @@ export class DiscordAdapter
     const relation = relationResult.value;
     if (!relation) return Result.ok([msgRef]);
     const store = this.store;
-    if (!store) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "plan-merge-block",
-          message: "DiscordAdapter not connected",
-        }),
-      );
-    }
+    if (!store) return discordUnavailable("plan-merge-block");
 
     const list = store.listMessageRelationsBeforeOrAt({
       channelId: relation.channel_id,
@@ -2182,16 +2088,8 @@ export class DiscordAdapter
         }),
       );
     }
-    const clientResult = this.clientResult();
-    if (clientResult.isErr()) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "add-reaction",
-          message: clientResult.error.message,
-        }),
-      );
-    }
+    const clientResult = this.clientResult("add-reaction");
+    if (clientResult.isErr()) return Result.err(clientResult.error);
     const client = clientResult.value;
     const discordRef = refResult.value;
 
@@ -2228,16 +2126,8 @@ export class DiscordAdapter
         }),
       );
     }
-    const clientResult = this.clientResult();
-    if (clientResult.isErr()) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "remove-reaction",
-          message: clientResult.error.message,
-        }),
-      );
-    }
+    const clientResult = this.clientResult("remove-reaction");
+    if (clientResult.isErr()) return Result.err(clientResult.error);
     const client = clientResult.value;
     const discordRef = refResult.value;
 
@@ -2307,16 +2197,8 @@ export class DiscordAdapter
   ): Promise<SurfaceOperationResult<SurfaceReactionDetail[]>> {
     const refResult = discordMsgRefResult("list-reaction-details", msgRef);
     if (refResult.isErr()) return Result.err(refResult.error);
-    const storeResult = this.storeResult();
-    if (storeResult.isErr()) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "list-reaction-details",
-          message: storeResult.error.message,
-        }),
-      );
-    }
+    const storeResult = this.storeResult("list-reaction-details");
+    if (storeResult.isErr()) return Result.err(storeResult.error);
     const discordRef = refResult.value;
     const store = storeResult.value;
 
@@ -2397,15 +2279,7 @@ export class DiscordAdapter
     const cfg = this.cfg;
     const client = this.client;
     const store = this.store;
-    if (!cfg || !client || !store) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "list-session-participants",
-          message: "DiscordAdapter not connected",
-        }),
-      );
-    }
+    if (!cfg || !client || !store) return discordUnavailable("list-session-participants");
 
     const fetched = await captureDiscordOperation("list-session-participants", () =>
       client.channels.fetch(discordRef.channelId),
@@ -2682,16 +2556,8 @@ export class DiscordAdapter
       if (upToResult.isErr()) return Result.err(upToResult.error);
       discordUpToRef = upToResult.value;
     }
-    const storeResult = this.storeResult();
-    if (storeResult.isErr()) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation: "mark-read",
-          message: storeResult.error.message,
-        }),
-      );
-    }
+    const storeResult = this.storeResult("mark-read");
+    if (storeResult.isErr()) return Result.err(storeResult.error);
     const store = storeResult.value;
 
     if (discordUpToRef) {
@@ -2736,14 +2602,14 @@ export class DiscordAdapter
     return Result.ok(undefined);
   }
 
-  private clientResult(): ResultType<Client, DiscordAdapterUnavailable> {
-    if (this.client) return Result.ok(this.client);
-    return Result.err(new DiscordAdapterUnavailable({ message: "DiscordAdapter not connected" }));
+  private clientResult(operation: SurfaceOperation): ResultType<Client, SurfaceUnavailable> {
+    return this.client ? Result.ok(this.client) : discordUnavailable(operation);
   }
 
-  private storeResult(): ResultType<DiscordSurfaceStore, DiscordAdapterUnavailable> {
-    if (this.store) return Result.ok(this.store);
-    return Result.err(new DiscordAdapterUnavailable({ message: "DiscordAdapter not connected" }));
+  private storeResult(
+    operation: SurfaceOperation,
+  ): ResultType<DiscordSurfaceStore, SurfaceUnavailable> {
+    return this.store ? Result.ok(this.store) : discordUnavailable(operation);
   }
 
   private async ensureMessageRelation(
@@ -2763,15 +2629,7 @@ export class DiscordAdapter
     }
 
     const store = this.store;
-    if (!store) {
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: "discord",
-          operation,
-          message: "DiscordAdapter not connected",
-        }),
-      );
-    }
+    if (!store) return discordUnavailable(operation);
 
     const existing = store.getMessageRelation(msgRef.channelId, msgRef.messageId);
     if (existing) return Result.ok(existing);
@@ -4067,13 +3925,12 @@ export class DiscordAdapter
   }
 
   private toSurfaceMessageFromDiscordMessageResult(
+    operation: SurfaceOperation,
     msg: Message,
-  ): ResultType<SurfaceMessage, DiscordAdapterUnavailable> {
+  ): ResultType<SurfaceMessage, SurfaceUnavailable> {
     const cfg = this.cfg;
     const store = this.store;
-    if (!cfg || !store) {
-      return Result.err(new DiscordAdapterUnavailable({ message: "DiscordAdapter not connected" }));
-    }
+    if (!cfg || !store) return discordUnavailable(operation);
 
     const channelId = msg.channelId;
     const guildId = msg.guildId;
