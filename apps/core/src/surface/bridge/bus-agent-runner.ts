@@ -949,7 +949,7 @@ export function persistHeartbeatSurfaceHandoffs(params: {
 /** `joining-input` shares the ID of a request that runs or waits; `unmatched-control` has no target. */
 type FailedIntakeKind = "request" | "joining-input" | "unmatched-control";
 
-const INTAKE_FAILED_TEXT = "Your message could not be stored. Please send it again.";
+const INTAKE_FAILED_TEXT = "I could not process your message. Please send it again.";
 
 export type BusAgentRunnerRequestDelivery = Pick<
   RequestDeliveryCoordinator<

@@ -1314,7 +1314,7 @@ describe("startBusAgentRunner production path", () => {
 });
 
 describe("storage errors at intake", () => {
-  const failureText = "Your message could not be stored. Please send it again.";
+  const failureText = "I could not process your message. Please send it again.";
 
   function failingDelivery(failures: (requestDeliveryId: string, attempt: number) => boolean) {
     const attempts = new Map<string, number>();
