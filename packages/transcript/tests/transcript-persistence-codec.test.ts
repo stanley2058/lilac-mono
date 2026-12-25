@@ -34,10 +34,6 @@ import {
   type StoredMessageV1,
 } from "../src/transcript-persistence-codec";
 import { SqliteTranscriptStore } from "../src/transcript-store";
-import {
-  createTranscriptSchemaMigrationFixture,
-  SUPPORTED_TRANSCRIPT_SCHEMA_STARTS,
-} from "./fixtures/transcript-schema-migration-fixtures";
 
 function expectCatalog(
   catalog: Readonly<
@@ -309,30 +305,6 @@ describe("transcript persistence codecs", () => {
     expect(linked.status).toBe("ok");
     if (linked.status === "ok") expect(linked.value.value.platform).toBe("telegram");
   });
-
-  for (const startVersion of SUPPORTED_TRANSCRIPT_SCHEMA_STARTS) {
-    it(`rejects an independent schema-v${startVersion} fixture with the offline migration command`, async () => {
-      const dir = await fs.mkdtemp(
-        path.join(os.tmpdir(), `lilac-transcript-schema-v${startVersion}-`),
-      );
-      const dbPath = path.join(dir, "transcripts.db");
-      createTranscriptSchemaMigrationFixture(dbPath, startVersion);
-      expect(() => new SqliteTranscriptStore(dbPath)).toThrow(
-        "check out commit f2c90667 (see MIGRATIONS.md), then bun run migrate:blob-storage -- --config /path/to/core-config.yaml --data-dir /path/to/data",
-      );
-      const inspection = new Database(dbPath, { strict: true });
-      try {
-        expect(
-          inspection
-            .query("SELECT version FROM transcript_schema_migrations ORDER BY version")
-            .all(),
-        ).toEqual(Array.from({ length: startVersion }, (_, index) => ({ version: index + 1 })));
-      } finally {
-        inspection.close();
-        await fs.rm(dir, { recursive: true, force: true });
-      }
-    });
-  }
 
   it("validates plain JSON transcript messages once per row read", () => {
     const current = transcriptRowCodecCases.current.input;

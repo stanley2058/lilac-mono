@@ -304,28 +304,3 @@ test("count pruning also removes the requests that a pruned request released", a
     f.store.close();
   }
 });
-
-test("schema 12 migration pins existing native transcripts before the next global prune", async () => {
-  const f = await fixture();
-  f.save("existing");
-  f.save("latest");
-  f.age("existing");
-  f.store.close();
-  const db = new Database(f.path);
-  db.run("DROP TABLE discord_skipped_replies");
-  db.run("DROP TABLE core_native_transcript_refs");
-  db.run("ALTER TABLE core_resources DROP COLUMN image_preview_json");
-  db.run("DELETE FROM transcript_schema_migrations WHERE version>=13");
-  db.close();
-  const upgraded = new SqliteTranscriptStore(f.path);
-  value(
-    upgraded.saveRequestTranscript({
-      requestId: "trigger",
-      requestClient: "discord",
-      sessionId: "discord:channel",
-      messages: [{ role: "user", content: "trigger" }],
-    }),
-  );
-  expect(value(upgraded.getRequestTranscript({ requestId: "existing" }))).not.toBeNull();
-  upgraded.close();
-});

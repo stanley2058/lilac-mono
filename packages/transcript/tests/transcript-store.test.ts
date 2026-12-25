@@ -362,16 +362,6 @@ const SCHEMA_V1_SQL = `
   );
 `;
 
-const DROP_SCHEMA_11_OBJECTS_SQL = `
-  DROP TRIGGER delete_transcript_surface_aliases;
-  DROP INDEX IF EXISTS idx_surface_message_to_request_deleted;
-  ALTER TABLE surface_message_to_request DROP COLUMN deleted_ts;
-  ALTER TABLE core_resources DROP COLUMN image_preview_json;
-  DROP TABLE discord_skipped_replies;
-  DROP TABLE core_native_transcript_refs;
-  DROP TABLE core_native_resource_refs;
-`;
-
 const compactionMeta = { type: "compaction", formatVersion: 1 } as const;
 
 const sessionScope = {
@@ -1454,26 +1444,6 @@ describe("SqliteTranscriptStore", () => {
     expect(raw.query("SELECT message_id FROM surface_message_to_request").all()).toEqual([]);
   });
 
-  it("migrates existing transcript databases with ordinary metadata defaults", async () => {
-    await using temp = await temporaryTranscripts();
-    temp.runRaw(UNVERSIONED_SCHEMA_SQL);
-    temp.runRaw(`INSERT INTO request_transcripts VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [
-      "old",
-      "chan",
-      "discord",
-      1,
-      1,
-      null,
-      "old",
-      SuperJSON.stringify([{ role: "assistant", content: "old" }]),
-    ]);
-
-    const store = temp.openStore();
-    const old = getLatestTranscriptBySession(store, { sessionId: "chan" });
-    expect(old?.requestId).toBe("old");
-    expect(old?.contextMeta).toBeUndefined();
-  });
-
   it("preserves split-output checkpoints until the final mapping is unlinked", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();
@@ -1535,20 +1505,14 @@ describe("SqliteTranscriptStore", () => {
     expect(store.listDiscoveryRecords()[0]?.surfaceRefs).toEqual([]);
   });
 
-  it("migrates schema 10 aliases as live and preserves tombstones across reopen", async () => {
+  it("preserves deleted aliases across reopen", async () => {
     await using temp = await temporaryTranscripts();
     const original = temp.openStore();
     const ref = discordRef("chan", "output");
     resultValue(saveTranscript(original, "request", "chan", assistantReply("answer")));
     linkDiscordOutputs(original, "request", "chan", "output");
+    unlinkSurfaceMessage(original, ref);
     original.close();
-    temp.runRaw(`${DROP_SCHEMA_11_OBJECTS_SQL}
-      DELETE FROM transcript_schema_migrations WHERE version >= 11;`);
-
-    const migrated = temp.openStore();
-    expect(migrated.listSurfaceMessagesForRequest({ requestId: "request" })).toEqual([ref]);
-    unlinkSurfaceMessage(migrated, ref);
-    migrated.close();
     const reopened = temp.openStore();
     expect(reopened.listSurfaceMessagesForRequest({ requestId: "request" })).toEqual([]);
     expect(getTranscriptBySurfaceMessage(reopened, ref)?.requestId).toBe("request");
@@ -1619,71 +1583,6 @@ describe("SqliteTranscriptStore", () => {
     expect(getRequestTranscript(second, { requestId: "empty-prefix" })?.loadedCatalogIds).toEqual(
       [],
     );
-  });
-
-  it("removes legacy session-wide tool authority during migration", async () => {
-    await using temp = await temporaryTranscripts();
-    temp.runRaw(`
-      CREATE TABLE session_loaded_tools (
-        request_client TEXT NOT NULL,
-        session_id TEXT NOT NULL,
-        catalog_id TEXT NOT NULL,
-        selected_ts INTEGER NOT NULL
-      )
-    `);
-    temp.runRaw("INSERT INTO session_loaded_tools VALUES (?, ?, ?, ?)", [
-      "discord",
-      "session",
-      "legacy-tool-id",
-      1,
-    ]);
-
-    temp.openStore().close();
-
-    const rawDb = temp.openRaw();
-    expect(
-      rawDb.query("SELECT name FROM sqlite_master WHERE name = 'session_loaded_tools'").all(),
-    ).toEqual([]);
-  });
-
-  it("transactionally migrates the shipped layout with provider metadata and FK validation", async () => {
-    await using temp = await temporaryTranscripts();
-    temp.runRaw(UNVERSIONED_SCHEMA_SQL);
-    temp.runRaw("INSERT INTO request_transcripts VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
-      "legacy",
-      "sub:legacy:named:audit",
-      "unknown",
-      1,
-      1,
-      "old-model",
-      "old",
-      SuperJSON.stringify([{ role: "assistant", content: "old" }]),
-    ]);
-
-    const store = temp.openStore();
-    expect(getRequestTranscript(store, { requestId: "legacy" })?.providerState).toBeNull();
-    store.close();
-
-    const migrated = temp.openRaw();
-    const version = migrated
-      .query("SELECT MAX(version) AS version FROM transcript_schema_migrations")
-      .get();
-    expect(version).toEqual({ version: 15 });
-    expect(migrated.query("PRAGMA foreign_key_check").all()).toEqual([]);
-    const columns = migrated.query("PRAGMA table_info(request_transcripts)").all() as Array<{
-      name: string;
-    }>;
-    expect(columns.map(({ name }) => name)).toContain("provider_state_json");
-    expect(columns.map(({ name }) => name)).toContain("stable_named_request_client");
-    expect(columns.map(({ name }) => name)).toContain("loaded_catalog_ids_json");
-    expect(
-      migrated
-        .query(
-          `SELECT name FROM sqlite_master
-           WHERE type = 'table' AND name LIKE 'core_primary_claude_%' ORDER BY name`,
-        )
-        .all(),
-    ).toEqual([{ name: "core_primary_claude_attempts" }, { name: "core_primary_claude_bindings" }]);
   });
 
   it("promotes a canonically verified named candidate and rejects a stale revision race", async () => {
@@ -1986,74 +1885,35 @@ describe("SqliteTranscriptStore", () => {
     ).toBeNull();
   });
 
-  it("rejects a schema-v1 database pending the offline blob migration", async () => {
+  it.each([
+    ["an unversioned", UNVERSIONED_SCHEMA_SQL],
+    ["a schema 1", SCHEMA_V1_SQL],
+  ])("refuses %s database without changing it", async (_, schema) => {
     await using temp = await temporaryTranscripts();
-    temp.runRaw(SCHEMA_V1_SQL);
-    const messages = [{ role: "assistant", content: "legacy" }] satisfies StoredMessageV1[];
-    temp.runRaw("INSERT INTO request_transcripts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
-      "legacy-v1",
-      "session",
-      "discord",
-      1,
-      1,
-      null,
-      "legacy",
-      SuperJSON.stringify(messages),
-      null,
-      SuperJSON.stringify({ lastFamily: "ai-sdk", containsCrossFamilyTurns: false }),
-      null,
-    ]);
+    temp.runRaw(schema);
+    const dump = () => {
+      const raw = temp.openRaw();
+      return raw.query("SELECT name, sql FROM sqlite_master ORDER BY name").all();
+    };
+    const before = dump();
 
     expect(() => temp.openStore()).toThrow(
-      "Core transcript schema 1 requires offline blob migration. Run: check out commit f2c90667 (see MIGRATIONS.md), then bun run migrate:blob-storage -- --config /path/to/core-config.yaml --data-dir /path/to/data",
+      /agent-transcripts\.db was written by a Lilac release from before 2026-11-30.*MIGRATIONS\.md/u,
     );
-
-    const migrated = temp.openRaw();
-    expect(
-      migrated.query("SELECT version FROM transcript_schema_migrations ORDER BY version").all(),
-    ).toEqual([{ version: 1 }]);
-    expect(
-      migrated
-        .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'core_%'")
-        .all(),
-    ).not.toContainEqual({ name: "core_primary_lineage_manifests" });
+    expect(dump()).toEqual(before);
   });
 
-  it("rolls back the schema-v1 migration when a transcript is corrupt", async () => {
+  it("refuses a schema 14 database and keeps its transcripts", async () => {
     await using temp = await temporaryTranscripts();
-    temp.runRaw(SCHEMA_V1_SQL);
-    temp.runRaw("INSERT INTO request_transcripts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
-      "corrupt-v1",
-      "session",
-      "discord",
-      1,
-      1,
-      null,
-      null,
-      "not-superjson",
-      null,
-      null,
-      null,
+    const store = temp.openStore();
+    resultValue(saveTranscript(store, "request", "chan", assistantReply("answer")));
+    store.close();
+    temp.runRaw("UPDATE transcript_schema_migrations SET version = 14");
+
+    expect(() => temp.openStore()).toThrow("build-36f8bfddc577-46383573740-1");
+    expect(temp.openRaw().query("SELECT request_id FROM request_transcripts").all()).toEqual([
+      { request_id: "request" },
     ]);
-
-    expect(() => temp.openStore()).toThrow(
-      "Core transcript schema 1 requires offline blob migration. Run: check out commit f2c90667 (see MIGRATIONS.md), then bun run migrate:blob-storage -- --config /path/to/core-config.yaml --data-dir /path/to/data",
-    );
-
-    const rolledBack = temp.openRaw();
-    expect(
-      rolledBack.query("SELECT version FROM transcript_schema_migrations ORDER BY version").all(),
-    ).toEqual([{ version: 1 }]);
-    expect(
-      rolledBack
-        .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'core_owned_blobs'")
-        .all(),
-    ).toEqual([]);
-    expect(
-      rolledBack
-        .query("SELECT name FROM pragma_table_info('request_transcripts') WHERE name = ?")
-        .all("transcript_digest"),
-    ).toEqual([]);
   });
 
   it("keeps the first admitted surface projection and its owned blob immutable", async () => {
@@ -2210,7 +2070,7 @@ describe("SqliteTranscriptStore", () => {
     await using uploaded = await uploadDurableBlob("local read output");
     const { blobStore, blob } = uploaded;
     await using temp = await temporaryTranscripts();
-    let store = temp.openStore();
+    const store = temp.openStore();
 
     resultValue(
       saveTranscript(store, "local-read", "session", [
@@ -2227,13 +2087,6 @@ describe("SqliteTranscriptStore", () => {
         },
       ]),
     );
-    store.close();
-    temp.runRaw(`${DROP_SCHEMA_11_OBJECTS_SQL}
-      DROP TABLE core_agent_run_checkpoint_blobs;
-      DROP TABLE core_transcript_blob_refs;
-      ALTER TABLE core_owned_blobs DROP COLUMN deletion_claim_ts;
-      DELETE FROM transcript_schema_migrations WHERE version >= 8;`);
-    store = temp.openStore();
     expect(store.deleteCoreOwnedBlobIfUnreferenced({ ownerId: blob.objectId })).toBeNull();
 
     const inspection = temp.openRaw();
