@@ -20,6 +20,7 @@ import {
 import type { BlobHandleV1, BlobStore } from "@stanley2058/lilac-blob-storage";
 import {
   SurfaceUnavailable,
+  surfaceRetryAfterMs,
   withSurfaceRequestReadScope,
   type SurfaceAdapter,
   type SurfaceOperationError,
@@ -636,13 +637,10 @@ async function composeSelectedDiscordChain(input: {
             messageId: message.messageId,
           }) satisfies MsgRef,
       );
-    const reactionsByMessageId = await getReactionsByMessageId({
+    const { reactionsByMessageId, unreadMessageIds } = await readReactions({
       adapter: input.adapter,
       refs: unknownUserRefs,
     });
-    if (reactionsByMessageId.isErr())
-      return { status: "return", value: Result.err(reactionsByMessageId.error) } as const;
-    const reactionValues = reactionsByMessageId.value;
     const projectedByMessageId = new Map<string, readonly StoredMessageV1[]>();
     let lineageComplete = Boolean(projectionStore);
     const transcriptSnapshotByMessageId = new Map<string, TranscriptSnapshot>();
@@ -693,7 +691,7 @@ async function composeSelectedDiscordChain(input: {
           message: source,
           isBot: source.authorId === input.botUserId,
           sessionId: input.sessionId,
-          reactions: reactionValues.get(messageId) ?? [],
+          reactions: reactionsByMessageId.get(messageId) ?? [],
           discordUserAliasById: input.discordUserAliasById,
           resourceRegistry: input.resourceRegistry,
         });
@@ -733,6 +731,12 @@ async function composeSelectedDiscordChain(input: {
         if (projections.get(messageId) || !projectionStore) continue;
         const source = messageById.get(messageId)!;
         const segmentMessageIds = projectionSegmentIdsByMessageId.get(messageId) ?? [messageId];
+        // A stored projection never changes, and its digest covers the whole segment. A later
+        // composition stores it once the reactions are known.
+        if (segmentMessageIds.some((id) => unreadMessageIds.has(id))) {
+          lineageComplete = false;
+          continue;
+        }
         const segmentMessages = mergeProjectedSurfaceMessages(
           segmentMessageIds.flatMap((id) => projectedByMessageId.get(id) ?? []),
         );
@@ -751,7 +755,7 @@ async function composeSelectedDiscordChain(input: {
             authorId: source.authorId,
             authorName: source.authorName,
             messageTs: source.ts,
-            reactions: [...(reactionValues.get(messageId) ?? [])],
+            reactions: [...(reactionsByMessageId.get(messageId) ?? [])],
             segmentMessageIds: [...segmentMessageIds],
             segmentDigest,
           },
@@ -1546,13 +1550,13 @@ async function findLastDiscordSessionDividerBefore(params: {
   return Result.ok(null);
 }
 
-async function getReactionsByMessageId(input: {
-  adapter: SurfaceAdapter;
-  refs: readonly MsgRef[];
-}): Promise<SurfaceOperationResult<Map<string, readonly string[]>>> {
-  const out = new Map<string, readonly string[]>();
-  if (input.refs.length === 0) return Result.ok(out);
-
+/** `unreadMessageIds` names the messages whose reactions a later read can still return. */
+async function readReactions(input: { adapter: SurfaceAdapter; refs: readonly MsgRef[] }): Promise<{
+  reactionsByMessageId: ReadonlyMap<string, readonly string[]>;
+  unreadMessageIds: ReadonlySet<string>;
+}> {
+  const reactionsByMessageId = new Map<string, readonly string[]>();
+  const unreadMessageIds = new Set<string>();
   const rows = await mapWithConcurrency({
     items: input.refs,
     concurrency: 8,
@@ -1562,11 +1566,16 @@ async function getReactionsByMessageId(input: {
     },
   });
 
-  for (const row of rows) {
-    out.set(row.messageId, row.reactions.match({ ok: (value) => value, err: () => [] }));
+  for (const { messageId, reactions } of rows) {
+    reactions.match({
+      ok: (value) => void reactionsByMessageId.set(messageId, value),
+      err: (error) => {
+        if (surfaceRetryAfterMs(error) !== null) unreadMessageIds.add(messageId);
+      },
+    });
   }
 
-  return Result.ok(out);
+  return { reactionsByMessageId, unreadMessageIds };
 }
 
 /** The router serves the messages of all channels in order, so one slow channel must not hold it. */
