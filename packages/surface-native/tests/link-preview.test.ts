@@ -1,13 +1,12 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { Result } from "better-result";
+import { readPublicPage, resolveLinkPreview } from "../src/link-preview";
+import { parseLinkPreview } from "../src/link-preview-parser";
 import {
   isPublicLinkAddress,
   linkPreviewUrl,
-  readPublicPage,
-  resolveLinkPreview,
-} from "../src/link-preview";
-import { parseLinkPreview } from "../src/link-preview-parser";
-import { PublicResourceFailure } from "@stanley2058/lilac-utils/public-resource";
+  PublicResourceFailure,
+} from "@stanley2058/lilac-utils/public-resource";
 import { createLinkPreviewParser } from "../src/link-preview-worker-client";
 
 describe("link previews", () => {
