@@ -167,8 +167,6 @@ function adaptWorkflowProgressSubscriptionStopResultToHost(
   adaptToolResultToHost(stopped);
 }
 
-const WORKFLOW_CARD_TEXT_LIMIT = 4_000;
-
 function correlateWorkflowProgressMessageRef(input: {
   readonly registration: RegisteredSurfaceWorkflowProgressRegistration;
   readonly runTargetChannelId: string;
@@ -192,12 +190,6 @@ function correlateWorkflowProgressMessageRef(input: {
     ok: (ref) => ({ kind: "correlated", ref }),
     err: () => ({ kind: "mismatch" }),
   });
-}
-
-function limitContentText(content: WorkflowProgressContent): WorkflowProgressContent {
-  return content.text && content.text.length > WORKFLOW_CARD_TEXT_LIMIT
-    ? { ...content, text: content.text.slice(0, WORKFLOW_CARD_TEXT_LIMIT) }
-    : content;
 }
 
 function workflowProgressRenderSha256(
@@ -1015,14 +1007,14 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
     }
 
     const issued = this.issueActions(runId, view, messageRef, now);
-    const content = limitContentText({
+    const content: WorkflowProgressContent = {
       ...renderWorkflowProgressView({
         view,
         platform,
         actions: toSurfaceActions({ view, actionIds: issued.ids }),
       }),
       workflow: buildWorkflowProgressCard(view),
-    });
+    };
     const renderedSha256 = workflowProgressRenderSha256(content, view.revision.sourceSha256);
     if (messageRef && existing.lastRenderedSha256 === renderedSha256) {
       return Result.ok(messageRef);
