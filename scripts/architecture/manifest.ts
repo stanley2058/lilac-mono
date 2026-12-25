@@ -1004,34 +1004,10 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     ["apps/core/src/tool-server/create-tool-server.ts", "createToolServer.post.<callback@2>@2"],
     ["apps/core/src/tool-server/tools/attachment.ts", "attachmentFailureFromUnknown"],
     ["apps/core/src/tool-server/tools/attachment.ts", "Attachment.callAddFiles"],
-    ["apps/core/src/tool-server/tools/codex.ts", "observeCodexLogin"],
-    ["apps/core/src/tool-server/tools/codex.ts", "Codex.login"],
-    ["apps/core/src/tool-server/tools/codex.ts", "Codex.logout"],
     ["apps/core/src/tool-server/tools/conversation-thread.ts", "conversationThreadFailure"],
-    ["apps/core/src/tool-server/tools/generate.ts", "readImageDataFromPath"],
-    ["apps/core/src/tool-server/tools/generate.ts", "buildVideoGenerationPrompt"],
     ["apps/core/src/tool-server/tools/image-script.ts", "runImageScript"],
-    ["apps/core/src/tool-server/tools/generate.ts", "Generate.callGenerateVideo"],
-    ["apps/core/src/tool-server/tools/mcp.ts", "McpManagement.callAuth"],
-    ["apps/core/src/tool-server/tools/mcp.ts", "McpManagement.reconcileProviders"],
-    ["apps/core/src/tool-server/tools/onboarding.ts", "ensurePlaywrightChromiumInstalled"],
-    ["apps/core/src/tool-server/tools/onboarding.ts", "downloadToFile"],
-    ["apps/core/src/tool-server/tools/onboarding.ts", "fetchGithubLatestRelease"],
+    ["apps/core/src/tool-server/tools/onboarding.ts", "captureUnavailableOperation"],
     ["apps/core/src/tool-server/tools/onboarding.ts", "captureOperation"],
-    [
-      "apps/core/src/tool-server/tools/programmatic-workflow.ts",
-      "ProgrammaticWorkflow.projectScope",
-    ],
-    [
-      "apps/core/src/tool-server/tools/programmatic-workflow.ts",
-      "ProgrammaticWorkflow.callTriggerCreate",
-    ],
-    [
-      "apps/core/src/tool-server/tools/programmatic-workflow.ts",
-      "ProgrammaticWorkflow.callRunTrigger",
-    ],
-    ["apps/core/src/tool-server/tools/skills.ts", "loadSkillsForToolHost"],
-    ["apps/core/src/tool-server/tools/skills.ts", "readSkillForToolHost"],
     ["apps/core/src/tool-server/tools/ssh.ts", "SSH.callRun"],
     ["apps/core/src/tool-server/tools/ssh.ts", "SSH.callProbe"],
     ["apps/core/src/tool-server/tools/surface.ts", "surfaceExternalFailure"],
@@ -5407,7 +5383,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "74c96a465ed3a078f083fb5f9ea274cc7253ecb60f8f4d4036943f549b44815d";
+  "44595ccbe7e3f78a2fc7cf944892e8d8361a4c0628e2c38664a193b39a279b63";
 
 export const architectureManifest = {
   version: 1,

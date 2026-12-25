@@ -101,17 +101,6 @@ export function resolveToolPathForRequestContextResult(params: {
   return Result.ok(resolved);
 }
 
-export function resolveToolPathForRequestContext(
-  params: Parameters<typeof resolveToolPathForRequestContextResult>[0],
-): string {
-  return resolveToolPathForRequestContextResult(params).match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
-}
-
 export function formatToolPathForRequestContext(params: {
   path: string;
   context?: ToolPathRequestContext | undefined;

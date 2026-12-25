@@ -196,19 +196,6 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   {
     identity: {
       module: "packages/fs/src/attachment-utils.ts",
-      exportName: "resolveToolPathForRequestContext.err.<callback>",
-    },
-    category: "result-to-framework",
-    externalApi: {
-      package: "@stanley2058/lilac-core",
-      exportName: "resolveToolPathForRequestContextResult",
-    },
-    direction: "signal-host",
-    reason: "Adapts one typed validation Result to the preserved caller exception contract.",
-  },
-  {
-    identity: {
-      module: "packages/fs/src/attachment-utils.ts",
       exportName: "decodeDataUrl.err.<callback>",
     },
     category: "result-to-framework",

@@ -5,11 +5,10 @@ import {
   decodeDataUrl,
   decodeDataUrlResult,
   RestrictedToolPathError,
-  resolveToolPathForRequestContext,
   resolveToolPathForRequestContextResult,
 } from "../src/attachment-utils";
 describe("attachment utils", () => {
-  it("returns typed restricted-path failures while preserving the throwing API", () => {
+  it("returns typed restricted-path failures", () => {
     const params = {
       cwd: "/tmp",
       inputPath: "~/secret",
@@ -18,7 +17,6 @@ describe("attachment utils", () => {
     const resolved = resolveToolPathForRequestContextResult(params);
     expect(resolved.status).toBe("error");
     if (resolved.status === "error") expect(RestrictedToolPathError.is(resolved.error)).toBeTrue();
-    expect(() => resolveToolPathForRequestContext(params)).toThrow(RestrictedToolPathError);
   });
 
   it("returns a typed malformed data URL failure while preserving decoded bytes", () => {

@@ -9,7 +9,11 @@ import {
   DefinedServerTool,
   defineServerTool,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
-import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
+import {
+  captureToolOperation,
+  captureToolPromise,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import {
   MCP_CONFIG_VERSION,
@@ -38,11 +42,7 @@ const optionalServerIdInputSchema = z.strictObject({
     .describe("Configured MCP server ID; omit for all servers."),
 });
 
-function captureMcpFailure(cause: unknown): { readonly cause: Error | Panic } {
-  if (Panic.is(cause)) return { cause };
-  if (cause instanceof Error) return { cause };
-  return { cause: new Error(String(cause), { cause }) };
-}
+const MCP_FAILURE_FALLBACK = "MCP operation failed";
 
 const [stdioServerInputSchema, httpServerInputSchema] = mcpServerInputSchemaV1.options;
 const mcpAddInputSchema = z.discriminatedUnion("transport", [
@@ -317,24 +317,20 @@ export class McpManagement extends DefinedServerTool {
       );
     }
     return (
-      await Result.tryPromise({
-        try: () => this.params.providers.startAuthorization(serverId),
-        catch: captureMcpFailure,
+      await captureToolPromise({
+        run: () => this.params.providers.startAuthorization(serverId),
+        fallback: MCP_FAILURE_FALLBACK,
+        mapError: (cause) => mcpFailure("unavailable", cause.message),
       })
-    )
-      .mapError(({ cause }) => {
-        if (Panic.is(cause)) return preserveToolPanic(cause);
-        return mcpFailure("unavailable", cause.message);
-      })
-      .map((result) =>
-        result.status === "authorized"
-          ? { status: result.status }
-          : {
-              status: result.status,
-              authorizationUrl: result.authorizationUrl,
-              callbackUrl: result.callbackUrl,
-            },
-      );
+    ).map((result) =>
+      result.status === "authorized"
+        ? { status: result.status }
+        : {
+            status: result.status,
+            authorizationUrl: result.authorizationUrl,
+            callbackUrl: result.callbackUrl,
+          },
+    );
   }
 
   private async callReload({
@@ -369,12 +365,10 @@ export class McpManagement extends DefinedServerTool {
   private reconcileProviders(
     config: Parameters<McpManagementProviders["reconcile"]>[0],
   ): ResultType<void, ServerToolFailure> {
-    return Result.try({
-      try: () => this.params.providers.reconcile(config),
-      catch: captureMcpFailure,
-    }).mapError(({ cause }) => {
-      if (Panic.is(cause)) return preserveToolPanic(cause);
-      return mcpFailure("unavailable", cause.message);
+    return captureToolOperation({
+      run: () => this.params.providers.reconcile(config),
+      fallback: MCP_FAILURE_FALLBACK,
+      mapError: (cause) => mcpFailure("unavailable", cause.message),
     });
   }
 

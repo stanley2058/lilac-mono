@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Fzf } from "fzf";
-import { Panic, Result, type Result as ResultType } from "better-result";
+import { Result, type Result as ResultType } from "better-result";
 import {
   serverToolFailure,
   type ServerToolFailure,
@@ -14,12 +14,13 @@ import {
 
 import {
   discoverSkills,
+  errorCode,
   parseSkillMarkdownResult,
   skillAvailableOn,
   type DiscoveredSkill,
   env,
 } from "@stanley2058/lilac-utils";
-import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
+import { captureToolPromise } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { requestInvocationCwd } from "../request-invocation-cwd";
 
 function skillDiscoveryCwd(opts: ServerToolCallOptions | undefined): string {
@@ -105,18 +106,11 @@ async function loadSkillsForToolHost(
   const cwd = skillDiscoveryCwd(opts);
   return Result.gen(async function* () {
     const discovered = yield* Result.await(
-      Result.tryPromise({
-        try: () => discoverSkills({ workspaceRoot: cwd, dataDir: env.dataDir }),
-        catch: (cause) => ({ cause }),
-      }).then((result) =>
-        result.mapError(({ cause }) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          return skillsFailure(
-            "unavailable",
-            cause instanceof Error ? cause.message : "Skill discovery failed",
-          );
-        }),
-      ),
+      captureToolPromise({
+        run: () => discoverSkills({ workspaceRoot: cwd, dataDir: env.dataDir }),
+        fallback: "Skill discovery failed",
+        mapError: (cause) => skillsFailure("unavailable", cause.message),
+      }),
     );
     const requestClient = opts?.context?.requestClient;
     return Result.ok({
@@ -136,23 +130,12 @@ async function readSkillForToolHost(
     const { skills } = yield* Result.await(loadSkillsForToolHost(opts));
     const found = yield* requireSkillByName(skills, input.name);
     const raw = yield* Result.await(
-      Result.tryPromise({
-        try: () => Bun.file(found.location).text(),
-        catch: (cause) => ({ cause }),
-      }).then((result) =>
-        result.mapError(({ cause }) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          return skillsFailure(
-            typeof cause === "object" &&
-              cause !== null &&
-              "code" in cause &&
-              cause.code === "ENOENT"
-              ? "not_found"
-              : "unavailable",
-            cause instanceof Error ? cause.message : "Skill could not be read",
-          );
-        }),
-      ),
+      captureToolPromise({
+        run: () => Bun.file(found.location).text(),
+        fallback: "Skill could not be read",
+        mapError: (cause) =>
+          skillsFailure(errorCode(cause) === "ENOENT" ? "not_found" : "unavailable", cause.message),
+      }),
     );
     const parsed = yield* parseSkillMarkdownResult(raw).mapError((error) =>
       skillsFailure("unavailable", error.message),

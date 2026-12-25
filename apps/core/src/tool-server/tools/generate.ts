@@ -1,5 +1,5 @@
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import { env, errorMessage, getModelProviders } from "@stanley2058/lilac-utils";
+import { env, errorCode, errorMessage, getModelProviders } from "@stanley2058/lilac-utils";
 import {
   DefinedServerTool,
   defineServerTool,
@@ -12,27 +12,11 @@ import {
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
 import { Panic, Result, type Result as ResultType } from "better-result";
-import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
+import {
+  captureToolPromise,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
-function settleCapturedError<T, E>(
-  result: ResultType<T, { readonly cause: Error | Panic }>,
-  resolve: (cause: Error | Panic) => E,
-): ResultType<T, E> {
-  return result.mapError(({ cause }) => resolve(cause));
-}
-
-async function settleCapturedPromise<T, E>(
-  result: Promise<ResultType<T, { readonly cause: Error | Panic }>>,
-  resolve: (cause: Error | Panic) => E,
-): Promise<ResultType<T, E>> {
-  return settleCapturedError(await result, resolve);
-}
-
-function captureGenerateFailure(cause: unknown): { readonly cause: Error | Panic } {
-  if (Panic.is(cause)) return { cause };
-  if (cause instanceof Error) return { cause };
-  return { cause: new Error("Unknown image generation failure", { cause }) };
-}
 import { experimental_generateVideo as generateVideo, type GenerateVideoPrompt } from "ai";
 import { fileTypeFromBuffer } from "file-type";
 import fs from "node:fs/promises";
@@ -48,8 +32,10 @@ import {
   formatToolPathForRequestContext,
   inferExtensionFromMimeType,
   inferMimeTypeFromFilename,
-  resolveToolPathForRequestContext,
+  resolveToolPathForRequestContextResult,
 } from "@stanley2058/lilac-fs/attachment-utils";
+
+const GENERATE_FAILURE_FALLBACK = "Unknown image generation failure";
 
 function generateFailure(kind: ServerToolFailure["kind"], message: string): ServerToolFailure {
   return serverToolFailure({
@@ -185,34 +171,20 @@ async function readImageDataFromPath(
   path: string,
   displayPath = path,
 ): Promise<ResultType<Buffer, ServerToolFailure>> {
-  const read = await settleCapturedPromise(
-    Result.tryPromise({
-      try: () => fs.readFile(path),
-      catch: captureGenerateFailure,
-    }),
-    (cause) => {
-      if (Panic.is(cause)) return preserveToolPanic(cause);
-      return generateFailure(
-        typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOENT"
-          ? "not_found"
-          : "unavailable",
-        errorMessage(cause),
-      );
-    },
-  );
+  const read = await captureToolPromise({
+    run: () => fs.readFile(path),
+    fallback: GENERATE_FAILURE_FALLBACK,
+    mapError: (cause) =>
+      generateFailure(errorCode(cause) === "ENOENT" ? "not_found" : "unavailable", cause.message),
+  });
   return Result.gen(async function* () {
     const bytes = yield* read;
     const typeFromBytes = yield* Result.await(
-      settleCapturedPromise(
-        Result.tryPromise({
-          try: () => fileTypeFromBuffer(bytes),
-          catch: captureGenerateFailure,
-        }),
-        (cause) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          return generateFailure("unavailable", errorMessage(cause));
-        },
-      ),
+      captureToolPromise({
+        run: () => fileTypeFromBuffer(bytes),
+        fallback: GENERATE_FAILURE_FALLBACK,
+        mapError: (cause) => generateFailure("unavailable", cause.message),
+      }),
     );
 
     if (typeFromBytes?.mime?.startsWith("image/")) {
@@ -243,21 +215,11 @@ export async function buildVideoGenerationPrompt(
   }
 
   return Result.gen(async function* () {
-    const resolvedImage = yield* settleCapturedError(
-      Result.try({
-        try: () =>
-          resolveToolPathForRequestContext({
-            cwd,
-            inputPath: input.inputImage!,
-            context,
-          }),
-        catch: captureGenerateFailure,
-      }),
-      (cause) => {
-        if (Panic.is(cause)) return preserveToolPanic(cause);
-        return generateFailure("denied", errorMessage(cause));
-      },
-    );
+    const resolvedImage = yield* resolveToolPathForRequestContextResult({
+      cwd,
+      inputPath: input.inputImage!,
+      context,
+    }).mapError((error) => generateFailure("denied", error.message));
     const image = yield* Result.await(
       readImageDataFromPath(
         resolvedImage,
@@ -350,21 +312,11 @@ export class Generate extends DefinedServerTool {
         yield* validateGrokVideoInput(payload);
 
         const cwd = opts?.context?.cwd ?? process.cwd();
-        const resolvedTarget = yield* settleCapturedError(
-          Result.try({
-            try: () =>
-              resolveToolPathForRequestContext({
-                cwd,
-                inputPath: payload.path,
-                context: opts?.context,
-              }),
-            catch: captureGenerateFailure,
-          }),
-          (cause) => {
-            if (Panic.is(cause)) return preserveToolPanic(cause);
-            return generateFailure("denied", errorMessage(cause));
-          },
-        );
+        const resolvedTarget = yield* resolveToolPathForRequestContextResult({
+          cwd,
+          inputPath: payload.path,
+          context: opts?.context,
+        }).mapError((error) => generateFailure("denied", error.message));
 
         const prompt = yield* Result.await(
           buildVideoGenerationPrompt(
@@ -378,27 +330,20 @@ export class Generate extends DefinedServerTool {
         );
 
         const res = yield* Result.await(
-          settleCapturedPromise(
-            Result.tryPromise({
-              try: () =>
-                generateVideo({
-                  model,
-                  prompt,
-                  abortSignal: opts?.signal,
-                  aspectRatio: payload.aspectRatio as `${number}:${number}` | undefined,
-                  resolution: payload.resolution as `${number}x${number}` | undefined,
-                  duration: payload.duration,
-                }),
-              catch: captureGenerateFailure,
-            }),
-            (cause) => {
-              if (Panic.is(cause)) return preserveToolPanic(cause);
-              return generateFailure(
-                opts?.signal?.aborted ? "cancelled" : "unavailable",
-                errorMessage(cause),
-              );
-            },
-          ),
+          captureToolPromise({
+            run: () =>
+              generateVideo({
+                model,
+                prompt,
+                abortSignal: opts?.signal,
+                aspectRatio: payload.aspectRatio as `${number}:${number}` | undefined,
+                resolution: payload.resolution as `${number}x${number}` | undefined,
+                duration: payload.duration,
+              }),
+            fallback: GENERATE_FAILURE_FALLBACK,
+            mapError: (cause) =>
+              generateFailure(opts?.signal?.aborted ? "cancelled" : "unavailable", cause.message),
+          }),
         );
 
         const video = res.video;
@@ -407,16 +352,11 @@ export class Generate extends DefinedServerTool {
         const targetWithExt =
           originalExt.length > 0 ? resolvedTarget : `${resolvedTarget}${inferredExt}`;
         yield* Result.await(
-          settleCapturedPromise(
-            Result.tryPromise({
-              try: () => fs.mkdir(dirname(targetWithExt), { recursive: true }),
-              catch: captureGenerateFailure,
-            }),
-            (cause) => {
-              if (Panic.is(cause)) return preserveToolPanic(cause);
-              return generateFailure("unavailable", errorMessage(cause));
-            },
-          ),
+          captureToolPromise({
+            run: () => fs.mkdir(dirname(targetWithExt), { recursive: true }),
+            fallback: GENERATE_FAILURE_FALLBACK,
+            mapError: (cause) => generateFailure("unavailable", cause.message),
+          }),
         );
         const outPath = yield* Result.await(
           writeFileWithUniqueName(targetWithExt, video.uint8Array),

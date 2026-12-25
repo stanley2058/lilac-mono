@@ -272,6 +272,18 @@ const allInputSchema = z.object({
     .describe("Exit the process at the end so the supervisor restarts it (default: false)."),
 });
 
+function captureUnavailableOperation<T>(
+  operation: () => Promise<T>,
+): Promise<ResultType<T, ServerToolFailure>> {
+  return settleCapturedPromise(
+    Result.tryPromise({ try: operation, catch: captureOnboardingFailure }),
+    ({ cause }) => {
+      if (Panic.is(cause)) return preserveToolPanic(cause);
+      return onboardingFailure("unavailable", errorMessage(cause));
+    },
+  );
+}
+
 async function pathExecutable(p: string): Promise<boolean> {
   const attempt = await Result.tryPromise({
     try: async () => {
@@ -350,18 +362,10 @@ async function ensurePlaywrightChromiumInstalled(options: {
     );
   }
 
-  const installed = await settleCapturedPromise(
-    Result.tryPromise({
-      try: () =>
-        options.withDeps
-          ? $`bunx playwright install chromium --with-deps`.then(() => undefined)
-          : $`bunx playwright install chromium`.then(() => undefined),
-      catch: captureOnboardingFailure,
-    }),
-    ({ cause }) => {
-      if (Panic.is(cause)) return preserveToolPanic(cause);
-      return onboardingFailure("unavailable", errorMessage(cause));
-    },
+  const installed = await captureUnavailableOperation(() =>
+    options.withDeps
+      ? $`bunx playwright install chromium --with-deps`.then(() => undefined)
+      : $`bunx playwright install chromium`.then(() => undefined),
   );
   const installFailure = installed.match({
     ok: () => undefined,
@@ -555,34 +559,14 @@ async function downloadToFile(
   filePath: string,
 ): Promise<ResultType<void, ServerToolFailure>> {
   return Result.gen(async function* () {
-    const res = yield* Result.await(
-      settleCapturedPromise(
-        Result.tryPromise({
-          try: () => fetch(url),
-          catch: captureOnboardingFailure,
-        }),
-        ({ cause }) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          return onboardingFailure("unavailable", errorMessage(cause));
-        },
-      ),
-    );
+    const res = yield* Result.await(captureUnavailableOperation(() => fetch(url)));
     if (!res.ok) {
       return Result.err(
         onboardingFailure("unavailable", `Download failed (${res.status}): ${url}`),
       );
     }
     yield* Result.await(
-      settleCapturedPromise(
-        Result.tryPromise({
-          try: () => Bun.write(filePath, res).then(() => undefined),
-          catch: captureOnboardingFailure,
-        }),
-        ({ cause }) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          return onboardingFailure("unavailable", errorMessage(cause));
-        },
-      ),
+      captureUnavailableOperation(() => Bun.write(filePath, res).then(() => undefined)),
     );
     return Result.ok(undefined);
   });
@@ -660,15 +644,8 @@ async function fetchGithubLatestRelease(
 ): Promise<ResultType<GithubRelease, ServerToolFailure>> {
   return Result.gen(async function* () {
     const res = yield* Result.await(
-      settleCapturedPromise(
-        Result.tryPromise({
-          try: () => fetch(`https://api.github.com/repos/${repo}/releases/latest`),
-          catch: captureOnboardingFailure,
-        }),
-        ({ cause }) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          return onboardingFailure("unavailable", errorMessage(cause));
-        },
+      captureUnavailableOperation(() =>
+        fetch(`https://api.github.com/repos/${repo}/releases/latest`),
       ),
     );
     if (!res.ok) {
@@ -680,16 +657,7 @@ async function fetchGithubLatestRelease(
       );
     }
     const raw = yield* Result.await(
-      settleCapturedPromise(
-        Result.tryPromise({
-          try: async () => (await res.json()) as unknown,
-          catch: captureOnboardingFailure,
-        }),
-        ({ cause }) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          return onboardingFailure("unavailable", errorMessage(cause));
-        },
-      ),
+      captureUnavailableOperation(async () => (await res.json()) as unknown),
     );
     return decodeGithubReleaseResponse(raw).match<
       () => ResultType<GithubRelease, ServerToolFailure>

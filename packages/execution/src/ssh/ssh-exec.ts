@@ -15,8 +15,6 @@ import {
 import {
   buildSshArgs,
   buildSshChildEnv,
-  captureSshOperation,
-  captureSshPromise,
   killProcessGroupBestEffort,
   observeBestEffortProcessCleanup,
 } from "./ssh-command";
@@ -25,7 +23,11 @@ import {
   captureRuntimeError,
   projectCapturedRuntimeError,
 } from "@stanley2058/lilac-utils/runtime-error-format";
-import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
+import {
+  captureToolOperation,
+  captureToolPromise,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const logger = createLogger({ module: "ssh-exec" });
 
@@ -123,7 +125,7 @@ type SshOverflowCleanupOutcome = {
 function acquireStreamReader(
   stream: ReadableStream<Uint8Array>,
 ): ResultType<ReadableStreamDefaultReader<Uint8Array>, SshStreamReadError> {
-  return captureSshOperation({
+  return captureToolOperation({
     run: () => stream.getReader(),
     fallback: "Opaque SSH stream reader acquisition failure",
     mapError: (cause) =>
@@ -139,7 +141,7 @@ function acquireStreamReader(
 function readStreamChunk(
   reader: ReadableStreamDefaultReader<Uint8Array>,
 ): Promise<ResultType<SshStreamReadChunk, SshStreamReadError>> {
-  return captureSshPromise({
+  return captureToolPromise({
     run: () => reader.read(),
     fallback: "Opaque SSH stream read failure",
     mapError: (cause) =>
@@ -155,7 +157,7 @@ function readStreamChunk(
 function releaseStreamReader(
   reader: ReadableStreamDefaultReader<Uint8Array>,
 ): ResultType<void, SshStreamCleanupError> {
-  return captureSshOperation({
+  return captureToolOperation({
     run: () => reader.releaseLock(),
     fallback: "Opaque SSH stream reader release failure",
     mapError: (cause) =>
@@ -168,7 +170,7 @@ function releaseStreamReader(
 }
 
 function cancelStreamReader(reader: ReadableStreamDefaultReader<Uint8Array>): void {
-  void captureSshPromise({
+  void captureToolPromise({
     run: () => reader.cancel(),
     fallback: "Opaque SSH stream reader cancellation failure",
     mapError: (cause) =>
@@ -187,7 +189,7 @@ function cancelStreamReader(reader: ReadableStreamDefaultReader<Uint8Array>): vo
 }
 
 function reportStreamActivity(onActivity: () => void): ResultType<void, SshStreamReadError> {
-  return captureSshOperation({
+  return captureToolOperation({
     run: onActivity,
     fallback: "Opaque SSH output activity callback failure",
     mapError: (cause) =>
@@ -203,7 +205,7 @@ function reportStreamActivity(onActivity: () => void): ResultType<void, SshStrea
 function readResponseBody(
   body: XMLHttpRequestBodyInit,
 ): Promise<ResultType<Buffer, SshStreamReadError>> {
-  return captureSshPromise({
+  return captureToolPromise({
     run: async () => Buffer.from(await new Response(body).arrayBuffer()),
     fallback: "Opaque SSH output body read failure",
     mapError: (cause) =>
@@ -219,7 +221,7 @@ function readResponseBody(
 function openOverflowSink(
   target: string,
 ): Promise<ResultType<BufferedFileSink, SshOverflowOperationError>> {
-  return captureSshPromise({
+  return captureToolPromise({
     run: () => BufferedFileSink.open(target, { flags: "wx", mode: 0o600 }),
     fallback: "Opaque SSH overflow output open failure",
     mapError: (cause) =>
@@ -235,7 +237,7 @@ function writeOverflowSink(
   sink: BufferedFileSink,
   chunk: Uint8Array,
 ): Promise<ResultType<void, SshOverflowOperationError>> {
-  return captureSshPromise({
+  return captureToolPromise({
     run: () => sink.write(chunk),
     fallback: "Opaque SSH overflow output write failure",
     mapError: (cause) =>
@@ -250,7 +252,7 @@ function writeOverflowSink(
 function closeOverflowSink(
   sink: BufferedFileSink,
 ): Promise<ResultType<void, SshOverflowOperationError>> {
-  return captureSshPromise({
+  return captureToolPromise({
     run: () => sink.close(),
     fallback: "Opaque SSH overflow output close failure",
     mapError: (cause) =>
@@ -265,7 +267,7 @@ function closeOverflowSink(
 function abortOverflowSink(
   sink: BufferedFileSink,
 ): Promise<ResultType<void, SshOverflowOperationError>> {
-  return captureSshPromise({
+  return captureToolPromise({
     run: () => sink.abort(),
     fallback: "Opaque SSH overflow output abort failure",
     mapError: (cause) =>
@@ -278,7 +280,7 @@ function abortOverflowSink(
 }
 
 function removeOverflowFile(target: string): Promise<ResultType<void, SshOverflowOperationError>> {
-  return captureSshPromise({
+  return captureToolPromise({
     run: () => fs.rm(target, { force: true }),
     fallback: "Opaque SSH overflow output removal failure",
     mapError: (cause) =>
@@ -691,7 +693,7 @@ exit "$CODE"
 }
 
 function waitForSshExit(exit: Promise<number>): Promise<ResultType<number, SshExitWaitError>> {
-  return captureSshPromise({
+  return captureToolPromise({
     run: () => exit,
     fallback: "Opaque SSH subprocess exit wait failure",
     mapError: (cause) =>
@@ -896,7 +898,7 @@ function remoteJobInvocation(
 function closeJobStdin(child: ReturnType<typeof Bun.spawn> | null): void {
   const stdin = child?.stdin;
   if (!stdin || typeof stdin === "number") return;
-  const closed = captureSshOperation({
+  const closed = captureToolOperation({
     run: () => {
       void stdin.end();
     },
@@ -928,7 +930,7 @@ function writeJobRequest(
       }),
     );
   }
-  return captureSshOperation({
+  return captureToolOperation({
     run: () => {
       void stdin.write(text);
       void stdin.flush();
