@@ -785,194 +785,70 @@ describe("Discord request composition failure policy", () => {
 });
 
 describe("Discord context text command", () => {
-  const config = routingConfig();
+  const report = { text: "snapshot report", accentColor: 0x5865f2 };
 
   it("reports a snapshot at rest without publishing an agent request", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-    const message: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "channel", messageId: "context" },
-      session: { platform: "discord", channelId: "channel" },
-      userId: "user",
-      userName: "User",
+    const message = discordMessage("channel", "context", {
       text: "!context ignored trailing text",
-      ts: Date.now(),
-      raw: { discord: { isChat: true } },
-    };
-    const adapter = new FakeAdapter({ "channel:context": message });
+    });
+    const adapter = new FakeAdapter(messagesByRef([message]));
     const sendMsg = spyOn(adapter, "sendMsg");
     const reports: Array<readonly { role: string; content: unknown }[]> = [];
-    const router = await startBusRequestRouter({
+    const { received, publishMessage, stop } = await startRouting({
+      messages: [message],
       adapter,
-      bus,
-      subscriptionId: "context-rest-router-test",
-      config,
       contextReport: async (request) => {
         reports.push([...request.messages]);
-        return Result.ok({ text: "snapshot report", accentColor: 0x5865f2 });
-      },
-    });
-    const requests: unknown[] = [];
-    const requestSub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      { mode: "fanout", subscriptionId: "context-rest-requests", consumerId: "test" },
-      async (request) => {
-        requests.push(request);
-        return Result.ok(undefined);
-      },
-    );
-
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: "channel",
-      messageId: "context",
-      userId: "user",
-      userName: "User",
-      text: message.text,
-      ts: message.ts,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: false,
-          replyToBot: false,
-          botUserId: "bot",
-        },
+        return Result.ok(report);
       },
     });
 
-    expect(requests).toHaveLength(0);
+    await publishMessage("context", { botUserId: "bot" });
+
+    expect(received).toHaveLength(0);
     expect(reports).toHaveLength(1);
     expect(collectUserText(reports[0] as ModelMessage[])).toContain("!context");
-    expect(sendMsg).toHaveBeenCalledWith(
-      message.session,
-      { text: "snapshot report", accentColor: 0x5865f2 },
-      { replyTo: message.ref, silent: true },
-    );
+    expect(sendMsg).toHaveBeenCalledWith(message.session, report, {
+      replyTo: message.ref,
+      silent: true,
+    });
 
     sendMsg.mockRestore();
-    await requestSub.stop();
-    await router.stop();
-    await bus.close();
+    await stop();
   });
 
   it("queues the command as a follow-up when the session has an active request", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-    const message: SurfaceMessage = {
-      ref: { platform: "discord", channelId: "channel", messageId: "context" },
-      session: { platform: "discord", channelId: "channel" },
-      userId: "user",
-      userName: "User",
-      text: "!context",
-      ts: Date.now(),
-      raw: { discord: { isChat: true } },
-    };
-    const adapter = new FakeAdapter({ "channel:context": message });
-    let deliveryAttempts = 0;
     let reportCount = 0;
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "context-active-router-test",
-      config,
-      requestDelivery: {
-        prepareAndPublish: async ({ envelope }) => {
-          deliveryAttempts += 1;
-          if (deliveryAttempts === 1) {
-            return Result.err(
-              new DiscordRequestDeliveryFailed({
-                message: "Injected context follow-up delivery failure",
-              }),
-            );
-          }
-          return (
-            await bus.publish(lilacEventTypes.CmdRequestMessage, envelope.data, {
-              headers: envelope.headers,
-            })
-          )
-            .map(() => undefined)
-            .mapError(
-              (cause) =>
-                new DiscordRequestDeliveryFailed({
-                  cause,
-                  message: "Test request publication failed",
-                }),
-            );
-        },
-      },
+    const { raw, bus, received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage("channel", "context", { text: "!context" })],
       contextReport: async () => {
         reportCount += 1;
-        return Result.ok({ text: "snapshot report", accentColor: 0x5865f2 });
+        return Result.ok(report);
       },
     });
-    const requests: Array<DecodedLilacMessageForTopic<"cmd.request">> = [];
-    const requestSub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      { mode: "fanout", subscriptionId: "context-active-requests", consumerId: "test" },
-      async (request) => {
-        requests.push(request);
-        return Result.ok(undefined);
-      },
-    );
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: Date.now() },
-      {
-        headers: {
-          request_id: "discord:channel:active",
-          session_id: "channel",
-          request_client: "discord",
-        },
-      },
-    );
+    const adapterDispositions = () =>
+      raw.deliveryActions
+        .filter(({ topic }) => topic === "evt.adapter")
+        .map(({ action }) => action.disposition);
+    await publishLifecycle(bus, "running", "discord:channel:active", "channel");
 
-    const eventData = {
-      platform: "discord",
-      channelId: "channel",
-      messageId: "context",
-      userId: "user",
-      userName: "User",
-      text: message.text,
-      ts: message.ts,
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: false,
-          replyToBot: false,
-          botUserId: "bot",
-        },
-      },
-    } as const;
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, eventData);
+    raw.failNextPublicationTo("cmd.request", new Error("context follow-up publication failed"));
+    await publishMessage("context", { botUserId: "bot" });
 
-    expect(requests).toHaveLength(0);
+    expect(received).toHaveLength(0);
     expect(reportCount).toBe(0);
-    expect(
-      raw.deliveryActions
-        .filter(({ topic }) => topic === "evt.adapter")
-        .map(({ action }) => action.disposition)
-        .at(-1),
-    ).toBe("park-pending");
+    expect(adapterDispositions()).toEqual(["park-pending"]);
 
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, eventData);
+    await publishMessage("context", { botUserId: "bot" });
 
-    expect(requests).toHaveLength(1);
+    expect(received).toHaveLength(1);
     expect(reportCount).toBe(1);
-    expect(requests[0]?.headers?.request_id).toBe("discord:channel:active");
-    expect(requests[0]?.data.queue).toBe("followUp");
-    expect(collectUserText(requests[0]?.data.messages ?? [])).toContain("!context");
-    expect(
-      raw.deliveryActions
-        .filter(({ topic }) => topic === "evt.adapter")
-        .map(({ action }) => action.disposition)
-        .slice(-2),
-    ).toEqual(["park-pending", "commit"]);
+    expect(received[0].headers?.request_id).toBe("discord:channel:active");
+    expect(received[0].data.queue).toBe("followUp");
+    expect(collectUserText(received[0].data.messages)).toContain("!context");
+    expect(adapterDispositions()).toEqual(["park-pending", "commit"]);
 
-    await requestSub.stop();
-    await router.stop();
-    await bus.close();
+    await stop();
   });
 });
 
@@ -1606,57 +1482,34 @@ describe("startBusRequestRouter", () => {
 
   it("commits ignored, suppressed, and successful adapter routes and parks publication failure", async () => {
     const sessionId = "adapter-delivery";
-    const messages: Record<string, SurfaceMessage> = {
-      [`${sessionId}:success`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: "success" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "user",
-        text: "hello",
-        ts: 1,
-        raw: { reference: {} },
-      },
-      [`${sessionId}:failure`]: {
-        ref: { platform: "discord", channelId: sessionId, messageId: "failure" },
-        session: { platform: "discord", channelId: sessionId },
-        userId: "user",
-        text: "again",
-        ts: 2,
-        raw: { reference: {} },
-      },
-    };
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-    const router = await startBusRequestRouter({
-      adapter: new FakeAdapter(messages),
-      bus,
-      subscriptionId: "router-adapter-delivery",
-      config: parseCoreConfigV1ToUniversal({}),
+    const { raw, bus, publishMessage, stop } = await startRouting({
+      messages: ["suppressed", "success", "failure"].map((messageId) =>
+        discordMessage(sessionId, messageId, { text: messageId }),
+      ),
       shouldSuppressAdapterEvent: async ({ evt }) => ({ suppress: evt.messageId === "suppressed" }),
     });
-    const adapterEvent = (messageId: string) => ({
-      platform: "discord" as const,
-      channelId: sessionId,
-      messageId,
-      userId: "user",
-      text: messageId,
-      ts: Date.now(),
-      raw: {
-        discord: { isDMBased: true, mentionsBot: false, replyToBot: false, botUserId: "bot" },
-      },
-    });
+    const flags = { isDMBased: true, botUserId: "bot" };
 
-    await bus.publish(lilacEventTypes.EvtAdapterMessageUpdated, adapterEvent("ignored"));
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, adapterEvent("suppressed"));
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, adapterEvent("success"));
+    await bus.publish(lilacEventTypes.EvtAdapterMessageUpdated, {
+      platform: "discord",
+      channelId: sessionId,
+      messageId: "ignored",
+      userId: "user",
+      text: "ignored",
+      ts: Date.now(),
+      raw: { discord: { mentionsBot: false, replyToBot: false, ...flags } },
+    });
+    await publishMessage("suppressed", flags);
+    await publishMessage("success", flags);
     raw.failPublicationsTo("cmd.request", new Error("request publication failed"));
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, adapterEvent("failure"));
+    await publishMessage("failure", flags);
 
     expect(
       raw.deliveryActions
         .filter(({ topic }) => topic === "evt.adapter")
         .map(({ action }) => action.disposition),
     ).toEqual(["commit", "commit", "commit", "park-pending"]);
-    await router.stop();
+    await stop();
   });
 
   it.each([
@@ -1743,69 +1596,41 @@ describe("startBusRequestRouter", () => {
     await stop();
   });
 
+  const relay = {
+    nonce: "nonce-1",
+    platform: "native",
+    threadId: "web",
+    userId: "owner",
+    discordUserId: "user",
+    mode: "steer",
+    botUserId: "bot",
+    botName: "lilac",
+  };
+
   it("links a relay to the output of the request it steered or started", async () => {
     const sessionId = "relay-session";
-    const relay = {
-      nonce: "nonce-1",
-      platform: "native",
-      threadId: "web",
-      userId: "owner",
-      discordUserId: "user",
-      mode: "steer",
-      botUserId: "bot",
-      botName: "lilac",
-    };
-    const relayMessage = (messageId: string, nonce: string): SurfaceMessage => ({
-      ref: { platform: "discord", channelId: sessionId, messageId },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "user",
-      text: "<@bot> hi",
-      ts: 1,
-      raw: { reference: {}, discord: { relay: { ...relay, nonce } } },
-    });
-    const messages: Record<string, SurfaceMessage> = {
-      [`${sessionId}:steer`]: relayMessage("steer", "nonce-1"),
-      [`${sessionId}:start`]: relayMessage("start", "nonce-2"),
-    };
+    const relayMessage = (messageId: string, nonce: string) =>
+      discordMessage(sessionId, messageId, {
+        userId: "user",
+        text: "<@bot> hi",
+        raw: { reference: {}, discord: { relay: { ...relay, nonce } } },
+      });
     const recorded: unknown[] = [];
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-    const router = await startBusRequestRouter({
-      adapter: new FakeAdapter(messages),
-      bus,
-      subscriptionId: "router-relay-output",
-      config: parseCoreConfigV1ToUniversal({}),
+    const { bus, router, publishMessage, stop } = await startRouting({
+      messages: [relayMessage("steer", "nonce-1"), relayMessage("start", "nonce-2")],
       relayOutputs: { recordRelayOutput: (input) => recorded.push(input) },
     });
-    const adapterEvent = (messageId: string, nonce: string) => ({
-      platform: "discord" as const,
-      channelId: sessionId,
-      messageId,
-      userId: "user",
-      text: "<@bot> hi",
-      ts: Date.now(),
-      raw: {
-        discord: {
-          isDMBased: true,
-          mentionsBot: true,
-          replyToBot: false,
-          botUserId: "bot",
-          relay: { ...relay, nonce },
-        },
-      },
-    });
+    const publishRelay = (messageId: string, nonce: string) =>
+      publishMessage(messageId, {
+        isDMBased: true,
+        mentionsBot: true,
+        botUserId: "bot",
+        relay: { ...relay, nonce },
+      });
     const output = (requestId: string, messageId: string) =>
-      bus.publish(
-        lilacEventTypes.EvtSurfaceOutputMessageCreated,
-        { msgRef: { platform: "discord", channelId: sessionId, messageId } },
-        { headers: { request_id: requestId, session_id: sessionId } },
-      );
+      publishOutputMessage(bus, requestId, sessionId, messageId);
 
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running" },
-      { headers: { request_id: "active", session_id: sessionId, request_client: "discord" } },
-    );
+    await publishLifecycle(bus, "running", "active", sessionId);
     expect(router.activeRequest(sessionId)).toEqual({ requestId: "active", outputMessageIds: [] });
     await output("active", "before-steer");
     expect(router.activeRequest(sessionId)).toEqual({
@@ -1815,21 +1640,17 @@ describe("startBusRequestRouter", () => {
     expect(
       router.relayAdmission({ sessionId, replyToMessageId: "before-steer", replyToBot: true }),
     ).toEqual({ kind: "joins", requestId: "active" });
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, adapterEvent("steer", "nonce-1"));
+    await publishRelay("steer", "nonce-1");
     await output("active", "preview");
     await output("active", "final");
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "resolved" },
-      { headers: { request_id: "active", session_id: sessionId, request_client: "discord" } },
-    );
+    await publishLifecycle(bus, "resolved", "active", sessionId);
     await output("active", "after-end");
     expect(router.activeRequest(sessionId)).toBeUndefined();
     expect(router.relayAdmission({ sessionId, replyToBot: false })).toEqual({
       kind: "starts",
       queued: false,
     });
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, adapterEvent("start", "nonce-2"));
+    await publishRelay("start", "nonce-2");
     await output(`discord:${sessionId}:start`, "started-output");
 
     expect(recorded).toEqual([
@@ -1838,75 +1659,23 @@ describe("startBusRequestRouter", () => {
       { channelId: sessionId, messageId: "final", nonces: ["nonce-1"] },
       { channelId: sessionId, messageId: "started-output", nonces: ["nonce-2"] },
     ]);
-    await router.stop();
+    await stop();
   });
 
   it("steers a mention-mode run with a steer relay before the run posts output", async () => {
     const sessionId = "relay-mention-session";
-    const relayMessage: SurfaceMessage = {
-      ref: { platform: "discord", channelId: sessionId, messageId: "relay" },
-      session: { platform: "discord", channelId: sessionId },
-      userId: "user",
-      text: "change course",
-      ts: 1,
-      raw: { reference: {} },
-    };
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-    const router = await startBusRequestRouter({
-      adapter: new FakeAdapter({ [`${sessionId}:relay`]: relayMessage }),
-      bus,
-      subscriptionId: "router-relay-steer",
-      config: parseCoreConfigV1ToUniversal({ surface: { router: { defaultMode: "mention" } } }),
+    const { bus, received, publishMessage, stop } = await startRouting({
+      messages: [discordMessage(sessionId, "relay", { userId: "user", text: "change course" })],
+      config: routingConfig({ defaultMode: "mention" }),
     });
-    const received: any[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      { mode: "fanout", subscriptionId: "relay-steer-test", consumerId: "c1" },
-      async (m) => {
-        if (m.type === lilacEventTypes.CmdRequestMessage) received.push(m);
-        return Result.ok(undefined);
-      },
-    );
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running" },
-      { headers: { request_id: "active", session_id: sessionId, request_client: "discord" } },
-    );
+    await publishLifecycle(bus, "running", "active", sessionId);
 
-    await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-      platform: "discord",
-      channelId: sessionId,
-      messageId: "relay",
-      userId: "user",
-      text: "change course",
-      ts: Date.now(),
-      raw: {
-        discord: {
-          isDMBased: false,
-          mentionsBot: true,
-          replyToBot: false,
-          botUserId: "bot",
-          relay: {
-            nonce: "nonce-1",
-            platform: "native",
-            threadId: "web",
-            userId: "owner",
-            discordUserId: "user",
-            mode: "steer",
-            botUserId: "bot",
-            botName: "lilac",
-          },
-        },
-      },
-    });
+    await publishMessage("relay", { mentionsBot: true, botUserId: "bot", relay });
 
     expect(received.map((m) => [m.headers?.request_id, m.data.queue])).toEqual([
       ["active", "steer"],
     ]);
-    await sub.stop();
-    await router.stop();
+    await stop();
   });
 
   it.each([
@@ -3681,63 +3450,20 @@ describe("startBusRequestRouter", () => {
   });
 
   it("retains a source-handoff batch across typed composition failure and redelivery", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
     const sessionId = "typed-composition-source-handoff";
     const requestOne = `discord:${sessionId}:request-one`;
     const requestTwo = `discord:${sessionId}:request-two`;
-    const outputOne = "output-one";
-    const outputTwo = "output-two";
-    const replyOneA = "reply-one-a";
-    const replyOneB = "reply-one-b";
-    const replyTwo = "reply-two";
     const now = Date.now();
-    const adapter = new FakeAdapter(
-      messagesByRef([
-        discordMessage(sessionId, outputOne, {
-          userId: "bot",
-          text: "first output",
-          ts: now,
-          raw: { reference: {} },
-        }),
-        discordMessage(sessionId, replyOneA, {
-          userId: "user-one",
-          text: "first deferred reply A",
-          ts: now + 1,
-          raw: {
-            reference: { messageId: outputOne, channelId: sessionId },
-            discord: {
-              attachments: [
-                {
-                  url: "https://cdn.discordapp.com/attachments/1/2/file.png",
-                  filename: "file.png",
-                  mimeType: "image/png",
-                },
-              ],
-            },
-          },
-        }),
-        discordMessage(sessionId, replyOneB, {
-          userId: "user-one",
-          text: "first deferred reply B",
-          ts: now + 2,
-          raw: { reference: { messageId: outputOne, channelId: sessionId } },
-        }),
-        discordMessage(sessionId, outputTwo, {
-          userId: "bot",
-          text: "second output",
-          ts: now + 3,
-          raw: { reference: {} },
-        }),
-        discordMessage(sessionId, replyTwo, {
-          userId: "user-two",
-          text: "second deferred reply",
-          ts: now + 4,
-          raw: { reference: { messageId: outputTwo, channelId: sessionId } },
-        }),
-      ]),
-    );
-    const transcriptStore = new TemporaryTranscriptStore();
+    const replyOneA = "first deferred reply A";
+    const replyOneB = "first deferred reply B";
+    const replyTwo = "second deferred reply";
+    const attachments = [
+      {
+        url: "https://cdn.discordapp.com/attachments/1/2/file.png",
+        filename: "file.png",
+        mimeType: "image/png",
+      },
+    ];
     let failComposition = true;
     const workingResourceRegistry = createTestResourceRegistry();
     const resourceRegistry: ResourceRegistry = {
@@ -3752,168 +3478,97 @@ describe("startBusRequestRouter", () => {
           : workingResourceRegistry.register(input);
       },
     };
+    const transcriptStore = new TemporaryTranscriptStore();
     const logger = new Logger({ module: "typed-composition-source-handoff-test" });
-    const debugStub = spyOn(logger, "debug").mockImplementation(() => undefined);
-    const infoStub = spyOn(logger, "info").mockImplementation(() => undefined);
-    const warnStub = spyOn(logger, "warn").mockImplementation(() => undefined);
-    const errorStub = spyOn(logger, "error").mockImplementation(() => undefined);
-    const router = await startBusRequestRouter({
-      adapter,
-      bus,
-      subscriptionId: "router-typed-composition-source-handoff",
+    const logStubs = (["debug", "info", "warn", "error"] as const).map((level) =>
+      spyOn(logger, level).mockImplementation(() => undefined),
+    );
+    const { raw, bus, received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, "output-one", { userId: "bot", text: "first output", ts: now }),
+        discordMessage(sessionId, "reply-one-a", {
+          userId: "user-one",
+          text: replyOneA,
+          ts: now + 1,
+          raw: {
+            reference: { messageId: "output-one", channelId: sessionId },
+            discord: { attachments },
+          },
+        }),
+        discordMessage(sessionId, "reply-one-b", {
+          userId: "user-one",
+          text: replyOneB,
+          ts: now + 2,
+          raw: { reference: { messageId: "output-one", channelId: sessionId } },
+        }),
+        discordMessage(sessionId, "output-two", {
+          userId: "bot",
+          text: "second output",
+          ts: now + 3,
+        }),
+        discordMessage(sessionId, "reply-two", {
+          userId: "user-two",
+          text: replyTwo,
+          ts: now + 4,
+          raw: { reference: { messageId: "output-two", channelId: sessionId } },
+        }),
+      ],
       transcriptStore,
       resourceRegistry,
       logger,
       config: routingConfig({ defaultMode: "mention" }),
     });
-    const received: DecodedLilacMessageForTopic<"cmd.request">[] = [];
-    const sub = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      {
-        mode: "fanout",
-        subscriptionId: "typed-composition-source-handoff-observer",
-        consumerId: "typed-composition-source-handoff-consumer",
-      },
-      async (message) => {
-        if (message.type === lilacEventTypes.CmdRequestMessage) received.push(message);
-        return Result.ok(undefined);
-      },
-    );
-    const publishReply = async (input: {
-      readonly messageId: string;
-      readonly outputMessageId: string;
-      readonly userId: string;
-      readonly text: string;
-      readonly ts: number;
-      readonly attachments?: readonly {
-        readonly url: string;
-        readonly filename: string;
-        readonly mimeType: string;
-      }[];
-    }) => {
-      await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: input.messageId,
-        userId: input.userId,
-        text: input.text,
-        ts: input.ts,
-        raw: {
-          ...(input.attachments ? { attachments: input.attachments } : {}),
-          discord: {
-            isDMBased: false,
-            mentionsBot: false,
-            replyToBot: true,
-            replyToMessageId: input.outputMessageId,
-            ...(input.attachments ? { attachments: input.attachments } : {}),
-          },
-        },
-      });
-    };
+    const publications = () =>
+      received.map((message) => ({
+        requestId: message.headers?.request_id,
+        queue: message.data.queue,
+        replies: [replyOneA, replyOneB, replyTwo].filter((text) =>
+          collectUserText(message.data.messages).includes(text),
+        ),
+      }));
+    const adapterDispositions = () =>
+      raw.deliveryActions
+        .filter(({ topic }) => topic === "evt.adapter")
+        .map(({ action }) => action.disposition);
+    const publishReply = (
+      messageId: string,
+      replyToMessageId: string,
+      flags: Record<string, unknown> = {},
+    ) => publishMessage(messageId, { replyToBot: true, replyToMessageId, ...flags });
 
     try {
       await publishLifecycle(bus, "running", requestOne, sessionId);
-      await publishOutputMessage(bus, requestOne, sessionId, outputOne);
-      await publishReply({
-        messageId: replyOneA,
-        outputMessageId: outputOne,
-        userId: "user-one",
-        text: "first deferred reply A",
-        ts: now + 1,
-        attachments: [
-          {
-            url: "https://cdn.discordapp.com/attachments/1/2/file.png",
-            filename: "file.png",
-            mimeType: "image/png",
-          },
-        ],
-      });
-      await publishReply({
-        messageId: replyOneB,
-        outputMessageId: outputOne,
-        userId: "user-one",
-        text: "first deferred reply B",
-        ts: now + 2,
-      });
-
+      await publishOutputMessage(bus, requestOne, sessionId, "output-one");
+      await publishReply("reply-one-a", "output-one", { attachments });
+      await publishReply("reply-one-b", "output-one");
       await publishLifecycle(bus, "running", requestTwo, sessionId);
-      await publishOutputMessage(bus, requestTwo, sessionId, outputTwo);
-      await publishReply({
-        messageId: replyTwo,
-        outputMessageId: outputTwo,
-        userId: "user-two",
-        text: "second deferred reply",
-        ts: now + 4,
-      });
+      await publishOutputMessage(bus, requestTwo, sessionId, "output-two");
+
+      await publishReply("reply-two", "output-two");
 
       expect(received).toHaveLength(0);
-      expect(
-        raw.deliveryActions
-          .filter(({ topic }) => topic === "evt.adapter")
-          .map(({ action }) => action.disposition)
-          .at(-1),
-      ).toBe("retry");
+      expect(adapterDispositions().at(-1)).toBe("retry");
 
       failComposition = false;
-      await publishReply({
-        messageId: replyTwo,
-        outputMessageId: outputTwo,
-        userId: "user-two",
-        text: "second deferred reply",
-        ts: now + 4,
-      });
+      await publishReply("reply-two", "output-two");
 
-      expect(received).toHaveLength(2);
-      expect(
-        received.map((message) => ({
-          requestId: message.headers?.request_id,
-          queue: message.data.queue,
-          text: collectUserText(message.data.messages),
-        })),
-      ).toEqual([
-        {
-          requestId: requestOne,
-          queue: "followUp",
-          text: expect.stringContaining("first deferred reply A"),
-        },
-        {
-          requestId: requestOne,
-          queue: "followUp",
-          text: expect.stringContaining("first deferred reply B"),
-        },
-      ]);
-      expect(
-        raw.deliveryActions
-          .filter(({ topic }) => topic === "evt.adapter")
-          .map(({ action }) => action.disposition)
-          .slice(-2),
-      ).toEqual(["retry", "commit"]);
+      const followUps = [
+        { requestId: requestOne, queue: "followUp", replies: [replyOneA] },
+        { requestId: requestOne, queue: "followUp", replies: [replyOneB] },
+      ];
+      expect(publications()).toEqual(followUps);
+      expect(adapterDispositions().slice(-2)).toEqual(["retry", "commit"]);
 
       await publishLifecycle(bus, "resolved", requestTwo, sessionId);
 
-      expect(received).toHaveLength(3);
-      expect(received[2]?.headers?.request_id).toBe(`discord:${sessionId}:${replyTwo}`);
-      expect(received[2]?.data.queue).toBe("prompt");
-      expect(collectUserText(received[2]?.data.messages ?? [])).toContain("second deferred reply");
-      expect(
-        received.filter((message) =>
-          collectUserText(message.data.messages).includes("first deferred reply A"),
-        ),
-      ).toHaveLength(1);
-      expect(
-        received.filter((message) =>
-          collectUserText(message.data.messages).includes("first deferred reply B"),
-        ),
-      ).toHaveLength(1);
+      expect(publications()).toEqual([
+        ...followUps,
+        { requestId: `discord:${sessionId}:reply-two`, queue: "prompt", replies: [replyTwo] },
+      ]);
     } finally {
-      await sub.stop();
-      await router.stop();
+      await stop();
       transcriptStore.close();
-      debugStub.mockRestore();
-      infoStub.mockRestore();
-      warnStub.mockRestore();
-      errorStub.mockRestore();
+      for (const stub of logStubs) stub.mockRestore();
     }
   });
 
