@@ -15,7 +15,6 @@ import {
 } from "@stanley2058/lilac-mcp/binary-result-materializer";
 import {
   configSnapshot,
-  deferred,
   httpDefinition,
   mcpConfig,
 } from "../../../../packages/mcp/tests/fixtures/registry-fixture";
@@ -30,7 +29,7 @@ class ToolTransport implements MCPTransport {
   hasTools = true;
   result: Record<string, unknown> = { content: [{ type: "text", text: "ok" }] };
   definitions: ListToolsResult["tools"] = [{ name: "echo", inputSchema: { type: "object" } }];
-  callStarted = deferred<void>();
+  callStarted = Promise.withResolvers<void>();
   holdCall = false;
   heldReply?: () => void;
   lastArguments: unknown;

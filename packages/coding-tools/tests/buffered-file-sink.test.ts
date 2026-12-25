@@ -2,29 +2,13 @@ import { describe, expect, it } from "bun:test";
 
 import { BufferedFileSink } from "../src/buffered-file-sink";
 
-type Deferred = {
-  promise: Promise<void>;
-  resolve(): void;
-  reject(error: Error): void;
-};
-
-function deferred(): Deferred {
-  let resolve = () => {};
-  let reject = (_error: Error) => {};
-  const promise = new Promise<void>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
-
-function createControlledSink(controls: readonly Deferred[]): {
+function createControlledSink(controls: readonly PromiseWithResolvers<void>[]): {
   sink: BufferedFileSink;
   writes: string[];
-  started: readonly Deferred[];
+  started: readonly PromiseWithResolvers<void>[];
   state: { closeCalls: number };
 } {
-  const started = controls.map(() => deferred());
+  const started = controls.map(() => Promise.withResolvers<void>());
   const writes: string[] = [];
   const state = { closeCalls: 0 };
   let writeIndex = 0;
@@ -47,8 +31,8 @@ function createControlledSink(controls: readonly Deferred[]): {
 
 describe("BufferedFileSink", () => {
   it("serializes overlapping writes in call order and closes after all accepted writes", async () => {
-    const first = deferred();
-    const second = deferred();
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
     const { sink, writes, started, state } = createControlledSink([first, second]);
 
     const firstWrite = sink.write("one");
@@ -71,8 +55,8 @@ describe("BufferedFileSink", () => {
   });
 
   it("preserves a write rejection while later writes and close still complete", async () => {
-    const first = deferred();
-    const second = deferred();
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
     const { sink, writes, started, state } = createControlledSink([first, second]);
 
     const firstWrite = sink.write("one");
@@ -98,7 +82,7 @@ describe("BufferedFileSink", () => {
   });
 
   it("waits for an in-flight write before abort closes the handle", async () => {
-    const writeControl = deferred();
+    const writeControl = Promise.withResolvers<void>();
     const { sink, started, state } = createControlledSink([writeControl]);
 
     const write = sink.write("one");

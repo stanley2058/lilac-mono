@@ -14,7 +14,6 @@ import {
 import { Attachment } from "../../src/tool-server/tools/attachment";
 import {
   createRealCoreBusFixture,
-  requireBusOk,
   withBusDeadline,
 } from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
 
@@ -52,7 +51,7 @@ describe("attachment tool through the production Redis bus", () => {
       },
     };
     const received = Promise.withResolvers<EvtAgentOutputResponseBinaryData>();
-    const subscription = requireBusOk(
+    const subscription = (
       await fixture.bus.subscribeTopic(
         outReqTopic(context.requestId),
         { mode: "tail", offset: { type: "begin" } },
@@ -67,10 +66,10 @@ describe("attachment tool through the production Redis bus", () => {
           return Result.ok(undefined);
         },
         () => "commit",
-      ),
-    );
+      )
+    ).unwrap();
     try {
-      requireBusOk(
+      (
         await fixture.bus.publish(
           lilacEventTypes.CmdRequestMessage,
           {
@@ -85,8 +84,8 @@ describe("attachment tool through the production Redis bus", () => {
               request_client: "discord",
             },
           },
-        ),
-      );
+        )
+      ).unwrap();
       expect((await fixture.coordinator.handleDelivery(requestDeliveryId)).disposition).toBe(
         "accepted",
       );
@@ -101,7 +100,7 @@ describe("attachment tool through the production Redis bus", () => {
         { context },
       );
       expect(refused.isErr()).toBe(true);
-      const result = requireBusOk(
+      const result = (
         await tool.call(
           "attachment.add_files",
           {
@@ -110,8 +109,8 @@ describe("attachment tool through the production Redis bus", () => {
             mimeTypes: ["text/plain"],
           },
           { context },
-        ),
-      );
+        )
+      ).unwrap();
       expect(result).toMatchObject({
         ok: true,
         attachments: [{ filename: "shared.txt", bytes: Buffer.byteLength(text) }],
@@ -122,17 +121,15 @@ describe("attachment tool through the production Redis bus", () => {
         mimeType: "text/plain",
         blob: { version: 1 },
       });
-      expect(requireBusOk(fixture.store.listOutputsForRequest(context.requestId))).toMatchObject([
+      expect(fixture.store.listOutputsForRequest(context.requestId).unwrap()).toMatchObject([
         { requestDeliveryId, target: { kind: "handle", blob: output.blob } },
       ]);
-      const reference = requireBusOk(
-        await fixture.blobs.resolve(output.blob, { timeoutMs: 5_000 }),
-      );
-      const opened = requireBusOk(await fixture.blobs.open(reference));
+      const reference = (await fixture.blobs.resolve(output.blob, { timeoutMs: 5_000 })).unwrap();
+      const opened = (await fixture.blobs.open(reference)).unwrap();
       expect(await new Response(opened.stream).text()).toBe(text);
-      requireBusOk(await opened.completion);
+      (await opened.completion).unwrap();
     } finally {
-      requireBusOk(await subscription.stop());
+      (await subscription.stop()).unwrap();
       await fixture.close();
     }
   });

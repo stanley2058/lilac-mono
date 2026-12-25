@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { ModelMessage } from "ai";
 import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { StoredFilePartV1, StoredMessageV1 } from "@stanley2058/lilac-event-bus";
-import { Result, type Result as ResultType } from "better-result";
+import { Result } from "better-result";
 import { codexAudioMediaType } from "@stanley2058/lilac-utils/model-provider";
 
 import {
@@ -25,11 +25,6 @@ import {
   projectStoredMessagesV1,
   StoredMessageProjectionError,
 } from "../src/stored-message-materialization";
-
-function resultValue<T, E>(result: ResultType<T, E>): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
 
 function resourceAccess(input: {
   readonly mediaType?: string;
@@ -136,15 +131,15 @@ describe("stored message materialization", () => {
   });
 
   it("verifies blobs before returning provider messages", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const bytes = new TextEncoder().encode("verified attachment");
-    const upload = resultValue(
+    const upload = (
       await blobStore.startUpload({
         source: bytes,
         retention: { kind: "durable" },
-      }),
-    );
-    const blob = resultValue(await upload.completion);
+      })
+    ).unwrap();
+    const blob = (await upload.completion).unwrap();
     const messages = [
       {
         role: "user",
@@ -160,7 +155,7 @@ describe("stored message materialization", () => {
       },
     ] satisfies StoredMessageV1[];
 
-    const materialized = resultValue(await materializeStoredMessagesV1({ messages, blobStore }));
+    const materialized = (await materializeStoredMessagesV1({ messages, blobStore })).unwrap();
     expect(materialized).toEqual([
       {
         role: "user",
@@ -176,11 +171,11 @@ describe("stored message materialization", () => {
       },
     ]);
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("keeps structured resource identity beside marker-only provider messages", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const messages = [
       {
         role: "user",
@@ -198,13 +193,13 @@ describe("stored message materialization", () => {
     ] satisfies StoredMessageV1[];
     const identityProjection = createStoredMessageIdentityProjectionV1();
 
-    const materialized = resultValue(
+    const materialized = (
       await materializeStoredMessagesV1({
         messages,
         blobStore,
         identityProjection,
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(materialized).toEqual([
       {
@@ -218,14 +213,14 @@ describe("stored message materialization", () => {
         ],
       },
     ]);
-    expect(resultValue(identityProjection.project(materialized))).toEqual(messages);
-    expect(resultValue(projectStoredMessagesV1(materialized))).not.toEqual(messages);
+    expect(identityProjection.project(materialized).unwrap()).toEqual(messages);
+    expect(projectStoredMessagesV1(materialized).unwrap()).not.toEqual(messages);
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("stores a local read file as a durable blob and restores the provider file on replay", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
     const base64 = bytes.toString("base64");
     const providerMessages = [
@@ -264,13 +259,13 @@ describe("stored message materialization", () => {
       },
     ] satisfies ModelMessage[];
     const clonedMessages = structuredClone(providerMessages) as ModelMessage[];
-    const projected = resultValue(
+    const projected = (
       await createStoredMessageIdentityProjectionV1().projectForPersistence({
         providerMessages: clonedMessages,
         blobStore,
         retainUploadedFile: () => Result.ok(undefined),
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(projected.uploadedFiles).toHaveLength(1);
     expect(projected.messages[1]).toEqual({
@@ -297,9 +292,9 @@ describe("stored message materialization", () => {
     });
     expect(JSON.stringify(projected.messages)).not.toContain(base64);
 
-    const replayed = resultValue(
-      await materializeStoredMessagesV1({ messages: projected.messages, blobStore }),
-    );
+    const replayed = (
+      await materializeStoredMessagesV1({ messages: projected.messages, blobStore })
+    ).unwrap();
     expect(replayed[1]).toEqual({
       role: "tool",
       content: [
@@ -323,11 +318,11 @@ describe("stored message materialization", () => {
       ],
     });
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("keeps cloned resource reads as resource references during durable projection", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const uri = "resource://r1_00000000000000000000000000000001" as const;
     const inlineImage = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64");
     const providerMessages = structuredClone([
@@ -366,7 +361,7 @@ describe("stored message materialization", () => {
     ] satisfies ModelMessage[]) as ModelMessage[];
     const retainedFiles: unknown[] = [];
 
-    const projected = resultValue(
+    const projected = (
       await createStoredMessageIdentityProjectionV1().projectForPersistence({
         providerMessages,
         blobStore,
@@ -374,8 +369,8 @@ describe("stored message materialization", () => {
           retainedFiles.push(file);
           return Result.ok(undefined);
         },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(retainedFiles).toEqual([]);
     expect(projected.uploadedFiles).toEqual([]);
@@ -401,11 +396,11 @@ describe("stored message materialization", () => {
       ],
     });
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("deletes a provider upload when durable ownership cannot be recorded", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const providerMessages = [
       {
         role: "user",
@@ -435,11 +430,11 @@ describe("stored message materialization", () => {
     if (!uploadedFile) throw new Error("expected provider upload");
     expect((await blobStore.open(uploadedFile.blob)).status).toBe("error");
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("does not retain an uploaded provider file after persistence is abandoned", async () => {
-    const baseBlobStore = resultValue(await createMemoryBlobStore());
+    const baseBlobStore = (await createMemoryBlobStore()).unwrap();
     let retainCalls = 0;
     let uploadedBlob: Parameters<BlobStore["delete"]>[0] | undefined;
     let deletedTarget: Parameters<BlobStore["delete"]>[0] | undefined;
@@ -449,7 +444,7 @@ describe("stored message materialization", () => {
           ...upload,
           get completion() {
             return upload.completion.then((completed) => {
-              uploadedBlob = resultValue(completed);
+              uploadedBlob = completed.unwrap();
               return completed;
             });
           },
@@ -485,11 +480,11 @@ describe("stored message materialization", () => {
     expect(retainCalls).toBe(0);
     expect(uploadedBlob).toBeDefined();
     expect(deletedTarget).toEqual(uploadedBlob);
-    resultValue(await baseBlobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await baseBlobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("deletes an upload handle when persistence is abandoned as the upload starts", async () => {
-    const baseBlobStore = resultValue(await createMemoryBlobStore());
+    const baseBlobStore = (await createMemoryBlobStore()).unwrap();
     const uploadStarted = Promise.withResolvers<void>();
     const releaseUploadStart = Promise.withResolvers<void>();
     let abandoned = false;
@@ -539,7 +534,7 @@ describe("stored message materialization", () => {
     expect((await projection).status).toBe("error");
     expect(startedHandle).toBeDefined();
     expect(deletedTarget).toEqual(startedHandle);
-    resultValue(await baseBlobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await baseBlobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("correlates reused read call IDs with their results in transcript order", () => {
@@ -590,10 +585,10 @@ describe("stored message materialization", () => {
 
     const identityProjection = createStoredMessageIdentityProjectionV1();
     const rememberedMessages = messages.slice(0, 2);
-    const rememberedStored = resultValue(identityProjection.project(rememberedMessages));
-    resultValue(identityProjection.remember(rememberedMessages, rememberedStored));
+    const rememberedStored = identityProjection.project(rememberedMessages).unwrap();
+    identityProjection.remember(rememberedMessages, rememberedStored).unwrap();
 
-    const projected = resultValue(identityProjection.project(messages));
+    const projected = identityProjection.project(messages).unwrap();
     const serialized = JSON.stringify(projected);
     expect(serialized).not.toContain(inlineImage);
     expect(serialized).toContain(firstUri);
@@ -625,12 +620,12 @@ describe("stored message materialization", () => {
   });
 
   it("adds verified byte-backed images for a capable AI SDK provider", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
     const identityProjection = createStoredMessageIdentityProjectionV1();
     let openedWith = 0;
 
-    const materialized = resultValue(
+    const materialized = (
       await materializeStoredMessagesV1({
         messages: storedImageResource,
         blobStore,
@@ -648,8 +643,8 @@ describe("stored message materialization", () => {
           supportsImage: true,
           supportsPdf: true,
         },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(openedWith).toBe(RESOURCE_MODEL_INLINE_MAX_BYTES);
     expect(materialized[0]?.content).toEqual([
@@ -681,9 +676,9 @@ describe("stored message materialization", () => {
       }
       return { ...message };
     });
-    expect(resultValue(identityProjection.project(agentClone))).toEqual(storedImageResource);
+    expect(identityProjection.project(agentClone).unwrap()).toEqual(storedImageResource);
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("adds verified audio and video for a provider with those input modalities", async () => {
@@ -698,10 +693,10 @@ describe("stored message materialization", () => {
       { filename: "clip.mp4", declared: "video/mp4", detected: "video/mp4", sent: "video/mp4" },
     ];
     for (const media of cases) {
-      const blobStore = resultValue(await createMemoryBlobStore());
+      const blobStore = (await createMemoryBlobStore()).unwrap();
       const bytes = new Uint8Array([0x00, 0x01, 0x02, 0x03]);
       let openedWith = 0;
-      const materialized = resultValue(
+      const materialized = (
         await materializeStoredMessagesV1({
           messages: [
             {
@@ -733,8 +728,8 @@ describe("stored message materialization", () => {
             supportsAudio: true,
             supportsVideo: true,
           },
-        }),
-      );
+        })
+      ).unwrap();
 
       expect(openedWith).toBe(RESOURCE_MODEL_INLINE_MAX_BYTES);
       expect(materialized[0]?.content).toEqual([
@@ -744,19 +739,19 @@ describe("stored message materialization", () => {
         },
         { type: "file", data: bytes, mediaType: media.sent, filename: media.filename },
       ]);
-      resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+      (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
     }
   });
 
   it("sends ambiguous containers to Codex only after verifying audio-only streams", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     async function checkContainer(variant: string, bytes: Uint8Array, video: boolean) {
       const format = variant === "m4a" ? "mp4" : variant;
       const classification = await classifyResourcePrefix({ prefix: bytes });
       expect(classification.mediaType).toBe(
         variant === "m4a" ? "audio/x-m4a" : variant === "ogg" ? "audio/ogg" : `video/${format}`,
       );
-      const [message] = resultValue(
+      const [message] = (
         await materializeStoredMessagesV1({
           messages: [
             {
@@ -784,8 +779,8 @@ describe("stored message materialization", () => {
             supportsAudio: true,
             audioMediaType: codexAudioMediaType,
           },
-        }),
-      );
+        })
+      ).unwrap();
       expect(message?.content).toHaveLength(video ? 1 : 2);
       if (!video)
         expect(message?.content).toMatchObject([
@@ -826,11 +821,11 @@ describe("stored message materialization", () => {
         if (variant === "ogg") await checkContainer(variant, Buffer.concat([audio, video]), true);
       }),
     );
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1000 })).unwrap();
   });
 
   it("keeps audio and video as markers for providers without those modalities", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const project = async (filename: string, mediaType: string) => {
       const materialized = await materializeStoredMessagesV1({
         messages: [
@@ -855,7 +850,7 @@ describe("stored message materialization", () => {
         }),
         resourceTarget: { family: "ai-sdk", supportsImage: true, supportsPdf: true },
       });
-      return resultValue(materialized)[0]?.content;
+      return materialized.unwrap()[0]?.content;
     };
 
     expect(await project("clip.mp4", "video/mp4")).toEqual([
@@ -878,14 +873,14 @@ describe("stored message materialization", () => {
         text: "Use resource.materialize to write this resource into the working directory, transform it to a supported size or format, and then consume the transformed file.",
       },
     ]);
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("lets verified content override a declared audio type", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
     let openedWith = 0;
-    const materialized = resultValue(
+    const materialized = (
       await materializeStoredMessagesV1({
         messages: [
           {
@@ -911,21 +906,21 @@ describe("stored message materialization", () => {
           },
         }),
         resourceTarget: { family: "ai-sdk", supportsImage: true, supportsPdf: true },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(openedWith).toBe(RESOURCE_MODEL_INLINE_MAX_BYTES);
     expect(materialized[0]?.content).toMatchObject([
       { type: "text" },
       { type: "file", data: bytes, mediaType: "application/pdf" },
     ]);
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("omits audio and video above the 20 MB inline cap", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     let cancelled = false;
-    const materialized = resultValue(
+    const materialized = (
       await materializeStoredMessagesV1({
         messages: [
           {
@@ -954,8 +949,8 @@ describe("stored message materialization", () => {
           supportsPdf: true,
           supportsAudio: true,
         },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(cancelled).toBe(true);
     expect(materialized[0]?.content).toMatchObject([
@@ -966,11 +961,11 @@ describe("stored message materialization", () => {
       },
       { type: "text", text: expect.stringContaining("20 MB") },
     ]);
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("wraps resource bytes embedded in tool results for the provider contract", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
     const identityProjection = createStoredMessageIdentityProjectionV1();
     const uri = "resource://r1_00000000000000000000000000000001" as const;
@@ -1005,7 +1000,7 @@ describe("stored message materialization", () => {
       },
     ] satisfies StoredMessageV1[];
 
-    const materialized = resultValue(
+    const materialized = (
       await materializeStoredMessagesV1({
         messages,
         blobStore,
@@ -1020,8 +1015,8 @@ describe("stored message materialization", () => {
           supportsImage: true,
           supportsPdf: true,
         },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(materialized[1]).toMatchObject({
       role: "tool",
@@ -1052,13 +1047,13 @@ describe("stored message materialization", () => {
       }
       return { ...message };
     });
-    expect(resultValue(identityProjection.project(agentClone))).toEqual(messages);
+    expect(identityProjection.project(agentClone).unwrap()).toEqual(messages);
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("keeps Claude PDFs marker-only with materialization guidance", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const messages = [
       {
         role: "user",
@@ -1073,7 +1068,7 @@ describe("stored message materialization", () => {
       },
     ] satisfies StoredMessageV1[];
 
-    const materialized = resultValue(
+    const materialized = (
       await materializeStoredMessagesV1({
         messages,
         blobStore,
@@ -1087,8 +1082,8 @@ describe("stored message materialization", () => {
           supportsImage: true,
           supportsPdf: false,
         },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(materialized[0]?.content).toEqual([
       {
@@ -1105,11 +1100,11 @@ describe("stored message materialization", () => {
       },
     ]);
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("turns expected resource open failures into marker guidance", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const openError = new ResourceTooLarge({
       uri: "resource://r1_00000000000000000000000000000001",
       limit: RESOURCE_MODEL_INLINE_MAX_BYTES,
@@ -1118,7 +1113,7 @@ describe("stored message materialization", () => {
       message: "Resource exceeds the inline limit",
     });
 
-    const materialized = resultValue(
+    const materialized = (
       await materializeStoredMessagesV1({
         messages: storedImageResource,
         blobStore,
@@ -1133,20 +1128,20 @@ describe("stored message materialization", () => {
           supportsImage: true,
           supportsPdf: true,
         },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(materialized[0]?.content).toContainEqual({
       type: "text",
       text: `[resource_inline_error uri="resource://r1_00000000000000000000000000000001" code="too_large" limit=${1024 * 1024}]`,
     });
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   for (const sizeSource of ["reportedByteLength", "size"] as const) {
     it(`checks actual bytes when image metadata overstates size (${sizeSource})`, async () => {
-      const blobStore = resultValue(await createMemoryBlobStore());
+      const blobStore = (await createMemoryBlobStore()).unwrap();
       const original = [
         {
           role: "user",
@@ -1160,7 +1155,7 @@ describe("stored message materialization", () => {
       ] satisfies StoredMessageV1[];
       const identityProjection = createStoredMessageIdentityProjectionV1();
       let opened = false;
-      const materialized = resultValue(
+      const materialized = (
         await materializeStoredMessagesV1({
           messages: original,
           blobStore,
@@ -1175,8 +1170,8 @@ describe("stored message materialization", () => {
             },
           }),
           resourceTarget: { family: "ai-sdk", supportsImage: true, supportsPdf: true },
-        }),
-      );
+        })
+      ).unwrap();
       expect(opened).toBe(true);
       expect(materialized[0]?.content).toContainEqual({
         type: "file",
@@ -1184,17 +1179,17 @@ describe("stored message materialization", () => {
         mediaType: "image/png",
         filename: "image.png",
       });
-      expect(resultValue(identityProjection.project(materialized))).toEqual(original);
+      expect(identityProjection.project(materialized).unwrap()).toEqual(original);
       const pastedMarker = [
         { role: "user", content: [{ type: "text", text: original[0]!.content[0]!.uri }] },
       ] satisfies ModelMessage[];
-      expect(resultValue(identityProjection.project(pastedMarker))).toEqual(pastedMarker);
-      resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+      expect(identityProjection.project(pastedMarker).unwrap()).toEqual(pastedMarker);
+      (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
     });
   }
 
   it("checks verified image size when metadata is missing or understated", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     for (const mediaType of [undefined, "image/png"]) {
       const messages = [
         {
@@ -1203,7 +1198,7 @@ describe("stored message materialization", () => {
         },
       ] satisfies StoredMessageV1[];
       let cancelled = false;
-      const materialized = resultValue(
+      const materialized = (
         await materializeStoredMessagesV1({
           messages,
           blobStore,
@@ -1217,8 +1212,8 @@ describe("stored message materialization", () => {
             },
           }),
           resourceTarget: { family: "ai-sdk", supportsImage: true, supportsPdf: true },
-        }),
-      );
+        })
+      ).unwrap();
       expect(cancelled).toBe(true);
       expect(materialized[0]?.content).toContainEqual({
         type: "text",
@@ -1226,11 +1221,11 @@ describe("stored message materialization", () => {
       });
       expect(JSON.stringify(materialized)).not.toContain('"type":"file"');
     }
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("retains the existing PDF inline limit", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const bytes = new Uint8Array(1024 * 1024 + 1);
     const messages = [
       {
@@ -1245,7 +1240,7 @@ describe("stored message materialization", () => {
       },
     ] satisfies StoredMessageV1[];
     let openedWith = 0;
-    const materialized = resultValue(
+    const materialized = (
       await materializeStoredMessagesV1({
         messages,
         blobStore,
@@ -1259,19 +1254,19 @@ describe("stored message materialization", () => {
           },
         }),
         resourceTarget: { family: "ai-sdk", supportsImage: true, supportsPdf: true },
-      }),
-    );
+      })
+    ).unwrap();
     expect(openedWith).toBe(RESOURCE_MODEL_INLINE_MAX_BYTES);
     expect(materialized[0]?.content).toContainEqual({
       type: "file",
       data: bytes,
       mediaType: "application/pdf",
     });
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("uses filenames only to skip known text before signature verification", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const messages = [
       {
         role: "user",
@@ -1300,7 +1295,7 @@ describe("stored message materialization", () => {
       },
     };
 
-    const materialized = resultValue(
+    const materialized = (
       await materializeStoredMessagesV1({
         messages,
         blobStore,
@@ -1310,8 +1305,8 @@ describe("stored message materialization", () => {
           supportsImage: true,
           supportsPdf: true,
         },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(expected).toBe("any");
     expect(materialized[0]?.content).toContainEqual({
@@ -1321,11 +1316,11 @@ describe("stored message materialization", () => {
       filename: "photo.PNG",
     });
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("treats stored and declared media types as informational when bytes classify differently", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
     const access = resourceAccess({
       filename: "upload",
@@ -1355,7 +1350,7 @@ describe("stored message materialization", () => {
       },
     ] satisfies StoredMessageV1[];
 
-    const materialized = resultValue(
+    const materialized = (
       await materializeStoredMessagesV1({
         messages,
         blobStore,
@@ -1365,8 +1360,8 @@ describe("stored message materialization", () => {
           supportsImage: true,
           supportsPdf: false,
         },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(expected).toBe("any");
     expect(materialized[0]?.content).toContainEqual({
@@ -1376,11 +1371,11 @@ describe("stored message materialization", () => {
       filename: "upload",
     });
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("sniffs absent media metadata without relying on a filename extension", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
     let expected: string | undefined;
     const access = resourceAccess({
@@ -1408,7 +1403,7 @@ describe("stored message materialization", () => {
       },
     ] satisfies StoredMessageV1[];
 
-    const materialized = resultValue(
+    const materialized = (
       await materializeStoredMessagesV1({
         messages,
         blobStore,
@@ -1418,8 +1413,8 @@ describe("stored message materialization", () => {
           supportsImage: true,
           supportsPdf: true,
         },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(expected).toBe("any");
     expect(materialized[0]?.content).toContainEqual({
@@ -1429,11 +1424,11 @@ describe("stored message materialization", () => {
       filename: "upload",
     });
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("cancels sniffed text instead of consuming it into provider bytes", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const uri = "resource://r1_00000000000000000000000000000001" as const;
     let cancelled = false;
     const access: Pick<ResourceAccess, "describe" | "open"> = {
@@ -1475,7 +1470,7 @@ describe("stored message materialization", () => {
       },
     ] satisfies StoredMessageV1[];
 
-    const materialized = resultValue(
+    const materialized = (
       await materializeStoredMessagesV1({
         messages,
         blobStore,
@@ -1485,8 +1480,8 @@ describe("stored message materialization", () => {
           supportsImage: true,
           supportsPdf: true,
         },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(cancelled).toBe(true);
     expect(materialized[0]?.content).toEqual([
@@ -1496,11 +1491,11 @@ describe("stored message materialization", () => {
       },
     ]);
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 
   it("keeps every previously missed text filename marker-only without provider fetching", async () => {
-    const blobStore = resultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     let openCount = 0;
     for (const extension of [".cjs", ".cts", ".hpp", ".htm", ".jsonc", ".mdx", ".mts", ".svg"]) {
       const filename = `notes${extension}`;
@@ -1529,7 +1524,7 @@ describe("stored message materialization", () => {
         },
       ] satisfies StoredMessageV1[];
 
-      const materialized = resultValue(
+      const materialized = (
         await materializeStoredMessagesV1({
           messages,
           blobStore,
@@ -1539,8 +1534,8 @@ describe("stored message materialization", () => {
             supportsImage: true,
             supportsPdf: true,
           },
-        }),
-      );
+        })
+      ).unwrap();
       expect(materialized[0]?.content).toEqual([
         {
           type: "text",
@@ -1551,6 +1546,6 @@ describe("stored message materialization", () => {
 
     expect(openCount).toBe(0);
 
-    resultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   });
 });

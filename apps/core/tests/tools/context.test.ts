@@ -8,7 +8,6 @@ import { Result } from "better-result";
 import type { SurfaceThreadControlPort } from "@stanley2058/lilac-surface-contracts/thread-control";
 import { createContextTool, type ContextToolOptions } from "../../src/tools/context";
 import { authFailure, type NativeAuthError } from "../../../../packages/surface-native/src/auth";
-import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import {
   CONFIG,
   createTargetFixture,
@@ -180,7 +179,7 @@ describe("context tool", () => {
 
   it("pages workflow operations from storage beyond the first thousand", async () => {
     const workflow = seedRun({ id: "paged" });
-    const base = workflowStoreValue(store.listOperations(workflow.runId))[0]!;
+    const base = store.listOperations(workflow.runId).unwrap()[0]!;
     for (let index = 0; index < 1_001; index += 1)
       store.createOperation(
         {

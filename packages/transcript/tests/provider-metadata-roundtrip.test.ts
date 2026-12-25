@@ -3,7 +3,6 @@ import type { ModelMessage } from "ai";
 import { openAIRequestCodec } from "@stanley2058/lilac-agent/adapters/openai-responses/input";
 import { openAIResponseCodec } from "@stanley2058/lilac-agent/adapters/openai-responses/output";
 import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
-import type { Result } from "better-result";
 
 import {
   materializeStoredMessagesV1,
@@ -14,24 +13,19 @@ import {
   TRANSCRIPT_PERSISTENCE_SCHEMA_VERSION,
 } from "../src/transcript-persistence-codec";
 
-function value<T, E>(result: Result<T, E>): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-
 async function persistAndReplay(messages: ModelMessage[]): Promise<ModelMessage[]> {
   const snapshot = structuredClone(messages);
-  const stored = value(projectStoredMessagesV1(messages));
-  const decoded = value(
-    decodeTranscriptMessages({
-      raw: JSON.stringify(stored),
-      schemaVersion: TRANSCRIPT_PERSISTENCE_SCHEMA_VERSION,
-      recordId: "provider-metadata-roundtrip",
-    }),
-  );
-  const blobStore = value(await createMemoryBlobStore());
-  const replayed = value(await materializeStoredMessagesV1({ messages: decoded.value, blobStore }));
-  value(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+  const stored = projectStoredMessagesV1(messages).unwrap();
+  const decoded = decodeTranscriptMessages({
+    raw: JSON.stringify(stored),
+    schemaVersion: TRANSCRIPT_PERSISTENCE_SCHEMA_VERSION,
+    recordId: "provider-metadata-roundtrip",
+  }).unwrap();
+  const blobStore = (await createMemoryBlobStore()).unwrap();
+  const replayed = (
+    await materializeStoredMessagesV1({ messages: decoded.value, blobStore })
+  ).unwrap();
+  (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
   expect(replayed).toEqual(snapshot);
   expect(messages).toEqual(snapshot);
   return replayed;
@@ -39,8 +33,8 @@ async function persistAndReplay(messages: ModelMessage[]): Promise<ModelMessage[
 
 describe("provider metadata durable roundtrip", () => {
   it("preserves OpenAI output identity, phase, encrypted reasoning and compaction on replay", async () => {
-    const projected = value(
-      openAIResponseCodec.project({
+    const projected = openAIResponseCodec
+      .project({
         id: "resp_metadata",
         status: "completed",
         output: [
@@ -86,8 +80,8 @@ describe("provider metadata durable roundtrip", () => {
             status: "completed",
           },
         ],
-      }),
-    );
+      })
+      .unwrap();
     expect(projected.assistant.content).toEqual([
       {
         type: "text",
@@ -132,7 +126,7 @@ describe("provider metadata durable roundtrip", () => {
     ]);
 
     const replayed = await persistAndReplay(projected.messages);
-    const encoded = value(await openAIRequestCodec.messages(replayed));
+    const encoded = (await openAIRequestCodec.messages(replayed)).unwrap();
     expect(encoded).toEqual([
       {
         type: "message",
@@ -215,7 +209,7 @@ describe("provider metadata durable roundtrip", () => {
       },
     ];
     const replayed = await persistAndReplay(messages);
-    const encoded = value(await openAIRequestCodec.messages(replayed));
+    const encoded = (await openAIRequestCodec.messages(replayed)).unwrap();
     expect(encoded).toEqual([
       { role: "user", content: [{ type: "input_text", text: "Read notes" }] },
       { role: "assistant", content: "Reading", phase: undefined },
@@ -275,11 +269,13 @@ it("round-trips native tool-loading seeds and schema snapshots through the store
       ],
     },
   ];
-  const expected = value(await openAIRequestCodec.messages(messages, { nativeToolSearch: true }));
+  const expected = (
+    await openAIRequestCodec.messages(messages, { nativeToolSearch: true })
+  ).unwrap();
   const replayed = await persistAndReplay(messages);
-  expect(value(await openAIRequestCodec.messages(replayed, { nativeToolSearch: true }))).toEqual(
-    expected,
-  );
+  expect(
+    (await openAIRequestCodec.messages(replayed, { nativeToolSearch: true })).unwrap(),
+  ).toEqual(expected);
   expect(expected.map((item) => item.type)).toEqual([
     "additional_tools",
     undefined,

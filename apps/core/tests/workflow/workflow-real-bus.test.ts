@@ -9,7 +9,6 @@ import { Result } from "better-result";
 
 import {
   createRealCoreBusFixture,
-  requireBusOk,
   withBusDeadline,
 } from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
@@ -23,14 +22,13 @@ import {
   replyMatch,
   waitFor,
 } from "../../../../packages/workflow/tests/helpers/workflow-wait";
-import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 
 it("delivers scheduled run and progress events through Redis exactly once across repeated ticks", async () => {
   const f = await createRealCoreBusFixture();
   const store = new DurableWorkflowStore(migratedWorkflowDb(join(f.directory, "workflow.sqlite")));
   const received: LilacMessageForTopic<"evt.workflow">[] = [];
   const delivered = Promise.withResolvers<void>();
-  const subscription = requireBusOk(
+  const subscription = (
     await f.bus.subscribeTopic(
       "evt.workflow",
       { mode: "fanout", subscriptionId: "scheduler-contract", startFrom: "beginning" },
@@ -40,15 +38,15 @@ it("delivers scheduled run and progress events through Redis exactly once across
         return Result.ok(undefined);
       },
       () => "stop",
-    ),
-  );
+    )
+  ).unwrap();
   const scheduler = new WorkflowTriggerScheduler({ bus: f.bus, store, now: () => 100 });
   try {
     createRevision(store);
     store.createTrigger(trigger());
     await scheduler.tick();
     await withBusDeadline(delivered.promise, "scheduled workflow events");
-    const storedTrigger = workflowStoreValue(store.getTrigger("trigger-1"));
+    const storedTrigger = store.getTrigger("trigger-1").unwrap();
     expect(received.map((message) => message.type)).toEqual([
       lilacEventTypes.EvtWorkflowRunChanged,
       lilacEventTypes.EvtWorkflowProgressRequested,
@@ -63,13 +61,13 @@ it("delivers scheduled run and progress events through Redis exactly once across
       runId: storedTrigger?.lastRunId,
       reason: "created",
     });
-    const watermark = requireBusOk(await f.bus.getTopicWatermark("evt.workflow"));
+    const watermark = (await f.bus.getTopicWatermark("evt.workflow")).unwrap();
     await scheduler.tick();
-    expect(requireBusOk(await f.bus.getTopicWatermark("evt.workflow"))).toBe(watermark);
-    expect(workflowStoreValue(store.listRuns())).toHaveLength(1);
+    expect((await f.bus.getTopicWatermark("evt.workflow")).unwrap()).toBe(watermark);
+    expect(store.listRuns().unwrap()).toHaveLength(1);
   } finally {
     await scheduler.stop();
-    requireBusOk(await subscription.stop());
+    (await subscription.stop()).unwrap();
     store.close();
     await f.close();
   }
@@ -109,18 +107,18 @@ it("resolves a reply from Redis and resumes its persisted cursor after restart",
   try {
     createWait(1);
     await resolver.start();
-    const first = requireBusOk(await publishReply(1));
+    const first = (await publishReply(1)).unwrap();
     await waitFor(() => store.getWorkflowWaitResolverCheckpoint("evt.adapter") === first.cursor);
-    expect(workflowStoreValue(store.getWait("real-reply-1", "reply"))?.state).toBe("resolved");
+    expect(store.getWait("real-reply-1", "reply").unwrap()?.state).toBe("resolved");
     await resolver.stop();
     store.close();
     store = new DurableWorkflowStore(migratedWorkflowDb(file));
     createWait(2);
-    const second = requireBusOk(await publishReply(2));
+    const second = (await publishReply(2)).unwrap();
     resolver = makeResolver();
     await resolver.start();
     await waitFor(() => store.getWorkflowWaitResolverCheckpoint("evt.adapter") === second.cursor);
-    expect(workflowStoreValue(store.getWait("real-reply-2", "reply"))?.state).toBe("resolved");
+    expect(store.getWait("real-reply-2", "reply").unwrap()?.state).toBe("resolved");
   } finally {
     await resolver.stop();
     store.close();

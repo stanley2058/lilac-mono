@@ -20,7 +20,7 @@ import {
 import { S3BlobBackend } from "../src/s3-backend";
 import { SupervisedBlobStore } from "../src/store";
 import { FakeS3Client } from "./helpers/fake-s3-client";
-import { failure, success } from "./helpers/results";
+import { failure } from "./helpers/results";
 
 function backend(client: FakeS3Client): S3BlobBackend {
   return new S3BlobBackend({
@@ -58,22 +58,22 @@ async function copyLocalLayoutToFakeS3(
 test("S3 backend uses private prefixed keys, paginates, and verifies bytes without ETag", async () => {
   const client = new FakeS3Client();
   const adapter = backend(client);
-  success(await adapter.initialize({ createIfMissing: true }));
+  (await adapter.initialize({ createIfMissing: true })).unwrap();
   const store = new SupervisedBlobStore(adapter);
   const bytes = new TextEncoder().encode("s3 bytes");
-  const started = success(
-    await store.startUpload({ source: bytes, retention: { kind: "durable" } }),
-  );
-  const ref = success(await started.completion);
+  const started = (
+    await store.startUpload({ source: bytes, retention: { kind: "durable" } })
+  ).unwrap();
+  const ref = (await started.completion).unwrap();
 
   expect([...client.values.keys()].every((key) => key.startsWith("tenant/blobs/"))).toBe(true);
   expect(client.writes.every(({ acl }) => acl === "private")).toBe(true);
-  expect(success(await materializeBlobRead(success(await store.open(ref))))).toEqual(bytes);
+  expect((await materializeBlobRead((await store.open(ref)).unwrap())).unwrap()).toEqual(bytes);
 
   for (let index = 0; index < 3; index += 1) {
     await adapter.createReservation(`b1_${index.toString(16).padStart(32, "0")}`, "{}\n", 1);
   }
-  const page = success(await adapter.listExpiredReservationIds(1, 2));
+  const page = (await adapter.listExpiredReservationIds(1, 2)).unwrap();
   expect(page.ids).toHaveLength(2);
   expect(page.remaining).toBe(true);
 
@@ -82,7 +82,7 @@ test("S3 backend uses private prefixed keys, paginates, and verifies bytes witho
   );
   expect(contentKey).toBeDefined();
   if (contentKey !== undefined) client.values.set(contentKey, new TextEncoder().encode("tampered"));
-  expect(failure(await materializeBlobRead(success(await store.open(ref))))).toBeInstanceOf(
+  expect(failure(await materializeBlobRead((await store.open(ref)).unwrap()))).toBeInstanceOf(
     BlobIntegrityFailure,
   );
 });
@@ -100,20 +100,20 @@ test("S3 conditional reservation publication has one cross-instance winner", asy
   const client = new FakeS3Client();
   const first = backend(client);
   const second = backend(client);
-  success(await first.initialize({ createIfMissing: true }));
-  success(await second.initialize({ createIfMissing: false }));
+  (await first.initialize({ createIfMissing: true })).unwrap();
+  (await second.initialize({ createIfMissing: false })).unwrap();
   const objectId = `b1_${"b".repeat(32)}`;
   const pending = '{"state":"pending"}\n';
   const ready = '{"state":"ready"}\n';
   const interrupted = '{"state":"interrupted"}\n';
-  success(await first.createReservation(objectId, pending));
+  (await first.createReservation(objectId, pending)).unwrap();
 
   const outcomes = await Promise.all([
     first.compareAndSwapReservation(objectId, pending, ready),
     second.compareAndSwapReservation(objectId, pending, interrupted),
   ]);
-  expect(outcomes.map(success).filter(Boolean)).toHaveLength(1);
-  const observed = success(await first.readReservation(objectId));
+  expect(outcomes.map((result) => result.unwrap()).filter(Boolean)).toHaveLength(1);
+  const observed = (await first.readReservation(objectId)).unwrap();
   expect(observed).not.toBeNull();
   expect([ready, interrupted].includes(observed ?? "")).toBe(true);
 });
@@ -150,14 +150,14 @@ test("S3 ambiguous content PUT is accepted only after exact content inspection",
   const client = new FakeS3Client();
   client.ambiguousContentWrite = true;
   const adapter = backend(client);
-  success(await adapter.initialize({ createIfMissing: true }));
+  (await adapter.initialize({ createIfMissing: true })).unwrap();
   const store = new SupervisedBlobStore(adapter);
   const bytes = new TextEncoder().encode("ambiguous but committed");
-  const started = success(
-    await store.startUpload({ source: bytes, retention: { kind: "durable" } }),
-  );
-  const ref = success(await started.completion);
-  expect(success(await materializeBlobRead(success(await store.open(ref))))).toEqual(bytes);
+  const started = (
+    await store.startUpload({ source: bytes, retention: { kind: "durable" } })
+  ).unwrap();
+  const ref = (await started.completion).unwrap();
+  expect((await materializeBlobRead((await store.open(ref)).unwrap())).unwrap()).toEqual(bytes);
 });
 
 test("S3 rejects an ambiguous content copy whose bytes differ", async () => {
@@ -175,7 +175,7 @@ test("S3 rejects an ambiguous content copy whose bytes differ", async () => {
     });
   };
   expect(failure(await commit("differs"))).toBeInstanceOf(BlobAdapterFailure);
-  success(await commit("copied"));
+  (await commit("copied")).unwrap();
 });
 
 const MIB = 1024 * 1024;
@@ -183,7 +183,7 @@ const MIB = 1024 * 1024;
 /** An upload of 60 MiB whose source counts what was read from it. */
 async function startLargeUpload(client: FakeS3Client) {
   const adapter = backend(client);
-  success(await adapter.initialize({ createIfMissing: true }));
+  (await adapter.initialize({ createIfMissing: true })).unwrap();
   const store = new SupervisedBlobStore(adapter);
   const exhausted = Promise.withResolvers<void>();
   const read = { bytes: 0 };
@@ -199,9 +199,9 @@ async function startLargeUpload(client: FakeS3Client) {
     },
     { highWaterMark: 0 },
   );
-  const { completion } = success(
-    await store.startUpload({ source, retention: { kind: "durable" } }),
-  );
+  const { completion } = (
+    await store.startUpload({ source, retention: { kind: "durable" } })
+  ).unwrap();
   return { completion, read, exhausted: exhausted.promise };
 }
 
@@ -221,7 +221,7 @@ test("S3 upload reads no more than 25 MiB ahead of the network", async () => {
     expect(read.bytes).toBe((flush + 1) * 25 * MIB);
     sent[flush]!.resolve(25 * MIB);
   }
-  expect(success(await completion).byteLength).toBe(60 * MIB);
+  expect((await completion).unwrap().byteLength).toBe(60 * MIB);
   expect(flushes).toBe(2);
 });
 
@@ -241,7 +241,7 @@ test("S3 upload stops reading when a part fails", async () => {
 test("S3 inspects ambiguous pending, ready, expiry-index, and delete fences", async () => {
   const client = new FakeS3Client();
   const adapter = backend(client);
-  success(await adapter.initialize({ createIfMissing: true }));
+  (await adapter.initialize({ createIfMissing: true })).unwrap();
   const store = new SupervisedBlobStore(adapter);
   let sourceController: ReadableStreamDefaultController<Uint8Array> | undefined;
   const source = new ReadableStream<Uint8Array>({
@@ -250,36 +250,36 @@ test("S3 inspects ambiguous pending, ready, expiry-index, and delete fences", as
     },
   });
   client.ambiguousKeyIncludes = "/reservations/";
-  const started = success(
+  const started = (
     await store.startUpload({
       source,
       retention: { kind: "durable" },
-    }),
-  );
+    })
+  ).unwrap();
   client.ambiguousKeyIncludes = "/reservations/";
   sourceController?.enqueue(new Uint8Array([7]));
   sourceController?.close();
-  const ref = success(await started.completion);
-  expect(success(await store.resolve(started.handle, { timeoutMs: 0 }))).toEqual(ref);
+  const ref = (await started.completion).unwrap();
+  expect((await store.resolve(started.handle, { timeoutMs: 0 })).unwrap()).toEqual(ref);
 
   client.ambiguousKeyIncludes = "/reservations/";
-  expect(success(await store.delete(ref))).toBe("deleted");
-  expect(success(await store.delete(ref))).toBe("absent");
+  expect((await store.delete(ref)).unwrap()).toBe("deleted");
+  expect((await store.delete(ref)).unwrap()).toBe("absent");
 
   client.ambiguousKeyIncludes = "/expiry/";
-  const expiring = success(
+  const expiring = (
     await store.startUpload({
       source: new Uint8Array([8]),
       retention: { kind: "expires", expiresAt: Date.now() + 60_000 },
-    }),
-  );
-  success(await expiring.completion);
+    })
+  ).unwrap();
+  (await expiring.completion).unwrap();
 });
 
 test("S3 compensates a failed expiry index without orphaning its pending reservation", async () => {
   const client = new FakeS3Client();
   const adapter = backend(client);
-  success(await adapter.initialize({ createIfMissing: true }));
+  (await adapter.initialize({ createIfMissing: true })).unwrap();
   const store = new SupervisedBlobStore(adapter);
   client.failKeyIncludesBeforeWrite = "/expiry/";
 
@@ -350,18 +350,18 @@ test("S3 shutdown fence wins over a controlled late content copy", async () => {
   });
   client.notifyContentCopy = announceCopy;
   const adapter = backend(client);
-  success(await adapter.initialize({ createIfMissing: true }));
+  (await adapter.initialize({ createIfMissing: true })).unwrap();
   const store = new SupervisedBlobStore(adapter);
-  const started = success(
+  const started = (
     await store.startUpload({
       source: new TextEncoder().encode("late copy"),
       retention: { kind: "durable" },
-    }),
-  );
+    })
+  ).unwrap();
   await copyStarted;
 
   const closed = store.close({ deadlineAtMs: Date.now() + 1_000 });
-  expect(success(await closed).interruptedUploads).toBe(1);
+  expect((await closed).unwrap().interruptedUploads).toBe(1);
   releaseCopy?.();
   await expect(started.completion).resolves.toMatchObject({ status: "error" });
   for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
@@ -382,32 +382,34 @@ test("S3 cross-process fence wins while content commit is in flight", async () =
   client.notifyContentCopy = announceCopy;
   const producerBackend = backend(client);
   const fencingBackend = backend(client);
-  success(await producerBackend.initialize({ createIfMissing: true }));
+  (await producerBackend.initialize({ createIfMissing: true })).unwrap();
   const store = new SupervisedBlobStore(producerBackend);
-  const started = success(
+  const started = (
     await store.startUpload({
       source: new TextEncoder().encode("cross-process fence"),
       retention: { kind: "durable" },
-    }),
-  );
+    })
+  ).unwrap();
   await copyStarted;
 
-  const pending = success(await fencingBackend.readReservation(started.handle.objectId));
+  const pending = (await fencingBackend.readReservation(started.handle.objectId)).unwrap();
   expect(pending).not.toBeNull();
   const interrupted = `${JSON.stringify({ ...JSON.parse(pending ?? "{}"), state: "interrupted" })}\n`;
   expect(
-    success(
+    (
       await fencingBackend.compareAndSwapReservation(
         started.handle.objectId,
         pending ?? "",
         interrupted,
-      ),
-    ),
+      )
+    ).unwrap(),
   ).toBe(true);
 
   releaseCopy?.();
   expect(failure(await started.completion)._tag).toBe("BlobUploadFailed");
-  expect(success(await fencingBackend.readReservation(started.handle.objectId))).toBe(interrupted);
+  expect((await fencingBackend.readReservation(started.handle.objectId)).unwrap()).toBe(
+    interrupted,
+  );
   expect([...client.values.keys()].some((key) => key.includes("/content/"))).toBe(false);
 });
 
@@ -438,16 +440,16 @@ test("S3 close starts multipart abort while its interruption fence is blocked", 
     },
   });
   const adapter = backend(client);
-  success(await adapter.initialize({ createIfMissing: true }));
+  (await adapter.initialize({ createIfMissing: true })).unwrap();
   const store = new SupervisedBlobStore(adapter);
-  const started = success(await store.startUpload({ source, retention: { kind: "durable" } }));
+  const started = (await store.startUpload({ source, retention: { kind: "durable" } })).unwrap();
   sourceController?.enqueue(new Uint8Array([1]));
   await sinkWriteStarted;
 
   const closed = store.close({ deadlineAtMs: Date.now() + 1_000 });
   await sinkAbortStarted;
   releaseFence?.();
-  expect(success(await closed).interruptedUploads).toBe(1);
+  expect((await closed).unwrap().interruptedUploads).toBe(1);
   expect(failure(await started.completion)._tag).toBe("BlobUploadInterrupted");
 });
 
@@ -463,19 +465,19 @@ test("S3 delete fence wins over a controlled late content copy", async () => {
   });
   client.notifyContentCopy = announceCopy;
   const adapter = backend(client);
-  success(await adapter.initialize({ createIfMissing: true }));
+  (await adapter.initialize({ createIfMissing: true })).unwrap();
   const store = new SupervisedBlobStore(adapter);
-  const started = success(
+  const started = (
     await store.startUpload({
       source: new TextEncoder().encode("late deleted copy"),
       retention: { kind: "durable" },
-    }),
-  );
+    })
+  ).unwrap();
   await copyStarted;
 
   const deleted = store.delete(started.handle);
   releaseCopy?.();
-  expect(success(await deleted)).toBe("deleted");
+  expect((await deleted).unwrap()).toBe("deleted");
   expect(failure(await started.completion)._tag).toBe("BlobUploadFailed");
   expect(failure(await store.resolve(started.handle, { timeoutMs: 0 }))._tag).toBe(
     "BlobObjectAbsent",
@@ -486,21 +488,21 @@ test("S3 delete fence wins over a controlled late content copy", async () => {
 test("S3 maintenance removes expiring objects across bounded pages", async () => {
   const client = new FakeS3Client();
   const adapter = backend(client);
-  success(await adapter.initialize({ createIfMissing: true }));
+  (await adapter.initialize({ createIfMissing: true })).unwrap();
   const store = new SupervisedBlobStore(adapter);
   const expiresAt = Date.now() + 60_000;
   for (let index = 0; index < 5; index += 1) {
-    const started = success(
+    const started = (
       await store.startUpload({
         source: new Uint8Array([index]),
         retention: { kind: "expires", expiresAt },
-      }),
-    );
-    success(await started.completion);
+      })
+    ).unwrap();
+    (await started.completion).unwrap();
   }
   let deleted = 0;
   for (let page = 0; page < 3; page += 1) {
-    deleted += success(await store.maintain({ now: expiresAt, limit: 2 })).deleted;
+    deleted += (await store.maintain({ now: expiresAt, limit: 2 })).unwrap().deleted;
   }
   expect(deleted).toBe(5);
   expect([...client.values.keys()].some((key) => key.includes("/content/expires/"))).toBe(false);
@@ -509,22 +511,22 @@ test("S3 maintenance removes expiring objects across bounded pages", async () =>
 test("a key-for-key local to S3 copy preserves adapter-neutral references", async () => {
   const parent = await mkdtemp(path.join(tmpdir(), "lilac-blob-copy-"));
   const root = path.join(parent, "local");
-  const local = success(await createLocalBlobStore({ root }));
+  const local = (await createLocalBlobStore({ root })).unwrap();
   const bytes = new TextEncoder().encode("copied between adapters");
-  const started = success(
+  const started = (
     await local.startUpload({
       source: bytes,
       retention: { kind: "durable" },
-    }),
-  );
-  const ref = success(await started.completion);
+    })
+  ).unwrap();
+  const ref = (await started.completion).unwrap();
   const client = new FakeS3Client();
   await copyLocalLayoutToFakeS3(root, client);
   const adapter = backend(client);
-  success(await adapter.initialize({ createIfMissing: false }));
+  (await adapter.initialize({ createIfMissing: false })).unwrap();
   const copied = new SupervisedBlobStore(adapter);
 
-  expect(success(await materializeBlobRead(success(await copied.open(ref))))).toEqual(bytes);
+  expect((await materializeBlobRead((await copied.open(ref)).unwrap())).unwrap()).toEqual(bytes);
 });
 
 test("S3 staged adoption and expiry use one conditional decision key", async () => {
@@ -536,20 +538,20 @@ test("S3 staged adoption and expiry use one conditional decision key", async () 
   const staged = '{"state":"staged"}\n';
   const ready = '{"state":"ready"}\n';
   const deleted = '{"state":"deleted"}\n';
-  success(await first.initialize({ createIfMissing: true }));
-  success(await first.createReservation(objectId, pending));
-  expect(success(await first.compareAndSwapReservation(objectId, pending, staged))).toBe(true);
+  (await first.initialize({ createIfMissing: true })).unwrap();
+  (await first.createReservation(objectId, pending)).unwrap();
+  expect((await first.compareAndSwapReservation(objectId, pending, staged)).unwrap()).toBe(true);
 
   const decisions = await Promise.all([
     first.compareAndSwapReservation(objectId, staged, ready),
     second.compareAndSwapReservation(objectId, staged, deleted),
   ]);
-  expect(decisions.map(success).filter(Boolean)).toHaveLength(1);
-  const expected = success(decisions[0]!) ? ready : deleted;
-  expect(success(await first.readReservation(objectId))).toBe(expected);
-  expect(success(await second.readReservation(objectId))).toBe(expected);
-  expect(success(await second.compareAndSwapReservation(objectId, staged, ready))).toBe(false);
-  expect(success(await first.compareAndSwapReservation(objectId, staged, deleted))).toBe(false);
+  expect(decisions.map((result) => result.unwrap()).filter(Boolean)).toHaveLength(1);
+  const expected = decisions[0]!.unwrap() ? ready : deleted;
+  expect((await first.readReservation(objectId)).unwrap()).toBe(expected);
+  expect((await second.readReservation(objectId)).unwrap()).toBe(expected);
+  expect((await second.compareAndSwapReservation(objectId, staged, ready)).unwrap()).toBe(false);
+  expect((await first.compareAndSwapReservation(objectId, staged, deleted)).unwrap()).toBe(false);
   expect(client.values.has(`tenant/blobs/reservations/${objectId}.decision.json`)).toBe(true);
 });
 
@@ -561,16 +563,16 @@ test("S3 adopted reservations retain their explicit deletion fence", async () =>
   const staged = '{"state":"staged"}\n';
   const ready = '{"state":"ready"}\n';
   const deleted = '{"state":"deleted"}\n';
-  success(await first.initialize({ createIfMissing: true }));
-  success(await first.createReservation(objectId, pending));
-  expect(success(await first.compareAndSwapReservation(objectId, pending, staged))).toBe(true);
-  expect(success(await first.compareAndSwapReservation(objectId, staged, ready))).toBe(true);
+  (await first.initialize({ createIfMissing: true })).unwrap();
+  (await first.createReservation(objectId, pending)).unwrap();
+  expect((await first.compareAndSwapReservation(objectId, pending, staged)).unwrap()).toBe(true);
+  expect((await first.compareAndSwapReservation(objectId, staged, ready)).unwrap()).toBe(true);
   const reopened = backend(client);
-  expect(success(await reopened.readReservation(objectId))).toBe(ready);
-  expect(success(await reopened.compareAndSwapReservation(objectId, ready, deleted))).toBe(true);
-  expect(success(await first.readReservation(objectId))).toBe(deleted);
+  expect((await reopened.readReservation(objectId)).unwrap()).toBe(ready);
+  expect((await reopened.compareAndSwapReservation(objectId, ready, deleted)).unwrap()).toBe(true);
+  expect((await first.readReservation(objectId)).unwrap()).toBe(deleted);
   expect(client.values.has(`tenant/blobs/reservations/${objectId}.fence.json`)).toBe(true);
-  expect(success(await first.compareAndSwapReservation(objectId, staged, ready))).toBe(false);
+  expect((await first.compareAndSwapReservation(objectId, staged, ready)).unwrap()).toBe(false);
 });
 
 test("S3 a delayed staged adopter cannot recreate a deleted reservation", async () => {
@@ -582,9 +584,9 @@ test("S3 a delayed staged adopter cannot recreate a deleted reservation", async 
   const staged = '{"state":"staged"}\n';
   const ready = '{"state":"ready"}\n';
   const deleted = '{"state":"deleted"}\n';
-  success(await first.initialize({ createIfMissing: true }));
-  success(await first.createReservation(objectId, pending));
-  expect(success(await first.compareAndSwapReservation(objectId, pending, staged))).toBe(true);
+  (await first.initialize({ createIfMissing: true })).unwrap();
+  (await first.createReservation(objectId, pending)).unwrap();
+  expect((await first.compareAndSwapReservation(objectId, pending, staged)).unwrap()).toBe(true);
   const observed = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
   const readReservation = first.readReservation.bind(first);
@@ -601,19 +603,19 @@ test("S3 a delayed staged adopter cannot recreate a deleted reservation", async 
 
   const adopting = first.compareAndSwapReservation(objectId, staged, ready);
   await observed.promise;
-  expect(success(await second.compareAndSwapReservation(objectId, staged, deleted))).toBe(true);
-  success(
+  expect((await second.compareAndSwapReservation(objectId, staged, deleted)).unwrap()).toBe(true);
+  (
     await second.deleteKeys([
       reservationKey(objectId),
       reservationFenceKey(objectId),
       reservationDecisionKey(objectId),
       reservationTransitionKey(objectId),
-    ]),
-  );
+    ])
+  ).unwrap();
   resume.resolve();
 
-  expect(success(await adopting)).toBe(false);
-  expect(success(await second.readReservation(objectId))).toBeNull();
+  expect((await adopting).unwrap()).toBe(false);
+  expect((await second.readReservation(objectId)).unwrap()).toBeNull();
   expect(client.values.has(`tenant/blobs/${reservationDecisionKey(objectId)}`)).toBe(false);
 });
 
@@ -625,21 +627,21 @@ for (const maxListKeys of [1, 1_000]) {
     const first = `b1_${"a".repeat(32)}`;
     const second = `b1_${"b".repeat(32)}`;
     const third = `b1_${"c".repeat(32)}`;
-    success(await adapter.initialize({ createIfMissing: true }));
-    success(await adapter.createReservation(second, '{"state":"deleted"}\n', 1));
-    success(await adapter.createReservation(third, '{"state":"deleted"}\n', 2));
-    success(await adapter.createReservation(first, '{"state":"deleted"}\n', 1));
+    (await adapter.initialize({ createIfMissing: true })).unwrap();
+    (await adapter.createReservation(second, '{"state":"deleted"}\n', 1)).unwrap();
+    (await adapter.createReservation(third, '{"state":"deleted"}\n', 2)).unwrap();
+    (await adapter.createReservation(first, '{"state":"deleted"}\n', 1)).unwrap();
     for (let index = 0; index < 5; index += 1) {
-      success(
+      (
         await adapter.createReservation(
           `b1_${index.toString().padStart(32, "0")}`,
           '{"state":"pending"}\n',
           10,
-        ),
-      );
+        )
+      ).unwrap();
     }
 
-    expect(success(await adapter.listExpiredReservationIds(2, 1))).toEqual({
+    expect((await adapter.listExpiredReservationIds(2, 1)).unwrap()).toEqual({
       ids: [first],
       remaining: true,
     });
@@ -647,15 +649,15 @@ for (const maxListKeys of [1, 1_000]) {
     expect(failure(await adapter.listExpiredReservationIds(2, 1))).toBeInstanceOf(
       BlobAdapterFailure,
     );
-    expect(success(await adapter.listExpiredReservationIds(2, 1))).toEqual({
+    expect((await adapter.listExpiredReservationIds(2, 1)).unwrap()).toEqual({
       ids: [second],
       remaining: true,
     });
-    expect(success(await adapter.listExpiredReservationIds(2, 1))).toEqual({
+    expect((await adapter.listExpiredReservationIds(2, 1)).unwrap()).toEqual({
       ids: [third],
       remaining: false,
     });
-    expect(success(await adapter.listExpiredReservationIds(2, 1))).toEqual({
+    expect((await adapter.listExpiredReservationIds(2, 1)).unwrap()).toEqual({
       ids: [first],
       remaining: true,
     });

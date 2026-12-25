@@ -543,12 +543,7 @@ describe("tool-server attachment", () => {
           ttlMs: 60_000,
           maxBytesPerScope: 1024,
         })
-      ).match({
-        ok: (value) => value,
-        err: (error) => {
-          throw error;
-        },
-      });
+      ).unwrap();
       const tool = createAttachment(
         createLilacBus(createInMemoryRawBus()),
         undefined,

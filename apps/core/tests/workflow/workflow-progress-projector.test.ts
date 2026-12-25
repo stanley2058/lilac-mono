@@ -1,12 +1,8 @@
 import {
   createRealCoreBusFixture,
-  requireBusOk,
   withBusDeadline,
 } from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
-import {
-  normalizeWorkflowResourcePolicy,
-  workflowStoreValue,
-} from "../../../../packages/workflow/tests/workflow-store-test-helpers";
+import { normalizeWorkflowResourcePolicy } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import { Database } from "bun:sqlite";
 import { describe, expect, it, spyOn } from "bun:test";
 import { rmSync } from "node:fs";
@@ -566,7 +562,7 @@ describe("WorkflowProgressProjector", () => {
       await expect(projector.ensureInitialCard("run-1")).rejects.toThrow(
         "has no supported durable progress target",
       );
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toBeNull();
+      expect(store.getSurfaceBinding("run-1").unwrap()).toBeNull();
       expect(adapter.sends).toBe(0);
     } finally {
       await projector.stop();
@@ -590,7 +586,7 @@ describe("WorkflowProgressProjector", () => {
     try {
       createInvocation(store);
       const first = await projector.ensureInitialCard("run-1");
-      const binding = workflowStoreValue(store.getSurfaceBinding("run-1"));
+      const binding = store.getSurfaceBinding("run-1").unwrap();
       expect(binding?.messageRef).toEqual(first);
       expect(binding?.lastRenderedSha256).toHaveLength(64);
       const content = adapter.contents[0];
@@ -614,7 +610,7 @@ describe("WorkflowProgressProjector", () => {
       await projector.ensureInitialCard("run-1");
       expect(adapter.sends).toBe(1);
       expect(adapter.edits).toBe(0);
-      expect(workflowStoreValue(store.listSurfaceBindings())).toHaveLength(1);
+      expect(store.listSurfaceBindings().unwrap()).toHaveLength(1);
     } finally {
       await projector.stop();
       await bus.close();
@@ -722,7 +718,7 @@ describe("WorkflowProgressProjector", () => {
       createInvocation(store);
       await projector.start();
       expect(adapter.sends).toBe(1);
-      const firstRef = workflowStoreValue(store.getSurfaceBinding("run-1"))?.messageRef;
+      const firstRef = store.getSurfaceBinding("run-1").unwrap()?.messageRef;
       if (!firstRef) throw new Error("Missing startup binding");
       await projector.stop();
       store.close();
@@ -738,9 +734,7 @@ describe("WorkflowProgressProjector", () => {
       await projector.start();
       expect(adapter.reads).toBe(1);
       expect(adapter.sends).toBe(2);
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))?.messageRef?.messageId).toBe(
-        "card-2",
-      );
+      expect(store.getSurfaceBinding("run-1").unwrap()?.messageRef?.messageId).toBe("card-2");
     } finally {
       await projector.stop();
       await bus.close();
@@ -837,7 +831,7 @@ describe("WorkflowProgressProjector", () => {
 
       expect(adapter.sends).toBe(4);
       expect(store.listCalls).toBe(3);
-      expect(workflowStoreValue(store.getSurfaceBinding("run-0003"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-0003").unwrap()).toMatchObject({
         messageRef: { channelId: "late-channel" },
         permanentFailure: null,
       });
@@ -896,7 +890,7 @@ describe("WorkflowProgressProjector", () => {
 
       expect(store.listCalls).toBe(9);
       expect(scheduler.allScheduledTimes().slice(0, retryTimes.length)).toEqual(retryTimes);
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))?.messageRef).not.toBeNull();
+      expect(store.getSurfaceBinding("run-1").unwrap()?.messageRef).not.toBeNull();
     } finally {
       send.mockRestore();
       await projector.stop();
@@ -934,7 +928,7 @@ describe("WorkflowProgressProjector", () => {
 
       expect(store.listCalls).toBe(2);
       expect(adapter.sends).toBe(1);
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))?.messageRef).not.toBeNull();
+      expect(store.getSurfaceBinding("run-1").unwrap()?.messageRef).not.toBeNull();
     } finally {
       await projector.stop();
       await bus.close();
@@ -1030,15 +1024,13 @@ describe("WorkflowProgressProjector", () => {
         expect(otherAdapter.sends).toBe(0);
         expect(otherAdapter.reads).toBe(0);
         expect(otherAdapter.edits).toBe(0);
-        expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+        expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
           messageRef: recreated,
           lastError: null,
           retryCount: 0,
           nextAttemptAt: null,
         });
-        expect(workflowStoreValue(store.getSurfaceBinding("run-1"))?.lastRenderedSha256).not.toBe(
-          HASH_A,
-        );
+        expect(store.getSurfaceBinding("run-1").unwrap()?.lastRenderedSha256).not.toBe(HASH_A);
 
         await projector.stop();
         store.close();
@@ -1054,7 +1046,7 @@ describe("WorkflowProgressProjector", () => {
 
         expect(targetAdapter.sends).toBe(1);
         expect(otherAdapter.sends).toBe(0);
-        expect(workflowStoreValue(store.getSurfaceBinding("run-1"))?.messageRef).toEqual(recreated);
+        expect(store.getSurfaceBinding("run-1").unwrap()?.messageRef).toEqual(recreated);
       } finally {
         await projector.stop();
         await bus.close();
@@ -1096,7 +1088,7 @@ describe("WorkflowProgressProjector", () => {
       expect(adapter.contents.at(-1)?.text).toContain("**Cancelled**");
       await projector.reconcile();
       expect(adapter.reads).toBe(1);
-      const binding = workflowStoreValue(store.getSurfaceBinding("run-1"));
+      const binding = store.getSurfaceBinding("run-1").unwrap();
       if (!binding) throw new Error("Missing terminal surface binding");
       store.upsertSurfaceBinding({
         ...binding,
@@ -1109,14 +1101,14 @@ describe("WorkflowProgressProjector", () => {
       await projector.start();
       for (
         let attempt = 0;
-        attempt < 100 && workflowStoreValue(store.getSurfaceBinding("run-1"))?.lastError !== null;
+        attempt < 100 && store.getSurfaceBinding("run-1").unwrap()?.lastError !== null;
         attempt += 1
       ) {
         // test-wait-justification: polls for the projector's independently scheduled persisted retry
         await Bun.sleep(5);
       }
       expect(adapter.reads).toBe(2);
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         lastError: null,
         retryCount: 0,
         nextAttemptAt: null,
@@ -1160,7 +1152,7 @@ describe("WorkflowProgressProjector", () => {
       await expect(projector.ensureInitialCard("run-1")).rejects.toThrow(
         "initial progress card could not be created",
       );
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         messageRef: null,
         retryCount: 1,
         nextAttemptAt: 1100,
@@ -1172,7 +1164,7 @@ describe("WorkflowProgressProjector", () => {
       await sendStarted.promise;
       await projector.stop();
       expect(adapter.sends).toBe(1);
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         retryCount: 0,
         nextAttemptAt: null,
         lastError: null,
@@ -1209,7 +1201,7 @@ describe("WorkflowProgressProjector", () => {
       await expect(projector.ensureInitialCard("run-1")).rejects.toThrow(
         "initial progress card could not be created",
       );
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         messageRef: null,
         lastRenderedSha256: null,
         retryCount: 1,
@@ -1269,7 +1261,7 @@ describe("WorkflowProgressProjector", () => {
     try {
       createInvocation(store, { platform: "github" });
       await expect(projector.ensureInitialCard("run-1")).resolves.toEqual(createdRef);
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         messageRef: createdRef,
         lastRenderedSha256: null,
         retryCount: 1,
@@ -1279,14 +1271,13 @@ describe("WorkflowProgressProjector", () => {
       expect(edits).toBe(0);
       const initialToken = contentActionToken(sentContents.at(-1), "Pause");
       expect(
-        workflowStoreValue(store.getSurfaceActionByTokenSha256(sha256(initialToken)))
-          ?.expectedMessageRef,
+        store.getSurfaceActionByTokenSha256(sha256(initialToken)).unwrap()?.expectedMessageRef,
       ).toBeNull();
 
       await projector.stop();
       store.close();
       store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         messageRef: createdRef,
         lastRenderedSha256: null,
         retryCount: 1,
@@ -1321,7 +1312,7 @@ describe("WorkflowProgressProjector", () => {
           revision: HASH_A,
         }),
       );
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         messageRef: createdRef,
         lastRenderedSha256: restartedHash,
         retryCount: 0,
@@ -1329,8 +1320,7 @@ describe("WorkflowProgressProjector", () => {
         lastError: null,
       });
       expect(
-        workflowStoreValue(store.getSurfaceActionByTokenSha256(sha256(restartedToken)))
-          ?.expectedMessageRef,
+        store.getSurfaceActionByTokenSha256(sha256(restartedToken)).unwrap()?.expectedMessageRef,
       ).toEqual(createdRef);
       expect(
         appliedSurfaceActionStatus(
@@ -1406,8 +1396,8 @@ describe("WorkflowProgressProjector", () => {
         now: () => 30,
       });
       await projecting.start();
-      expect([...workflowStoreValue(store.listPendingActionOutboxEvents(30))]).toEqual([]);
-      expect([...workflowStoreValue(store.listPendingActionOutboxProjections())]).toEqual([]);
+      expect([...store.listPendingActionOutboxEvents(30).unwrap()]).toEqual([]);
+      expect([...store.listPendingActionOutboxProjections().unwrap()]).toEqual([]);
       await projecting.stop();
       await initialProjector.stop();
       store.close();
@@ -1428,7 +1418,7 @@ describe("WorkflowProgressProjector", () => {
       await restartedProjector.start();
       expect(raw.publishedOutboxIds).toHaveLength(2);
       expect(new Set(raw.publishedOutboxIds).size).toBe(2);
-      expect([...workflowStoreValue(store.listPendingActionOutboxProjections())]).toEqual([]);
+      expect([...store.listPendingActionOutboxProjections().unwrap()]).toEqual([]);
       await restartedProjector.stop();
     } finally {
       await resolver?.stop();
@@ -1577,11 +1567,9 @@ describe("WorkflowProgressProjector", () => {
       if (applied.status === "error") {
         expect(applied.error._tag).toBe("DurableWorkflowSqliteDriverFailure");
       }
-      expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("queued");
-      expect(
-        workflowStoreValue(store.getSurfaceActionByTokenSha256(tokenSha256))?.consumedAt,
-      ).toBeNull();
-      expect([...workflowStoreValue(store.listPendingActionOutboxEvents(100))]).toEqual([]);
+      expect(store.getRun("run-1").unwrap()?.state).toBe("queued");
+      expect(store.getSurfaceActionByTokenSha256(tokenSha256).unwrap()?.consumedAt).toBeNull();
+      expect([...store.listPendingActionOutboxEvents(100).unwrap()]).toEqual([]);
     } finally {
       inspection.close();
       await projector.stop();
@@ -1622,11 +1610,9 @@ describe("WorkflowProgressProjector", () => {
           now: 21,
         }),
       ).toThrow(panic);
-      expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("queued");
-      expect(
-        workflowStoreValue(store.getSurfaceActionByTokenSha256(tokenSha256))?.consumedAt,
-      ).toBeNull();
-      expect([...workflowStoreValue(store.listPendingActionOutboxEvents(100))]).toEqual([]);
+      expect(store.getRun("run-1").unwrap()?.state).toBe("queued");
+      expect(store.getSurfaceActionByTokenSha256(tokenSha256).unwrap()?.consumedAt).toBeNull();
+      expect([...store.listPendingActionOutboxEvents(100).unwrap()]).toEqual([]);
     } finally {
       await projector.stop();
       await bus.close();
@@ -1670,14 +1656,15 @@ describe("WorkflowProgressProjector", () => {
         subscriptionId: "outbox-publication-failure",
         now: () => 30,
       });
-      expect(workflowStoreValue(store.listPendingActionOutboxEvents(10000))).toHaveLength(2);
+      expect(store.listPendingActionOutboxEvents(10000).unwrap()).toHaveLength(2);
       expect(raw.publishedOutboxIds).toEqual([]);
       expect(
-        workflowStoreValue(store.listPendingActionOutboxEvents(10000)).every(
-          (entry) => entry.publishedAt === null,
-        ),
+        store
+          .listPendingActionOutboxEvents(10000)
+          .unwrap()
+          .every((entry) => entry.publishedAt === null),
       ).toBe(true);
-      expect(workflowStoreValue(store.listPendingActionOutboxEvents(10000))[0]).toMatchObject({
+      expect(store.listPendingActionOutboxEvents(10000).unwrap()[0]).toMatchObject({
         attemptCount: 1,
         lastError: "Workflow action outbox publication failed",
       });
@@ -1728,7 +1715,7 @@ describe("WorkflowProgressProjector", () => {
         ts: 21,
       });
       expect(applied).toHaveBeenCalledTimes(2);
-      expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("paused");
+      expect(store.getRun("run-1").unwrap()?.state).toBe("paused");
     } finally {
       applied.mockRestore();
       await resolver.stop();
@@ -1884,7 +1871,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
         channelId: "channel-1",
         messageId: "partial-card",
       });
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         messageRef: partialRef,
         retryCount: 1,
         permanentFailure: null,
@@ -1906,7 +1893,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       now = 1_020;
       await projector.reconcile();
       expect(adapter.edits).toBe(1);
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         messageRef: partialRef,
         retryCount: 0,
         nextAttemptAt: null,
@@ -1970,7 +1957,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
         await expect(projector.ensureInitialCard("run-1")).rejects.toThrow(
           "initial progress card could not be created",
         );
-        expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+        expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
           retryCount: 1,
           nextAttemptAt: expectedAttemptAt,
           permanentFailure: null,
@@ -2021,7 +2008,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
           }),
         ),
       ).toBe("applied");
-      const binding = workflowStoreValue(store.getSurfaceBinding("run-1"));
+      const binding = store.getSurfaceBinding("run-1").unwrap();
       if (!binding) throw new Error("Missing deadline binding");
       store.upsertSurfaceBinding({
         ...binding,
@@ -2057,7 +2044,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       expect(adapter.edits).toBe(0);
       expect(adapter.sends).toBe(1);
       expect(scheduler.scheduledTimes()).toEqual([5_000]);
-      expect(workflowStoreValue(store.listPendingActionOutboxProjections())).toEqual([]);
+      expect(store.listPendingActionOutboxProjections().unwrap()).toEqual([]);
 
       await bus.publish(lilacEventTypes.EvtWorkflowProgressRequested, {
         runId: "run-1",
@@ -2109,7 +2096,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       await expect(projector.ensureInitialCard("run-1")).rejects.toThrow(
         "declared workflow send is unsupported",
       );
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         nextAttemptAt: null,
         permanentFailure: {
           operation: "send",
@@ -2139,7 +2126,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       });
       await projector.start();
       expect(send).toHaveBeenCalledTimes(1);
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))?.permanentFailure).not.toBeNull();
+      expect(store.getSurfaceBinding("run-1").unwrap()?.permanentFailure).not.toBeNull();
 
       await projector.stop();
       adapter.sendFailure = null;
@@ -2162,7 +2149,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       });
       await projector.start();
       expect(send).toHaveBeenCalledTimes(2);
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         permanentFailure: null,
         nextAttemptAt: null,
       });
@@ -2204,7 +2191,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       await expect(projector.ensureInitialCard("run-1")).rejects.toThrow(
         "terminal edit unsupported",
       );
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         updatedAt: 40,
         permanentFailure: { failedAt: 40, reason: "unsupported" },
       });
@@ -2245,7 +2232,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       });
       await projector.start();
       expect(edit).toHaveBeenCalledTimes(2);
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))?.permanentFailure).toBeNull();
+      expect(store.getSurfaceBinding("run-1").unwrap()?.permanentFailure).toBeNull();
     } finally {
       edit.mockRestore();
       await projector.stop();
@@ -2282,9 +2269,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       createInvocation(store, { platform });
       const messageRef = await projector.ensureInitialCard("run-1");
       const initialToken = actionToken(adapter, "Pause");
-      const initialAction = workflowStoreValue(
-        store.getSurfaceActionByTokenSha256(sha256(initialToken)),
-      );
+      const initialAction = store.getSurfaceActionByTokenSha256(sha256(initialToken)).unwrap();
       expect(store.tryClaimRun({ runId: "run-1", claimerId: "engine", now: ++now })).not.toBeNull();
       adapter.editOperationFailure = new SurfaceOperationUnsupported({
         platform,
@@ -2307,9 +2292,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       await projector.ensureInitialCard("run-1");
       const revisedToken = actionToken(adapter, "Pause");
       expect(revisedToken).not.toBe(initialToken);
-      const revisedAction = workflowStoreValue(
-        store.getSurfaceActionByTokenSha256(sha256(revisedToken)),
-      );
+      const revisedAction = store.getSurfaceActionByTokenSha256(sha256(revisedToken)).unwrap();
       expect(revisedAction?.expectedMessageRef).toEqual(messageRef);
       expect(revisedAction?.expiresAt).toBeGreaterThan(initialAction?.expiresAt ?? 0);
       expect(
@@ -2348,9 +2331,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       createInvocation(store, { platform });
       const firstRef = await projector.ensureInitialCard("run-1");
       const firstToken = actionToken(adapter, "Pause");
-      const firstAction = workflowStoreValue(
-        store.getSurfaceActionByTokenSha256(sha256(firstToken)),
-      );
+      const firstAction = store.getSurfaceActionByTokenSha256(sha256(firstToken)).unwrap();
       expect(store.tryClaimRun({ runId: "run-1", claimerId: "engine", now: ++now })).not.toBeNull();
       adapter.editOperationFailure = new SurfaceOperationUnsupported({
         platform,
@@ -2358,7 +2339,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
         message: "unsupported before target repair",
       });
       await expect(projector.ensureInitialCard("run-1")).rejects.toThrow();
-      const blocked = workflowStoreValue(store.getSurfaceBinding("run-1"));
+      const blocked = store.getSurfaceBinding("run-1").unwrap();
       if (!blocked) throw new Error("Missing blocked binding");
       const injectedToken = `injected-action-${platform}`;
       expect(
@@ -2398,13 +2379,11 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
         platform,
         channelId: "channel-1",
       });
-      const repairedRef = workflowStoreValue(store.getSurfaceBinding("run-1"))?.messageRef;
+      const repairedRef = store.getSurfaceBinding("run-1").unwrap()?.messageRef;
       if (!repairedRef) throw new Error("Missing repaired binding ref");
       const repairedToken = actionToken(adapter, "Pause");
       expect(repairedToken).not.toBe(firstToken);
-      const repairedAction = workflowStoreValue(
-        store.getSurfaceActionByTokenSha256(sha256(repairedToken)),
-      );
+      const repairedAction = store.getSurfaceActionByTokenSha256(sha256(repairedToken)).unwrap();
       expect(repairedAction?.expectedMessageRef).toEqual(repairedRef);
       expect(repairedAction?.expiresAt).toBeGreaterThan(firstAction?.expiresAt ?? 0);
       expect(
@@ -2429,7 +2408,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
           }),
         ),
       ).toBe("applied");
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         target: { platform, channelId: "channel-1" },
         permanentFailure: null,
       });
@@ -2475,9 +2454,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
           ),
         ).toBe("unauthorized");
       }
-      expect(
-        workflowStoreValue(store.getSurfaceActionByTokenSha256(tokenSha256))?.consumedAt,
-      ).toBeNull();
+      expect(store.getSurfaceActionByTokenSha256(tokenSha256).unwrap()?.consumedAt).toBeNull();
       expect(
         appliedSurfaceActionStatus(
           store.applySurfaceAction({
@@ -2489,8 +2466,8 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
           }),
         ),
       ).toBe("applied");
-      expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("paused");
-      expect(workflowStoreValue(store.listPendingActionOutboxEvents(22))).toHaveLength(2);
+      expect(store.getRun("run-1").unwrap()?.state).toBe("paused");
+      expect(store.listPendingActionOutboxEvents(22).unwrap()).toHaveLength(2);
     } finally {
       await projector.stop();
       await bus.close();
@@ -2528,7 +2505,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
         });
         const messageRef = await projector.ensureInitialCard("run-1");
         expect(messageRef).toMatchObject({ platform, channelId: "target-channel" });
-        expect(workflowStoreValue(store.getRun("run-1"))).toMatchObject({
+        expect(store.getRun("run-1").unwrap()).toMatchObject({
           origin: { client: originPlatform, sessionId: "origin-channel" },
           progressTarget: { platform, channelId: "target-channel" },
         });
@@ -2575,7 +2552,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       createInvocation(store, { platform });
       await projector.ensureInitialCard("run-1");
       const tokenSha256 = sha256(actionToken(adapter, "Pause"));
-      const actionBefore = workflowStoreValue(store.getSurfaceActionByTokenSha256(tokenSha256));
+      const actionBefore = store.getSurfaceActionByTokenSha256(tokenSha256).unwrap();
       expect(store.tryClaimRun({ runId: "run-1", claimerId: "engine", now: ++now })).not.toBeNull();
       adapter.editOperationFailure = new SurfaceOperationUnsupported({
         platform,
@@ -2591,20 +2568,18 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       await expect(projector.ensureInitialCard("run-1")).rejects.toThrow(
         "reject atomic workflow action revocation",
       );
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))?.permanentFailure).toBeNull();
-      expect(workflowStoreValue(store.getSurfaceActionByTokenSha256(tokenSha256))?.expiresAt).toBe(
+      expect(store.getSurfaceBinding("run-1").unwrap()?.permanentFailure).toBeNull();
+      expect(store.getSurfaceActionByTokenSha256(tokenSha256).unwrap()?.expiresAt).toBe(
         actionBefore?.expiresAt,
       );
 
       inspection.run("DROP TRIGGER reject_workflow_action_revocation");
       now += 1;
       await expect(projector.ensureInitialCard("run-1")).rejects.toThrow("unsupported edit");
-      expect(workflowStoreValue(store.getSurfaceBinding("run-1"))?.permanentFailure).toMatchObject({
+      expect(store.getSurfaceBinding("run-1").unwrap()?.permanentFailure).toMatchObject({
         reason: "unsupported",
       });
-      expect(workflowStoreValue(store.getSurfaceActionByTokenSha256(tokenSha256))?.expiresAt).toBe(
-        now,
-      );
+      expect(store.getSurfaceActionByTokenSha256(tokenSha256).unwrap()?.expiresAt).toBe(now);
     } finally {
       inspection.close();
       await projector.stop();
@@ -2647,22 +2622,22 @@ it("consumes real Redis actions and projects authorized pause, resume, and cance
       now: () => 21,
     });
     const publish = async (actionId: string, userId = "user-1") => {
-      const receipt = requireBusOk(
+      const receipt = (
         await f.bus.publish(lilacEventTypes.EvtAdapterActionInvoked, {
           actionId,
           platform: "discord",
           userId,
           messageRef,
           ts: 21,
-        }),
-      );
+        })
+      ).unwrap();
       await f.waitForCommit(receipt.cursor, "evt.adapter");
     };
     const initialPause = actionToken(adapter, "Pause");
     await publish(initialPause, "other-user");
-    expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("queued");
+    expect(store.getRun("run-1").unwrap()?.state).toBe("queued");
     expect(
-      workflowStoreValue(store.getSurfaceActionByTokenSha256(sha256(initialPause)))?.consumedAt,
+      store.getSurfaceActionByTokenSha256(sha256(initialPause)).unwrap()?.consumedAt,
     ).toBeNull();
     for (const [label, state] of [
       ["Pause", "paused"],
@@ -2673,16 +2648,14 @@ it("consumes real Redis actions and projects authorized pause, resume, and cance
       const token = actionToken(adapter, label);
       await publish(token);
       await withBusDeadline(rendered.promise, `${label} progress projection`);
-      expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe(state);
-      expect(
-        workflowStoreValue(store.getSurfaceActionByTokenSha256(sha256(token)))?.consumedAt,
-      ).toBe(21);
+      expect(store.getRun("run-1").unwrap()?.state).toBe(state);
+      expect(store.getSurfaceActionByTokenSha256(sha256(token)).unwrap()?.consumedAt).toBe(21);
     }
     expect(adapter.contents.at(-1)?.actions).toEqual([]);
-    expect(workflowStoreValue(store.listPendingActionOutboxEvents(100))).toEqual([]);
+    expect(store.listPendingActionOutboxEvents(100).unwrap()).toEqual([]);
     const watermark = await f.raw.watermark!("evt.workflow");
     await publish(initialPause);
-    expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("cancelled");
+    expect(store.getRun("run-1").unwrap()?.state).toBe("cancelled");
     expect(await f.raw.watermark!("evt.workflow")).toBe(watermark);
   } finally {
     await resolver?.stop();

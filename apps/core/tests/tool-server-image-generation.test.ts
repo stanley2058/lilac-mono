@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { env } from "@stanley2058/lilac-utils";
-import type { ServerToolFailure } from "@stanley2058/lilac-plugin-runtime";
-import type { Result as ResultType } from "better-result";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,11 +17,6 @@ const names = ["openai", "openrouter", "xai"] as const;
 const originalProviders = Object.fromEntries(
   names.map((name) => [name, { ...env.providers[name] }]),
 );
-
-function value<T>(result: ResultType<T, ServerToolFailure>): T {
-  if (result.status === "error") throw new Error(result.error.message);
-  return result.value;
-}
 
 describe("image script execution", () => {
   let cwd: string;
@@ -80,9 +73,9 @@ describe("image script execution", () => {
       console.log(JSON.stringify({ cwd: process.cwd(), provider: providers.openai, inherited: process.env.PATH !== undefined }));
       console.error('diagnostic');
     `;
-    const result = value(
-      await new Generate().call("generate.image", { code }, { context: { cwd } }),
-    );
+    const result = (
+      await new Generate().call("generate.image", { code }, { context: { cwd } })
+    ).unwrap();
     expect(result).toMatchObject({ exitCode: 0, stderr: "diagnostic\n", truncated: false });
     const parsed = result as { stdout: string };
     expect(JSON.parse(parsed.stdout)).toEqual({
@@ -95,17 +88,17 @@ describe("image script execution", () => {
 
   it("reports script exceptions and explicit exit status without retrying", async () => {
     Object.assign(env.providers.openai, { apiKey: "test-secret" });
-    const result = value(
-      await runImageScript({ code: "throw new Error('invalid request')" }, { context: { cwd } }),
-    );
+    const result = (
+      await runImageScript({ code: "throw new Error('invalid request')" }, { context: { cwd } })
+    ).unwrap();
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr).toContain("invalid request");
-    const exited = value(
+    const exited = (
       await runImageScript(
         { code: "console.log('before exit'); process.exit(7);" },
         { context: { cwd } },
-      ),
-    );
+      )
+    ).unwrap();
     expect(exited).toMatchObject({ exitCode: 7, stdout: "before exit\n" });
   });
 
@@ -124,7 +117,7 @@ describe("image script execution", () => {
 
   it("redacts configured keys and caps output while draining both streams", async () => {
     Object.assign(env.providers.openai, { apiKey: "image-secret-for-test" });
-    const result = value(
+    const result = (
       await runImageScript(
         {
           code: `
@@ -135,8 +128,8 @@ describe("image script execution", () => {
     `,
         },
         { context: { cwd } },
-      ),
-    );
+      )
+    ).unwrap();
     expect(result.exitCode).toBe(0);
     expect(result.truncated).toBe(true);
     expect(result.stdout.length).toBeLessThanOrEqual(40 * 1024);
@@ -265,7 +258,7 @@ describe("image script execution", () => {
         if (termination !== "exit") controller.abort();
         const result = await Promise.race([running, deadline.promise]);
         if (termination === "exit") {
-          expect(value(result).exitCode).toBe(0);
+          expect(result.unwrap().exitCode).toBe(0);
         } else {
           expect(result).toMatchObject({
             status: "error",
@@ -334,7 +327,7 @@ describe("image script execution", () => {
       ).text();
       const recipe = [...reference.matchAll(/```js\n([\s\S]*?)\n```/g)][recipeIndex]?.[1];
       expect(recipe).toBeDefined();
-      const result = value(await runImageScript({ code: recipe! }, { context: { cwd } }));
+      const result = (await runImageScript({ code: recipe! }, { context: { cwd } })).unwrap();
       expect(result).toMatchObject({ exitCode: 0, stderr: "", truncated: false });
       expect(requestPath).toBe(endpoint);
       expect(requestModel).toBe(model);

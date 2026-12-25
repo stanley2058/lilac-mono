@@ -4,7 +4,7 @@ import { BlobObjectAbsent } from "../src/errors";
 import { S3BlobBackend } from "../src/s3-backend";
 import { SupervisedBlobStore } from "../src/store";
 import { FakeS3Client } from "./helpers/fake-s3-client";
-import { failure, success } from "./helpers/results";
+import { failure } from "./helpers/results";
 
 function backend(
   client: FakeS3Client,
@@ -45,18 +45,18 @@ test("expired pending staging retains ownership of a copy that finishes after pr
   const copy = delayedCopy(client);
   const producerBackend = backend(client, copy.fetch);
   const maintenanceBackend = backend(client, client.fetch);
-  success(await producerBackend.initialize({ createIfMissing: true }));
+  (await producerBackend.initialize({ createIfMissing: true })).unwrap();
   const producer = new SupervisedBlobStore(producerBackend);
   const maintainer = new SupervisedBlobStore(maintenanceBackend);
   const expiresAt = Date.now() + 60_000;
-  const upload = success(
+  const upload = (
     await producer.startStagedUpload({
       source: new Uint8Array([1, 2]),
       stagingExpiresAt: expiresAt,
-    }),
-  );
+    })
+  ).unwrap();
   await copy.copying;
-  expect(success(await maintainer.maintain({ now: expiresAt })).deleted).toBe(1);
+  expect((await maintainer.maintain({ now: expiresAt })).unwrap().deleted).toBe(1);
   const stopped = Promise.withResolvers<void>();
   producerBackend.compareAndSwapReservation = async () => {
     stopped.resolve();
@@ -65,13 +65,13 @@ test("expired pending staging retains ownership of a copy that finishes after pr
   copy.release();
   await stopped.promise;
   expect([...client.values.keys()].some((key) => key.includes("/content/"))).toBe(true);
-  expect(success(await maintenanceBackend.readReservation(upload.handle.objectId))).toContain(
+  expect((await maintenanceBackend.readReservation(upload.handle.objectId)).unwrap()).toContain(
     '"pendingWrites":true',
   );
   expect(failure(await maintainer.adopt(upload.handle))).toBeInstanceOf(BlobObjectAbsent);
-  expect(success(await maintainer.maintain({ now: expiresAt })).inspected).toBe(1);
+  expect((await maintainer.maintain({ now: expiresAt })).unwrap().inspected).toBe(1);
   expect([...client.values.keys()].some((key) => key.includes("/content/"))).toBe(false);
-  expect(success(await maintainer.maintain({ now: expiresAt })).inspected).toBe(1);
+  expect((await maintainer.maintain({ now: expiresAt })).unwrap().inspected).toBe(1);
 });
 
 test("confirmed completion of all content writes retires pending-stage cleanup ownership", async () => {
@@ -79,19 +79,19 @@ test("confirmed completion of all content writes retires pending-stage cleanup o
   const copy = delayedCopy(client);
   const producerBackend = backend(client, copy.fetch);
   const maintenanceBackend = backend(client, client.fetch);
-  success(await producerBackend.initialize({ createIfMissing: true }));
+  (await producerBackend.initialize({ createIfMissing: true })).unwrap();
   const producer = new SupervisedBlobStore(producerBackend);
   const maintainer = new SupervisedBlobStore(maintenanceBackend);
   const expiresAt = Date.now() + 60_000;
-  const upload = success(
-    await producer.startStagedUpload({ source: new Uint8Array([1]), stagingExpiresAt: expiresAt }),
-  );
+  const upload = (
+    await producer.startStagedUpload({ source: new Uint8Array([1]), stagingExpiresAt: expiresAt })
+  ).unwrap();
   await copy.copying;
-  success(await maintainer.maintain({ now: expiresAt }));
+  (await maintainer.maintain({ now: expiresAt })).unwrap();
   copy.release();
   expect(failure(await upload.completion)._tag).toBe("BlobUploadFailed");
-  expect(success(await maintenanceBackend.readReservation(upload.handle.objectId))).toBeNull();
-  expect(success(await maintainer.maintain({ now: expiresAt })).inspected).toBe(0);
+  expect((await maintenanceBackend.readReservation(upload.handle.objectId)).unwrap()).toBeNull();
+  expect((await maintainer.maintain({ now: expiresAt })).unwrap().inspected).toBe(0);
   expect([...client.values.keys()].some((key) => key.includes("/content/"))).toBe(false);
 });
 
@@ -111,20 +111,20 @@ test("a failed copy promise cannot acknowledge a remote write that may still com
   };
   const producerBackend = backend(client, fetch);
   const maintenanceBackend = backend(client, client.fetch);
-  success(await producerBackend.initialize({ createIfMissing: true }));
+  (await producerBackend.initialize({ createIfMissing: true })).unwrap();
   const producer = new SupervisedBlobStore(producerBackend);
   const maintainer = new SupervisedBlobStore(maintenanceBackend);
   const expiresAt = Date.now() + 60_000;
-  const upload = success(
-    await producer.startStagedUpload({ source: new Uint8Array([3]), stagingExpiresAt: expiresAt }),
-  );
+  const upload = (
+    await producer.startStagedUpload({ source: new Uint8Array([3]), stagingExpiresAt: expiresAt })
+  ).unwrap();
   expect(failure(await upload.completion)._tag).toBe("BlobUploadFailed");
-  success(await maintainer.maintain({ now: expiresAt }));
+  (await maintainer.maintain({ now: expiresAt })).unwrap();
   finishRemoteCopy?.();
   expect([...client.values.keys()].some((key) => key.includes("/content/"))).toBe(true);
-  expect(success(await maintainer.maintain({ now: expiresAt })).inspected).toBe(1);
+  expect((await maintainer.maintain({ now: expiresAt })).unwrap().inspected).toBe(1);
   expect([...client.values.keys()].some((key) => key.includes("/content/"))).toBe(false);
-  expect(success(await maintenanceBackend.readReservation(upload.handle.objectId))).toContain(
+  expect((await maintenanceBackend.readReservation(upload.handle.objectId)).unwrap()).toContain(
     '"pendingWrites":true',
   );
 });
@@ -166,18 +166,18 @@ for (const operation of ["temporary", "metadata"] as const) {
     }
     const producerBackend = backend(client, client.fetch);
     const maintenanceBackend = backend(client, client.fetch);
-    success(await producerBackend.initialize({ createIfMissing: true }));
+    (await producerBackend.initialize({ createIfMissing: true })).unwrap();
     const producer = new SupervisedBlobStore(producerBackend);
     const maintainer = new SupervisedBlobStore(maintenanceBackend);
     const expiresAt = Date.now() + 60_000;
-    const upload = success(
+    const upload = (
       await producer.startStagedUpload({
         source: new Uint8Array([9]),
         stagingExpiresAt: expiresAt,
-      }),
-    );
+      })
+    ).unwrap();
     await writing.promise;
-    success(await maintainer.maintain({ now: expiresAt }));
+    (await maintainer.maintain({ now: expiresAt })).unwrap();
     const stopped = Promise.withResolvers<void>();
     producerBackend.compareAndSwapReservation = async () => {
       stopped.resolve();
@@ -185,7 +185,7 @@ for (const operation of ["temporary", "metadata"] as const) {
     };
     release.resolve();
     await stopped.promise;
-    expect(success(await maintenanceBackend.readReservation(upload.handle.objectId))).toContain(
+    expect((await maintenanceBackend.readReservation(upload.handle.objectId)).unwrap()).toContain(
       '"pendingWrites":true',
     );
     expect(
@@ -193,7 +193,7 @@ for (const operation of ["temporary", "metadata"] as const) {
         (key) => key.includes("/content/") || key.includes("/temporary/"),
       ),
     ).toBe(true);
-    expect(success(await maintainer.maintain({ now: expiresAt })).inspected).toBe(1);
+    expect((await maintainer.maintain({ now: expiresAt })).unwrap().inspected).toBe(1);
     expect(
       [...client.values.keys()].some(
         (key) => key.includes("/content/") || key.includes("/temporary/"),

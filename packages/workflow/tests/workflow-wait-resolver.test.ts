@@ -1,4 +1,3 @@
-import { workflowStoreValue } from "./workflow-store-test-helpers";
 import { describe, expect, it, spyOn } from "bun:test";
 import {
   lilacEventTypes,
@@ -266,7 +265,7 @@ describe("WorkflowWaitResolver", () => {
     ).toBe(true);
     now = 100;
     await resolver.reconcileTimers();
-    expect(workflowStoreValue(store.getWait("lease-lost-sleep", "sleep-1"))?.state).toBe("pending");
+    expect(store.getWait("lease-lost-sleep", "sleep-1").unwrap()?.state).toBe("pending");
     expect(store.isWorkflowWaitResolverLeaseOwner("successor")).toBe(true);
   });
 
@@ -389,16 +388,16 @@ describe("WorkflowWaitResolver", () => {
       now = 100;
       raw.barrierFailure = panic;
       await expect(resolver.reconcileTimers()).rejects.toBe(panic);
-      expect(
-        workflowStoreValue(store.getWait("barrier-panic-run", "barrier-panic-wait"))?.state,
-      ).toBe("pending");
+      expect(store.getWait("barrier-panic-run", "barrier-panic-wait").unwrap()?.state).toBe(
+        "pending",
+      );
       raw.barrierFailure = null;
       now = 5101;
       await resolver.reconcileTimers();
       await resolver.reconcileTimers();
-      expect(
-        workflowStoreValue(store.getWait("barrier-panic-run", "barrier-panic-wait"))?.state,
-      ).toBe("expired");
+      expect(store.getWait("barrier-panic-run", "barrier-panic-wait").unwrap()?.state).toBe(
+        "expired",
+      );
     } finally {
       raw.barrierFailure = null;
     }
@@ -482,11 +481,9 @@ describe("WorkflowWaitResolver", () => {
       ts: 19,
       raw: { discord: { replyToMessageId: "anchor-1" } },
     });
-    expect(workflowStoreValue(store.getWait("checkpoint-run", "checkpoint-wait"))?.state).toBe(
-      "pending",
-    );
+    expect(store.getWait("checkpoint-run", "checkpoint-wait").unwrap()?.state).toBe("pending");
     await restarted.start();
-    expect(workflowStoreValue(store.getWait("checkpoint-run", "checkpoint-wait"))).toMatchObject({
+    expect(store.getWait("checkpoint-run", "checkpoint-wait").unwrap()).toMatchObject({
       state: "resolved",
       result: { messageId: "reply-during-downtime", text: "resume" },
     });
@@ -545,7 +542,7 @@ describe("WorkflowWaitResolver", () => {
     await resolver.start();
     await resolver.resolveAdapterEvent({ ...event, messageId: "historical", ts: 2 }, "0-1");
     await resolver.resolveAdapterEvent({ ...event, messageId: "late", ts: 1001 }, "0-2");
-    expect(workflowStoreValue(store.getWait("reply-wait", "wait-1"))?.state).toBe("pending");
+    expect(store.getWait("reply-wait", "wait-1").unwrap()?.state).toBe("pending");
     expect(
       shouldSuppressRouterForWorkflowReply({
         store,
@@ -554,10 +551,8 @@ describe("WorkflowWaitResolver", () => {
       }).suppress,
     ).toBe(false);
     await resolver.resolveAdapterEvent(event, "1-0");
-    await waitFor(
-      () => workflowStoreValue(store.getWait("reply-wait", "wait-1"))?.state === "resolved",
-    );
-    const resolved = workflowStoreValue(store.getWait("reply-wait", "wait-1"));
+    await waitFor(() => store.getWait("reply-wait", "wait-1").unwrap()?.state === "resolved");
+    const resolved = store.getWait("reply-wait", "wait-1").unwrap();
     expect(resolved).toMatchObject({
       resolverCursor: "1-0",
       result: { text: "continue", messageId: "reply-1" },
@@ -591,11 +586,11 @@ describe("WorkflowWaitResolver", () => {
     });
     await resolver.start();
     await resolver.resolveAdapterEvent(event, "1-0");
-    expect(workflowStoreValue(store.getWait("exact-deadline", "wait-1"))?.state).toBe("pending");
+    expect(store.getWait("exact-deadline", "wait-1").unwrap()?.state).toBe("pending");
     await resolver.reconcileTimers();
-    expect(workflowStoreValue(store.getWait("exact-deadline", "wait-1"))?.state).toBe("expired");
+    expect(store.getWait("exact-deadline", "wait-1").unwrap()?.state).toBe("expired");
     await resolver.resolveAdapterEvent(event, "1-1");
-    expect(workflowStoreValue(store.getWait("exact-deadline", "wait-1"))?.state).toBe("expired");
+    expect(store.getWait("exact-deadline", "wait-1").unwrap()?.state).toBe("expired");
   });
   it("resolves sleeps once, expires reply deadlines, and recovers both after restart", async () => {
     await using harness = openWorkflowHarness({ raw: new IdleRawBus() });
@@ -617,7 +612,7 @@ describe("WorkflowWaitResolver", () => {
     });
     await resolver.start();
     await resolver.stop();
-    expect(workflowStoreValue(store.getWait("sleep-wait", "sleep-1"))?.state).toBe("pending");
+    expect(store.getWait("sleep-wait", "sleep-1").unwrap()?.state).toBe("pending");
     store.close();
     store = harness.reopenStore();
     now = 100;
@@ -627,13 +622,9 @@ describe("WorkflowWaitResolver", () => {
       pollMs: 5,
     });
     await restarted.start();
-    await waitFor(
-      () => workflowStoreValue(store.getWait("sleep-wait", "sleep-1"))?.state === "resolved",
-    );
-    await waitFor(
-      () => workflowStoreValue(store.getWait("timeout-wait", "reply-2"))?.state === "expired",
-    );
-    expect(workflowStoreValue(store.getWait("sleep-wait", "sleep-1"))?.result).toMatchObject({
+    await waitFor(() => store.getWait("sleep-wait", "sleep-1").unwrap()?.state === "resolved");
+    await waitFor(() => store.getWait("timeout-wait", "reply-2").unwrap()?.state === "expired");
+    expect(store.getWait("sleep-wait", "sleep-1").unwrap()?.result).toMatchObject({
       dueAt: 100,
     });
   });

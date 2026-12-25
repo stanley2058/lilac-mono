@@ -1,18 +1,13 @@
 import { afterEach, describe, expect, it, jest } from "bun:test";
 
-import { FirecrawlPermitPool, type FirecrawlPermit } from "../src/web-search/firecrawl-permit-pool";
+import { FirecrawlPermitPool } from "../src/web-search/firecrawl-permit-pool";
 
 afterEach(() => {
   jest.useRealTimers();
 });
 
 async function requirePermit(promise: ReturnType<FirecrawlPermitPool["acquire"]>) {
-  return (await promise).match<FirecrawlPermit>({
-    ok: (permit) => permit,
-    err: (error) => {
-      throw new Error(error.message);
-    },
-  });
+  return (await promise).unwrap();
 }
 
 describe("FirecrawlPermitPool", () => {

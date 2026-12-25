@@ -7,7 +7,7 @@ import type {
   Enqueued,
   SessionQueue,
 } from "../../../src/surface/bridge/bus-agent-runner/session-queue";
-import { deferred, level1TextStep } from "./bus-agent-runner-test-support";
+import { level1TextStep } from "./bus-agent-runner-test-support";
 
 function countingAgent() {
   const calls = { count: 0 };
@@ -51,8 +51,8 @@ function fakeActiveRun(
 describe("applyToRunningAgent", () => {
   it("leaves the agent alone when its run ends while the control's messages load", async () => {
     const { agent, calls } = countingAgent();
-    const materializing = deferred<void>();
-    const release = deferred<void>();
+    const materializing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     let current = true;
     const retained: string[] = [];
     const applied = applyToRunningAgent(

@@ -1,6 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import type { ServerToolFailure } from "@stanley2058/lilac-plugin-runtime";
-import type { Result as ResultType } from "better-result";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,11 +9,6 @@ import {
 
 const ONE_BY_ONE_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+9n0AAAAASUVORK5CYII=";
-
-function value<T>(result: ResultType<T, ServerToolFailure>): T {
-  if (result.status === "error") throw new Error(result.error.message);
-  return result.value;
-}
 
 describe("tool-server video generation", () => {
   it("parses video generation input with optional image-to-video fields", () => {
@@ -45,11 +38,11 @@ describe("tool-server video generation", () => {
   });
 
   it("returns plain text prompt when video inputImage is not provided", async () => {
-    const prompt = value(
+    const prompt = (
       await buildVideoGenerationPrompt(process.cwd(), {
         prompt: "A cinematic drone shot of mountain cliffs",
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(prompt).toBe("A cinematic drone shot of mountain cliffs");
   });
@@ -62,12 +55,12 @@ describe("tool-server video generation", () => {
       const pngBytes = Buffer.from(ONE_BY_ONE_PNG_BASE64, "base64");
       await fs.writeFile(imagePath, pngBytes);
 
-      const prompt = value(
+      const prompt = (
         await buildVideoGenerationPrompt(tmp, {
           prompt: "The camera slowly zooms in",
           inputImage: "input.png",
-        }),
-      );
+        })
+      ).unwrap();
 
       expect(typeof prompt).toBe("object");
       if (typeof prompt === "string") return;

@@ -11,11 +11,6 @@ import {
 } from "../src/core-artifact-store";
 import { getTestBlobStore } from "../../blob-storage/tests/helpers/blob-store";
 
-function value<T>(result: { status: "ok"; value: T } | { status: "error"; error: Error }): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-
 describe("Core transient resource URI adapter", () => {
   it("emits t1 URIs for every creation path and reads their legacy form", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-tool-result-uri-"));
@@ -33,14 +28,14 @@ describe("Core transient resource URI adapter", () => {
         maxBytesPerScope: 1024,
       };
       const created = [
-        value(await store.create({ ...base, toolCallId: "text", content: "from text" })),
-        value(
+        (await store.create({ ...base, toolCallId: "text", content: "from text" })).unwrap(),
+        (
           await store.createFromStream({
             ...base,
             toolCallId: "stream",
             source: Readable.from(["from stream"]),
-          }),
-        ),
+          })
+        ).unwrap(),
       ];
 
       for (const artifact of created) {

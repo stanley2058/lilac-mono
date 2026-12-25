@@ -9,14 +9,7 @@ import { FileSystem } from "@stanley2058/lilac-fs";
 import { Result } from "better-result";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { NativeLiveFileService, rewriteNativePublishedFileLinks } from "../src/resources-live";
-function value<T, E>(result: Result<T, E>): T {
-  return result.match({
-    ok: (item) => item,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
+
 const directories: string[] = [];
 const stores: NativeStore[] = [];
 afterEach(async () => {
@@ -37,18 +30,18 @@ async function liveFixture(
   directories.push(root);
   const native = new NativeStore(new Database(":memory:"));
   stores.push(native);
-  value(native.initialize());
+  native.initialize().unwrap();
   for (const [id, toolMode] of Object.entries({ owner: "full" as const, ...options.participants }))
-    value(
-      native.upsertUser({
+    native
+      .upsertUser({
         id,
         providerId: id,
         role: id === "owner" ? "owner" : "participant",
         toolMode,
         displayName: id,
-      }),
-    );
-  const thread = value(native.createThread("owner", { commandId: "thread" }));
+      })
+      .unwrap();
+  const thread = native.createThread("owner", { commandId: "thread" }).unwrap();
   const service = new NativeLiveFileService({
     native,
     filesystem: new FileSystem(root, {
@@ -71,7 +64,7 @@ test("a reply too costly to parse keeps its links as written", () => {
       throw new Error("No path should be published");
     },
   });
-  expect(value(rewritten)).toBe(text);
+  expect(rewritten.unwrap()).toBe(text);
 });
 
 test("conversation reference links stay as written", () => {
@@ -86,7 +79,7 @@ test("conversation reference links stay as written", () => {
       throw new Error("No path should be published");
     },
   });
-  expect(value(rewritten)).toBe(text);
+  expect(rewritten.unwrap()).toBe(text);
   const path = "/tmp/..?ref=native:notes.txt";
   const published = rewriteNativePublishedFileLinks({
     text: `[Notes](${path})`,
@@ -96,7 +89,7 @@ test("conversation reference links stay as written", () => {
     register: (_actorId, threadId, registered) =>
       Result.ok({ id: "notes", threadId, path: registered }),
   });
-  expect(value(published)).toBe("[Notes](/api/files/notes)");
+  expect(published.unwrap()).toBe("[Notes](/api/files/notes)");
 });
 
 test("published paths read latest bytes, reject unpublished IDs, and honor filesystem deny paths", async () => {
@@ -106,20 +99,20 @@ test("published paths read latest bytes, reject unpublished IDs, and honor files
   });
   const file = join(root, "notes.txt");
   await writeFile(file, "before");
-  const reference = value(native.registerPublishedPath("owner", thread.id, file, root));
-  expect(new TextDecoder().decode(value(await service.read("owner", reference.id)).bytes)).toBe(
+  const reference = native.registerPublishedPath("owner", thread.id, file, root).unwrap();
+  expect(new TextDecoder().decode((await service.read("owner", reference.id)).unwrap().bytes)).toBe(
     "before",
   );
   await writeFile(file, "after");
-  expect(new TextDecoder().decode(value(await service.read("owner", reference.id)).bytes)).toBe(
+  expect(new TextDecoder().decode((await service.read("owner", reference.id)).unwrap().bytes)).toBe(
     "after",
   );
   expect((await service.read("outsider", reference.id)).status).toBe("error");
   expect((await service.read("owner", file)).status).toBe("error");
   await writeFile(join(root, "private.txt"), "private");
-  const denied = value(
-    native.registerPublishedPath("owner", thread.id, join(root, "private.txt"), root),
-  );
+  const denied = native
+    .registerPublishedPath("owner", thread.id, join(root, "private.txt"), root)
+    .unwrap();
   expect((await service.read("owner", denied.id)).status).toBe("error");
   await rm(file);
   expect((await service.read("owner", reference.id)).status).toBe("error");
@@ -131,15 +124,13 @@ test("assistant file links publish stable authorized live previews without rewri
   await writeFile(path, "latest");
   const original = `[Notes](${path}) [Site](https://example.com) \`[Code](/not-a-file)\``;
   const rewrite = () =>
-    value(
-      rewriteNativePublishedFileLinks({
-        text: original,
-        threadId: thread.id,
-        actorId: "owner",
-        cwd: root,
-        register: (...args) => native.registerPublishedPath(...args),
-      }),
-    );
+    rewriteNativePublishedFileLinks({
+      text: original,
+      threadId: thread.id,
+      actorId: "owner",
+      cwd: root,
+      register: (...args) => native.registerPublishedPath(...args),
+    }).unwrap();
   const rewritten = rewrite();
   expect(rewrite()).toBe(rewritten);
   expect(rewritten).toContain("[Site](https://example.com)");
@@ -157,7 +148,7 @@ test("text preview reads only a bounded prefix of a published file above the dow
   await using file = await open(path, "w");
   await file.write(Buffer.alloc(65_536, 97));
   await file.truncate(1_073_741_824);
-  const reference = value(native.registerPublishedPath("owner", thread.id, path, root));
+  const reference = native.registerPublishedPath("owner", thread.id, path, root).unwrap();
   const response = await service.handle(
     new Request(`http://native/api/files/${reference.id}/preview`),
     "owner",
@@ -188,15 +179,17 @@ test("inline path resolution expands paths and enforces thread and filesystem pe
     participants: { reader: "full", outsider: "full", restricted: "restricted" },
     denyPaths: ["private.txt"],
   });
-  value(native.shareThread("owner", { threadId: thread.id, userId: "reader", grant: "read" }));
-  value(native.shareThread("owner", { threadId: thread.id, userId: "restricted", grant: "edit" }));
+  native.shareThread("owner", { threadId: thread.id, userId: "reader", grant: "read" }).unwrap();
+  native
+    .shareThread("owner", { threadId: thread.id, userId: "restricted", grant: "edit" })
+    .unwrap();
   await writeFile(join(root, "example.md"), "# Example");
   await writeFile(join(root, "private.txt"), "denied");
-  const relative = value(await service.resolve("owner", thread.id, "./example.md"));
+  const relative = (await service.resolve("owner", thread.id, "./example.md")).unwrap();
   expect(relative.path).toBe(join(root, "example.md"));
   expect(relative.name).toBe("example.md");
   expect(relative.href).toStartWith("/api/files/");
-  expect(value(await service.resolve("owner", thread.id, relative.path))).toEqual(relative);
+  expect((await service.resolve("owner", thread.id, relative.path)).unwrap()).toEqual(relative);
   const response = await service.handle(
     new Request(`http://native${relative.href}/preview`),
     "reader",
@@ -207,22 +200,22 @@ test("inline path resolution expands paths and enforces thread and filesystem pe
   for (const path of ["./missing.md", "./private.txt"])
     expect((await service.resolve("owner", thread.id, path)).status).toBe("error");
   const homeRelative = `~/${relativePath(homedir(), join(root, "example.md"))}`;
-  expect(value(await service.resolve("owner", thread.id, homeRelative))).toEqual(relative);
+  expect((await service.resolve("owner", thread.id, homeRelative)).unwrap()).toEqual(relative);
 });
 
 test("restricted file resolution uses the thread's virtual tmp directory exactly once", async () => {
   const native = new NativeStore(new Database(":memory:"));
-  value(native.initialize());
-  value(
-    native.upsertUser({
+  native.initialize().unwrap();
+  native
+    .upsertUser({
       id: "limited",
       providerId: "limited",
       role: "participant",
       toolMode: "restricted",
       displayName: "Limited",
-    }),
-  );
-  const thread = value(native.createThread("limited", { commandId: "restricted-resolve" }));
+    })
+    .unwrap();
+  const thread = native.createThread("limited", { commandId: "restricted-resolve" }).unwrap();
   const root = resolveRestrictedSessionTmpDir(nativeSessionId(thread.id));
   directories.push(root);
   await mkdir(root, { recursive: true });
@@ -233,7 +226,7 @@ test("restricted file resolution uses the thread's virtual tmp directory exactly
     toolRoot: root,
     remoteDenyPaths: [],
   });
-  const file = value(await service.resolve("limited", thread.id, "./example.txt"));
+  const file = (await service.resolve("limited", thread.id, "./example.txt")).unwrap();
   expect(file.path).toBe("/tmp/example.txt");
   const response = await service.handle(new Request(`http://native${file.href}`), "limited");
   expect(await response?.text()).toBe("session file");
@@ -253,21 +246,21 @@ test("workspace editing reads whole UTF-8 files, checks revisions, and preserves
   await writeFile(file, initial);
   await writeFile(secret, "secret");
   await writeFile(join(root, "binary.bin"), new Uint8Array([0, 255]));
-  const tree = value(await service.tree("owner", thread.id));
+  const tree = (await service.tree("owner", thread.id)).unwrap();
   expect(tree.paths).toContain("config.yaml");
   expect(tree.paths).not.toContain("secret.txt");
-  const doc = value(await service.document("owner", thread.id, "config.yaml"));
+  const doc = (await service.document("owner", thread.id, "config.yaml")).unwrap();
   expect(doc.text).toBe(initial);
-  const saved = value(
+  const saved = (
     await service.saveDocument("owner", {
       threadId: thread.id,
       path: file,
       expectedRevision: doc.revision,
       text: "enabled: true\n",
-    }),
-  );
+    })
+  ).unwrap();
   expect(saved.revision).not.toBe(doc.revision);
-  expect(value(await service.document("owner", thread.id, file)).text).toBe("enabled: true\n");
+  expect((await service.document("owner", thread.id, file)).unwrap().text).toBe("enabled: true\n");
   await writeFile(file, "agent: changed\n");
   expect(
     (
@@ -279,7 +272,7 @@ test("workspace editing reads whole UTF-8 files, checks revisions, and preserves
       })
     ).isErr(),
   ).toBe(true);
-  expect(value(await service.document("owner", thread.id, file)).text).toBe("agent: changed\n");
+  expect((await service.document("owner", thread.id, file)).unwrap().text).toBe("agent: changed\n");
   expect((await service.document("outsider", thread.id, file)).isErr()).toBe(true);
   expect((await service.tree("outsider", thread.id)).isErr()).toBe(true);
   expect(
@@ -323,7 +316,7 @@ test("competing saves against one revision let exactly one write land", async ()
   const { root, thread, service } = await liveFixture();
   const file = join(root, "notes.txt");
   await writeFile(file, "start\n");
-  const { revision } = value(await service.document("owner", thread.id, file));
+  const { revision } = (await service.document("owner", thread.id, file)).unwrap();
   const results = await Promise.all(
     ["first\n", "second\n"].map((text) =>
       service.saveDocument("owner", {
@@ -348,17 +341,17 @@ test("restricted editing rejects symlinks that leave the session directory", asy
   const target = join(outside, "target.txt");
   await writeFile(target, "outside");
   const native = new NativeStore(new Database(":memory:"));
-  value(native.initialize());
-  value(
-    native.upsertUser({
+  native.initialize().unwrap();
+  native
+    .upsertUser({
       id: "limited",
       providerId: "limited",
       role: "participant",
       toolMode: "restricted",
       displayName: "Limited",
-    }),
-  );
-  const thread = value(native.createThread("limited", { commandId: "restricted-editor" }));
+    })
+    .unwrap();
+  const thread = native.createThread("limited", { commandId: "restricted-editor" }).unwrap();
   const root = resolveRestrictedSessionTmpDir(nativeSessionId(thread.id));
   directories.push(root);
   await mkdir(root, { recursive: true });
@@ -370,7 +363,7 @@ test("restricted editing rejects symlinks that leave the session directory", asy
     toolRoot: root,
     remoteDenyPaths: [],
   });
-  expect(value(await service.document("limited", thread.id, "/tmp/inside.txt")).text).toBe(
+  expect((await service.document("limited", thread.id, "/tmp/inside.txt")).unwrap().text).toBe(
     "inside",
   );
   expect((await service.document("limited", thread.id, "/tmp/link.txt")).isErr()).toBe(true);
@@ -397,7 +390,7 @@ test("editing keeps deny paths for symlinks inside denied directories", async ()
   await mkdir(join(root, "private"));
   const link = join(root, "private", "link.txt");
   await symlink(target, link);
-  const { revision } = value(await service.document("owner", thread.id, target));
+  const { revision } = (await service.document("owner", thread.id, target)).unwrap();
   expect((await service.document("owner", thread.id, link)).isErr()).toBe(true);
   expect(
     (
@@ -424,7 +417,7 @@ test("run file reads use the run's access, not the thread starter's", async () =
   const read = (path: string, safetyMode: "trusted" | "restricted", maxBytes = 1024) =>
     service.readRunFile("owner", thread.id, path, { sessionId, safetyMode }, maxBytes);
   const text = async (result: ReturnType<typeof read>) =>
-    new TextDecoder().decode(value(await result).bytes);
+    new TextDecoder().decode((await result).unwrap().bytes);
 
   expect(await text(read("page.html", "trusted"))).toBe("<p>workspace</p>");
   expect(await text(read("/tmp/page.html", "restricted"))).toBe("<p>session</p>");
@@ -444,19 +437,21 @@ test("without a thread, trusted users browse and edit the workspace and restrict
   });
   await writeFile(join(root, "notes.txt"), "before");
   await writeFile(join(root, "secret.txt"), "secret");
-  const tree = value(await service.tree("owner", undefined));
+  const tree = (await service.tree("owner", undefined)).unwrap();
   expect(tree).toEqual({ root, paths: ["notes.txt"], truncated: false });
-  const document = value(await service.document("owner", undefined, "notes.txt"));
-  const saved = value(
+  const document = (await service.document("owner", undefined, "notes.txt")).unwrap();
+  const saved = (
     await service.saveDocument("owner", {
       path: "notes.txt",
       text: "after",
       expectedRevision: document.revision,
-    }),
-  );
-  const resolved = value(await service.resolve("owner", undefined, "notes.txt"));
+    })
+  ).unwrap();
+  const resolved = (await service.resolve("owner", undefined, "notes.txt")).unwrap();
   const pathId = resolved.href.slice("/api/files/".length);
-  expect(new TextDecoder().decode(value(await service.read("owner", pathId)).bytes)).toBe("after");
+  expect(new TextDecoder().decode((await service.read("owner", pathId)).unwrap().bytes)).toBe(
+    "after",
+  );
   expect((await service.read("member", pathId)).isErr()).toBe(true);
   expect((await service.document("owner", undefined, "secret.txt")).isErr()).toBe(true);
 

@@ -81,7 +81,6 @@ import {
   level1ToolCallStep,
   level1OfferedToolNames,
   createInMemoryRawBus,
-  deferred,
   TEST_BLOB_STORE,
   temporaryTranscriptStore,
   readGeneratedPayload,
@@ -1584,7 +1583,7 @@ describe("bus agent runner terminal cleanup", () => {
     ] as const;
     const started: BusAgentRunnerTerminalCleanup["label"][] = [];
     const failures = labels.map(cause);
-    const cleanupGates = labels.map(() => deferred<void>());
+    const cleanupGates = labels.map(() => Promise.withResolvers<void>());
     const cleanupBatch = startBusAgentRunnerTerminalCleanup(
       labels.map((label, index) => ({
         label,

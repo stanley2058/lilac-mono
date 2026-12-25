@@ -12,11 +12,6 @@ import {
   validateHttpHeaders,
 } from "../src";
 
-function expectOk<T, E extends Error>(result: import("better-result").Result<T, E>): T {
-  if (result.status === "error") throw new Error(result.error.message);
-  return result.value;
-}
-
 const temporaryDirectories: string[] = [];
 
 async function createTemporaryDirectory(): Promise<string> {
@@ -44,17 +39,17 @@ describe("MCP value sources", () => {
     );
     const context = { baseDir, env: { TOKEN: "environment-token" } };
 
-    expect(expectOk(await resolveMcpValueSource("inline", context))).toBe("inline");
-    expect(expectOk(await resolveMcpValueSource({ env: "TOKEN" }, context))).toBe(
+    expect((await resolveMcpValueSource("inline", context)).unwrap()).toBe("inline");
+    expect((await resolveMcpValueSource({ env: "TOKEN" }, context)).unwrap()).toBe(
       "environment-token",
     );
-    expect(expectOk(await resolveMcpValueSource({ file: "token.txt" }, context))).toBe(
+    expect((await resolveMcpValueSource({ file: "token.txt" }, context)).unwrap()).toBe(
       "file-token",
     );
     expect(
-      expectOk(
-        await resolveMcpValueSource({ file: "values.json", pointer: "/a~1b/c~0d/1" }, context),
-      ),
+      (
+        await resolveMcpValueSource({ file: "values.json", pointer: "/a~1b/c~0d/1" }, context)
+      ).unwrap(),
     ).toBe("selected");
   });
 
@@ -65,7 +60,7 @@ describe("MCP value sources", () => {
       readTextFile: async (file: string) =>
         file.endsWith(".json") ? JSON.stringify({ token: " json-token " }) : " file-token\n",
     };
-    const values = expectOk(
+    const values = (
       await resolveMcpValueSourceMap(
         {
           Authorization: { env: "TOKEN", prefix: "Bearer " },
@@ -74,8 +69,8 @@ describe("MCP value sources", () => {
           "X-Empty": { env: "TOKEN", prefix: "" },
         },
         context,
-      ),
-    );
+      )
+    ).unwrap();
     expect(values).toEqual({
       Authorization: "Bearer env-token",
       "X-File": "Token file-token",
@@ -94,14 +89,14 @@ describe("MCP value sources", () => {
         )
       ).status,
     ).toBe("error");
-    const unsafe = expectOk(
+    const unsafe = (
       await resolveMcpValueSourceMap(
         {
           Authorization: { env: "TOKEN", prefix: "Bearer\r\n" },
         },
         context,
-      ),
-    );
+      )
+    ).unwrap();
     expect(validateHttpHeaders(unsafe).status).toBe("error");
   });
 

@@ -6,7 +6,6 @@ import { expect, test } from "bun:test";
 import {
   completed,
   createNativeIntegrationFixture,
-  integrationValue,
   nativeFixtureTextResponse,
   nativePrompt,
 } from "./integration-fixture";
@@ -217,7 +216,7 @@ test("a custom command submitted as steering queues and executes in its own full
     expect(queue.items[0]?.inputId).toBe(command.inputId);
     releaseFirst.resolve();
     await completed(fixture.store, command.inputId);
-    const accepted = integrationValue(fixture.store.getInput(command.inputId));
+    const accepted = fixture.store.getInput(command.inputId).unwrap();
     expect(accepted.mode).toBe("followup");
     expect(accepted.turnId).toBeDefined();
     expect(accepted.turnId).not.toBe(first.turnId);

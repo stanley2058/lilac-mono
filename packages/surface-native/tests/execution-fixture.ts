@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { type BlobStore } from "@stanley2058/lilac-blob-storage";
-import { Result, type Result as ResultType } from "better-result";
+import { Result } from "better-result";
 import {
   EventPublishContractInvalid,
   EventPublishTransportFailed,
@@ -16,15 +16,6 @@ import { TemporaryTranscriptStore } from "../../transcript/tests/helpers/migrate
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
 
-export function value<T, E>(result: ResultType<T, E>): T {
-  return result.match({
-    ok: (item) => item,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
 export function fixture(
   blobStore?: BlobStore,
   direct = false,
@@ -35,41 +26,41 @@ export function fixture(
   let dmGapMs: number | undefined;
   const database = new Database(":memory:");
   const store = new NativeStore(database, () => now);
-  value(store.initialize());
+  store.initialize().unwrap();
   const surface = new NativeSurfaceStore(database, store);
-  value(surface.initialize());
-  value(
-    store.upsertUser({
+  surface.initialize().unwrap();
+  store
+    .upsertUser({
       id: "owner",
       providerId: "owner",
       displayName: "Owner",
       role: "owner",
       toolMode: "full",
-    }),
-  );
-  value(
-    store.upsertUser({
+    })
+    .unwrap();
+  store
+    .upsertUser({
       id: "guest",
       providerId: "guest",
       displayName: "Guest",
       role: "participant",
       toolMode: "full",
-    }),
-  );
-  value(
-    store.upsertUser({
+    })
+    .unwrap();
+  store
+    .upsertUser({
       id: "lilac",
       providerId: "lilac",
       displayName: "Lilac",
       role: "service",
       toolMode: "full",
-    }),
-  );
-  const thread = value(
+    })
+    .unwrap();
+  const thread = (
     direct
       ? store.ensureDirectThread("owner")
-      : store.createThread("owner", { commandId: crypto.randomUUID() }),
-  );
+      : store.createThread("owner", { commandId: crypto.randomUUID() })
+  ).unwrap();
   const transcripts = new TemporaryTranscriptStore();
   const published: { data: CmdRequestMessageData; headers: Record<string, string> }[] = [];
   let cancellations = 0;
@@ -120,13 +111,13 @@ export function fixture(
     actor = "owner",
     threadId = thread.id,
   ) =>
-    value(
-      store.acceptInput(
+    store
+      .acceptInput(
         actor,
         {
           threadId,
           commandId: crypto.randomUUID(),
-          historyGeneration: value(store.getThreadRecord(threadId)).historyGeneration,
+          historyGeneration: store.getThreadRecord(threadId).unwrap().historyGeneration,
           text,
           mode,
           attachmentIds,
@@ -142,8 +133,8 @@ export function fixture(
             providerOptions: { openai: { temperature: 0.2 } },
           },
         },
-      ),
-    );
+      )
+      .unwrap();
   const request = (index = published.length - 1) => {
     const item = published[index]!;
     return {
@@ -170,14 +161,14 @@ export function fixture(
     const history = sent(index);
     const all = [...history, { role: "assistant" as const, content: options.answer ?? "answer" }];
     const row = options.turnRow ? selectNativeRunMessages(all, run.requestId, history) : all;
-    value(
-      transcripts.saveRequestTranscript({
+    transcripts
+      .saveRequestTranscript({
         ...run,
         requestClient: "native",
         messages: options.messages ?? row,
-      }),
-    );
-    value(await execution.runnerLifecycle.settled(run, "completed"));
+      })
+      .unwrap();
+    (await execution.runnerLifecycle.settled(run, "completed")).unwrap();
   };
   return {
     store,

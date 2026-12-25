@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { SurfaceAttachment } from "@stanley2058/lilac-surface-contracts/types";
 import {
-  resultValue,
   createFakeDiscordClient,
   hasFiles,
   contentFromOptions,
@@ -19,7 +18,7 @@ describe.concurrent("attachment finalization", () => {
 
     await out.push({ type: "text.delta", delta: "a".repeat(9000) });
     await out.push({ type: "attachment.add", attachment: makeAttachment(1) });
-    const res = resultValue(await out.finish());
+    const res = (await out.finish()).unwrap();
 
     expect(res.created.length).toBeGreaterThan(1);
 
@@ -50,7 +49,7 @@ describe.concurrent("attachment finalization", () => {
     for (const [index, mib] of sizesMib.entries()) {
       await out.push({ type: "attachment.add", attachment: sizedAttachment(index, mib) });
     }
-    const result = resultValue(await out.finish());
+    const result = (await out.finish()).unwrap();
     const finalOps = operations.filter((op) =>
       result.created.some((ref) => ref.messageId === op.messageId),
     );
@@ -102,7 +101,7 @@ describe.concurrent("attachment finalization", () => {
 
     await out.push({ type: "text.delta", delta: "b".repeat(9000) });
     await out.push({ type: "attachment.add", attachment: makeAttachment(1) });
-    const res = resultValue(await out.finish());
+    const res = (await out.finish()).unwrap();
 
     expect(res.created.length).toBeGreaterThan(1);
 
@@ -124,7 +123,7 @@ describe.concurrent("attachment finalization", () => {
 
     await out.push({ type: "text.delta", delta: "hello" });
     await out.push({ type: "attachment.add", attachment: makeAttachment(1) });
-    const res = resultValue(await out.finish());
+    const res = (await out.finish()).unwrap();
 
     const replyWithFiles = operations.filter((op) => op.kind === "reply" && hasFiles(op.options));
     expect(replyWithFiles.length).toBe(1);
@@ -145,7 +144,7 @@ describe.concurrent("attachment finalization", () => {
       await out.push({ type: "attachment.add", attachment: makeAttachment(i) });
     }
 
-    const res = resultValue(await out.finish());
+    const res = (await out.finish()).unwrap();
 
     const editsWithFiles = operations.filter((op) => op.kind === "edit" && hasFiles(op.options));
     expect(editsWithFiles.length).toBe(1);

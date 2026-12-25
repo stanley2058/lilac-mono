@@ -3,11 +3,7 @@ import { htmlPreviewHref } from "@stanley2058/lilac-client-protocol";
 import { MockLanguageModelV4 } from "ai/test";
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import {
-  createNativeIntegrationFixture,
-  integrationValue,
-  nativeFixtureTextResponse,
-} from "./integration-fixture";
+import { createNativeIntegrationFixture, nativeFixtureTextResponse } from "./integration-fixture";
 import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 
 function waitForStore(store: NativeStore, predicate: () => boolean): Promise<void> {
@@ -61,14 +57,14 @@ test("a reply's html-preview-file fence serves the page saved when the turn ende
       skillIds: [],
     });
     const settled = () => {
-      const snapshot = integrationValue(fixture!.store.sync(viewer.id, thread.id));
+      const snapshot = fixture!.store.sync(viewer.id, thread.id).unwrap();
       return (
         snapshot.kind === "window" &&
         snapshot.slots.some((slot) => slot.kind === "ready" && slot.state === "complete")
       );
     };
     await waitForStore(fixture.store, settled);
-    expect(integrationValue(fixture.store.getInput(receipt.inputId)).turnId).toBeDefined();
+    expect(fixture.store.getInput(receipt.inputId).unwrap().turnId).toBeDefined();
     // The saved copy no longer depends on the files the agent wrote.
     await rm(path.join(fixture.workspaceRoot, "chart.html"));
     await rm(path.join(fixture.workspaceRoot, "dot.png"));

@@ -8,7 +8,6 @@ import {
   toPreviewTail,
 } from "../../src/output/discord-output-stream";
 import {
-  resultValue,
   createFakeDiscordClient,
   contentFromOptions,
   hasEmbeds,
@@ -32,7 +31,7 @@ describe.concurrent("styled message send", () => {
       content: { text: "x".repeat(4500), style: "plain", attachments: [makeAttachment(1)] },
       opts: { replyTo: { platform: "discord", channelId: "chan", messageId: "origin" } },
     });
-    const last = resultValue(result);
+    const last = result.unwrap();
 
     const created = operations.filter((op) => op.kind === "send" || op.kind === "reply");
     expect(created.map((op) => contentFromOptions(op.options)?.length)).toEqual([1990, 1990, 520]);
@@ -48,13 +47,13 @@ describe.concurrent("styled message send", () => {
   it("keeps embed style as the default", async () => {
     const { client, operations } = createFakeDiscordClient();
 
-    resultValue(
+    (
       await sendDiscordStyledMessage({
         client,
         sessionRef,
         content: { text: "hello" },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(operations.map((op) => embedDescriptionsFromOptions(op.options))).toContainEqual([
       "hello",
@@ -65,14 +64,14 @@ describe.concurrent("styled message send", () => {
   it("sends embed style directly without a streaming edit", async () => {
     const { client, operations } = createFakeDiscordClient();
 
-    const last = resultValue(
+    const last = (
       await sendDiscordStyledMessage({
         client,
         sessionRef,
         content: { text: "x".repeat(5000), attachments: [makeAttachment(1)] },
         opts: { replyTo: { platform: "discord", channelId: "chan", messageId: "origin" } },
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(operations.map((op) => op.kind)).toEqual(["send", "reply"]);
     expect(operations[0]?.options).toMatchObject({ reply: { messageReference: "origin" } });
@@ -100,7 +99,7 @@ describe.concurrent("preview final output style", () => {
       text: "Commentary.\n\nFinal answer.",
       finalSegments: ["Commentary.", "Final answer."],
     });
-    const res = resultValue(await out.finish());
+    const res = (await out.finish()).unwrap();
 
     const plainFinalOps = operations.filter(
       (operation) =>
@@ -156,7 +155,7 @@ describe.concurrent("preview final output style", () => {
 
     await out.push({ type: "text.delta", delta: "preview text" });
     await out.push({ type: "meta.stats", line: "nerd stats" });
-    const res = resultValue(await out.finish());
+    const res = (await out.finish()).unwrap();
 
     const finalSend = operations.find(
       (op) =>
@@ -186,7 +185,7 @@ describe.concurrent("preview final output style", () => {
 
     await out.push({ type: "text.delta", delta: "x".repeat(4500) });
     await out.push({ type: "meta.stats", line: "nerd stats" });
-    const res = resultValue(await out.finish());
+    const res = (await out.finish()).unwrap();
 
     const plainFinalOps = operations.filter(
       (op) =>
@@ -219,7 +218,7 @@ describe.concurrent("preview final output style", () => {
     });
 
     await out.push({ type: "text.delta", delta: "x".repeat(4500) });
-    const res = resultValue(await out.finish());
+    const res = (await out.finish()).unwrap();
 
     const plainFinalOps = operations.filter(
       (op) =>
@@ -264,7 +263,7 @@ describe.concurrent("preview final output style", () => {
       phase: "final_answer",
       finalSegments: [commentary, finalAnswer],
     });
-    const res = resultValue(await out.finish());
+    const res = (await out.finish()).unwrap();
 
     const previewDescriptions = operations.flatMap((operation) =>
       embedDescriptionsFromOptions(operation.options),

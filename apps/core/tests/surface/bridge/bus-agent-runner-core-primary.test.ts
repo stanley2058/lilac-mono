@@ -55,14 +55,12 @@ import {
   startScriptedRunner,
   temporaryTranscriptStore,
   startBusAgentRunner,
-  transcriptResultValue,
   level1TestToolset,
   level1TextStep,
   level1ToolCallStep,
   level1OfferedToolNames,
   autoInjectPlanForQuery,
   createInMemoryRawBus,
-  deferred,
   ProductionPathDiscordAdapter,
   observeRequestLifecycle,
   observeResponseAfterOutputRelay,
@@ -317,8 +315,8 @@ describe("startBusAgentRunner prefix-lineage tool authority", () => {
     const seedLineage = buildCoreLineageManifestV2([
       admitPrimarySurface(store, sessionId, "seed-input", historicalMessages),
     ]).unwrap();
-    transcriptResultValue(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: seedRequestId,
         sessionId,
         requestClient: "discord",
@@ -329,8 +327,8 @@ describe("startBusAgentRunner prefix-lineage tool authority", () => {
         },
         loadedCatalogIds: ["catalog-id"],
         corePrimaryLineage: seedLineage,
-      }),
-    );
+      })
+      .unwrap();
 
     const compactingRequestId = "discord:tool-compaction:compacting";
     const compactingMessages = [
@@ -401,14 +399,14 @@ describe("startBusAgentRunner prefix-lineage tool authority", () => {
     ]).unwrap();
     const descendantRequestId = "discord:tool-compaction:descendant";
     expect(
-      transcriptResultValue(
-        store.validateCorePrimaryLineageReferences({
+      store
+        .validateCorePrimaryLineageReferences({
           manifest: descendantLineage,
           requestClient: "discord",
           sessionId,
           surfaceId: `discord:${sessionId}`,
-        }),
-      ),
+        })
+        .unwrap(),
     ).toBeNull();
     expect(
       resolveCorePrimaryLoadedCatalogIds({ lineage: descendantLineage, transcriptStore: store }),
@@ -463,8 +461,8 @@ describe("startBusAgentRunner reply-chain attachments", () => {
       const resourceId = "r1_00000000000000000000000000000001";
       const uri = `resource://${resourceId}` as const;
       const image = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-      transcriptResultValue(
-        store.registerOrGet({
+      store
+        .registerOrGet({
           candidateResourceId: resourceId,
           origin: {
             version: 1,
@@ -475,8 +473,8 @@ describe("startBusAgentRunner reply-chain attachments", () => {
           },
           declaredMediaType: "image/png",
           createdAt: 1,
-        }),
-      );
+        })
+        .unwrap();
       const manifest = buildCoreLineageManifestV2(
         [
           admitPrimarySurface(store, sessionId, "earlier", [
@@ -684,7 +682,7 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
     );
     if (routedSubResult.status === "error") throw routedSubResult.error;
     const routedSub = routedSubResult.value;
-    const outputCreated = deferred<MsgRef>();
+    const outputCreated = Promise.withResolvers<MsgRef>();
     const outputCreatedSubResult = await bus.subscribeTopic(
       "evt.surface",
       { mode: "tail", offset: { type: "now" } },
@@ -1067,8 +1065,8 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
     const sessionId = "primary-claude-session";
     const starts: ClaudeNativeSessionStart[] = [];
     const modelPrompts: ModelMessage[][][] = [];
-    const finalizationStarted = [deferred<void>(), deferred<void>()];
-    const releaseFinalization = [deferred<void>(), deferred<void>()];
+    const finalizationStarted = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const releaseFinalization = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
     const switchedModels: Array<string | undefined> = [];
     const materialize = async (
       options: Parameters<typeof materializeClaudeCodeRunResult>[0],
@@ -1599,30 +1597,26 @@ describe("Core-primary local compaction replacement", () => {
           ],
         },
       ] satisfies ModelMessage[];
-      const oldPrefixStored = transcriptResultValue(projectStoredMessagesV1(oldPrefix));
-      const retainedHistoricalStored = transcriptResultValue(
-        projectStoredMessagesV1(retainedHistorical),
-      );
-      const currentStored = transcriptResultValue(
-        projectStoredMessagesV1([
-          {
-            role: "user",
-            content: [
-              { type: "text", text: "current question" },
-              {
-                type: "blob",
-                blob: {
-                  version: 1,
-                  objectId: `b1_${"11".repeat(16)}`,
-                  sha256: "22".repeat(32),
-                  byteLength: 3,
-                },
-                mediaType: "image/png",
+      const oldPrefixStored = projectStoredMessagesV1(oldPrefix).unwrap();
+      const retainedHistoricalStored = projectStoredMessagesV1(retainedHistorical).unwrap();
+      const currentStored = projectStoredMessagesV1([
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "current question" },
+            {
+              type: "blob",
+              blob: {
+                version: 1,
+                objectId: `b1_${"11".repeat(16)}`,
+                sha256: "22".repeat(32),
+                byteLength: 3,
               },
-            ],
-          },
-        ]),
-      );
+              mediaType: "image/png",
+            },
+          ],
+        },
+      ]).unwrap();
       const originalMessages = [...oldPrefix, ...retainedHistorical, ...current];
       let lineage: CorePrimaryLineageV2 = buildCoreLineageManifestV2(
         [
@@ -1631,8 +1625,7 @@ describe("Core-primary local compaction replacement", () => {
               {
                 kind: "synthetic",
                 source: "old-prefix",
-                messageDigest: transcriptResultValue(hashCanonicalStoredMessagesV2(oldPrefixStored))
-                  .hash,
+                messageDigest: hashCanonicalStoredMessagesV2(oldPrefixStored).unwrap().hash,
               },
             ],
             canonicalMessages: oldPrefixStored,
@@ -1642,9 +1635,8 @@ describe("Core-primary local compaction replacement", () => {
               {
                 kind: "synthetic",
                 source: "retained-history",
-                messageDigest: transcriptResultValue(
-                  hashCanonicalStoredMessagesV2(retainedHistoricalStored),
-                ).hash,
+                messageDigest:
+                  hashCanonicalStoredMessagesV2(retainedHistoricalStored).unwrap().hash,
               },
             ],
             canonicalMessages: retainedHistoricalStored,
@@ -1654,8 +1646,7 @@ describe("Core-primary local compaction replacement", () => {
               {
                 kind: "synthetic",
                 source: "current-media",
-                messageDigest: transcriptResultValue(hashCanonicalStoredMessagesV2(currentStored))
-                  .hash,
+                messageDigest: hashCanonicalStoredMessagesV2(currentStored).unwrap().hash,
               },
             ],
             canonicalMessages: currentStored,

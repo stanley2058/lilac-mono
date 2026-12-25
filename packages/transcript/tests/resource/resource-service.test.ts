@@ -29,15 +29,6 @@ import type {
   ResourceUnretainedFinalization,
 } from "../../src/resource/store";
 
-function success<T, E>(result: ResultType<T, E>): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
 function failure<T, E>(result: ResultType<T, E>): E {
   return result.match({
     ok: () => {
@@ -188,7 +179,7 @@ async function fixture(input: {
   now?: () => number;
   retain?: boolean;
 }) {
-  const ownedBlobStore = success(await createMemoryBlobStore());
+  const ownedBlobStore = (await createMemoryBlobStore()).unwrap();
   let uploadCount = 0;
   let openOverride: ((ref: BlobRefV1) => ReturnType<BlobStore["open"]>) | undefined;
   let deleteOverride:
@@ -247,7 +238,7 @@ async function fixture(input: {
     limits: input.limits,
     now: input.now,
   });
-  const descriptor = success(
+  const descriptor = (
     await service.register({
       origin,
       ...(input.filename === undefined ? {} : { filename: input.filename }),
@@ -257,8 +248,8 @@ async function fixture(input: {
       ...(input.reportedByteLength === undefined
         ? {}
         : { reportedByteLength: input.reportedByteLength }),
-    }),
-  );
+    })
+  ).unwrap();
   const resourceId = descriptor.uri.slice("resource://".length) as ResourceId;
   if (input.retain !== false) store.retained.add(resourceId);
   return {
@@ -282,7 +273,7 @@ async function fixture(input: {
 
 async function closeFixture(service: CoreResourceService, blobStore: BlobStore): Promise<void> {
   await service.close();
-  success(await blobStore.close({ deadlineAtMs: Date.now() + 5_000 }));
+  (await blobStore.close({ deadlineAtMs: Date.now() + 5_000 })).unwrap();
 }
 
 describe("CoreResourceService", () => {
@@ -301,25 +292,25 @@ describe("CoreResourceService", () => {
       expected: "text",
     });
     fetchGate.resolve();
-    success(await consumeVerifiedResourceRead(success(await firstOpen)));
+    (await consumeVerifiedResourceRead((await firstOpen).unwrap())).unwrap();
     const cacheBefore = resources.store.records.get(resources.resourceId)?.cache;
     expect(cacheBefore).toBeDefined();
 
-    const descriptor = success(
+    const descriptor = (
       await resources.service.register({
         origin,
         filename: "cached.txt",
         declaredMediaType: "text/plain",
         reportedByteLength: 15,
-      }),
-    );
+      })
+    ).unwrap();
     await resources.service.close();
 
     expect(descriptor.uri).toBe(resources.descriptor.uri);
     expect(resources.fetchCount()).toBe(1);
     expect(resources.uploadCount()).toBe(1);
     expect(resources.store.records.get(resources.resourceId)?.cache).toEqual(cacheBefore);
-    success(await resources.blobStore.close({ deadlineAtMs: Date.now() + 5_000 }));
+    (await resources.blobStore.close({ deadlineAtMs: Date.now() + 5_000 })).unwrap();
   });
 
   test("bounds origin downloads and retries a transport failure on a fresh connection", async () => {
@@ -336,14 +327,14 @@ describe("CoreResourceService", () => {
       },
     });
 
-    const read = success(
+    const read = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: 100,
         expected: "text",
-      }),
-    );
+      })
+    ).unwrap();
 
-    expect(success(await consumeVerifiedResourceRead(read))).toEqual(bytes);
+    expect((await consumeVerifiedResourceRead(read)).unwrap()).toEqual(bytes);
     expect(requests).toHaveLength(2);
     expect(requests.map(({ timeout }) => timeout)).toEqual([15_000, 15_000]);
     expect(requests[0]?.keepalive).toBeUndefined();
@@ -374,14 +365,14 @@ describe("CoreResourceService", () => {
       },
     });
 
-    const read = success(
+    const read = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: 100,
         expected: "text",
-      }),
-    );
+      })
+    ).unwrap();
 
-    expect(success(await consumeVerifiedResourceRead(read))).toEqual(bytes);
+    expect((await consumeVerifiedResourceRead(read)).unwrap()).toEqual(bytes);
     expect(requests).toHaveLength(2);
     expect(requests[1]?.keepalive).toBe(false);
     expect(resources.uploadCount()).toBe(2);
@@ -397,7 +388,7 @@ describe("CoreResourceService", () => {
       retain: false,
     });
 
-    const protectedMaintenance = success(await resources.service.maintain({ limit: 10 }));
+    const protectedMaintenance = (await resources.service.maintain({ limit: 10 })).unwrap();
     expect(protectedMaintenance).toMatchObject({
       inspected: 1,
       deleted: 0,
@@ -407,10 +398,10 @@ describe("CoreResourceService", () => {
     expect(resources.store.records.has(resources.resourceId)).toBe(true);
 
     resources.store.retained.add(resources.resourceId);
-    success(await resources.service.maintain({ limit: 10 }));
+    (await resources.service.maintain({ limit: 10 })).unwrap();
     resources.store.retained.delete(resources.resourceId);
 
-    const releasedMaintenance = success(await resources.service.maintain({ limit: 10 }));
+    const releasedMaintenance = (await resources.service.maintain({ limit: 10 })).unwrap();
     expect(releasedMaintenance.deleted).toBe(1);
     expect(resources.store.finalized).toEqual([resources.resourceId]);
     expect(resources.store.records.has(resources.resourceId)).toBe(false);
@@ -426,10 +417,10 @@ describe("CoreResourceService", () => {
       retain: false,
     });
     now += 60_001;
-    const registeredAgain = success(await resources.service.register({ origin }));
+    const registeredAgain = (await resources.service.register({ origin })).unwrap();
     expect(registeredAgain.uri).toBe(resources.descriptor.uri);
 
-    const renewedMaintenance = success(await resources.service.maintain({ limit: 10 }));
+    const renewedMaintenance = (await resources.service.maintain({ limit: 10 })).unwrap();
     expect(renewedMaintenance).toMatchObject({
       inspected: 1,
       deleted: 0,
@@ -438,7 +429,7 @@ describe("CoreResourceService", () => {
     expect(resources.store.records.has(resources.resourceId)).toBe(true);
 
     now += 60_001;
-    const expiredMaintenance = success(await resources.service.maintain({ limit: 10 }));
+    const expiredMaintenance = (await resources.service.maintain({ limit: 10 })).unwrap();
     expect(expiredMaintenance.deleted).toBe(1);
     expect(resources.store.records.has(resources.resourceId)).toBe(false);
 
@@ -482,25 +473,25 @@ describe("CoreResourceService", () => {
       );
     });
 
-    const corruptRead = success(
+    const corruptRead = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: 100,
         expected: "text",
-      }),
-    );
+      })
+    ).unwrap();
     expect(failure(await consumeVerifiedResourceRead(corruptRead))._tag).toBe(
       "ResourceIntegrityFailure",
     );
 
     const repairedCache = resources.store.records.get(resources.resourceId)?.cache;
     expect(repairedCache?.blob.objectId).not.toBe(staleCache.blob.objectId);
-    const repairedRead = success(
+    const repairedRead = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: 100,
         expected: "text",
-      }),
-    );
-    expect(success(await consumeVerifiedResourceRead(repairedRead))).toEqual(bytes);
+      })
+    ).unwrap();
+    expect((await consumeVerifiedResourceRead(repairedRead)).unwrap()).toEqual(bytes);
     expect(corruptOpenCount).toBe(1);
     expect(resources.fetchCount()).toBe(2);
     expect(resources.uploadCount()).toBe(2);
@@ -540,12 +531,12 @@ describe("CoreResourceService", () => {
         }),
       );
     });
-    const read = success(
+    const read = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: bytes.byteLength,
         expected: "any",
-      }),
-    );
+      })
+    ).unwrap();
     expect(failure(await consumeVerifiedResourceRead(read))._tag).toBe("ResourceIntegrityFailure");
 
     await closeFixture(resources.service, resources.blobStore);
@@ -584,12 +575,12 @@ describe("CoreResourceService", () => {
       );
     });
 
-    const firstRead = success(
+    const firstRead = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: 100,
         expected: "text",
-      }),
-    );
+      })
+    ).unwrap();
     expect(failure(await consumeVerifiedResourceRead(firstRead))._tag).toBe(
       "ResourceIntegrityFailure",
     );
@@ -653,12 +644,12 @@ describe("CoreResourceService", () => {
       ),
     );
 
-    const corruptRead = success(
+    const corruptRead = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: 100,
         expected: "text",
-      }),
-    );
+      })
+    ).unwrap();
     expect(failure(await consumeVerifiedResourceRead(corruptRead))._tag).toBe(
       "ResourceIntegrityFailure",
     );
@@ -717,12 +708,12 @@ describe("CoreResourceService", () => {
       }
     };
 
-    const corruptRead = success(
+    const corruptRead = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: 100,
         expected: "text",
-      }),
-    );
+      })
+    ).unwrap();
     expect(failure(await consumeVerifiedResourceRead(corruptRead))._tag).toBe(
       "ResourceIntegrityFailure",
     );
@@ -775,12 +766,12 @@ describe("CoreResourceService", () => {
       );
     });
 
-    const corruptRead = success(
+    const corruptRead = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: 100,
         expected: "text",
-      }),
-    );
+      })
+    ).unwrap();
     expect(failure(await consumeVerifiedResourceRead(corruptRead))._tag).toBe(
       "ResourceIntegrityFailure",
     );
@@ -818,8 +809,8 @@ describe("CoreResourceService", () => {
       expect(smallError.limit).toBe(5);
       expect(smallError.observedBytes).toBe(bytes.byteLength);
     }
-    const largeRead = success(await largeOpen);
-    expect(success(await consumeVerifiedResourceRead(largeRead))).toEqual(bytes);
+    const largeRead = (await largeOpen).unwrap();
+    expect((await consumeVerifiedResourceRead(largeRead)).unwrap()).toEqual(bytes);
     expect(resources.fetchCount()).toBe(1);
     expect(resources.uploadCount()).toBe(1);
 
@@ -841,8 +832,8 @@ describe("CoreResourceService", () => {
       expected: "any",
     });
     fetchGate.resolve();
-    const read = success(await opened);
-    expect(success(await consumeVerifiedResourceRead(read))).toEqual(bytes);
+    const read = (await opened).unwrap();
+    expect((await consumeVerifiedResourceRead(read)).unwrap()).toEqual(bytes);
     expect(resources.fetchCount()).toBe(1);
     expect(resources.uploadCount()).toBe(1);
 
@@ -860,18 +851,18 @@ describe("CoreResourceService", () => {
       reportedByteLength: 1,
     });
 
-    const read = success(
+    const read = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: 100,
         expected: "image",
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(read.classification).toEqual({
       kind: "image",
       mediaType: "image/png",
     });
-    expect(success(await consumeVerifiedResourceRead(read))).toEqual(png);
+    expect((await consumeVerifiedResourceRead(read)).unwrap()).toEqual(png);
     expect(resources.store.records.get(resources.resourceId)?.detectedMediaType).toBe("image/png");
 
     await closeFixture(resources.service, resources.blobStore);
@@ -885,19 +876,19 @@ describe("CoreResourceService", () => {
       declaredMediaType: "image/webp",
     });
 
-    const read = success(
+    const read = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: 100,
         expected: "text",
-      }),
-    );
+      })
+    ).unwrap();
 
     expect(read.classification).toEqual({
       kind: "text",
       mediaType: "text/plain",
       encoding: "utf-8",
     });
-    expect(success(await consumeVerifiedResourceRead(read))).toEqual(bytes);
+    expect((await consumeVerifiedResourceRead(read)).unwrap()).toEqual(bytes);
 
     await closeFixture(resources.service, resources.blobStore);
   });
@@ -912,13 +903,13 @@ describe("CoreResourceService", () => {
       limits: { maxBytes: 100, modelInlineMaxBytes: 10 },
     });
 
-    const read = success(
+    const read = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: 5,
         expected: "text",
-      }),
-    );
-    expect(success(await consumeVerifiedResourceRead(read))).toEqual(bytes);
+      })
+    ).unwrap();
+    expect((await consumeVerifiedResourceRead(read)).unwrap()).toEqual(bytes);
     expect(resources.fetchCount()).toBe(1);
 
     await closeFixture(resources.service, resources.blobStore);
@@ -969,8 +960,8 @@ describe("CoreResourceService", () => {
     if (smallError._tag === "ResourceTooLarge") expect(smallError.observedBytes).toBe(8);
     releaseSecondChunk.resolve();
 
-    const largeRead = success(await largeOpen);
-    expect(new TextDecoder().decode(success(await consumeVerifiedResourceRead(largeRead)))).toBe(
+    const largeRead = (await largeOpen).unwrap();
+    expect(new TextDecoder().decode((await consumeVerifiedResourceRead(largeRead)).unwrap())).toBe(
       "12345678",
     );
     expect(resources.fetchCount()).toBe(1);
@@ -1010,8 +1001,8 @@ describe("CoreResourceService", () => {
     fetchGate.resolve();
 
     expect(failure(await cancelledOpen)._tag).toBe("ResourceCancelled");
-    const survivingRead = success(await survivingOpen);
-    expect(success(await consumeVerifiedResourceRead(survivingRead))).toEqual(bytes);
+    const survivingRead = (await survivingOpen).unwrap();
+    expect((await consumeVerifiedResourceRead(survivingRead)).unwrap()).toEqual(bytes);
     expect(resources.fetchCount()).toBe(1);
     expect(resources.uploadCount()).toBe(1);
 
@@ -1065,13 +1056,13 @@ describe("CoreResourceService", () => {
     expect(failure(await secondOpen)._tag).toBe("ResourceCancelled");
     expect(resources.store.records.get(resources.resourceId)?.cache).toBeUndefined();
 
-    const recovered = success(
+    const recovered = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: 20,
         expected: "text",
-      }),
-    );
-    expect(success(await consumeVerifiedResourceRead(recovered))).toEqual(bytes);
+      })
+    ).unwrap();
+    expect((await consumeVerifiedResourceRead(recovered)).unwrap()).toEqual(bytes);
     expect(abortCount).toBe(1);
     expect(resources.fetchCount()).toBe(2);
     expect(resources.uploadCount()).toBe(2);
@@ -1101,7 +1092,7 @@ describe("CoreResourceService", () => {
     });
     const options = { maxBytes: 100, expected: "text" as const };
     const maintain = async () =>
-      success(await resources.blobStore.maintain({ now: Date.now() + 11 * 60_000 }));
+      (await resources.blobStore.maintain({ now: Date.now() + 11 * 60_000 })).unwrap();
 
     const stopped = resources.service.open(resources.descriptor.uri, options);
     await cut.promise;
@@ -1109,8 +1100,8 @@ describe("CoreResourceService", () => {
     expect(failure(await stopped)._tag).toBe("ResourceCacheUnavailable");
 
     for (let read = 0; read < 2; read += 1) {
-      const opened = success(await resources.service.open(resources.descriptor.uri, options));
-      expect(success(await consumeVerifiedResourceRead(opened))).toEqual(bytes);
+      const opened = (await resources.service.open(resources.descriptor.uri, options)).unwrap();
+      expect((await consumeVerifiedResourceRead(opened)).unwrap()).toEqual(bytes);
       expect((await maintain()).deleted).toBe(0);
     }
     expect(resources.fetchCount()).toBe(2);
@@ -1151,22 +1142,22 @@ describe("CoreResourceService", () => {
       limits: { modelInlineMaxBytes: 1 },
     });
 
-    const textRead = success(
+    const textRead = (
       await resources.service.open(resources.descriptor.uri, {
         maxBytes: 10_000,
         expected: "text",
-      }),
-    );
+      })
+    ).unwrap();
     const textError = failure(await consumeVerifiedResourceRead(textRead));
     expect(textError._tag).toBe("ResourceUnsupportedClassification");
 
     const directory = await mkdtemp(join(tmpdir(), "lilac-resource-"));
-    const materialized = success(
+    const materialized = (
       await resources.service.materialize(resources.descriptor.uri, {
         targetDirectory: directory,
         maxBytes: 10_000,
-      }),
-    );
+      })
+    ).unwrap();
     expect(new Uint8Array(await readFile(materialized.path))).toEqual(bytes);
     await rm(directory, { recursive: true, force: true });
     await closeFixture(resources.service, resources.blobStore);
@@ -1262,11 +1253,11 @@ describe("model image previews", () => {
     const bytes = heic.slice();
     bytes.set(new TextEncoder().encode(brand), 8);
     const f = await fixture({ bytes, filename: "sequence.heic" });
-    const read = success(
-      await f.service.open(f.descriptor.uri, { modelImage: true, maxBytes: 1024 }),
-    );
+    const read = (
+      await f.service.open(f.descriptor.uri, { modelImage: true, maxBytes: 1024 })
+    ).unwrap();
     expect(read.imagePreview?.mediaType).toBe("image/png");
-    success(await consumeVerifiedResourceRead(read));
+    (await consumeVerifiedResourceRead(read)).unwrap();
     await closeFixture(f.service, f.blobStore);
   });
 
@@ -1286,8 +1277,12 @@ describe("model image previews", () => {
     const f = await fixture({ bytes: still, filename: "image.gif" });
     const options = { modelImage: true, maxBytes: still.length };
     expect(failure(await f.service.open(f.descriptor.uri, options))._tag).toBe("ResourceTooLarge");
-    const cached = success(await f.service.open(f.descriptor.uri, { ...options, maxBytes: 1024 }));
-    expect(success(await consumeVerifiedResourceRead(cached)).length).toBeGreaterThan(still.length);
+    const cached = (
+      await f.service.open(f.descriptor.uri, { ...options, maxBytes: 1024 })
+    ).unwrap();
+    expect((await consumeVerifiedResourceRead(cached)).unwrap().length).toBeGreaterThan(
+      still.length,
+    );
     expect(failure(await f.service.open(f.descriptor.uri, options))._tag).toBe("ResourceTooLarge");
     expect(f.uploadCount()).toBe(2);
     await closeFixture(f.service, f.blobStore);
@@ -1300,14 +1295,14 @@ describe("model image previews", () => {
     for (const bytes of [still, animated]) {
       const f = await fixture({ bytes, filename: "image.gif" });
       for (const supportsStaticGif of [false, true]) {
-        const read = success(
+        const read = (
           await f.service.open(f.descriptor.uri, {
             maxBytes: 1024,
             modelImage: true,
             supportsStaticGif,
-          }),
-        );
-        const result = success(await consumeVerifiedResourceRead(read));
+          })
+        ).unwrap();
+        const result = (await consumeVerifiedResourceRead(read)).unwrap();
         if (bytes === still && supportsStaticGif) {
           expect(result).toEqual(still);
           expect(read.imagePreview).toBeUndefined();
@@ -1327,10 +1322,10 @@ describe("model image previews", () => {
       f.service.open(f.descriptor.uri, options),
       f.service.open(f.descriptor.uri, options),
     ]);
-    const read = success(first);
-    const other = success(second);
-    const preview = success(await consumeVerifiedResourceRead(read));
-    success(await consumeVerifiedResourceRead(other));
+    const read = first.unwrap();
+    const other = second.unwrap();
+    const preview = (await consumeVerifiedResourceRead(read)).unwrap();
+    (await consumeVerifiedResourceRead(other)).unwrap();
     expect(preview.byteLength).toBeLessThanOrEqual(1024 * 1024);
     expect(read.imagePreview).toMatchObject({
       originalWidth: 4000,
@@ -1343,8 +1338,8 @@ describe("model image previews", () => {
     expect(metadata.height).toBe(read.imagePreview!.height);
     expect(metadata.width / metadata.height).toBeCloseTo(10, 1);
     expect(f.uploadCount()).toBe(2);
-    const again = success(await f.service.open(f.descriptor.uri, options));
-    success(await consumeVerifiedResourceRead(again));
+    const again = (await f.service.open(f.descriptor.uri, options)).unwrap();
+    (await consumeVerifiedResourceRead(again)).unwrap();
     expect(again.blob.objectId).toBe(read.blob.objectId);
     expect(f.uploadCount()).toBe(2);
     const restarted = new CoreResourceService({
@@ -1352,20 +1347,20 @@ describe("model image previews", () => {
       blobStore: f.blobStore,
       originAdapters: new ResourceOriginAdapterRegistry([]),
     });
-    const afterRestart = success(await restarted.open(f.descriptor.uri, options));
-    success(await consumeVerifiedResourceRead(afterRestart));
+    const afterRestart = (await restarted.open(f.descriptor.uri, options)).unwrap();
+    (await consumeVerifiedResourceRead(afterRestart)).unwrap();
     expect(afterRestart.blob.objectId).toBe(read.blob.objectId);
     expect(f.uploadCount()).toBe(2);
     await restarted.close();
-    const original = success(
-      await f.service.open(f.descriptor.uri, { maxBytes: bytes.byteLength }),
-    );
+    const original = (
+      await f.service.open(f.descriptor.uri, { maxBytes: bytes.byteLength })
+    ).unwrap();
     expect(original.imagePreview).toBeUndefined();
-    expect(success(await consumeVerifiedResourceRead(original))).toEqual(bytes);
+    expect((await consumeVerifiedResourceRead(original)).unwrap()).toEqual(bytes);
     expect(f.store.records.get(f.resourceId)?.cache?.blob.objectId).not.toBe(read.blob.objectId);
-    success(await f.deleteStoredBlob(read.blob));
-    const repaired = success(await f.service.open(f.descriptor.uri, options));
-    success(await consumeVerifiedResourceRead(repaired));
+    (await f.deleteStoredBlob(read.blob)).unwrap();
+    const repaired = (await f.service.open(f.descriptor.uri, options)).unwrap();
+    (await consumeVerifiedResourceRead(repaired)).unwrap();
     expect(repaired.blob.objectId).not.toBe(read.blob.objectId);
     expect(f.fetchCount()).toBe(1);
     await closeFixture(f.service, f.blobStore);
@@ -1389,15 +1384,15 @@ describe("model image previews", () => {
       ];
       for (const family of ["ai-sdk", "claude-code"] as const) {
         const identityProjection = createStoredMessageIdentityProjectionV1();
-        const materialized = success(
+        const materialized = (
           await materializeStoredMessagesV1({
             messages,
             blobStore: f.blobStore,
             resourceAccess: f.service,
             resourceTarget: { family, supportsImage: true, supportsPdf: false },
             identityProjection,
-          }),
-        );
+          })
+        ).unwrap();
         expect(materialized[0]?.content).toContainEqual({
           type: "text",
           text: expect.stringContaining(note),
@@ -1407,19 +1402,21 @@ describe("model image previews", () => {
           mediaType: expect.stringMatching(/^image\/(jpeg|png)$/),
           data: expect.any(Uint8Array),
         });
-        expect(success(identityProjection.project(materialized))).toEqual(messages);
+        expect(identityProjection.project(materialized).unwrap()).toEqual(messages);
       }
       expect(f.uploadCount()).toBe(2);
-      const original = success(await f.service.open(f.descriptor.uri, { maxBytes: bytes.length }));
-      expect(success(await consumeVerifiedResourceRead(original))).toEqual(bytes);
-      const unsupported = success(
+      const original = (
+        await f.service.open(f.descriptor.uri, { maxBytes: bytes.length })
+      ).unwrap();
+      expect((await consumeVerifiedResourceRead(original)).unwrap()).toEqual(bytes);
+      const unsupported = (
         await materializeStoredMessagesV1({
           messages,
           blobStore: f.blobStore,
           resourceAccess: f.service,
           resourceTarget: { family: "ai-sdk", supportsImage: false, supportsPdf: false },
-        }),
-      );
+        })
+      ).unwrap();
       expect(JSON.stringify(unsupported)).not.toContain(note);
       expect(JSON.stringify(unsupported)).toContain("unsupported_provider");
       await closeFixture(f.service, f.blobStore);
@@ -1436,7 +1433,7 @@ describe("model image previews", () => {
       filename: "bad.png",
       declaredMediaType: "image/png",
     });
-    const materialized = success(
+    const materialized = (
       await materializeStoredMessagesV1({
         messages: [
           {
@@ -1447,8 +1444,8 @@ describe("model image previews", () => {
         blobStore: f.blobStore,
         resourceAccess: f.service,
         resourceTarget: { family: "ai-sdk", supportsImage: true, supportsPdf: true },
-      }),
-    );
+      })
+    ).unwrap();
     expect(JSON.stringify(materialized)).toContain("resize a copy");
     expect(JSON.stringify(materialized)).not.toContain('"type":"file"');
     await closeFixture(f.service, f.blobStore);
@@ -1463,14 +1460,14 @@ describe("model image previews", () => {
         filename: "misleading.heic",
         declaredMediaType: "image/heic",
       });
-      const read = success(
+      const read = (
         await small.service.open(small.descriptor.uri, {
           maxBytes: 25 * 1024 * 1024,
           modelImage: true,
-        }),
-      );
+        })
+      ).unwrap();
       expect(read.imagePreview).toBeUndefined();
-      expect(success(await consumeVerifiedResourceRead(read))).toEqual(bytes);
+      expect((await consumeVerifiedResourceRead(read)).unwrap()).toEqual(bytes);
       expect(small.uploadCount()).toBe(1);
       await closeFixture(small.service, small.blobStore);
     },
@@ -1485,16 +1482,16 @@ test("expired image previews regenerate and decoding respects source and pixel l
     now: () => now,
   });
   const options = { maxBytes: 25 * 1024 * 1024, modelImage: true };
-  const first = success(await f.service.open(f.descriptor.uri, options));
-  success(await consumeVerifiedResourceRead(first));
+  const first = (await f.service.open(f.descriptor.uri, options)).unwrap();
+  (await consumeVerifiedResourceRead(first)).unwrap();
   now = first.blob.expiresAt!;
-  const next = success(await f.service.open(f.descriptor.uri, options));
-  success(await consumeVerifiedResourceRead(next));
+  const next = (await f.service.open(f.descriptor.uri, options)).unwrap();
+  (await consumeVerifiedResourceRead(next)).unwrap();
   expect(next.blob.objectId).not.toBe(first.blob.objectId);
   expect(f.fetchCount()).toBe(1);
-  success(await f.blobStore.maintain({ now, limit: 100 }));
+  (await f.blobStore.maintain({ now, limit: 100 })).unwrap();
   expect((await f.openStoredBlob(first.blob)).status).toBe("error");
-  const retainedPreview = success(await f.openStoredBlob(next.blob));
+  const retainedPreview = (await f.openStoredBlob(next.blob)).unwrap();
   await retainedPreview.stream.cancel();
   await retainedPreview.completion;
   await closeFixture(f.service, f.blobStore);

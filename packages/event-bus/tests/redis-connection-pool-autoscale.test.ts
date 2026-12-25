@@ -1,14 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import type { Result as ResultType } from "better-result";
 import Redis from "ioredis";
 
 import { RedisConnectionPool } from "../redis-connection-pool";
 import { TEST_REDIS_URL } from "./helpers/test-redis";
-
-function requireOk<TValue, TError>(result: ResultType<TValue, TError>): TValue {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
 
 describe("RedisConnectionPool autoscale", () => {
   it("reserves max=1 capacity before concurrent connection creation yields", async () => {
@@ -22,7 +16,7 @@ describe("RedisConnectionPool autoscale", () => {
     const pool = new RedisConnectionPool({ base, max: 1 });
 
     const leases = await Promise.all([pool.acquire(), pool.acquire()]);
-    const first = requireOk(leases[0]!);
+    const first = leases[0]!.unwrap();
     const second = leases[1]!;
     expect(duplicateCalls).toBe(1);
     expect(second.status).toBe("error");
@@ -46,7 +40,7 @@ describe("RedisConnectionPool autoscale", () => {
 
     const failed = await pool.acquire();
     expect(failed.status).toBe("error");
-    const acquired = requireOk(await pool.acquire());
+    const acquired = (await pool.acquire()).unwrap();
     expect(pool.stats().created).toBe(1);
 
     await acquired.release();
@@ -81,10 +75,10 @@ describe("RedisConnectionPool autoscale", () => {
       },
     });
 
-    const a = requireOk(await pool.acquire());
-    const b = requireOk(await pool.acquire());
+    const a = (await pool.acquire()).unwrap();
+    const b = (await pool.acquire()).unwrap();
 
-    requireOk(await pool.acquire());
+    (await pool.acquire()).unwrap();
 
     const s = pool.stats();
     expect(s.max).toBe(4);
@@ -113,8 +107,8 @@ describe("RedisConnectionPool autoscale", () => {
       },
     });
 
-    const a = requireOk(await pool.acquire());
-    const b = requireOk(await pool.acquire());
+    const a = (await pool.acquire()).unwrap();
+    const b = (await pool.acquire()).unwrap();
     const c = await pool.acquire();
 
     expect(c.status).toBe("error");
@@ -143,7 +137,7 @@ describe("RedisConnectionPool autoscale", () => {
     });
 
     const leases = await Promise.all(
-      Array.from({ length: 16 }, async () => requireOk(await pool.acquire())),
+      Array.from({ length: 16 }, async () => (await pool.acquire()).unwrap()),
     );
 
     expect(pool.stats().created).toBe(16);

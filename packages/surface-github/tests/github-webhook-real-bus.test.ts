@@ -5,7 +5,6 @@ import { Result } from "better-result";
 import { z } from "zod";
 import {
   createRealCoreBusFixture,
-  requireBusOk,
   withBusDeadline,
 } from "../../request-delivery/tests/helpers/real-core-bus";
 import {
@@ -34,7 +33,7 @@ async function fixture() {
   };
   const received: LilacMessageForTopic<"cmd.request">[] = [];
   const waiters = new Map<number, ReturnType<typeof Promise.withResolvers<void>>>();
-  const subscription = requireBusOk(
+  const subscription = (
     await transportBus.subscribeTopic(
       "cmd.request",
       {
@@ -49,8 +48,8 @@ async function fixture() {
         return Result.ok(undefined);
       },
       () => "dead-letter",
-    ),
-  );
+    )
+  ).unwrap();
   const waitReceived = async (count: number) => {
     if (received.length < count) {
       const waiter = Promise.withResolvers<void>();
@@ -110,7 +109,7 @@ async function fixture() {
   };
   cleanups.push(async () => {
     for (const requestId of requestIds) clearGithubRequest(requestId);
-    requireBusOk(await subscription.stop());
+    (await subscription.stop()).unwrap();
     await core.close();
   });
   return {

@@ -13,12 +13,7 @@ import {
 } from "../src/config-document";
 
 function readDocument(source: string) {
-  return parseConfigDocument(source).match({
-    ok: (document) => document,
-    err: (failure) => {
-      throw failure;
-    },
-  });
+  return parseConfigDocument(source).unwrap();
 }
 
 describe("installer config documents", () => {

@@ -38,14 +38,12 @@ import {
   temporaryTranscriptStore,
   FICTIONAL_OPENAI_MODELS,
   startBusAgentRunner,
-  transcriptResultValue,
   level1TestToolset,
   level1TextStep,
   level1PhasedTextStep,
   level1ToolCallStep,
   level1TextAndToolCallStep,
   createInMemoryRawBus,
-  deferred,
   acceptedRunnerDelivery,
   corePrimaryTestPluginManager,
 } from "./bus-agent-runner-test-support";
@@ -69,19 +67,19 @@ describe("startBusAgentRunner production path", () => {
     config.models.main = { model: "openai/primary", fallback: ["openai/fallback"] };
     config.models.capability = FICTIONAL_OPENAI_MODELS;
     config.agent.retry = { enabled: false, maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 };
-    const fallbackReadStarted = deferred<void>();
-    const releaseFallbackRead = deferred<void>();
-    const followUpApplied = deferred<void>();
+    const fallbackReadStarted = Promise.withResolvers<void>();
+    const releaseFallbackRead = Promise.withResolvers<void>();
+    const followUpApplied = Promise.withResolvers<void>();
     const bindingContexts: unknown[] = [];
     const toolContexts: unknown[] = [];
-    const baseBlobStore = transcriptResultValue(await createMemoryBlobStore());
-    const upload = transcriptResultValue(
+    const baseBlobStore = (await createMemoryBlobStore()).unwrap();
+    const upload = (
       await baseBlobStore.startUpload({
         source: new TextEncoder().encode("fallback attachment"),
         retention: { kind: "durable" },
-      }),
-    );
-    const attachment = transcriptResultValue(await upload.completion);
+      })
+    ).unwrap();
+    const attachment = (await upload.completion).unwrap();
     let fallbackReadPaused = false;
     const blobStore: BlobStore = {
       startUpload: (input) => baseBlobStore.startUpload(input),
@@ -162,7 +160,7 @@ describe("startBusAgentRunner production path", () => {
     });
     const lifecycle = await harness.observe(requestId);
     try {
-      transcriptResultValue(
+      (
         await runner.resumeAcceptedDelivery(
           acceptedRunnerDelivery({
             requestDeliveryId: crypto.randomUUID(),
@@ -186,8 +184,8 @@ describe("startBusAgentRunner production path", () => {
               },
             ],
           }),
-        ),
-      );
+        )
+      ).unwrap();
       expect(
         await Promise.race([
           fallbackReadStarted.promise.then(() => "fallback-read"),
@@ -220,7 +218,7 @@ describe("startBusAgentRunner production path", () => {
     } finally {
       releaseFallbackRead.resolve(undefined);
       await harness.close();
-      transcriptResultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+      (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
     }
   });
 
@@ -250,7 +248,7 @@ describe("startBusAgentRunner production path", () => {
     const { bus } = harness;
     const requestId = "github:phased-output:request";
     const lifecycle = await harness.observe(requestId);
-    const responsePublished = deferred<void>();
+    const responsePublished = Promise.withResolvers<void>();
     const textDeltas: Array<{
       delta: string;
       phase?: "commentary" | "final_answer";
@@ -294,7 +292,7 @@ describe("startBusAgentRunner production path", () => {
     const skippedLifecycle = await harness.observe(skippedRequestId);
     const skippedDeltas: typeof textDeltas = [];
     const skippedResets: string[] = [];
-    const skippedResponse = deferred<{
+    const skippedResponse = Promise.withResolvers<{
       finalText: string;
       delivery?: "reply" | "skip";
     }>();
@@ -367,9 +365,9 @@ describe("startBusAgentRunner production path", () => {
     const requestId = "discord:channel:101";
     const reason = "The discussion is between other participants.";
     const concurrent = mode === "skip-first" || mode === "skip-follow-up";
-    const firstStarted = deferred<void>();
-    const followUpApplied = deferred<void>();
-    const releaseFirst = deferred<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const followUpApplied = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
     const inputMessage = (messageId: string) => ({
       text: `<LILAC_META:v1>{"platform":"discord","message_id":"${messageId}"}</LILAC_META:v1>
 Alex, can you check?`,
@@ -436,9 +434,7 @@ Alex, can you check?`,
     try {
       const root = inputMessage("101");
       const rootMessages = [{ role: "user" as const, content: root.text }];
-      const lineage = transcriptResultValue(
-        createCorePrimaryLineageFreshOnlyV2("empty-selection", 0),
-      );
+      const lineage = createCorePrimaryLineageFreshOnlyV2("empty-selection", 0).unwrap();
       if (
         mode === "recovered-control" ||
         mode === "recovered-skip" ||
@@ -455,7 +451,7 @@ Alex, can you check?`,
           messages: rootMessages,
           corePrimaryLineage: lineage,
         });
-        transcriptResultValue(
+        (
           await runner.resumeAcceptedDelivery(accepted, {
             state: "active",
             createdAt: 1,
@@ -512,11 +508,11 @@ Alex, can you check?`,
               loadedCatalogIds: [],
               retainedRequestDeliveries: [],
             },
-          }),
-        );
+          })
+        ).unwrap();
         if (mode === "recovered-skip-follow-up") {
           const follow = inputMessage("102");
-          transcriptResultValue(
+          (
             await runner.resumeAcceptedDelivery(
               acceptedRunnerDelivery({
                 requestId,
@@ -527,8 +523,8 @@ Alex, can you check?`,
                 raw: follow.raw,
                 messages: [{ role: "user", content: follow.text }],
               }),
-            ),
-          );
+            )
+          ).unwrap();
           runner.activate();
         }
       } else {
@@ -679,7 +675,7 @@ Alex, can you check?`,
     const { bus } = harness;
     const requestId = "github:silent-turn-session:request";
     const lifecycle = await harness.observe(requestId);
-    const responsePublished = deferred<void>();
+    const responsePublished = Promise.withResolvers<void>();
     const outputEvents: Array<Message<unknown>> = [];
     const outputSubscriptionResult = await bus.subscribeTopic(
       outReqTopic(requestId),
@@ -768,7 +764,7 @@ it.each([
     const store = new SqliteTranscriptStore(
       migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
     );
-    const blobStore = transcriptResultValue(await createMemoryBlobStore());
+    const blobStore = (await createMemoryBlobStore()).unwrap();
     const checkpoints: AgentRunCheckpointV1[] = [];
     const journal: NonNullable<Parameters<typeof startBusAgentRunner>[0]["agentRunJournal"]> = {
       openRun: (owner) => Result.ok({ ...owner, runId: owner.requestDeliveryId, sequence: 1 }),
@@ -942,7 +938,7 @@ it.each([
           if (message.role !== "assistant" || typeof message.content === "string") continue;
           for (const part of message.content) {
             if (part.type !== "blob") continue;
-            transcriptResultValue(await blobStore.delete(part.blob));
+            (await blobStore.delete(part.blob)).unwrap();
           }
         }
       if (resume) {
@@ -984,7 +980,7 @@ it.each([
             content: `Original heartbeat sourceRequestId='${requestId}'`,
           }),
         ];
-        transcriptResultValue(
+        (
           await runner.resumeAcceptedDelivery(accepted, {
             handle: {
               runId: requestDeliveryId,
@@ -1002,8 +998,8 @@ it.each([
               loadedCatalogIds: [],
               retainedRequestDeliveries: [],
             },
-          }),
-        );
+          })
+        ).unwrap();
         runner.activate();
       } else if (nonDurable) {
         await harness.publish({
@@ -1016,7 +1012,7 @@ it.each([
           raw,
         });
       } else {
-        transcriptResultValue(
+        (
           await runner.resumeAcceptedDelivery(
             acceptedRunnerDelivery({
               requestId,
@@ -1027,8 +1023,8 @@ it.each([
               raw,
               messages: storedMessages,
             }),
-          ),
-        );
+          )
+        ).unwrap();
         runner.activate();
       }
       expect({
@@ -1070,7 +1066,7 @@ it.each([
     } finally {
       await harness.close();
       store.close();
-      transcriptResultValue(await blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+      (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
     }
   },
 );
@@ -1091,7 +1087,7 @@ it("keeps the custom command result in response-only transcripts with heartbeat 
     "export async function execute() { return { type: 'text', value: 'command result' }; }",
   );
   const customCommands = new CustomCommandManager(dataDir);
-  transcriptResultValue(await customCommands.init());
+  (await customCommands.init()).unwrap();
   const prompts: unknown[] = [];
   await using harness = await startScriptedRunner({
     config,

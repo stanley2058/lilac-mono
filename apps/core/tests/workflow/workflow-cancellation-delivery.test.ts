@@ -29,7 +29,6 @@ import { z } from "zod";
 
 import {
   createRealCoreBusFixture,
-  requireBusOk,
   withBusDeadline,
 } from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
@@ -38,7 +37,6 @@ import {
   revision,
   run,
 } from "../../../../packages/workflow/tests/helpers/workflow-records";
-import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 
 /**
  * Stopping a consumer waits for a blocking read of up to 500 ms to end. A longer read is disconnected
@@ -59,7 +57,7 @@ function cancellationDeliveryFixture(requestIds = ["request-a"]) {
   const deliveryPath = join(directory, "delivery.sqlite");
   const seed = new DurableWorkflowStore(workflowPath);
   const db = new Database(workflowPath);
-  workflowStoreValue(seed.createInvocation({ revision: revision(), run: run() }));
+  seed.createInvocation({ revision: revision(), run: run() }).unwrap();
   seed.tryClaimRun({ runId: "run-1", claimerId: "worker", now: 20 });
   for (const requestId of requestIds) {
     seed.createOperation(operation("run-1", requestId), "worker");
@@ -166,7 +164,7 @@ function cancellationDeliveryFixture(requestIds = ["request-a"]) {
         codecs: coreRequestDeliveryCodecs,
       });
       try {
-        return workflowStoreValue(store.load(requestDeliveryId));
+        return store.load(requestDeliveryId).unwrap();
       } finally {
         store.close();
       }
@@ -177,7 +175,7 @@ function cancellationDeliveryFixture(requestIds = ["request-a"]) {
         dbPath: deliveryPath,
         codecs: coreRequestDeliveryCodecs,
       });
-      const blobs = workflowStoreValue(await createMemoryBlobStore());
+      const blobs = (await createMemoryBlobStore()).unwrap();
       const coordinator = new RequestDeliveryCoordinator({
         store: delivery,
         blobStore: blobs,
@@ -337,7 +335,7 @@ it.concurrent("delivers persisted cancellation intents through Redis and dedupli
   };
   const messages: LilacMessageForTopic<"cmd.request">[] = [];
   const received = Promise.withResolvers<void>();
-  const subscription = requireBusOk(
+  const subscription = (
     await f.bus.subscribeTopic(
       "cmd.request",
       { mode: "fanout", subscriptionId: "workflow-cancellations" },
@@ -347,8 +345,8 @@ it.concurrent("delivers persisted cancellation intents through Redis and dedupli
         return Result.ok(undefined);
       },
       () => "commit",
-    ),
-  );
+    )
+  ).unwrap();
   const drain = async () => {
     const engine = new WorkflowEngine({
       bus: f.bus,
@@ -383,7 +381,7 @@ it.concurrent("delivers persisted cancellation intents through Redis and dedupli
     expect(z.uuid().safeParse(first.data.requestDeliveryId).success).toBe(true);
     expect(second.data.requestDeliveryId).toBe(existingId);
     expect(first.headers).toMatchObject({ session_id: "session", request_client: "unknown" });
-    expect(requireBusOk(f.store.load(first.data.requestDeliveryId)).publication?.streamId).toBe(
+    expect(f.store.load(first.data.requestDeliveryId).unwrap().publication?.streamId).toBe(
       first.id,
     );
     const watermark = await f.raw.watermark!("cmd.request");
@@ -393,14 +391,14 @@ it.concurrent("delivers persisted cancellation intents through Redis and dedupli
     await drain();
     expect(store.pendingCancellations()).toEqual([]);
     expect(await f.raw.watermark!("cmd.request")).toBe(watermark);
-    expect(requireBusOk(f.store.load(first.data.requestDeliveryId)).publication?.streamId).toBe(
+    expect(f.store.load(first.data.requestDeliveryId).unwrap().publication?.streamId).toBe(
       first.id,
     );
-    expect(requireBusOk(f.store.load(second.data.requestDeliveryId)).publication?.streamId).toBe(
+    expect(f.store.load(second.data.requestDeliveryId).unwrap().publication?.streamId).toBe(
       second.id,
     );
   } finally {
-    requireBusOk(await subscription.stop());
+    (await subscription.stop()).unwrap();
     store.close();
     await f.close();
   }
@@ -416,7 +414,7 @@ for (const historicalVersion of [26, 27]) {
     let engine: WorkflowEngine | undefined;
     const db = new Database(file);
     try {
-      workflowStoreValue(store.createInvocation({ revision: revision(), run: run() }));
+      store.createInvocation({ revision: revision(), run: run() }).unwrap();
       store.tryClaimRun({ runId: "run-1", claimerId: "older-worker", now: 20 });
       expect(store.createOperation(operation("run-1", "agent"), "older-worker")).toBe(true);
       expect(
@@ -445,8 +443,8 @@ for (const historicalVersion of [26, 27]) {
       db.run(`INSERT INTO workflow_request_dispatches
         (request_id, run_id, operation_id, session_id, platform, policy_json, active, created_at, updated_at, dispatch_epoch)
         VALUES ('retained-request', 'run-1', 'agent', 'retained-session', 'discord', '{}', 1, 20, 20, 'retained-epoch')`);
-      const previousRun = workflowStoreValue(store.getRun("run-1"));
-      const previousWait = workflowStoreValue(store.getWait("run-1", "sleep"));
+      const previousRun = store.getRun("run-1").unwrap();
+      const previousWait = store.getWait("run-1", "sleep").unwrap();
       store.close();
       // Remove exactly the additive migrations after the supported blob baseline.
       db.run(`DROP INDEX idx_workflow_runs_origin_user;
@@ -469,8 +467,8 @@ for (const historicalVersion of [26, 27]) {
       expect(schemaVersion()).toBe(historicalVersion);
       store = new DurableWorkflowStore(file);
       expect(schemaVersion()).toBe(29);
-      expect(workflowStoreValue(store.getRun("run-1"))).toEqual(previousRun);
-      expect(workflowStoreValue(store.getWait("run-1", "sleep"))).toEqual(previousWait);
+      expect(store.getRun("run-1").unwrap()).toEqual(previousRun);
+      expect(store.getWait("run-1", "sleep").unwrap()).toEqual(previousWait);
       resolver = new WorkflowWaitResolver({
         bus: f.bus,
         store,
@@ -479,11 +477,11 @@ for (const historicalVersion of [26, 27]) {
       });
       await resolver.start();
       await resolver.reconcileTimers();
-      expect(workflowStoreValue(store.getWait("run-1", "sleep"))?.state).toBe("resolved");
+      expect(store.getWait("run-1", "sleep").unwrap()?.state).toBe("resolved");
       await resolver.stop();
       resolver = undefined;
       const cancellation = Promise.withResolvers<LilacMessageForTopic<"cmd.request">>();
-      requireBusOk(
+      (
         await f.bus.subscribeTopic(
           "cmd.request",
           {
@@ -495,8 +493,8 @@ for (const historicalVersion of [26, 27]) {
             return Result.ok(undefined);
           },
           () => "stop",
-        ),
-      );
+        )
+      ).unwrap();
       expect(
         store.terminalizeRun({
           runId: "run-1",
@@ -541,9 +539,9 @@ for (const historicalVersion of [26, 27]) {
       });
       expect(z.uuid().safeParse(interrupt.data.requestDeliveryId).success).toBe(true);
       expect(store.pendingCancellations()).toEqual([]);
-      expect(
-        requireBusOk(f.store.load(interrupt.data.requestDeliveryId)).publication?.streamId,
-      ).toBe(interrupt.id);
+      expect(f.store.load(interrupt.data.requestDeliveryId).unwrap().publication?.streamId).toBe(
+        interrupt.id,
+      );
     } finally {
       await engine?.stop();
       await resolver?.stop();

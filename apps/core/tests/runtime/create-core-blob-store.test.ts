@@ -23,12 +23,7 @@ describe("Core blob store composition", () => {
       config: { kind: "local" },
       dataDir: temporaryRoot,
     });
-    const store = created.match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const store = created.unwrap();
 
     expect((await stat(path.join(temporaryRoot, "blobs"))).isDirectory()).toBe(true);
     const closed = await store.close({ deadlineAtMs: Date.now() + 1_000 });

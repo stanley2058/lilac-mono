@@ -18,14 +18,6 @@ import {
   type AgentOutputFlushScheduler,
 } from "../../../src/surface/bridge/bus-agent-runner/output-publisher";
 
-function deferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-}
-
 function createRecordingRawBus(options?: {
   beforePublish?: (type: string) => Promise<void>;
   failTypes?: ReadonlySet<string>;
@@ -245,8 +237,8 @@ describe("request-local agent output publisher", () => {
   });
 
   it("flushes at 4KiB and keeps a following tool barrier ordered behind text", async () => {
-    const textPublishStarted = deferred<void>();
-    const releaseTextPublish = deferred<void>();
+    const textPublishStarted = Promise.withResolvers<void>();
+    const releaseTextPublish = Promise.withResolvers<void>();
     const scheduler = createManualScheduler();
     const raw = createRecordingRawBus({
       beforePublish: async (type) => {
@@ -312,7 +304,7 @@ describe("request-local agent output publisher", () => {
 
   it("reports a timer-triggered publication Panic to the fatal supervisor", async () => {
     const panic = new Panic({ message: "timer publication invariant failed" });
-    const fatalPanicReported = deferred<Panic>();
+    const fatalPanicReported = Promise.withResolvers<Panic>();
     const scheduler = createManualScheduler();
     const raw = createRecordingRawBus({
       beforePublish: async () => {
@@ -335,7 +327,7 @@ describe("request-local agent output publisher", () => {
 
   it("reports a byte-triggered publication Panic to the fatal supervisor", async () => {
     const panic = new Panic({ message: "byte publication invariant failed" });
-    const fatalPanicReported = deferred<Panic>();
+    const fatalPanicReported = Promise.withResolvers<Panic>();
     const raw = createRecordingRawBus({
       beforePublish: async () => {
         throw panic;
@@ -351,7 +343,7 @@ describe("request-local agent output publisher", () => {
 
   it("reports a detached publish-error handler Panic to the fatal supervisor", async () => {
     const panic = new Panic({ message: "publish error handler invariant failed" });
-    const fatalPanicReported = deferred<Panic>();
+    const fatalPanicReported = Promise.withResolvers<Panic>();
     const scheduler = createManualScheduler();
     const raw = createRecordingRawBus({
       failTypes: new Set([lilacEventTypes.EvtAgentOutputDeltaText]),

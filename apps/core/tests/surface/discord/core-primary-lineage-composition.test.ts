@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import type { ModelMessage } from "ai";
-import { Result, type Result as ResultType } from "better-result";
+import { Result } from "better-result";
 import {
   buildCoreLineageManifestV2 as buildCoreLineageManifestResultV2,
   decodeCorePrimaryLineageV2,
@@ -49,29 +49,24 @@ import {
 const tempDirs: string[] = [];
 const originalFetch = globalThis.fetch;
 
-function resultValue<T, E>(result: ResultType<T, E>): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-
 async function composeRecentChannelMessages(
   ...args: Parameters<typeof composeRecentChannelMessagesResult>
 ) {
-  return resultValue(await composeRecentChannelMessagesResult(...args));
+  return (await composeRecentChannelMessagesResult(...args)).unwrap();
 }
 
 async function composeRequestMessages(...args: Parameters<typeof composeRequestMessagesResult>) {
-  return resultValue(await composeRequestMessagesResult(...args));
+  return (await composeRequestMessagesResult(...args)).unwrap();
 }
 
 async function composeSingleMessageWithLineage(
   ...args: Parameters<typeof composeSingleMessageWithLineageResult>
 ) {
-  return resultValue(await composeSingleMessageWithLineageResult(...args));
+  return (await composeSingleMessageWithLineageResult(...args)).unwrap();
 }
 
 function buildCoreLineageManifestV2(...args: Parameters<typeof buildCoreLineageManifestResultV2>) {
-  return resultValue(buildCoreLineageManifestResultV2(...args));
+  return buildCoreLineageManifestResultV2(...args).unwrap();
 }
 
 afterEach(async () => {
@@ -197,8 +192,8 @@ function admitSurfaceProjection(input: {
   messages: readonly StoredMessageV1[];
   segmentMessageIds?: readonly string[];
 }): void {
-  resultValue(
-    input.store.admitCoreSurfaceProjection({
+  input.store
+    .admitCoreSurfaceProjection({
       requestClient: "discord",
       surfaceId: "discord:channel",
       sessionId: "channel",
@@ -214,8 +209,8 @@ function admitSurfaceProjection(input: {
         segmentMessageIds: [...(input.segmentMessageIds ?? [input.messageId])],
       },
       ownedBlobs: [],
-    }),
-  );
+    })
+    .unwrap();
 }
 
 class LayeredCompositionAdapter extends MutableAdapter {
@@ -650,15 +645,15 @@ describe("Core primary lineage composition", () => {
       blobStore,
       resourceRegistry: resourceService,
     });
-    const projection = resultValue(
-      store.getCoreSurfaceProjection({
+    const projection = store
+      .getCoreSurfaceProjection({
         requestClient: "discord",
         surfaceId: "discord:channel",
         sessionId: "channel",
         messageId: "m1",
         projectionFormatVersion: 1,
-      }),
-    );
+      })
+      .unwrap();
     expect(projection?.ownedBlobs).toEqual([]);
     expect(JSON.stringify(projection?.canonicalMessages)).toContain("resource://r1_");
 
@@ -849,15 +844,15 @@ describe("Core primary lineage composition", () => {
       raw: { reference: { messageId: "preview", channelId: "channel" } },
     });
     const final = surfaceMessage({ id: "final", text: "answer", ts: 3, userId: "bot" });
-    resultValue(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "source",
         sessionId: "channel",
         requestClient: "discord",
         messages: [{ role: "assistant", content: "canonical answer" }],
         providerState: { lastFamily: "ai-sdk", containsCrossFamilyTurns: false },
-      }),
-    );
+      })
+      .unwrap();
     store.linkSurfaceMessagesToRequest({
       requestId: "source",
       created: [preview.ref],
@@ -879,33 +874,33 @@ describe("Core primary lineage composition", () => {
       "preview",
     ]);
     const validate = () =>
-      resultValue(
-        store.validateCorePrimaryLineageReferences({
+      store
+        .validateCorePrimaryLineageReferences({
           manifest,
           requestClient: "discord",
           sessionId: "channel",
           surfaceId: "discord:channel",
-        }),
-      );
+        })
+        .unwrap();
     expect(validate()).toBeNull();
-    resultValue(store.unlinkSurfaceMessage(preview.ref));
+    store.unlinkSurfaceMessage(preview.ref).unwrap();
     store.linkSurfaceMessagesToRequest({
       requestId: "source",
       created: [final.ref],
       last: final.ref,
     });
     expect(validate()).toBeNull();
-    resultValue(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "following",
         sessionId: "channel",
         requestClient: "discord",
         messages: [{ role: "assistant", content: "following answer" }],
         corePrimaryLineage: manifest,
-      }),
-    );
+      })
+      .unwrap();
     expect<unknown>(
-      resultValue(store.getCorePrimaryLineageManifest({ requestId: "following" })),
+      store.getCorePrimaryLineageManifest({ requestId: "following" }).unwrap(),
     ).toEqual(manifest);
     expect(store.listSurfaceMessagesForRequest({ requestId: "source" })).toEqual([final.ref]);
     store.close();
@@ -997,31 +992,31 @@ describe("Core primary lineage composition", () => {
           { role: "assistant", content: [call] },
           { role: "tool", content: [output] },
         ] satisfies StoredMessageV1[];
-        resultValue(
-          store.saveDiscordSkippedReply("channel", "101", {
+        store
+          .saveDiscordSkippedReply("channel", "101", {
             requestId: "discord:channel:099",
             toolCallId: "skipped",
             reason: call.input.reason,
-          }),
-        );
-        resultValue(
-          store.saveRequestTranscript({
+          })
+          .unwrap();
+        store
+          .saveRequestTranscript({
             requestClient: "discord",
             sessionId: "channel",
             requestId: "discord:channel:101",
             finalText: "",
             messages,
-          }),
-        );
-        resultValue(
-          store.saveRequestTranscript({
+          })
+          .unwrap();
+        store
+          .saveRequestTranscript({
             requestClient: "discord",
             sessionId: "channel",
             requestId: "discord:channel:101:wake:later",
             finalText: "",
             messages,
-          }),
-        );
+          })
+          .unwrap();
         const options = {
           platform: "discord",
           botUserId: "bot",
@@ -1103,22 +1098,22 @@ describe("Core primary lineage composition", () => {
           ],
         },
       ] satisfies StoredMessageV1[];
-      resultValue(
-        store.saveRequestTranscript({
+      store
+        .saveRequestTranscript({
           requestClient: "discord",
           sessionId: "channel",
           requestId: "discord:channel:101",
           finalText: "",
           messages,
-        }),
-      );
-      resultValue(
-        store.saveDiscordSkippedReply("channel", "101", {
+        })
+        .unwrap();
+      store
+        .saveDiscordSkippedReply("channel", "101", {
           requestId: "discord:channel:101",
           toolCallId: "skipped",
           reason: "Someone else answered.",
-        }),
-      );
+        })
+        .unwrap();
       const composed = await composeRecentChannelMessages(adapter, {
         platform: "discord",
         botUserId: "bot",
@@ -1199,7 +1194,7 @@ describe("Core primary lineage composition", () => {
             {
               kind: "synthetic" as const,
               source: "conversation-thread-auto-inject",
-              messageDigest: resultValue(hashCanonicalStoredMessagesV2(injected)).hash,
+              messageDigest: hashCanonicalStoredMessagesV2(injected).unwrap().hash,
             },
           ],
           canonicalMessages: injected,
@@ -1273,8 +1268,8 @@ describe("Core primary lineage composition", () => {
     const first = await compose([deleted, kept], ["input-0", "input-1"]);
     if (first.corePrimaryLineage.state !== "complete") throw new Error("expected lineage");
     const injected = [{ role: "user", content: "search context" }] satisfies StoredMessageV1[];
-    resultValue(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "request-1",
         sessionId: "channel",
         requestClient: "discord",
@@ -1289,7 +1284,7 @@ describe("Core primary lineage composition", () => {
                 {
                   kind: "synthetic",
                   source: "conversation-thread-auto-inject",
-                  messageDigest: resultValue(hashCanonicalStoredMessagesV2(injected)).hash,
+                  messageDigest: hashCanonicalStoredMessagesV2(injected).unwrap().hash,
                 },
               ],
               canonicalMessages: injected,
@@ -1297,8 +1292,8 @@ describe("Core primary lineage composition", () => {
           ],
           { currentSegmentIndex: 0 },
         ),
-      }),
-    );
+      })
+      .unwrap();
     store.linkSurfaceMessagesToRequest({
       requestId: "request-1",
       created: [output.ref],
@@ -1354,22 +1349,22 @@ describe("Core primary lineage composition", () => {
       ts: 2,
       messages: response,
     });
-    resultValue(
-      store.saveRequestTranscript({
+    store
+      .saveRequestTranscript({
         requestId: "claude-turn",
         sessionId: "channel",
         requestClient: "discord",
         messages: response,
         providerState: { lastFamily: "claude-code", containsCrossFamilyTurns: false },
-      }),
-    );
+      })
+      .unwrap();
     const output = { platform: "discord", channelId: "channel", messageId: "output" } as const;
     store.linkSurfaceMessagesToRequest({
       requestId: "claude-turn",
       created: [output],
       last: output,
     });
-    const metadata = resultValue(store.getCoreRequestAtomMetadata({ requestId: "claude-turn" }));
+    const metadata = store.getCoreRequestAtomMetadata({ requestId: "claude-turn" }).unwrap();
     if (!metadata) throw new Error("expected request metadata");
     const scope = { requestClient: "discord", surfaceId: "discord:channel", sessionId: "channel" };
     const intake = (corePrimaryLineage: unknown) =>

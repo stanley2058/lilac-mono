@@ -4,7 +4,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
-import type { Result as ResultType } from "better-result";
 import SuperJSON from "superjson";
 
 import {
@@ -74,11 +73,6 @@ function insertAccepted(dbPath: string, accepted: CoreAcceptedRequestWork): void
   database.close();
 }
 
-function unwrap<T, E>(result: ResultType<T, E>): T {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-
 async function acceptedFixture() {
   const { dbPath } = await fixture();
   const accepted = work();
@@ -90,16 +84,16 @@ describe("SqliteAgentRunJournal", () => {
   it("restores the latest checkpoint and one predecessor after reopen", async () => {
     const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath, now: () => 10 });
-    const opened = unwrap(journal.openRun(accepted));
-    const first = unwrap(
-      journal.writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] })),
-    );
+    const opened = journal.openRun(accepted).unwrap();
+    const first = journal
+      .writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] }))
+      .unwrap();
     const checkpoint = createAgentRunCheckpoint({
       messages: [{ role: "user", content: "continue" }],
       currentTurnUserId: "user-1",
       nativeOutput: { ordinal: 4, position: 2 },
     });
-    const second = unwrap(journal.writeCheckpoint(first, checkpoint));
+    const second = journal.writeCheckpoint(first, checkpoint).unwrap();
     expect(second.sequence).toBe(3);
     const latestCheckpoint = createAgentRunCheckpoint({
       messages: [{ role: "user", content: "latest" }],
@@ -107,12 +101,12 @@ describe("SqliteAgentRunJournal", () => {
       currentTurnUserId: "user-2",
       nativeOutput: { ordinal: 9, position: 5 },
     });
-    const third = unwrap(journal.writeCheckpoint(second, latestCheckpoint));
+    const third = journal.writeCheckpoint(second, latestCheckpoint).unwrap();
     expect(third.sequence).toBe(4);
     journal.close();
 
     const reopened = new SqliteAgentRunJournal({ dbPath });
-    const recovery = unwrap(reopened.loadRecoveryHeads());
+    const recovery = reopened.loadRecoveryHeads().unwrap();
     expect(recovery.resets).toEqual([]);
     expect(recovery.heads).toHaveLength(1);
     expect(recovery.heads[0]?.checkpoint).toEqual(latestCheckpoint);
@@ -132,15 +126,15 @@ describe("SqliteAgentRunJournal", () => {
   it("promotes the predecessor atomically and preserves both checkpoints on mutation failure", async () => {
     const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath, now: () => 20 });
-    const opened = unwrap(journal.openRun(accepted));
+    const opened = journal.openRun(accepted).unwrap();
     const predecessor = createAgentRunCheckpoint({
       messages: [{ role: "user", content: "safe" }],
     });
-    const predecessorHandle = unwrap(journal.writeCheckpoint(opened, predecessor));
+    const predecessorHandle = journal.writeCheckpoint(opened, predecessor).unwrap();
     const latest = createAgentRunCheckpoint({
       messages: [{ role: "user", content: "missing blob" }],
     });
-    const latestHandle = unwrap(journal.writeCheckpoint(predecessorHandle, latest));
+    const latestHandle = journal.writeCheckpoint(predecessorHandle, latest).unwrap();
     const database = new Database(dbPath, { strict: true });
     const failureTriggers = [
       `CREATE TRIGGER reject_agent_run_checkpoint_delete
@@ -180,15 +174,15 @@ describe("SqliteAgentRunJournal", () => {
           ][index]!
         }`,
       );
-      const recovery = unwrap(journal.loadRecoveryHeads());
+      const recovery = journal.loadRecoveryHeads().unwrap();
       expect(recovery.heads[0]?.handle).toEqual(latestHandle);
       expect(recovery.heads[0]?.checkpoint).toEqual(latest);
       expect(recovery.heads[0]?.previousCheckpoint).toEqual(predecessor);
     }
 
-    const promoted = unwrap(journal.promotePreviousCheckpoint(latestHandle, predecessor));
+    const promoted = journal.promotePreviousCheckpoint(latestHandle, predecessor).unwrap();
     expect(promoted.sequence).toBe(latestHandle.sequence + 1);
-    const recovery = unwrap(journal.loadRecoveryHeads());
+    const recovery = journal.loadRecoveryHeads().unwrap();
     expect(recovery.heads[0]?.checkpoint).toEqual(predecessor);
     expect(recovery.heads[0]?.previousCheckpoint).toBeUndefined();
     expect(
@@ -205,34 +199,34 @@ describe("SqliteAgentRunJournal", () => {
   it("retains terminal state until reconciliation", async () => {
     const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const opened = unwrap(journal.openRun(accepted));
+    const opened = journal.openRun(accepted).unwrap();
     const checkpoint = createAgentRunCheckpoint({
       messages: [{ role: "user", content: "finish" }],
     });
-    const checkpointed = unwrap(journal.writeCheckpoint(opened, checkpoint));
-    unwrap(
-      journal.markTerminal(checkpointed, {
+    const checkpointed = journal.writeCheckpoint(opened, checkpoint).unwrap();
+    journal
+      .markTerminal(checkpointed, {
         outcome: { kind: "completed" },
         finalReplayDeadline: 5_000,
-      }),
-    );
-    const recovery = unwrap(journal.loadRecoveryHeads());
+      })
+      .unwrap();
+    const recovery = journal.loadRecoveryHeads().unwrap();
     expect(recovery.heads[0]).toMatchObject({
       state: "terminal",
       checkpoint,
       terminalOutcome: { kind: "completed" },
       finalReplayDeadline: 5_000,
     });
-    unwrap(journal.removeReconciled(accepted.requestDeliveryId));
-    expect(unwrap(journal.loadRecoveryHeads()).heads).toEqual([]);
+    journal.removeReconciled(accepted.requestDeliveryId).unwrap();
+    expect(journal.loadRecoveryHeads().unwrap().heads).toEqual([]);
     journal.close();
   });
 
   it("opens idempotently for the same accepted owner", async () => {
     const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const first = unwrap(journal.openRun(accepted));
-    const second = unwrap(journal.openRun(accepted));
+    const first = journal.openRun(accepted).unwrap();
+    const second = journal.openRun(accepted).unwrap();
     expect(second).toEqual(first);
 
     const database = new Database(dbPath, { strict: true });
@@ -250,23 +244,23 @@ describe("SqliteAgentRunJournal", () => {
     const first = createAgentRunCheckpoint({ messages: [{ role: "user", content: "same" }] });
     const second = createAgentRunCheckpoint({ messages: [{ role: "user", content: "changed" }] });
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const opened = unwrap(journal.openRun(accepted));
-    const written = unwrap(journal.writeCheckpoint(opened, first));
-    expect(unwrap(journal.writeCheckpoint(written, first))).toEqual(written);
+    const opened = journal.openRun(accepted).unwrap();
+    const written = journal.writeCheckpoint(opened, first).unwrap();
+    expect(journal.writeCheckpoint(written, first).unwrap()).toEqual(written);
     journal.close();
 
     const reopened = new SqliteAgentRunJournal({ dbPath });
-    expect(unwrap(reopened.writeCheckpoint(written, first))).toEqual(written);
-    const advanced = unwrap(reopened.writeCheckpoint(written, second));
+    expect(reopened.writeCheckpoint(written, first).unwrap()).toEqual(written);
+    const advanced = reopened.writeCheckpoint(written, second).unwrap();
     expect(advanced.sequence).toBe(written.sequence + 1);
-    expect(unwrap(reopened.writeCheckpoint(advanced, second))).toEqual(advanced);
+    expect(reopened.writeCheckpoint(advanced, second).unwrap()).toEqual(advanced);
     reopened.close();
   });
 
   it("appends deltas that rebuild the latest checkpoint and its predecessor", async () => {
     const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    let handle = unwrap(journal.openRun(accepted));
+    let handle = journal.openRun(accepted).unwrap();
     const history: StoredMessageV1[] = [{ role: "user", content: "start" }];
     const checkpoints: AgentRunCheckpointV1[] = [];
     for (let step = 0; step < 4; step += 1) {
@@ -278,7 +272,7 @@ describe("SqliteAgentRunJournal", () => {
         finishedReply: step === 3 ? { start: 1, text: "step 3" } : undefined,
       });
       checkpoints.push(checkpoint);
-      handle = unwrap(journal.writeCheckpoint(handle, checkpoint));
+      handle = journal.writeCheckpoint(handle, checkpoint).unwrap();
     }
     journal.close();
 
@@ -294,7 +288,7 @@ describe("SqliteAgentRunJournal", () => {
     expect(Math.max(...events.slice(1).map(({ size }) => size))).toBeLessThan(3_000);
 
     const reopened = new SqliteAgentRunJournal({ dbPath });
-    const recovery = unwrap(reopened.loadRecoveryHeads());
+    const recovery = reopened.loadRecoveryHeads().unwrap();
     expect(recovery.resets).toEqual([]);
     expect(recovery.heads[0]?.checkpoint?.anthropicThinkingRepaired).toBe(true);
     expect(recovery.heads[0]?.checkpoint).toEqual(checkpoints[3]!);
@@ -304,8 +298,8 @@ describe("SqliteAgentRunJournal", () => {
       messages: [{ role: "user", content: "compacted" }],
       anthropicThinkingRepaired: true,
     });
-    handle = unwrap(reopened.writeCheckpoint(handle, rewritten));
-    const after = unwrap(reopened.loadRecoveryHeads());
+    handle = reopened.writeCheckpoint(handle, rewritten).unwrap();
+    const after = reopened.loadRecoveryHeads().unwrap();
     expect(after.heads[0]?.checkpoint).toEqual(rewritten);
     expect(after.heads[0]?.previousCheckpoint).toEqual(checkpoints[3]!);
     reopened.close();
@@ -314,7 +308,7 @@ describe("SqliteAgentRunJournal", () => {
   it("folds a long delta chain into a snapshot and drops the chain behind the predecessor", async () => {
     const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    let handle = unwrap(journal.openRun(accepted));
+    let handle = journal.openRun(accepted).unwrap();
     const history: StoredMessageV1[] = [];
     let last: AgentRunCheckpointV1 | undefined;
     let previous: AgentRunCheckpointV1 | undefined;
@@ -328,7 +322,7 @@ describe("SqliteAgentRunJournal", () => {
         currentTurnUserId: "user-1",
         nativeOutput: { ordinal: step, position: 0 },
       });
-      handle = unwrap(journal.writeCheckpoint(handle, last));
+      handle = journal.writeCheckpoint(handle, last).unwrap();
     }
     const database = new Database(dbPath, { strict: true });
     const deltas = database
@@ -339,7 +333,7 @@ describe("SqliteAgentRunJournal", () => {
       .map(({ delta }) => delta);
     database.close();
     expect(deltas).toEqual([0, 1]);
-    const recovery = unwrap(journal.loadRecoveryHeads());
+    const recovery = journal.loadRecoveryHeads().unwrap();
     expect(recovery.heads[0]?.checkpoint).toEqual(last!);
     expect(recovery.heads[0]?.previousCheckpoint).toEqual(previous!);
     journal.close();
@@ -348,16 +342,16 @@ describe("SqliteAgentRunJournal", () => {
   it("promotes a predecessor that the latest delta builds on", async () => {
     const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const opened = unwrap(journal.openRun(accepted));
+    const opened = journal.openRun(accepted).unwrap();
     const base: StoredMessageV1 = { role: "user", content: "base" };
     const predecessor = createAgentRunCheckpoint({ messages: [base] });
     const latest = createAgentRunCheckpoint({
       messages: [base, { role: "assistant", content: "next" }],
     });
-    const first = unwrap(journal.writeCheckpoint(opened, predecessor));
-    const second = unwrap(journal.writeCheckpoint(first, latest));
-    const promoted = unwrap(journal.promotePreviousCheckpoint(second, predecessor));
-    const recovery = unwrap(journal.loadRecoveryHeads());
+    const first = journal.writeCheckpoint(opened, predecessor).unwrap();
+    const second = journal.writeCheckpoint(first, latest).unwrap();
+    const promoted = journal.promotePreviousCheckpoint(second, predecessor).unwrap();
+    const recovery = journal.loadRecoveryHeads().unwrap();
     expect(recovery.heads[0]?.handle).toEqual(promoted);
     expect(recovery.heads[0]?.checkpoint).toEqual(predecessor);
     expect(recovery.heads[0]?.previousCheckpoint).toBeUndefined();
@@ -382,7 +376,7 @@ describe("SqliteAgentRunJournal", () => {
   it("rolls back the checkpoint event when the head update fails", async () => {
     const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const opened = unwrap(journal.openRun(accepted));
+    const opened = journal.openRun(accepted).unwrap();
     const database = new Database(dbPath, { strict: true });
     database.run(`
       CREATE TRIGGER reject_agent_run_head_checkpoint
@@ -416,8 +410,8 @@ describe("SqliteAgentRunJournal", () => {
   it("rejects stale handles", async () => {
     const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const opened = unwrap(journal.openRun(accepted));
-    unwrap(journal.writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] })));
+    const opened = journal.openRun(accepted).unwrap();
+    journal.writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] })).unwrap();
     const stale = journal.writeCheckpoint(
       opened,
       createAgentRunCheckpoint({
@@ -433,10 +427,10 @@ describe("SqliteAgentRunJournal", () => {
   it("rejects stale and identity-incompatible terminal handles", async () => {
     const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const opened = unwrap(journal.openRun(accepted));
-    const checkpointed = unwrap(
-      journal.writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] })),
-    );
+    const opened = journal.openRun(accepted).unwrap();
+    const checkpointed = journal
+      .writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] }))
+      .unwrap();
     const handles = [
       opened,
       { ...checkpointed, requestId: "different-request" },
@@ -465,7 +459,7 @@ describe("SqliteAgentRunJournal", () => {
   it("validates terminal schemas before writing and checkpoints when recovering", async () => {
     const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath });
-    const opened = unwrap(journal.openRun(accepted));
+    const opened = journal.openRun(accepted).unwrap();
     expect(
       journal
         .markTerminal(opened, {
@@ -493,7 +487,7 @@ describe("SqliteAgentRunJournal", () => {
       unexpected: true,
     } as unknown as AgentRunCheckpointV1;
     expect(journal.writeCheckpoint(opened, checkpoint).isOk()).toBe(true);
-    const recovery = unwrap(journal.loadRecoveryHeads());
+    const recovery = journal.loadRecoveryHeads().unwrap();
     expect(recovery.heads).toEqual([]);
     expect(recovery.resets).toEqual([
       expect.objectContaining({ scope: "run", runId: accepted.requestDeliveryId }),
@@ -525,7 +519,7 @@ describe("SqliteAgentRunJournal", () => {
     );
     database.close();
 
-    const recovery = unwrap(journal.loadRecoveryHeads());
+    const recovery = journal.loadRecoveryHeads().unwrap();
     expect(recovery.heads).toEqual([]);
     expect(recovery.resets.map((reset) => reset.runId)).toEqual([
       first.requestDeliveryId,
@@ -545,10 +539,10 @@ describe("SqliteAgentRunJournal", () => {
     insertAccepted(dbPath, first);
     insertAccepted(dbPath, second);
     const journal = new SqliteAgentRunJournal({ dbPath, now: () => 10 });
-    const firstHandle = unwrap(journal.openRun(first));
-    const secondHandle = unwrap(journal.openRun(second));
+    const firstHandle = journal.openRun(first).unwrap();
+    const secondHandle = journal.openRun(second).unwrap();
     for (const handle of [firstHandle, secondHandle]) {
-      unwrap(journal.markTerminal(handle, { outcome: { kind: "completed" } }));
+      journal.markTerminal(handle, { outcome: { kind: "completed" } }).unwrap();
     }
     const database = new Database(dbPath, { strict: true });
     database.run("UPDATE agent_run_wal_heads SET state = 'active' WHERE request_delivery_id = ?", [
@@ -560,7 +554,7 @@ describe("SqliteAgentRunJournal", () => {
     );
     database.close();
 
-    const recovery = unwrap(journal.loadRecoveryHeads());
+    const recovery = journal.loadRecoveryHeads().unwrap();
     expect(recovery.heads).toEqual([]);
     expect(recovery.resets).toHaveLength(2);
     journal.close();
@@ -577,8 +571,8 @@ describe("SqliteAgentRunJournal", () => {
     insertAccepted(dbPath, first);
     insertAccepted(dbPath, second);
     const journal = new SqliteAgentRunJournal({ dbPath, now: () => 10 });
-    const firstHandle = unwrap(journal.openRun(first));
-    unwrap(journal.writeCheckpoint(firstHandle, createAgentRunCheckpoint({ messages: [] })));
+    const firstHandle = journal.openRun(first).unwrap();
+    journal.writeCheckpoint(firstHandle, createAgentRunCheckpoint({ messages: [] })).unwrap();
     journal.openRun(second);
     const database = new Database(dbPath, { strict: true });
     database.run(
@@ -591,7 +585,7 @@ describe("SqliteAgentRunJournal", () => {
     );
     database.close();
 
-    const recovery = unwrap(journal.loadRecoveryHeads());
+    const recovery = journal.loadRecoveryHeads().unwrap();
     expect(recovery.heads).toEqual([]);
     expect(recovery.resets).toHaveLength(2);
     journal.close();
@@ -600,8 +594,8 @@ describe("SqliteAgentRunJournal", () => {
   it("resets a head whose retained event does not match its checkpoint", async () => {
     const { dbPath, accepted } = await acceptedFixture();
     const journal = new SqliteAgentRunJournal({ dbPath, now: () => 10 });
-    const opened = unwrap(journal.openRun(accepted));
-    unwrap(journal.writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] })));
+    const opened = journal.openRun(accepted).unwrap();
+    journal.writeCheckpoint(opened, createAgentRunCheckpoint({ messages: [] })).unwrap();
     const database = new Database(dbPath, { strict: true });
     database.run(
       `UPDATE agent_run_wal_events
@@ -611,7 +605,7 @@ describe("SqliteAgentRunJournal", () => {
     );
     database.close();
 
-    const recovery = unwrap(journal.loadRecoveryHeads());
+    const recovery = journal.loadRecoveryHeads().unwrap();
     expect(recovery.heads).toEqual([]);
     expect(recovery.resets).toEqual([
       {
@@ -646,7 +640,7 @@ describe("SqliteAgentRunJournal", () => {
     for (const accepted of acceptedRuns) insertAccepted(dbPath, accepted);
     const journal = new SqliteAgentRunJournal({ dbPath, now: () => 10 });
     for (const accepted of acceptedRuns) {
-      unwrap(journal.openRun(accepted));
+      journal.openRun(accepted).unwrap();
     }
     const database = new Database(dbPath, { strict: true });
     const updateOpenedPayload = database.query<void, [string, string]>(
@@ -662,7 +656,7 @@ describe("SqliteAgentRunJournal", () => {
     );
     database.close();
 
-    const recovery = unwrap(journal.loadRecoveryHeads());
+    const recovery = journal.loadRecoveryHeads().unwrap();
     expect(recovery.heads.map((head) => head.handle.runId)).toEqual([valid.requestDeliveryId]);
     expect(recovery.resets.map((reset) => reset.runId)).toEqual([
       malformed.requestDeliveryId,
@@ -699,7 +693,7 @@ describe("SqliteAgentRunJournal", () => {
     );
     database.close();
 
-    const recovery = unwrap(journal.loadRecoveryHeads());
+    const recovery = journal.loadRecoveryHeads().unwrap();
     expect(recovery.heads.map((head) => head.handle.runId)).toEqual([second.requestDeliveryId]);
     expect(recovery.resets).toEqual([
       {
@@ -729,7 +723,7 @@ describe("SqliteAgentRunJournal", () => {
     database.run("UPDATE agent_run_wal_metadata SET schema_version = 99 WHERE singleton = 1");
     database.close();
 
-    const recovery = unwrap(journal.loadRecoveryHeads());
+    const recovery = journal.loadRecoveryHeads().unwrap();
     expect(recovery.heads).toEqual([]);
     expect(recovery.resets).toEqual([
       {

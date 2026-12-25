@@ -13,7 +13,6 @@ import type { SubagentDelegationRegistration } from "@stanley2058/lilac-workflow
 import { sha256 } from "@stanley2058/lilac-workflow/workflow-definition";
 import {
   createRealCoreBusFixture,
-  requireBusOk,
   withBusDeadline,
 } from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
 import { authFailure } from "../../../../packages/surface-native/src/auth";
@@ -121,7 +120,7 @@ describe("orchestrate tool", () => {
     const child = seedRun({ id: "real-bus", subagent: { parentSessionId: PARENT_SESSION } });
     const received: Array<{ queue: string; requestDeliveryId: string; requestId?: string }> = [];
     const arrivals = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-    const subscription = requireBusOk(
+    const subscription = (
       await fixture.bus.subscribeTopic(
         "cmd.request",
         { mode: "fanout", subscriptionId: "orchestrate-controls" },
@@ -135,8 +134,8 @@ describe("orchestrate tool", () => {
           return Result.ok(undefined);
         },
         () => "commit",
-      ),
-    );
+      )
+    ).unwrap();
     try {
       const built = build({ bus: fixture.bus });
       const command = {
@@ -149,12 +148,12 @@ describe("orchestrate tool", () => {
       await withBusDeadline(arrivals[0]!.promise, "orchestrate steer");
       expect(await call(built, command)).toMatchObject({ disposition: "steered" });
       expect(
-        requireBusOk(
+        (
           await fixture.bus.fetchTopic("cmd.request", {
             offset: { type: "begin" },
             limit: 10,
-          }),
-        ).messages,
+          })
+        ).unwrap().messages,
       ).toHaveLength(1);
       expect(await call(built, { action: "interrupt", ref: child.runId })).toMatchObject({
         status: "cancelled",
@@ -168,11 +167,11 @@ describe("orchestrate tool", () => {
       expect(received[1]!.requestDeliveryId).not.toBe(received[0]!.requestDeliveryId);
       for (const message of received) {
         expect(
-          requireBusOk(fixture.store.load(message.requestDeliveryId)).publication?.streamId,
+          fixture.store.load(message.requestDeliveryId).unwrap().publication?.streamId,
         ).toBeString();
       }
     } finally {
-      requireBusOk(await subscription.stop());
+      (await subscription.stop()).unwrap();
       await fixture.close();
     }
   });

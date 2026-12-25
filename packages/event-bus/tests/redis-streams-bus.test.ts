@@ -29,11 +29,6 @@ function randomId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
 }
 
-function requireOk<TValue, TError>(result: ResultType<TValue, TError>): TValue {
-  if (result.status === "error") throw result.error;
-  return result.value;
-}
-
 async function eventually<T>(
   operation: () => Promise<T>,
   predicate: (value: T) => boolean,
@@ -159,7 +154,7 @@ describe("RedisStreamsBus", () => {
       if (event === "event_bus.pending_entries") warningObserved.resolve(context);
     });
     try {
-      const subscription = requireOk(
+      const subscription = (
         await raw.subscribe(
           "topic",
           {
@@ -169,8 +164,8 @@ describe("RedisStreamsBus", () => {
             batch: { maxWaitMs: 50 },
           },
           async () => ({ disposition: "park-pending" }),
-        ),
-      );
+        )
+      ).unwrap();
       await raw.publish(
         {
           topic: "topic",
@@ -190,7 +185,7 @@ describe("RedisStreamsBus", () => {
         pendingCount: 1,
         oldestPendingIdleMs: expect.any(Number),
       });
-      requireOk(await subscription.stop());
+      (await subscription.stop()).unwrap();
     } finally {
       warn.mockRestore();
       await raw.close();
@@ -217,7 +212,7 @@ describe("RedisStreamsBus", () => {
       read.reject(rejection);
     });
     const raw = createRedisStreamsBus({ redis, subscriberPool: { max: 1 } });
-    const subscription = requireOk(
+    const subscription = (
       await raw.subscribe(
         "topic",
         {
@@ -226,8 +221,8 @@ describe("RedisStreamsBus", () => {
           batch: { maxWaitMs: 5_000 },
         },
         async () => ({ disposition: "commit" }),
-      ),
-    );
+      )
+    ).unwrap();
     await readStarted.promise;
     const stopping = subscription.stop();
     const done = await subscription.done;
@@ -235,7 +230,7 @@ describe("RedisStreamsBus", () => {
     if (done.status === "error" && done.error._tag === "EventDeliveryTransportFailed") {
       expect(done.error.cause).toBe(rejection);
     }
-    requireOk(await stopping);
+    (await stopping).unwrap();
     await raw.close();
     redis.disconnect();
   });
@@ -304,7 +299,7 @@ describe("RedisStreamsBus", () => {
       expect(ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey))).toEqual([]);
       expect(subscriberPoolStats(raw).inUse).toBe(0);
 
-      const retried = requireOk(
+      const retried = (
         await raw.subscribe(
           "topic",
           {
@@ -314,10 +309,10 @@ describe("RedisStreamsBus", () => {
             batch: { maxWaitMs: 50 },
           },
           async () => ({ disposition: "commit" }),
-        ),
-      );
+        )
+      ).unwrap();
       expect(ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey))).toHaveLength(1);
-      requireOk(await retried.stop());
+      (await retried.stop()).unwrap();
       expect(ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey))).toEqual([]);
     } finally {
       await raw.close();
@@ -424,7 +419,7 @@ describe("RedisStreamsBus", () => {
       throw new Error("group destroy failed");
     });
     const raw = createRedisStreamsBus({ redis, subscriberPool: { max: 1 } });
-    const subscription = requireOk(
+    const subscription = (
       await raw.subscribe(
         "topic",
         {
@@ -435,8 +430,8 @@ describe("RedisStreamsBus", () => {
           batch: { maxWaitMs: 5_000 },
         },
         async () => ({ disposition: "commit" }),
-      ),
-    );
+      )
+    ).unwrap();
     await readStarted.promise;
     const doneCause = subscription.done.then(
       () => null,
@@ -499,7 +494,7 @@ describe("RedisStreamsBus", () => {
       throw new Error("consumer cleanup failed");
     });
     const raw = createRedisStreamsBus({ redis, subscriberPool: { max: 1 } });
-    const subscription = requireOk(
+    const subscription = (
       await raw.subscribe(
         "topic",
         {
@@ -508,8 +503,8 @@ describe("RedisStreamsBus", () => {
           batch: { maxWaitMs: 5_000 },
         },
         async () => ({ disposition: "commit" }),
-      ),
-    );
+      )
+    ).unwrap();
     await readStarted.promise;
     const doneCause = subscription.done.then(
       () => null,
@@ -562,7 +557,7 @@ describe("RedisStreamsBus", () => {
       Reflect.set(redis, "xpending", async () => []);
       Reflect.set(redis, "xgroup", async () => 0);
       const raw = createRedisStreamsBus({ redis, subscriberPool: { max: 1 } });
-      const subscription = requireOk(
+      const subscription = (
         await raw.subscribe(
           "topic",
           {
@@ -572,20 +567,20 @@ describe("RedisStreamsBus", () => {
             batch: { maxWaitMs: 50 },
           },
           async () => ({ disposition: "commit" }),
-        ),
-      );
+        )
+      ).unwrap();
       await operationStarted.promise;
 
       const stopping = subscription.stop();
       const done = await subscription.done;
-      if (closed) requireOk(done);
+      if (closed) done.unwrap();
       else {
         expect(done.status).toBe("error");
         if (done.status === "error" && done.error._tag === "EventDeliveryTransportFailed") {
           expect(done.error.cause).toBe(rejection);
         }
       }
-      requireOk(await stopping);
+      (await stopping).unwrap();
       expect(managedDisconnectCalls).toBe(2);
       await raw.close();
       redis.disconnect();
@@ -644,7 +639,7 @@ describe("RedisStreamsBus", () => {
     });
 
     try {
-      subscription = requireOk(
+      subscription = (
         await raw.subscribe(
           "topic",
           {
@@ -658,8 +653,8 @@ describe("RedisStreamsBus", () => {
             handlerReturning.resolve();
             return action;
           },
-        ),
-      );
+        )
+      ).unwrap();
       await raw.publish(
         { topic: "topic", type: "test", data: null },
         { topic: "topic", type: "test" },
@@ -729,7 +724,7 @@ describe("RedisStreamsBus", () => {
     });
     let subscription: { stop(): Promise<ResultType<void, EventDeliveryStopFailed>> } | undefined;
     try {
-      subscription = requireOk(
+      subscription = (
         await raw.subscribe(
           "topic",
           {
@@ -743,8 +738,8 @@ describe("RedisStreamsBus", () => {
             handlerStarted.resolve(context.signal);
             return await handlerAction.promise;
           },
-        ),
-      );
+        )
+      ).unwrap();
       await raw.publish(
         { topic: "topic", type: "test", data: null },
         { topic: "topic", type: "test" },
@@ -795,7 +790,7 @@ describe("RedisStreamsBus", () => {
     const handlerAborted = Promise.withResolvers<void>();
     const handlerReleased = Promise.withResolvers<void>();
     try {
-      const subscription = requireOk(
+      const subscription = (
         await raw.subscribe(
           "topic",
           {
@@ -818,8 +813,8 @@ describe("RedisStreamsBus", () => {
             await handlerReleased.promise;
             return { disposition: "commit" };
           },
-        ),
-      );
+        )
+      ).unwrap();
       await raw.publish(
         { topic: "topic", type: "test", data: null },
         { topic: "topic", type: "test" },
@@ -853,7 +848,7 @@ describe("RedisStreamsBus", () => {
       ]);
 
       expect(signal.aborted).toBe(true);
-      requireOk(done);
+      done.unwrap();
       expect(subscriberRedis.status).toBe("end");
       expect(managedRedis.status).toBe("end");
       expect(subscriberReconnects).toBe(0);
@@ -869,7 +864,7 @@ describe("RedisStreamsBus", () => {
       expect(Reflect.get(raw, "activeSubscriptionStops").size).toBe(0);
       expect(Reflect.get(raw, "trimTimers").size).toBe(0);
       expect(Reflect.get(raw, "activeTrims").size).toBe(0);
-      requireOk(await subscription.stop());
+      (await subscription.stop()).unwrap();
     } finally {
       await raw.close().catch(() => undefined);
       await removeBusKeys(redis, keyPrefix);
@@ -911,7 +906,7 @@ describe("RedisStreamsBus", () => {
     });
     let subscription: { stop(): Promise<ResultType<void, EventDeliveryStopFailed>> } | undefined;
     try {
-      subscription = requireOk(
+      subscription = (
         await raw.subscribe(
           "topic",
           {
@@ -925,8 +920,8 @@ describe("RedisStreamsBus", () => {
             parked.resolve();
             return { disposition: "park-pending" };
           },
-        ),
-      );
+        )
+      ).unwrap();
       const groups = ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey));
       expect(groups).toHaveLength(1);
       physicalGroup = groups[0]!;
@@ -955,7 +950,7 @@ describe("RedisStreamsBus", () => {
       );
       expect(await redis.keys(metadataPattern)).not.toEqual([]);
 
-      requireOk(await subscription.stop());
+      (await subscription.stop()).unwrap();
       expect(cleanupAttempts).toBe(2);
       expect(destroyCalls).toBe(1);
       expect(await redis.keys(metadataPattern)).toEqual([]);
@@ -981,7 +976,7 @@ describe("RedisStreamsBus", () => {
     let destroyCalls = 0;
     let subscription: { stop(): Promise<ResultType<void, EventDeliveryStopFailed>> } | undefined;
     try {
-      subscription = requireOk(
+      subscription = (
         await raw.subscribe(
           "topic",
           {
@@ -992,8 +987,8 @@ describe("RedisStreamsBus", () => {
             batch: { maxWaitMs: 50 },
           },
           async () => ({ disposition: "commit" }),
-        ),
-      );
+        )
+      ).unwrap();
       const groups = ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey));
       expect(groups).toHaveLength(1);
       const physicalGroup = groups[0]!;
@@ -1011,7 +1006,7 @@ describe("RedisStreamsBus", () => {
       const closing = raw.close();
       releaseDestroy.resolve();
 
-      requireOk(await stopping);
+      (await stopping).unwrap();
       await closing;
       expect(destroyCalls).toBe(1);
       expect(consumerGroupNames(await redis.xinfo("GROUPS", streamKey))).not.toContain(
@@ -1057,7 +1052,7 @@ describe("RedisStreamsBus", () => {
       | undefined;
     let secondSubscription: typeof firstSubscription;
     try {
-      firstSubscription = requireOk(
+      firstSubscription = (
         await raw.subscribe(
           "topic",
           {
@@ -1072,8 +1067,8 @@ describe("RedisStreamsBus", () => {
             firstParked.resolve(context.deliveryId);
             return { disposition: "park-pending" };
           },
-        ),
-      );
+        )
+      ).unwrap();
       const firstGroups = ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey));
       expect(firstGroups).toHaveLength(1);
       const firstGroup = firstGroups[0]!;
@@ -1097,7 +1092,7 @@ describe("RedisStreamsBus", () => {
         cursor: string;
         deliveryId: string;
       }>();
-      secondSubscription = requireOk(
+      secondSubscription = (
         await raw.subscribe(
           "topic",
           {
@@ -1115,8 +1110,8 @@ describe("RedisStreamsBus", () => {
             });
             return { disposition: "park-pending" };
           },
-        ),
-      );
+        )
+      ).unwrap();
       const secondGroups = ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey));
       expect(secondGroups).toHaveLength(1);
       const secondGroup = secondGroups[0]!;
@@ -1144,12 +1139,12 @@ describe("RedisStreamsBus", () => {
           !keys.some((key) => key.endsWith(":lease")),
       );
 
-      requireOk(await firstSubscription.stop());
+      (await firstSubscription.stop()).unwrap();
       expect(await redis.keys(firstMetadataPattern)).toEqual([]);
       expect((await redis.keys(secondMetadataPattern)).toSorted()).toEqual(
         replacementMetadata.toSorted(),
       );
-      requireOk(await secondSubscription.stop());
+      (await secondSubscription.stop()).unwrap();
       expect(await redis.keys(secondMetadataPattern)).toEqual([]);
     } finally {
       Reflect.set(redis, "scan", originalScan);
@@ -1435,13 +1430,13 @@ describe("RedisStreamsBus", () => {
     const topicA = "topic-a";
     const topicB = "topic-b";
 
-    const sub = requireOk(
+    const sub = (
       await raw.subscribe(
         topicA,
         { mode: "tail", offset: { type: "now" }, batch: { maxWaitMs: 2000 } },
         async () => ({ disposition: "commit" }),
-      ),
-    );
+      )
+    ).unwrap();
 
     await readStarted;
 
@@ -1455,7 +1450,7 @@ describe("RedisStreamsBus", () => {
     // On a single connection, this would be ~BLOCK ms.
     expect(publishMs).toBeLessThan(600);
 
-    requireOk(await sub.stop());
+    (await sub.stop()).unwrap();
     await removeBusKeys(redis, keyPrefix);
     await raw.close();
   });
@@ -1473,19 +1468,19 @@ describe("RedisStreamsBus", () => {
 
     const topic = "topic";
 
-    const sub = requireOk(
+    const sub = (
       await raw.subscribe(
         topic,
         { mode: "tail", offset: { type: "now" }, batch: { maxWaitMs: 5000 } },
         async () => ({ disposition: "commit" }),
-      ),
-    );
+      )
+    ).unwrap();
 
     await readStarted;
 
     const startedAt = Date.now();
-    requireOk(await sub.stop());
-    requireOk(await sub.done);
+    (await sub.stop()).unwrap();
+    (await sub.done).unwrap();
     const stopMs = Date.now() - startedAt;
 
     expect(stopMs).toBeLessThan(600);
@@ -1507,27 +1502,27 @@ describe("RedisStreamsBus", () => {
     const requestId = randomId("req");
 
     try {
-      requireOk(
+      (
         await bus.publish(
           lilacEventTypes.EvtAgentOutputDeltaText,
           { delta: "hello" },
           { headers: { request_id: requestId } },
-        ),
-      );
-      requireOk(
+        )
+      ).unwrap();
+      (
         await bus.publish(
           lilacEventTypes.EvtAgentOutputDeltaReasoning,
           { delta: "thinking" },
           { headers: { request_id: requestId } },
-        ),
-      );
-      requireOk(
+        )
+      ).unwrap();
+      (
         await bus.publish(
           lilacEventTypes.EvtAgentOutputResponseText,
           { finalText: "hello" },
           { headers: { request_id: requestId } },
-        ),
-      );
+        )
+      ).unwrap();
 
       expect(publishedTypes).toEqual([lilacEventTypes.EvtAgentOutputResponseText]);
     } finally {
@@ -1547,13 +1542,13 @@ describe("RedisStreamsBus", () => {
     const topic = outReqTopic(requestId);
     const streamKey = `${keyPrefix}:v2:${topic}`;
 
-    const published = requireOk(
+    const published = (
       await bus.publish(
         lilacEventTypes.EvtAgentOutputDeltaText,
         { delta: "hello", seq: 1 },
         { headers: { request_id: requestId } },
-      ),
-    );
+      )
+    ).unwrap();
 
     const ttl = await redis.ttl(streamKey);
     expect(ttl).toBeGreaterThan(24 * 60 * 60 - 10);
@@ -1572,7 +1567,7 @@ describe("RedisStreamsBus", () => {
     const raw = createRedisStreamsBus({ redis, keyPrefix });
     let deliveries = 0;
     const commitsReady = Promise.withResolvers<void>();
-    const sub = requireOk(
+    const sub = (
       await raw.subscribe(
         "evt.request",
         {
@@ -1586,8 +1581,8 @@ describe("RedisStreamsBus", () => {
           if (deliveries === 2) commitsReady.resolve();
           return { disposition: "commit" };
         },
-      ),
-    );
+      )
+    ).unwrap();
 
     await raw.publish(
       { topic: "evt.request", type: "test", data: 1 },
@@ -1601,7 +1596,7 @@ describe("RedisStreamsBus", () => {
     await raw.flushPendingTrims();
     expect(await redis.xlen(streamKey)).toBe(2);
 
-    requireOk(await sub.stop());
+    (await sub.stop()).unwrap();
     await removeBusKeys(redis, keyPrefix);
     await raw.close();
     await redis.quit();
@@ -1683,7 +1678,7 @@ describe("RedisStreamsBus", () => {
     const subscriptionId = "ephemeral-checkpoint-reader";
     const consumerId = "ephemeral-checkpoint-consumer";
     const parked = Promise.withResolvers<void>();
-    const subscription = requireOk(
+    const subscription = (
       await raw.subscribe(
         "evt.adapter",
         {
@@ -1697,8 +1692,8 @@ describe("RedisStreamsBus", () => {
           parked.resolve();
           return { disposition: "park-pending" };
         },
-      ),
-    );
+      )
+    ).unwrap();
     const groups = ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey));
     expect(groups).toHaveLength(1);
     const physicalGroup = groups[0]!;
@@ -1727,7 +1722,7 @@ describe("RedisStreamsBus", () => {
       expect(retained).toHaveLength(1);
       expect(retained[0]?.[1]).toContain(SuperJSON.stringify({ body: sourceBody }));
 
-      requireOk(await subscription.stop());
+      (await subscription.stop()).unwrap();
       await raw.trimBeforeCheckpoint("evt.adapter", checkpoint.cursor, 1);
       expect(await redis.xrange(streamKey, source.id, source.id)).toEqual([]);
     } finally {
@@ -1766,12 +1761,12 @@ describe("RedisStreamsBus", () => {
       await redis.xgroup("CREATE", stream, group, "0");
       await redis.xreadgroup("GROUP", group, "old", "COUNT", 3, "STREAMS", stream, ">");
       watchReads = true;
-      const sub = requireOk(
+      const sub = (
         await raw.subscribe("topic", { mode: "work", subscriptionId: "recover" }, async () => {
           if (++handled === 3) recovered.resolve();
           return { disposition: "commit" };
-        }),
-      );
+        })
+      ).unwrap();
       await recovered.promise;
       await sub.stop();
       expect(firstReadHandled === undefined || firstReadHandled === 3).toBe(true);
@@ -1810,7 +1805,7 @@ describe("RedisStreamsBus", () => {
       const release = Promise.withResolvers<void>();
       let handled = 0;
       try {
-        const sub = requireOk(
+        const sub = (
           await raw.subscribe(
             "topic",
             {
@@ -1828,8 +1823,8 @@ describe("RedisStreamsBus", () => {
               }
               return { disposition: "commit" };
             },
-          ),
-        );
+          )
+        ).unwrap();
         await redis.xadd(stream, "*", "seed", "1");
         await started.promise;
         const owners = await redis.keys(`${stream}:subscription-owner:*`);
@@ -1857,7 +1852,7 @@ describe("RedisStreamsBus", () => {
           },
           (value) => value === 2,
         );
-        requireOk(await sub.stop());
+        (await sub.stop()).unwrap();
       } finally {
         release.resolve();
         timer.mockRestore();
@@ -1871,7 +1866,7 @@ describe("RedisStreamsBus", () => {
   it("stops tail subscriptions without an owner-key command", async () => {
     const redis = new Redis(TEST_REDIS_URL);
     const raw = createRedisStreamsBus({ redis });
-    const sub = requireOk(
+    const sub = (
       await raw.subscribe(
         "tail-cleanup",
         {
@@ -1880,10 +1875,10 @@ describe("RedisStreamsBus", () => {
           batch: { maxWaitMs: 50 },
         },
         async () => ({ disposition: "commit" }),
-      ),
-    );
+      )
+    ).unwrap();
     const del = spyOn(redis, "del");
-    requireOk(await sub.stop());
+    (await sub.stop()).unwrap();
     expect(del).not.toHaveBeenCalled();
     del.mockRestore();
     await raw.close();
@@ -1915,19 +1910,19 @@ describe("RedisStreamsBus", () => {
       );
       await redis.xgroup("CREATECONSUMER", stream, "durable", "empty");
       await redis.xreadgroup("GROUP", "durable", "pending", "COUNT", 1, "STREAMS", stream, ">");
-      const sub = requireOk(
+      const sub = (
         await raw.subscribe(
           "topic",
           { mode: "fanout", subscriptionId: "new", ephemeral: true },
           async () => ({ disposition: "commit" }),
-        ),
-      );
+        )
+      ).unwrap();
       expect(consumerGroupNames(await redis.xinfo("GROUPS", stream))).not.toContain("abandoned");
       expect(consumerGroupNames(await redis.xinfo("GROUPS", stream))).toContain("live");
       const consumers = JSON.stringify(await redis.xinfo("CONSUMERS", stream, "durable"));
       expect(consumers).not.toContain('"empty"');
       expect(consumers).toContain('"pending"');
-      requireOk(await sub.stop());
+      (await sub.stop()).unwrap();
       await redis.del(liveOwner);
     } finally {
       await raw.close();
@@ -1947,21 +1942,21 @@ describe("RedisStreamsBus", () => {
       ephemeral: true,
       batch: { maxWaitMs: 50 },
     };
-    const owner = requireOk(
+    const owner = (
       await raw.subscribe("topic", { ...options, consumerId: "owner" }, async () => ({
         disposition: "commit",
-      })),
-    );
-    const participant = requireOk(
+      }))
+    ).unwrap();
+    const participant = (
       await raw.subscribe("topic", { ...options, consumerId: "participant" }, async () => ({
         disposition: "commit",
-      })),
-    );
+      }))
+    ).unwrap();
     const ephemeralGroups = ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey));
     expect(ephemeralGroups).toHaveLength(2);
     expect(new Set(ephemeralGroups).size).toBe(2);
 
-    const durable = requireOk(
+    const durable = (
       await raw.subscribe(
         "topic",
         {
@@ -1971,21 +1966,21 @@ describe("RedisStreamsBus", () => {
           batch: { maxWaitMs: 50 },
         },
         async () => ({ disposition: "commit" }),
-      ),
-    );
+      )
+    ).unwrap();
 
     const durableGroup = managedRedisPhysicalGroup("fanout", "shared-temporary-group");
     expect(consumerGroupNames(await redis.xinfo("GROUPS", streamKey))).toEqual(
       expect.arrayContaining([...ephemeralGroups, durableGroup]),
     );
 
-    requireOk(await owner.stop());
+    (await owner.stop()).unwrap();
     const remainingEphemeralGroups = ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey));
     expect(remainingEphemeralGroups).toHaveLength(1);
     expect(ephemeralGroups).toContain(remainingEphemeralGroups[0]!);
-    requireOk(await participant.stop());
+    (await participant.stop()).unwrap();
     expect(consumerGroupNames(await redis.xinfo("GROUPS", streamKey))).toEqual([durableGroup]);
-    requireOk(await durable.stop());
+    (await durable.stop()).unwrap();
 
     await removeBusKeys(redis, keyPrefix);
     await raw.close();
@@ -2007,10 +2002,10 @@ describe("RedisStreamsBus", () => {
     };
     const options = { headers: { request_id: randomId("request") } };
 
-    const firstAcquisition = requireOk(await bus.acquireRequestPublicationClaim(requestDeliveryId));
+    const firstAcquisition = (await bus.acquireRequestPublicationClaim(requestDeliveryId)).unwrap();
     expect(firstAcquisition.status).toBe("acquired");
     if (firstAcquisition.status !== "acquired") throw new Error("First claim was not acquired");
-    expect(requireOk(await secondBus.acquireRequestPublicationClaim(requestDeliveryId))).toEqual({
+    expect((await secondBus.acquireRequestPublicationClaim(requestDeliveryId)).unwrap()).toEqual({
       status: "contended",
     });
     const ttl = await redis.pttl(claimKey);
@@ -2022,9 +2017,9 @@ describe("RedisStreamsBus", () => {
       () => redis.exists(claimKey),
       (exists) => exists === 0,
     );
-    const secondAcquisition = requireOk(
-      await secondBus.acquireRequestPublicationClaim(requestDeliveryId),
-    );
+    const secondAcquisition = (
+      await secondBus.acquireRequestPublicationClaim(requestDeliveryId)
+    ).unwrap();
     if (secondAcquisition.status !== "acquired") throw new Error("Second claim was not acquired");
 
     const [stale, current] = await Promise.all([
@@ -2034,7 +2029,7 @@ describe("RedisStreamsBus", () => {
     expect(stale.status).toBe("error");
     if (stale.status === "error")
       expect(stale.error._tag).toBe("EventRequestPublicationClaimFenced");
-    const receipt = requireOk(current);
+    const receipt = current.unwrap();
     expect(receipt.duplicate).toBe(false);
     expect(await redis.xlen(`${keyPrefix}:v2:cmd.request`)).toBe(1);
 
@@ -2061,9 +2056,9 @@ describe("RedisStreamsBus", () => {
     };
     const options = { headers: { request_id: randomId("request") } };
 
-    const firstAcquisition = requireOk(await bus.acquireRequestPublicationClaim(requestDeliveryId));
+    const firstAcquisition = (await bus.acquireRequestPublicationClaim(requestDeliveryId)).unwrap();
     if (firstAcquisition.status !== "acquired") throw new Error("First claim was not acquired");
-    const first = requireOk(await bus.publishClaimedRequest(data, firstAcquisition.claim, options));
+    const first = (await bus.publishClaimedRequest(data, firstAcquisition.claim, options)).unwrap();
     expect(await redis.get(markerKey)).toBe(first.id);
 
     await redis.pexpire(claimKey, 1);
@@ -2071,13 +2066,13 @@ describe("RedisStreamsBus", () => {
       () => redis.exists(claimKey),
       (exists) => exists === 0,
     );
-    const recoveredAcquisition = requireOk(
-      await secondBus.acquireRequestPublicationClaim(requestDeliveryId),
-    );
+    const recoveredAcquisition = (
+      await secondBus.acquireRequestPublicationClaim(requestDeliveryId)
+    ).unwrap();
     if (recoveredAcquisition.status !== "acquired") throw new Error("Claim was not recovered");
-    const recovered = requireOk(
-      await secondBus.publishClaimedRequest(data, recoveredAcquisition.claim, options),
-    );
+    const recovered = (
+      await secondBus.publishClaimedRequest(data, recoveredAcquisition.claim, options)
+    ).unwrap();
     expect(recovered).toMatchObject({ id: first.id, duplicate: true });
     expect(await redis.xlen(`${keyPrefix}:v2:cmd.request`)).toBe(1);
     expect(
@@ -2109,16 +2104,16 @@ describe("RedisStreamsBus", () => {
     };
     const options = { headers: { request_id: randomId("request") } };
 
-    const emptyAcquisition = requireOk(await bus.acquireRequestPublicationClaim(requestDeliveryId));
+    const emptyAcquisition = (await bus.acquireRequestPublicationClaim(requestDeliveryId)).unwrap();
     if (emptyAcquisition.status !== "acquired") throw new Error("Empty claim was not acquired");
     expect(await bus.confirmRequestPublication(emptyAcquisition.claim, "0-0")).toEqual(
       Result.ok("absent"),
     );
     expect(await redis.exists(claimKey)).toBe(0);
 
-    const abandonedAcquisition = requireOk(
-      await bus.acquireRequestPublicationClaim(requestDeliveryId),
-    );
+    const abandonedAcquisition = (
+      await bus.acquireRequestPublicationClaim(requestDeliveryId)
+    ).unwrap();
     if (abandonedAcquisition.status !== "acquired") throw new Error("Claim was not reacquired");
     expect(await bus.abandonRequestPublicationClaim(abandonedAcquisition.claim)).toEqual(
       Result.ok("abandoned"),
@@ -2127,14 +2122,14 @@ describe("RedisStreamsBus", () => {
       Result.ok("absent"),
     );
 
-    const publishedAcquisition = requireOk(
-      await bus.acquireRequestPublicationClaim(requestDeliveryId),
-    );
+    const publishedAcquisition = (
+      await bus.acquireRequestPublicationClaim(requestDeliveryId)
+    ).unwrap();
     if (publishedAcquisition.status !== "acquired")
       throw new Error("Publish claim was not acquired");
-    const published = requireOk(
-      await bus.publishClaimedRequest(data, publishedAcquisition.claim, options),
-    );
+    const published = (
+      await bus.publishClaimedRequest(data, publishedAcquisition.claim, options)
+    ).unwrap();
     expect(await bus.confirmRequestPublication(publishedAcquisition.claim, "0-0")).toEqual(
       Result.ok("mismatch"),
     );
@@ -2172,7 +2167,7 @@ describe("RedisStreamsBus", () => {
       },
     });
     const group = managedRedisPhysicalGroup("work", "post-commit-observer");
-    const started = requireOk(
+    const started = (
       await bus.subscribeTopic(
         "cmd.request",
         {
@@ -2182,8 +2177,8 @@ describe("RedisStreamsBus", () => {
         },
         async () => Result.ok(undefined),
         () => "commit",
-      ),
-    );
+      )
+    ).unwrap();
     await bus.publish(
       lilacEventTypes.CmdRequestMessage,
       {
@@ -2200,7 +2195,7 @@ describe("RedisStreamsBus", () => {
     expect(observed).toBe(1);
     expect(await pendingCount(redis, `${keyPrefix}:v2:cmd.request`, group)).toBe(0);
 
-    requireOk(await started.stop());
+    (await started.stop()).unwrap();
     await removeBusKeys(redis, keyPrefix);
     await bus.close();
     await redis.quit();
@@ -2218,7 +2213,7 @@ describe("RedisStreamsBus", () => {
     let deliveredAfterError = false;
     const delivered = Promise.withResolvers<void>();
 
-    const sub = requireOk(
+    const sub = (
       await bus.subscribeTopic(
         "cmd.request",
         {
@@ -2240,8 +2235,8 @@ describe("RedisStreamsBus", () => {
           return Result.ok(undefined);
         },
         () => "commit",
-      ),
-    );
+      )
+    ).unwrap();
 
     await bus.publish(
       lilacEventTypes.CmdRequestMessage,
@@ -2291,7 +2286,7 @@ describe("RedisStreamsBus", () => {
       ),
     ).toBe(0);
 
-    requireOk(await sub.stop());
+    (await sub.stop()).unwrap();
     await removeBusKeys(redis, keyPrefix);
     await bus.close();
   });
@@ -2329,7 +2324,7 @@ it("stops a durable read without invoking a newly returned entry after managed s
     return client;
   });
   const raw = createRedisStreamsBus({ redis, keyPrefix, subscriberPool: { max: 1 } });
-  const subscription = requireOk(
+  const subscription = (
     await raw.subscribe(
       "topic",
       {
@@ -2342,8 +2337,8 @@ it("stops a durable read without invoking a newly returned entry after managed s
         handlerCalls += 1;
         return { disposition: "commit" };
       },
-    ),
-  );
+    )
+  ).unwrap();
   try {
     await raw.publish(
       { topic: "topic", type: "test", data: null },
@@ -2353,8 +2348,8 @@ it("stops a durable read without invoking a newly returned entry after managed s
     const stopping = subscription.stop();
     await disconnected.promise;
     release.resolve();
-    requireOk(await stopping);
-    requireOk(await subscription.done);
+    (await stopping).unwrap();
+    (await subscription.done).unwrap();
     expect(handlerCalls).toBe(0);
     expect(
       await pendingCount(

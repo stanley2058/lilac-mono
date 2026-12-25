@@ -69,15 +69,6 @@ import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { nativeSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { createQuestionTool } from "../../../src/tools/question";
 
-export function integrationValue<T, E>(result: ResultType<T, E>): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
 export function nativeFixtureTextResponse(text: string) {
   return {
     stream: simulateReadableStream({
@@ -197,7 +188,7 @@ export async function createNativeIntegrationFixture(
   config.surface.native.auth.ownerId = "owner";
   config.conversation.thread.summarization.enabled = false;
   await options.prepare?.({ workspaceRoot, dataDir, config });
-  integrationValue(resolveAgentRunModelResult({ cfg: config, runProfile: "primary" }));
+  resolveAgentRunModelResult({ cfg: config, runProfile: "primary" }).unwrap();
   await writeFile(
     path.join(dataDir, "core-config.yaml"),
     options.configFiles?.core ?? "configVersion: 2\n",
@@ -209,7 +200,7 @@ export async function createNativeIntegrationFixture(
   const username = "owner";
   const password = options.password ?? "native-fixture-password";
   migratedNativeDb(path.join(dataDir, "native-surface.db"));
-  const installation = integrationValue(
+  const installation = (
     await openNativeInstallation({
       config: config.surface.native,
       dataDir,
@@ -222,8 +213,8 @@ export async function createNativeIntegrationFixture(
         }),
         sessionSecret: "native-integration-session-key-0123456789",
       },
-    }),
-  );
+    })
+  ).unwrap();
   const store = installation.store;
   if (options.additionalLocalUsers?.length) {
     if (config.surface.native.auth.provider !== "local")
@@ -296,7 +287,7 @@ export async function createNativeIntegrationFixture(
   }
 
   const realBus = options.realBus ? await createRealCoreBusFixture() : undefined;
-  const blobs = realBus?.blobs ?? integrationValue(await createMemoryBlobStore());
+  const blobs = realBus?.blobs ?? (await createMemoryBlobStore()).unwrap();
   const transcript = new SqliteTranscriptStore(
     migratedTranscriptDb(path.join(dataDir, "transcripts.db")),
   );
@@ -360,14 +351,14 @@ export async function createNativeIntegrationFixture(
   const bus = realBus?.bus ?? createDurableCoreRequestBus({ transportBus, coordinator, publisher });
   const journal = new SqliteAgentRunJournal({ dbPath: requestDb });
   const customCommands = new CustomCommandManager(dataDir);
-  integrationValue(await customCommands.init());
+  (await customCommands.init()).unwrap();
   const subagentWorkflows = new DurableWorkflowStore(
     migratedWorkflowDb(path.join(dataDir, "workflows.db")),
   );
   let runner: Awaited<ReturnType<typeof startBusAgentRunner>> | undefined;
   const fatalErrors: Error[] = [];
   const warnings: { message: string; error: Error }[] = [];
-  const runtime = integrationValue(
+  const runtime = (
     await createNativeRuntime({
       ...(options.jobs ? { jobs: options.jobs } : {}),
       generateTitle: async () =>
@@ -413,14 +404,14 @@ export async function createNativeIntegrationFixture(
       warn: (message, error) => {
         warnings.push({ message, error });
       },
-    }),
-  );
-  integrationValue(await runtime.startOutput());
+    })
+  ).unwrap();
+  (await runtime.startOutput()).unwrap();
   const questionStore = options.questions
     ? new SqliteQuestionStore({ dbPath: requestDb })
     : undefined;
   const questions = questionStore ? fixtureQuestions(questionStore, runtime) : undefined;
-  if (questions) integrationValue(await questions.start());
+  if (questions) (await questions.start()).unwrap();
   const pluginManager = fixturePluginManager(questions);
   runner = await startBusAgentRunner({
     questions,
@@ -468,12 +459,12 @@ export async function createNativeIntegrationFixture(
       }),
   });
   await options.seed?.(store, transcript, installation.database);
-  integrationValue(await runtime.execution.recoverMutations());
-  integrationValue(await runtime.execution.kick());
-  integrationValue(runtime.flushSurfaceSends());
+  (await runtime.execution.recoverMutations()).unwrap();
+  (await runtime.execution.kick()).unwrap();
+  runtime.flushSurfaceSends().unwrap();
   await questions?.finishStartupRecovery();
   runner.activate();
-  const address = integrationValue(runtime.startIngress());
+  const address = runtime.startIngress().unwrap();
   const url = address.url;
   let loginData = { token: "" };
   if (config.surface.native.auth.provider === "local") {
@@ -591,7 +582,7 @@ export function waitForStore(store: NativeStore, predicate: () => boolean): Prom
 /** Output is projected separately, so a turn can still be open after its input completes. */
 export function turnSettled(store: NativeStore, threadId: string, turnId: string | undefined) {
   return waitForStore(store, () => {
-    const snapshot = integrationValue(store.sync("owner", threadId));
+    const snapshot = store.sync("owner", threadId).unwrap();
     return (
       snapshot.kind === "window" &&
       snapshot.slots.some(
@@ -602,10 +593,7 @@ export function turnSettled(store: NativeStore, threadId: string, turnId: string
 }
 
 export function completed(store: NativeStore, inputId: string) {
-  return waitForStore(
-    store,
-    () => integrationValue(store.getInput(inputId)).completedAt !== undefined,
-  );
+  return waitForStore(store, () => store.getInput(inputId).unwrap().completedAt !== undefined);
 }
 
 export function nativePrompt(

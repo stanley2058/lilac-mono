@@ -160,17 +160,6 @@ async function startBusRequestRouter(input: TestDiscordRequestRouterInput) {
   );
 }
 
-function expectStarted<T>(started: ResultType<T, EventDeliveryStartFailed>): T {
-  if (started.status === "ok") return started.value;
-  if (Panic.is(started.error)) throw started.error;
-  throw new Error(
-    `Test delivery failed to start [${started.error._tag}]: ${started.error.message}`,
-    {
-      cause: started.error,
-    },
-  );
-}
-
 async function subscribeTopicForTest<TTopic extends LilacTopic>(
   bus: LilacBus,
   topic: TTopic,
@@ -178,7 +167,7 @@ async function subscribeTopicForTest<TTopic extends LilacTopic>(
   handler: (message: DecodedLilacMessageForTopic<TTopic>) => Promise<ResultType<void, never>>,
 ) {
   const deliveryWaiters: PromiseWithResolvers<void>[] = [];
-  const subscription = expectStarted(
+  const subscription = (
     await bus.subscribeTopic(
       topic,
       options,
@@ -191,8 +180,8 @@ async function subscribeTopicForTest<TTopic extends LilacTopic>(
         return result;
       },
       () => "park-pending",
-    ),
-  );
+    )
+  ).unwrap();
   return {
     ...subscription,
     waitForDelivery: () => {

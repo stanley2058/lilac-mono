@@ -3,7 +3,6 @@ import { expect, test } from "bun:test";
 import {
   completed,
   createNativeIntegrationFixture,
-  integrationValue,
   nativeFixtureTextResponse,
   nativePrompt,
   turnSettled,
@@ -165,7 +164,7 @@ test("two sockets steer the active turn, remove queued input and cancel the rema
     await started.promise;
     const steer = await second.inputs.submit(nativePrompt(thread.id, "Adjust direction", "steer"));
     expect(steer.turnId).toBe(active.turnId);
-    expect(steer.runId).toBe(integrationValue(fixture.store.getInput(active.inputId)).requestId);
+    expect(steer.runId).toBe(fixture.store.getInput(active.inputId).unwrap().requestId);
     const removed = await first.inputs.submit(nativePrompt(thread.id, "Remove this", "followup"));
     const dropped = await second.inputs.submit(
       nativePrompt(thread.id, "Drop on cancel", "followup"),
@@ -189,8 +188,8 @@ test("two sockets steer the active turn, remove queued input and cancel the rema
       runId: active.runId,
     });
     expect((await first.runs.queue({ threadId: thread.id })).items).toEqual([]);
-    expect(integrationValue(fixture.store.getInput(removed.inputId)).state).toBe("canceled");
-    expect(integrationValue(fixture.store.getInput(dropped.inputId)).state).toBe("canceled");
+    expect(fixture.store.getInput(removed.inputId).unwrap().state).toBe("canceled");
+    expect(fixture.store.getInput(dropped.inputId).unwrap().state).toBe("canceled");
     expect(fixture.runner.getActiveLevel1Work()).toEqual([]);
     expect(modelCalls).toBe(1);
     expect(fixture.fatalErrors).toEqual([]);

@@ -22,7 +22,7 @@ import {
   preflightLocalBlobStore,
 } from "../src";
 import { LocalBlobBackend } from "../src/local-backend";
-import { failure, success } from "./helpers/results";
+import { failure } from "./helpers/results";
 
 test("local factory rejects relative roots and unmarked nonempty roots", async () => {
   expect(failure(await createLocalBlobStore({ root: "relative" }))).toBeInstanceOf(
@@ -86,12 +86,7 @@ test("local preflight rejects a non-directory or symlinked existing ancestor", a
 test("local runtime rejects replacement of its configured root with a symlink", async () => {
   const parent = await mkdtemp(path.join(tmpdir(), "lilac-blob-root-swap-"));
   const root = path.join(parent, "store");
-  const store = (await createLocalBlobStore({ root })).match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
+  const store = (await createLocalBlobStore({ root })).unwrap();
   const moved = path.join(parent, "moved-store");
   const outside = await mkdtemp(path.join(tmpdir(), "lilac-blob-swap-outside-"));
   await rename(root, moved);
@@ -125,14 +120,14 @@ test("local initialization removes an abandoned temporary object", async () => {
 
 test("local initialization removes an upload that has been pending for more than a day", async () => {
   const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-pending-")), "store");
-  const store = success(await createLocalBlobStore({ root }));
+  const store = (await createLocalBlobStore({ root })).unwrap();
   const reading = Promise.withResolvers<void>();
   // The store reads the source only after it has created the temporary object.
   const source = new ReadableStream<Uint8Array>(
     { pull: () => reading.resolve() },
     { highWaterMark: 0 },
   );
-  const { handle } = success(await store.startUpload({ source, retention: { kind: "durable" } }));
+  const { handle } = (await store.startUpload({ source, retention: { kind: "durable" } })).unwrap();
   await reading.promise;
   await createLocalBlobStore({ root });
   expect(await readdir(path.join(root, "temporary"))).toHaveLength(1);
@@ -141,46 +136,46 @@ test("local initialization removes an upload that has been pending for more than
   await utimes(path.join(root, "reservations", `${handle.objectId}.json`), yesterday, yesterday);
   await createLocalBlobStore({ root });
   expect(await readdir(path.join(root, "temporary"))).toEqual([]);
-  success(await store.close({ deadlineAtMs: Date.now() + 1_000 }));
+  (await store.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
 });
 
 test("maintenance removes a failed upload whose day has no completed upload yet", async () => {
   const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-failed-")), "store");
-  const store = success(await createLocalBlobStore({ root }));
+  const store = (await createLocalBlobStore({ root })).unwrap();
   const expiresAt = Date.now() + 60_000;
-  const started = success(
+  const started = (
     await store.startUpload({
       source: new Uint8Array([1]),
       retention: { kind: "expires", expiresAt },
       expectedByteLength: 2,
-    }),
-  );
+    })
+  ).unwrap();
   failure(await started.completion);
 
-  expect(success(await store.maintain({ now: expiresAt })).deleted).toBe(1);
-  expect(success(await store.maintain({ now: expiresAt })).inspected).toBe(0);
+  expect((await store.maintain({ now: expiresAt })).unwrap().deleted).toBe(1);
+  expect((await store.maintain({ now: expiresAt })).unwrap().inspected).toBe(0);
   expect(await readdir(path.join(root, "reservations"))).toEqual([]);
 });
 
 test("maintenance removes the past partitions of the expiry index once they are empty", async () => {
   const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-expiry-")), "store");
-  const store = success(await createLocalBlobStore({ root }));
+  const store = (await createLocalBlobStore({ root })).unwrap();
   const soon = Date.now() + 60_000;
   const later = soon + 60_000;
   for (const expiresAt of [soon, later]) {
-    const started = success(
+    const started = (
       await store.startUpload({
         source: new Uint8Array([1]),
         retention: { kind: "expires", expiresAt },
-      }),
-    );
-    success(await started.completion);
+      })
+    ).unwrap();
+    (await started.completion).unwrap();
   }
 
-  expect(success(await store.maintain({ now: soon })).deleted).toBe(1);
-  expect(success(await store.maintain({ now: soon })).inspected).toBe(0);
+  expect((await store.maintain({ now: soon })).unwrap().deleted).toBe(1);
+  expect((await store.maintain({ now: soon })).unwrap().inspected).toBe(0);
   expect((await readdir(path.join(root, "expiry"))).map(Number)).toEqual([later]);
-  expect(success(await store.maintain({ now: later })).deleted).toBe(1);
+  expect((await store.maintain({ now: later })).unwrap().deleted).toBe(1);
 });
 
 test("local layout rejects unsupported markers and symlink traversal", async () => {
@@ -218,20 +213,20 @@ test("local reservation compare-and-swap has one cross-instance winner", async (
   const root = path.join(parent, "store");
   const first = new LocalBlobBackend(root);
   const second = new LocalBlobBackend(root);
-  success(await first.initialize({ createIfMissing: true }));
-  success(await second.initialize({ createIfMissing: false }));
+  (await first.initialize({ createIfMissing: true })).unwrap();
+  (await second.initialize({ createIfMissing: false })).unwrap();
   const objectId = `b1_${"a".repeat(32)}`;
   const pending = '{"state":"pending"}\n';
   const ready = '{"state":"ready"}\n';
   const interrupted = '{"state":"interrupted"}\n';
-  success(await first.createReservation(objectId, pending));
+  (await first.createReservation(objectId, pending)).unwrap();
 
   const outcomes = await Promise.all([
     first.compareAndSwapReservation(objectId, pending, ready),
     second.compareAndSwapReservation(objectId, pending, interrupted),
   ]);
-  expect(outcomes.map(success).filter(Boolean)).toHaveLength(1);
-  const observed = success(await first.readReservation(objectId));
+  expect(outcomes.map((result) => result.unwrap()).filter(Boolean)).toHaveLength(1);
+  const observed = (await first.readReservation(objectId)).unwrap();
   expect(observed).not.toBeNull();
   expect([ready, interrupted].includes(observed ?? "")).toBe(true);
 });
@@ -239,7 +234,7 @@ test("local reservation compare-and-swap has one cross-instance winner", async (
 test("a missing file is an io failure whatever digits its object id contains", async () => {
   const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-kind-")), "store");
   const backend = new LocalBlobBackend(root);
-  success(await backend.initialize({ createIfMissing: true }));
+  (await backend.initialize({ createIfMissing: true })).unwrap();
   for (const digits of ["403", "429"]) {
     const objectId = `b1_${digits.padEnd(32, "a")}`;
     const failed = failure(
@@ -255,7 +250,7 @@ test("a missing file is an io failure whatever digits its object id contains", a
 test("a failed metadata write leaves no temporary file", async () => {
   const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-write-")), "store");
   const backend = new LocalBlobBackend(root);
-  success(await backend.initialize({ createIfMissing: true }));
+  (await backend.initialize({ createIfMissing: true })).unwrap();
   const objectId = `b1_${"b".repeat(32)}`;
   await mkdir(path.join(root, "reservations", `${objectId}.json`));
 
@@ -265,7 +260,7 @@ test("a failed metadata write leaves no temporary file", async () => {
 
 test("local initialization removes day-old metadata writes that a crash interrupted", async () => {
   const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-residue-")), "store");
-  success(await createLocalBlobStore({ root }));
+  (await createLocalBlobStore({ root })).unwrap();
   const residue = (key: string) => `${key}.${crypto.randomUUID()}.tmp`;
   const recent = residue(`reservations/b1_${"c".repeat(32)}.json`);
   const abandoned = [
@@ -280,21 +275,21 @@ test("local initialization removes day-old metadata writes that a crash interrup
   }
   for (const key of abandoned) await utimes(path.join(root, key), yesterday, yesterday);
 
-  const store = success(await createLocalBlobStore({ root }));
+  const store = (await createLocalBlobStore({ root })).unwrap();
   expect(await Bun.file(path.join(root, recent)).exists()).toBe(true);
   for (const key of abandoned) expect(await Bun.file(path.join(root, key)).exists()).toBe(false);
 
-  success(await store.maintain({ now: Date.now() }));
+  (await store.maintain({ now: Date.now() })).unwrap();
   expect(await readdir(path.join(root, "expiry"))).toEqual([]);
 });
 
 test("local initialization tolerates a directory that another process removes during cleanup", async () => {
   const root = path.join(await mkdtemp(path.join(tmpdir(), "lilac-blob-scan-")), "store");
-  success(await createLocalBlobStore({ root }));
+  (await createLocalBlobStore({ root })).unwrap();
   using scan = spyOn(Bun.Glob.prototype, "scan").mockImplementation(async function* () {
     yield* await readdir(path.join(root, "expiry", "removed"));
   });
 
-  success(await createLocalBlobStore({ root }));
+  (await createLocalBlobStore({ root })).unwrap();
   expect(scan).toHaveBeenCalled();
 });

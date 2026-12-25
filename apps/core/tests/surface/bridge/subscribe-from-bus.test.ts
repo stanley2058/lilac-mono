@@ -325,12 +325,7 @@ let sharedBlobStore: BlobStore | undefined;
 async function defaultBlobStore(): Promise<BlobStore> {
   if (sharedBlobStore) return sharedBlobStore;
   const created = await createMemoryBlobStore();
-  sharedBlobStore = created.match({
-    ok: (store) => store,
-    err: (error) => {
-      throw error;
-    },
-  });
+  sharedBlobStore = created.unwrap();
   return sharedBlobStore;
 }
 
@@ -414,18 +409,8 @@ async function uploadTestBlob(bytes: Uint8Array): Promise<BlobHandleV1> {
     source: bytes,
     retention: { kind: "durable" },
   });
-  const upload = started.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-  (await upload.completion).match({
-    ok: () => undefined,
-    err: (error) => {
-      throw error;
-    },
-  });
+  const upload = started.unwrap();
+  (await upload.completion).unwrap();
   return upload.handle;
 }
 
@@ -656,12 +641,7 @@ describe("bridgeBusToAdapter", () => {
 
   it("fully verifies a generated blob before pushing a Discord attachment", async () => {
     const created = await createMemoryBlobStore();
-    const blobStore = created.match({
-      ok: (store) => store,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const blobStore = created.unwrap();
     const sourceController = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
     const uploadStarted = await blobStore.startUpload({
       source: new ReadableStream<Uint8Array>({
@@ -673,12 +653,7 @@ describe("bridgeBusToAdapter", () => {
       retention: { kind: "durable" },
     });
     const controlledSource = await sourceController.promise;
-    const upload = uploadStarted.match({
-      ok: (value) => value,
-      err: (error) => {
-        throw error;
-      },
-    });
+    const upload = uploadStarted.unwrap();
     const resolveStarted = Promise.withResolvers<{ readonly timeoutMs: number }>();
     const observedBlobStore = new Proxy(blobStore, {
       get(target, property, receiver) {

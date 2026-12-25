@@ -36,7 +36,6 @@ import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/
 import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
 import {
-  transcriptResultValue,
   formatExpectedLocalThreadTimeRange,
   autoInjectPlanForQuery,
   readGeneratedPayload,
@@ -269,7 +268,7 @@ describe("buildAutoInjectedThreadSearchMessages", () => {
       toolCallId: "auto-thread-deterministic",
       entries: [{ surface: "discord" as const, threadId: "thread-1", title: "Relevant thread" }],
     });
-    const storedInjected = transcriptResultValue(projectStoredMessagesV1(injected));
+    const storedInjected = projectStoredMessagesV1(injected).unwrap();
 
     const first = appendGeneratedContextLineage({
       lineage: source,
@@ -292,7 +291,7 @@ describe("buildAutoInjectedThreadSearchMessages", () => {
         {
           kind: "synthetic",
           source: "conversation-thread-auto-inject",
-          messageDigest: transcriptResultValue(hashCanonicalStoredMessagesV2(storedInjected)).hash,
+          messageDigest: hashCanonicalStoredMessagesV2(storedInjected).unwrap().hash,
         },
       ],
       canonicalMessages: storedInjected,

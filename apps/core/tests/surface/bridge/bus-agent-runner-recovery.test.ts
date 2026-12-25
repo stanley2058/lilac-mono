@@ -66,7 +66,6 @@ import {
   FICTIONAL_OPENAI_MODELS,
   TEST_BLOB_STORE,
   startBusAgentRunner,
-  transcriptResultValue,
   level1PhasedTextStep,
   level1TestToolset,
   level1TextAndToolCallStep,
@@ -74,7 +73,6 @@ import {
   level1ToolCallStep,
   level1OfferedToolNames,
   createInMemoryRawBus,
-  deferred,
   observeRequestLifecycle,
   publishRunnerRequest,
   acceptedRunnerDelivery,
@@ -117,8 +115,8 @@ function prepareGithubRequest(
     createdAt?: number;
   },
 ) {
-  transcriptResultValue(
-    store.prepare({
+  store
+    .prepare({
       requestDeliveryId: input.requestDeliveryId,
       requestId: input.requestId,
       envelope: {
@@ -136,8 +134,8 @@ function prepareGithubRequest(
       },
       inputHandles: input.inputHandles ?? [],
       createdAt: input.createdAt ?? 1,
-    }),
-  );
+    })
+    .unwrap();
 }
 
 const openJournalRun: TestJournal["openRun"] = (owner) =>
@@ -211,9 +209,9 @@ describe("durable accepted runner recovery", () => {
       const config = parseCoreConfigV2ToUniversal({});
       config.models.main = { model: "openai/toolset-release" };
       config.models.capability = FICTIONAL_OPENAI_MODELS;
-      const buildStarted = deferred<void>();
-      const finishBuild = deferred<void>();
-      const released = deferred<void>();
+      const buildStarted = Promise.withResolvers<void>();
+      const finishBuild = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
       let releases = 0;
       let modelCalls = 0;
       const toolset = {
@@ -321,7 +319,7 @@ describe("durable accepted runner recovery", () => {
       try {
         for (const suffix of ["first", "second"]) {
           const requestDeliveryId = crypto.randomUUID();
-          transcriptResultValue(
+          (
             await runner.resumeAcceptedDelivery(
               acceptedRunnerDelivery({
                 requestDeliveryId,
@@ -330,8 +328,8 @@ describe("durable accepted runner recovery", () => {
                 queue: "prompt",
                 messages: [{ role: "user", content: "exercise preparation cleanup" }],
               }),
-            ),
-          );
+            )
+          ).unwrap();
           await runner.waitForIdle();
           expect(terminalized).toContain(requestDeliveryId);
           expect(settled).toContain(requestDeliveryId);
@@ -455,7 +453,7 @@ describe("durable accepted runner recovery", () => {
         intakeAttempts: 1,
         modelCalls: 1,
       });
-      expect(transcriptResultValue(store.load(requestDeliveryId)).state).toBe("terminal");
+      expect(store.load(requestDeliveryId).unwrap().state).toBe("terminal");
     } finally {
       await lifecycle.stop();
       await runner.stop();
@@ -480,13 +478,13 @@ describe("durable accepted runner recovery", () => {
       sessionId,
       messages: [{ role: "user", content: "stay active" }],
     });
-    const uploaded = transcriptResultValue(
+    const uploaded = (
       await TEST_BLOB_STORE.startUpload({
         source: new TextEncoder().encode("active steering attachment"),
         retention: { kind: "durable" },
-      }),
-    );
-    const reference = transcriptResultValue(await uploaded.completion);
+      })
+    ).unwrap();
+    const reference = (await uploaded.completion).unwrap();
     const controlMessages = [
       {
         role: "user" as const,
@@ -511,13 +509,13 @@ describe("durable accepted runner recovery", () => {
       inputHandles: [uploaded.handle],
       createdAt: 2,
     });
-    const firstStarted = deferred<void>();
-    const releaseFirst = deferred<void>();
-    const steerApplied = deferred<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const steerApplied = Promise.withResolvers<void>();
     const reconciledControlStates: string[] = [];
     const journal = testJournal({
       removeReconciled: () => {
-        reconciledControlStates.push(transcriptResultValue(store.load(controlDeliveryId)).state);
+        reconciledControlStates.push(store.load(controlDeliveryId).unwrap().state);
         return Result.ok(undefined);
       },
     });
@@ -565,7 +563,7 @@ describe("durable accepted runner recovery", () => {
         text: "stay active",
       });
       await firstStarted.promise;
-      transcriptResultValue(
+      (
         await bus.publish(
           lilacEventTypes.CmdRequestMessage,
           {
@@ -581,16 +579,16 @@ describe("durable accepted runner recovery", () => {
               request_client: "github",
             },
           },
-        ),
-      );
+        )
+      ).unwrap();
       await steerApplied.promise;
-      expect(transcriptResultValue(store.load(controlDeliveryId)).state).toBe("accepted");
+      expect(store.load(controlDeliveryId).unwrap().state).toBe("accepted");
       expect((await TEST_BLOB_STORE.open(reference)).status).toBe("ok");
 
       releaseFirst.resolve(undefined);
       await expect(lifecycle.terminal).resolves.toBe("resolved");
       await runner.waitForIdle();
-      expect(transcriptResultValue(store.load(controlDeliveryId)).state).toBe("terminal");
+      expect(store.load(controlDeliveryId).unwrap().state).toBe("terminal");
       expect(reconciledControlStates).toEqual(["terminal"]);
       expect((await TEST_BLOB_STORE.open(reference)).status).toBe("error");
     } finally {
@@ -628,9 +626,9 @@ describe("durable accepted runner recovery", () => {
       raw: { requiresActive: true },
       createdAt: 2,
     });
-    const firstStarted = deferred<void>();
-    const releaseFirst = deferred<void>();
-    const steerApplied = deferred<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const steerApplied = Promise.withResolvers<void>();
     const checkpoints: AgentRunCheckpointV1[] = [];
     let crashBoundaryCheckpoint: AgentRunCheckpointV1 | undefined;
     let controlQueued = false;
@@ -718,7 +716,7 @@ describe("durable accepted runner recovery", () => {
         text: "stay active",
       });
       await firstStarted.promise;
-      transcriptResultValue(
+      (
         await bus.publish(
           lilacEventTypes.CmdRequestMessage,
           {
@@ -734,10 +732,10 @@ describe("durable accepted runner recovery", () => {
               request_client: "github",
             },
           },
-        ),
-      );
+        )
+      ).unwrap();
       await steerApplied.promise;
-      expect(transcriptResultValue(store.load(controlDeliveryId)).state).toBe("accepted");
+      expect(store.load(controlDeliveryId).unwrap().state).toBe("accepted");
 
       releaseFirst.resolve(undefined);
       await expect(lifecycle.terminal).resolves.toBe("resolved");
@@ -755,7 +753,7 @@ describe("durable accepted runner recovery", () => {
       ).toBe(true);
       expect(failedControlCheckpoint).toBe(true);
       expect(modelCalls).toBe(3);
-      expect(transcriptResultValue(store.load(controlDeliveryId)).state).toBe("terminal");
+      expect(store.load(controlDeliveryId).unwrap().state).toBe("terminal");
     } finally {
       releaseFirst.resolve(undefined);
       await lifecycle.stop();
@@ -768,16 +766,16 @@ describe("durable accepted runner recovery", () => {
 
   it("continues provider work while a checkpoint blob upload is pending", async () => {
     const order: string[] = [];
-    const uploadStarted = deferred<void>();
-    const secondModelStarted = deferred<void>();
-    const releaseUpload = deferred<void>();
+    const uploadStarted = Promise.withResolvers<void>();
+    const secondModelStarted = Promise.withResolvers<void>();
+    const releaseUpload = Promise.withResolvers<void>();
     let uploadReleased = false;
     let modelAdvancedBeforeUpload = false;
     const directory = await mkdtemp(path.join(tmpdir(), "lilac-runner-journal-background-"));
     const transcriptStore = new SqliteTranscriptStore(
       migratedTranscriptDb(path.join(directory, "transcripts.db")),
     );
-    const baseBlobStore = transcriptResultValue(await createMemoryBlobStore());
+    const baseBlobStore = (await createMemoryBlobStore()).unwrap();
     let uploadCount = 0;
     const blobStore: BlobStore = {
       startUpload: async (input) => {
@@ -902,15 +900,15 @@ describe("durable accepted runner recovery", () => {
 
   it("keeps recovery ownership when both terminal surface publications fail", async () => {
     let terminalSurfaceAttempts = 0;
-    const terminalSurfaceFailed = deferred<void>();
-    const uploadStarted = deferred<void>();
-    const releaseUpload = deferred<void>();
-    const liveParentClosed = deferred<void>();
+    const terminalSurfaceFailed = Promise.withResolvers<void>();
+    const uploadStarted = Promise.withResolvers<void>();
+    const releaseUpload = Promise.withResolvers<void>();
+    const liveParentClosed = Promise.withResolvers<void>();
     const directory = await mkdtemp(path.join(tmpdir(), "lilac-runner-journal-failed-output-"));
     const transcriptStore = new SqliteTranscriptStore(
       migratedTranscriptDb(path.join(directory, "transcripts.db")),
     );
-    const baseBlobStore = transcriptResultValue(await createMemoryBlobStore());
+    const baseBlobStore = (await createMemoryBlobStore()).unwrap();
     let uploadCount = 0;
     const blobStore: BlobStore = {
       startUpload: async (input) => {
@@ -1038,7 +1036,7 @@ describe("durable accepted runner recovery", () => {
       expect(terminalSurfaceAttempts).toBe(2);
       expect(terminalMarks).toBe(0);
       expect(reconciliations).toBe(0);
-      expect(transcriptResultValue(store.load(requestDeliveryId)).state).toBe("accepted");
+      expect(store.load(requestDeliveryId).unwrap().state).toBe("accepted");
     } finally {
       releaseUpload.resolve(undefined);
       await lifecycle.stop();
@@ -1054,9 +1052,9 @@ describe("durable accepted runner recovery", () => {
 
   it("marks the terminal journal head before a blocked live-parent cleanup", async () => {
     const order: string[] = [];
-    const cleanupStarted = deferred<void>();
-    const releaseCleanup = deferred<void>();
-    const terminalMarked = deferred<void>();
+    const cleanupStarted = Promise.withResolvers<void>();
+    const releaseCleanup = Promise.withResolvers<void>();
+    const terminalMarked = Promise.withResolvers<void>();
     const rawBus = createInMemoryRawBus({
       onPublish: (eventType) => {
         if (eventType === lilacEventTypes.EvtAgentOutputResponseText) order.push("surface-write");
@@ -1109,10 +1107,10 @@ describe("durable accepted runner recovery", () => {
       await terminalMarked.promise;
       await cleanupStarted.promise;
       expect(order).toEqual(["surface-write", "terminal", "cleanup"]);
-      expect(transcriptResultValue(store.load(requestDeliveryId)).state).toBe("accepted");
+      expect(store.load(requestDeliveryId).unwrap().state).toBe("accepted");
       releaseCleanup.resolve(undefined);
       await runner.waitForIdle();
-      expect(transcriptResultValue(store.load(requestDeliveryId)).state).toBe("terminal");
+      expect(store.load(requestDeliveryId).unwrap().state).toBe("terminal");
     } finally {
       releaseCleanup.resolve(undefined);
       await runner.stop();
@@ -1233,7 +1231,7 @@ describe("durable accepted runner recovery", () => {
 
   it("reconstructs original and checkpointed work across sessions and skips terminal heads", async () => {
     const observedModelPrompts: string[] = [];
-    const bothCalled = deferred<void>();
+    const bothCalled = Promise.withResolvers<void>();
     await using harness = await startScriptedRunner({
       startPaused: true,
       doStream: async (call) => {
@@ -1274,9 +1272,9 @@ describe("durable accepted runner recovery", () => {
       updatedAt: 3,
     };
 
-    transcriptResultValue(await runner.resumeAcceptedDelivery(original));
-    transcriptResultValue(await runner.resumeAcceptedDelivery(checkpointed, activeHead));
-    transcriptResultValue(await runner.resumeAcceptedDelivery(terminal, terminalHead));
+    (await runner.resumeAcceptedDelivery(original)).unwrap();
+    (await runner.resumeAcceptedDelivery(checkpointed, activeHead)).unwrap();
+    (await runner.resumeAcceptedDelivery(terminal, terminalHead)).unwrap();
     runner.activate();
     await bothCalled.promise;
     await runner.waitForIdle();
@@ -1328,7 +1326,7 @@ describe("durable accepted runner recovery", () => {
       sessionId,
       requestClient: "discord",
       queue: "prompt",
-      messages: transcriptResultValue(projectStoredMessagesV1(recoveredMessages)),
+      messages: projectStoredMessagesV1(recoveredMessages).unwrap(),
       corePrimaryLineage: recoveredLineage,
       raw: {
         authenticatedOrigin: {
@@ -1345,7 +1343,7 @@ describe("durable accepted runner recovery", () => {
     const recoveryHead = activeRecoveryHead(accepted, 2, {
       checkpoint: {
         version: 1,
-        messages: transcriptResultValue(projectStoredMessagesV1(recoveredMessages)),
+        messages: projectStoredMessagesV1(recoveredMessages).unwrap(),
         corePrimaryLineage: recoveredLineage,
         loadedCatalogIds: ["catalog-id"],
         retainedRequestDeliveries: [],
@@ -1354,7 +1352,7 @@ describe("durable accepted runner recovery", () => {
     const recoveredLifecycle = await observeRequestLifecycle(bus, recoveredRequestId);
 
     try {
-      transcriptResultValue(await runner.resumeAcceptedDelivery(accepted, recoveryHead));
+      (await runner.resumeAcceptedDelivery(accepted, recoveryHead)).unwrap();
       runner.activate();
       await expect(recoveredLifecycle.terminal).resolves.toBe("resolved");
       await recoveredLifecycle.stop();
@@ -1411,8 +1409,8 @@ describe("durable accepted runner recovery", () => {
       const sessionId = "deleted-grouped-message";
       const requestId = `discord:${sessionId}:current`;
       const keptMessages = [{ role: "user" as const, content: "kept" }];
-      transcriptResultValue(
-        store.admitCoreSurfaceProjection({
+      store
+        .admitCoreSurfaceProjection({
           requestClient: "discord",
           surfaceId: `discord:${sessionId}`,
           sessionId,
@@ -1421,17 +1419,17 @@ describe("durable accepted runner recovery", () => {
           canonicalMessages: keptMessages,
           sourceFacts: {
             segmentMessageIds: ["kept", "deleted"],
-            segmentDigest: transcriptResultValue(
-              hashCanonicalStoredMessagesV2([{ role: "user", content: "kept\n\ndeleted" }]),
-            ).hash,
+            segmentDigest: hashCanonicalStoredMessagesV2([
+              { role: "user", content: "kept\n\ndeleted" },
+            ]).unwrap().hash,
           },
           ownedBlobs: [],
-        }),
-      );
+        })
+        .unwrap();
       const priorRequestId = `discord:${sessionId}:prior`;
       const priorAnswer = "prior answer ".repeat(40);
-      transcriptResultValue(
-        store.saveRequestTranscript({
+      store
+        .saveRequestTranscript({
           requestId: priorRequestId,
           sessionId,
           requestClient: "discord",
@@ -1439,8 +1437,8 @@ describe("durable accepted runner recovery", () => {
           finalText: priorAnswer,
           providerState: { lastFamily: "ai-sdk", containsCrossFamilyTurns: false },
           loadedCatalogIds: ["catalog-id"],
-        }),
-      );
+        })
+        .unwrap();
       const lineage = extendPrimaryManifest({
         store,
         sessionId,
@@ -1472,9 +1470,9 @@ describe("durable accepted runner recovery", () => {
         },
         promotePreviousCheckpoint: (handle) => advanceJournal(handle),
       });
-      const messages = transcriptResultValue(
-        projectStoredMessagesV1(lineage.segments.flatMap((segment) => segment.canonicalMessages)),
-      );
+      const messages = projectStoredMessagesV1(
+        lineage.segments.flatMap((segment) => segment.canonicalMessages),
+      ).unwrap();
       const accepted = acceptedRunnerDelivery({
         requestDeliveryId: crypto.randomUUID(),
         requestId,
@@ -1505,7 +1503,7 @@ describe("durable accepted runner recovery", () => {
       const lifecycle = await observeRequestLifecycle(bus, requestId);
       try {
         if (intake === "restart") {
-          transcriptResultValue(await runner.resumeAcceptedDelivery(accepted));
+          (await runner.resumeAcceptedDelivery(accepted)).unwrap();
         } else {
           await publishRunnerRequest({
             bus,
@@ -1555,7 +1553,7 @@ describe("durable accepted runner recovery", () => {
       const pluginManager = corePrimaryTestPluginManager((requestContext) => {
         level1RequestContext = requestContext;
       });
-      const modelCalled = deferred<void>();
+      const modelCalled = Promise.withResolvers<void>();
       let observedPrompt = "";
       let observedTools: string[] = [];
       let resets = 0;
@@ -1646,7 +1644,7 @@ describe("durable accepted runner recovery", () => {
       });
       const lifecycle = await observeRequestLifecycle(bus, accepted.requestId);
       try {
-        transcriptResultValue(await runner.resumeAcceptedDelivery(accepted, head));
+        (await runner.resumeAcceptedDelivery(accepted, head)).unwrap();
         runner.activate();
         if (repaired) {
           expect(await lifecycle.terminal).toBe("failed");
@@ -1682,7 +1680,7 @@ describe("durable accepted runner recovery", () => {
     const pluginManager = corePrimaryTestPluginManager((requestContext) => {
       level1RequestContext = requestContext;
     });
-    const modelCalled = deferred<void>();
+    const modelCalled = Promise.withResolvers<void>();
     let observedPrompt = "";
     let resets = 0;
     const journal = testJournal({
@@ -1759,7 +1757,7 @@ describe("durable accepted runner recovery", () => {
       },
     });
     try {
-      transcriptResultValue(await runner.resumeAcceptedDelivery(accepted, head));
+      (await runner.resumeAcceptedDelivery(accepted, head)).unwrap();
       runner.activate();
       await modelCalled.promise;
       expect(resets).toBe(1);
@@ -1845,7 +1843,7 @@ describe("durable accepted runner recovery", () => {
     });
     const lifecycle = await observeRequestLifecycle(bus, requestId);
     try {
-      transcriptResultValue(await runner.resumeAcceptedDelivery(accepted, activeHead));
+      (await runner.resumeAcceptedDelivery(accepted, activeHead)).unwrap();
       runner.activate();
       await expect(lifecycle.terminal).resolves.toBe("resolved");
       await runner.waitForIdle();
@@ -2014,14 +2012,14 @@ describe("durable accepted runner recovery", () => {
     const activeHead = activeRecoveryHead(accepted, 2, {
       checkpoint: {
         version: 1,
-        messages: transcriptResultValue(projectStoredMessagesV1(portableMessages)),
+        messages: projectStoredMessagesV1(portableMessages).unwrap(),
         corePrimaryLineage: lineage,
         retainedRequestDeliveries: [],
       },
     });
     const lifecycle = await observeRequestLifecycle(bus, requestId);
     try {
-      transcriptResultValue(await runner.resumeAcceptedDelivery(accepted, activeHead));
+      (await runner.resumeAcceptedDelivery(accepted, activeHead)).unwrap();
       runner.activate();
       await expect(lifecycle.terminal).resolves.toBe("resolved");
 
@@ -2072,7 +2070,7 @@ describe("native output runner durability", () => {
       for (const answer of ["First\n\nLast", "NO_REPLY"]) {
         const bus = createLilacBus(createInMemoryRawBus());
         const pluginManager = corePrimaryTestPluginManager();
-        const settled = deferred<void>();
+        const settled = Promise.withResolvers<void>();
         const events: NativeOutputEvent[] = [];
         const nativeTranscripts = new TemporaryTranscriptStore();
         const runner = await startBusAgentRunner({
@@ -2143,9 +2141,9 @@ describe("native output runner durability", () => {
             answer === "NO_REPLY" ? [] : mode === "paragraph" ? ["First\n\n", "Last"] : [answer];
           expect(chunks).toEqual(expected);
           expect(events.at(-1)?.payload).toEqual({ type: "terminal", state: "complete" });
-          const canonical = transcriptResultValue(
-            nativeTranscripts.getRequestTranscript({ requestId: "native:output:test" }),
-          );
+          const canonical = nativeTranscripts
+            .getRequestTranscript({ requestId: "native:output:test" })
+            .unwrap();
           expect(
             canonical?.messages.some(
               (message) =>
@@ -2165,9 +2163,9 @@ describe("native output runner durability", () => {
   it("keeps output-bearing WAL checkpoints and terminal markers behind durable native publication", async () => {
     const bus = createLilacBus(createInMemoryRawBus());
     const pluginManager = corePrimaryTestPluginManager();
-    const settled = deferred<void>();
-    const attempted = deferred<void>();
-    const release = deferred<void>();
+    const settled = Promise.withResolvers<void>();
+    const attempted = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const checkpoints: AgentRunCheckpointV1[] = [];
     let terminals = 0;
     let outputDurable = false;
@@ -2257,7 +2255,7 @@ describe("native output runner durability", () => {
   it("retains the previous WAL boundary and omits terminal markers after native publication failure", async () => {
     const bus = createLilacBus(createInMemoryRawBus());
     const pluginManager = corePrimaryTestPluginManager();
-    const settled = deferred<void>();
+    const settled = Promise.withResolvers<void>();
     const checkpoints: AgentRunCheckpointV1[] = [];
     let terminals = 0;
     const { store, requestDelivery } = openRequestDelivery();
@@ -2359,7 +2357,7 @@ describe("native output WAL recovery frontier", () => {
         retainedRequestDeliveries: [],
       },
     });
-    transcriptResultValue(await harness.runner.resumeAcceptedDelivery(accepted, head));
+    (await harness.runner.resumeAcceptedDelivery(accepted, head)).unwrap();
     harness.runner.activate();
     await harness.runner.waitForIdle();
     expect(prompt?.find((message) => message.role === "assistant")?.content).toMatchObject([call]);
@@ -2371,7 +2369,7 @@ describe("native output WAL recovery frontier", () => {
   it("passes the recovered frontier to publication before resuming provider work", async () => {
     const bus = createLilacBus(createInMemoryRawBus());
     const pluginManager = corePrimaryTestPluginManager();
-    const started = deferred<void>();
+    const started = Promise.withResolvers<void>();
     const nativeEvents: NativeOutputEvent[] = [];
     let observedFrontier: { ordinal: number; position: number } | undefined;
     const runner = await startBusAgentRunner({
@@ -2420,7 +2418,7 @@ describe("native output WAL recovery frontier", () => {
       },
     });
     try {
-      transcriptResultValue(await runner.resumeAcceptedDelivery(accepted, head));
+      (await runner.resumeAcceptedDelivery(accepted, head)).unwrap();
       runner.activate();
       await started.promise;
       await runner.waitForIdle();
@@ -2472,7 +2470,7 @@ describe("restart after a finished answer", () => {
       queue: "prompt",
       messages: input.messages ?? [question],
     });
-    transcriptResultValue(await harness.runner.resumeAcceptedDelivery(accepted));
+    (await harness.runner.resumeAcceptedDelivery(accepted)).unwrap();
     harness.runner.activate();
     await input.modelStarted;
     await harness.runner.beginDrain({ deadlineMs: 500 });
@@ -2528,7 +2526,7 @@ describe("restart after a finished answer", () => {
         return level1TextStep("second answer");
       },
     });
-    const replies = transcriptResultValue(
+    const replies = (
       await harness.bus.subscribeTopic(
         outReqTopic(input.requestId),
         { mode: "tail", offset: { type: "now" } },
@@ -2538,8 +2536,8 @@ describe("restart after a finished answer", () => {
           return Result.ok(undefined);
         },
         () => "dead-letter",
-      ),
-    );
+      )
+    ).unwrap();
     const request = {
       requestId: input.requestId,
       sessionId: input.sessionId ?? "restarted",
@@ -2552,7 +2550,7 @@ describe("restart after a finished answer", () => {
     });
     const head = activeRecoveryHead(accepted, 2, { checkpoint: input.checkpoint });
     const lifecycle = await harness.observe(input.requestId);
-    transcriptResultValue(await harness.runner.resumeAcceptedDelivery(accepted, head));
+    (await harness.runner.resumeAcceptedDelivery(accepted, head)).unwrap();
     if (input.steer) {
       const steer = acceptedRunnerDelivery({
         ...request,
@@ -2560,7 +2558,7 @@ describe("restart after a finished answer", () => {
         queue: "steer",
         messages: [{ role: "user", content: input.steer }],
       });
-      transcriptResultValue(await harness.runner.resumeAcceptedDelivery(steer));
+      (await harness.runner.resumeAcceptedDelivery(steer)).unwrap();
     }
     harness.runner.activate();
     await expect(lifecycle.terminal).resolves.toBe("resolved");
@@ -2582,7 +2580,7 @@ describe("restart after a finished answer", () => {
   }
 
   const finishedAnswer = (requestId: string) => {
-    const started = deferred<void>();
+    const started = Promise.withResolvers<void>();
     return lastCheckpointOf({
       requestId,
       doStream: async () => {
@@ -2625,7 +2623,7 @@ describe("restart after a finished answer", () => {
 
   it("ends the run with all that it said around a tool call", async () => {
     const requestId = "github:restarted:tool-call";
-    const finishing = deferred<void>();
+    const finishing = Promise.withResolvers<void>();
     let step = 0;
     const checkpoint = await lastCheckpointOf({
       requestId,
@@ -2661,7 +2659,7 @@ describe("restart after a finished answer", () => {
 
   it("ends the run with the commentary that came before the answer", async () => {
     const requestId = "github:restarted:commentary";
-    const started = deferred<void>();
+    const started = Promise.withResolvers<void>();
     const checkpoint = await lastCheckpointOf({
       requestId,
       doStream: async () => {
@@ -2708,7 +2706,7 @@ describe("restart after a finished answer", () => {
       forceUnknownProviders: ["openrouter"],
       overrides: { "openrouter/openai/gpt-4o": { limit: { context: 4_000, output: 1_000 } } },
     };
-    const finishing = deferred<void>();
+    const finishing = Promise.withResolvers<void>();
     let step = 0;
     const checkpoint = await lastCheckpointOf({
       requestId,
@@ -2783,7 +2781,7 @@ describe("restart after a finished answer", () => {
       checkpoint: finishedCheckpoint(
         [
           question,
-          ...transcriptResultValue(projectStoredMessagesV1([context])),
+          ...projectStoredMessagesV1([context]).unwrap(),
           ...calledTool(said("Looking.", "commentary")),
           { role: "assistant", content: [said("HEARTBEAT_OK", "final_answer")] },
         ],
@@ -2897,7 +2895,7 @@ describe("restart after a finished answer", () => {
 
   it("continues an answer that a stop interrupted", async () => {
     const requestId = "github:restarted:interrupted";
-    const streaming = deferred<void>();
+    const streaming = Promise.withResolvers<void>();
     const checkpoint = await lastCheckpointOf({
       requestId,
       doStream: async ({ abortSignal }) => ({

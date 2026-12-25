@@ -22,7 +22,6 @@ import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workfl
 import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
 import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
 import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
-import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import { createWorkflowTestBlobStore } from "../../../../packages/workflow/tests/workflow-test-blob-store";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
@@ -175,15 +174,14 @@ it("steers a running subagent, and sends an automatic steer that misses it as a 
     expect(sent.disposition).toBe("steered");
 
     releaseFirst.resolve();
-    await waitFor(() => workflowStoreValue(store.getRun(handle.runId))?.state === "succeeded");
+    await waitFor(() => store.getRun(handle.runId).unwrap()?.state === "succeeded");
     expect(prompts.at(-1)).toContain("Also check the session cookies");
-    expect(workflowStoreValue(store.getRun(handle.runId))?.result).toContain(
-      "Checked the cookies too.",
-    );
+    expect(store.getRun(handle.runId).unwrap()?.result).toContain("Checked the cookies too.");
 
-    const ended = workflowStoreValue(store.listOperations(handle.runId)).find(
-      (operation) => operation.kind === "agent",
-    );
+    const ended = store
+      .listOperations(handle.runId)
+      .unwrap()
+      .find((operation) => operation.kind === "agent");
     await bus.publish(
       lilacEventTypes.CmdRequestMessage,
       {
@@ -205,9 +203,10 @@ it("steers a running subagent, and sends an automatic steer that misses it as a 
       },
     );
     const followUp = () =>
-      workflowStoreValue(store.listSubagentRuns("channel:1")).find(
-        (run) => run.runId !== handle.runId,
-      );
+      store
+        .listSubagentRuns("channel:1")
+        .unwrap()
+        .find((run) => run.runId !== handle.runId);
     await waitFor(() => followUp()?.state === "succeeded");
     expect(followUp()?.completionTarget).toMatchObject({
       kind: "live_parent",

@@ -5,18 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import type { JobOwner, JobRecord } from "../../src/jobs/job-domain";
-import { SqliteJobStore, type ReserveJobResult } from "../../src/jobs/job-store";
-
-function ok<T>(result: {
-  match: (handlers: { ok: (value: T) => T; err: (error: unknown) => T }) => T;
-}): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
+import { SqliteJobStore } from "../../src/jobs/job-store";
 
 describe("SqliteJobStore", () => {
   let dir: string;
@@ -32,8 +21,8 @@ describe("SqliteJobStore", () => {
   });
 
   function reserve(store: SqliteJobStore, owner: JobOwner): JobRecord {
-    const reserved = ok<ReserveJobResult>(
-      store.reserve({
+    const reserved = store
+      .reserve({
         jobId: `job_${owner.platform}`,
         launchKey: `${owner.requestId}:call`,
         owner,
@@ -43,8 +32,8 @@ describe("SqliteJobStore", () => {
         command: "bun test",
         cwd: "/srv",
         deadlineAt: Date.now() + 1_000,
-      }),
-    );
+      })
+      .unwrap();
     if (reserved.kind !== "created") throw new Error(`unexpected ${reserved.kind}`);
     return reserved.job;
   }

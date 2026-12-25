@@ -7,17 +7,6 @@ import {
 } from "../src/thread-materializer";
 import type { ConversationThreadRepairKind } from "../src/thread-store";
 
-function deferred<T = void>(): {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-} {
-  let resolve: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 function manualScheduler(): {
   schedule: ThreadMaterializerScheduler;
   runNext(): void;
@@ -76,10 +65,10 @@ describe("conversation thread materializer coalescer", () => {
   });
 
   it("runs only one repair at a time", async () => {
-    const firstStarted = deferred();
-    const secondStarted = deferred();
-    const releaseFirst = deferred();
-    const releaseSecond = deferred();
+    const firstStarted = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const releaseSecond = Promise.withResolvers<void>();
     let active = 0;
     let maxActive = 0;
     const materializer = createThreadMaterializer({
@@ -115,9 +104,9 @@ describe("conversation thread materializer coalescer", () => {
   });
 
   it("requeues a newer generation dirtied while its channel is in flight", async () => {
-    const firstStarted = deferred();
-    const secondStarted = deferred();
-    const releaseFirst = deferred();
+    const firstStarted = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
     const repairs: ConversationThreadRepairKind[] = [];
     const materializer = createThreadMaterializer({
       schedule: manualScheduler().schedule,
@@ -149,8 +138,8 @@ describe("conversation thread materializer coalescer", () => {
   });
 
   it("moves a hot channel behind channels already waiting", async () => {
-    const firstStarted = deferred();
-    const releaseFirst = deferred();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
     const repairs: string[] = [];
     const materializer = createThreadMaterializer({
       schedule: manualScheduler().schedule,
@@ -177,8 +166,8 @@ describe("conversation thread materializer coalescer", () => {
 
   it("flushes the work that was there, while new work keeps arriving", async () => {
     const repairs: string[] = [];
-    const starts = Array.from({ length: 5 }, () => deferred());
-    const releases = Array.from({ length: 5 }, () => deferred());
+    const starts = Array.from({ length: 5 }, () => Promise.withResolvers<void>());
+    const releases = Array.from({ length: 5 }, () => Promise.withResolvers<void>());
     const materializer = createThreadMaterializer({
       schedule: manualScheduler().schedule,
       listChannelIds: async () => [],
@@ -241,7 +230,7 @@ describe("conversation thread materializer coalescer", () => {
   });
 
   it("lists channels asynchronously and marks all of them topology-dirty", async () => {
-    const listed = deferred<readonly string[]>();
+    const listed = Promise.withResolvers<readonly string[]>();
     const repairs: Array<{ channelId: string; kind: ConversationThreadRepairKind }> = [];
     const materializer = createThreadMaterializer({
       schedule: manualScheduler().schedule,

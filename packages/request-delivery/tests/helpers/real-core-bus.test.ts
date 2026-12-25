@@ -1,15 +1,15 @@
 import { expect, it } from "bun:test";
-import { createRealCoreBusFixture, requireBusOk, withBusDeadline } from "./real-core-bus";
+import { createRealCoreBusFixture, withBusDeadline } from "./real-core-bus";
 
 it("fails cleanup when a real consumer stops with an unobserved delivery error", async () => {
   const fixture = await createRealCoreBusFixture();
-  const subscription = requireBusOk(
+  const subscription = (
     await fixture.raw.subscribe(
       "fixture.failure",
       { mode: "work", subscriptionId: "failed-consumer", startFrom: "beginning" },
       async () => ({ disposition: "stop" }),
-    ),
-  );
+    )
+  ).unwrap();
   await fixture.raw.publish(
     { topic: "fixture.failure", type: "fixture.failure", data: {} },
     { topic: "fixture.failure", type: "fixture.failure" },
