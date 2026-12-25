@@ -635,6 +635,12 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
                 ...projectNativeOutput(slot, event, projection),
                 model: event.payload,
               });
+            if (event.payload.type === "reset") {
+              const input = yield* store.getInputByRequestId(event.requestId);
+              // No attempt follows for a stopped request, so nothing would end its turn again.
+              const canceled = input?.state === "canceled";
+              return Result.ok(projectNativeOutput(slot, event, projection, canceled));
+            }
             if (event.payload.type === "resource") {
               const thread = yield* store.getDisplayThread(event.threadId);
               yield* store.publishUpload(thread.starterId, event.payload.resourceId);
@@ -675,6 +681,13 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
               message.data.eventId,
               message.data.turnId,
               projectOutputEvent(message.data),
+              {
+                requestId: message.data.requestId,
+                attemptId: message.data.attemptId,
+                ...(message.data.payload.type === "reset"
+                  ? { previousAttemptId: message.data.payload.previousAttemptId }
+                  : {}),
+              },
             );
             const committedAt = performance.now();
             const { relink } = yield* projected.tapError(() => {

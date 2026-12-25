@@ -64,7 +64,7 @@ import {
   type NativeUploadRecord,
   type NativeUser,
 } from "./codec";
-import { nativeUserDisplay } from "./identity";
+import { nativeOutputEventId, nativeUserDisplay } from "./identity";
 import { TURN_CREATED_AT, turnCompletedAtSql } from "./turn-timing";
 import { nativeFailure, type NativeStoreFailure } from "./errors";
 import { NATIVE_UPLOAD_STAGING_MS } from "./upload-staging";
@@ -83,6 +83,12 @@ const WINDOW_TURN_MESSAGES = 127;
 const encoder = new TextEncoder();
 const sidebarActivity = `COALESCE((SELECT MAX(a.updated_at) FROM native_records a WHERE a.thread_id=r.id AND a.kind IN ('turn','input')),json_extract(r.data_json,'$.value.createdAt'))`;
 
+type OutputAttempt = {
+  requestId: string;
+  attemptId: string;
+  /** The attempt that a reset replaces. */
+  previousAttemptId?: string;
+};
 type OutputConversation = NativeThreadRecord | NativeAgentStreamRecord;
 type ReplayConversation = Pick<
   OutputConversation,
@@ -3506,6 +3512,7 @@ export class NativeStore {
       projection?: NativeOutputProjectionState;
       model?: { spec: string; reasoning?: ModelReasoning };
     }>,
+    output?: OutputAttempt,
   ): NativeStoreResult<{ relink: boolean }> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
@@ -3518,6 +3525,8 @@ export class NativeStore {
           return Result.err(nativeFailure("stale", "Output belongs to discarded history"));
         if (this.db.query("SELECT 1 FROM native_projection_receipts WHERE event_id=?").get(eventId))
           return Result.ok({ relink: true });
+        if (output && (yield* this.isSupersededOutput(thread, output)))
+          return Result.ok({ relink: false });
         const record = yield* this.readRecord("turn", turnId);
         if (record?.kind !== "turn")
           return Result.err(nativeFailure("not-found", "Output turn is unavailable"));
@@ -3591,6 +3600,39 @@ export class NativeStore {
         return Result.ok({ relink });
       }, this),
     );
+  }
+
+  /**
+   * A crashed Core can leave output on its way to the bus, which then arrives after that of its
+   * successor. The first receipts of two attempts show which one was projected first.
+   */
+  private isSupersededOutput(
+    conversation: OutputConversation,
+    output: OutputAttempt,
+  ): NativeStoreResult<boolean> {
+    return Result.gen(function* () {
+      const current =
+        "parentThreadId" in conversation
+          ? conversation
+          : yield* this.getInputByRequestId(output.requestId);
+      if (!current?.attemptId || current.requestId !== output.requestId) return Result.ok(false);
+      if (current.attemptId === output.attemptId) return Result.ok(false);
+      const newest =
+        this.outputStartedAt(output.requestId, current.attemptId) ??
+        this.outputStartedAt(output.requestId, current.previousAttemptId);
+      if (newest === undefined) return Result.ok(false);
+      const origin = output.previousAttemptId ?? output.attemptId;
+      return Result.ok((this.outputStartedAt(output.requestId, origin) ?? 0) < newest);
+    }, this);
+  }
+
+  private outputStartedAt(requestId: string, attemptId: string | undefined): number | undefined {
+    if (!attemptId) return undefined;
+    return this.db
+      .query<{ rowid: number }, [string]>(
+        "SELECT rowid FROM native_projection_receipts WHERE event_id=?",
+      )
+      .get(nativeOutputEventId(requestId, attemptId, 1))?.rowid;
   }
 
   queueSurfaceSend(
