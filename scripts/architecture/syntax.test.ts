@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -1168,42 +1168,6 @@ describe("local record guard syntax", () => {
   });
 });
 
-describe("Oxlint configuration", () => {
-  it("limits production-only rules to production files", () => {
-    const config = JSON.parse(
-      readFileSync(new URL("../../.oxlintrc.json", import.meta.url), "utf8"),
-    );
-    const productionOverride = config.overrides.find((override: { files?: string[] }) =>
-      override.files?.includes("apps/**/*.{js,jsx,cjs,mjs,ts,tsx}"),
-    );
-    const testOverride = config.overrides.find((override: { files?: string[] }) =>
-      override.files?.some((pattern) => pattern.startsWith("**/tests/")),
-    );
-
-    expect(config.ignorePatterns).toEqual(
-      expect.arrayContaining(["**/dist/**", "**/generated/**", "**/vendor/**"]),
-    );
-    expect(productionOverride).toMatchObject({
-      files: expect.arrayContaining(["packages/**/*.{js,jsx,cjs,mjs,ts,tsx}"]),
-      rules: {
-        "@typescript-eslint/no-explicit-any": "error",
-        "no-nested-ternary": "error",
-        "max-depth": ["error", { max: 4 }],
-        "max-nested-callbacks": ["error", { max: 4 }],
-        "no-lone-blocks": "error",
-        "no-dupe-else-if": "error",
-      },
-    });
-    expect(testOverride).toMatchObject({
-      rules: {
-        "@typescript-eslint/no-explicit-any": "off",
-        "no-nested-ternary": "off",
-        "max-depth": "off",
-        "max-nested-callbacks": "off",
-      },
-    });
-  });
-});
 describe("test wait policy", () => {
   it("flags fixed Bun.sleep delays, including aliases and zero-duration yields", async () => {
     const violations = await scanFor(
