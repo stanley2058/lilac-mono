@@ -41,14 +41,14 @@ export class EventPublishTransportFailed extends TaggedError("EventPublishTransp
 }> {}
 
 export class EventTopicOperationUnsupported extends TaggedError("EventTopicOperationUnsupported")<{
-  readonly operation: "watermark" | "trim" | "retire-consumer-group";
+  readonly operation: "watermark" | "trim";
   readonly topic: string;
   readonly message: string;
 }> {}
 
 export class EventTopicOperationFailed extends TaggedError("EventTopicOperationFailed")<{
   readonly cause: unknown;
-  readonly operation: "watermark" | "trim" | "retire-consumer-group";
+  readonly operation: "watermark" | "trim";
   readonly topic: string;
   readonly message: string;
 }> {}

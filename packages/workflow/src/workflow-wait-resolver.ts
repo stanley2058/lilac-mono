@@ -1,4 +1,3 @@
-import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import {
   type DeliveryDisposition,
   type EventDeliveryDoneError,
@@ -8,7 +7,7 @@ import {
   type EvtAdapterMessageCreatedData,
   type LilacBus,
 } from "@stanley2058/lilac-event-bus";
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
 import {
   createLogger,
   formatTaggedErrorForLog,
@@ -57,13 +56,6 @@ class WorkflowWaitResolverStartupLeaseLost extends TaggedError(
   "WorkflowWaitResolverStartupLeaseLost",
 )<{ readonly message: string }> {}
 
-class WorkflowWaitResolverConsumerGroupRetirementFailed extends TaggedError(
-  "WorkflowWaitResolverConsumerGroupRetirementFailed",
-)<{
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
 class WorkflowWaitResolverStartupStopped extends TaggedError("WorkflowWaitResolverStartupStopped")<{
   readonly message: string;
 }> {}
@@ -98,7 +90,6 @@ type WorkflowWaitResolverActivationError =
   | WorkflowWaitResolverLeaseAcquisitionError
   | WorkflowWaitResolverSubscriptionStartFailed
   | WorkflowWaitResolverStartupLeaseLost
-  | WorkflowWaitResolverConsumerGroupRetirementFailed
   | WorkflowWaitResolverStartupStopped;
 
 type WorkflowWaitResolverDeliveryError =
@@ -154,7 +145,6 @@ export class WorkflowWaitResolver {
     private readonly input: {
       bus: LilacBus;
       store: DurableWorkflowStore;
-      subscriptionId: string;
       now?: () => number;
       pollMs?: number;
       leaseStaleMs?: number;
@@ -162,7 +152,6 @@ export class WorkflowWaitResolver {
       leaseAcquireTimeoutMs?: number;
       leaseRetryMs?: number;
       subscriptionRecoveryRetryMs?: number;
-      confirmLegacyGroupSingleVersionRollout?: boolean;
     },
   ) {}
 
@@ -316,54 +305,6 @@ export class WorkflowWaitResolver {
       );
   }
 
-  private async captureWorkflowWaitResolverConsumerGroupRetirement(
-    subscription: WorkflowWaitResolverSubscription,
-  ): Promise<ResultType<void, WorkflowWaitResolverConsumerGroupRetirementFailed>> {
-    const attempt = await Result.tryPromise({
-      try: async () => {
-        const retired = await this.input.bus.retireTopicConsumerGroup(
-          "evt.adapter",
-          this.input.subscriptionId,
-          this.input.confirmLegacyGroupSingleVersionRollout ?? false,
-        );
-        return retired
-          .map(() => undefined)
-          .mapError(
-            (cause) =>
-              new WorkflowWaitResolverConsumerGroupRetirementFailed({
-                cause,
-                message: "Workflow wait resolver consumer-group retirement failed",
-              }),
-          );
-      },
-      catch: captureError,
-    });
-
-    if (attempt.isErr()) {
-      const cause = attempt.error.cause;
-      if (Panic.is(cause)) {
-        const stopped = await subscription.stop();
-        stopped.match({
-          ok: () => undefined,
-          err: (error) =>
-            this.logger.error(
-              "Workflow wait resolver subscription cleanup failed",
-              formatTaggedErrorForLog(error),
-            ),
-        });
-        this.releaseLease();
-        preserveToolPanic(cause);
-      }
-      return Result.err(
-        new WorkflowWaitResolverConsumerGroupRetirementFailed({
-          cause,
-          message: "Workflow wait resolver consumer-group retirement failed",
-        }),
-      );
-    }
-    return attempt.value;
-  }
-
   private async failWorkflowWaitResolverActivation(
     subscription: WorkflowWaitResolverSubscription,
     error: WorkflowWaitResolverActivationError,
@@ -377,7 +318,6 @@ export class WorkflowWaitResolver {
           formatTaggedErrorForLog(stopError),
         ),
     });
-    this.releaseLease();
     return Result.err(error);
   }
 
@@ -417,13 +357,6 @@ export class WorkflowWaitResolver {
         }),
       );
     }
-    const retired = await this.captureWorkflowWaitResolverConsumerGroupRetirement(subscription);
-    const retirementError = retired.match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (retirementError)
-      return this.failWorkflowWaitResolverActivation(subscription, retirementError);
     if (this.stopping) {
       return this.failWorkflowWaitResolverActivation(
         subscription,

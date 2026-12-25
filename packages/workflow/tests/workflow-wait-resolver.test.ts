@@ -26,11 +26,6 @@ import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
 import { createRunAndWait, waitFor } from "./helpers/workflow-wait";
 class IdleRawBus implements RawBus {
   readonly subscribe = subscribeForTest;
-  readonly retiredGroups: Array<{
-    topic: string;
-    group: string;
-    activated: boolean;
-  }> = [];
   private sequence = 0;
   private readonly watermarks = new Map<string, string>();
   private readonly history: Message<unknown>[];
@@ -91,14 +86,6 @@ class IdleRawBus implements RawBus {
   setWatermark(topic: string, cursor: string): void {
     this.watermarks.set(topic, cursor);
   }
-  async retireConsumerGroup(topic: string, group: string) {
-    this.retiredGroups.push({
-      topic,
-      group,
-      activated: this.subscriptions.some((subscription) => subscription.topic === topic),
-    });
-    return "absent" as const;
-  }
   async close() {}
 }
 class FailingFirstWakeupRawBus extends IdleRawBus {
@@ -129,9 +116,8 @@ class ConfigurablePublicationFailureRawBus extends IdleRawBus {
     return await super.publish(message, options);
   }
 }
-class RetirementFailingRawBus extends IdleRawBus {
+class StopFailingRawBus extends IdleRawBus {
   subscriptionStops = 0;
-  retirementFailure: Error | null = null;
   subscriptionStopFailure: Error | null = null;
   override async openTestSubscription(
     topic: string,
@@ -146,10 +132,6 @@ class RetirementFailingRawBus extends IdleRawBus {
         await subscription.stop();
       },
     };
-  }
-  override async retireConsumerGroup(topic: string, group: string) {
-    if (this.retirementFailure) throw this.retirementFailure;
-    return await super.retireConsumerGroup(topic, group);
   }
 }
 class HeartbeatTrackingWaitStore extends DurableWorkflowStore {
@@ -179,6 +161,11 @@ class LeaseTrackingWaitStore extends DurableWorkflowStore {
   override releaseWorkflowWaitResolverLease(ownerId: string): void {
     this.resolverLeaseReleases += 1;
     super.releaseWorkflowWaitResolverLease(ownerId);
+  }
+}
+class LeaseLosingWaitStore extends LeaseTrackingWaitStore {
+  override isWorkflowWaitResolverLeaseOwner(): boolean {
+    return false;
   }
 }
 class CheckpointRejectingWaitStore extends DurableWorkflowStore {
@@ -247,7 +234,6 @@ describe("WorkflowWaitResolver", () => {
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "resolver-heartbeat-pacing",
       now: () => now,
       pollMs: 1000000,
       leaseHeartbeatMs: 1000,
@@ -295,7 +281,6 @@ describe("WorkflowWaitResolver", () => {
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "resolver-read-ownership",
       now: () => now,
       pollMs: 1000000,
       leaseHeartbeatMs: 1000,
@@ -352,7 +337,6 @@ describe("WorkflowWaitResolver", () => {
       const resolver = new WorkflowWaitResolver({
         bus,
         store,
-        subscriptionId: `resolver-${termination}`,
         pollMs: 1000000,
         subscriptionRecoveryRetryMs: 0,
       });
@@ -386,7 +370,6 @@ describe("WorkflowWaitResolver", () => {
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "resolver-retry-until-recovered",
       pollMs: 1000000,
       subscriptionRecoveryRetryMs: 0,
     });
@@ -408,23 +391,21 @@ describe("WorkflowWaitResolver", () => {
   });
   it("keeps the startup failure primary when subscription cleanup returns an error", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-startup-cleanup-${crypto.randomUUID()}.sqlite`);
-    const store = new LeaseTrackingWaitStore(migratedWorkflowDb(dbPath));
-    const raw = new RetirementFailingRawBus();
-    raw.retirementFailure = new Error("retirement unavailable");
+    const store = new LeaseLosingWaitStore(migratedWorkflowDb(dbPath));
+    const raw = new StopFailingRawBus();
     raw.subscriptionStopFailure = new Error("cleanup unavailable");
     const bus = createLilacBus(raw);
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "resolver-startup-cleanup-precedence",
     });
     const logged = spyOn(console, "error").mockImplementation(() => {});
     try {
       await expect(resolver.start()).rejects.toMatchObject({
-        _tag: "WorkflowWaitResolverConsumerGroupRetirementFailed",
+        _tag: "WorkflowWaitResolverStartupLeaseLost",
       });
       expect(raw.subscriptionStops).toBe(1);
-      expect(store.resolverLeaseReleases).toBe(1);
+      expect(store.resolverLeaseReleases).toBe(0);
     } finally {
       logged.mockRestore();
       await resolver.stop();
@@ -433,15 +414,36 @@ describe("WorkflowWaitResolver", () => {
       rmSync(dbPath, { force: true });
     }
   });
+  it("releases its lease when it is stopped while its subscription starts", async () => {
+    const dbPath = join(tmpdir(), `workflow-wait-startup-stop-${crypto.randomUUID()}.sqlite`);
+    const store = new LeaseTrackingWaitStore(migratedWorkflowDb(dbPath));
+    const raw = new CompletingRawBus();
+    const bus = createLilacBus(raw);
+    const resolver = new WorkflowWaitResolver({ bus, store });
+    const successor = new WorkflowWaitResolver({ bus, store, leaseAcquireTimeoutMs: 0 });
+    try {
+      const stopped = raw.observeNextSubscription().then(() => resolver.stop());
+      await expect(resolver.start()).rejects.toMatchObject({
+        _tag: "WorkflowWaitResolverStartupLeaseLost",
+      });
+      await stopped;
+      expect(store.resolverLeaseReleases).toBe(1);
+      await successor.start();
+    } finally {
+      await successor.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
   it("releases its lease when the public stop adapter rejects a cleanup Result", async () => {
     const dbPath = join(tmpdir(), `workflow-wait-stop-result-${crypto.randomUUID()}.sqlite`);
     const store = new LeaseTrackingWaitStore(migratedWorkflowDb(dbPath));
-    const raw = new RetirementFailingRawBus();
+    const raw = new StopFailingRawBus();
     const bus = createLilacBus(raw);
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "resolver-stop-result",
     });
     try {
       await resolver.start();
@@ -464,7 +466,6 @@ describe("WorkflowWaitResolver", () => {
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "resolver-intentional-stop",
       pollMs: 1000000,
       subscriptionRecoveryRetryMs: 0,
     });
@@ -488,7 +489,6 @@ describe("WorkflowWaitResolver", () => {
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "advisory-wakeup",
       now: () => 10,
     });
     try {
@@ -564,7 +564,6 @@ describe("WorkflowWaitResolver", () => {
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "barrier-panic",
       now: () => now,
       pollMs: 1000000,
     });
@@ -624,24 +623,17 @@ describe("WorkflowWaitResolver", () => {
     const first = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "ordered-resolver-first",
       now: () => 100,
     });
     const second = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "ordered-resolver-second",
       now: () => 100,
       leaseAcquireTimeoutMs: 10,
       leaseRetryMs: 2,
     });
     try {
       await first.start();
-      expect(raw.retiredGroups[0]).toEqual({
-        topic: "evt.adapter",
-        group: "ordered-resolver-first",
-        activated: true,
-      });
       await expect(second.start()).rejects.toThrow("ordered workflow wait resolver");
       await first.stop();
       await second.start();
@@ -662,14 +654,12 @@ describe("WorkflowWaitResolver", () => {
     const crashed = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "crashed-resolver",
       now: () => now,
       leaseStaleMs: 20,
     });
     const replacement = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "replacement-resolver",
       now: () => now,
       leaseStaleMs: 20,
       leaseAcquireTimeoutMs: 200,
@@ -714,13 +704,11 @@ describe("WorkflowWaitResolver", () => {
     const first = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "checkpoint-first",
       now: () => 15,
     });
     const restarted = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "checkpoint-restarted",
       now: () => 200,
     });
     try {
@@ -807,7 +795,6 @@ describe("WorkflowWaitResolver", () => {
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "checkpoint-rejected",
       now: () => 20,
     });
     try {
@@ -866,7 +853,6 @@ describe("WorkflowWaitResolver", () => {
       const resolver = new WorkflowWaitResolver({
         bus,
         store,
-        subscriptionId: "test-wait-offline",
         now: () => 20,
         pollMs: 10,
       });
@@ -910,7 +896,6 @@ describe("WorkflowWaitResolver", () => {
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "test-wait-exact-deadline",
       now: () => 100,
     });
     const event = {
@@ -970,7 +955,6 @@ describe("WorkflowWaitResolver", () => {
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "test-wait-watermark",
       now: () => 100,
     });
     try {
@@ -1018,7 +1002,6 @@ describe("WorkflowWaitResolver", () => {
     const resolver = new WorkflowWaitResolver({
       bus,
       store,
-      subscriptionId: "test-wait-timers",
       now: () => now,
       pollMs: 5,
     });
@@ -1076,7 +1059,6 @@ describe("WorkflowWaitResolver", () => {
       const restarted = new WorkflowWaitResolver({
         bus,
         store,
-        subscriptionId: "test-wait-timers",
         now: () => now,
         pollMs: 5,
       });

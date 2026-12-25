@@ -493,7 +493,6 @@ for (const historicalVersion of [26, 27]) {
       resolver = new WorkflowWaitResolver({
         bus: f.bus,
         store,
-        subscriptionId: "upgraded-wait",
         now: () => 30,
         pollMs: 60_000,
       });

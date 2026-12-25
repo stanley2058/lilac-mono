@@ -5234,7 +5234,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "acquireLeaseResult",
           "startWorkflowWaitSubscriptionResult",
           "captureWorkflowWaitResolverTrim",
-          "captureWorkflowWaitResolverConsumerGroupRetirement",
           "failWorkflowWaitResolverActivation",
           "activateSubscriptionResult",
           "recoverSubscriptionResult",
@@ -5407,7 +5406,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "004c50eab5554de3d37d1f77d0ca012e06453a48344f4d159636f00c1ab181d0";
+  "01b5d40f6cde2a7f555cebf8fb7dbd89a670e8d4e3a5794db9bded58c8c91c43";
 
 export const architectureManifest = {
   version: 1,
