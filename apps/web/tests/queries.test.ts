@@ -12,9 +12,9 @@ import {
   externalReadOptions,
   profileOptions,
   subagentsOptions,
-  subagentTranscriptOptions,
-  subagentHistoryOptions,
   composerDraftOptions,
+  draftedThreadsOptions,
+  removeComposerDrafts,
   updateComposerDraft,
   loadComposerDraft,
   searchOptions,
@@ -23,6 +23,8 @@ import {
   refreshQueue,
 } from "../src/queries";
 
+import { WebNativeCache } from "../src/cache";
+import { questionDraftKey } from "../src/question-reply";
 import { sidebarOptions, settledCountOptions, refreshSidebar } from "../src/sidebar-queries";
 
 type Rpc = NonNullable<NativeClient["rpc"]>;
@@ -48,31 +50,6 @@ function clientWith(rpc: QueryRPC | (() => QueryRPC | undefined)) {
 function cache() {
   return new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: false } } });
 }
-
-test("participant consumers share one request and invalidation refreshes the shared entry", async () => {
-  let requests = 0;
-  const pending = Promise.withResolvers<NativeRpcOutputs["participants"]["list"]>();
-  const client = clientWith({
-    participants: {
-      list: async () => {
-        requests++;
-        return pending.promise;
-      },
-    },
-  });
-  const queries = cache();
-  const first = queries.fetchQuery(participantOptions(client, "thread"));
-  const second = queries.fetchQuery(participantOptions(client, "thread"));
-  pending.resolve({ items: [] });
-  await Promise.all([first, second]);
-  expect(requests).toBe(1);
-  await queries.fetchQuery(participantOptions(client, "thread"));
-  expect(requests).toBe(1);
-  await queries.invalidateQueries({ queryKey: ["participants", "thread"] });
-  await queries.fetchQuery(participantOptions(client, "thread"));
-  expect(requests).toBe(2);
-  queries.clear();
-});
 
 test("switching and clearing searches aborts obsolete requests and keeps late results out of the active view", async () => {
   const first = Promise.withResolvers<NativeRpcOutputs["search"]["query"]>();
@@ -292,6 +269,35 @@ test("empty drafts stay cached when revisiting a thread", async () => {
   queries.clear();
 });
 
+test("the drafts of a removed conversation do not come back with the conversation", async () => {
+  const queries = cache();
+  const scope: CacheScope = {
+    installationId: "fixture",
+    principalId: "owner",
+    protocolVersion: 1,
+    projectionVersion: 1,
+  };
+  const storage = new WebNativeCache({ indexedDB: null });
+  const removed = ["shared", questionDraftKey("shared", "question", 0)];
+  const kept = ["other", questionDraftKey("other", "question", 0)];
+  const drafted = draftedThreadsOptions(scope, storage);
+  const readText = async (key: string) =>
+    (await queries.ensureQueryData(composerDraftOptions(scope, key, storage))).text;
+  for (const key of [...removed, ...kept]) {
+    await storage.saveDraft(scope, key, { text: "Unsent", skillIds: [] });
+    expect(await readText(key)).toBe("Unsent");
+  }
+  await queries.ensureQueryData(drafted);
+
+  await storage.remove(scope, "shared");
+  removeComposerDrafts(queries, "shared");
+
+  for (const key of removed) expect(await readText(key)).toBe("");
+  for (const key of kept) expect(await readText(key)).toBe("Unsent");
+  expect(queries.getQueryData(drafted.queryKey)).toEqual(new Set(kept));
+  queries.clear();
+});
+
 test("draft handoff replaces sidebar hydration and retains live attachments when reopening", async () => {
   const queries = cache();
   const options = composerDraftOptions(
@@ -366,7 +372,7 @@ test("cached query options use the replacement RPC and recover when created offl
       external: { list: request, read: request },
       runs: { queue: request },
       profile: { get: request },
-      subagents: { list: request, read: request },
+      subagents: { list: request },
     };
   };
   const client = clientWith(() => current);
@@ -381,8 +387,6 @@ test("cached query options use the replacement RPC and recover when created offl
   const queue = queueOptions(client, "thread");
   const profile = profileOptions(client);
   const agents = subagentsOptions(client, "thread");
-  const transcript = subagentTranscriptOptions(client, queries, "thread", "agent");
-  const history = subagentHistoryOptions(client, "thread", "agent", 20);
   const readAll = () =>
     Promise.allSettled([
       queries.fetchQuery(participants),
@@ -395,8 +399,6 @@ test("cached query options use the replacement RPC and recover when created offl
       queries.fetchQuery(queue),
       queries.fetchQuery(profile),
       queries.fetchInfiniteQuery(agents),
-      queries.fetchQuery(transcript),
-      queries.fetchInfiniteQuery(history),
     ]);
   for (const name of [undefined, "first connection", undefined, "replacement connection"]) {
     current = name ? connection(name) : undefined;
@@ -409,45 +411,8 @@ test("cached query options use the replacement RPC and recover when created offl
           name ?? "Connection unavailable. Please retry when connected.",
         );
     }
-    expect(calls - previousCalls).toBe(name ? 12 : 0);
+    expect(calls - previousCalls).toBe(name ? 10 : 0);
   }
-  queries.clear();
-});
-
-test("subagent polling retains successful data on disconnect and refreshes through the replacement RPC", async () => {
-  const { agentWorkStages, demoSubagents, demoSubagentTranscript } =
-    await import("../src/agent-work-fixtures");
-  const slot = agentWorkStages.find((stage) => stage.id === "subagents-working")!.frames[0]!;
-  const agent = demoSubagents(slot)[0]!;
-  const messages = demoSubagentTranscript(agent);
-  const signals: AbortSignal[] = [];
-  const connection = (title: string): QueryRPC => ({
-    subagents: {
-      read: async (_, options) => {
-        if (options?.signal) signals.push(options.signal);
-        return {
-          agent: { ...agent, title },
-          messages,
-          offset: 0,
-          total: messages.length,
-          unavailable: false,
-        };
-      },
-    },
-  });
-  let current: QueryRPC | undefined = connection("First connection");
-  const client = clientWith(() => current);
-  const queries = cache();
-  const options = subagentTranscriptOptions(client, queries, "thread", agent.id);
-  await queries.fetchQuery(options);
-  await queries.invalidateQueries({ queryKey: options.queryKey });
-  current = undefined;
-  await expect(queries.fetchQuery(options)).rejects.toThrow("Connection unavailable");
-  expect(queries.getQueryData(options.queryKey)?.messages).toEqual(messages);
-  current = connection("Replacement connection");
-  expect((await queries.fetchQuery(options)).agent.title).toBe("Replacement connection");
-  expect(signals).toHaveLength(2);
-  expect(signals.every((signal) => signal instanceof AbortSignal)).toBe(true);
   queries.clear();
 });
 

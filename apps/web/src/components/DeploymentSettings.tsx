@@ -12,7 +12,7 @@ import { cn } from "cn";
 import { Button } from "./ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { Switch } from "./ui/switch";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { OptionSelect } from "./ui/option-select";
 import { StreamingModeSelect } from "./StreamingSettings";
 
 type DeploymentDocument = NativeRpcOutputs["config"]["readDeployment"];
@@ -177,28 +177,17 @@ export function DeploymentSettingsForm({
         label="Transport"
         description="Applies to all clients. Auto tries WebSocket, then falls back to HTTP+SSE."
       >
-        <Select
-          value={value.transport}
-          items={[
+        <OptionSelect
+          label="Transport"
+          options={[
             { value: "auto", label: "Auto (default)" },
             { value: "websocket", label: "WebSocket" },
             { value: "http-sse", label: "HTTP+SSE" },
           ]}
+          value={value.transport}
           disabled={disabled}
-          onValueChange={(next) => {
-            if (next !== "auto" && next !== "websocket" && next !== "http-sse") return;
-            update({ transport: next });
-          }}
-        >
-          <SelectTrigger aria-label="Transport">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="auto">Auto (default)</SelectItem>
-            <SelectItem value="websocket">WebSocket</SelectItem>
-            <SelectItem value="http-sse">HTTP+SSE</SelectItem>
-          </SelectContent>
-        </Select>
+          onChange={(transport) => update({ transport })}
+        />
       </SettingRow>
       <SettingRow
         id={titleModelId}

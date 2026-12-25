@@ -70,7 +70,10 @@ export function RadialMenuContent({
 }) {
   return (
     <MenuPrimitive.Portal>
-      <MenuPrimitive.Backdrop className="fixed inset-0 z-50 touch-none bg-overlay duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0" />
+      <MenuPrimitive.Backdrop
+        data-slot="radial-menu-overlay"
+        className="fixed inset-0 z-50 touch-none bg-overlay duration-100"
+      />
       <MenuPrimitive.Positioner
         className="pointer-events-none @container-size z-50 flex items-center justify-center outline-none"
         // Scaling back down keeps the ring the same size on screen when the page is zoomed.
@@ -88,7 +91,7 @@ export function RadialMenuContent({
           ref={ref}
           data-slot="radial-menu-content"
           className={cn(
-            "group/radial relative size-[min(--spacing(76),100cqw-(--spacing(4)),100cqh-(--spacing(4)))] touch-none menu-glass rounded-full text-menu-foreground shadow-overlay ring-1 ring-border duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-90 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "group/radial relative size-[min(--spacing(76),100cqw-(--spacing(4)),100cqh-(--spacing(4)))] touch-none menu-glass rounded-full text-menu-foreground shadow-overlay ring-1 ring-border duration-100 outline-none",
             // A held pointer aims by direction, so the item under it must not take its release.
             aim ? "pointer-events-none" : "data-open:pointer-events-auto",
           )}

@@ -10,7 +10,7 @@ import {
   htmlPreviewThemeMessage,
   type HtmlPreviewTheme,
 } from "@stanley2058/lilac-client-protocol";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useAppliedTheme } from "../theme/theme";
 import { RequestActiveContext } from "./ActivityLog";
 import { CodeBlock } from "./CodeBlock";
@@ -109,12 +109,12 @@ export function HtmlPreviewFrame({
   const [initialSrc] = useState(() => `${src}${htmlPreviewThemeFragment(readTheme(applied.kind))}`);
   const [height, setHeight] = useState(() => reportedHeights.get(src) ?? DEFAULT_HEIGHT);
   const [loaded, setLoaded] = useState(false);
-  const postTheme = useCallback(() => {
+  const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(
       htmlPreviewThemeMessage(readTheme(applied.kind)),
       "*",
     );
-  }, [applied]);
+  };
   useEffect(postTheme, [postTheme]);
   useEffect(() => {
     function receive(event: MessageEvent) {

@@ -155,7 +155,8 @@ export function ConfigSaveBar<P extends string>({ manifest }: { manifest: Manife
     store.getState().completeSave(kind, current.editRevision, saved);
     setConflict(false);
     setReviewing(false);
-    setRestart(restartLabels(manifest, changed));
+    const labels = restartLabels(manifest, changed);
+    setRestart((waiting) => [...new Set([...waiting, ...labels])]);
     void queries.invalidateQueries({ queryKey: ["config", kind] });
     if (kind === "core") void queries.invalidateQueries({ queryKey: voiceStatusKey });
     if (kind !== "mcp") return;

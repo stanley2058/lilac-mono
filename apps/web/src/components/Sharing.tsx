@@ -7,6 +7,14 @@ import type { NativeThread } from "@stanley2058/lilac-client-protocol";
 import { ErrorNotice, IconButton, VirtualList } from "./ui";
 import { Button } from "./ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { OptionSelect, type SelectOption } from "./ui/option-select";
+
+function accessOptions(readOnly = false): SelectOption<"read" | "edit">[] {
+  return [
+    { value: "read", label: "Can read" },
+    { value: "edit", label: "Can edit", disabled: readOnly },
+  ];
+}
 
 export function Sharing({ thread }: { thread: NativeThread }) {
   const { client } = useWorkspace();
@@ -65,22 +73,12 @@ export function Sharing({ thread }: { thread: NativeThread }) {
               ))}
           </SelectContent>
         </Select>
-        <Select
-          items={[
-            { value: "read", label: "Can read" },
-            { value: "edit", label: "Can edit" },
-          ]}
+        <OptionSelect
+          label="Access to conversation"
+          options={accessOptions()}
           value={role}
-          onValueChange={(value) => setRole(value === "edit" ? "edit" : "read")}
-        >
-          <SelectTrigger aria-label="Access to conversation">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="read">Can read</SelectItem>
-            <SelectItem value="edit">Can edit</SelectItem>
-          </SelectContent>
-        </Select>
+          onChange={setRole}
+        />
         <IconButton
           label="Share with selected person"
           disabled={!userId || !online || mutating}
@@ -115,11 +113,9 @@ export function Sharing({ thread }: { thread: NativeThread }) {
                 {entry.user.id === thread.starterId ? "Restricted" : "Restricted · read-only"}
               </small>
             ) : null}
-            <Select
-              items={[
-                { value: "read", label: "Can read" },
-                { value: "edit", label: "Can edit" },
-              ]}
+            <OptionSelect
+              label={`Access for ${entry.user.displayName}`}
+              options={accessOptions(entry.user.toolMode === "restricted")}
               value={entry.role}
               disabled={
                 !online ||
@@ -127,20 +123,8 @@ export function Sharing({ thread }: { thread: NativeThread }) {
                 entry.user.id === thread.starterId ||
                 entry.user.role !== "participant"
               }
-              onValueChange={(value) =>
-                change.mutate({ userId: entry.user.id, role: value === "edit" ? "edit" : "read" })
-              }
-            >
-              <SelectTrigger aria-label={`Access for ${entry.user.displayName}`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="read">Can read</SelectItem>
-                <SelectItem value="edit" disabled={entry.user.toolMode === "restricted"}>
-                  Can edit
-                </SelectItem>
-              </SelectContent>
-            </Select>
+              onChange={(role) => change.mutate({ userId: entry.user.id, role })}
+            />
             <IconButton
               label={`Remove ${entry.user.displayName}`}
               disabled={

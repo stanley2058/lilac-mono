@@ -1,6 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import { enumerateConfigFields } from "@stanley2058/lilac-utils/config-schema";
-import { cleanDescription, describedDefault, splitDescription } from "./field-model";
+import {
+  cleanDescription,
+  describedDefault,
+  fieldInfo,
+  fieldNode,
+  keyProblem,
+} from "./field-model";
 import { configSchema } from "./schemas";
 
 describe("schema help text", () => {
@@ -29,13 +35,30 @@ describe("schema help text", () => {
     expect(cleanDescription(text)).toBe(cleaned);
     expect(describedDefault(text)).toBe(fallback);
   });
+});
 
-  it("splits after the first sentence", () => {
-    expect(splitDescription("Portable effort. `provider-default` leaves it.")).toEqual({
-      lead: "Portable effort.",
-      rest: "`provider-default` leaves it.",
-    });
-    expect(splitDescription("One sentence only.")).toEqual({ lead: "One sentence only." });
+describe("collection names", () => {
+  const providers = ["models", "providers", "openaiCompatible"];
+  it.each([
+    ["mcp", ["servers"], "my-server_2", undefined],
+    ["mcp", ["servers"], "my server", "Start with a letter or digit"],
+    ["mcp", ["servers"], "-server", "Start with a letter or digit"],
+    ["core", providers, "my provider", undefined],
+    ["core", providers, "a/b", "cannot contain /"],
+    ["core", providers, "taken", "is taken"],
+  ] as const)("%s %p accepts or rejects %p", (kind, path, key, problem) => {
+    const found = keyProblem(kind, path, key, ["taken"]);
+    if (problem) expect(found).toContain(problem);
+    else expect(found).toBeUndefined();
+  });
+});
+
+describe("number limits", () => {
+  it.each([
+    [["workflows", "maxActiveRuns"], 1],
+    [["surface", "router", "activeDebounceMs"], 1],
+  ])("%p starts at the lowest value that the schema accepts", (path, min) => {
+    expect(fieldInfo("core", fieldNode("core", path, undefined)!).min).toBe(min);
   });
 });
 

@@ -84,11 +84,8 @@ function jumpTargetSelector(target: JumpTarget) {
 }
 
 export function useLatestReadableTurn(store: NativeThreadStore) {
-  const subscribe = useCallback((listener: () => void) => store.subscribe(listener), [store]);
-  const snapshot = useCallback(
-    () => latestReadableTurnId(store.slotIds, (id) => store.get(id)),
-    [store],
-  );
+  const subscribe = (listener: () => void) => store.subscribe(listener);
+  const snapshot = () => latestReadableTurnId(store.slotIds, (id) => store.get(id));
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
@@ -577,14 +574,11 @@ const SlotRow = memo(function SlotRow(props: {
   const previousTime = useSlotTime(props.store, timestamps ? previousSlotId : undefined);
   const loadSlotId =
     stored?.kind === "ready" ? props.slotId : (props.fallback?.slotId ?? props.slotId);
-  const loadMore = useCallback(
-    () =>
-      void loadTurnGap(
-        () => client.loadTurnPage(threadId, loadSlotId),
-        () => props.store.get(loadSlotId),
-      ),
-    [client, threadId, loadSlotId, props.store],
-  );
+  const loadMore = () =>
+    void loadTurnGap(
+      () => client.loadTurnPage(threadId, loadSlotId),
+      () => props.store.get(loadSlotId),
+    );
   const slot = stored?.kind === "ready" ? stored : (props.fallback ?? stored);
   if (!slot || posts.folded) return null;
   // A background job's wake runs with no message and appears only if the agent writes a reply.

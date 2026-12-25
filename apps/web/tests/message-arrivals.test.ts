@@ -20,14 +20,12 @@ describe("message arrivals", () => {
     expect(arrivals.claim("next", true)).toBe(true);
   });
 
-  test("settled messages and background panel updates do not fade on reveal", () => {
+  test("settled and newly loaded messages do not fade on reveal", () => {
     const arrivals = new MessageArrivals();
     arrivals.activate([]);
     expect(arrivals.claim("settled", false)).toBe(false);
-    arrivals.deactivate();
-    expect(arrivals.claim("background", true)).toBe(false);
-    arrivals.activate(["background", "newly-loaded"]);
-    expect(arrivals.claim("background", true)).toBe(false);
+    expect(arrivals.claim("settled", true)).toBe(false);
+    arrivals.activate(["newly-loaded"]);
     expect(arrivals.claim("newly-loaded", true)).toBe(false);
     expect(arrivals.claim("foreground", true)).toBe(true);
   });

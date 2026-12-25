@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import { useShallow } from "zustand/react/shallow";
 import { ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
@@ -9,7 +9,6 @@ import {
   type ConfigPath,
   type ConfigValue,
 } from "@stanley2058/lilac-utils/config-document";
-import { schemaAtPath } from "@stanley2058/lilac-utils/config-schema";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui";
@@ -21,8 +20,7 @@ import {
   useConfigDrafts,
   useConfigValue,
 } from "../../config-ui/draft-store";
-import { cleanDescription, formatConfigValue } from "../../config-ui/field-model";
-import { configSchema } from "../../config-ui/schemas";
+import { cleanDescription, formatConfigValue, keyProblem } from "../../config-ui/field-model";
 import { ConfigFieldRow } from "./ConfigFieldRow";
 import { ConfigText } from "./ConfigText";
 import { choiceLabel, useAliasLabel } from "./config-controls";
@@ -35,20 +33,6 @@ import {
 } from "./use-config-field";
 
 const EMPTY: readonly string[] = [];
-
-function keyProblem(
-  kind: ConfigScope["kind"],
-  path: ConfigPath,
-  key: string,
-  existing: readonly string[],
-) {
-  if (!key) return "Enter a name";
-  if (existing.includes(key)) return "That name is taken";
-  const { schema, root } = configSchema(kind);
-  const pattern = schemaAtPath(schema, root, path)?.propertyNames?.pattern;
-  if (pattern && !new RegExp(pattern, "u").test(key)) return "Use letters, digits, - or _";
-  return undefined;
-}
 
 export type ItemStatus = (key: string) => ReactNode;
 
@@ -63,10 +47,7 @@ export const ConfigCollection = memo(function ConfigCollection({
 }) {
   const scope = useConfigScope();
   const store = useConfigDraftStore();
-  const path = useMemo(
-    () => [...scope.base, ...splitPath(entry.collection)],
-    [scope.base, entry.collection],
-  );
+  const path = [...scope.base, ...splitPath(entry.collection)];
   // Subscribe to the key list only; each item row subscribes to its own value.
   const keys = useConfigDrafts(
     useShallow((state) => {
@@ -93,7 +74,7 @@ export const ConfigCollection = memo(function ConfigCollection({
     });
   function add() {
     const key = adding?.trim() ?? "";
-    const problem = keyProblem(scope.kind, [...path, key], key, keys);
+    const problem = keyProblem(scope.kind, path, key, keys);
     if (problem) return setError(problem);
     const failed = store
       .getState()
@@ -224,7 +205,7 @@ function CollectionItem({
 }) {
   const parent = useConfigScope();
   const store = useConfigDraftStore();
-  const itemPath = useMemo(() => [...path, itemKey], [path, itemKey]);
+  const itemPath = [...path, itemKey];
   const item = useConfigValue(parent.kind, itemPath);
   const added = useConfigDrafts((state) => {
     const draft = state.drafts[parent.kind];
@@ -240,26 +221,26 @@ function CollectionItem({
   const [error, setError] = useState<string>();
   const fixed = entry.fixedKeys?.includes(itemKey) ?? false;
   const alias = useAliasLabel(entry.channelKeys ? "discordChannel" : undefined, itemKey);
-  const scope = useMemo<ConfigScope>(
-    () => ({
-      ...parent,
-      base: itemPath,
-      ...(entry.shorthand ? { shorthand: entry.shorthand } : {}),
-    }),
-    [parent, itemPath, entry.shorthand],
-  );
+  const scope: ConfigScope = {
+    ...parent,
+    base: itemPath,
+    ...(entry.shorthand ? { shorthand: entry.shorthand } : {}),
+  };
+  function editName(value: string | undefined) {
+    setRenaming(value);
+    setError(undefined);
+  }
   function rename() {
     const next = renaming?.trim() ?? "";
-    if (next === itemKey) return setRenaming(undefined);
-    const problem = keyProblem(parent.kind, [...path, next], next, keys);
+    if (next === itemKey) return editName(undefined);
+    const problem = keyProblem(parent.kind, path, next, keys);
     if (problem) return setError(problem);
     const failed = store.getState().apply(parent.kind, [
       { op: "set", path: [...path, next], value: item ?? {} },
       { op: "unset", path: itemPath },
     ]);
     if (failed) return setError(failed);
-    setRenaming(undefined);
-    setError(undefined);
+    editName(undefined);
   }
   return (
     <Collapsible
@@ -311,15 +292,12 @@ function CollectionItem({
                 value={renaming}
                 spellCheck={false}
                 aria-invalid={error ? true : undefined}
-                onChange={(event) => {
-                  setRenaming(event.target.value);
-                  setError(undefined);
-                }}
+                onChange={(event) => editName(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") rename();
                   if (event.key === "Escape") {
                     event.stopPropagation();
-                    setRenaming(undefined);
+                    editName(undefined);
                   }
                 }}
               />
@@ -327,7 +305,6 @@ function CollectionItem({
             <Button size="sm" onClick={rename}>
               Rename
             </Button>
-            {error ? <span className="text-xs text-danger">{error}</span> : null}
           </div>
         )}
         {status && renaming === undefined ? status(itemKey) : null}
@@ -338,7 +315,7 @@ function CollectionItem({
               tooltip="Rename"
               className="size-7"
               disabled={parent.disabled}
-              onClick={() => setRenaming(itemKey)}
+              onClick={() => editName(itemKey)}
             >
               <Pencil />
             </IconButton>
@@ -359,6 +336,11 @@ function CollectionItem({
           </span>
         )}
       </div>
+      {error ? (
+        <p className="px-3 pb-2 text-xs text-danger" role="alert">
+          {error}
+        </p>
+      ) : null}
       <CollapsibleContent className="border-t border-border px-3 pb-2">
         <ConfigScopeContext value={scope}>
           {entry.fields.map((field) => (

@@ -7,7 +7,6 @@ import {
   AttachmentPreviewBody,
   ReadyAttachment,
   attachmentKind,
-  isMarkdownAttachment,
   isWithinContainedImage,
 } from "../src/components/ResourcePreview";
 
@@ -65,9 +64,6 @@ describe("attachment viewer", () => {
     expect(attachmentKind("image/png", "notes.pdf")).toBe("image");
   });
   test("Markdown and MDX have raw/rendered controls without executing MDX", () => {
-    for (const name of ["notes.md", "README.MARKDOWN", "demo.mdx"])
-      expect(isMarkdownAttachment(name)).toBe(true);
-    expect(isMarkdownAttachment("notes.md.txt")).toBe(false);
     const html = renderToStaticMarkup(
       <AttachmentPreviewBody
         name="demo.mdx"

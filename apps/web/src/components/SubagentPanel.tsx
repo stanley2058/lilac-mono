@@ -8,7 +8,6 @@ import {
   useContext,
   useMemo,
   useEffect,
-  useCallback,
   useRef,
   useSyncExternalStore,
   type ReactNode,
@@ -89,13 +88,9 @@ export function NativeSubagentProvider({
         ? 2000
         : false,
   });
-  const value = useMemo(
-    () =>
-      subagentContextValue(
-        query.data?.pages.flatMap((page) => page.items) ?? [],
-        (agent, aliasId) => panels.getState().openAgent(threadId, agent, aliasId),
-      ),
-    [query.data, panels, threadId],
+  const value = subagentContextValue(
+    query.data?.pages.flatMap((page) => page.items) ?? [],
+    (agent, aliasId) => panels.getState().openAgent(threadId, agent, aliasId),
   );
   // Agent tabs opened before their summary loaded are keyed by activity ID, and a hidden tab
   // does not watch the list, so the always-mounted provider merges them into the run's tab.
@@ -135,7 +130,7 @@ export function NativeSubagentPanel({
     // Visited agent tabs stay mounted; hidden ones skip the running list's polls.
     subscribed: open && foreground,
   });
-  const items = useMemo(() => list.data?.pages.flatMap((page) => page.items) ?? [], [list.data]);
+  const items = list.data?.pages.flatMap((page) => page.items) ?? [];
   const latest = useMemo(() => latestRuns(items), [items]);
   const run = items.find((agent) => agent.id === targetId || agent.activityId === targetId);
   // A follow-up continues its session, whose newest run holds the whole conversation.
@@ -175,29 +170,26 @@ export function NativeSubagentPanel({
     () => ({ kind: "subagent", threadId, agentId }),
     [threadId, agentId],
   );
-  const store = useMemo(() => client.stream(targetStream), [client, targetStream]);
+  const store = client.stream(targetStream);
   useEffect(() => {
     if (!open || !foreground || !agentId) return;
     return client.observeStream(targetStream);
   }, [client, targetStream, open, foreground, agentId]);
   const slotIds = useSlotIds(store);
   const slot = useSlot(store, slotIds.at(-1));
-  const subscribe = useCallback(
-    (listener: () => void) => {
-      const stopStore = store.subscribe(listener);
-      const stopClient = client.subscribe((event) => {
-        if (event.kind === "removed" || event.kind === "connection") listener();
-      });
-      return () => {
-        stopStore();
-        stopClient();
-      };
-    },
-    [client, store],
-  );
-  const getError = useCallback(() => client.streamError(targetStream), [client, targetStream]);
+  const subscribe = (listener: () => void) => {
+    const stopStore = store.subscribe(listener);
+    const stopClient = client.subscribe((event) => {
+      if (event.kind === "removed" || event.kind === "connection") listener();
+    });
+    return () => {
+      stopStore();
+      stopClient();
+    };
+  };
+  const getError = () => client.streamError(targetStream);
   const streamError = useSyncExternalStore(subscribe, getError, getError);
-  const checkpoint = useCallback(() => !!store.checkpoint, [store]);
+  const checkpoint = () => !!store.checkpoint;
   const ready = useSyncExternalStore(subscribe, checkpoint, checkpoint);
   const turn = slot?.kind === "ready" ? slot : undefined;
   const selected = streamAgentSummary(target, turn);
@@ -207,10 +199,7 @@ export function NativeSubagentPanel({
   const missing =
     targetId && !target && !resolving ? "Subagent is no longer available." : undefined;
   const error = list.error?.message ?? streamError ?? missing;
-  const stream = useMemo(
-    () => (agentId ? { client, store, slotIds, target: targetStream } : undefined),
-    [agentId, client, store, slotIds, targetStream],
-  );
+  const stream = agentId ? { client, store, slotIds, target: targetStream } : undefined;
   const actions = panels.getState();
   return (
     <SubagentPanelView
@@ -266,7 +255,6 @@ export function SubagentPanelView({
   resourceUrl = transcriptServices.resourceUrl,
   loading,
   error,
-  unavailable,
   onSelect,
   hasMore,
   loadingMore,
@@ -281,7 +269,6 @@ export function SubagentPanelView({
   resourceUrl?: MessageServices["resourceUrl"];
   loading?: boolean;
   error?: string;
-  unavailable?: boolean;
   onSelect: (agent: SubagentSummary) => void;
   hasMore?: boolean;
   loadingMore?: boolean;
@@ -376,17 +363,9 @@ export function SubagentPanelView({
         >
           <div className="subagent-transcript-content shrink-0 flex flex-col gap-4 p-3 min-w-0">
             {more}
-            {unavailable ? (
+            {!loading && !error && messages.length === 0 && (stream?.slotIds.length ?? 0) <= 1 ? (
               <p className="subagent-notice p-3 text-muted-foreground text-sm">
-                Transcript unavailable.
-              </p>
-            ) : null}
-            {!loading &&
-            !unavailable &&
-            messages.length === 0 &&
-            (stream?.slotIds.length ?? 0) <= 1 ? (
-              <p className="subagent-notice p-3 text-muted-foreground text-sm">
-                Waiting for the first message…
+                {selected.state === "running" ? "Waiting for the first message…" : "No messages"}
               </p>
             ) : null}
             <DisplayStreamContext value={stream?.target}>
@@ -482,14 +461,11 @@ const StreamSlot = memo(function StreamSlot({
 }) {
   const slot = useSlot(stream.store, slotId);
   const { client, target } = stream;
-  const loadPage = useCallback(
-    () =>
-      void loadTurnGap(
-        () => client.loadStreamTurnPage(target, slotId),
-        () => stream.store.get(slotId),
-      ),
-    [client, target, slotId, stream.store],
-  );
+  const loadPage = () =>
+    void loadTurnGap(
+      () => client.loadStreamTurnPage(target, slotId),
+      () => stream.store.get(slotId),
+    );
   if (!slot) return null;
   if (slot.kind === "deferred") return <DeferredStreamSlot stream={stream} slotId={slotId} />;
   if (slot.kind === "failed")
@@ -568,7 +544,7 @@ export function AgentSidebarView({
   activeId?: string;
   onSelect: (agent: SubagentSummary) => void;
 }) {
-  const relations = useMemo(() => subagentRelations(items), [items]);
+  const relations = subagentRelations(items);
   const rows = useMemo(() => agentTree(items, relations), [items, relations]);
   return (
     <nav
@@ -612,7 +588,7 @@ export function AgentSidebarView({
 export function NativeAgentSidebar({ threadId, activeId }: { threadId: string; activeId: string }) {
   const { panels } = useWorkspace();
   const { agents } = useSubagents();
-  const items = useMemo(() => [...agents.values()], [agents]);
+  const items = [...agents.values()];
   return (
     <AgentSidebarView
       items={items}

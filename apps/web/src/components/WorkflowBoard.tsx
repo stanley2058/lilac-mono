@@ -1,7 +1,6 @@
 import {
   memo,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -75,30 +74,27 @@ export function WorkflowRunCard({
   const { client } = useWorkspace();
   const queries = useQueryClient();
   const threadId = run.thread?.id;
-  const services = useMemo<MessageServices>(
-    () => ({
-      // The server only sends actions to viewers who can edit the thread.
-      canEdit: true,
-      resourceUrl,
-      onReaction: () => {},
-      onAction: (messageId, part, actionId) => {
-        if (!client.rpc || !threadId) return;
-        void attempt(
-          () =>
-            client.rpc!.actions.invoke({
-              threadId,
-              messageId,
-              actionId,
-              requestId: part.data.requestId,
-              revision: part.data.revision,
-              commandId: crypto.randomUUID(),
-            }),
-          (message) => toast.add({ title: message, type: "error" }),
-        ).then(() => queries.invalidateQueries({ queryKey: ["workflows"] }));
-      },
-    }),
-    [client, queries, threadId],
-  );
+  const services: MessageServices = {
+    // The server only sends actions to viewers who can edit the thread.
+    canEdit: true,
+    resourceUrl,
+    onReaction: () => {},
+    onAction: (messageId, part, actionId) => {
+      if (!client.rpc || !threadId) return;
+      void attempt(
+        () =>
+          client.rpc!.actions.invoke({
+            threadId,
+            messageId,
+            actionId,
+            requestId: part.data.requestId,
+            revision: part.data.revision,
+            commandId: crypto.randomUUID(),
+          }),
+        (message) => toast.add({ title: message, type: "error" }),
+      ).then(() => queries.invalidateQueries({ queryKey: ["workflows"] }));
+    },
+  };
   return (
     <MessageServicesContext value={services}>
       <WorkflowCard
@@ -156,13 +152,9 @@ function BoardDialog({
   onOpenThread: OpenThread;
 }) {
   const runId = useStore(workflowBoardStore, (state) => state.openRunId);
-  const current = useMemo(
-    () =>
-      runId
-        ? sections.flatMap((section) => section.runs).find((run) => run.id === runId)
-        : undefined,
-    [sections, runId],
-  );
+  const current = runId
+    ? sections.flatMap((section) => section.runs).find((run) => run.id === runId)
+    : undefined;
   const [held, setHeld] = useState<WorkflowRunSummary>();
   if (current && current !== held) setHeld(current);
   const run = current ?? held;

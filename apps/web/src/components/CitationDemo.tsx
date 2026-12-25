@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { NativeThreadStore } from "@stanley2058/lilac-client";
 import { serializeCitation } from "@stanley2058/lilac-client-protocol";
 import { Timeline } from "./Timeline";
@@ -71,15 +71,12 @@ export function CitationDemo() {
     });
     return store;
   });
-  const client = useMemo(
-    () => ({
-      thread: () => store,
-      hydrate: async () => {},
-      loadTurnPage: async () => {},
-      subscribe: () => () => {},
-    }),
-    [store],
-  );
+  const client = {
+    thread: () => store,
+    hydrate: async () => {},
+    loadTurnPage: async () => {},
+    subscribe: () => () => {},
+  };
   const noop = () => {};
   return (
     <div className="h-120 flex flex-col bg-background rounded-lg" data-thread-id="citation-demo">

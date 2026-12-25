@@ -1,7 +1,6 @@
 import {
   createContext,
   use,
-  useCallback,
   useLayoutEffect,
   useRef,
   useState,
@@ -223,13 +222,10 @@ export function SortableChip({
   const droppable = useDroppable({ id, disabled });
   const setDragNode = draggable.setNodeRef;
   const setDropNode = droppable.setNodeRef;
-  const setNodeRef = useCallback(
-    (node: HTMLSpanElement | null) => {
-      setDragNode(node);
-      setDropNode(node);
-    },
-    [setDragNode, setDropNode],
-  );
+  const setNodeRef = (node: HTMLSpanElement | null) => {
+    setDragNode(node);
+    setDropNode(node);
+  };
   return (
     <span
       ref={setNodeRef}

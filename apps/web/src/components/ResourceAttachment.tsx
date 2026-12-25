@@ -46,7 +46,7 @@ export function ResourceAttachment({
             <input
               type="file"
               ref={fileInput}
-              className="sr-only absolute w-px h-px overflow-hidden [clip:rect(0,_0,_0,_0)] whitespace-nowrap"
+              className="sr-only"
               tabIndex={-1}
               aria-label={`Resume upload of ${data.name}`}
               onChange={(event) => {

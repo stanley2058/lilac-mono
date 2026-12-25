@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useRef, type ComponentProps } from "react";
+import { createContext, useContext, useRef, type ComponentProps } from "react";
 import type { ExtraProps } from "react-markdown";
 import { Copy } from "lucide-react";
 import { sourceAttributes } from "../markdown-source";
@@ -30,7 +30,7 @@ export function MarkdownTable({ children, node }: ComponentProps<"table"> & Extr
   const sources = useContext(MarkdownTableContext);
   const table = useRef<HTMLTableElement>(null);
   const source = sources.get(`${node?.position?.start.offset}:${node?.position?.end.offset}`);
-  const large = useMemo(() => countCells(node) > MAX_CELLS, [node]);
+  const large = countCells(node) > MAX_CELLS;
   const copy = (format: "Markdown" | "CSV") => {
     if (!table.current) return;
     const value = format === "Markdown" ? source : tableCsv(tableRows(table.current));

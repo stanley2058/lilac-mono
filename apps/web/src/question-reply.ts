@@ -20,8 +20,12 @@ export function questionReplyTarget(question: NativeQuestion): QuestionReplyTarg
   return first ? { messageId: question.questionCallId, token: first.customToken } : undefined;
 }
 
+/** Every question draft key of a conversation starts with this. */
+export function questionDraftPrefix(threadId: string) {
+  return `${threadId}:question:`;
+}
 export function questionDraftKey(threadId: string, messageId: string, ordinal: number) {
-  return `${threadId}:question:${messageId}:${ordinal}`;
+  return `${questionDraftPrefix(threadId)}${messageId}:${ordinal}`;
 }
 
 /** Typed text wins over the chosen option. */

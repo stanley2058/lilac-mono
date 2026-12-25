@@ -12,7 +12,6 @@ import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw } from "lucide-react"
 import {
   agentWorkStages,
   demoQuestion,
-  demoResourceUrls,
   rebaseWorkflowTimes,
   workflowActionFrame,
   type AgentWorkFrame,
@@ -23,6 +22,7 @@ import { useQuestionReplyDemo } from "./QuestionDemo";
 import { QuestionWaiting } from "./QuestionReply";
 import { Timeline } from "./Timeline";
 import { FileViewerContext } from "./file-viewer-context";
+import demoAudio from "../assets/design-system/tone.wav";
 import demoRouteImage from "../assets/logo.svg";
 import { NativeThreadStore } from "@stanley2058/lilac-client";
 import { StreamingModeSelect, type StreamingMode } from "./StreamingSettings";
@@ -50,6 +50,11 @@ const identities = {
     ["demo_other_user", { displayName: "Morgan Lee" }],
   ]),
 };
+
+function demoResourceUrl(id: string) {
+  if (id === "demo_audio_en_res" || id === "demo_audio_ja_res") return demoAudio;
+  return `/api/resources/${encodeURIComponent(id)}`;
+}
 
 export function AgentWorkDemo() {
   const [panel] = useState(createPanelStore);
@@ -265,16 +270,10 @@ export function AgentWorkDemo() {
   }
   const services: MessageServices = {
     canEdit: true,
-    resourceUrl: (id) => demoResourceUrls.get(id) ?? `/api/resources/${encodeURIComponent(id)}`,
+    resourceUrl: demoResourceUrl,
     onAction,
     onReaction: () => {},
-    questions: {
-      onReply: () => setAnswering(true),
-      onDismiss: async () => {
-        settleQuestion();
-        return undefined;
-      },
-    },
+    questions: { onReply: () => setAnswering(true) },
   };
   return (
     <div className="ds-agent-demo flex flex-col gap-4 min-w-0" ref={container}>

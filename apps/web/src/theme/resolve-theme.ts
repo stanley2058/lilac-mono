@@ -89,10 +89,6 @@ export function resolveTheme(
     warning: base("editorWarning.foreground"),
     info: base("editorInfo.foreground"),
     "line-number": color("editorLineNumber.foreground", description),
-    "code-selection": color(
-      "editor.selectionBackground",
-      `color-mix(in srgb, ${primary} 14%, transparent)`,
-    ),
     tint: `color-mix(in srgb, ${primary} 14%, ${surface})`,
     "tint-foreground": surfaceForeground,
     overlay: "#0009",

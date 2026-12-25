@@ -506,10 +506,7 @@ function isListNode(node: DocumentNode) {
 function plateNode(node: DocumentNode): ComposerBlock[] {
   return isListNode(node) ? plateList(node, 0) : [plateBlock(node)];
 }
-export function composerDocumentBlocks(doc: DocumentNode): ComposerBlock[] {
-  return plateBlocks(doc);
-}
-function plateBlocks(node: DocumentNode): ComposerBlock[] {
+export function composerDocumentBlocks(node: DocumentNode): ComposerBlock[] {
   const result: ComposerBlock[] = [];
   node.forEach((child) => result.push(...plateNode(child)));
   return result;
@@ -518,7 +515,7 @@ function plateBlock(node: DocumentNode): ComposerBlock {
   const name = node.type.name;
   if (name === "horizontalRule") return { type: RULE, children: [{ text: "" }] };
   if (name === "blockquote")
-    return { type: BLOCKQUOTE, children: plateBlocks(node), indent: node.attrs.indent };
+    return { type: BLOCKQUOTE, children: composerDocumentBlocks(node), indent: node.attrs.indent };
   if (name === "codeBlock")
     return {
       type: CODE_BLOCK,

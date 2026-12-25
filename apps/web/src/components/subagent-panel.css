@@ -15,10 +15,6 @@
   width: 1rem;
   height: 1rem;
 }
-.subagent-panel-header .icon-button {
-  width: var(--ui-control-compact);
-  height: var(--ui-control-compact);
-}
 
 .subagent-name {
   color: var(--ui-muted-foreground);
@@ -77,9 +73,6 @@
 
 .subagent-transcript .turn {
   padding: 0;
-}
-.subagent-transcript .user-turn {
-  margin-left: 0;
 }
 
 /* Avatar artwork fills its avatar; the status icon size above targets Lucide and spinner icons. */

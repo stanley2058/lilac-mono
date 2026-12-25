@@ -36,14 +36,19 @@ export const workflowStatuses: Record<
 
 export function WorkflowStatusIcon({
   status,
-  className = "size-4",
+  size = 16,
 }: {
   status: WorkflowStatus;
-  className?: string;
+  size?: 14 | 16;
 }) {
   const { icon: Icon, tone } = workflowStatuses[status];
-  if (Icon === "spinner") return <LoadingSpinner size={16} />;
-  return <Icon aria-hidden="true" className={`${className} ${tone}`} />;
+  if (Icon === "spinner")
+    return (
+      <span className={`flex ${tone}`}>
+        <LoadingSpinner size={size} />
+      </span>
+    );
+  return <Icon aria-hidden="true" className={`${size === 14 ? "size-3.5" : "size-4"} ${tone}`} />;
 }
 
 /** In display order. Queued work stays empty. */

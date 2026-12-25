@@ -1,6 +1,6 @@
 import { Input } from "./components/ui/input";
 import { Button } from "./components/ui/button";
-import { useEffect, useState, type ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { localLogin } from "./http";
 import { ErrorNotice } from "./components/ui";
 
@@ -42,11 +42,4 @@ export function LocalLogin({ onSignedIn }: { onSignedIn: () => void }) {
       </Button>
     </form>
   );
-}
-
-export function ThemeInitialization() {
-  useEffect(() => {
-    document.documentElement.style.colorScheme = "light dark";
-  }, []);
-  return null;
 }

@@ -237,7 +237,7 @@ function AttachmentElement(props: NodeViewProps) {
           >
             <Button
               variant="ghost"
-              className="composer-attachment-preview min-w-0 shrink gap-1 p-0 h-auto rounded-sm text-[length:inherit] leading-inherit font-normal disabled:opacity-100"
+              className="composer-attachment-preview min-w-0 shrink gap-1 p-0 h-auto rounded-sm text-[length:inherit] font-normal disabled:opacity-100"
               aria-label={`Preview ${name}`}
               disabled={!ready}
               onClick={() => setPreview(true)}
@@ -256,11 +256,7 @@ function AttachmentElement(props: NodeViewProps) {
                 {file && state !== "missing" ? attachmentSize(file.size) : "Reattach file"}
               </small>
             </Button>
-            {state === "reserving" ? (
-              <span className="sr-only absolute w-px h-px overflow-hidden [clip:rect(0,_0,_0,_0)] whitespace-nowrap">
-                Preparing upload
-              </span>
-            ) : null}
+            {state === "reserving" ? <span className="sr-only">Preparing upload</span> : null}
             {state === "uploading" ? (
               <progress value={attachment?.progress} max={1} aria-label={`Uploading ${name}`} />
             ) : null}

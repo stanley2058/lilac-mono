@@ -58,7 +58,7 @@ export function ProfileEditor({
         <input
           ref={fileInput}
           type="file"
-          className="sr-only absolute w-px h-px overflow-hidden [clip:rect(0,_0,_0,_0)] whitespace-nowrap"
+          className="sr-only"
           aria-label="Upload avatar"
           accept="image/png,image/jpeg,image/webp,image/gif"
           disabled={disabled}

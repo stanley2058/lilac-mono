@@ -174,7 +174,6 @@ export function ThreadReferenceView({
             turns={turns}
             hasNewer={read.hasPreviousPage}
             resourceUrl={resourceUrl}
-            loadDirection="start"
             padded={!panel}
             targetMessageId={
               read.data?.pages.find((page) => page.anchorMessageId)?.anchorMessageId ??

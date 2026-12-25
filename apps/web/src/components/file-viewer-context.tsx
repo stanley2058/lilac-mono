@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useOptionalWorkspace, useWorkspace } from "../workspace-context";
 import { fileAccessInput } from "../queries";
@@ -26,13 +26,10 @@ export function FileViewerProvider({
   children: ReactNode;
 }) {
   const { panels } = useWorkspace();
-  const value = useMemo(
-    () => ({
-      threadId,
-      openFile: (target: FileTarget) => panels.getState().openFile(threadId, target),
-    }),
-    [panels, threadId],
-  );
+  const value = {
+    threadId,
+    openFile: (target: FileTarget) => panels.getState().openFile(threadId, target),
+  };
   return <FileViewerContext value={value}>{children}</FileViewerContext>;
 }
 

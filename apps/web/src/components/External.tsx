@@ -55,7 +55,6 @@ export function External({ threadId }: { threadId?: string }) {
           key={threadId}
           messages={view.messages}
           resourceUrl={resourceUrl}
-          loadDirection="start"
           hasMore={!!read.hasNextPage && !read.error}
           loading={read.isFetching}
           onLoadMore={() => {

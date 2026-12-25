@@ -4,7 +4,7 @@ import {
   lastTurnMessageTime,
   workflowPostsDuring,
 } from "../message-grouping";
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import type { NativeThreadStore } from "@stanley2058/lilac-client";
 import { type ReadyTurnSlot, type TurnSlot } from "@stanley2058/lilac-client-protocol";
 import { cancelNotification, notifyBeforePaint } from "../frame-updates";
@@ -33,11 +33,9 @@ export function subscribeSlotPaints(
 }
 
 export function useSlot(store: NativeThreadStore, slotId: string | undefined) {
-  const subscribe = useCallback(
-    (listener: () => void) => (slotId ? subscribeSlotPaints(store, slotId, listener) : () => {}),
-    [store, slotId],
-  );
-  const snapshot = useCallback(() => (slotId ? store.get(slotId) : undefined), [store, slotId]);
+  const subscribe = (listener: () => void) =>
+    slotId ? subscribeSlotPaints(store, slotId, listener) : () => {};
+  const snapshot = () => (slotId ? store.get(slotId) : undefined);
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 export function turnTime(slot: TurnSlot | undefined): number | undefined {
@@ -49,14 +47,9 @@ export function turnTime(slot: TurnSlot | undefined): number | undefined {
   );
 }
 export function useSlotTime(store: NativeThreadStore, slotId: string | undefined) {
-  const subscribe = useCallback(
-    (listener: () => void) => (slotId ? store.subscribeSlot(slotId, listener) : () => {}),
-    [store, slotId],
-  );
-  const snapshot = useCallback(
-    () => (slotId ? lastTurnMessageTime(store.get(slotId)) : undefined),
-    [store, slotId],
-  );
+  const subscribe = (listener: () => void) =>
+    slotId ? store.subscribeSlot(slotId, listener) : () => {};
+  const snapshot = () => (slotId ? lastTurnMessageTime(store.get(slotId)) : undefined);
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 export function useJoinedTurns(
@@ -66,27 +59,21 @@ export function useJoinedTurns(
   contextStart: number | null | undefined,
   gapMs: number | undefined,
 ) {
-  const subscribe = useCallback(
-    (listener: () => void) => {
-      const left = leftId ? store.subscribeSlot(leftId, listener) : () => {};
-      const right = rightId ? store.subscribeSlot(rightId, listener) : () => {};
-      return () => {
-        left();
-        right();
-      };
-    },
-    [store, leftId, rightId],
-  );
-  const snapshot = useCallback(
-    () =>
-      joinMessageTurns(
-        leftId ? store.get(leftId) : undefined,
-        rightId ? store.get(rightId) : undefined,
-        contextStart,
-        gapMs,
-      ),
-    [store, leftId, rightId, contextStart, gapMs],
-  );
+  const subscribe = (listener: () => void) => {
+    const left = leftId ? store.subscribeSlot(leftId, listener) : () => {};
+    const right = rightId ? store.subscribeSlot(rightId, listener) : () => {};
+    return () => {
+      left();
+      right();
+    };
+  };
+  const snapshot = () =>
+    joinMessageTurns(
+      leftId ? store.get(leftId) : undefined,
+      rightId ? store.get(rightId) : undefined,
+      contextStart,
+      gapMs,
+    );
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 export type TurnPosts = {
@@ -105,14 +92,8 @@ export function useTurnPosts(
   previousId: string | undefined,
   nextId: string | undefined,
 ): TurnPosts {
-  const subscribe = useCallback(
-    (listener: () => void) => store.subscribe(() => listener()),
-    [store],
-  );
-  const key = useCallback(
-    () => turnPostsKey(store, slotId, previousId, nextId),
-    [store, slotId, previousId, nextId],
-  );
+  const subscribe = (listener: () => void) => store.subscribe(() => listener());
+  const key = () => turnPostsKey(store, slotId, previousId, nextId);
   const snapshot = useSyncExternalStore(subscribe, key, key);
   return useMemo(() => {
     if (!snapshot) return noPosts;
@@ -187,13 +168,10 @@ export function startsNewDay(previous: number, next: number): boolean {
   return new Date(previous).toDateString() !== new Date(next).toDateString();
 }
 export function useSlotIds(store: NativeThreadStore) {
-  const subscribe = useCallback(
-    (listener: () => void) =>
-      store.subscribe((change) => {
-        if (change.structure) listener();
-      }),
-    [store],
-  );
-  const snapshot = useCallback(() => store.slotIds, [store]);
+  const subscribe = (listener: () => void) =>
+    store.subscribe((change) => {
+      if (change.structure) listener();
+    });
+  const snapshot = () => store.slotIds;
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }

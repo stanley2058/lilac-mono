@@ -5,7 +5,7 @@ import { createKeybindings } from "../keybindings";
 import { NotificationSettings } from "../components/NotificationSettings";
 import { createNotificationPreferences, sendTestNotification } from "../notifications";
 import { useLocation } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { ConfigDraftContext, createConfigDraftStore } from "../config-ui/draft-store";
 import { coreManifest } from "../config-ui/core-manifest";
 import { ConfigPage } from "../components/config/ConfigPage";
@@ -158,18 +158,15 @@ export function ConfigFormDemo() {
     drafts.getState().load({ kind: "core", revision: "demo", text: CONFIG_DEMO_TEXT });
     return drafts;
   });
-  const page = useMemo(
-    () => ({
-      id: "demo",
-      title: "Demo",
-      sections: coreManifest.pages.flatMap((candidate) =>
-        candidate.sections.filter((section) =>
-          CONFIG_DEMO_SECTIONS[candidate.id]?.includes(section.title),
-        ),
+  const page = {
+    id: "demo",
+    title: "Demo",
+    sections: coreManifest.pages.flatMap((candidate) =>
+      candidate.sections.filter((section) =>
+        CONFIG_DEMO_SECTIONS[candidate.id]?.includes(section.title),
       ),
-    }),
-    [],
-  );
+    ),
+  };
   return (
     <ConfigDraftContext value={store}>
       <ConfigScopeContext value={CONFIG_DEMO_SCOPE}>

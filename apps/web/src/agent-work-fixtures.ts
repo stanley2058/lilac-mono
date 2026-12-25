@@ -10,6 +10,7 @@ import {
   subagentTranscripts,
   toolActivities,
   workflowProgress,
+  type WorkflowSample,
 } from "./generated/tool-activities";
 
 type Activity = Extract<DisplayPart, { type: "data-activity" }>;
@@ -119,13 +120,13 @@ export function workflowActionFrame(
   }
   const message = frame.messages.find((item) => item.id === "demo_workflow");
   const text = message?.parts.find((part) => part.type === "text")?.text;
-  const sample = Object.values(workflowProgress).find(
+  const sample = Object.values<WorkflowSample>(workflowProgress).find(
     (progress) =>
       progress.text === text ||
       Object.values(progress.transitions).some((transition) => transition.text === text),
   );
   if (!sample) return;
-  let transition: keyof typeof sample.transitions;
+  let transition: keyof WorkflowSample["transitions"];
   switch (actionId) {
     case "demo_workflow_pause":
       transition = "paused";
@@ -139,7 +140,7 @@ export function workflowActionFrame(
     default:
       return;
   }
-  return workflowCardFrame(sample.transitions[transition]);
+  return workflowCardFrame(sample.transitions[transition] ?? sample);
 }
 
 const workflowExamples: {
@@ -582,45 +583,6 @@ const foldedActivityMessages = [
   ]),
 ];
 
-function demoWaveClip(frequencyHz: number, durationSec: number): { url: string; size: number } {
-  const sampleRate = 8000;
-  const samples = Math.floor(sampleRate * durationSec);
-  const bytes = new Uint8Array(44 + samples);
-  const view = new DataView(bytes.buffer);
-  const writeAscii = (offset: number, value: string) => {
-    for (let i = 0; i < value.length; i++) bytes[offset + i] = value.charCodeAt(i);
-  };
-  writeAscii(0, "RIFF");
-  view.setUint32(4, 36 + samples, true);
-  writeAscii(8, "WAVE");
-  writeAscii(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate, true);
-  view.setUint16(32, 1, true);
-  view.setUint16(34, 8, true);
-  writeAscii(36, "data");
-  view.setUint32(40, samples, true);
-  for (let i = 0; i < samples; i++) {
-    const fade = Math.min(1, i / 400, (samples - i) / 400);
-    const wave = Math.sin((2 * Math.PI * frequencyHz * i) / sampleRate);
-    bytes[44 + i] = Math.round(128 + wave * 36 * fade);
-  }
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return { url: `data:audio/wav;base64,${btoa(binary)}`, size: bytes.byteLength };
-}
-
-const demoAudioEn = demoWaveClip(440, 0.4);
-const demoAudioJa = demoWaveClip(523.25, 0.5);
-
-export const demoResourceUrls: ReadonlyMap<string, string> = new Map([
-  ["demo_audio_en_res", demoAudioEn.url],
-  ["demo_audio_ja_res", demoAudioJa.url],
-]);
-
 export const agentWorkStages: AgentWorkStage[] = [
   {
     id: "grouped-messages",
@@ -881,7 +843,7 @@ export const agentWorkStages: AgentWorkStage[] = [
                 resourceId: "demo_audio_en_res",
                 name: "lilac-en.wav",
                 mediaType: "audio/wav",
-                size: demoAudioEn.size,
+                size: 88278,
                 state: "ready",
               },
             },
@@ -894,7 +856,7 @@ export const agentWorkStages: AgentWorkStage[] = [
                 resourceId: "demo_audio_ja_res",
                 name: "lilac-ja.wav",
                 mediaType: "audio/wav",
-                size: demoAudioJa.size,
+                size: 88278,
                 state: "ready",
               },
             },

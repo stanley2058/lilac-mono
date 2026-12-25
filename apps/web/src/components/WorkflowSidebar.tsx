@@ -28,7 +28,7 @@ export const WorkflowSidebarRow = memo(function WorkflowSidebarRow({
         onClick={() => onSelect(run.id)}
       >
         <span className="grid size-4 flex-none place-items-center">
-          <WorkflowStatusIcon status={status} className="size-3.5" />
+          <WorkflowStatusIcon status={status} size={14} />
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-sm">{name}</span>

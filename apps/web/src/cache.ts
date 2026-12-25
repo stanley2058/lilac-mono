@@ -1,5 +1,6 @@
 import { Result } from "better-result";
 import { z } from "zod";
+import { questionDraftPrefix } from "./question-reply";
 import type { UploadReference } from "./types";
 import {
   cacheProjectionKey,
@@ -205,6 +206,10 @@ function threadKey(scope: CacheScope, threadId: string): string {
 function projectionThreadKey(scope: CacheScope, threadId: string): string {
   return JSON.stringify([cacheProjectionKey(scope), threadId]);
 }
+/** The start of the stored keys of a conversation's question drafts: a thread key without its end. */
+function questionDraftKeyPrefix(scope: CacheScope, threadId: string): string {
+  return threadKey(scope, questionDraftPrefix(threadId)).slice(0, -2);
+}
 function slotKey(key: string, slotId: string): string {
   return JSON.stringify([key, slotId]);
 }
@@ -216,7 +221,20 @@ function localDraftId(key: string, scopeKey: string): string | undefined {
   if (!parsed.success || parsed.data[0] !== scopeKey) return undefined;
   return parsed.data[1];
 }
-async function deleteIndex(store: IDBObjectStore, index: string, key: string): Promise<void> {
+/** An earlier build can have left rows under its own projection version, which nothing reads. */
+function anyProjection(scope: CacheScope): IDBKeyRange {
+  const prefix = `${JSON.stringify([
+    scope.installationId,
+    scope.principalId,
+    scope.protocolVersion,
+  ]).slice(0, -1)},`;
+  return IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+}
+async function deleteIndex(
+  store: IDBObjectStore,
+  index: string,
+  key: string | IDBKeyRange,
+): Promise<void> {
   const keys = await idbRequest(store.index(index).getAllKeys(key));
   if (!Array.isArray(keys)) return;
   for (const entry of keys) {
@@ -417,21 +435,22 @@ export class WebNativeCache implements NativeCache {
       await assertCommitted(done);
     });
   }
-  private async deleteDatabase(): Promise<void> {
+  /** A blocked deletion counts as done, because the browser finishes it when other tabs let go. */
+  private async deleteDatabase(): Promise<boolean> {
     const factory = this.factory;
-    if (!factory) return;
+    if (!factory) return true;
     this.close();
     const deleted = await Result.tryPromise({
       try: () =>
-        new Promise<void>((resolve) => {
+        new Promise<boolean>((resolve) => {
           const request = factory.deleteDatabase(this.name);
-          request.onsuccess = () => resolve();
-          request.onerror = () => resolve();
-          request.onblocked = () => resolve();
+          request.onsuccess = () => resolve(true);
+          request.onerror = () => resolve(false);
+          request.onblocked = () => resolve(true);
         }),
       catch: () => undefined,
     });
-    deleted.match({ ok: () => {}, err: () => {} });
+    return deleted.match({ ok: (value) => value, err: () => false });
   }
   async read(scope: CacheScope, threadId: string): Promise<ThreadCheckpoint | undefined> {
     const epoch = this.epoch;
@@ -625,7 +644,10 @@ export class WebNativeCache implements NativeCache {
   async remove(scope: CacheScope, threadId: string): Promise<void> {
     this.epoch++;
     const key = threadKey(scope, threadId);
+    const questionPrefix = questionDraftKeyPrefix(scope, threadId);
     this.forgetDraft(key);
+    for (const id of [...this.drafts.keys(), ...this.pendingDrafts.keys()])
+      if (id.startsWith(questionPrefix)) this.forgetDraft(id);
     await this.memory.remove(scope, threadId);
     const scopeKey = cacheProjectionKey(scope);
     this.cancelQueuedWrites(
@@ -645,7 +667,7 @@ export class WebNativeCache implements NativeCache {
         const tx = db.transaction(["threads", "slots", "drafts"], "readwrite");
         const done = completed(tx);
         const threads = tx.objectStore("threads");
-        const values = await idbRequest(threads.index("scope").getAll(scopeKey));
+        const values = await idbRequest(threads.index("scope").getAll(anyProjection(scope)));
         const rows = Array.isArray(values)
           ? values.map(decodeThread).filter((row) => row !== undefined)
           : [];
@@ -655,7 +677,9 @@ export class WebNativeCache implements NativeCache {
           threads.delete(row.key);
           await deleteIndex(tx.objectStore("slots"), "thread", row.key);
         }
-        tx.objectStore("drafts").delete(key);
+        const drafts = tx.objectStore("drafts");
+        drafts.delete(key);
+        drafts.delete(IDBKeyRange.bound(questionPrefix, `${questionPrefix}\uffff`));
         await assertCommitted(done);
       });
     let removed = await removeRows();
@@ -663,7 +687,9 @@ export class WebNativeCache implements NativeCache {
       await this.dropCopies();
       removed = await removeRows();
     }
+    // A read that began before the deletion can have put a draft back.
     this.drafts.delete(key);
+    for (const id of this.drafts.keys()) if (id.startsWith(questionPrefix)) this.drafts.delete(id);
     if ("failed" in removed && this.factory)
       signalWebCacheFailure(
         new Error(
@@ -696,16 +722,16 @@ export class WebNativeCache implements NativeCache {
       const tx = db.transaction(["threads", "slots", "snapshots", "drafts"], "readwrite");
       const done = completed(tx);
       tx.objectStore("snapshots").delete(key);
-      // Also drop rows an older bundle wrote under the scope key before projections were versioned.
-      for (const scopeKey of new Set([key, projectionKey])) {
-        await deleteIndex(tx.objectStore("threads"), "scope", scopeKey);
-        await deleteIndex(tx.objectStore("slots"), "scope", scopeKey);
-      }
+      await deleteIndex(tx.objectStore("threads"), "scope", anyProjection(scope));
+      await deleteIndex(tx.objectStore("slots"), "scope", anyProjection(scope));
       await deleteIndex(tx.objectStore("drafts"), "scope", key);
       await assertCommitted(done);
     });
     // Private data must not stay after a sign-out.
-    if ("failed" in purged) await this.deleteDatabase();
+    if ("failed" in purged && !(await this.deleteDatabase()))
+      signalWebCacheFailure(
+        new Error("This browser could not delete its copies of your conversations."),
+      );
   }
   async saveBootstrap(scope: CacheScope, bootstrap: BootstrapReply): Promise<void> {
     if (
@@ -748,22 +774,6 @@ export class WebNativeCache implements NativeCache {
       for (const row of rows.slice(this.maxThreads)) store.delete(cacheScopeKey(row.scope));
       await assertCommitted(done);
     });
-  }
-  async readBootstrap(scope: CacheScope): Promise<CachedBootstrap | undefined> {
-    const epoch = this.epoch;
-    const key = cacheScopeKey(scope);
-    const existing = this.snapshots.get(key);
-    if (existing) return existing;
-    const value = await this.attempt(async (db) => {
-      const tx = db.transaction("snapshots", "readonly");
-      const done = completed(tx);
-      const result = decodeBootstrap(await idbRequest(tx.objectStore("snapshots").get(key)));
-      await assertCommitted(done);
-      return result;
-    });
-    if (epoch !== this.epoch) return undefined;
-    if (value) this.snapshots.set(key, value);
-    return value;
   }
   async readLatestBootstrap(): Promise<CachedBootstrap | undefined> {
     const epoch = this.epoch;
@@ -1036,8 +1046,4 @@ export class WebNativeCache implements NativeCache {
     this.database = undefined;
     this.connection = undefined;
   }
-}
-
-export function createWebNativeCache(options: WebCacheOptions = {}): WebNativeCache {
-  return new WebNativeCache(options);
 }

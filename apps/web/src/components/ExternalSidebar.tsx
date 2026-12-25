@@ -117,7 +117,12 @@ const ExternalThread = memo(function ExternalThread({
         />
       </ContextMenuTrigger>
       <ContextMenuContent>
-        <ExternalMenuItems threadId={thread.id} thread={thread} Item={ContextMenuItem} />
+        <ExternalMenuItems
+          threadId={thread.id}
+          thread={thread}
+          open={selected}
+          Item={ContextMenuItem}
+        />
       </ContextMenuContent>
     </ContextMenu>
   );

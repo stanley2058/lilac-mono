@@ -1,8 +1,18 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { IDBDatabase, IDBFactory, IDBIndex, IDBObjectStore, IDBTransaction } from "fake-indexeddb";
+import {
+  IDBDatabase,
+  IDBFactory,
+  IDBIndex,
+  IDBKeyRange,
+  IDBObjectStore,
+  IDBOpenDBRequest,
+  IDBTransaction,
+  IDBVersionChangeEvent,
+} from "fake-indexeddb";
 import { NativeClient, type CachePatch, type CacheScope } from "@stanley2058/lilac-client";
 import type { BootstrapReply } from "@stanley2058/lilac-client-protocol";
 import { mergeCachePatches, WebNativeCache } from "../src/cache";
+import { questionDraftKey } from "../src/question-reply";
 
 const scope: CacheScope = {
   installationId: "install",
@@ -10,6 +20,7 @@ const scope: CacheScope = {
   protocolVersion: 1,
   projectionVersion: 1,
 };
+globalThis.IDBKeyRange = IDBKeyRange;
 const emptyDraft = { text: "", skillIds: [] };
 const caches: WebNativeCache[] = [];
 afterEach(() => {
@@ -258,7 +269,7 @@ describe("WebNativeCache", () => {
       catalog: { kind: "unchanged", revision: "catalog" },
       selectedThread: { kind: "window", checkpoint: patch().checkpoint, slots: [] },
     });
-    const saved = await first.readBootstrap(scope);
+    const saved = await first.readLatestBootstrap();
     expect(saved?.bootstrap.catalog.kind).toBe("catalog");
     expect(saved?.bootstrap.selectedThread).toBeUndefined();
   });
@@ -438,6 +449,19 @@ test("deleting a draft leaves other drafts intact in a read already in progress"
   expect((await kept).text).toBe("kept");
   expect((await deleted).text).toBe("");
   expect((await listed).map(({ threadId }) => threadId)).toEqual(["draft:kept"]);
+});
+
+test("removing a conversation deletes its stored question drafts and no others", async () => {
+  const factory = new IDBFactory();
+  const removed = questionDraftKey("thread", "question", 0);
+  const kept = ["thread2", questionDraftKey("thread2", "question", 0)];
+  const writer = cache(factory);
+  for (const key of [removed, ...kept])
+    await writer.saveDraft(scope, key, { text: "Unsent", skillIds: [] });
+  await cache(factory).remove(scope, "thread");
+  expect(await cache(factory).listDraftedThreads(scope)).toEqual(new Set(kept));
+  await writer.remove(scope, "thread");
+  expect((await writer.readDraft(scope, removed)).text).toBe("");
 });
 
 test("a draft list read in progress omits a conversation removed meanwhile", async () => {
@@ -881,6 +905,71 @@ describe("projection version changes", () => {
     ]);
     expect(await reopened.read(scope, "old")).toBeUndefined();
   });
+
+  async function seedVersion2(factory: IDBFactory): Promise<void> {
+    const seed = cache(factory);
+    await seed.commit(scope, "current", patch());
+    seed.close();
+    const db = await openRaw(factory);
+    const tx = db.transaction(["threads", "slots"], "readwrite");
+    for (const principal of ["owner", "other"]) {
+      const scopeKey = JSON.stringify(["install", principal, 1, 2]);
+      for (const threadId of ["old", "kept"]) {
+        const key = JSON.stringify([scopeKey, threadId]);
+        const { checkpoint, put } = patch();
+        tx.objectStore("threads").put({
+          key,
+          scopeKey,
+          threadId,
+          checkpoint,
+          updatedAt: 1,
+          bytes: 10,
+        });
+        tx.objectStore("slots").put({
+          key: JSON.stringify([key, "latest"]),
+          threadKey: key,
+          scopeKey,
+          data: put[0],
+          bytes: 10,
+        });
+      }
+    }
+    await new Promise((resolve) => (tx.oncomplete = resolve));
+    db.close();
+  }
+  async function storedThreads(factory: IDBFactory, store: "threads" | "slots") {
+    const db = await openRaw(factory);
+    const request = db.transaction(store).objectStore(store).getAll();
+    await new Promise((resolve) => (request.onsuccess = resolve));
+    db.close();
+    return request.result
+      .map((row) => {
+        const [scopeKey, threadId] = JSON.parse(store === "threads" ? row.key : row.threadKey);
+        return [JSON.parse(scopeKey)[1], threadId].join(":");
+      })
+      .sort();
+  }
+
+  test("removing a conversation removes the copy of an earlier version", async () => {
+    const factory = new IDBFactory();
+    await seedVersion2(factory);
+    const first = cache(factory);
+    await first.remove(scope, "old");
+    first.close();
+    const kept = ["other:kept", "other:old", "owner:current", "owner:kept"];
+    expect(await storedThreads(factory, "threads")).toEqual(kept);
+    expect(await storedThreads(factory, "slots")).toEqual(kept);
+  });
+
+  test("signing out removes the copies of earlier versions", async () => {
+    const factory = new IDBFactory();
+    await seedVersion2(factory);
+    const first = cache(factory);
+    await first.purge(scope);
+    first.close();
+    expect(await storedThreads(factory, "threads")).toEqual(["other:kept", "other:old"]);
+    expect(await storedThreads(factory, "slots")).toEqual(["other:kept", "other:old"]);
+  });
 });
 
 describe("failed draft storage", () => {
@@ -1047,5 +1136,27 @@ describe("failed draft storage", () => {
     await first.purge(scope);
     remove.mockRestore();
     expect(await factory.databases()).toEqual([]);
+  });
+
+  test.each([
+    ["fails is reported", "error" as const, "rejects"],
+    ["waits for another tab is not reported", "blocked" as const, "resolves"],
+  ])("a sign-out whose database deletion %s", async (_, event, outcome) => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    await first.saveDraft(scope, "thread", { text: "Private", skillIds: [] });
+    const remove = failDeletes(Infinity);
+    const drop = spyOn(factory, "deleteDatabase").mockImplementation(() => {
+      const request = new IDBOpenDBRequest();
+      queueMicrotask(() => request[`on${event}`]?.(new IDBVersionChangeEvent(event)));
+      return request;
+    });
+    const settled = await first.purge(scope).then(
+      () => "resolves",
+      () => "rejects",
+    );
+    remove.mockRestore();
+    drop.mockRestore();
+    expect(settled).toBe(outcome);
   });
 });

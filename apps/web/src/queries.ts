@@ -1,7 +1,8 @@
 import { ORPCError } from "@orpc/client";
 import { Result } from "better-result";
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import {
+  hashKey,
   onlineManager,
   infiniteQueryOptions,
   queryOptions,
@@ -12,6 +13,7 @@ import type { NativeClient } from "@stanley2058/lilac-client";
 import type { DisplayPart, DisplayStreamTarget } from "@stanley2058/lilac-client-protocol";
 
 import { cacheScopeKey, type CacheScope } from "@stanley2058/lilac-client";
+import { questionDraftPrefix } from "./question-reply";
 import type { AppProps } from "./types";
 import type { Draft } from "./components/Chat";
 
@@ -57,6 +59,21 @@ export function updateComposerDraft(queries: QueryClient, threadId: string, draf
   queries.setQueryData(queryKey, draft);
 }
 
+/** Forgets the drafts of a conversation that left this device, so that they cannot come back with it. */
+export function removeComposerDrafts(queries: QueryClient, threadId: string) {
+  const prefix = questionDraftPrefix(threadId);
+  const removed = (id: string) => id === threadId || id.startsWith(prefix);
+  queries.removeQueries({ queryKey: ["composer-draft", threadId], exact: true });
+  // Without its closing characters, the hash of the prefix starts the hash of every question draft.
+  const hashPrefix = hashKey(["composer-draft", prefix]).slice(0, -2);
+  queries.removeQueries({ predicate: (query) => query.queryHash.startsWith(hashPrefix) });
+  queries.setQueriesData<Set<string>>({ queryKey: ["drafted-threads"] }, (drafted) =>
+    drafted && [...drafted].some(removed)
+      ? new Set([...drafted].filter((id) => !removed(id)))
+      : drafted,
+  );
+}
+
 /** Edits made while the saved copy loads cancel the read, so the cache holds them instead. */
 export async function loadComposerDraft(
   queries: QueryClient,
@@ -78,14 +95,11 @@ export function useDeviceOnline() {
 }
 
 export function useNativeOnline(client: NativeClient | undefined) {
-  const subscribe = useCallback(
-    (listener: () => void) =>
-      client?.subscribe((event) => {
-        if (event.kind === "connection") listener();
-      }) ?? (() => {}),
-    [client],
-  );
-  const snapshot = useCallback(() => client?.connectionState === "online", [client]);
+  const subscribe = (listener: () => void) =>
+    client?.subscribe((event) => {
+      if (event.kind === "connection") listener();
+    }) ?? (() => {});
+  const snapshot = () => client?.connectionState === "online";
   const online = useSyncExternalStore(subscribe, snapshot, snapshot);
   const deviceOnline = useDeviceOnline();
   return online && deviceOnline;
@@ -334,68 +348,5 @@ export function subagentsOptions(client: NativeClient, threadId: string) {
       : skipToken,
     getNextPageParam: (page) => page.nextCursor,
     staleTime: 1000,
-  });
-}
-
-export type SubagentTranscriptPage = Awaited<
-  ReturnType<NonNullable<NativeClient["rpc"]>["subagents"]["read"]>
->;
-
-export function mergeSubagentTranscript(
-  previous: SubagentTranscriptPage | undefined,
-  page: SubagentTranscriptPage,
-): SubagentTranscriptPage {
-  if (!previous || page.offset < previous.offset) return page;
-  const prefix = previous.messages.slice(0, page.offset - previous.offset);
-  return {
-    ...page,
-    offset: previous.offset,
-    nextBefore: previous.nextBefore,
-    messages: [...prefix, ...page.messages],
-  };
-}
-
-export function subagentTranscriptOptions(
-  client: NativeClient,
-  queries: QueryClient,
-  threadId: string,
-  agentId: string,
-) {
-  const queryKey = ["subagent-transcript", threadId, agentId];
-  return queryOptions({
-    queryKey,
-    queryFn: agentId
-      ? async ({ signal }) => {
-          const previous = queries.getQueryData<SubagentTranscriptPage>(queryKey);
-          const from = previous
-            ? previous.offset + Math.max(0, previous.messages.length - 20)
-            : undefined;
-          const page = await queryNativeRPC(client, (rpc) =>
-            rpc.subagents.read({ threadId, agentId, from }, { signal }),
-          );
-          return mergeSubagentTranscript(previous, page);
-        }
-      : skipToken,
-    staleTime: 1000,
-  });
-}
-
-export function subagentHistoryOptions(
-  client: NativeClient,
-  threadId: string,
-  agentId: string,
-  before?: number,
-) {
-  return infiniteQueryOptions({
-    queryKey: ["subagent-history", threadId, agentId],
-    initialPageParam: before,
-    queryFn: agentId
-      ? ({ signal, pageParam }) =>
-          queryNativeRPC(client, (rpc) =>
-            rpc.subagents.read({ threadId, agentId, before: pageParam }, { signal }),
-          )
-      : skipToken,
-    getNextPageParam: (page) => page.nextBefore,
-    staleTime: Infinity,
   });
 }

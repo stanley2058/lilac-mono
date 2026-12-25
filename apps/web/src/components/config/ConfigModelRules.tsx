@@ -7,18 +7,18 @@ import {
   type ConfigValue,
 } from "@stanley2058/lilac-utils/config-document";
 import { objectAlternative } from "@stanley2058/lilac-utils/config-schema";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import { OptionSelect } from "../ui/option-select";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
 import { InputGroup, InputGroupInput } from "../ui/input-group";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui";
+import { reasoningLevels, reasoningOptions, UNSET } from "../../config-ui/field-model";
 import { configSchema } from "../../config-ui/schemas";
 import { CommitInput, StringChips, YamlEditorField, type ControlProps } from "./config-controls";
 import { useConfigScope } from "./use-config-field";
 
 type Rule = Readonly<Record<string, ConfigValue>>;
 
-const UNSET = "__unset__";
 const LEGACY = [
   { value: UNSET, label: "Not set" },
   { value: "true", label: "Legacy" },
@@ -62,9 +62,7 @@ export function ModelRulesControl(props: ControlProps) {
   const itemNode = field.info.itemNode
     ? objectAlternative(configSchema(kind).schema, field.info.itemNode, undefined)
     : undefined;
-  const reasoning = (itemNode?.properties?.reasoning?.enum ?? []).filter(
-    (value): value is string => typeof value === "string",
-  );
+  const reasoning = reasoningLevels(itemNode);
   // Every entry keeps its YAML index; only map entries are shown, the rest stay in place.
   const items: readonly ConfigValue[] = isConfigArray(field.value) ? field.value : [];
   const rows = items.flatMap((item, index) =>
@@ -185,13 +183,6 @@ function RuleRow({
   const [open, setOpen] = useState(false);
   const unsetId = useId();
   const match = typeof rule.match === "string" ? rule.match : "";
-  const reasoningItems = [
-    { value: UNSET, label: "Not set" },
-    ...reasoning.map((value) => ({
-      value,
-      label: labels?.[JSON.stringify(value)] ?? value,
-    })),
-  ];
   const summary = ruleSummary(rule);
   return (
     <li className="group/rule">
@@ -215,25 +206,14 @@ function RuleRow({
               if (next) onChange("match", next);
             }}
           />
-          <Select
-            items={reasoningItems}
+          <OptionSelect
+            label={`Rule ${position + 1} reasoning`}
+            className="w-36"
+            options={reasoningOptions(reasoning, labels)}
             value={typeof rule.reasoning === "string" ? rule.reasoning : UNSET}
             disabled={disabled}
-            onValueChange={(next) =>
-              onChange("reasoning", next === UNSET || typeof next !== "string" ? undefined : next)
-            }
-          >
-            <SelectTrigger aria-label={`Rule ${position + 1} reasoning`} className="w-36">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {reasoningItems.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            onChange={(next) => onChange("reasoning", next === UNSET ? undefined : next)}
+          />
           <span className="w-24 truncate text-xs text-muted-foreground">{summary}</span>
           <span className="ml-auto flex items-center opacity-0 transition-opacity group-hover/rule:opacity-100 group-focus-within/rule:opacity-100">
             <IconButton
@@ -293,25 +273,16 @@ function RuleRow({
             </div>
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm font-medium">Catalog status</span>
-              <Select
-                items={LEGACY}
+              <OptionSelect
+                label={`Rule ${position + 1} catalog status`}
+                className="w-36"
+                options={LEGACY}
                 value={typeof rule.legacy === "boolean" ? String(rule.legacy) : UNSET}
                 disabled={disabled}
-                onValueChange={(next) =>
+                onChange={(next) =>
                   onChange("legacy", next === UNSET ? undefined : next === "true")
                 }
-              >
-                <SelectTrigger aria-label={`Rule ${position + 1} catalog status`} className="w-36">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {LEGACY.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
             </div>
           </div>
         </CollapsibleContent>

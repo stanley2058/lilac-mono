@@ -16,8 +16,9 @@ import {
   type ConfigValue,
 } from "@stanley2058/lilac-utils/config-document";
 import { objectAlternative } from "@stanley2058/lilac-utils/config-schema";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import { OptionSelect } from "../ui/option-select";
 import { Textarea } from "../ui/textarea";
+import { reasoningLevels, reasoningOptions, UNSET } from "../../config-ui/field-model";
 import { configSchema } from "../../config-ui/schemas";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Button } from "../ui/button";
@@ -349,8 +350,6 @@ function withSettings(item: ConfigValue, settings: EntrySettings): ConfigValue {
   return Object.keys(next).length === 1 ? model : next;
 }
 
-const UNSET = "__unset__";
-
 function EntrySettingsEditor({
   item,
   reasoning,
@@ -373,42 +372,23 @@ function EntrySettingsEditor({
   } = useYamlText(settings.options, (options) =>
     onChange(withSettings(item, { ...settings, options })),
   );
-  const items = [
-    { value: UNSET, label: "Not set" },
-    ...reasoning.map((value) => ({
-      value,
-      label: labels?.[JSON.stringify(value)] ?? value,
-    })),
-  ];
   return (
     <div className="grid gap-3 p-1.5">
       <div className="truncate font-mono text-xs">{modelName(item)}</div>
       <label className="grid gap-1 text-sm">
         Reasoning
-        <Select
-          items={items}
+        <OptionSelect
+          label="Reasoning"
+          className="w-full"
+          options={reasoningOptions(reasoning, labels)}
           value={settings.reasoning ?? UNSET}
           disabled={disabled}
-          onValueChange={(next) =>
+          onChange={(next) =>
             onChange(
-              withSettings(item, {
-                ...settings,
-                reasoning: next === UNSET || typeof next !== "string" ? undefined : next,
-              }),
+              withSettings(item, { ...settings, reasoning: next === UNSET ? undefined : next }),
             )
           }
-        >
-          <SelectTrigger aria-label="Reasoning" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {items.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        />
       </label>
       <label className="grid gap-1 text-sm">
         Provider options
@@ -435,9 +415,7 @@ export function ModelListControl(props: ControlProps) {
   const entryNode = field.info.itemNode
     ? objectAlternative(configSchema(kind).schema, field.info.itemNode, undefined)
     : undefined;
-  const reasoning = (entryNode?.properties?.reasoning?.enum ?? []).filter(
-    (value): value is string => typeof value === "string",
-  );
+  const reasoning = reasoningLevels(entryNode);
   const current = field.value ?? field.defaultValue;
   let items: readonly ConfigValue[] = [];
   if (isConfigArray(current)) items = current;

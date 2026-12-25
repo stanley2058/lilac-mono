@@ -13,6 +13,9 @@ import {
 } from "@stanley2058/lilac-utils/config-document";
 import { configSchema, type ConfigKind } from "./schemas";
 
+/** The value of the "Not set" option, because a select has no empty value. */
+export const UNSET = "__unset__";
+
 export type FieldType = "boolean" | "integer" | "number" | "string" | "array" | "object" | "choice";
 
 export type FieldInfo = {
@@ -43,6 +46,10 @@ function choicesOf(alternatives: readonly ConfigSchemaNode[]): ConfigValue[] | u
   return values;
 }
 
+function nextInteger(integer: boolean, excluded: number | undefined, step: 1 | -1) {
+  return integer && excluded !== undefined ? excluded + step : excluded;
+}
+
 const infoCache = new WeakMap<ConfigSchemaNode, FieldInfo>();
 
 export function fieldInfo(kind: ConfigKind, node: ConfigSchemaNode): FieldInfo {
@@ -58,6 +65,7 @@ export function fieldInfo(kind: ConfigKind, node: ConfigSchemaNode): FieldInfo {
     const type = scalarType(alternative);
     return type === "integer" || type === "number";
   });
+  const integer = numeric !== undefined && scalarType(numeric) === "integer";
   const list = rest.find((alternative) => alternative.items !== undefined);
   const itemNode = list?.items;
   let type: FieldType;
@@ -90,9 +98,9 @@ export function fieldInfo(kind: ConfigKind, node: ConfigSchemaNode): FieldInfo {
     ...(itemNode ? { itemNode, itemKind: configFieldUi(schema, itemNode).kind } : {}),
     choices,
     unlimited,
-    min: numeric?.minimum ?? numeric?.exclusiveMinimum,
-    max: numeric?.maximum ?? numeric?.exclusiveMaximum,
-    integer: numeric !== undefined && scalarType(numeric) === "integer",
+    min: numeric?.minimum ?? nextInteger(integer, numeric?.exclusiveMinimum, 1),
+    max: numeric?.maximum ?? nextInteger(integer, numeric?.exclusiveMaximum, -1),
+    integer,
   };
   infoCache.set(node, info);
   return info;
@@ -105,6 +113,21 @@ export function fieldNode(
 ): ConfigSchemaNode | undefined {
   const { schema, root } = configSchema(kind);
   return schemaAtPath(schema, root, path, value);
+}
+
+/** Checks a new key of the collection at `path`. */
+export function keyProblem(
+  kind: ConfigKind,
+  path: ConfigPath,
+  key: string,
+  existing: readonly string[],
+): string | undefined {
+  if (!key) return "Enter a name";
+  if (existing.includes(key)) return "That name is taken";
+  const pattern = fieldNode(kind, path, undefined)?.propertyNames?.pattern;
+  if (!pattern || new RegExp(pattern, "u").test(key)) return undefined;
+  if (key.includes("/")) return "Names cannot contain /";
+  return "Start with a letter or digit, then use letters, digits, - or _";
 }
 
 export function requiresRestart(kind: ConfigKind, path: ConfigPath): boolean {
@@ -177,9 +200,19 @@ export function humanizeKey(key: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-export function splitDescription(text: string): { lead: string; rest?: string } {
-  const match = /^([\s\S]*?[.!?])\s+(?=[A-Z`])/u.exec(text);
-  if (!match?.[1]) return { lead: text };
-  const rest = text.slice(match[0].length).trim();
-  return rest ? { lead: match[1], rest } : { lead: match[1] };
+/** The reasoning levels that a list entry's schema allows. */
+export function reasoningLevels(entryNode: ConfigSchemaNode | undefined): string[] {
+  return (entryNode?.properties?.reasoning?.enum ?? []).filter(
+    (value): value is string => typeof value === "string",
+  );
+}
+
+export function reasoningOptions(
+  levels: readonly string[],
+  labels?: Readonly<Record<string, string>>,
+) {
+  return [
+    { value: UNSET, label: "Not set" },
+    ...levels.map((value) => ({ value, label: labels?.[choiceKey(value)] ?? value })),
+  ];
 }

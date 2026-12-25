@@ -42,6 +42,7 @@
   [data-slot="dropdown-menu-sub-content"],
   [data-slot="context-menu-content"],
   [data-slot="context-menu-sub-content"],
+  [data-slot="radial-menu-content"],
   [data-slot="select-content"]
 ) {
   animation-duration: var(--ui-motion-duration);
@@ -56,6 +57,7 @@
   [data-slot="dropdown-menu-sub-content"],
   [data-slot="context-menu-content"],
   [data-slot="context-menu-sub-content"],
+  [data-slot="radial-menu-content"],
   [data-slot="select-content"]
 )[data-open] {
   animation-name: surface-open;
@@ -68,21 +70,25 @@
   [data-slot="dropdown-menu-sub-content"],
   [data-slot="context-menu-content"],
   [data-slot="context-menu-sub-content"],
+  [data-slot="radial-menu-content"],
   [data-slot="select-content"]
 )[data-closed] {
   animation-name: surface-close;
 }
 [data-slot="dialog-overlay"],
+[data-slot="radial-menu-overlay"],
 [data-slot="dialog-content"].resource-preview-dialog {
   animation-duration: var(--ui-motion-duration);
   animation-timing-function: ease;
   animation-fill-mode: both;
 }
 [data-slot="dialog-overlay"][data-open],
+[data-slot="radial-menu-overlay"][data-open],
 [data-slot="dialog-content"].resource-preview-dialog[data-open] {
   animation-name: backdrop-open;
 }
 [data-slot="dialog-overlay"][data-closed],
+[data-slot="radial-menu-overlay"][data-closed],
 [data-slot="dialog-content"].resource-preview-dialog[data-closed] {
   animation-name: backdrop-close;
 }
@@ -97,6 +103,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   [data-slot="dialog-overlay"],
+  [data-slot="radial-menu-overlay"],
   [data-slot="dialog-content"],
   [data-slot="popover-content"],
   [data-slot="hover-card-content"],

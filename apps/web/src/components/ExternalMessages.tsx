@@ -83,7 +83,6 @@ export function ExternalMessages({
   messages,
   turns,
   resourceUrl,
-  loadDirection,
   hasMore,
   loading,
   onLoadMore,
@@ -94,7 +93,6 @@ export function ExternalMessages({
   messages: readonly DisplayMessage[];
   turns?: readonly ReferenceTurn[];
   resourceUrl: (id: string) => string;
-  loadDirection: "start" | "end";
   hasMore: boolean;
   loading: boolean;
   onLoadMore: () => void;
@@ -172,19 +170,13 @@ export function ExternalMessages({
   }, [linked, targetMessageId, positioned]);
   const total = virtual.getTotalSize();
   const offset = virtual.scrollOffset ?? 0;
-  const remaining = total - offset - (virtual.scrollRect?.height ?? 0);
-  const nearEdge = loadDirection === "start" ? offset < 160 : remaining < 160;
+  const nearEdge = offset < 160;
   const loadMore = useEffectEvent(onLoadMore);
   useEffect(() => {
     if (positioning < 2 || !nearEdge || !hasMore || loading) return;
     const viewport = parent.current;
-    if (!viewport) return;
-    const distance =
-      loadDirection === "start"
-        ? viewport.scrollTop
-        : viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
-    if (distance < 160) loadMore();
-  }, [positioning, nearEdge, hasMore, loading, messages.length, loadDirection]);
+    if (viewport && viewport.scrollTop < 160) loadMore();
+  }, [positioning, nearEdge, hasMore, loading, messages.length]);
   return (
     <div className="relative flex flex-1 min-h-0 flex-col">
       <div

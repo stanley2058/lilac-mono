@@ -1,4 +1,4 @@
-import { Component, memo, useCallback, useMemo, type ReactNode } from "react";
+import { Component, memo, type ReactNode } from "react";
 import { isCostlyMarkdown } from "../costly-markdown";
 import { createMarkdownSource, registerMarkdownSource } from "../markdown-source";
 
@@ -33,17 +33,11 @@ export const Markdown = memo(function Markdown({
   preserveLineBreaks?: boolean;
   sourcePositions?: boolean;
 }) {
-  const plain = useMemo(() => isCostlyMarkdown(text), [text]);
-  const source = useMemo(
-    () => (sourcePositions && !plain ? createMarkdownSource(text) : undefined),
-    [sourcePositions, plain, text],
-  );
-  const register = useCallback(
-    (element: HTMLDivElement | null) => {
-      if (element && source) registerMarkdownSource(element, source);
-    },
-    [source],
-  );
+  const plain = isCostlyMarkdown(text);
+  const source = sourcePositions && !plain ? createMarkdownSource(text) : undefined;
+  const register = (element: HTMLDivElement | null) => {
+    if (element && source) registerMarkdownSource(element, source);
+  };
   const fallback = <div className="markdown-source">{text}</div>;
   return (
     <div

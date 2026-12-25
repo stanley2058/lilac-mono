@@ -7,10 +7,6 @@ export class MessageArrivals {
     this.active = true;
   }
 
-  deactivate() {
-    this.active = false;
-  }
-
   claim(id: string, live: boolean) {
     const first = !this.seen.has(id);
     this.seen.add(id);

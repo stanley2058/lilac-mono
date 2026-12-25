@@ -191,10 +191,6 @@ export type TextPreviewState =
   | { status: "error"; message: string }
   | { status: "ready"; text: string; truncated: boolean };
 
-export function isMarkdownAttachment(name: string): boolean {
-  return /\.(?:md|markdown|mdx)$/iu.test(name);
-}
-
 function PreviewDownload({ name, href }: { name: string; href: string }) {
   return (
     <Button
@@ -684,7 +680,7 @@ function isPreviewBackdrop(target: EventTarget, x: number, y: number): boolean {
   if (!(target instanceof Element)) return false;
   if (
     target.closest(
-      "button, a, audio, video, object, [data-ui=file-source], [data-ui=media-preview-toolbar], [data-ui=attachment-preview-note], [data-ui=resource-preview-title], [data-ui=attachment-preview-empty] > *",
+      "button, a, audio, video, object, [data-ui=file-source], [data-ui=media-preview-toolbar], [data-ui=resource-preview-title], [data-ui=attachment-preview-empty] > *",
     )
   )
     return false;

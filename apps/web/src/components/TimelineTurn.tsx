@@ -37,7 +37,6 @@ import {
 import {
   Fragment,
   memo,
-  useCallback,
   useContext,
   useId,
   type ReactNode,
@@ -144,7 +143,7 @@ export function AgentTurn(props: TurnProps) {
   if (!reason && (props.optimistic || slot.state === "pending")) reason = "unsettled";
   const rewindTooltip = reason ? rewindTooltipText(reason) : undefined;
   const [expandedSegments, setExpandedSegments] = useState<ReadonlySet<string>>(() => new Set());
-  const toggleSegment = useCallback((key: string, open: boolean) => {
+  const toggleSegment = (key: string, open: boolean) => {
     setExpandedSegments((current) => {
       if (current.has(key) === open) return current;
       const next = new Set(current);
@@ -152,11 +151,8 @@ export function AgentTurn(props: TurnProps) {
       else next.delete(key);
       return next;
     });
-  }, []);
-  const messages = useMemo(
-    () => (slot.partsCursor ? aroundTurnGap(slot.messages, isTurnLeadIn) : slot.messages),
-    [slot.messages, slot.partsCursor],
-  );
+  };
+  const messages = slot.partsCursor ? aroundTurnGap(slot.messages, isTurnLeadIn) : slot.messages;
   const {
     prompt: firstUser,
     incoming: incomingMessage,
@@ -262,9 +258,7 @@ export function AgentTurn(props: TurnProps) {
     >
       {gap === "top" ? loadMore : null}
       {firstUser ? (
-        <div
-          className={`user-turn ml-12 max-workspace:ml-6 ${active || hasRemaining ? "mb-10" : ""}`}
-        >
+        <div className={`user-turn ${active || hasRemaining ? "mb-10" : ""}`}>
           <MessageBody
             live={props.animateArrivals ?? true}
             message={firstUser}
@@ -1027,7 +1021,7 @@ export function MessageCard({
             {images.length > 0 ? (
               <div
                 data-ui="message-image-attachments"
-                className="message-attachments flex flex-wrap items-start gap-2 message-image-attachments"
+                className={`message-attachments flex flex-wrap items-start gap-2 message-image-attachments ${content.texts.length > 0 ? "mb-3" : ""}`}
               >
                 {images.map((part) => (
                   <ResourceAttachment key={part.id} part={part} />
@@ -1047,9 +1041,7 @@ export function MessageCard({
               <div
                 data-ui="message-attachments"
                 className={`message-attachments flex flex-wrap items-start gap-2 ${
-                  trailingAttachments?.length && (content.texts.length > 0 || images.length > 0)
-                    ? "mt-3"
-                    : ""
+                  content.texts.length > 0 || images.length > 0 ? "mt-3" : ""
                 }`}
               >
                 {bottomAttachments.map((part) => (
@@ -1124,11 +1116,10 @@ export const MessageBody = memo(function MessageBody(
     return () => clearTimeout(timer);
   }, [copiedAt]);
   const copyText = props.copyText ?? messageText(message);
-  const groups = useMemo(() => groupParts(visibleParts(message.parts)), [message.parts]);
+  const groups = groupParts(visibleParts(message.parts));
   const cards = useMemo(() => groupMessageCards(groups), [groups]);
-  const reactions = useMemo(
-    () => message.parts.flatMap((part) => (part.type === "data-reactions" ? part.data.items : [])),
-    [message.parts],
+  const reactions = message.parts.flatMap((part) =>
+    part.type === "data-reactions" ? part.data.items : [],
   );
   const lastContent = cards.findLastIndex((card) => card.kind === "content");
   const identities = useContext(MessageIdentityContext);
@@ -1171,24 +1162,17 @@ export const MessageBody = memo(function MessageBody(
     ],
     [message.parts, props.trailingAttachments],
   );
-  const resources = useMemo(
-    () =>
-      new Map(
-        attachments.map((part) => [
-          `/api/resources/${encodeURIComponent(part.data.resourceId)}`,
-          { resource: part.data, href: resourceUrl(part.data.resourceId) },
-        ]),
-      ),
-    [attachments, resourceUrl],
+  const resources = new Map(
+    attachments.map((part) => [
+      `/api/resources/${encodeURIComponent(part.data.resourceId)}`,
+      { resource: part.data, href: resourceUrl(part.data.resourceId) },
+    ]),
   );
   const previewThreadId = timeline?.threadId ?? displayStream?.threadId;
-  const previewMessage = useMemo(
-    () =>
-      previewThreadId && message.role === "assistant"
-        ? { threadId: previewThreadId, messageId: message.id }
-        : null,
-    [previewThreadId, message.role, message.id],
-  );
+  const previewMessage =
+    previewThreadId && message.role === "assistant"
+      ? { threadId: previewThreadId, messageId: message.id }
+      : null;
   const time =
     message.metadata?.createdAt !== undefined ? (
       <time dateTime={new Date(message.metadata.createdAt).toISOString()}>

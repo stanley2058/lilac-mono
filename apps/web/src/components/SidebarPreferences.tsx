@@ -4,7 +4,7 @@ import { refreshSidebar, sidebarPreferencesOptions } from "../sidebar-queries";
 import { defaultAutoSettleDays } from "../thread-metadata";
 import { useWorkspace } from "../workspace-context";
 import { useNativeOnline } from "../queries";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { OptionSelect } from "./ui/option-select";
 import { ErrorNotice } from "./ui";
 const intervals = [
   { value: 1, label: "1 day" },
@@ -40,26 +40,13 @@ export function SidebarPreferences() {
             Active. Saved to your account across devices.
           </p>
         </div>
-        <Select
-          items={intervals}
+        <OptionSelect
+          label="Auto-settle inactive conversations"
+          options={intervals}
           value={current}
           disabled={!online || update.isPending || !preferences.data}
-          onValueChange={(value) => {
-            const selected = intervals.find((option) => option.value === value);
-            if (selected) update.mutate({ autoSettleDays: selected.value });
-          }}
-        >
-          <SelectTrigger aria-label="Auto-settle inactive conversations">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {intervals.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          onChange={(autoSettleDays) => update.mutate({ autoSettleDays })}
+        />
       </div>
 
       <ErrorNotice message={(update.error ?? preferences.error)?.message} />

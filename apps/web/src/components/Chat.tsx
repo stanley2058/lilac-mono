@@ -61,7 +61,6 @@ import {
 import { QuestionPanel, QuestionWaiting } from "./QuestionReply";
 import { useWorkspace } from "../workspace-context";
 import {
-  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -240,35 +239,24 @@ export function Chat(props: ChatProps) {
     unknownAuthor?: string;
   }>({ id: threadId });
   if (view.id !== threadId) setView({ id: threadId });
-  const updateView = useCallback(
-    (patch: Partial<Omit<typeof view, "id">>) => {
-      setView((current) => {
-        if (current.id !== threadId) return current;
-        if (
-          Object.entries(patch).every(
-            ([key, value]) => current[key as keyof typeof current] === value,
-          )
+  const updateView = (patch: Partial<Omit<typeof view, "id">>) => {
+    setView((current) => {
+      if (current.id !== threadId) return current;
+      if (
+        Object.entries(patch).every(
+          ([key, value]) => current[key as keyof typeof current] === value,
         )
-          return current;
-        return { ...current, ...patch };
-      });
-    },
-    [threadId],
-  );
-  const setError = useCallback((error?: string) => updateView({ error }), [updateView]);
-  const setHistoryError = useCallback(
-    (historyError?: string) => updateView({ historyError }),
-    [updateView],
-  );
-  const setRewindTarget = useCallback(
-    (rewindTarget?: string) => updateView({ rewindTarget, rewindRejected: undefined }),
-    [updateView],
-  );
+      )
+        return current;
+      return { ...current, ...patch };
+    });
+  };
+  const setError = (error?: string) => updateView({ error });
+  const setHistoryError = (historyError?: string) => updateView({ historyError });
+  const setRewindTarget = (rewindTarget?: string) =>
+    updateView({ rewindTarget, rewindRejected: undefined });
   const setRewinding = (rewinding: boolean) => updateView({ rewinding });
-  const setLatestVisible = useCallback(
-    (latestVisible: boolean) => updateView({ latestVisible }),
-    [updateView],
-  );
+  const setLatestVisible = (latestVisible: boolean) => updateView({ latestVisible });
   const {
     error,
     historyError,
@@ -305,11 +293,8 @@ export function Chat(props: ChatProps) {
   const commitPending = (update: (entries: PendingInput[]) => PendingInput[]) =>
     props.onPending(threadId, update);
   const store = client.thread(threadId);
-  const subscribeHistory = useCallback(
-    (listener: () => void) => store.subscribe(listener),
-    [store],
-  );
-  const historySnapshot = useCallback(() => store.checkpoint?.historyGeneration, [store]);
+  const subscribeHistory = (listener: () => void) => store.subscribe(listener);
+  const historySnapshot = () => store.checkpoint?.historyGeneration;
   const historyGeneration = useSyncExternalStore(
     subscribeHistory,
     historySnapshot,
@@ -320,10 +305,10 @@ export function Chat(props: ChatProps) {
   const sendingEntry = localThread?.sending
     ? localThread.creation?.entry
     : pendingEntries.find((entry) => entry.state === "preparing" || entry.state === "accepted");
-  const activeTurnSnapshot = useCallback(() => {
+  const activeTurnSnapshot = () => {
     const slot = store.at(store.size - 1);
     return slot?.kind === "ready" && (slot.state === "pending" || slot.state === "running");
-  }, [store]);
+  };
   const activeTurn = useSyncExternalStore(subscribeHistory, activeTurnSnapshot, activeTurnSnapshot);
   const serverActive = !!thread?.activeRunId || activeTurn;
   const active = serverActive || !!sendingEntry;
@@ -338,10 +323,7 @@ export function Chat(props: ChatProps) {
     ...participantOptions(client, threadId),
     enabled: online && !local,
   });
-  const setUnknownAuthor = useCallback(
-    (unknownAuthor: string) => updateView({ unknownAuthor }),
-    [updateView],
-  );
+  const setUnknownAuthor = (unknownAuthor: string) => updateView({ unknownAuthor });
   useEffect(() => {
     if (!local && unknownAuthor)
       void queries.invalidateQueries({ queryKey: ["participants", threadId] });
@@ -395,26 +377,17 @@ export function Chat(props: ChatProps) {
   // A steer or a prompt with a turn already shows in the timeline. The rest wait after the last
   // turn, such as a prompt held behind an earlier input that is still uploading.
   const queuedWithoutTurn = queuedItems.filter((entry) => entry.mode !== "steer" && !entry.turnId);
-  const subscribe = useCallback(
-    (listener: () => void) => pool.subscribe(threadId, listener),
-    [pool, threadId],
-  );
-  const snapshot = useCallback(() => pool.get(threadId), [pool, threadId]);
+  const subscribe = (listener: () => void) => pool.subscribe(threadId, listener);
+  const snapshot = () => pool.get(threadId);
   const uploads = useSyncExternalStore(subscribe, snapshot, snapshot);
-  const uploadProgress = useMemo(() => ({ pool, threadId }), [pool, threadId]);
-  const pendingAttachments = useMemo(
-    () =>
-      sendingEntry?.submission.attachments.map(
-        (attachment) => uploads.find((upload) => upload.key === attachment.key) ?? attachment,
-      ) ?? [],
-    [sendingEntry, uploads],
-  );
-  const messageResourceUrl = useCallback(
-    (id: string) =>
-      pendingAttachments.find((attachment) => (attachment.resourceId ?? attachment.key) === id)
-        ?.preview ?? resourceUrl(id),
-    [pendingAttachments, resourceUrl],
-  );
+  const uploadProgress = { pool, threadId };
+  const pendingAttachments =
+    sendingEntry?.submission.attachments.map(
+      (attachment) => uploads.find((upload) => upload.key === attachment.key) ?? attachment,
+    ) ?? [];
+  const messageResourceUrl = (id: string) =>
+    pendingAttachments.find((attachment) => (attachment.resourceId ?? attachment.key) === id)
+      ?.preview ?? resourceUrl(id);
   const pendingTurn = useMemo<ReadyTurnSlot | undefined>(() => {
     if (!sendingEntry || (!sendingEntry.optimisticSlotIds && serverActive)) return;
     return pendingTurnSlot(sendingEntry, pendingAttachments, store.size, scope.principalId);
@@ -442,28 +415,22 @@ export function Chat(props: ChatProps) {
   useEffect(() => {
     if (!editable) setRewindTarget(undefined);
   }, [editable]);
-  const recoveryUpload = useCallback(
-    (resourceId: string, file: File, onProgress: (fraction: number) => void) =>
-      upload(resourceId, file, onProgress, pool.signal),
-    [upload, pool],
-  );
+  const recoveryUpload = (resourceId: string, file: File, onProgress: (fraction: number) => void) =>
+    upload(resourceId, file, onProgress, pool.signal);
   const attachments = useMemo(
     () =>
       localThread?.attachments ??
       draftAttachments(draft.attachments, draft.attachmentReferences, uploads),
     [localThread?.attachments, uploads, draft.attachments, draft.attachmentReferences],
   );
-  const attachmentAvailable = useCallback(
-    (item: Attachment) =>
-      pool.isPublished(item.resourceId) ||
-      canUseStagedUpload(
-        attachmentStaging(item),
-        threadId,
-        store.checkpoint?.historyGeneration ?? historyGeneration,
-      ),
-    [historyGeneration, pool, store, threadId],
-  );
-  const refreshQueue = useCallback(() => refreshQueueQuery(queries, threadId), [queries, threadId]);
+  const attachmentAvailable = (item: Attachment) =>
+    pool.isPublished(item.resourceId) ||
+    canUseStagedUpload(
+      attachmentStaging(item),
+      threadId,
+      store.checkpoint?.historyGeneration ?? historyGeneration,
+    );
+  const refreshQueue = () => refreshQueueQuery(queries, threadId);
   useEffect(() => {
     if (queueQuery.error && client.connectionState === "online") setError(queueQuery.error.message);
   }, [client, queueQuery.error]);
@@ -889,34 +856,32 @@ export function Chat(props: ChatProps) {
     updateView({ rewindTarget: undefined, rewindRejected: undefined });
   });
 
-  const onAction = useCallback(
-    (messageId: string, part: Extract<DisplayPart, { type: "data-actions" }>, actionId: string) => {
-      if (!client.rpc) return;
-      void attempt(
-        () =>
-          client.rpc!.actions.invoke({
-            threadId: threadId,
-            messageId,
-            actionId,
-            requestId: part.data.requestId,
-            revision: part.data.revision,
-            commandId: crypto.randomUUID(),
-          }),
-        setError,
-      );
-    },
-    [client, threadId, setError],
-  );
-  const onReaction = useCallback(
-    (messageId: string, emoji: string, enabled: boolean) => {
-      if (!client.rpc) return;
-      void attempt(
-        () => client.rpc!.reactions.set({ threadId: threadId, messageId, emoji, active: enabled }),
-        setError,
-      );
-    },
-    [client, threadId, setError],
-  );
+  const onAction = (
+    messageId: string,
+    part: Extract<DisplayPart, { type: "data-actions" }>,
+    actionId: string,
+  ) => {
+    if (!client.rpc) return;
+    void attempt(
+      () =>
+        client.rpc!.actions.invoke({
+          threadId: threadId,
+          messageId,
+          actionId,
+          requestId: part.data.requestId,
+          revision: part.data.revision,
+          commandId: crypto.randomUUID(),
+        }),
+      setError,
+    );
+  };
+  const onReaction = (messageId: string, emoji: string, enabled: boolean) => {
+    if (!client.rpc) return;
+    void attempt(
+      () => client.rpc!.reactions.set({ threadId: threadId, messageId, emoji, active: enabled }),
+      setError,
+    );
+  };
   const updateProgress = (messageId: string, change: ProgressChange) =>
     questionReplyStore.getState().update(replyProgressKey(threadId, messageId), change);
   const loadDraft = async (key: string) =>
@@ -1059,50 +1024,42 @@ export function Chat(props: ChatProps) {
   const questionExit = useEventCallback(() => {
     if (replyMessageId) chooseReply(replyMessageId, false);
   });
-  const questionDismiss = useCallback(
-    async (question: NativeQuestion) => {
-      const rpc = client.rpc;
-      const target = questionReplyTarget(question);
-      if (!rpc) return "Connection unavailable";
-      if (!target) return "This question can't be dismissed";
-      let failure: string | undefined;
-      await attempt(
-        () =>
-          rpc.questions.dismiss({
-            threadId,
-            messageId: target.messageId,
-            historyGeneration: question.historyGeneration,
-            token: target.token,
-          }),
-        (message) => {
-          failure = message;
-          if (isConnectionFailure(message)) void client.checkConnection();
-        },
-      );
-      return failure;
-    },
-    [client, threadId],
-  );
+  const questionDismiss = async (question: NativeQuestion) => {
+    const rpc = client.rpc;
+    const target = questionReplyTarget(question);
+    if (!rpc) return "Connection unavailable";
+    if (!target) return "This question can't be dismissed";
+    let failure: string | undefined;
+    await attempt(
+      () =>
+        rpc.questions.dismiss({
+          threadId,
+          messageId: target.messageId,
+          historyGeneration: question.historyGeneration,
+          token: target.token,
+        }),
+      (message) => {
+        failure = message;
+        if (isConnectionFailure(message)) void client.checkConnection();
+      },
+    );
+    return failure;
+  };
   const dismissReply = useEventCallback(() =>
     replyQuestion ? questionDismiss(replyQuestion) : Promise.resolve(undefined),
   );
-  const questionServices: QuestionServices = { onReply: questionReply, onDismiss: questionDismiss };
+  const questionServices: QuestionServices = { onReply: questionReply };
   const replyView: QuestionReplyView = { messageId: replyMessageId };
   const replyReady = replyChosen !== undefined;
   const replyCount = replyPrompt ? replyPrompts.length : 0;
-  // The composer is memoized, so typing and streaming must not hand it a new object each render.
-  const composerAnswer = useMemo(
-    () =>
-      replyCount
-        ? {
-            label: answerLabel(replyLast, replyCount),
-            last: replyLast,
-            ready: replyReady,
-            onAdvance: questionAdvance,
-          }
-        : undefined,
-    [replyCount, replyLast, replyReady, questionAdvance],
-  );
+  const composerAnswer = replyCount
+    ? {
+        label: answerLabel(replyLast, replyCount),
+        last: replyLast,
+        ready: replyReady,
+        onAdvance: questionAdvance,
+      }
+    : undefined;
   const composerSkills = useEventCallback((skillIds: string[]) =>
     commitDraft({ ...getDraft(), skillIds }),
   );

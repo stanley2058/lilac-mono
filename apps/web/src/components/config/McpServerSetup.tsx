@@ -22,8 +22,9 @@ import { Button, buttonVariants } from "../ui/button";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { LoadingSpinner } from "../ui/loading-spinner";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { IconButton } from "../ui";
+import { OptionSelect, type SelectOption } from "../ui/option-select";
+import { attempt, IconButton } from "../ui";
+import { toast } from "../ui/toast";
 import {
   accessErrors,
   connectionErrors,
@@ -694,7 +695,12 @@ function secretPreview(secret: SecretDraft): string {
 }
 
 function CallbackUrl({ url }: { url: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copiedAt, setCopiedAt] = useState(0);
+  useEffect(() => {
+    if (!copiedAt) return;
+    const timer = setTimeout(() => setCopiedAt(0), 2000);
+    return () => clearTimeout(timer);
+  }, [copiedAt]);
   return (
     <Field label="Redirect URL" hint="Add this URL to your OAuth app">
       <TextInput
@@ -707,11 +713,19 @@ function CallbackUrl({ url }: { url: string }) {
           <InputGroupAddon className="pr-1">
             <IconButton
               label="Copy redirect URL"
-              tooltip={copied ? "Copied" : "Copy"}
+              tooltip={copiedAt ? "Copied" : "Copy"}
               className="size-6"
-              onClick={() => void navigator.clipboard.writeText(url).then(() => setCopied(true))}
+              onClick={() =>
+                void attempt(
+                  async () => {
+                    await navigator.clipboard.writeText(url);
+                    setCopiedAt(Date.now());
+                  },
+                  () => toast.add({ title: "Copy unavailable", type: "error" }),
+                )
+              }
             >
-              {copied ? <Check /> : <Copy />}
+              {copiedAt ? <Check /> : <Copy />}
             </IconButton>
           </InputGroupAddon>
         }
@@ -720,7 +734,7 @@ function CallbackUrl({ url }: { url: string }) {
   );
 }
 
-const SOURCES: readonly { value: SecretSource; label: string }[] = [
+const SOURCES: readonly SelectOption<SecretSource>[] = [
   { value: "text", label: "Paste" },
   { value: "env", label: "Env variable" },
   { value: "file", label: "File" },
@@ -750,24 +764,13 @@ function SecretInput({
   return (
     <div className="grid gap-1">
       <div className="flex min-w-0 items-center gap-1.5">
-        <Select
-          items={SOURCES}
+        <OptionSelect
+          label={`${label} source`}
+          className="w-32 flex-none"
+          options={SOURCES}
           value={value.source}
-          onValueChange={(source) => {
-            if (source) onChange({ source, value: "" });
-          }}
-        >
-          <SelectTrigger aria-label={`${label} source`} className="w-32 flex-none">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {SOURCES.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          onChange={(source) => onChange({ source, value: "" })}
+        />
         <div className="min-w-0 flex-1">
           <TextInput
             label={text ? label : `${label} ${value.source === "env" ? "variable" : "file"}`}
@@ -940,15 +943,16 @@ function ConnectStep({
   onOpened: () => void;
   onRetrySignIn: () => void;
 }) {
+  const saved = view.kind === "saving" ? "Saving" : "Saved";
   const savedState = view.kind === "saving" ? "active" : "done";
   const failedSave = view.kind === "failed" && view.stage === "save";
+  const saveLabel = failedSave ? "Could not save" : saved;
   return (
     <ol className="grid gap-3 py-1" aria-live="polite">
       {showSave ? (
         <ProgressLine state={failedSave ? "failed" : savedState}>
           <span>
-            {view.kind === "saving" ? "Saving" : "Saved"}{" "}
-            <span className="font-mono text-xs">{serverId}</span> to mcp-config.yaml
+            {saveLabel} <span className="font-mono text-xs">{serverId}</span> to mcp-config.yaml
           </span>
           {failedSave ? <ErrorText message={view.message} /> : null}
         </ProgressLine>

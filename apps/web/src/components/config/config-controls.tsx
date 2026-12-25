@@ -19,7 +19,7 @@ import {
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import { OptionSelect, type SelectOption } from "../ui/option-select";
 import { Button } from "../ui/button";
 import {
   DropdownMenu,
@@ -34,6 +34,7 @@ import {
   fieldInfo,
   formatConfigValue,
   previewDelayPair,
+  UNSET,
   type FieldInfo,
 } from "../../config-ui/field-model";
 import { configSchema } from "../../config-ui/schemas";
@@ -165,38 +166,27 @@ export function choiceLabel(entry: FieldEntry<string>, value: ConfigValue): stri
   return entry.options?.[choiceKey(value)] ?? formatConfigValue(value);
 }
 
+function choiceOptions(entry: FieldEntry<string>, choices: readonly ConfigValue[]): SelectOption[] {
+  return choices.map((value) => ({ value: choiceKey(value), label: choiceLabel(entry, value) }));
+}
+
 export function ChoiceControl(props: ControlProps) {
   const { field, entry } = props;
   const current = field.value ?? field.defaultValue;
-  const items = field.info.choices.map((value) => ({
-    value: choiceKey(value),
-    label: choiceLabel(entry, value),
-  }));
   return (
-    <Select
-      items={items}
+    <OptionSelect
+      id={props.id}
+      label={props.label}
+      className={cn("min-w-36", field.value === undefined && "text-muted-foreground")}
+      options={choiceOptions(entry, field.info.choices)}
       value={current === undefined ? null : choiceKey(current)}
+      placeholder="Not set"
       disabled={field.disabled}
-      onValueChange={(key) => {
+      onChange={(key) => {
         const value = field.info.choices.find((choice) => choiceKey(choice) === key);
         if (value !== undefined) report(props, field.commit(value));
       }}
-    >
-      <SelectTrigger
-        id={props.id}
-        aria-label={props.label}
-        className={cn("min-w-36", field.value === undefined && "text-muted-foreground")}
-      >
-        <SelectValue placeholder="Not set" />
-      </SelectTrigger>
-      <SelectContent>
-        {items.map((item) => (
-          <SelectItem key={item.value} value={item.value}>
-            {item.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    />
   );
 }
 
@@ -755,43 +745,28 @@ export function ListControl(props: ControlProps) {
   );
 }
 
+const STATS_VALUES = { off: false, on: true, verbose: { verbose: true } } as const;
+
 export function StatsControl(props: ControlProps) {
   const { field } = props;
   const current = field.value ?? field.defaultValue ?? false;
-  let selected = "off";
+  let selected: keyof typeof STATS_VALUES = "off";
   if (current === true) selected = "on";
   if (isConfigObject(current) && current.verbose === true) selected = "verbose";
   return (
-    <Select
-      items={[
+    <OptionSelect
+      id={props.id}
+      label={props.label}
+      className={cn("min-w-36", field.value === undefined && "text-muted-foreground")}
+      options={[
         { value: "off", label: "Off" },
         { value: "on", label: "On" },
         { value: "verbose", label: "Verbose" },
       ]}
       value={selected}
       disabled={field.disabled}
-      onValueChange={(next) => {
-        const values: Record<string, ConfigValue> = {
-          off: false,
-          on: true,
-          verbose: { verbose: true },
-        };
-        report(props, field.commit(values[String(next)] ?? false));
-      }}
-    >
-      <SelectTrigger
-        id={props.id}
-        aria-label={props.label}
-        className={cn("min-w-36", field.value === undefined && "text-muted-foreground")}
-      >
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="off">Off</SelectItem>
-        <SelectItem value="on">On</SelectItem>
-        <SelectItem value="verbose">Verbose</SelectItem>
-      </SelectContent>
-    </Select>
+      onChange={(next) => report(props, field.commit(STATS_VALUES[next]))}
+    />
   );
 }
 
@@ -856,21 +831,20 @@ export function DiscriminatorControl(props: ControlProps) {
     : [];
   const choices = members.map((node) => node.properties?.[key]?.const ?? null);
   const current = isConfigObject(parent) ? parent[key] : undefined;
-  const UNSET = "__unset__";
   const unsetValue = entry.unsetLabel ? UNSET : null;
-  const items = [
-    ...(entry.unsetLabel ? [{ value: UNSET, label: entry.unsetLabel }] : []),
-    ...choices.map((value) => ({
-      value: choiceKey(value),
-      label: choiceLabel(entry, value),
-    })),
-  ];
   return (
-    <Select
-      items={items}
+    <OptionSelect
+      id={props.id}
+      label={props.label}
+      className={cn("min-w-40", current === undefined && "text-muted-foreground")}
+      options={[
+        ...(entry.unsetLabel ? [{ value: UNSET, label: entry.unsetLabel }] : []),
+        ...choiceOptions(entry, choices),
+      ]}
       value={current === undefined ? unsetValue : choiceKey(current)}
+      placeholder="Choose"
       disabled={field.disabled}
-      onValueChange={(next) => {
+      onChange={(next) => {
         if (next === UNSET) return report(props, field.apply([{ op: "unset", path: parentPath }]));
         const value = choices.find((choice) => choiceKey(choice) === next);
         if (value === undefined || !parentNode) return;
@@ -888,22 +862,7 @@ export function DiscriminatorControl(props: ControlProps) {
           field.apply([{ op: "set", path: parentPath, value: { [key]: value, ...kept } }]),
         );
       }}
-    >
-      <SelectTrigger
-        id={props.id}
-        aria-label={props.label}
-        className={cn("min-w-40", current === undefined && "text-muted-foreground")}
-      >
-        <SelectValue placeholder="Choose" />
-      </SelectTrigger>
-      <SelectContent>
-        {items.map((item) => (
-          <SelectItem key={item.value} value={item.value}>
-            {item.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    />
   );
 }
 
@@ -969,28 +928,19 @@ export function ValueSourceEditor({
   return (
     <div className="grid min-w-0 flex-1 gap-1.5">
       <div className="flex min-w-0 items-center gap-1.5">
-        <Select
-          items={VALUE_SOURCE_MODES}
+        <OptionSelect
+          label={`${label} source`}
+          className="w-32 flex-none"
+          options={VALUE_SOURCE_MODES}
           value={mode}
           disabled={disabled}
-          onValueChange={(next) => {
+          onChange={(next) => {
             if (next === mode) return;
             if (next === "text") onChange("");
             else if (next === "file") onChange({ file: "" });
             else onChange({ env: "" });
           }}
-        >
-          <SelectTrigger aria-label={`${label} source`} className="w-32 flex-none">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {VALUE_SOURCE_MODES.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        />
         {mode === "text" ? (
           <CommitInput
             id={id}
@@ -1229,28 +1179,14 @@ function MapValue({
     );
   if (info && info.choices.length > 0)
     return (
-      <Select
-        items={info.choices.map((choice) => ({
-          value: choiceKey(choice),
-          label: choiceLabel(entry, choice),
-        }))}
+      <OptionSelect
+        label={label}
+        className="min-w-32"
+        options={choiceOptions(entry, info.choices)}
         value={value === undefined ? null : choiceKey(value)}
         disabled={disabled}
-        onValueChange={(next) =>
-          onChange(info.choices.find((choice) => choiceKey(choice) === next))
-        }
-      >
-        <SelectTrigger aria-label={label} className="min-w-32">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {info.choices.map((choice) => (
-            <SelectItem key={choiceKey(choice)} value={choiceKey(choice)}>
-              {choiceLabel(entry, choice)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        onChange={(next) => onChange(info.choices.find((choice) => choiceKey(choice) === next))}
+      />
     );
   return (
     <CommitInput
@@ -1269,18 +1205,21 @@ export function McpAuthControl(props: ControlProps) {
   const { field } = props;
   const auth = isConfigObject(field.value) ? field.value : undefined;
   const client = auth && isConfigObject(auth.client) ? auth.client : undefined;
-  let mode = "none";
+  let mode: "none" | "dynamic" | "static" = "none";
   if (auth) mode = client?.type === "static" ? "static" : "dynamic";
   return (
-    <Select
-      items={[
+    <OptionSelect
+      id={props.id}
+      label={props.label}
+      className={cn("min-w-44", field.value === undefined && "text-muted-foreground")}
+      options={[
         { value: "none", label: "None" },
         { value: "dynamic", label: "OAuth" },
         { value: "static", label: "OAuth with client ID" },
       ]}
       value={mode}
       disabled={field.disabled}
-      onValueChange={(next) => {
+      onChange={(next) => {
         if (next === mode) return;
         if (next === "none") return report(props, field.commit(undefined));
         const value: Record<string, ConfigValue> = {
@@ -1291,19 +1230,6 @@ export function McpAuthControl(props: ControlProps) {
         if (auth?.scopes !== undefined) value.scopes = auth.scopes;
         report(props, field.commit(value));
       }}
-    >
-      <SelectTrigger
-        id={props.id}
-        aria-label={props.label}
-        className={cn("min-w-44", field.value === undefined && "text-muted-foreground")}
-      >
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="none">None</SelectItem>
-        <SelectItem value="dynamic">OAuth</SelectItem>
-        <SelectItem value="static">OAuth with client ID</SelectItem>
-      </SelectContent>
-    </Select>
+    />
   );
 }

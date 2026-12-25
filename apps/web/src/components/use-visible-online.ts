@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import type { NativeClient } from "@stanley2058/lilac-client";
 import { useNativeOnline } from "../queries";
 
@@ -9,7 +9,7 @@ import { useNativeOnline } from "../queries";
 export function useVisibleOnline(client: NativeClient | undefined) {
   const online = useNativeOnline(client);
   const [visible, setVisible] = useState(false);
-  const ref = useCallback((element: HTMLElement | null) => {
+  const ref = (element: HTMLElement | null) => {
     if (!element) return;
     const observer = new IntersectionObserver(
       (entries) => setVisible(entries.at(-1)!.isIntersecting),
@@ -17,6 +17,6 @@ export function useVisibleOnline(client: NativeClient | undefined) {
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  };
   return { ref, enabled: visible && online };
 }

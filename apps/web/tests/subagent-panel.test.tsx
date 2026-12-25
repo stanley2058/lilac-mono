@@ -1,4 +1,3 @@
-import { mergeSubagentTranscript, type SubagentTranscriptPage } from "../src/queries";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { agentWorkStages, demoSubagents, demoSubagentTranscript } from "../src/agent-work-fixtures";
@@ -77,34 +76,22 @@ test("shared panel shows agent status and production messages without editing co
   expect(empty).toContain("No subagents yet");
 });
 
-test("live refresh retains loaded tail messages and catches up without gaps after reopening", () => {
-  const page = (offset: number, end: number, total = end): SubagentTranscriptPage => ({
-    agent: agents[0]!,
-    offset,
-    total,
-    unavailable: false,
-    nextBefore: offset || undefined,
-    messages: Array.from({ length: end - offset }, (_, i) => ({
-      id: `message_${offset + i}`,
-      role: "assistant",
-      parts: [{ type: "text", text: String(offset + i) }],
-    })),
-  });
-  const initial = page(80, 100);
-  const update = mergeSubagentTranscript(initial, page(80, 120, 150));
-  expect(update.messages).toHaveLength(40);
-  expect(update.offset).toBe(80);
-  expect(update.nextBefore).toBe(80);
-  const caughtUp = mergeSubagentTranscript(update, page(100, 140, 150));
-  const complete = mergeSubagentTranscript(caughtUp, page(120, 150));
-  expect(complete.messages.map((message) => message.id)).toEqual(
-    page(80, 150).messages.map((message) => message.id),
-  );
-  const older = page(60, 80).messages;
-  expect([...older, ...complete.messages]).toHaveLength(90);
-  expect(complete.total).toBe(150);
-  const reset = mergeSubagentTranscript(complete, page(10, 30));
-  expect(reset).toEqual(page(10, 30));
+test("only a running agent waits for its first message", () => {
+  const render = (state: "running" | "canceled", error?: string) =>
+    renderToStaticMarkup(
+      <SubagentPanelView
+        items={agents}
+        selected={{ ...agents[0]!, state }}
+        error={error}
+        {...actions}
+      />,
+    );
+  expect(render("running")).toContain("Waiting for the first message…");
+  expect(render("canceled")).not.toContain("Waiting for the first message…");
+  expect(render("canceled")).toContain("No messages");
+  const failed = render("running", "Transcript is unavailable");
+  expect(failed).toContain("Transcript is unavailable");
+  expect(failed).not.toContain("Waiting for the first message…");
 });
 
 test("nested agents take a color apart from their parent", () => {
