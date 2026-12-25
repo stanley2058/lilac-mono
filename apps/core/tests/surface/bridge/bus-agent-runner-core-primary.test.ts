@@ -603,39 +603,17 @@ function claudeRun(input: {
     resultSessionId: start.sessionId,
     contextTokens: input.contextTokens(),
     contextMaxTokens: 4_000,
-    requestedModel: options.modelId,
-    initializedModel: options.modelId,
-    requestedReasoning: options.reasoning ?? null,
-    providerWarnings: [],
-    invoked: true,
     requiredObservabilityError: null,
-    callbackError: null,
   });
-  const source =
-    start.mode === "fork"
-      ? {
-          sessionId: start.baseSessionId,
-          cwd: options.cwd,
-          lastModified: start.expectedSourceLastModified,
-        }
-      : null;
   return {
     agentModel: model,
     executeCall: executeAiSdkModelCall,
     continuationModel: model,
     createUtilityModelResult: () => Result.ok(model),
-    createUtilityModel: () => model,
     control: {
       inject: () => false,
-      interrupt: async () => false,
-      async interruptResult() {
-        return Result.ok(await this.interrupt());
-      },
-      clear: () => {},
-      clearResult() {
-        this.clear();
-        return Result.ok();
-      },
+      interruptResult: async () => Result.ok(false),
+      clearResult: () => Result.ok(),
     },
     nativeSession: {
       getObservation: observation,
@@ -643,10 +621,9 @@ function claudeRun(input: {
         input.beforeObservation?.();
         return observation();
       },
-      recordWarning: () => {},
-      finalize: async () => {
+      finalizeResult: async () => {
         await input.beforeFinalize?.();
-        return {
+        return Result.ok({
           status: "promotable",
           issues: [],
           observations: observation(),
@@ -655,12 +632,7 @@ function claudeRun(input: {
             cwd: options.cwd,
             lastModified: 1_000 + input.runIndex,
           },
-          sourcePreflight: source,
-          sourceFinal: source,
-        };
-      },
-      async finalizeResult() {
-        return Result.ok(await this.finalize());
+        });
       },
     },
     dispose: async () => {},
@@ -1528,9 +1500,8 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
 });
 
 describe("Core-primary local compaction replacement", () => {
-  it("falls back from an owned utility-model failure without calling the throwing adapter", () => {
+  it("falls back from an owned utility-model failure", () => {
     const fallbackModel = new MockLanguageModelV4({ modelId: "fallback" });
-    let compatibilityCalls = 0;
     const reported: ClaudeCodeRunExternalFailure[] = [];
     const failure = new ClaudeCodeRunExternalFailure({
       operation: "Claude utility model construction",
@@ -1539,10 +1510,6 @@ describe("Core-primary local compaction replacement", () => {
     });
     const run = {
       createUtilityModelResult: () => Result.err(failure),
-      createUtilityModel: () => {
-        compatibilityCalls += 1;
-        throw failure;
-      },
     };
 
     const model = resolveCoreClaudeCompactionSummaryModel({
@@ -1553,7 +1520,6 @@ describe("Core-primary local compaction replacement", () => {
 
     expect(model).toBe(fallbackModel);
     expect(reported).toEqual([failure]);
-    expect(compatibilityCalls).toBe(0);
   });
 
   it.each([0, 2])(
@@ -1691,13 +1657,7 @@ describe("Core-primary local compaction replacement", () => {
         resultSessionId: null,
         contextTokens: null,
         contextMaxTokens: null,
-        requestedModel: "sonnet",
-        initializedModel: null,
-        requestedReasoning: null,
-        providerWarnings: [],
-        invoked: false,
         requiredObservabilityError: null,
-        callbackError: null,
       };
       const runtime = createCorePrimaryClaudeRuntime({
         store,
@@ -1716,18 +1676,10 @@ describe("Core-primary local compaction replacement", () => {
             executeCall: executeAiSdkModelCall,
             continuationModel: mainModel,
             createUtilityModelResult: () => Result.ok(summaryModel),
-            createUtilityModel: () => summaryModel,
             control: {
               inject: () => false,
-              interrupt: async () => false,
-              async interruptResult() {
-                return Result.ok(await this.interrupt());
-              },
-              clear: () => {},
-              clearResult() {
-                this.clear();
-                return Result.ok();
-              },
+              interruptResult: async () => Result.ok(false),
+              clearResult: () => Result.ok(),
             },
             nativeSession: {
               getObservation: () => ({
@@ -1735,26 +1687,20 @@ describe("Core-primary local compaction replacement", () => {
                 requestedSessionId: start.mode === "ephemeral" ? null : start.sessionId,
                 initSessionId: start.mode === "ephemeral" ? null : start.sessionId,
                 resultSessionId: start.mode === "ephemeral" ? null : start.sessionId,
-                invoked: true,
               }),
               waitForObservation: async () => observation,
-              recordWarning: () => {},
-              finalize: async () => ({
-                status: "unpromotable" as const,
-                issues: [
-                  {
-                    code: "candidate-missing" as const,
-                    message: "not finalized in this test",
-                  },
-                ],
-                observations: observation,
-                candidate: null,
-                sourcePreflight: null,
-                sourceFinal: null,
-              }),
-              async finalizeResult() {
-                return Result.ok(await this.finalize());
-              },
+              finalizeResult: async () =>
+                Result.ok({
+                  status: "unpromotable" as const,
+                  issues: [
+                    {
+                      code: "candidate-missing" as const,
+                      message: "not finalized in this test",
+                    },
+                  ],
+                  observations: observation,
+                  candidate: null,
+                }),
             },
             dispose: async () => {
               if (start.mode !== "ephemeral") disposedSessionIds.push(start.sessionId);

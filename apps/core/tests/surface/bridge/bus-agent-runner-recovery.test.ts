@@ -1971,13 +1971,7 @@ describe("durable accepted runner recovery", () => {
           resultSessionId: start.sessionId,
           contextTokens: 100,
           contextMaxTokens: 4_000,
-          requestedModel: options.modelId,
-          initializedModel: options.modelId,
-          requestedReasoning: options.reasoning ?? null,
-          providerWarnings: [],
-          invoked: true,
           requiredObservabilityError: null,
-          callbackError: null,
         };
         const model = new MockLanguageModelV4({
           modelId: options.modelId,
@@ -1991,38 +1985,25 @@ describe("durable accepted runner recovery", () => {
           executeCall: executeAiSdkModelCall,
           continuationModel: model,
           createUtilityModelResult: () => Result.ok(model),
-          createUtilityModel: () => model,
           control: {
             inject: () => false,
-            interrupt: async () => false,
-            async interruptResult() {
-              return Result.ok(await this.interrupt());
-            },
-            clear: () => {},
-            clearResult() {
-              this.clear();
-              return Result.ok();
-            },
+            interruptResult: async () => Result.ok(false),
+            clearResult: () => Result.ok(),
           },
           nativeSession: {
             getObservation: () => observation,
             waitForObservation: async () => observation,
-            recordWarning: () => {},
-            finalize: async () => ({
-              status: "promotable" as const,
-              issues: [] as const,
-              observations: observation,
-              candidate: {
-                sessionId: start.sessionId,
-                cwd: options.cwd,
-                lastModified: 1,
-              },
-              sourcePreflight: null,
-              sourceFinal: null,
-            }),
-            async finalizeResult() {
-              return Result.ok(await this.finalize());
-            },
+            finalizeResult: async () =>
+              Result.ok({
+                status: "promotable" as const,
+                issues: [] as const,
+                observations: observation,
+                candidate: {
+                  sessionId: start.sessionId,
+                  cwd: options.cwd,
+                  lastModified: 1,
+                },
+              }),
           },
           dispose: async () => {},
           disposeResult: async () => Result.ok(),

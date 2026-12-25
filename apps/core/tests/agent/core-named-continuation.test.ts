@@ -101,52 +101,27 @@ function fakeMaterializedRun(
     resultSessionId: start.sessionId,
     contextTokens: 120,
     contextMaxTokens: 1_000,
-    requestedModel: modelId,
-    initializedModel: modelId,
-    requestedReasoning: "high",
-    providerWarnings: [],
-    invoked: true,
     requiredObservabilityError: null,
-    callbackError: null,
   };
   return {
     agentModel: model,
     continuationModel: model,
     createUtilityModelResult: () => Result.ok(model),
-    createUtilityModel: () => model,
     control: {
       inject: () => false,
-      interrupt: async () => false,
-      async interruptResult() {
-        return Result.ok(await this.interrupt());
-      },
-      clear: () => {},
-      clearResult() {
-        this.clear();
-        return Result.ok();
-      },
+      interruptResult: async () => Result.ok(false),
+      clearResult: () => Result.ok(),
     },
     nativeSession: {
       getObservation: () => observation,
       waitForObservation: async () => observation,
-      recordWarning: () => {},
-      finalize: async () => ({
-        status: "promotable",
-        issues: [],
-        observations: observation,
-        candidate: { sessionId: start.sessionId, cwd: "/workspace", lastModified: 100 },
-        sourcePreflight:
-          start.mode === "fork"
-            ? { sessionId: start.baseSessionId, cwd: "/workspace", lastModified: 50 }
-            : null,
-        sourceFinal:
-          start.mode === "fork"
-            ? { sessionId: start.baseSessionId, cwd: "/workspace", lastModified: 50 }
-            : null,
-      }),
-      async finalizeResult() {
-        return Result.ok(await this.finalize());
-      },
+      finalizeResult: async () =>
+        Result.ok({
+          status: "promotable",
+          issues: [],
+          observations: observation,
+          candidate: { sessionId: start.sessionId, cwd: "/workspace", lastModified: 100 },
+        }),
     },
     dispose: async () => {},
     async disposeResult() {
@@ -612,14 +587,10 @@ describe("Core named Claude continuation", () => {
           nativeSession: {
             getObservation: lifecycle.getObservation,
             waitForObservation: lifecycle.waitForObservation,
-            recordWarning: lifecycle.recordWarning,
-            finalize: async () => {
+            finalizeResult: async () => {
               finalizationStarted.resolve();
               await releaseFinalization.promise;
-              return await lifecycle.finalize();
-            },
-            async finalizeResult() {
-              return Result.ok(await this.finalize());
+              return await lifecycle.finalizeResult();
             },
           },
         };
@@ -861,8 +832,6 @@ describe("Core named Claude continuation", () => {
           nativeSession: {
             getObservation: () => observation,
             waitForObservation: async () => observation,
-            recordWarning: lifecycle.recordWarning,
-            finalize: lifecycle.finalize,
             finalizeResult: lifecycle.finalizeResult,
           },
         };

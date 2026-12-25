@@ -58,7 +58,6 @@ function fixture(options: { immediateDelivery?: boolean; accept?: boolean } = {}
   const nativeRun: MaterializedClaudeCodeRun = {
     agentModel: model,
     createUtilityModelResult: () => Result.ok(model),
-    createUtilityModel: () => model,
     control: {
       inject(_text, callback) {
         deliver = callback;
@@ -71,13 +70,7 @@ function fixture(options: { immediateDelivery?: boolean; accept?: boolean } = {}
         finish();
         return Result.ok(true);
       },
-      async interrupt() {
-        interruptions += 1;
-        finish();
-        return true;
-      },
       clearResult: () => Result.ok(undefined),
-      clear() {},
     },
     async disposeResult() {
       disposals += 1;

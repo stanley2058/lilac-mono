@@ -151,13 +151,11 @@ describe("Claude native session lifecycle", () => {
     expect(nativeSession(run).getObservation()).toMatchObject({
       requestedSessionId: null,
       sourceSessionId: null,
-      requestedModel: "sonnet",
-      requestedReasoning: null,
-      invoked: false,
     });
-    expect(() => nativeSession(run).finalize()).toThrow(
-      "Cannot finalize an ephemeral Claude native session",
-    );
+    expect(await nativeSession(run).finalizeResult()).toMatchObject({
+      status: "error",
+      error: { message: "Cannot finalize an ephemeral Claude native session" },
+    });
 
     await run.dispose();
   });
@@ -170,7 +168,6 @@ describe("Claude native session lifecycle", () => {
     const run = (
       await materializeClaudeCodeRunResult({
         modelId: "opus",
-        reasoning: "xhigh",
         cwd,
         tools: {},
         nativeSession: { mode: "fresh", sessionId: CANDIDATE_ID },
@@ -217,11 +214,10 @@ describe("Claude native session lifecycle", () => {
     });
     await emitSdkMessage(agentSettings, successfulInit(CANDIDATE_ID, "claude-opus-4-6"));
     await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
-    nativeSession(run).recordWarning("provider adjusted an unsupported option");
     await runStopHook(agentSettings);
     expect(usageCalls).toBe(1);
 
-    const finalization = await nativeSession(run).finalize();
+    const finalization = (await nativeSession(run).finalizeResult()).unwrap();
 
     expect(finalization).toEqual({
       status: "promotable",
@@ -233,23 +229,15 @@ describe("Claude native session lifecycle", () => {
         resultSessionId: CANDIDATE_ID,
         contextTokens: 1_250,
         contextMaxTokens: 200_000,
-        requestedModel: "opus",
-        initializedModel: "claude-opus-4-6",
-        requestedReasoning: "xhigh",
-        providerWarnings: ["provider adjusted an unsupported option"],
-        invoked: true,
         requiredObservabilityError: null,
-        callbackError: null,
       },
       candidate: { sessionId: CANDIDATE_ID, cwd, lastModified: 50 },
-      sourcePreflight: null,
-      sourceFinal: null,
     });
     expect(injectorClosed).toBe(true);
-    expect(await nativeSession(run).finalize()).toBe(finalization);
+    expect((await nativeSession(run).finalizeResult()).unwrap()).toBe(finalization);
     await run.dispose();
 
-    run.createUtilityModel();
+    run.createUtilityModelResult().unwrap();
     expect(settings[2]).toMatchObject({
       cwd,
       tools: [],
@@ -283,10 +271,10 @@ describe("Claude native session lifecycle", () => {
       })
     ).unwrap();
 
-    expect(await run.control.interrupt()).toBe(true);
+    expect((await run.control.interruptResult()).unwrap()).toBe(true);
     expect(interrupts).toBe(1);
     await run.dispose();
-    expect(await run.control.interrupt()).toBe(false);
+    expect((await run.control.interruptResult()).unwrap()).toBe(false);
     expect(interrupts).toBe(1);
   });
 
@@ -297,7 +285,6 @@ describe("Claude native session lifecycle", () => {
     const run = (
       await materializeClaudeCodeRunResult({
         modelId: "opus",
-        reasoning: "high",
         cwd,
         tools: {},
         nativeSession: {
@@ -346,20 +333,9 @@ describe("Claude native session lifecycle", () => {
     await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
     await runStopHook(agentSettings);
 
-    const finalization = await nativeSession(run).finalize();
+    const finalization = (await nativeSession(run).finalizeResult()).unwrap();
     expect(finalization.status).toBe("promotable");
-    expect(finalization.observations).toMatchObject({
-      sourceSessionId: SOURCE_ID,
-      requestedModel: "opus",
-      initializedModel: "claude-opus-4-6",
-      requestedReasoning: "high",
-    });
-    expect(finalization.sourcePreflight).toEqual({
-      sessionId: SOURCE_ID,
-      cwd,
-      lastModified: 10,
-    });
-    expect(finalization.sourceFinal).toEqual(finalization.sourcePreflight);
+    expect(finalization.observations.sourceSessionId).toBe(SOURCE_ID);
     expect(reads).toEqual([SOURCE_ID, CANDIDATE_ID, SOURCE_ID]);
   });
 
@@ -411,12 +387,12 @@ describe("Claude native session lifecycle", () => {
     await runStopHook(agentSettings);
 
     expect(events).toEqual(["usage-requested"]);
-    const finalizationPromise = nativeSession(run).finalize();
+    const finalizationPromise = nativeSession(run).finalizeResult();
     expect(injectorClosed).toBe(false);
     expect(events).toEqual(["usage-requested"]);
 
     usage.resolve({ totalTokens: 700, maxTokens: 100_000 });
-    const finalization = await finalizationPromise;
+    const finalization = (await finalizationPromise).unwrap();
     expect(finalization.status).toBe("promotable");
     expect(finalization.candidate?.lastModified).toBe(31);
     expect(events).toEqual(["usage-requested", "injector-closed", "query-settled", "session-read"]);
@@ -457,12 +433,12 @@ describe("Claude native session lifecycle", () => {
     await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
     await runStopHook(agentSettings);
 
-    const finalization = nativeSession(run).finalize();
+    const finalization = nativeSession(run).finalizeResult();
     await queryReturned.promise;
     expect(metadataReads).toBe(0);
 
     childProcess.exit();
-    await expect(finalization).resolves.toMatchObject({ status: "promotable" });
+    expect((await finalization).unwrap().status).toBe("promotable");
     expect(metadataReads).toBe(1);
   });
 
@@ -499,9 +475,10 @@ describe("Claude native session lifecycle", () => {
     await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
     await runStopHook(agentSettings);
 
-    await expect(nativeSession(run).finalize()).rejects.toThrow(
-      "Claude run disposal could not prove clean settlement",
-    );
+    expect(await nativeSession(run).finalizeResult()).toMatchObject({
+      status: "error",
+      error: { message: "Claude run disposal could not prove clean settlement" },
+    });
     expect(metadataReads).toBe(0);
   });
 
@@ -553,7 +530,7 @@ describe("Claude native session lifecycle", () => {
     await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
     await runStopHook(agentSettings);
 
-    await expect(nativeSession(run).finalize()).resolves.toMatchObject({ status: "promotable" });
+    expect((await nativeSession(run).finalizeResult()).unwrap().status).toBe("promotable");
     expect(events).toEqual(["first-query-returned", "late-query-returned", "metadata-read"]);
   });
 
@@ -603,10 +580,10 @@ describe("Claude native session lifecycle", () => {
       await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
       await runStopHook(agentSettings);
 
-      const finalization = nativeSession(run).finalize();
-      await expect(finalization).rejects.toThrow(
-        "Claude run disposal could not prove clean settlement",
-      );
+      expect(await nativeSession(run).finalizeResult()).toMatchObject({
+        status: "error",
+        error: { message: "Claude run disposal could not prove clean settlement" },
+      });
       await expect(run.dispose()).rejects.toBeInstanceOf(AggregateError);
       const cleanup = await run.disposeResult();
       expect(cleanup.status).toBe("error");
@@ -756,12 +733,10 @@ describe("Claude native session lifecycle", () => {
       await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
       await runStopHook(agentSettings);
 
-      const error = await nativeSession(run)
-        .finalize()
-        .then(() => undefined)
-        .catch((caught: unknown) => caught);
-
-      expect(error).toBeInstanceOf(AggregateError);
+      expect(await nativeSession(run).finalizeResult()).toMatchObject({
+        status: "error",
+        error: { _tag: "ClaudeCodeRunCleanupFailed" },
+      });
       expect(events).toEqual([
         "first-injector-close",
         "later-injector-close",
@@ -833,12 +808,10 @@ describe("Claude native session lifecycle", () => {
       await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
       await runStopHook(agentSettings);
 
-      const error = await nativeSession(run)
-        .finalize()
-        .then(() => undefined)
-        .catch((caught: unknown) => caught);
-
-      expect(error).toBeInstanceOf(AggregateError);
+      expect(await nativeSession(run).finalizeResult()).toMatchObject({
+        status: "error",
+        error: { _tag: "ClaudeCodeRunCleanupFailed" },
+      });
       expect(exitWaitCalls).toBe(2);
       expect(closeSpy).toHaveBeenCalledTimes(1);
       expect(metadataReads).toBe(0);
@@ -886,12 +859,10 @@ describe("Claude native session lifecycle", () => {
     await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
     await runStopHook(agentSettings);
 
-    const finalization = await nativeSession(run).finalize();
+    const finalization = (await nativeSession(run).finalizeResult()).unwrap();
 
     expect(finalization.status).toBe("unpromotable");
     expect(finalization.issues.map(({ code }) => code)).toEqual(["source-last-modified-changed"]);
-    expect(finalization.sourcePreflight?.lastModified).toBe(10);
-    expect(finalization.sourceFinal?.lastModified).toBe(11);
   });
 
   it("reports source mutation and native identity conflicts without throwing", async () => {
@@ -937,7 +908,7 @@ describe("Claude native session lifecycle", () => {
     await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
     await runStopHook(agentSettings);
 
-    const finalization = await nativeSession(run).finalize();
+    const finalization = (await nativeSession(run).finalizeResult()).unwrap();
     expect(finalization.status).toBe("unpromotable");
     expect(finalization.issues.map(({ code }) => code)).toEqual([
       "init-session-id-mismatch",
@@ -1061,11 +1032,8 @@ describe("Claude native session lifecycle", () => {
       undefined,
     );
     await expect(runStopHook(agentSettings)).resolves.toBeUndefined();
-    for (let index = 0; index < 40; index += 1) {
-      nativeSession(run).recordWarning(`${index}:${"w".repeat(2_000)}`);
-    }
 
-    const finalization = await nativeSession(run).finalize();
+    const finalization = (await nativeSession(run).finalizeResult()).unwrap();
     expect(finalization.status).toBe("unpromotable");
     expect(finalization.issues.map(({ code }) => code)).toEqual([
       "init-session-id-missing",
@@ -1074,15 +1042,10 @@ describe("Claude native session lifecycle", () => {
       "required-observability-failed",
       "candidate-missing",
     ]);
-    expect(finalization.observations.callbackError?.length).toBeLessThanOrEqual(2_000);
-    expect(finalization.observations.callbackError).toContain("Invalid SDK init message");
+    expect(finalization.observations.requiredObservabilityError?.length).toBeLessThanOrEqual(2_000);
     expect(finalization.observations.requiredObservabilityError).toContain(
       "Invalid SDK init message",
     );
-    expect(finalization.observations.providerWarnings).toHaveLength(32);
-    expect(
-      finalization.observations.providerWarnings.every((warning) => warning.length <= 1_000),
-    ).toBe(true);
   });
 
   it("ignores realistic unrelated SDK messages without subtype", async () => {
@@ -1120,9 +1083,8 @@ describe("Claude native session lifecycle", () => {
     await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
     await runStopHook(agentSettings);
 
-    const finalization = await nativeSession(run).finalize();
+    const finalization = (await nativeSession(run).finalizeResult()).unwrap();
     expect(finalization.status).toBe("promotable");
-    expect(finalization.observations.callbackError).toBeNull();
   });
 
   it("does not promote after a required observability callback failure", async () => {
@@ -1154,7 +1116,7 @@ describe("Claude native session lifecycle", () => {
     await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
     await runStopHook(agentSettings);
 
-    const finalization = await nativeSession(run).finalize();
+    const finalization = (await nativeSession(run).finalizeResult()).unwrap();
     expect(finalization.status).toBe("unpromotable");
     expect(finalization.issues.map(({ code }) => code)).toEqual(["required-observability-failed"]);
     expect(finalization.observations.requiredObservabilityError).toContain(
@@ -1193,10 +1155,9 @@ describe("Claude native session lifecycle", () => {
     await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
     await runStopHook(agentSettings);
 
-    const finalization = await nativeSession(run).finalize();
+    const finalization = (await nativeSession(run).finalizeResult()).unwrap();
     expect(finalization.status).toBe("promotable");
     expect(finalization.observations.requiredObservabilityError).toBeNull();
-    expect(finalization.observations.callbackError).toContain("optional observer failed");
   });
 
   it("returns explicit candidate metadata validation issues", async () => {
@@ -1230,7 +1191,7 @@ describe("Claude native session lifecycle", () => {
     await emitSdkMessage(agentSettings, successfulResult(CANDIDATE_ID));
     await runStopHook(agentSettings);
 
-    const finalization = await nativeSession(run).finalize();
+    const finalization = (await nativeSession(run).finalizeResult()).unwrap();
     expect(finalization.status).toBe("unpromotable");
     expect(finalization.issues.map(({ code }) => code)).toEqual([
       "candidate-id-mismatch",
@@ -1288,7 +1249,7 @@ describe("Claude native session lifecycle", () => {
       contextMaxTokens: 1_000,
     });
 
-    const finalization = await nativeSession(run).finalize();
+    const finalization = (await nativeSession(run).finalizeResult()).unwrap();
     expect(finalization.status).toBe("unpromotable");
     expect(finalization.observations).toMatchObject({
       contextTokens: 12,
@@ -1348,38 +1309,6 @@ describe("Claude native session lifecycle", () => {
       contextMaxTokens: 1_000,
     });
     await run.dispose();
-  });
-
-  it("records every portable requested reasoning value without inventing observed effort", async () => {
-    const reasonings = [
-      "none",
-      "minimal",
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "provider-default",
-    ] as const;
-
-    for (const reasoning of reasonings) {
-      const settings: ClaudeCodeSettings[] = [];
-      const run = (
-        await materializeClaudeCodeRunResult({
-          modelId: "sonnet",
-          reasoning,
-          cwd: process.cwd(),
-          tools: {},
-          execute: () => {
-            throw new Error("not called");
-          },
-          createModel: createModelCapture(settings),
-        })
-      ).unwrap();
-
-      expect(nativeSession(run).getObservation().requestedReasoning).toBe(reasoning);
-      expect(nativeSession(run).getObservation()).not.toHaveProperty("initializedReasoning");
-      await run.dispose();
-    }
   });
 });
 

@@ -260,7 +260,7 @@ describe("materializeClaudeCodeRunResult", () => {
     expect(settings[0]?.canUseTool).toBeFunction();
     expect(settings[0]?.onStreamStart).toBeFunction();
     expect(settings[0]?.onQueryControllerCreated).toBeFunction();
-    const utilityModel = run.createUtilityModel();
+    const utilityModel = run.createUtilityModelResult().unwrap();
     expect(utilityModel).not.toBe(run.agentModel);
     expect(settings[1]).toEqual({
       ...claudeCodeExecutableSettings(),
@@ -269,7 +269,7 @@ describe("materializeClaudeCodeRunResult", () => {
       settingSources: [],
       persistSession: false,
     });
-    const nextUtilityModel = run.createUtilityModel();
+    const nextUtilityModel = run.createUtilityModelResult().unwrap();
     expect(nextUtilityModel).not.toBe(utilityModel);
     expect(settings[2]).toEqual(settings[1]);
     expect(settings[0]?.pathToClaudeCodeExecutable).toBe(
@@ -323,7 +323,7 @@ describe("materializeClaudeCodeRunResult", () => {
 
     expect(settings[0]?.tools).toEqual(["WebSearch", "ToolSearch"]);
     expect(settings[0]?.env).toEqual({ ENABLE_TOOL_SEARCH: "true" });
-    run.createUtilityModel();
+    run.createUtilityModelResult().unwrap();
     expect(settings[1]?.tools).toEqual([]);
     expect(settings[1]?.env).toBeUndefined();
 

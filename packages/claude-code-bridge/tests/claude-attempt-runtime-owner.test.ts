@@ -49,13 +49,7 @@ function nativeObservation(
     resultSessionId: sessionId,
     contextTokens: usage?.tokens ?? null,
     contextMaxTokens: usage?.maxTokens ?? null,
-    requestedModel: "sonnet",
-    initializedModel: null,
-    requestedReasoning: null,
-    providerWarnings: [],
-    invoked: false,
     requiredObservabilityError: null,
-    callbackError: null,
   };
 }
 
@@ -77,13 +71,10 @@ function fakeRun(options: {
     agentModel: createClaudeCode()("sonnet"),
     continuationModel: createClaudeCode()("sonnet"),
     createUtilityModelResult: () => Result.ok(createClaudeCode()("sonnet")),
-    createUtilityModel: () => createClaudeCode()("sonnet"),
     control: {
       inject: () => false,
       interruptResult: async () => Result.ok(false),
-      interrupt: async () => false,
       clearResult: () => Result.ok(),
-      clear: () => undefined,
     },
     ...(options.withNativeLifecycle === false
       ? {}
@@ -95,16 +86,12 @@ function fakeRun(options: {
               nextWaitObservation = null;
               return next;
             },
-            recordWarning: () => undefined,
             finalizeResult: async () =>
               Result.err(
                 new ClaudeCodeRunInvalidConfiguration({
                   message: "not finalized by the process-local owner",
                 }),
               ),
-            finalize: async () => {
-              throw new Error("not finalized by the process-local owner");
-            },
           },
         }),
     dispose: async () => {
@@ -351,32 +338,11 @@ describe("ClaudeAttemptRuntimeOwner", () => {
     ).toThrow("Stored native context tokens must be finite and non-negative");
   });
 
-  it("keeps optional callback failures eligible for continuation", async () => {
-    const fake = fakeRun({});
-    fake.setObservation({
-      ...nativeObservation("candidate-session", { tokens: 100, maxTokens: 1_000 }),
-      callbackError: "optional observer failed",
-    });
-    const owner = new ClaudeAttemptRuntimeOwner({
-      factoryInputs: null,
-      createCandidate: async () => candidate(fake.run),
-    });
-    const canonical = [userMessage("one")];
-    await owner.prepare(prepareContext(canonical));
-
-    await owner.recordSuccessfulModelCall(canonical);
-
-    expect(owner.state.phase).toBe("active");
-    expect(owner.state.cursor?.nativeContextTokens).toBe(100);
-    expect(fake.disposeCalls).toBe(0);
-  });
-
   it("blocks continuation after a required observability failure", async () => {
     const fake = fakeRun({});
     fake.setObservation({
       ...nativeObservation("candidate-session", { tokens: 100, maxTokens: 1_000 }),
       requiredObservabilityError: "required observer failed",
-      callbackError: "required observer failed",
     });
     const owner = new ClaudeAttemptRuntimeOwner({
       factoryInputs: null,
