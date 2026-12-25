@@ -35,20 +35,6 @@ export const BridgeVersionResponse = z.object({
   pid: z.number(),
 });
 
-export const BridgeFnHelpRequest = z.object({
-  callableId: z.string(),
-});
-
-export const BridgeFnHelpResponse = z.object({
-  callableId: z.string(),
-  name: z.string(),
-  description: z.string(),
-  shortInput: z.array(z.string()),
-  input: z.array(z.string()),
-  primaryPositional: PrimaryPositionalSchema.optional(),
-  hidden: z.boolean().optional(),
-});
-
 export const BridgeFnRequest = z.object({
   callableId: z.string(),
   input: z.record(z.string(), z.unknown()),

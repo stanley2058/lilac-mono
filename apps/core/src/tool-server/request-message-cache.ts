@@ -13,10 +13,6 @@ import {
 import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type { AuthenticatedSurfaceOrigin } from "@stanley2058/lilac-surface-contracts/types";
 
-export {
-  AuthenticatedRequestProjectionInvalid as RequestMessageCacheProjectionInvalid,
-  projectAuthenticatedRequest as resolveAuthenticatedOrigin,
-};
 export type AuthenticatedRequestOrigin = AuthenticatedRequestProjection;
 
 export function projectCachedRequestMessageLineage(

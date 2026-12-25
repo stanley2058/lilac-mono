@@ -196,10 +196,6 @@ export function assignOpaqueTool(target: ToolSet, name: string, executable: unkn
   (target as Record<string, unknown>)[name] = executable;
 }
 
-export function readOpaqueTool(target: ToolSet, name: string): unknown {
-  return (target as Record<string, unknown>)[name];
-}
-
 export function createCoreToolPluginManager(params: {
   discordSearch?: Parameters<typeof createBuiltinCoreToolPlugins>[0];
   runtime: CoreToolPluginRuntime;

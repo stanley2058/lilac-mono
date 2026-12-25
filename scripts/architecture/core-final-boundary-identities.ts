@@ -244,7 +244,6 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["apps/core/src/plugins/tool-catalog.ts", "createPortableToolSearch"],
   ["apps/core/src/plugins/manager.ts", "resolveOpaquePluginConfig"],
   ["apps/core/src/plugins/manager.ts", "assignOpaqueTool"],
-  ["apps/core/src/plugins/manager.ts", "readOpaqueTool"],
   [
     "packages/conversation-memory/src/thread-materializer-worker-protocol.ts",
     "decodeThreadMaterializerWorkerRequest",
