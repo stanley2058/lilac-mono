@@ -206,21 +206,8 @@ export async function startHeartbeatServiceResult(params: {
     if (params.config) return;
 
     const reloaded = await reloadHeartbeatCoreConfig();
-    const reloadError = reloaded.match({
-      err: (error) => error,
-      ok: (value) => {
-        cfg = value;
-        return null;
-      },
-    });
-    if (!reloadError) {
-      if (coreConfigReloadHadError) {
-        logger.info("core-config reload recovered", { path: "core-config.yaml" });
-      }
-      coreConfigReloadHadError = false;
-      lastCoreConfigReloadError = null;
-    } else {
-      const message = reloadError.message;
+    if (reloaded.isErr()) {
+      const { message } = reloaded.error;
       if (!coreConfigReloadHadError || lastCoreConfigReloadError !== message) {
         logger.warn("core-config reload failed; using last known config", {
           path: "core-config.yaml",
@@ -230,7 +217,14 @@ export async function startHeartbeatServiceResult(params: {
 
       coreConfigReloadHadError = true;
       lastCoreConfigReloadError = message;
+      return;
     }
+    cfg = reloaded.value;
+    if (coreConfigReloadHadError) {
+      logger.info("core-config reload recovered", { path: "core-config.yaml" });
+    }
+    coreConfigReloadHadError = false;
+    lastCoreConfigReloadError = null;
   }
 
   function clearRetryTimer(): void {
@@ -502,12 +496,10 @@ export async function startHeartbeatServiceResult(params: {
     ResultType<void, EventDeliveryStopFailed | EventDeliveryDoneError>
   > {
     const lifecycleStopped = await activeLifecycleSub.stop();
-    const lifecycleStopError = lifecycleStopped.match({ err: (error) => error, ok: () => null });
-    if (lifecycleStopError) return Result.err(lifecycleStopError);
+    if (lifecycleStopped.isErr()) return Result.err(lifecycleStopped.error);
 
     const lifecycleDone = await activeLifecycleSub.done;
-    const lifecycleDoneError = lifecycleDone.match({ err: (error) => error, ok: () => null });
-    if (lifecycleDoneError) return Result.err(lifecycleDoneError);
+    if (lifecycleDone.isErr()) return Result.err(lifecycleDone.error);
     return Result.ok(undefined);
   }
 

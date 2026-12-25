@@ -61,15 +61,8 @@ export function decodeAnthropicFallbackCacheRecord(serialized: string): ResultTy
         message: "Anthropic fallback cache index is not valid JSON",
       }),
   });
-  const parsedOutcome = parsedResult.match<
-    | { readonly kind: "success"; readonly parsed: unknown }
-    | { readonly kind: "failure"; readonly error: AnthropicFallbackCacheMalformedSerialization }
-  >({
-    ok: (parsed) => ({ kind: "success", parsed }),
-    err: (error) => ({ kind: "failure", error }),
-  });
-  if (parsedOutcome.kind === "failure") return Result.err(parsedOutcome.error);
-  const { parsed } = parsedOutcome;
+  if (parsedResult.isErr()) return Result.err(parsedResult.error);
+  const parsed = parsedResult.value;
 
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return Result.err(corrupt("Anthropic fallback cache index must be an object"));

@@ -809,34 +809,7 @@ export function createCorePrimaryClaudeRuntime(input: {
               };
             },
           });
-          const publicationOutcome = attemptedPublication.match<
-            | {
-                readonly kind: "success";
-                readonly publication: import("better-result").InferOk<typeof attemptedPublication>;
-              }
-            | {
-                readonly kind: "failure";
-                readonly failure: import("better-result").InferErr<typeof attemptedPublication>;
-              }
-          >({
-            ok: (publication) => ({ kind: "success" as const, publication }),
-            err: (failure) => ({ kind: "failure" as const, failure }),
-          });
-          if (publicationOutcome.kind === "success") {
-            const publicationError = publicationOutcome.publication.match({
-              ok: () => null,
-              err: (error) => error,
-            });
-            if (publicationError) {
-              recordAttemptOutcome("failed");
-              diagnostic(
-                "canonical-publication-failed",
-                { reason: "transcript-publication-error" },
-                publicationError,
-              );
-              return false;
-            }
-          } else {
+          if (attemptedPublication.isErr()) {
             const persistedState = Result.try({
               try: () =>
                 input.store.getCorePrimaryClaudeSessionAttempt({
@@ -861,8 +834,19 @@ export function createCorePrimaryClaudeRuntime(input: {
                 mode: "canonical-publication",
                 reason: "publication-failed",
                 persistedState,
-                error: publicationOutcome.failure.message,
+                error: attemptedPublication.error.message,
               });
+              return false;
+            }
+          } else {
+            const publication = attemptedPublication.value;
+            if (publication.isErr()) {
+              recordAttemptOutcome("failed");
+              diagnostic(
+                "canonical-publication-failed",
+                { reason: "transcript-publication-error" },
+                publication.error,
+              );
               return false;
             }
           }

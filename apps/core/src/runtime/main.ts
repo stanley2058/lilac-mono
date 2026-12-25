@@ -61,15 +61,12 @@ const started = await Result.tryPromise({
       },
     });
     if (created.kind === "panic") return created.panic;
-    return created.result.match({
-      err: (error) => async () => error,
-      ok: (createdRuntime) => async () => {
-        runtime = createdRuntime;
-        const startup = await runtime.start();
-        if (startup.kind !== "result") return startup.panic;
-        return startup.result.match<Error | null>({ ok: () => null, err: (error) => error });
-      },
-    })();
+    const createdRuntime = created.result;
+    if (createdRuntime.isErr()) return createdRuntime.error;
+    runtime = createdRuntime.value;
+    const startup = await runtime.start();
+    if (startup.kind !== "result") return startup.panic;
+    return startup.result.match<Error | null>({ ok: () => null, err: (error) => error });
   },
   catch: captureRuntimeError,
 });

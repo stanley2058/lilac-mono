@@ -202,15 +202,8 @@ export async function createCoreClaudeComposition(
     } satisfies Parameters<typeof materializeClaudeCodeRunResult>[0];
     if (input.materializeClaudeCodeRun) return await input.materializeClaudeCodeRun(options);
     const result = await materializeClaudeCodeRunResult(options);
-    const materialized = result.match<
-      | { kind: "success"; value: import("better-result").InferOk<typeof result> }
-      | { kind: "failure"; error: import("better-result").InferErr<typeof result> }
-    >({
-      ok: (value) => ({ kind: "success", value }),
-      err: (error) => ({ kind: "failure", error }),
-    });
-    if (materialized.kind === "failure") return signalClaudeCompositionHost(materialized.error);
-    return materialized.value;
+    if (result.isErr()) return signalClaudeCompositionHost(result.error);
+    return result.value;
   };
   const shouldPersistClaude = shouldUsePersistentCoreClaudeRuntime({
     runProfile,
@@ -300,11 +293,9 @@ export async function createCoreClaudeComposition(
       onDiagnostic: (event, detail, error) =>
         reportClaudeLifecycle(logger, "core_primary_claude.lifecycle", event, detail, error),
     });
-    const primaryRuntime = createdPrimaryRuntime.match({
-      ok: (value) => () => value,
-      err: (error) => () => signalClaudeCompositionHost(error),
-    })();
-    return { run: null, namedRuntime: null, primaryRuntime };
+    if (createdPrimaryRuntime.isErr())
+      return signalClaudeCompositionHost(createdPrimaryRuntime.error);
+    return { run: null, namedRuntime: null, primaryRuntime: createdPrimaryRuntime.value };
   }
   if (stableNamedContinuation !== null && supportsCoreNamedContinuationStore(continuationStore)) {
     const createdNamedRuntime = createCoreNamedClaudeRuntimeResult({
@@ -324,11 +315,8 @@ export async function createCoreClaudeComposition(
       onDiagnostic: (event, detail, error) =>
         reportClaudeLifecycle(logger, "core_named_claude.lifecycle", event, detail, error),
     });
-    const namedRuntime = createdNamedRuntime.match({
-      ok: (value) => () => value,
-      err: (error) => () => signalClaudeCompositionHost(error),
-    })();
-    return { run: null, namedRuntime, primaryRuntime: null };
+    if (createdNamedRuntime.isErr()) return signalClaudeCompositionHost(createdNamedRuntime.error);
+    return { run: null, namedRuntime: createdNamedRuntime.value, primaryRuntime: null };
   }
   return {
     run: await waitForPreAgent(materializeClaude()),

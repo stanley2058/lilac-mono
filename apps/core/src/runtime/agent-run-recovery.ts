@@ -51,32 +51,15 @@ function settleAgentRunRecoveryHeadCleanup(input: {
     input.operation === "reconcile"
       ? input.journal.removeReconciled(input.head.handle.runId)
       : input.journal.resetRun(input.head.handle.runId);
-  const notice = result.match<
-    | { readonly kind: "completed" }
-    | {
-        readonly kind: "failed";
-        readonly error: AgentRunJournalSqliteFailure;
-        readonly errorTag: string;
-        readonly errorCode: string;
-      }
-  >({
-    ok: () => ({ kind: "completed" }),
-    err: (error) => ({
-      kind: "failed",
-      error,
-      errorTag: error.name,
-      errorCode: error.code,
-    }),
-  });
-  if (notice.kind === "failed") {
+  if (result.isErr()) {
     input.logger.warn("Agent run journal startup cleanup failed", {
       requestDeliveryId: input.head.handle.runId,
       operation: input.operation,
       reason: input.reason,
-      errorTag: notice.errorTag,
-      errorCode: notice.errorCode,
+      errorTag: result.error.name,
+      errorCode: result.error.code,
     });
-    return input.operation === "reset" ? notice.error : null;
+    return input.operation === "reset" ? result.error : null;
   }
   input.logger.warn("Agent run journal startup progress discarded", {
     requestDeliveryId: input.head.handle.runId,
