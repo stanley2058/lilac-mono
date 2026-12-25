@@ -212,6 +212,9 @@ for (const adapter of adapters) {
       expect(second).toBe(first);
       expect(success(await first).interruptedUploads).toBe(1);
       expect(failure(await started.completion)).toBeInstanceOf(BlobUploadInterrupted);
+      expect(failure(await store.resolve(started.handle, { timeoutMs: 0 }))).toBeInstanceOf(
+        BlobUploadInterrupted,
+      );
       expect(
         failure(
           await store.startUpload({
@@ -265,8 +268,9 @@ for (const adapter of adapters) {
       expect(success(await materializeBlobRead(success(await store.open(second))))).toEqual(bytes);
 
       const expiresAt = Date.now() + 60_000;
-      await upload(expiresAt);
+      const expiring = await upload(expiresAt);
       expect(success(await store.maintain({ now: expiresAt, limit: 1 })).deleted).toBe(1);
+      expect(failure(await store.open(expiring))).toBeInstanceOf(BlobObjectAbsent);
     });
 
     test("reports source, retention, and terminal integrity failures", async () => {
