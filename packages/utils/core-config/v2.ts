@@ -562,7 +562,7 @@ const discordAttachmentCacheSchema = z
     ttl: retentionDurationSchema
       .default(DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS)
       .describe(
-        "Lifetime for newly cached Discord attachments. Default: 30d. Set `unlimited` to create cache objects without expiry. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days.",
+        "Compatibility field, ignored. Discord attachments are stored as managed resources without a cache lifetime. Accepts positive milliseconds, a duration such as `7d`, or `unlimited`.",
       ),
   })
   .default({ ttl: DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS });
@@ -662,7 +662,7 @@ const discordSurfaceSchema = z
         "Allow reply pings and @user mention notifications when true. False suppresses output notifications by default.\n\nDefault: `true`.",
       ),
     attachmentCache: discordAttachmentCacheSchema.describe(
-      "Retention for downloaded Discord ingress attachments. Existing cached data is reused within the configured lifetime.",
+      "Compatibility section, ignored since Discord attachments are stored as managed resources.",
     ),
     workingIndicators: z
       .array(z.string().trim().min(1))
@@ -1756,7 +1756,7 @@ export const coreConfigInputSchemaV2 = z.object({
         "Surface-wide request routing, with per-session and Discord guild overrides.",
       ),
       discord: discordSurfaceSchema.describe(
-        "Discord credentials, ingress allowlists, attachment caching, and output rendering.",
+        "Discord credentials, ingress allowlists, and output rendering.",
       ),
       heartbeat: heartbeatSchema.describe(
         "Autonomous heartbeat lane. Disabled by default; configure its model through `surface.router.sessionModes.__heartbeat__.model`.",

@@ -2515,7 +2515,7 @@
               "markdownDescription": "Surface-wide request routing, with per-session and Discord guild overrides."
             },
             "discord": {
-              "description": "Discord credentials, ingress allowlists, attachment caching, and output rendering.",
+              "description": "Discord credentials, ingress allowlists, and output rendering.",
               "type": "object",
               "properties": {
                 "tokenEnv": {
@@ -2610,11 +2610,11 @@
                   "markdownDescription": "Allow reply pings and @user mention notifications when true. False suppresses output notifications by default.\n\nDefault: `true`."
                 },
                 "attachmentCache": {
-                  "description": "Retention for downloaded Discord ingress attachments. Existing cached data is reused within the configured lifetime.",
+                  "description": "Compatibility section, ignored since Discord attachments are stored as managed resources.",
                   "type": "object",
                   "properties": {
                     "ttl": {
-                      "description": "Lifetime for newly cached Discord attachments. Default: 30d. Set `unlimited` to create cache objects without expiry. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days.",
+                      "description": "Compatibility field, ignored. Discord attachments are stored as managed resources without a cache lifetime. Accepts positive milliseconds, a duration such as `7d`, or `unlimited`.",
                       "anyOf": [
                         { "type": "string", "const": "unlimited" },
                         {
@@ -2632,11 +2632,11 @@
                           "x-lilac": { "kind": "duration" }
                         }
                       ],
-                      "markdownDescription": "Lifetime for newly cached Discord attachments. Default: 30d. Set `unlimited` to create cache objects without expiry. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days."
+                      "markdownDescription": "Compatibility field, ignored. Discord attachments are stored as managed resources without a cache lifetime. Accepts positive milliseconds, a duration such as `7d`, or `unlimited`."
                     }
                   },
                   "additionalProperties": false,
-                  "markdownDescription": "Retention for downloaded Discord ingress attachments. Existing cached data is reused within the configured lifetime."
+                  "markdownDescription": "Compatibility section, ignored since Discord attachments are stored as managed resources."
                 },
                 "workingIndicators": {
                   "description": "Non-empty streaming title phrases rotated while a request runs. Overrides surface.workingIndicators for Discord only.",
@@ -2719,7 +2719,7 @@
                 }
               },
               "additionalProperties": false,
-              "markdownDescription": "Discord credentials, ingress allowlists, attachment caching, and output rendering."
+              "markdownDescription": "Discord credentials, ingress allowlists, and output rendering."
             },
             "heartbeat": {
               "description": "Autonomous heartbeat lane. Disabled by default; configure its model through `surface.router.sessionModes.__heartbeat__.model`.",
@@ -5207,7 +5207,7 @@
               "markdownDescription": "Surface-wide request routing, with per-session and Discord guild overrides."
             },
             "discord": {
-              "description": "Discord credentials, ingress allowlists, attachment caching, and output rendering.",
+              "description": "Discord credentials, ingress allowlists, and output rendering.",
               "type": "object",
               "properties": {
                 "tokenEnv": {
@@ -5302,11 +5302,11 @@
                   "markdownDescription": "Allow reply pings and @user mention notifications when true. False suppresses output notifications by default.\n\nDefault: `true`."
                 },
                 "attachmentCache": {
-                  "description": "Retention for downloaded Discord ingress attachments. Existing cached data is reused within the configured lifetime.",
+                  "description": "Compatibility section, ignored since Discord attachments are stored as managed resources.",
                   "type": "object",
                   "properties": {
                     "ttl": {
-                      "description": "Lifetime for newly cached Discord attachments. Default: 30d. Set `unlimited` to create cache objects without expiry. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days.",
+                      "description": "Compatibility field, ignored. Discord attachments are stored as managed resources without a cache lifetime. Accepts positive milliseconds, a duration such as `7d`, or `unlimited`.",
                       "anyOf": [
                         { "type": "string", "const": "unlimited" },
                         {
@@ -5324,11 +5324,11 @@
                           "x-lilac": { "kind": "duration" }
                         }
                       ],
-                      "markdownDescription": "Lifetime for newly cached Discord attachments. Default: 30d. Set `unlimited` to create cache objects without expiry. Accepts positive milliseconds or a duration such as `7d`. Units: ms, s, m, h, d, w, mo; mo is 30 days."
+                      "markdownDescription": "Compatibility field, ignored. Discord attachments are stored as managed resources without a cache lifetime. Accepts positive milliseconds, a duration such as `7d`, or `unlimited`."
                     }
                   },
                   "additionalProperties": false,
-                  "markdownDescription": "Retention for downloaded Discord ingress attachments. Existing cached data is reused within the configured lifetime."
+                  "markdownDescription": "Compatibility section, ignored since Discord attachments are stored as managed resources."
                 },
                 "workingIndicators": {
                   "description": "Non-empty streaming title phrases rotated while a request runs. Overrides surface.workingIndicators for Discord only.",
@@ -5411,7 +5411,7 @@
                 }
               },
               "additionalProperties": false,
-              "markdownDescription": "Discord credentials, ingress allowlists, attachment caching, and output rendering."
+              "markdownDescription": "Discord credentials, ingress allowlists, and output rendering."
             },
             "heartbeat": {
               "description": "Autonomous heartbeat lane. Disabled by default; configure its model through `surface.router.sessionModes.__heartbeat__.model`.",

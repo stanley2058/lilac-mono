@@ -102,6 +102,8 @@ export const coreManifest: Manifest<P> = {
   unplaced: {
     configVersion: "Shown as a notice; form pages edit the current version only.",
     "models.def.*.agentCanSelect": "Ignored in version 3.",
+    "surface.discord.attachmentCache.ttl":
+      "Ignored; attachments are managed resources without a cache lifetime.",
     "tools.batch.maxCalls": "Ignored; the batch tool is retired.",
   },
   pages: [
@@ -380,11 +382,6 @@ export const coreManifest: Manifest<P> = {
               path: "surface.discord.workingIndicators",
               label: "Working phrases",
               help: "Status phrases rotated in Discord while a request runs. Overrides the global working phrases for Discord only.",
-            },
-            {
-              path: "surface.discord.attachmentCache.ttl",
-              label: "Attachment cache lifetime",
-              help: "How long newly cached Discord attachments stay before expiring. Use no limit to keep them without expiry; `mo` equals 30 days.",
             },
           ],
         },
