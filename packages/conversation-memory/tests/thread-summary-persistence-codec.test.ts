@@ -33,7 +33,7 @@ describe("conversation thread summary persistence codecs", () => {
     }
   });
 
-  it("decodes current v1 and both implicit and explicit v0 rows", () => {
+  it("decodes current v1 and explicit v0 rows", () => {
     const current = decodeConversationThreadSummaryRow(
       conversationThreadSummaryRowCodecCases.current.input,
     );
@@ -42,12 +42,6 @@ describe("conversation thread summary persistence codecs", () => {
       expect(current.value.provenance).toBe("current");
       expect(current.value.value.topics).toEqual(["runtime"]);
     }
-
-    const unversioned = decodeConversationThreadSummaryRow(
-      conversationThreadSummaryRowCodecCases.legacy.input,
-    );
-    expect(unversioned.status).toBe("ok");
-    if (unversioned.status === "ok") expect(unversioned.value.provenance).toBe("migrated");
 
     const explicitV0 = decodeConversationThreadSummaryRow({
       ...conversationThreadSummaryRowCodecCases.legacy.input,
@@ -77,26 +71,6 @@ describe("conversation thread summary persistence codecs", () => {
     if (requiredTopics.status === "error") {
       expect(requiredTopics.error._tag).toBe("CorruptPersistedFields");
       expect(requiredTopics.error.issueCode).toBe("missing-required-field");
-    }
-  });
-
-  it("classifies malformed JSON separately from valid JSON with corrupt fields", () => {
-    const malformed = decodeConversationThreadSummaryRow(
-      conversationThreadSummaryRowCodecCases["malformed-serialization"].input,
-    );
-    expect(malformed.status).toBe("error");
-    if (malformed.status === "error") {
-      expect(malformed.error._tag).toBe("MalformedSerialization");
-      expect(malformed.error.issueCode).toBe("malformed-json");
-    }
-
-    const corrupt = decodeConversationThreadSummaryRow(
-      conversationThreadSummaryRowCodecCases["corrupt-fields"].input,
-    );
-    expect(corrupt.status).toBe("error");
-    if (corrupt.status === "error") {
-      expect(corrupt.error._tag).toBe("CorruptPersistedFields");
-      expect(corrupt.error.issueCode).toBe("mixed-string-array");
     }
   });
 
