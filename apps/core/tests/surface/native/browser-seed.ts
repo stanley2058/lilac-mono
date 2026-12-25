@@ -538,7 +538,7 @@ function seedQuestionThread(store: NativeStore, transcript: SqliteTranscriptStor
     thread.id,
     0,
     "Check with me before you deploy the preview.",
-    "These cards show settled questions. Send `ask me` for live ones.",
+    "These cards show settled questions. Send `ask me`, `ask me for a secret`, or `ask me for a login` for live ones.",
   );
   const question = (id: string, respondentId: string, view: NativeQuestion["view"]) => {
     store

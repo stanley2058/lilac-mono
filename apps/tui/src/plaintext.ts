@@ -37,6 +37,8 @@ function renderNonTextPart(
       return undefined;
     case "data-question":
       return undefined;
+    case "data-secret-request":
+      return `[Secret request: ${part.data.label}, ${part.data.view.state === "pending" ? "answer in web" : part.data.view.state}]`;
   }
 }
 

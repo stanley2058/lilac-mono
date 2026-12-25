@@ -19,6 +19,10 @@ export const BOUNDARY_DECODERS: Readonly<
     "apps/core/src/tools/context.ts": ["formatContextToolArgs"],
     "apps/core/src/tools/orchestrate.ts": ["formatOrchestrateToolArgs"],
     "apps/core/src/tools/question.ts": ["formatQuestionToolArgs", "createQuestionTool.execute"],
+    "apps/core/src/tools/request-secret.ts": [
+      "formatRequestSecretToolArgs",
+      "createRequestSecretTool.execute",
+    ],
     "apps/installer/src/config-document.ts": ["getConfigValue", "expandMergedParent"],
     "apps/installer/src/deployment.ts": ["validateDeploymentInputs", "startDeployment"],
     "apps/installer/src/optional.ts": [

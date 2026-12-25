@@ -16,6 +16,7 @@ import { getGithubEnvForBash } from "@stanley2058/lilac-surface-github/github-au
 import { applyPatchTool } from "@stanley2058/lilac-execution/apply-patch";
 import { bashToolWithCwd } from "@stanley2058/lilac-execution/bash";
 import { fsTool, type ReadRemoteMedia } from "@stanley2058/lilac-execution/fs/fs";
+import { requestedSecretsDir } from "@stanley2058/lilac-execution/requested-secrets";
 import {
   readPublicRemoteMedia,
   readRemoteMedia,
@@ -181,7 +182,7 @@ function getApplyPatchTool(context: CoreToolBuildContext) {
   const { dataDir } = context.runtime;
   return applyPatchTool({
     cwd: context.cwd,
-    denyPaths: dataDir ? [path.join(dataDir, "secret")] : undefined,
+    denyPaths: dataDir ? [path.join(dataDir, "secret"), requestedSecretsDir(dataDir)] : undefined,
   }).apply_patch;
 }
 

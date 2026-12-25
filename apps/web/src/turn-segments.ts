@@ -35,6 +35,7 @@ function isInteractiveMessage(message: DisplayMessage): boolean {
   return message.parts.some(
     (part) =>
       part.type === "data-question" ||
+      part.type === "data-secret-request" ||
       part.type === "data-workflow" ||
       part.type === "data-actions",
   );

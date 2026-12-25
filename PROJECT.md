@@ -209,7 +209,7 @@ Only one Core at a time uses a `DATA_DIR`, so what an earlier process claimed th
 `DATA_DIR` defaults to `data/` and groups several categories:
 
 - Operator-managed configuration and extensions: Core/MCP config, prompt workspace, skills, plugins, custom commands, personal workflow definitions, web themes (`themes/`), and the default tool workspace.
-- Secrets and credentials under `secret/`. Tool denylists and redaction reduce accidents, but same-user native code can bypass them; the directory is not an OS security boundary.
+- Secrets and credentials under `secret/`, and short-lived values from `request_secret` under `requested-secrets/`. Tool denylists and redaction reduce accidents, but same-user native code can bypass them; neither directory is an OS security boundary.
 - SQLite state for Discord cache/search and conversation threads, discovery, agent transcripts and continuation bindings, workflows, durable request delivery, background jobs, and the agent-run WAL. The workflow database path may be selected separately by `SQLITE_URL`.
 - Transient or rebuildable artifacts and caches, including bounded tool-result artifacts and filesystem-search caches.
 

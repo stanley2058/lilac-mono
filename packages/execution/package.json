@@ -18,6 +18,7 @@
     "./jobs/job-service": "./src/jobs/job-service.ts",
     "./jobs/job-store": "./src/jobs/job-store.ts",
     "./native-activity-result": "./src/native-activity-result.ts",
+    "./requested-secrets": "./src/requested-secrets.ts",
     "./ssh/ssh-config": "./src/ssh/ssh-config.ts",
     "./ssh/ssh-cwd": "./src/ssh/ssh-cwd.ts",
     "./ssh/ssh-exec": "./src/ssh/ssh-exec.ts",

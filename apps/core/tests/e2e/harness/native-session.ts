@@ -30,6 +30,7 @@ export type RenderedTurn = {
   assistant: string;
   activities: { kind: string; label: string; state: string; output?: string; detail?: string }[];
   questions: Extract<DisplayPart, { type: "data-question" }>[];
+  secretRequests: Extract<DisplayPart, { type: "data-secret-request" }>["data"][];
   workflows: Extract<DisplayPart, { type: "data-workflow" }>["data"][];
   inputStates: string[];
   messages: DisplayMessage[];
@@ -51,6 +52,9 @@ export function renderTurn(slot: Extract<TurnSlot, { kind: "ready" }>): Rendered
     assistant: text("assistant"),
     activities: renderActivities(parts),
     questions: parts.filter((part) => part.type === "data-question"),
+    secretRequests: parts.flatMap((part) =>
+      part.type === "data-secret-request" ? [part.data] : [],
+    ),
     workflows: parts.flatMap((part) => (part.type === "data-workflow" ? [part.data] : [])),
     inputStates: parts.flatMap((part) =>
       part.type === "data-input-state" ? [part.data.state] : [],

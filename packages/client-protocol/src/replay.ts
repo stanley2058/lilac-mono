@@ -1,4 +1,5 @@
 import { nativeQuestionSchema } from "./questions.ts";
+import { nativeSecretRequestSchema } from "./secret-requests.ts";
 import { conversationReferenceSchema } from "./references.ts";
 import type { UIMessage } from "ai";
 import { z } from "zod";
@@ -137,6 +138,11 @@ export const displayPartSchema = z.discriminatedUnion("type", [
     type: z.literal("data-question"),
     id: identitySchema,
     data: nativeQuestionSchema,
+  }),
+  z.strictObject({
+    type: z.literal("data-secret-request"),
+    id: identitySchema,
+    data: nativeSecretRequestSchema,
   }),
   z.strictObject({ type: z.literal("text"), text: z.string().max(MAX_REPLAY_TEXT_LENGTH) }),
   z.strictObject({

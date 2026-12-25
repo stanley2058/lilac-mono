@@ -98,6 +98,9 @@ export function createNativeRouter(
       pending: secured.questions.pending.handler(serve(() => services.questions.pending)),
       dismiss: secured.questions.dismiss.handler(serve(() => services.questions.dismiss)),
     },
+    secrets: {
+      answer: secured.secrets.answer.handler(serve(() => services.secrets.answer)),
+    },
     notifications: {
       presence: secured.notifications.presence.handler(async ({ context, input }) =>
         nativeRpcValue(

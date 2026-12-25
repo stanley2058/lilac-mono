@@ -2,6 +2,7 @@ import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "@stanley2058/lilac-native-store/
 import type { JobService, JobWakeDelivery } from "@stanley2058/lilac-execution/jobs/job-service";
 import type { ModelReasoningEffort } from "@stanley2058/lilac-utils";
 import { NativeQuestions } from "./questions";
+import { NativeSecretRequests } from "./secret-requests";
 import { listThemes } from "./themes";
 import { reconcileNativeDeferredSends, subscribeNativeDeferredSends } from "./deferred-sends";
 import { NativePush } from "./push";
@@ -313,6 +314,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     notifyPostedMessage: (threadId) => push.posted(threadId),
   });
   const questions = new NativeQuestions(store);
+  const secretRequests = new NativeSecretRequests(store, options.dataDir);
   const threadControl = createNativeThreadControl({
     store,
     surface,
@@ -376,6 +378,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     titles,
     voice,
     questions,
+    secretRequests,
     push,
     computer,
     references,
@@ -1048,6 +1051,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     nativeAdapterForContext,
     resourceAccessForContext,
     attachmentOutput,
+    requestSecret: secretRequests.request,
     createOutput,
     scopedResources,
     scopedThreads,

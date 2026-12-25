@@ -1,5 +1,10 @@
 import { createStore } from "zustand/vanilla";
-import type { NativeQuestion, TurnSlot } from "@stanley2058/lilac-client-protocol";
+import {
+  isPendingSecretRequest,
+  type NativeQuestion,
+  type PendingSecretRequest,
+  type TurnSlot,
+} from "@stanley2058/lilac-client-protocol";
 
 export type QuestionPrompt = Extract<NativeQuestion["view"], { state: "pending" }>["prompt"];
 export type QuestionReplyTarget = { messageId: string; token: string };
@@ -126,15 +131,39 @@ export function activeReplyQuestion(
   return pending.find((item) => item.questionCallId === choice.messageId);
 }
 
-/** A new question never takes over a message being written. */
-export function autoReplyQuestion(
-  pending: readonly NativeQuestion[],
+/** A new request never takes over a message being written. */
+export function autoReplyTarget(
+  pending: readonly string[],
   choice: ReplyChoice | undefined,
   regularDraftEmpty: boolean,
 ): string | undefined {
   if (!regularDraftEmpty) return undefined;
-  if (choice && pending.some((item) => item.questionCallId === choice.messageId)) return undefined;
-  return pending[0]?.questionCallId;
+  if (choice && pending.includes(choice.messageId)) return undefined;
+  return pending[0];
+}
+
+/** The chosen secret the viewer can still provide, or else the oldest. */
+export function pendingSecretRequest(
+  slotIds: readonly string[],
+  get: (slotId: string) => TurnSlot | undefined,
+  viewerId: string | undefined,
+  chosenId?: string,
+): PendingSecretRequest | undefined {
+  let oldest: PendingSecretRequest | undefined;
+  for (const id of slotIds) {
+    const slot = get(id);
+    if (slot?.kind !== "ready") continue;
+    // Only an unfinished turn waits for a secret, so long histories are not searched.
+    if (slot.state !== "pending" && slot.state !== "running") continue;
+    for (const message of slot.messages)
+      for (const part of message.parts) {
+        if (part.type !== "data-secret-request" || part.data.respondentId !== viewerId) continue;
+        if (!isPendingSecretRequest(part.data)) continue;
+        if (part.data.secretRequestId === chosenId) return part.data;
+        oldest ??= part.data;
+      }
+  }
+  return oldest;
 }
 
 type ReplyDraft<Attachment> = { text: string; skillIds: string[]; attachments: Attachment[] };

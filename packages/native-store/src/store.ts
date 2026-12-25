@@ -17,6 +17,7 @@ import { isDeepStrictEqual } from "node:util";
 import type {
   ActivityText,
   NativeQuestion,
+  NativeSecretRequest,
   NativeDeploymentSettings,
   SidebarPreferences,
   NativeRpcInputs,
@@ -28,6 +29,7 @@ import type {
   NativeThread,
   NativeUser as DisplayUser,
   Participant,
+  PendingSecretRequest,
   QueuedInput,
   TurnPage,
   LiveUpdate,
@@ -36,6 +38,7 @@ import type {
   ReplayReply,
   TurnSlot,
 } from "@stanley2058/lilac-client-protocol";
+import { isPendingSecretRequest } from "@stanley2058/lilac-client-protocol";
 import {
   classifyBunSqliteError,
   CorruptPersistedFields,
@@ -266,6 +269,11 @@ function linkableMessageIds(slot: ReadyTurnSlot): string[] {
   return slot.messages.filter(isLinkableServiceMessage).map((message) => message.id);
 }
 
+function secretRequestMessage(request: NativeSecretRequest): DisplayMessage {
+  const id = request.secretRequestId;
+  return { id, role: "assistant", parts: [{ type: "data-secret-request", id, data: request }] };
+}
+
 /** The messages of one request in one thread that its transcript must know. */
 export type NativeMessageLink = { requestId: string; threadId: string; messageIds: string[] };
 
@@ -370,12 +378,12 @@ export class NativeStore {
       this.db.run(`
         CREATE TEMP TABLE IF NOT EXISTS native_pending_questions (turn_id TEXT NOT NULL,thread_id TEXT NOT NULL,respondent_id TEXT NOT NULL,generation INTEGER NOT NULL,PRIMARY KEY(thread_id,respondent_id,generation,turn_id));
         DELETE FROM native_pending_questions;
-        INSERT INTO native_pending_questions SELECT DISTINCT r.id,r.thread_id,json_extract(p.value,'$.data.respondentId'),json_extract(p.value,'$.data.historyGeneration') FROM native_records r,json_each(r.data_json,'$.value.messages') m,json_each(m.value,'$.parts') p WHERE r.kind='turn' AND instr(r.data_json,'"data-question"')>0 AND json_extract(p.value,'$.type')='data-question' AND json_extract(p.value,'$.data.view.state')='pending';
+        INSERT INTO native_pending_questions SELECT DISTINCT r.id,r.thread_id,json_extract(p.value,'$.data.respondentId'),json_extract(p.value,'$.data.historyGeneration') FROM native_records r,json_each(r.data_json,'$.value.messages') m,json_each(m.value,'$.parts') p WHERE r.kind='turn' AND (instr(r.data_json,'"data-question"')>0 OR instr(r.data_json,'"data-secret-request"')>0) AND json_extract(p.value,'$.type') IN ('data-question','data-secret-request') AND json_extract(p.value,'$.data.view.state')='pending';
         CREATE TEMP TRIGGER IF NOT EXISTS native_questions_insert AFTER INSERT ON main.native_records WHEN new.kind='turn' BEGIN
-          INSERT OR IGNORE INTO native_pending_questions SELECT DISTINCT r.id,r.thread_id,json_extract(p.value,'$.data.respondentId'),json_extract(p.value,'$.data.historyGeneration') FROM native_records r,json_each(r.data_json,'$.value.messages') m,json_each(m.value,'$.parts') p WHERE r.kind='turn' AND r.id=new.id AND instr(r.data_json,'"data-question"')>0 AND json_extract(p.value,'$.type')='data-question' AND json_extract(p.value,'$.data.view.state')='pending'; END;
+          INSERT OR IGNORE INTO native_pending_questions SELECT DISTINCT r.id,r.thread_id,json_extract(p.value,'$.data.respondentId'),json_extract(p.value,'$.data.historyGeneration') FROM native_records r,json_each(r.data_json,'$.value.messages') m,json_each(m.value,'$.parts') p WHERE r.kind='turn' AND r.id=new.id AND (instr(r.data_json,'"data-question"')>0 OR instr(r.data_json,'"data-secret-request"')>0) AND json_extract(p.value,'$.type') IN ('data-question','data-secret-request') AND json_extract(p.value,'$.data.view.state')='pending'; END;
         CREATE TEMP TRIGGER IF NOT EXISTS native_questions_update AFTER UPDATE ON main.native_records WHEN new.kind='turn' BEGIN
           DELETE FROM native_pending_questions WHERE turn_id=old.id;
-          INSERT OR IGNORE INTO native_pending_questions SELECT DISTINCT r.id,r.thread_id,json_extract(p.value,'$.data.respondentId'),json_extract(p.value,'$.data.historyGeneration') FROM native_records r,json_each(r.data_json,'$.value.messages') m,json_each(m.value,'$.parts') p WHERE r.kind='turn' AND r.id=new.id AND instr(r.data_json,'"data-question"')>0 AND json_extract(p.value,'$.type')='data-question' AND json_extract(p.value,'$.data.view.state')='pending'; END;
+          INSERT OR IGNORE INTO native_pending_questions SELECT DISTINCT r.id,r.thread_id,json_extract(p.value,'$.data.respondentId'),json_extract(p.value,'$.data.historyGeneration') FROM native_records r,json_each(r.data_json,'$.value.messages') m,json_each(m.value,'$.parts') p WHERE r.kind='turn' AND r.id=new.id AND (instr(r.data_json,'"data-question"')>0 OR instr(r.data_json,'"data-secret-request"')>0) AND json_extract(p.value,'$.type') IN ('data-question','data-secret-request') AND json_extract(p.value,'$.data.view.state')='pending'; END;
         CREATE TEMP TRIGGER IF NOT EXISTS native_questions_delete AFTER DELETE ON main.native_records WHEN old.kind='turn' BEGIN
           DELETE FROM native_pending_questions WHERE turn_id=old.id; END;
       `);
@@ -3894,16 +3902,9 @@ export class NativeStore {
             return Result.err(nativeFailure("stale", "Question belongs to an earlier request"));
           return Result.ok(previous);
         }
-        const request = yield* this.getInputByRequestId(proposed.requestId);
-        if (
-          !request?.turnId ||
-          request.threadId !== threadId ||
-          request.historyGeneration !== thread.historyGeneration ||
-          request.completedAt !== undefined
-        )
-          return Result.err(nativeFailure("stale", "Question request is unavailable"));
+        const turnId = yield* this.runningTurnId(thread, proposed.requestId);
         const question = { ...proposed, historyGeneration: thread.historyGeneration };
-        yield* this.appendMessage(threadId, thread.historyGeneration, request.turnId, {
+        yield* this.appendMessage(threadId, thread.historyGeneration, turnId, {
           id: messageId,
           role: "assistant",
           parts: [{ type: "data-question", id: messageId, data: question }],
@@ -3913,35 +3914,44 @@ export class NativeStore {
     );
   }
 
-  interruptPendingSyncQuestions(): NativeStoreResult<void> {
+  private runningTurnId(thread: NativeThreadRecord, requestId: string): NativeStoreResult<string> {
+    return this.getInputByRequestId(requestId).andThen((request) => {
+      if (
+        !request?.turnId ||
+        request.threadId !== thread.id ||
+        request.historyGeneration !== thread.historyGeneration ||
+        request.completedAt !== undefined
+      )
+        return Result.err(nativeFailure("stale", "Request is unavailable"));
+      return Result.ok(request.turnId);
+    });
+  }
+
+  /** Closes the prompts whose waiting tool call ended with the previous process. */
+  closeAbandonedPrompts(): NativeStoreResult<void> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* (this: NativeStore) {
         const records = yield* this.readableRows(
-          "SELECT * FROM native_records WHERE kind='turn' AND EXISTS(SELECT 1 FROM json_each(json_extract(data_json,'$.value.messages')) m, json_each(json_extract(m.value,'$.parts')) p WHERE json_extract(p.value,'$.type')='data-question' AND json_extract(p.value,'$.data.view.state')='pending' AND json_extract(p.value,'$.data.mode')='sync')",
+          "SELECT * FROM native_records WHERE kind='turn' AND EXISTS(SELECT 1 FROM json_each(json_extract(data_json,'$.value.messages')) m, json_each(json_extract(m.value,'$.parts')) p WHERE json_extract(p.value,'$.data.view.state')='pending' AND ((json_extract(p.value,'$.type')='data-question' AND json_extract(p.value,'$.data.mode')='sync') OR json_extract(p.value,'$.type')='data-secret-request'))",
           [],
         );
         for (const record of records) {
           if (record.kind !== "turn") continue;
           const turn = record.value;
-          const interrupted = nativeStoreTransaction(this.db, () =>
-            this.interruptTurnSyncQuestions(turn),
-          );
-          yield* this.skipUnreadable(turn.turnId, interrupted);
+          const closed = nativeStoreTransaction(this.db, () => this.closeTurnPrompts(turn));
+          yield* this.skipUnreadable(turn.turnId, closed);
         }
         return Result.ok(undefined);
       }, this),
     );
   }
 
-  private interruptTurnSyncQuestions(turn: ReadyTurnSlot): NativeStoreResult<void> {
+  private closeTurnPrompts(turn: ReadyTurnSlot): NativeStoreResult<void> {
     return Result.gen(function* (this: NativeStore) {
       for (const part of turn.messages.flatMap((message) => message.parts)) {
-        if (
-          part.type !== "data-question" ||
-          part.data.view.state !== "pending" ||
-          part.data.mode !== "sync"
-        )
-          continue;
+        if (part.type !== "data-question" && part.type !== "data-secret-request") continue;
+        if (part.data.view.state !== "pending") continue;
+        if (part.type === "data-question" && part.data.mode !== "sync") continue;
         const request = yield* this.getInputByRequestId(part.data.requestId);
         if (!request) continue;
         const thread = yield* this.getThreadRecord(request.threadId);
@@ -3951,6 +3961,13 @@ export class NativeStore {
           part.data.historyGeneration !== thread.historyGeneration
         )
           continue;
+        if (part.type === "data-secret-request") {
+          yield* this.updateSecretRequest(thread.starterId, thread.id, {
+            ...part.data,
+            view: { state: "cancelled" },
+          });
+          continue;
+        }
         yield* this.updateQuestion(thread.starterId, thread.id, {
           ...part.data,
           view: { state: "interrupted" },
@@ -4066,6 +4083,109 @@ export class NativeStore {
       role: "assistant",
       parts: [{ type: "data-question", id: question.questionCallId, data: question }],
     });
+  }
+
+  createSecretRequest(
+    threadId: string,
+    request: Omit<PendingSecretRequest, "historyGeneration">,
+  ): NativeStoreResult<void> {
+    return nativeStoreTransaction(this.db, () =>
+      Result.gen(function* (this: NativeStore) {
+        const thread = yield* this.authorizeThread(request.respondentId, threadId, true);
+        if (thread.mutationPending)
+          return Result.err(nativeFailure("stale", "Thread history is changing"));
+        const turnId = yield* this.runningTurnId(thread, request.requestId);
+        return this.appendMessage(
+          threadId,
+          thread.historyGeneration,
+          turnId,
+          secretRequestMessage({ ...request, historyGeneration: thread.historyGeneration }),
+        );
+      }, this),
+    );
+  }
+
+  /** Reads a request its respondent can still answer. */
+  readPendingSecretRequest(
+    actorId: string,
+    threadId: string,
+    messageId: string,
+  ): NativeStoreResult<PendingSecretRequest> {
+    return Result.gen(function* (this: NativeStore) {
+      const thread = yield* this.authorizeThread(actorId, threadId, true);
+      const request = yield* this.pendingSecretRequest(actorId, thread, messageId);
+      if (request.respondentId !== actorId)
+        return Result.err(
+          nativeFailure("forbidden", "Secret request belongs to another respondent"),
+        );
+      // Stopping a run cancels its input before the waiting tool call hears about it.
+      const input = yield* this.getInputByRequestId(request.requestId);
+      if (!input || input.state === "canceled")
+        return Result.err(nativeFailure("stale", "Secret request is no longer pending"));
+      return Result.ok(request);
+    }, this);
+  }
+
+  private pendingSecretRequest(
+    actorId: string,
+    thread: NativeThreadRecord,
+    messageId: string,
+  ): NativeStoreResult<PendingSecretRequest> {
+    return this.readDisplayMessage(actorId, thread.id, messageId).andThen((message) => {
+      const part = message.parts.find((entry) => entry.type === "data-secret-request");
+      if (!part) return Result.err(nativeFailure("not-found", "Secret request is unavailable"));
+      if (
+        thread.mutationPending ||
+        part.data.historyGeneration !== thread.historyGeneration ||
+        !isPendingSecretRequest(part.data)
+      )
+        return Result.err(nativeFailure("stale", "Secret request is no longer pending"));
+      return Result.ok(part.data);
+    });
+  }
+
+  settleSecretRequest(
+    actorId: string,
+    threadId: string,
+    messageId: string,
+    state: "saved" | "declined",
+  ): NativeStoreResult<void> {
+    return nativeStoreTransaction(this.db, () =>
+      this.readPendingSecretRequest(actorId, threadId, messageId).andThen((request) =>
+        this.updateSecretRequest(actorId, threadId, { ...request, view: { state } }),
+      ),
+    );
+  }
+
+  /** Ends a request nobody answered, even when its respondent has lost edit access. */
+  closeSecretRequest(
+    threadId: string,
+    messageId: string,
+    state: "cancelled" | "expired",
+  ): NativeStoreResult<void> {
+    return nativeStoreTransaction(this.db, () =>
+      Result.gen(function* (this: NativeStore) {
+        const thread = yield* this.getThreadRecord(threadId);
+        const request = yield* this.pendingSecretRequest(thread.starterId, thread, messageId);
+        return this.updateSecretRequest(thread.starterId, threadId, {
+          ...request,
+          view: { state },
+        });
+      }, this),
+    );
+  }
+
+  private updateSecretRequest(
+    actorId: string,
+    threadId: string,
+    request: NativeSecretRequest,
+  ): NativeStoreResult<void> {
+    return this.updateSurfaceMessage(
+      actorId,
+      threadId,
+      request.secretRequestId,
+      secretRequestMessage(request),
+    );
   }
 
   readDisplayMessage(

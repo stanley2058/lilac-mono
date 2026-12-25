@@ -68,6 +68,8 @@ import { SqliteQuestionStore } from "@stanley2058/lilac-request-delivery/questio
 import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { nativeSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { createQuestionTool } from "../../../src/tools/question";
+import { createRequestSecretTool } from "../../../src/tools/request-secret";
+import type { NativeSecretRequestPort } from "@stanley2058/lilac-surface-native/tool-port";
 
 export function nativeFixtureTextResponse(text: string) {
   return {
@@ -89,15 +91,23 @@ export function nativeFixtureTextResponse(text: string) {
   };
 }
 
-function fixturePluginManager(questions?: QuestionService): CoreToolPluginManager {
+function fixturePluginManager(
+  requestSecret: NativeSecretRequestPort,
+  questions?: QuestionService,
+): CoreToolPluginManager {
   const toolset: BuiltLevel1Toolset = {
     tools: {
       skip_reply: skipReplyTool,
-      ...(questions ? { question: createQuestionTool(questions) } : {}),
+      ...(questions
+        ? {
+            question: createQuestionTool(questions),
+            request_secret: createRequestSecretTool(requestSecret),
+          }
+        : {}),
     },
     specs: new Map(),
     contributionInfo: new Map(),
-    directToolNames: new Set(["skip_reply", ...(questions ? ["question"] : [])]),
+    directToolNames: new Set(["skip_reply", ...(questions ? ["question", "request_secret"] : [])]),
     catalog: [],
     catalogMetadata: {},
     genericOutputNormalizerBypassTools: new Set(),
@@ -412,7 +422,7 @@ export async function createNativeIntegrationFixture(
     : undefined;
   const questions = questionStore ? fixtureQuestions(questionStore, runtime) : undefined;
   if (questions) (await questions.start()).unwrap();
-  const pluginManager = fixturePluginManager(questions);
+  const pluginManager = fixturePluginManager(runtime.requestSecret, questions);
   runner = await startBusAgentRunner({
     questions,
     ...(options.jobs ? { jobs: options.jobs } : {}),

@@ -2,6 +2,7 @@ import { modelReasoningSchema, modelCatalogPageSchema } from "./domain";
 import { themeCatalogSchema } from "./appearance.ts";
 import { voiceCleanupInputSchema, voiceCleanupReplySchema, voiceStatusSchema } from "./voice.ts";
 import { nativeQuestionSchema } from "./questions.ts";
+import { secretRequestAnswerSchema } from "./secret-requests.ts";
 import { conversationReferenceSchema, REFERENCE_SNIPPET_LENGTH } from "./references.ts";
 import {
   outlinePreviewInputSchema,
@@ -189,6 +190,11 @@ export const nativeContract = {
           token: z.string().min(1).max(128),
         }),
       )
+      .output(successSchema),
+  },
+  secrets: {
+    answer: procedure
+      .input(threadIdInput.extend({ messageId: identitySchema, answer: secretRequestAnswerSchema }))
       .output(successSchema),
   },
   notifications: {

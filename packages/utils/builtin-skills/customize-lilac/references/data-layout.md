@@ -31,6 +31,7 @@ Use this map to find Lilac's own files and state under `DATA_DIR`. In the stock 
 | `core-config.yaml` | Core configuration; see [core-config.md](core-config.md) | `packages/utils/core-config.ts` |
 | `mcp-config.yaml` | Configured MCP servers; load the `mcp-management` skill before changing it | `packages/mcp` |
 | `.schemas/` | Generated editor schemas for both config files | `apps/core/src/runtime/config-schemas.ts` |
+| `requested-secrets/` | Values the user gave through `request_secret`, one per file. Lilac deletes them on its own. Do not print or copy them. | `packages/execution/src/requested-secrets.ts` |
 | `secret/` | Tool environment, OAuth tokens, and provider credentials. Do not read or print it. | `packages/execution/src/tool-env.ts`, `packages/mcp/src/credential-file.ts` |
 
 ## Runtime state

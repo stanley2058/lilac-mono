@@ -553,7 +553,8 @@
   backdrop-filter: blur(var(--ui-glass-blur));
 }
 /* Option text over a see-through composer competes with the conversation behind it. */
-.chat-sticky-footer .composer:has([data-ui="question-panel"]) {
+.chat-sticky-footer .composer:has([data-ui="question-panel"]),
+.chat-sticky-footer .composer[data-ui="secret-reply"] {
   background: var(--ui-input-background);
 }
 

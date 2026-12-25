@@ -3,7 +3,7 @@ import { NativeClient } from "@stanley2058/lilac-client";
 import type { NativeQuestion, ReplayCheckpoint } from "@stanley2058/lilac-client-protocol";
 import {
   activeReplyQuestion,
-  autoReplyQuestion,
+  autoReplyTarget,
   mergeClosedReply,
   nextPromptStep,
   promptAnswered,
@@ -108,15 +108,16 @@ describe("question reply", () => {
     const older = question("older");
     const newer = question("newer");
     const both = [older, newer];
+    const ids = both.map((item) => item.questionCallId);
     expect(activeReplyQuestion(both, undefined)).toBe(undefined);
     expect(activeReplyQuestion(both, { messageId: "older", replying: true })).toBe(older);
     expect(activeReplyQuestion(both, { messageId: "newer", replying: false })).toBe(undefined);
-    expect(autoReplyQuestion(both, undefined, true)).toBe("older");
-    expect(autoReplyQuestion(both, undefined, false)).toBe(undefined);
+    expect(autoReplyTarget(ids, undefined, true)).toBe("older");
+    expect(autoReplyTarget(ids, undefined, false)).toBe(undefined);
     // A new question neither replaces the current reply nor overrides leaving reply mode.
-    expect(autoReplyQuestion(both, { messageId: "older", replying: true }, true)).toBe(undefined);
-    expect(autoReplyQuestion(both, { messageId: "older", replying: false }, true)).toBe(undefined);
-    expect(autoReplyQuestion(both, { messageId: "gone", replying: false }, true)).toBe("older");
+    expect(autoReplyTarget(ids, { messageId: "older", replying: true }, true)).toBe(undefined);
+    expect(autoReplyTarget(ids, { messageId: "older", replying: false }, true)).toBe(undefined);
+    expect(autoReplyTarget(ids, { messageId: "gone", replying: false }, true)).toBe("older");
   });
 
   test("a closed reply joins the regular draft with its text, files, and skills", () => {

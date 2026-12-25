@@ -91,7 +91,7 @@ export class NativeQuestions {
   }
 
   recover() {
-    return this.store.interruptPendingSyncQuestions();
+    return this.store.closeAbandonedPrompts();
   }
 
   read(actorId: string, input: NativeRpcInputs["questions"]["read"]) {

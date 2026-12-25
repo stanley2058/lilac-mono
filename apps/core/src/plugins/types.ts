@@ -1,4 +1,7 @@
-import type { NativeAttachmentOutput } from "@stanley2058/lilac-surface-native/tool-port";
+import type {
+  NativeAttachmentOutput,
+  NativeSecretRequestPort,
+} from "@stanley2058/lilac-surface-native/tool-port";
 import type {
   SurfaceAdapter,
   SurfaceOperationResult,
@@ -40,6 +43,7 @@ export type CoreToolPluginRuntime = {
   blobStore?: BlobStore;
   attachmentOutputLifecycle?: AttachmentOutputLifecycle;
   nativeAttachmentOutput?: NativeAttachmentOutput;
+  requestNativeSecret?: NativeSecretRequestPort;
   resourceAccess?: ResourceAccess;
   resourceAccessForContext?: (context: RequestContext | undefined) => ResourceAccess | undefined;
   surfaceAdapterResolver?: SurfaceAdapterResolver;

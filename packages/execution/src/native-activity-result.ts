@@ -106,11 +106,12 @@ export function nativeToolActivityLabel(params: {
 
 const syncToolInputSchema = z.looseObject({ mode: z.literal("sync") });
 
-/** Sync subagents and questions hold the run open without doing work of their own. */
+/** Secret requests and sync subagents and questions hold the run open without doing work. */
 export function nativeToolOnlyWaits(params: {
   toolName: string;
   event: { readonly args: unknown };
 }): boolean {
+  if (params.toolName === "request_secret") return true;
   return (
     (params.toolName === "subagent_delegate" || params.toolName === "question") &&
     syncToolInputSchema.safeParse(params.event.args).success

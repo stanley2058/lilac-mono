@@ -35,6 +35,7 @@ import {
   type SanitizedStreamTextResult,
 } from "./bash-output-sanitizer";
 import { toolTemporaryDirectory } from "@stanley2058/lilac-utils/core-temporary-files";
+import { useRequestedSecrets } from "./requested-secrets";
 import { loadToolEnv } from "./tool-env";
 import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import type {
@@ -980,6 +981,7 @@ export async function prepareBackgroundBashLaunch(
   const providedEnv = await environmentProvider({ dataDir: env.dataDir });
   const vcsEnv = resolveVcsEnv({ dataDir: env.dataDir });
   const toolEnv = await loadToolEnv(env.dataDir);
+  const requestedSecrets = await useRequestedSecrets(env.dataDir, command);
   return {
     kind: "ready",
     launch: {
@@ -998,6 +1000,7 @@ export async function prepareBackgroundBashLaunch(
       }),
       literalSecrets: [
         ...Object.values(toolEnv),
+        ...requestedSecrets,
         ...Object.entries(providedEnv)
           .filter(([name]) => name.includes("TOKEN"))
           .map(([, value]) => value),
@@ -1550,8 +1553,10 @@ export async function executeBash(
     // Avoid a login shell: it sources /etc/profile (and friends), which can clobber PATH and
     // diverge from the process environment we want the tool to inherit.
     const toolEnv = await loadToolEnv(env.dataDir);
+    const requestedSecrets = await useRequestedSecrets(env.dataDir, command);
     const outputSecrets = [
       ...Object.values(toolEnv),
+      ...requestedSecrets,
       ...Object.entries(providedEnv)
         .filter(([name]) => name.includes("TOKEN"))
         .map(([, value]) => value),

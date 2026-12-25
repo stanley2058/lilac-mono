@@ -307,6 +307,19 @@ loads them instead.
   retired tools.
 - Stored loaded-tool lists can contain IDs with the new source `builtin`. Older builds ignore them.
 
+### Secret requests in web
+
+Agents on the native surface can load `request_secret`, which asks for passwords, keys, tokens, or a
+whole login. The values stay out of the conversation, but anyone who can read the thread sees what was
+asked for. Core writes each value to its own file in `$DATA_DIR/requested-secrets/`. A file expires after
+2 hours unused, or 24 hours after creation, and Core deletes it on its next cleanup. Files stay on disk
+while Core is stopped. Anything that copies the data directory can include these files.
+
+- The native protocol gains the `secrets.answer` call and the `data-secret-request` message part. Deploy
+  Core, web, and TUI together, and reload web tabs that were open during the upgrade.
+- The database schema version is unchanged, but older builds reject turns that hold the new part. Restore
+  a pre-upgrade native database to roll back.
+
 ### Discord threads inherit the channel allowlist
 
 A channel in `surface.discord.allowedChannelIds` now also admits its threads and forum posts for

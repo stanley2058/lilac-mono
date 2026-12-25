@@ -77,6 +77,7 @@ import { messageTargetStore } from "../message-target-store";
 import { useStore } from "zustand";
 import { WorkflowCard } from "./WorkflowCard";
 import { QuestionCard } from "./QuestionCard";
+import { SecretRequestCard } from "./SecretRequestCard";
 import { readMotionDuration } from "../theme/motion";
 import { Button } from "./ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
@@ -214,7 +215,9 @@ export function AgentTurn(props: TurnProps) {
         (message) =>
           message.role !== "assistant" ||
           (message.metadata?.phase !== "final" &&
-            !message.parts.some((part) => part.type === "data-question")),
+            !message.parts.some(
+              (part) => part.type === "data-question" || part.type === "data-secret-request",
+            )),
       );
   const intermediate = completed ? [] : remaining.slice(0, lastIntermediate + 1);
   const finals = completed ? [] : remaining.slice(lastIntermediate + 1);
@@ -1318,6 +1321,8 @@ export const MessageBody = memo(function MessageBody(
                       );
                     case "data-question":
                       return <QuestionCard key={part.id} question={part.data} />;
+                    case "data-secret-request":
+                      return <SecretRequestCard key={part.id} request={part.data} />;
                     case "data-reactions":
                       return lastContent < 0 ? (
                         <Bubble

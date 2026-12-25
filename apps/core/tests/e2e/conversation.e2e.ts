@@ -186,6 +186,63 @@ for (const mode of ["sync", "deferred"] as const) {
   }, 60_000);
 }
 
+test("a requested secret reaches Bash as a file and stays out of the conversation", async () => {
+  const secret = "e2e-requested-secret-value";
+  const tag = e2e.model.script("secret", (_request, model) => {
+    if (model.step === 0)
+      return { toolCalls: [{ name: "find_tools", args: { query: "select:request_secret" } }] };
+    if (model.step === 1)
+      return {
+        toolCalls: [
+          {
+            name: "request_secret",
+            args: {
+              label: "Deploy login",
+              reason: "Publish the preview.",
+              fields: [
+                { name: "username", label: "Username", secret: false },
+                { name: "token", label: "Token" },
+              ],
+            },
+          },
+        ],
+      };
+    if (model.step === 2) {
+      const saved = model.json<{ status: string; files: Record<string, string> }>("request_secret");
+      expect(saved.status).toBe("saved");
+      const command = `value="$(cat ${saved.files.token})"; echo "length=\${#value} value=$value user=$(cat ${saved.files.username})"`;
+      return { toolCalls: [{ name: "bash", args: { command } }] };
+    }
+    return { text: `Printed ${model.json<{ stdout: string }>("bash").stdout.trim()}` };
+  });
+  const threadId = await session.createThread("Secret");
+  const store = session.watch(threadId);
+  await session.send(threadId, `${tag} Publish the preview.`);
+  const asking = await session.waitForTurns(
+    store,
+    (turns) =>
+      turns.some((turn) => turn.secretRequests.some((request) => request.view.state === "pending")),
+    "pending secret request",
+  );
+  const request = asking.flatMap((turn) => turn.secretRequests)[0]!;
+  expect(request).toMatchObject({
+    label: "Deploy login",
+    view: { reason: "Publish the preview." },
+  });
+  await session.rpc.secrets.answer({
+    threadId,
+    messageId: request.secretRequestId,
+    answer: { kind: "save", values: { username: "deployer", token: secret } },
+  });
+  const [turn] = await session.settled(store, 1);
+  expect(turn!.assistant).toContain(
+    `Printed length=${secret.length} value=<redacted> user=deployer`,
+  );
+  expect(turn!.secretRequests.map((item) => item.view.state)).toEqual(["saved"]);
+  expect(JSON.stringify(turn)).not.toContain(secret);
+  expect(JSON.stringify(e2e.model.forScenario("secret"))).not.toContain(secret);
+}, 60_000);
+
 test("an agent's message to another thread is delivered after the sender finishes", async () => {
   const destination = await session.createThread("Destination");
   const destinationStore = session.watch(destination);

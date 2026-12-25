@@ -8,6 +8,7 @@ import {
   MessageCircleQuestion,
   PenLine,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import type { NativeQuestion } from "@stanley2058/lilac-client-protocol";
 import { questionPrompts } from "../question-reply";
@@ -27,22 +28,40 @@ export function QuestionWaiting({
   const first = waiting[0];
   if (!first) return null;
   return (
+    <ReplyWaiting
+      ui="question-waiting"
+      icon={MessageCircleQuestion}
+      label={waiting.length > 1 ? `${waiting.length} questions waiting` : "Question waiting"}
+      action="Answer"
+      onReply={() => onReply(first.questionCallId)}
+    />
+  );
+}
+
+export function ReplyWaiting({
+  ui,
+  icon: Icon,
+  label,
+  action,
+  onReply,
+}: {
+  ui: string;
+  icon: LucideIcon;
+  label: string;
+  action: string;
+  onReply: () => void;
+}) {
+  return (
     <div
-      data-ui="question-waiting"
+      data-ui={ui}
       className="flex min-h-8 min-w-0 items-center gap-2 pb-2 pl-1 text-sm text-muted-foreground"
     >
-      <MessageCircleQuestion aria-hidden="true" className="size-4 shrink-0 text-primary" />
-      <span className="min-w-0 truncate">
-        {waiting.length > 1 ? `${waiting.length} questions waiting` : "Question waiting"}
-      </span>
+      <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />
+      <span className="min-w-0 truncate">{label}</span>
       <span className="flex-1" />
-      <Button
-        variant="ghost"
-        className="-mr-1 h-7 px-2 text-primary"
-        onClick={() => onReply(first.questionCallId)}
-      >
+      <Button variant="ghost" className="-mr-1 h-7 px-2 text-primary" onClick={onReply}>
         <CornerDownRight aria-hidden="true" />
-        Answer
+        {action}
       </Button>
     </div>
   );

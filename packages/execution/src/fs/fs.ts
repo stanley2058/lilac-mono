@@ -1,4 +1,5 @@
 import { DEFAULT_FS_DENY_PATHS } from "./deny-paths";
+import { requestedSecretsDir } from "../requested-secrets";
 import { isAudioOnlyContainer } from "@stanley2058/lilac-transcript/resource/media-probe";
 import { createReadVideoTool } from "./read-video";
 import { RemoteMediaTooLarge } from "./remote-media-download";
@@ -679,6 +680,7 @@ export function fsTool(
 
   const denyPaths = [
     path.join(env.dataDir, "secret"),
+    requestedSecretsDir(env.dataDir),
     path.join(env.dataDir, "tool-results"),
     ...DEFAULT_FS_DENY_PATHS,
     ...(opts?.denyPaths ?? []),

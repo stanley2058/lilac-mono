@@ -1,6 +1,10 @@
 import { formatJobWakeText } from "@stanley2058/lilac-execution/jobs/job-events";
 import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
+import {
+  requestedSecretsDir,
+  sweepRequestedSecrets,
+} from "@stanley2058/lilac-execution/requested-secrets";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { ConversationThreadSearchPool } from "@stanley2058/lilac-conversation-memory/thread-search-pool";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
@@ -530,6 +534,7 @@ function runtimeFsDenyPaths(): readonly string[] {
   const home = process.env.HOME;
   return [
     path.resolve(env.dataDir, "secret"),
+    requestedSecretsDir(env.dataDir),
     path.resolve(env.dataDir, "tool-results"),
     ...(home ? [path.join(home, ".ssh"), path.join(home, ".aws"), path.join(home, ".gnupg")] : []),
   ];
@@ -1118,6 +1123,7 @@ export async function createCoreRuntime(
     if (requestDeliveryMaintenanceOperation) return;
     const cycle = Promise.resolve().then(async () => {
       const activeBlobStore = blobStore;
+      await sweepRequestedSecrets(env.dataDir);
       const nativeMaintenance = await nativeRuntime?.maintain();
       nativeMaintenance?.match({
         ok: () => undefined,
@@ -2184,6 +2190,7 @@ export async function createCoreRuntime(
               nativeAdapterForContext: nativeRuntime?.nativeAdapterForContext,
               resourceAccessForContext: nativeRuntime?.resourceAccessForContext,
               nativeAttachmentOutput: nativeRuntime?.attachmentOutput,
+              requestNativeSecret: nativeRuntime?.requestSecret,
               conversationThreads: conversationThreadToolService,
               transcriptStore: transcriptStore ?? undefined,
               resourceAccess: resourceService,

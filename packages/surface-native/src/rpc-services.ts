@@ -1,6 +1,7 @@
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import type { NativeQuestions } from "./questions";
+import type { NativeSecretRequests } from "./secret-requests";
 import type { NativePush } from "./push";
 import type { NativeComputer } from "./computer";
 import type { NativeReferences } from "./references";
@@ -72,6 +73,7 @@ function streamValue<T>(result: Result<T, NativeServiceError>): T | null {
 export type NativeRpcServiceOptions = {
   jobs?: Pick<JobService, "stopSession">;
   questions?: Pick<NativeQuestions, "read" | "pending" | "dismiss">;
+  secretRequests?: Pick<NativeSecretRequests, "answer">;
   push?: NativePush;
   computer?: Pick<NativeComputer, "read">;
   references?: Pick<NativeReferences, "resolve" | "read" | "range">;
@@ -1288,6 +1290,11 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
       dismiss: (principal, input) =>
         options.questions?.dismiss(principal.userId, input) ??
         Result.err(nativeFailure("not-found", "Questions are unavailable")),
+    },
+    secrets: {
+      answer: (principal, input) =>
+        options.secretRequests?.answer(principal.userId, input) ??
+        Result.err(nativeFailure("not-found", "Secret requests are unavailable")),
     },
     computer: {
       read: (principal, input, signal) =>

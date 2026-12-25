@@ -24,6 +24,7 @@ import { Bubble, BubbleContent } from "../components/ui/bubble";
 import { Marker, MarkerContent, MarkerIcon } from "../components/ui/marker";
 import { Message, ThinkingIndicator } from "../components/Timeline";
 import { QuestionDemo } from "../components/QuestionDemo";
+import { SecretRequestDemo } from "../components/SecretRequestDemo";
 import { ConversationWelcome } from "../components/ConversationWelcome";
 import { MessageGroupingDemo } from "../components/MessageGroupingDemo";
 import { DmRewindDemo } from "../components/DmRewindDemo";
@@ -331,6 +332,9 @@ export function Messages() {
       <ThinkingSpinnerDemo />
       <Specimen title="Questions">
         <QuestionDemo />
+      </Specimen>
+      <Specimen title="Secret requests">
+        <SecretRequestDemo />
       </Specimen>
       <Specimen title="HTML preview">
         <HtmlPreviewFrame src={galleryPreviewSrc} title="weekly-runs.html" />

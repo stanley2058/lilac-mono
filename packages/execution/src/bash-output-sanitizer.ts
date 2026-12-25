@@ -519,6 +519,33 @@ class StreamingPatternRedactor {
   }
 }
 
+function dollarQuoted(value: string, unprintable: RegExp): string {
+  return value
+    .replace(/['\\]/gu, "\\$&")
+    .replace(unprintable, (character) =>
+      Buffer.from(character).reduce(
+        (escaped, byte) => `${escaped}\\${byte.toString(8).padStart(3, "0")}`,
+        "",
+      ),
+    );
+}
+
+/** Every way `set -x` prints a value without control characters, which depends on its quoting. */
+export function bashTraceForms(value: string): readonly string[] {
+  return [
+    ...new Set([
+      value,
+      value.replaceAll("'", "'\\''"),
+      dollarQuoted(value, /[\p{Cn}\p{Zl}\p{Zp}]/gu),
+      // The C locale prints no character outside ASCII.
+      dollarQuoted(value, /[^\x20-\x7e]/gu),
+      // The right side of `==` and of `=~` in `[[ ]]`.
+      value.replace(/[!#%()*\-.:=?[\\\]^|]/gu, "\\$&"),
+      value.replace(/[$()*+.?[\\^{|]/gu, "\\$&"),
+    ]),
+  ];
+}
+
 /** Turns the bytes of a stream into the text to show. */
 export type BashOutputSanitizer = {
   write(chunk: Uint8Array): string;

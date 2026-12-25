@@ -7,11 +7,12 @@ function fixture() {
   return { reports, tracker: createRunWaitTracker((waiting) => reports.push(waiting)) };
 }
 
-test("only sync subagents and sync questions count as waiting tools", () => {
+test("only secret requests, sync subagents and sync questions count as waiting tools", () => {
   const onlyWaits = (toolName: string, args: unknown) =>
     nativeToolOnlyWaits({ toolName, event: { args } });
   expect(onlyWaits("subagent_delegate", { mode: "sync" })).toBe(true);
   expect(onlyWaits("question", { mode: "sync" })).toBe(true);
+  expect(onlyWaits("request_secret", { label: "Token", reason: "Deploy" })).toBe(true);
   expect(onlyWaits("subagent_delegate", { mode: "deferred" })).toBe(false);
   expect(onlyWaits("question", {})).toBe(false);
   expect(onlyWaits("bash", { mode: "sync" })).toBe(false);

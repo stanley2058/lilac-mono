@@ -8,6 +8,7 @@ import {
   MessageCircleQuestion,
   TimerOff,
   Unplug,
+  type LucideIcon,
 } from "lucide-react";
 import type { NativeQuestion } from "@stanley2058/lilac-client-protocol";
 import { questionPrompts, questionTitle, type QuestionPrompt } from "../question-reply";
@@ -29,9 +30,9 @@ const endings = {
   },
 } as const;
 
-const cardStyles =
+export const cardStyles =
   "flex w-full min-w-0 flex-col gap-3 rounded-xl bg-muted px-4 py-3 ring-1 ring-[color-mix(in_srgb,var(--ui-primary)_28%,transparent)]";
-const settledStyles = "flex w-full min-w-0 flex-col rounded-xl px-4 py-2 ring-1 ring-border";
+export const settledStyles = "flex w-full min-w-0 flex-col rounded-xl px-4 py-2 ring-1 ring-border";
 
 export function QuestionCard({ question }: { question: NativeQuestion }) {
   const { canEdit, questions } = useMessageServices();
@@ -62,24 +63,51 @@ function CardHeader({ title }: { title?: string }) {
 }
 
 function PendingQuestion({ question }: { question: NativeQuestion }) {
+  return (
+    <PendingReplyCard
+      ui="question-card"
+      icon={MessageCircleQuestion}
+      messageId={question.questionCallId}
+      title={questionTitle(questionPrompts(question))}
+      waitingLabel="Needs your answer"
+      replyingLabel="Answering below"
+      action="Answer"
+    />
+  );
+}
+
+/** Points at the composer, where the respondent replies. */
+export function PendingReplyCard({
+  ui,
+  icon: Icon,
+  messageId,
+  title,
+  waitingLabel,
+  replyingLabel,
+  action,
+}: {
+  ui: string;
+  icon: LucideIcon;
+  messageId: string;
+  title?: string;
+  waitingLabel: string;
+  replyingLabel: string;
+  action: string;
+}) {
   const { questions } = useMessageServices();
   const reply = useContext(QuestionReplyContext);
-  const messageId = question.questionCallId;
   const replying = reply.messageId === messageId;
-  const title = questionTitle(questionPrompts(question));
   return (
     <section
-      data-ui="question-card"
+      data-ui={ui}
       data-state="pending"
       data-replying={replying ? "" : undefined}
       className={`${cardStyles} gap-2 text-sm`}
     >
       <p className="m-0 flex min-h-7 min-w-0 items-center gap-2">
-        <MessageCircleQuestion aria-hidden="true" className="size-4 shrink-0 text-primary" />
+        <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />
         <span className="min-w-0 flex-1 truncate">
-          <span className="text-muted-foreground">
-            {replying ? "Answering below" : "Needs your answer"}
-          </span>
+          <span className="text-muted-foreground">{replying ? replyingLabel : waitingLabel}</span>
           {title ? <span className="font-medium text-foreground"> · {title}</span> : null}
         </span>
         {replying ? (
@@ -91,7 +119,7 @@ function PendingQuestion({ question }: { question: NativeQuestion }) {
             onClick={() => questions?.onReply(messageId)}
           >
             <CornerDownRight aria-hidden="true" />
-            Answer
+            {action}
           </Button>
         )}
       </p>
