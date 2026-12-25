@@ -666,3 +666,21 @@ describe("wrappers with a dynamic option value", () => {
     },
   );
 });
+
+describe("git stash", () => {
+  it.each([
+    "git stash push -m drop",
+    "git stash push -m clear -- a",
+    "git stash push -- drop",
+    "git stash save drop",
+    "git stash -m drop",
+  ])("allows %s", (command) => {
+    expect(analyzeBashCommand(command)).toBeNull();
+  });
+  it.each(["git stash drop", "git stash drop stash@{1}", "git -C sub stash clear"])(
+    "blocks %s",
+    (command) => {
+      expect(analyzeBashCommand(command)).not.toBeNull();
+    },
+  );
+});
