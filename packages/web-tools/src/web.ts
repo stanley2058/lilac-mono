@@ -65,11 +65,6 @@ import {
 import { linkPreviewUrl, resolvePublicAddress } from "@stanley2058/lilac-utils/public-resource";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
-export {
-  decodeFirecrawlScrapeResponse,
-  FirecrawlScrapeResponseInvalid,
-} from "./web/provider-page-extraction";
-
 const getPageModeSchema = z.enum(["auto", "fetch", "browser", "extract", "provider-only"]);
 
 const getPageSchema = z.object({
