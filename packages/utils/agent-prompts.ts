@@ -23,8 +23,6 @@ export type HeartbeatPromptPaths = {
   heartbeatFilePath: string;
   heartbeatDir: string;
   workFilePath: string;
-  inboxDir: string;
-  archiveDir: string;
 };
 
 export const CORE_PROMPT_FILES = [
@@ -117,8 +115,6 @@ export function resolveHeartbeatPromptPaths(options?: { dataDir?: string }): Hea
     heartbeatFilePath: path.join(promptDir, HEARTBEAT_PROMPT_FILENAME),
     heartbeatDir,
     workFilePath: path.join(heartbeatDir, "WORK.md"),
-    inboxDir: path.join(heartbeatDir, "inbox"),
-    archiveDir: path.join(heartbeatDir, "archive"),
   };
 }
 
@@ -203,20 +199,18 @@ async function writePromptTemplateState(
   });
 }
 
-async function writeTextIfChanged(params: {
-  filePath: string;
-  content: string;
-}): Promise<{ written: boolean; created: boolean }> {
+/** Returns whether the file is new. */
+async function writeTextIfChanged(params: { filePath: string; content: string }): Promise<boolean> {
   const existed = await exists(params.filePath);
   if (existed) {
     const current = await Bun.file(params.filePath).text();
     if (current === params.content) {
-      return { written: false, created: false };
+      return false;
     }
   }
 
   await Bun.write(params.filePath, params.content);
-  return { written: true, created: !existed };
+  return !existed;
 }
 
 function promptTemplateBaselinePath(promptDir: string, name: CorePromptFileName): string {
@@ -522,8 +516,7 @@ export async function ensurePromptWorkspace(options?: {
 
     let newFileCreated = false;
     if (shouldWriteNewFile) {
-      const result = await writeTextIfChanged({ filePath: newPath, content: template.content });
-      newFileCreated = result.created;
+      newFileCreated = await writeTextIfChanged({ filePath: newPath, content: template.content });
     }
 
     let upstreamDiffPath: string | undefined;
@@ -648,14 +641,12 @@ export async function buildAgentSystemPrompt(options?: { dataDir?: string }): Pr
   systemPrompt: string;
   workerSystemPrompt: string;
   promptDir: string;
-  filePaths: string[];
 }> {
   const files = await loadPromptFiles({ dataDir: options?.dataDir });
   return {
     systemPrompt: compileSystemPromptFromFiles(files),
     workerSystemPrompt: compileWorkerSystemPrompt(files),
     promptDir: resolvePromptDir({ dataDir: options?.dataDir }),
-    filePaths: files.map((f) => f.path),
   };
 }
 
@@ -670,13 +661,10 @@ export function applyBasePrompt(params: { systemPrompt: string; basePrompt?: str
 }
 
 export async function promptWorkspaceSignature(options?: { dataDir?: string }): Promise<{
-  promptDir: string;
-  maxMtimeMs: number | null;
   fingerprint: string;
 }> {
   const promptDir = resolvePromptDir({ dataDir: options?.dataDir });
 
-  let maxMtimeMs: number | null = null;
   const metadata: string[] = [];
 
   for (const name of CORE_PROMPT_FILES) {
@@ -689,8 +677,7 @@ export async function promptWorkspaceSignature(options?: { dataDir?: string }): 
     }
     const stat = inspected.value;
     metadata.push(`${name}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`);
-    maxMtimeMs = Math.max(maxMtimeMs ?? 0, stat.mtimeMs);
   }
 
-  return { promptDir, maxMtimeMs, fingerprint: JSON.stringify(metadata) };
+  return { fingerprint: JSON.stringify(metadata) };
 }

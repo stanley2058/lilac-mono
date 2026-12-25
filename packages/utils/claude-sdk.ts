@@ -32,7 +32,6 @@ export type ClaudeQuery = AsyncIterable<SDKMessage> &
 export type ClaudeQueryFactory = (input: Parameters<typeof query>[0]) => ClaudeQuery;
 export type ClaudeCodeSettings = Options & {
   queryFactory?: ClaudeQueryFactory;
-  streamingInput?: "always";
   onStreamStart?: (injector: MessageInjector) => void;
   onQueryControllerCreated?: (controller: ClaudeCodeQueryController) => void | PromiseLike<void>;
   onSdkMessage?: (message: object) => void | PromiseLike<void>;

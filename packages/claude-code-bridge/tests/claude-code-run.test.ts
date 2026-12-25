@@ -254,7 +254,6 @@ describe("materializeClaudeCodeRunResult", () => {
       tools: ["ToolSearch"],
       settingSources: [],
       persistSession: false,
-      streamingInput: "always",
     });
     expect(settings[0]?.mcpServers).toBeDefined();
     expect(settings[0]?.canUseTool).toBeFunction();

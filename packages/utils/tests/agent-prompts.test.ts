@@ -427,7 +427,6 @@ it("prompt fingerprints detect changes below another file's maximum mtime", asyn
     const before = await promptWorkspaceSignature({ dataDir });
     await writeFile(promptPath(dataDir, "USER.md"), "changed user");
     const after = await promptWorkspaceSignature({ dataDir });
-    expect(before.maxMtimeMs).toBe(after.maxMtimeMs);
     expect(before.fingerprint).not.toBe(after.fingerprint);
     await rm(promptPath(dataDir, "USER.md"));
     expect((await promptWorkspaceSignature({ dataDir })).fingerprint).not.toBe(after.fingerprint);
