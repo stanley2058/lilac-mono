@@ -30,10 +30,10 @@ import {
   resolveToolPathForRequestContextResult,
 } from "@stanley2058/lilac-fs/attachment-utils";
 import {
+  DefinedServerTool,
   defineServerTool,
   type RequestContext,
   type ServerTool,
-  type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { requestInvocationCwd } from "../request-invocation-cwd";
 
@@ -209,9 +209,8 @@ async function establishTargetDirectory(
   );
 }
 
-export class Resource implements ServerTool {
-  id = "resource";
-  private readonly tool: ServerTool;
+export class Resource extends DefinedServerTool {
+  protected readonly tool: ServerTool;
   private readonly materializeCallMaxBytes: number;
 
   constructor(
@@ -222,10 +221,11 @@ export class Resource implements ServerTool {
       limits?: { readonly materializeCallMaxBytes?: number };
     },
   ) {
+    super();
     this.materializeCallMaxBytes =
       params.limits?.materializeCallMaxBytes ?? RESOURCE_MATERIALIZE_CALL_MAX_BYTES;
     this.tool = defineServerTool({
-      id: this.id,
+      id: "resource",
       callables: ({ callable }) => ({
         "resource.materialize": callable({
           name: "Resource Materialize",
@@ -240,26 +240,6 @@ export class Resource implements ServerTool {
         }),
       }),
     });
-  }
-
-  async init(): Promise<void> {
-    await this.tool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.tool.destroy();
-  }
-
-  async list() {
-    return await this.tool.list();
-  }
-
-  async call(
-    callableId: string,
-    input: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    return await this.tool.call(callableId, input, opts);
   }
 
   private async callMaterialize(

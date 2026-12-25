@@ -8,9 +8,9 @@ import {
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
 import {
+  DefinedServerTool,
   defineServerTool,
   type ServerTool,
-  type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 
 import {
@@ -125,18 +125,18 @@ async function loadProbeScript(): Promise<string> {
   return cachedProbeScript;
 }
 
-export class SSH implements ServerTool {
-  id = "ssh";
-  private readonly tool: ServerTool;
+export class SSH extends DefinedServerTool {
+  protected readonly tool: ServerTool;
 
   constructor() {
+    super();
     const catalog = async () => {
       const { hosts, readError } = await readConfiguredSshHosts();
       return { hidden: hosts.length === 0 && readError === undefined };
     };
 
     this.tool = defineServerTool({
-      id: this.id,
+      id: "ssh",
       callables: ({ callable }) => ({
         "ssh.hosts": callable({
           name: "SSH Hosts",
@@ -167,26 +167,6 @@ export class SSH implements ServerTool {
         }),
       }),
     });
-  }
-
-  async init(): Promise<void> {
-    await this.tool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.tool.destroy();
-  }
-
-  async list() {
-    return await this.tool.list();
-  }
-
-  async call(
-    callableId: string,
-    input: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    return await this.tool.call(callableId, input, opts);
   }
 
   private async callProbe(

@@ -1,9 +1,9 @@
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { env, errorMessage, getModelProviders } from "@stanley2058/lilac-utils";
 import {
+  DefinedServerTool,
   defineServerTool,
   type RequestContext,
-  type ServerTool,
   type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 import {
@@ -431,11 +431,9 @@ export function generateVideoWithModel(
   });
 }
 
-export class Generate implements ServerTool {
-  id = "generate";
-
-  private readonly tool = defineServerTool({
-    id: this.id,
+export class Generate extends DefinedServerTool {
+  protected readonly tool = defineServerTool({
+    id: "generate",
     callables: ({ callable }) => ({
       "generate.image": callable({
         name: "Generate Image",
@@ -466,26 +464,6 @@ export class Generate implements ServerTool {
       }),
     }),
   });
-
-  async init(): Promise<void> {
-    await this.tool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.tool.destroy();
-  }
-
-  async list() {
-    return this.tool.list();
-  }
-
-  async call(
-    callableId: string,
-    input: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    return this.tool.call(callableId, input, opts);
-  }
 
   private async callGenerateVideo(
     payload: VideoGenerateInput,

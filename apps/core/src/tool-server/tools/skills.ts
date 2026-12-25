@@ -7,8 +7,8 @@ import {
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
 import {
+  DefinedServerTool,
   defineServerTool,
-  type ServerTool,
   type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 
@@ -166,8 +166,8 @@ async function readSkillForToolHost(
   });
 }
 
-export class Skills implements ServerTool {
-  private readonly tool = defineServerTool({
+export class Skills extends DefinedServerTool {
+  protected readonly tool = defineServerTool({
     id: "skills",
     callables: ({ callable }) => ({
       "skills.list": callable({
@@ -209,28 +209,4 @@ export class Skills implements ServerTool {
       }),
     }),
   });
-
-  get id(): string {
-    return this.tool.id;
-  }
-
-  init(): Promise<void> {
-    return this.tool.init();
-  }
-
-  destroy(): Promise<void> {
-    return this.tool.destroy();
-  }
-
-  list() {
-    return this.tool.list();
-  }
-
-  call(
-    callableId: string,
-    input: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    return this.tool.call(callableId, input, opts);
-  }
 }

@@ -14,9 +14,9 @@ import {
 } from "@stanley2058/lilac-plugin-runtime";
 
 import {
+  DefinedServerTool,
   defineServerTool,
   type ServerTool,
-  type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 
 import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
@@ -999,9 +999,8 @@ const reactionsRemoveInputSchema = baseInputSchema.extend({
   reaction: z.string().min(1).describe("Reaction emoji (e.g. 👍, ✅, :custom_emoji:)"),
 });
 
-export class Surface implements ServerTool {
-  id = "surface";
-  private readonly tool: ServerTool;
+export class Surface extends DefinedServerTool {
+  protected readonly tool: ServerTool;
 
   constructor(
     private readonly params: {
@@ -1016,8 +1015,9 @@ export class Surface implements ServerTool {
       >;
     },
   ) {
+    super();
     this.tool = defineServerTool({
-      id: this.id,
+      id: "surface",
       callables: ({ callable }) => ({
         "surface.help": callable({
           name: "Surface Help",
@@ -1122,26 +1122,6 @@ export class Surface implements ServerTool {
         }),
       }),
     });
-  }
-
-  async init(): Promise<void> {
-    await this.tool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.tool.destroy();
-  }
-
-  async list() {
-    return await this.tool.list();
-  }
-
-  async call(
-    callableId: string,
-    input: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    return await this.tool.call(callableId, input, opts);
   }
 
   private async callHelp(

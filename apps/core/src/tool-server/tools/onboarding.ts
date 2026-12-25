@@ -58,9 +58,8 @@ import {
   seedCoreConfig,
 } from "@stanley2058/lilac-utils";
 import {
+  DefinedServerTool,
   defineServerTool,
-  type ServerTool,
-  type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 
 import {
@@ -911,9 +910,7 @@ function captureOperation<T>(
   );
 }
 
-export class Onboarding implements ServerTool {
-  id = "onboarding";
-
+export class Onboarding extends DefinedServerTool {
   constructor(
     private readonly dependencies: {
       fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -924,10 +921,12 @@ export class Onboarding implements ServerTool {
       getGithubViewerLogin: getGithubViewerLoginOrNull,
       getGithubInstallationToken: getGithubInstallationTokenOrThrow,
     },
-  ) {}
+  ) {
+    super();
+  }
 
-  private readonly tool = defineServerTool({
-    id: this.id,
+  protected readonly tool = defineServerTool({
+    id: "onboarding",
     callables: ({ callable }) => ({
       "onboarding.bootstrap": callable({
         name: "Onboarding Bootstrap",
@@ -1033,26 +1032,6 @@ export class Onboarding implements ServerTool {
       }),
     }),
   });
-
-  async init(): Promise<void> {
-    await this.tool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.tool.destroy();
-  }
-
-  async list() {
-    return this.tool.list();
-  }
-
-  async call(
-    callableId: string,
-    rawInput: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    return this.tool.call(callableId, rawInput, opts);
-  }
 
   private async runVcsEnv(input: z.output<typeof vcsEnvInputSchema>): Promise<ServerToolResult> {
     const dataDir = input.dataDir ?? env.dataDir;

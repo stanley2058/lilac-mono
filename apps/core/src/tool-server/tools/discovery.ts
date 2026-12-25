@@ -2,11 +2,11 @@ import { Result } from "better-result";
 import { z } from "zod";
 import type { NativeSearchService } from "@stanley2058/lilac-surface-native/search";
 import { nativeSearchToolAsync, isNativeSearchContext } from "./native-search-tools";
-import { serverToolFailure, type ServerToolResult } from "@stanley2058/lilac-plugin-runtime";
+import { serverToolFailure } from "@stanley2058/lilac-plugin-runtime";
 import {
+  DefinedServerTool,
   defineServerTool,
   type ServerTool,
-  type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 
 import {
@@ -96,8 +96,8 @@ const discoverySearchInputSchema = z.object({
     .describe("Include raw ranking/debug fields like score, bm25, recencyBoost, and ts."),
 });
 
-export class Discovery implements ServerTool {
-  private readonly tool: ServerTool;
+export class Discovery extends DefinedServerTool {
+  protected readonly tool: ServerTool;
 
   constructor(
     private readonly params: {
@@ -105,6 +105,7 @@ export class Discovery implements ServerTool {
       nativeSearch?: NativeSearchService;
     },
   ) {
+    super();
     this.tool = defineServerTool({
       id: "discovery",
       callables: ({ callable }) => ({
@@ -163,29 +164,5 @@ export class Discovery implements ServerTool {
         }),
       }),
     });
-  }
-
-  get id(): string {
-    return this.tool.id;
-  }
-
-  init(): Promise<void> {
-    return this.tool.init();
-  }
-
-  destroy(): Promise<void> {
-    return this.tool.destroy();
-  }
-
-  list() {
-    return this.tool.list();
-  }
-
-  call(
-    callableId: string,
-    input: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    return this.tool.call(callableId, input, opts);
   }
 }

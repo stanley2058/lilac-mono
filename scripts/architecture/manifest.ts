@@ -5100,25 +5100,11 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           module: "apps/core/src/surface/bridge/bus-agent-runner.ts",
           exportName: "startBusAgentRunner.handleCmdRequestMessage",
         },
-        ...[
-          ["apps/core/src/tool-server/tools/attachment.ts", "Attachment.call"],
-          ["apps/core/src/tool-server/tools/codex.ts", "Codex.call"],
-          ["apps/core/src/tool-server/tools/config.ts", "ConfigManagement.call"],
-          ["apps/core/src/tool-server/tools/conversation-thread.ts", "ConversationThread.call"],
-          ["apps/core/src/tool-server/tools/discovery.ts", "Discovery.call"],
-          ["apps/core/src/tool-server/tools/generate.ts", "Generate.call"],
-          ["apps/core/src/tool-server/tools/mcp.ts", "McpManagement.call"],
-          ["apps/core/src/tool-server/tools/onboarding.ts", "Onboarding.call"],
-          ["apps/core/src/tool-server/tools/programmatic-workflow.ts", "ProgrammaticWorkflow.call"],
-          ["apps/core/src/tool-server/tools/resource.ts", "Resource.call"],
-          ["apps/core/src/tool-server/tools/skills.ts", "Skills.call"],
-          ["apps/core/src/tool-server/tools/ssh.ts", "SSH.call"],
-          ["apps/core/src/tool-server/tools/surface.ts", "Surface.call"],
-          ["packages/web-tools/src/web.ts", "Web.call"],
-        ].map(([module, exportName]) => ({
-          module: module!,
-          exportName: exportName!,
-        })),
+        {
+          module: "packages/surface-contracts/src/server-tool.ts",
+          exportName: "DefinedServerTool.call",
+        },
+        { module: "packages/web-tools/src/web.ts", exportName: "Web.call" },
       ]),
       ...(root === "packages/plugin-runtime"
         ? [

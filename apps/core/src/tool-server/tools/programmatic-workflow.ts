@@ -11,7 +11,10 @@ import {
   type ServerToolFailure,
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
-import { defineServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
+import {
+  DefinedServerTool,
+  defineServerTool,
+} from "@stanley2058/lilac-surface-contracts/server-tool";
 
 import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
 import {
@@ -493,9 +496,8 @@ function validationResult(definition: ResolvedWorkflowDefinition) {
   };
 }
 
-export class ProgrammaticWorkflow implements ServerTool {
-  id = "workflow-programmatic";
-  private readonly serverTool: ServerTool;
+export class ProgrammaticWorkflow extends DefinedServerTool {
+  protected readonly tool: ServerTool;
   private durableStore: DurableWorkflowStore | null = null;
   private ownsStore = false;
   private readonly definitionsStores = new Map<
@@ -515,8 +517,9 @@ export class ProgrammaticWorkflow implements ServerTool {
       getMaxActiveRuns?: () => number | Promise<number>;
     },
   ) {
-    this.serverTool = defineServerTool({
-      id: this.id,
+    super();
+    this.tool = defineServerTool({
+      id: "workflow-programmatic",
       init: () => this.initialize(),
       destroy: () => this.destroyResources(),
       callables: ({ callable }) => ({
@@ -662,18 +665,6 @@ export class ProgrammaticWorkflow implements ServerTool {
     this.definitionsStores.clear();
   }
 
-  async init(): Promise<void> {
-    await this.serverTool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.serverTool.destroy();
-  }
-
-  async list() {
-    return this.serverTool.list();
-  }
-
   private storeResult(): ResultType<DurableWorkflowStore, ServerToolFailure> {
     if (this.durableStore) return Result.ok(this.durableStore);
     return Result.err(workflowFailure("internal", "Programmatic workflow tool is not initialized"));
@@ -747,14 +738,6 @@ export class ProgrammaticWorkflow implements ServerTool {
       );
     }
     return await definitions;
-  }
-
-  async call(
-    callableId: string,
-    rawInput: Record<string, unknown>,
-    opts?: { signal?: AbortSignal; context?: RequestContext; messages?: readonly unknown[] },
-  ): Promise<ServerToolResult> {
-    return this.serverTool.call(callableId, rawInput, opts);
   }
 
   private async workflowCallContext(opts: WorkflowCallOptions | undefined) {

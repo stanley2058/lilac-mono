@@ -5,7 +5,10 @@ import {
   type ServerToolFailure,
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
-import { defineServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
+import {
+  DefinedServerTool,
+  defineServerTool,
+} from "@stanley2058/lilac-surface-contracts/server-tool";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import {
@@ -102,9 +105,8 @@ function mapMcpFailure(kind: ServerToolFailure["kind"]): (error: Error) => Serve
   };
 }
 
-export class McpManagement implements ServerTool {
-  id = "mcp";
-  private readonly serverTool: ServerTool;
+export class McpManagement extends DefinedServerTool {
+  protected readonly tool: ServerTool;
   private mutationQueue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -115,8 +117,9 @@ export class McpManagement implements ServerTool {
       readonly configPath: string;
     },
   ) {
-    this.serverTool = defineServerTool({
-      id: this.id,
+    super();
+    this.tool = defineServerTool({
+      id: "mcp",
       callables: ({ callable }) => ({
         "mcp.list": callable({
           name: "MCP List",
@@ -175,22 +178,6 @@ export class McpManagement implements ServerTool {
         }),
       }),
     });
-  }
-
-  async init(): Promise<void> {
-    await this.serverTool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.serverTool.destroy();
-  }
-
-  async list() {
-    return this.serverTool.list();
-  }
-
-  async call(callableId: string, rawInput: Record<string, unknown>): Promise<ServerToolResult> {
-    return this.serverTool.call(callableId, rawInput);
   }
 
   private async callList(): Promise<ServerToolResult> {

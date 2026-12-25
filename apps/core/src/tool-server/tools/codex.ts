@@ -11,9 +11,8 @@ import {
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
 import {
+  DefinedServerTool,
   defineServerTool,
-  type ServerTool,
-  type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { z } from "zod";
 import { Panic, Result, type Result as ResultType } from "better-result";
@@ -130,11 +129,9 @@ const defaultDependencies: CodexDependencies = {
   storagePath: getCodexAuthStoragePath,
 };
 
-export class Codex implements ServerTool {
-  id = "codex";
-
-  private readonly tool = defineServerTool({
-    id: this.id,
+export class Codex extends DefinedServerTool {
+  protected readonly tool = defineServerTool({
+    id: "codex",
     destroy: async () => {
       pendingGeneration += 1;
       await runPendingTransition(async () => {
@@ -173,33 +170,8 @@ export class Codex implements ServerTool {
     }),
   });
 
-  constructor(private readonly dependencies: CodexDependencies = defaultDependencies) {}
-
-  async init(): Promise<void> {
-    await this.tool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.tool.destroy();
-  }
-
-  async list() {
-    return this.tool.list();
-  }
-
-  async call(
-    callableId: string,
-    input: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    if (
-      callableId !== "codex.login" &&
-      callableId !== "codex.status" &&
-      callableId !== "codex.logout"
-    ) {
-      return Result.err(codexFailure("usage", "Invalid callable ID"));
-    }
-    return this.tool.call(callableId, input, opts);
+  constructor(private readonly dependencies: CodexDependencies = defaultDependencies) {
+    super();
   }
 
   private async login(input: z.output<typeof loginInputSchema>): Promise<ServerToolResult> {
