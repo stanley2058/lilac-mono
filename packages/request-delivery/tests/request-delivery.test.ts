@@ -1412,6 +1412,43 @@ describe("durable request delivery", () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
+  test("ends a request that is sent again after its record was deleted", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const delivery = coordinator({ store, blobStore: blobs });
+    const requestDeliveryId = crypto.randomUUID();
+    const requestId = "request-sent-again";
+    const request = {
+      requestDeliveryId,
+      requestId,
+      envelope: envelope({ requestDeliveryId, requestId }),
+      inputHandles: [],
+    };
+    const publisher: RequestDeliveryPublisher<CorePreparedRequestEnvelope> = {
+      ...publicationClaimMethods(),
+      publish: async () => Result.ok({ streamId: "1-0" }),
+      classifyFailure: () => ({ certainty: "ambiguous", code: "transport" }),
+    };
+    value(await delivery.prepareAndPublish(request, publisher));
+    value(await delivery.handleDelivery(requestDeliveryId));
+    value(
+      await delivery.terminalize({
+        requestDeliveryId,
+        outcome: { kind: "completed" },
+        transportCommitRequired: false,
+      }),
+    );
+    expect(value(await delivery.maintain()).tombstonesDeleted).toBe(1);
+
+    const again = value(await delivery.prepareAndPublish(request, publisher));
+    expect(again.status).toBe("already-published");
+    expect(again.record.publication?.streamId).toBe("1-0");
+    expect(value(store.state(requestDeliveryId)).state).toBe("terminal");
+    expect(value(await delivery.maintain()).tombstonesDeleted).toBe(1);
+    store.close();
+    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+  });
+
   test("records a receipt when a request is accepted before its publication is recorded", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();

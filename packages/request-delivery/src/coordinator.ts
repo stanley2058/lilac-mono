@@ -325,6 +325,25 @@ export class RequestDeliveryCoordinator<
       });
     }
 
+    // A receipt here is from an earlier record of this ID, which maintenance deleted after it ended. Its
+    // entry was delivered, so nothing would end the new record.
+    const deliveredBefore = this.#store.hasReceipt(current.record.requestDeliveryId);
+    if (deliveredBefore.isErr()) {
+      await publisher.abandon({ claim: acquisition.claim });
+      return Result.err(deliveredBefore.error);
+    }
+    if (deliveredBefore.value) {
+      const ended = await this.terminalize({
+        requestDeliveryId: current.record.requestDeliveryId,
+        outcome: { kind: "abandoned", code: "already-delivered" },
+        transportCommitRequired: false,
+      });
+      if (ended.isErr()) {
+        await publisher.abandon({ claim: acquisition.claim });
+        return Result.err(ended.error);
+      }
+    }
+
     const published = await publisher.publish({
       requestDeliveryId: current.record.requestDeliveryId,
       envelope: current.record.envelope,
@@ -400,7 +419,7 @@ export class RequestDeliveryCoordinator<
           claim: acquisition.claim,
           publisher,
           record: recorded.value,
-          status: "published",
+          status: deliveredBefore.value ? "already-published" : "published",
           streamId: receipt.streamId,
         });
       },
