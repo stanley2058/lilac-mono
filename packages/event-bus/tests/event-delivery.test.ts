@@ -1493,7 +1493,7 @@ describe("result-based event delivery", () => {
 
       const indexEntries = await deadLetterIndexEntries(redis, `${deadLetterPrefix}:v3:records`);
       expect(indexEntries).toHaveLength(2);
-      expect(JSON.stringify(indexEntries)).not.toContain("private-payload");
+      expect(JSON.stringify(indexEntries)).not.toContain("private-source-stream");
       expect(JSON.stringify(indexEntries)).not.toContain("private-error");
       for (const recordKey of recordKeys) {
         expect(recordKey.startsWith(`${deadLetterPrefix}:v3:record:`)).toBe(true);
@@ -1505,7 +1505,7 @@ describe("result-based event delivery", () => {
       for (const [index, recordKey] of recordKeys.entries()) {
         const encrypted = await redis.get(recordKey);
         if (encrypted === null) throw new Error("Encrypted dead-letter record is missing");
-        expect(encrypted).not.toContain("private-payload");
+        expect(encrypted).not.toContain("private-source-stream");
         expect(encrypted).not.toContain("private-error");
         const recovered = decryptRedisEventDeadLetterRecord({
           encryptionKey: TEST_DEAD_LETTER_KEY,
