@@ -3,10 +3,6 @@ import { createHash } from "node:crypto";
 import { ARCHITECTURE_RULES, type ArchitectureRule } from "./model.ts";
 import { BOUNDARY_DECODERS } from "./boundary-decoders.ts";
 import {
-  CORE_FINAL_CAPABILITY_IDENTITIES,
-  CORE_FINAL_REVIEWED_OPAQUE_IDENTITIES,
-} from "./core-final-boundary-identities.ts";
-import {
   CORE_PRECISE_EXCEPTION_IDENTITIES,
   PRECISE_EXCEPTION_IDENTITIES,
   type PreciseExceptionIdentity,
@@ -17,6 +13,11 @@ import {
   CORE_REVIEWED_EXCEPTION_ADAPTERS,
   REVIEWED_EXCEPTION_ADAPTERS,
 } from "./reviewed-exception-adapters.ts";
+import {
+  CAPABILITY_PREDICATES,
+  OPAQUE_UNKNOWN,
+  type ReasonedSymbols,
+} from "./unknown-exemptions.ts";
 
 const BOUNDARY_CATEGORIES = ["request", "wire", "persistence", "projection", "plugin"] as const;
 export type BoundaryCategory = (typeof BOUNDARY_CATEGORIES)[number];
@@ -377,19 +378,6 @@ export const BLOB_STORAGE_ARCHITECTURE_POLICY: BlobStorageArchitecturePolicy = {
   ],
 };
 
-/** The entry of a catalog whose modules start at the repository root, for every workspace. */
-const PATH_ROUTED = "(path-routed)";
-
-function registrationsOf<T extends Parameters<typeof routeRegistrations>[1][number]>(
-  catalog: ReadonlyMap<string, readonly T[]>,
-  root: string,
-): readonly T[] {
-  return [
-    ...(catalog.get(root) ?? []),
-    ...routeRegistrations(root, catalog.get(PATH_ROUTED) ?? []),
-  ];
-}
-
 function symbolsByModule(
   table: Readonly<Record<string, readonly string[]>>,
 ): readonly SymbolIdentity[] {
@@ -404,267 +392,15 @@ const BOUNDARY_DECODER_REGISTRATIONS = BOUNDARY_CATEGORIES.flatMap((category) =>
 
 const OPERATIONAL_RESULT_API_REGISTRATIONS = symbolsByModule(OPERATIONAL_RESULT_APIS);
 
-const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolException[]>([
-  [
-    "apps/tool-bridge",
-    [
-      {
-        identity: { module: "client.ts", exportName: "reportMainDefect" },
-        reason: "Classifies an opaque top-level CLI defect only for bounded process reporting.",
-      },
-      {
-        identity: {
-          module: "index.ts",
-          exportName: "recordUnhandledRejection",
-        },
-        reason: "Carries the process rejection reason opaquely to the Core server supervisor.",
-      },
-    ],
-  ],
-  [
-    "packages/agent",
-    [
-      {
-        identity: {
-          module: "agent-executor.ts",
-          exportName: "AgentExecutor.requestIdleRecovery",
-        },
-        reason:
-          "Carries the model provider's idle failure opaquely to the configured retry policy.",
-      },
-      {
-        identity: {
-          module: "auto-compaction.ts",
-          exportName: "compactCanonicalMessages",
-        },
-        reason:
-          "Carries a server-compaction callback failure opaquely to the caller-owned observer.",
-      },
-    ],
-  ],
-  [
-    PATH_ROUTED,
-    [
-      {
-        identity: {
-          module: "packages/mcp/src/session-context.ts",
-          exportName: "bindMcpToolToSession.execute",
-        },
-        reason:
-          "Forwards SDK tool arguments unchanged to the MCP-owned schema boundary while binding trusted session context.",
-      },
-      ...CORE_FINAL_REVIEWED_OPAQUE_IDENTITIES.map(([module, exportName]) => ({
-        identity: { module, exportName },
-        reason:
-          "Carries an opaque external cause through an exact error, callback, or function contract without interpreting it as domain data.",
-      })),
-      {
-        identity: {
-          module: "apps/core/src/surface/bridge/bus-agent-runner/raw.ts",
-          exportName: "preserveAgentRunnerRaw",
-        },
-        reason: "Preserves a decoded event raw payload opaquely for downstream boundary adapters.",
-      },
-      {
-        identity: {
-          module: "apps/core/src/surface/bridge/bus-agent-runner/formatting.ts",
-          exportName: "safeStringify",
-        },
-        reason: "Serializes an opaque diagnostic value without interpreting domain structure.",
-      },
-    ],
-  ],
-  [
-    "packages/claude-code-bridge",
-    [
-      {
-        identity: {
-          module: "claude-code-tools.ts",
-          exportName: "stringifyJson",
-        },
-        reason: "Serializes plugin-owned tool output without interpreting its domain structure.",
-      },
-    ],
-  ],
-  [
-    "packages/plugin-runtime",
-    [
-      {
-        identity: { module: "zod-cli.ts", exportName: "formatValue" },
-        reason: "Formats generic Zod literal and default values without interpreting domain data.",
-      },
-      {
-        identity: {
-          module: "capabilities.ts",
-          exportName: "opaquePluginExceptionMessage",
-        },
-        reason: "Formats an opaque plugin exception without treating it as domain data.",
-      },
-      {
-        identity: {
-          module: "capabilities.ts",
-          exportName: "safePluginExceptionCause",
-        },
-        reason: "Projects an opaque plugin exception into a safe plain Error cause.",
-      },
-      {
-        identity: {
-          module: "discovery.ts",
-          exportName: "opaquePluginDiscoveryExceptionMessage",
-        },
-        reason: "Formats an opaque filesystem exception without treating it as domain data.",
-      },
-      {
-        identity: {
-          module: "types.ts",
-          exportName: "Level1ToolBuildContext.resolveEditTargets",
-        },
-        reason:
-          "Public plugin compatibility contract carries tool arguments opaquely to the owning plugin.",
-      },
-      {
-        identity: {
-          module: "types.ts",
-          exportName: "Level1ToolSpec.editTargets",
-        },
-        reason: "Public plugin hook receives its plugin-owned tool argument shape opaquely.",
-      },
-      {
-        identity: {
-          module: "types.ts",
-          exportName: "Level1ToolSpec.formatArgs",
-        },
-        reason: "Public plugin hook formats its plugin-owned tool argument shape opaquely.",
-      },
-    ],
-  ],
-  [
-    "packages/utils",
-    [
-      {
-        identity: {
-          module: "runtime-utils.ts",
-          exportName: "opaqueErrorMessage",
-        },
-        reason: "Formats an opaque external exception without interpreting domain data.",
-      },
-      {
-        identity: {
-          module: "runtime-utils.ts",
-          exportName: "opaqueErrorCause",
-        },
-        reason: "Carries an inspectable exception cause or substitutes a plain opaque Error.",
-      },
-      {
-        identity: { module: "logging.ts", exportName: "isPrimitive" },
-        reason: "Checks generic logger values without interpreting application domain data.",
-      },
-      {
-        identity: { module: "logging.ts", exportName: "safeJsonStringify" },
-        reason: "Serializes generic logger values without interpreting application domain data.",
-      },
-      {
-        identity: { module: "logging.ts", exportName: "MirroredLogger.log" },
-        reason: "Carries logger message arguments opaquely to the registered structured sink.",
-      },
-    ],
-  ],
-]);
+function reasonedSymbols(table: ReasonedSymbols): readonly ReasonedSymbolException[] {
+  return Object.entries(table).flatMap(([reason, modules]) =>
+    symbolsByModule(modules).map((identity) => ({ identity, reason })),
+  );
+}
 
-const INTEGRATED_CAPABILITY_PREDICATES = new Map<string, readonly ReasonedSymbolException[]>([
-  [
-    "packages/agent",
-    [
-      {
-        identity: { module: "failure-adapters.ts", exportName: "isAgentPanic" },
-        reason: "Checks exact Panic identity without interpreting an ordinary failure.",
-      },
-      {
-        identity: {
-          module: "atomic-tool-execution.ts",
-          exportName: "isAsyncIterable",
-        },
-        reason: "Checks only the standard async-iterator capability on tool output.",
-      },
-      {
-        identity: {
-          module: "atomic-tool-execution.ts",
-          exportName: "isInvalidToolInputError",
-        },
-        reason: "Checks exact AI SDK, Zod, and owned invalid-input error identities.",
-      },
-      {
-        identity: {
-          module: "atomic-tool-execution.ts",
-          exportName: "isJsonToolOutputValue",
-        },
-        reason:
-          "Checks complete recursive JSON output representability, including finite numbers and cycles.",
-      },
-      {
-        identity: {
-          module: "atomic-tool-execution.ts",
-          exportName: "isJsonToolOutputValueInner",
-        },
-        reason:
-          "Performs the recursive JSON output representability check with explicit cycle tracking.",
-      },
-      {
-        identity: {
-          module: "message-clone.ts",
-          exportName: "isClonedModelMessage",
-        },
-        reason:
-          "Checks the closed model-message role capability after the structure-preserving clone.",
-      },
-    ],
-  ],
-  [
-    "packages/plugin-runtime",
-    ["isFunctionCapability", "isPluginPanic"].map((exportName) => ({
-      identity: { module: "capabilities.ts", exportName },
-      reason: "Checks one exact runtime capability without interpreting plugin-owned domain data.",
-    })),
-  ],
-  [
-    PATH_ROUTED,
-    [
-      ...CORE_FINAL_CAPABILITY_IDENTITIES.map(([module, exportName]) => ({
-        identity: { module, exportName },
-        reason:
-          "Checks one exact external capability, discriminant, brand, or bounded protocol condition without projecting domain data.",
-      })),
-      {
-        identity: {
-          module: "apps/core/src/tool-server/tools/generate.ts",
-          exportName: "writeFileWithUniqueName",
-        },
-        reason: "Checks the exact Node filesystem EEXIST code before retrying a unique filename.",
-      },
-    ],
-  ],
-  [
-    "packages/utils",
-    [
-      {
-        identity: { module: "runtime-utils.ts", exportName: "isPanic" },
-        reason:
-          "Checks exact Panic identity while treating hostile classifier inspection as ordinary opaque failure.",
-      },
-      {
-        identity: { module: "runtime-utils.ts", exportName: "isRecord" },
-        reason: "Checks only the exact plain record capability used by boundary projections.",
-      },
-      {
-        identity: {
-          module: "model-message-provider-options.ts",
-          exportName: "isOpenAICompactionPart",
-        },
-        reason: "Delegates to the complete OpenAI compaction-part schema decoder.",
-      },
-    ],
-  ],
-]);
+const OPAQUE_UNKNOWN_REGISTRATIONS = reasonedSymbols(OPAQUE_UNKNOWN);
+
+const CAPABILITY_PREDICATE_REGISTRATIONS = reasonedSymbols(CAPABILITY_PREDICATES);
 
 const INTEGRATED_OPEN_PROTOCOL_ADAPTERS = new Map<string, readonly OpenProtocolAdapter[]>([
   [
@@ -1192,7 +928,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
   const registrations = {
     ...EMPTY_POLICY,
     eventCodecRegistries: root === "packages/event-bus" ? [EVENT_BUS_CODEC_REGISTRY] : [],
-    resultDecoders: registrationsOf(WAVE_2_RESULT_DECODERS, root),
+    resultDecoders: WAVE_2_RESULT_DECODERS.get(root) ?? [],
     persistedCodecs: routeRegistrations(root, PERSISTED_CODECS),
     persistedStoreConsumers: routeRegistrations(root, PERSISTED_STORE_CONSUMER_REGISTRATIONS),
     sqliteTransactionAdapters:
@@ -1277,100 +1013,9 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
     ),
     compatibilityOutputs: registrationRouter.routeSinks(root, CORE_COMPATIBILITY_OUTPUTS),
     boundaryDecoders: routeRegistrations(root, BOUNDARY_DECODER_REGISTRATIONS),
-    openProtocolAdapters: registrationsOf(INTEGRATED_OPEN_PROTOCOL_ADAPTERS, root),
-    opaqueUnknown: [
-      ...(root === "packages/event-bus"
-        ? ([
-            {
-              identity: {
-                module: "event-delivery.ts",
-                exportName: "EventDeliveryFatalReporter.report",
-              },
-              reason:
-                "The fatal reporter contract carries an opaque rejected value to the registered defect supervisor.",
-            },
-            {
-              identity: {
-                module: "redis-streams-bus.ts",
-                exportName: "RedisStreamsBus.subscribe.reportFatal",
-              },
-              reason: "Reports an opaque handler or dependency defect without domain inspection.",
-            },
-            {
-              identity: {
-                module: "redis-streams-bus.ts",
-                exportName: "RedisStreamsBus.subscribe.readFailure",
-              },
-              reason: "Preserves an opaque Redis read exception as a transport failure cause.",
-            },
-          ] satisfies readonly ReasonedSymbolException[])
-        : []),
-      ...routeRegistrations(root, [
-        {
-          identity: {
-            module: "packages/utils/mcp-error-format.ts",
-            exportName: "safeMcpErrorText",
-          },
-          reason: "Redacts and bounds an opaque external exception for the compatibility response.",
-        },
-        {
-          identity: {
-            module: "packages/utils/runtime-error-format.ts",
-            exportName: "captureRuntimeError",
-          },
-          reason: "Classifies an opaque caught exception into a closed set of capture kinds.",
-        },
-        {
-          identity: {
-            module: "packages/utils/mcp-error-format.ts",
-            exportName: "opaqueErrorMessage",
-          },
-          reason: "Formats an opaque external exception without inspecting domain structure.",
-        },
-        ...[
-          ["apps/core/src/shared/agent-output-activity.ts", "createAgentOutputActivityPublisher"],
-        ].map(([module, exportName]) => ({
-          identity: { module: module!, exportName: exportName! },
-          reason: "Carries one opaque external rejection only at its immediate adapter boundary.",
-        })),
-      ]),
-      ...registrationsOf(INTEGRATED_OPAQUE_UNKNOWN, root),
-    ],
-    capabilityPredicates: [
-      ...routeRegistrations(root, [
-        {
-          identity: {
-            module: "packages/utils/sqlite.ts",
-            exportName: "isSqliteBusyError",
-          },
-          reason: "Checks only the SQLite busy/locked error-message capability.",
-        },
-        {
-          identity: {
-            module: "packages/event-bus/is-adapter-platform.ts",
-            exportName: "isAdapterPlatform",
-          },
-          reason: "Checks exact membership in the closed adapter platform string union.",
-        },
-        {
-          identity: {
-            module: "packages/surface-contracts/src/adapter.ts",
-            exportName: "hasSurfaceChannelScopeResolver",
-          },
-          reason:
-            "Checks the exact optional Discord channel scope lookup capability preserved by the descriptor-bound facade.",
-        },
-        ...["requiredString", "requiredTimestamp"].map((exportName) => ({
-          identity: {
-            module: "packages/request-delivery/src/sqlite-store.ts",
-            exportName,
-          },
-          reason:
-            "Checks one primitive SQLite field capability before constructing a typed request-delivery record.",
-        })),
-      ]),
-      ...registrationsOf(INTEGRATED_CAPABILITY_PREDICATES, root),
-    ],
+    openProtocolAdapters: INTEGRATED_OPEN_PROTOCOL_ADAPTERS.get(root) ?? [],
+    opaqueUnknown: routeRegistrations(root, OPAQUE_UNKNOWN_REGISTRATIONS),
+    capabilityPredicates: routeRegistrations(root, CAPABILITY_PREDICATE_REGISTRATIONS),
     exceptionAdapters: [
       ...(REVIEWED_EXCEPTION_ADAPTERS[root] ?? []),
       ...routeRegistrations(root, CORE_REVIEWED_EXCEPTION_ADAPTERS),

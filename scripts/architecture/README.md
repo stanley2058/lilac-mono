@@ -38,8 +38,8 @@ registrations, and manifest integrity rejects missing, stale, wildcard, or extra
 
 ## Exact Registrations
 
-`manifest.ts`, `boundary-decoders.ts`, `operational-result-apis.ts`, `precise-exception-identities.ts`, and
-`reviewed-exception-adapters.ts` are the reviewed catalog for:
+`manifest.ts`, `boundary-decoders.ts`, `unknown-exemptions.ts`, `operational-result-apis.ts`,
+`precise-exception-identities.ts`, and `reviewed-exception-adapters.ts` are the reviewed catalog for:
 
 - boundary decoders, opaque values, and exact capability predicates;
 - open-protocol adapters and their explicit local fallback variants;
@@ -62,8 +62,8 @@ update the digest.
 
 ### Path-routed registrations
 
-Boundary decoders, persisted codecs and their consumers, operational Result APIs, and registrations of code
-that started in Core name their module from the repository root, such as
+Boundary decoders, opaque values, capability predicates, persisted codecs and their consumers, operational
+Result APIs, and registrations of code that started in Core name their module from the repository root, such as
 `packages/execution/src/jobs/job-store.ts`. `registration-routing.ts` gives each workspace the registrations
 below its root and removes the prefix. To move a file, replace its path in the registrations, and add a new
 workspace to `ACTIVE_WORKSPACES`. A path outside every active workspace fails. Moving an exception adapter
