@@ -68,7 +68,6 @@ describe("buildTranscriptShapeSnapshot", () => {
       messages,
       target: {
         provider: "anthropic",
-        profileFamily: "anthropic",
         routed: false,
       },
       provenance: {
@@ -184,6 +183,25 @@ describe("buildTranscriptShapeSnapshot", () => {
     for (const cited of [2, 12, 22, 32, 42]) {
       expect(indices.has(cited)).toBe(true);
     }
+  });
+
+  it.each([
+    ["anthropic", { signature: "" }, ["missing_anthropic_signature:msg=1"]],
+    ["anthropic", { signature: "signed" }, []],
+    ["openai", { signature: "" }, []],
+  ])("reports an empty reasoning signature for %s with %j", (provider, anthropic, anomalies) => {
+    const snapshot = buildTranscriptShapeSnapshot({
+      messages: [
+        { role: "user", content: "hi" },
+        {
+          role: "assistant",
+          content: [{ type: "reasoning", text: "thinking", providerOptions: { anthropic } }],
+        },
+      ],
+      target: { provider, transport: "sse", routed: false },
+      hashExternalName: (_d, raw) => raw.slice(0, 8),
+    });
+    expect(snapshot.anomalies).toEqual(anomalies);
   });
 
   it("handles empty transcripts and truncates oversized first segments at balanced token boundaries", () => {
