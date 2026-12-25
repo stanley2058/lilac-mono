@@ -30,8 +30,6 @@ export const bashInputSchema = z.object({
   dangerouslyAllow: z.boolean().optional().describe("Bypass Bash safety and path guardrails."),
 });
 
-export type BashInput = z.infer<typeof bashInputSchema>;
-
 const pathSchema = z.string().describe("File path (relative to cwd/tool root, or absolute).");
 
 const readStartSchema = z.discriminatedUnion("type", [

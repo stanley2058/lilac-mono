@@ -722,13 +722,7 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
       },
     ],
   ],
-  [
-    "packages/coding-tools",
-    [
-      { module: "src/apply-patch.ts", exportName: "parsePatchResult" },
-      { module: "src/guardrails.ts", exportName: "validateLocalCwd" },
-    ],
-  ],
+  ["packages/coding-tools", [{ module: "src/apply-patch.ts", exportName: "parsePatchResult" }]],
   [
     "packages/event-bus",
     [

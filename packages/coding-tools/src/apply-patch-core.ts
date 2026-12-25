@@ -1,10 +1,5 @@
 import path from "node:path";
-import {
-  parsePatchResult as parseCodingPatchResult,
-  type PatchHunk,
-  type PatchRejected,
-  type UpdateFileChunk,
-} from "./apply-patch";
+import { type PatchHunk, type UpdateFileChunk } from "./apply-patch";
 import {
   expandTilde,
   nodeFileSystemHost,
@@ -24,11 +19,8 @@ import {
   preserveToolPanic,
 } from "@stanley2058/lilac-utils/tool-result-adapters";
 
+export { parsePatchResult } from "./apply-patch";
 export type { PatchHunk };
-
-export function parsePatchResult(patchText: string): ResultType<PatchHunk[], PatchRejected> {
-  return parseCodingPatchResult(patchText);
-}
 
 function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
   const select = result.match<() => T>({
@@ -697,12 +689,4 @@ export async function applyHunksResult(
       ? `Success. Updated the following files:\n${plan.summary.join("\n")}`
       : "No files were modified.",
   );
-}
-
-export async function applyHunks(
-  baseDir: string,
-  hunks: PatchHunk[],
-  options?: ApplyHunksOptions,
-): Promise<string> {
-  return adaptToolResultToHost(await applyHunksResult(baseDir, hunks, options));
 }

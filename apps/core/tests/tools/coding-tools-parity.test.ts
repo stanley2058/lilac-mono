@@ -31,7 +31,7 @@ import { Result } from "better-result";
 
 import { BUILTIN_LEVEL1_TOOLS, createLocalToolSpecs } from "../../src/plugins/builtin/local-tools";
 
-import { applyHunks, applyHunksResult } from "@stanley2058/lilac-coding-tools/apply-patch-core";
+import { applyHunksResult } from "@stanley2058/lilac-coding-tools/apply-patch-core";
 import { bashInputSchema } from "@stanley2058/lilac-execution/bash";
 
 describe("Core coding-tools parity", () => {
@@ -110,7 +110,7 @@ describe("Core coding-tools parity", () => {
     try {
       await mkdir(coreDir);
       await writeFile(path.join(coreDir, "file.txt"), "target\n");
-      await applyHunks(coreDir, parseSharedPatch(patchText).unwrap());
+      (await applyHunksResult(coreDir, parseSharedPatch(patchText).unwrap())).unwrap();
       expect(await readFile(path.join(coreDir, "file.txt"), "utf8")).toBe("changed\n");
     } finally {
       await rm(root, { recursive: true, force: true });

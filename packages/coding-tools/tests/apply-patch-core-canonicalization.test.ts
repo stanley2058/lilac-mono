@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { canonicalizeLocalPathAsFarAsExists } from "@stanley2058/lilac-fs";
 
-import { applyHunks, parsePatchResult } from "../src/apply-patch-core";
+import { applyHunksResult, parsePatchResult } from "../src/apply-patch-core";
 
 function parseValidPatch(patchText: string) {
   const parsed = parsePatchResult(patchText);
@@ -37,9 +37,10 @@ describe("apply_patch canonicalization failures", () => {
     expect(canonical.status).toBe("error");
     if (canonical.status === "ok") return;
 
-    await expect(
-      applyHunks(root, hunks, { denyPaths: [path.join(root, "denied")] }),
-    ).rejects.toThrow(canonical.error.message);
+    const applied = await applyHunksResult(root, hunks, {
+      denyPaths: [path.join(root, "denied")],
+    });
+    expect(applied.isErr() && applied.error.message).toContain(canonical.error.message);
     await expect(readFile(path.join(cyclicPath, "created.txt"), "utf8")).rejects.toMatchObject({
       code: "ELOOP",
     });
@@ -51,9 +52,8 @@ describe("apply_patch canonicalization failures", () => {
       ["*** Begin Patch", "*** Add File: created.txt", "+blocked", "*** End Patch"].join("\n"),
     );
 
-    await expect(applyHunks(root, hunks, { denyPaths: [path.parse(root).root] })).rejects.toThrow(
-      "Access denied",
-    );
+    const applied = await applyHunksResult(root, hunks, { denyPaths: [path.parse(root).root] });
+    expect(applied.isErr() && applied.error.message).toContain("Access denied");
     await expect(readFile(target, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
