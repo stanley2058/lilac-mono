@@ -12,6 +12,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
   createLilacBus,
+  EventPublishTransportFailed,
   lilacEventTypes,
   outReqTopic,
   type NativeOutputEvent,
@@ -1457,6 +1458,36 @@ describe("storage errors at intake", () => {
         data: { finalText: `Error: ${failureText}` },
       },
     ]);
+    expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+  });
+
+  it("repeats the notice of a dead-lettered request that could not be published", async () => {
+    const storage = failingDelivery(() => true);
+    const bus = createLilacBus(createInMemoryRawBus());
+    await using harness = await startScriptedRunner({
+      bus,
+      requestDelivery: storage.requestDelivery,
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const requestId = "discord:dead-lettered-outage:input";
+    const lifecycle = await harness.observe(requestId);
+    const publish = spyOn(bus, "publish").mockResolvedValueOnce(
+      Result.err(
+        new EventPublishTransportFailed({
+          cause: new Error("Synthetic outage"),
+          eventType: lilacEventTypes.EvtRequestReply,
+          topic: outReqTopic(requestId),
+          message: "Synthetic outage",
+        }),
+      ),
+    );
+    const ended = await harness.runner.endDeadLetteredRequest(
+      deadLetteredRecord(requestId, "dead-lettered-outage"),
+      "1-0",
+    );
+    publish.mockRestore();
+    expect(ended.isOk()).toBe(true);
+    await expect(lifecycle.terminal).resolves.toBe("failed");
     expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
   });
 

@@ -965,6 +965,7 @@ const TERMINAL_CLEANUP_SHUTDOWN_WAIT_MS = 4_000;
 const SHUTDOWN_ABORT_GRACE_MS = 500;
 const COMPACTED_TOOL_CALL_SESSION_LIMIT = 1_000;
 const LIVE_PARENT_RECONCILE_MS = 1_000;
+const NOTICE_RETRY_MS = 1_000;
 const SUBAGENT_RESULT_MATERIALIZATION_ATTEMPTS = 3;
 export const WORKFLOW_REQUEST_CLAIM_HEARTBEAT_MS = 10_000;
 
@@ -8300,10 +8301,25 @@ export async function startBusAgentRunner(params: {
     return false;
   }
 
+  async function repeatUnsentNotice(
+    announce: () => Promise<ResultType<void, BusAgentRunnerOperationFailed>>,
+  ): Promise<ResultType<void, BusAgentRunnerOperationFailed>> {
+    for (;;) {
+      const announced = await announce();
+      const causeTag = announced.match({ ok: () => undefined, err: (error) => error.causeTag });
+      const unsent =
+        causeTag === "EventPublishTransportFailed" || causeTag === "AgentOutputPublishFailed";
+      if (!unsent || draining) return announced;
+      await Bun.sleep(NOTICE_RETRY_MS);
+      if (draining) return announced;
+    }
+  }
+
   /** Ends a request that intake could not take in and that the bus will not deliver again. */
   async function endFailedIntake(
     msg: CmdRequestMessage,
     error: BusAgentRunnerIntakeFailed,
+    options?: { readonly repeatNotice: boolean },
   ): Promise<ResultType<void, BusAgentRunnerDeliveryError>> {
     const requestId = msg.headers?.request_id;
     const sessionId = msg.headers?.session_id;
@@ -8330,9 +8346,11 @@ export async function startBusAgentRunner(params: {
       raw: preserveAgentRunnerRaw(msg),
     };
     if (native && kind === "request") await publishNativeIntakeFailure(nativeRequest);
-    const announced = await captureBusAgentRunnerOperation("request intake failure notice", () =>
-      announceFailedIntake(msg, headers, kind),
-    );
+    const announce = () =>
+      captureBusAgentRunnerOperation("request intake failure notice", () =>
+        announceFailedIntake(msg, headers, kind),
+      );
+    const announced = await (options?.repeatNotice ? repeatUnsentNotice(announce) : announce());
     const announceError = announced.match({ ok: () => null, err: (failure) => failure });
     if (announceError) {
       logger.error(
@@ -8392,14 +8410,21 @@ export async function startBusAgentRunner(params: {
       headers: record.envelope.headers,
       data: record.envelope.data,
     };
-    await endFailedIntake(
+    const ended = await endFailedIntake(
       message,
       new BusAgentRunnerIntakeFailed({
         cause: undefined,
         message: "Request delivery stopped after its last attempt",
       }),
+      { repeatNotice: true },
     );
-    return Result.ok(undefined);
+    if (!draining) return Result.ok(undefined);
+    return ended.mapError(
+      () =>
+        new BusAgentRunnerRecoveryStopped({
+          message: "The agent runner stopped before it could end a dead-lettered request",
+        }),
+    );
   }
 
   function failedIntakeKind(
