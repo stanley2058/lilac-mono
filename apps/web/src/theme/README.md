@@ -11,22 +11,6 @@ travel with its foreground. Links use `text-link`, independently of button fill.
 distinct use with a source, fallback, and gallery example. `draft` aliases warning; shadcn names such
 as destructive and ring are aliases too. The default Tailwind color palette is disabled.
 
-## Registering a pair
-
-The adapter accepts already resolved theme objects. For example, in application bootstrap:
-
-```ts
-import light from "./themes/example-light.json";
-import dark from "./themes/example-dark.json";
-import { resolveTheme } from "./resolve-theme";
-import { installThemes } from "./theme";
-
-installThemes({ light: resolveTheme(light, "light"), dark: resolveTheme(dark, "dark") });
-```
-
-Treat registered objects as immutable; replacing a theme requires resolving and installing a new
-object.
-
 ## Installed themes
 
 Lilac is the only bundled theme (`catalog.ts`). Every other theme is installed: Core reads theme

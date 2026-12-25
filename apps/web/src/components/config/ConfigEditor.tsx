@@ -185,7 +185,6 @@ function YamlView({ kind, title }: { kind: ConfigKind; title: string }) {
     <div className="flex min-h-0 flex-1 overflow-hidden rounded-md border border-border">
       <CodeEditor
         language="yaml"
-        configKind={kind}
         uri={`file:///lilac-settings/${kind}-config.yaml`}
         label={`${title} configuration YAML`}
         value={text}

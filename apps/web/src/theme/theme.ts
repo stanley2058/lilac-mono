@@ -130,7 +130,7 @@ export function chooseThemeMode(value: string) {
   saved.match({ ok: () => {}, err: () => {} });
 }
 
-export function installThemes(pair: { light: ResolvedTheme; dark: ResolvedTheme }) {
+function installThemes(pair: { light: ResolvedTheme; dark: ResolvedTheme }) {
   themeStore.setState({ themes: pair });
   applyTheme();
 }

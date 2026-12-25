@@ -12,7 +12,6 @@ export type MonacoEditorProps = {
   endLine?: number;
   navigation?: object;
   uri?: string;
-  configKind?: "core" | "mcp";
   onChange?: (value: string) => void;
   onSave?: () => void;
 };
