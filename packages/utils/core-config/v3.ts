@@ -415,27 +415,24 @@ const toolsSchemaV3 = baseTools
 const baseConversation = coreConfigInputSchemaV2.shape.conversation.unwrap();
 const baseThread = baseConversation.shape.thread.unwrap();
 const baseDecision = baseThread.in.shape.decisionAutoInject.unwrap();
-const decisionSchemaV3 = baseDecision.in
-  .extend({
-    recallMinProbability: removedV3Field(
-      "decisionAutoInject.recallMinProbability",
-      "set jev.recallMinProbability and luna.recallMinProbability",
-    ),
-    durableSubjectMinProbability: removedV3Field(
-      "decisionAutoInject.durableSubjectMinProbability",
-      "set jev.durableSubjectMinProbability and luna.durableSubjectMinProbability",
-    ),
-    casualMaxProbability: removedV3Field(
-      "decisionAutoInject.casualMaxProbability",
-      "set jev.casualMaxProbability and luna.casualMaxProbability",
-    ),
-    relevanceMinProbability: removedV3Field(
-      "decisionAutoInject.relevanceMinProbability",
-      "set jev.relevanceMinProbability and luna.relevanceMinProbability",
-    ),
-  })
-  .transform((value): z.output<typeof baseDecision.in> => value)
-  .pipe(baseDecision.out);
+const decisionSchemaV3 = baseDecision.extend({
+  recallMinProbability: removedV3Field(
+    "decisionAutoInject.recallMinProbability",
+    "set jev.recallMinProbability and luna.recallMinProbability",
+  ),
+  durableSubjectMinProbability: removedV3Field(
+    "decisionAutoInject.durableSubjectMinProbability",
+    "set jev.durableSubjectMinProbability and luna.durableSubjectMinProbability",
+  ),
+  casualMaxProbability: removedV3Field(
+    "decisionAutoInject.casualMaxProbability",
+    "set jev.casualMaxProbability and luna.casualMaxProbability",
+  ),
+  relevanceMinProbability: removedV3Field(
+    "decisionAutoInject.relevanceMinProbability",
+    "set jev.relevanceMinProbability and luna.relevanceMinProbability",
+  ),
+});
 const conversationSchemaV3 = baseConversation
   .extend({
     thread: baseThread.in

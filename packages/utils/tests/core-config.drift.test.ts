@@ -91,7 +91,6 @@ describe("core config drift coverage", () => {
     expect(cfg.tools.output.maxPreviewBytes).toBe(40 * 1024);
     expect(cfg.tools.output.artifactTtlMs).toBe(7 * 24 * 60 * 60 * 1000);
     expect(cfg.tools.historicalResultPruning.enabled).toBe(false);
-    expect(cfg.tools.batch.maxCalls).toBe(8);
     expect(cfg.tools.media.maxInlineBytesTotal).toBe(20 * 1024 * 1024);
     expect(cfg.surface.discord.outputMode).toBe("preview");
     expect(cfg.surface.discord.outputPreviewModeFinalStyle).toBe("plain");

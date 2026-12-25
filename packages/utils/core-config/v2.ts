@@ -914,20 +914,6 @@ const toolsSchema = z
     },
   });
 
-const jevDecisionProbabilitiesV2 = {
-  recallMinProbability: 0,
-  durableSubjectMinProbability: 0.6,
-  casualMaxProbability: 0.6,
-  relevanceMinProbability: 0.2,
-};
-
-const lunaDecisionProbabilitiesV2 = {
-  recallMinProbability: 0,
-  durableSubjectMinProbability: 0.5,
-  casualMaxProbability: 0.3,
-  relevanceMinProbability: 0.1,
-};
-
 const decisionProbabilityOverridesSchemaV2 = z.object({
   recallMinProbability: z
     .number()
@@ -963,81 +949,50 @@ const decisionProbabilityOverridesSchemaV2 = z.object({
     ),
 });
 
-const decisionAutoInjectDefaultsV2 = {
-  model: ["typesafe/jev-1.13.0"],
-  limit: 3,
-  candidateLimit: 40,
-  semanticFallback: true,
-  jev: jevDecisionProbabilitiesV2,
-  luna: lunaDecisionProbabilitiesV2,
-};
+const DEFAULT_DECISION_MODELS = ["typesafe/jev-1.13.0"];
 
-const decisionAutoInjectSchemaV2 = decisionProbabilityOverridesSchemaV2
-  .extend({
-    model: z
-      .union([z.string().trim().min(1), z.array(z.string().trim().min(1)).min(1)])
-      .meta(configUi({ kind: "model" }))
-      .transform((model) => (typeof model === "string" ? [model] : model))
-      .default(decisionAutoInjectDefaultsV2.model)
-      .describe(
-        "Decision model or non-empty model list. Text uses the first model; images use the first OpenAI entry when present. This is not a retry chain. TypeSafe uses TYPESAFE_AI_API_KEY / TYPESAFE_AI_BASE_URL; OpenAI uses OPENAI_API_KEY / OPENAI_BASE_URL.",
-      ),
-    limit: z
-      .number()
-      .int()
-      .positive()
-      .max(10)
-      .default(decisionAutoInjectDefaultsV2.limit)
-      .describe(
-        "Maximum thread titles injected by decision recall. Default: 3; allowed range: 1 to 10.",
-      ),
-    candidateLimit: z
-      .number()
-      .int()
-      .positive()
-      .max(50)
-      .default(decisionAutoInjectDefaultsV2.candidateLimit)
-      .describe(
-        "Maximum candidates considered by decision recall. Default: 40; allowed range: 1 to 50.",
-      ),
-    semanticFallback: z
-      .boolean()
-      .default(decisionAutoInjectDefaultsV2.semanticFallback)
-      .describe("Include semantic candidates in decision recall when enabled. Defaults to true."),
-    jev: decisionProbabilityOverridesSchemaV2
-      .optional()
-      .describe(
-        "TypeSafe JEV probability thresholds. Defaults: recall 0, durable subject 0.6, casual maximum 0.6, relevance 0.2.",
-      ),
-    luna: decisionProbabilityOverridesSchemaV2
-      .optional()
-      .describe(
-        "OpenAI Luna probability thresholds. Defaults: recall 0, durable subject 0.5, casual maximum 0.3, relevance 0.1.",
-      ),
-  })
-  .transform(
-    ({
-      jev,
-      luna,
-      recallMinProbability,
-      durableSubjectMinProbability,
-      casualMaxProbability,
-      relevanceMinProbability,
-      ...options
-    }) => {
-      const legacy = {
-        ...(recallMinProbability !== undefined ? { recallMinProbability } : {}),
-        ...(durableSubjectMinProbability !== undefined ? { durableSubjectMinProbability } : {}),
-        ...(casualMaxProbability !== undefined ? { casualMaxProbability } : {}),
-        ...(relevanceMinProbability !== undefined ? { relevanceMinProbability } : {}),
-      };
-      return {
-        ...options,
-        jev: { ...jevDecisionProbabilitiesV2, ...legacy, ...jev },
-        luna: { ...lunaDecisionProbabilitiesV2, ...legacy, ...luna },
-      };
-    },
-  );
+const decisionAutoInjectSchemaV2 = decisionProbabilityOverridesSchemaV2.extend({
+  model: z
+    .union([z.string().trim().min(1), z.array(z.string().trim().min(1)).min(1)])
+    .meta(configUi({ kind: "model" }))
+    .transform((model) => (typeof model === "string" ? [model] : model))
+    .default(DEFAULT_DECISION_MODELS)
+    .describe(
+      "Decision model or non-empty model list. Text uses the first model; images use the first OpenAI entry when present. This is not a retry chain. TypeSafe uses TYPESAFE_AI_API_KEY / TYPESAFE_AI_BASE_URL; OpenAI uses OPENAI_API_KEY / OPENAI_BASE_URL.",
+    ),
+  limit: z
+    .number()
+    .int()
+    .positive()
+    .max(10)
+    .default(3)
+    .describe(
+      "Maximum thread titles injected by decision recall. Default: 3; allowed range: 1 to 10.",
+    ),
+  candidateLimit: z
+    .number()
+    .int()
+    .positive()
+    .max(50)
+    .default(40)
+    .describe(
+      "Maximum candidates considered by decision recall. Default: 40; allowed range: 1 to 50.",
+    ),
+  semanticFallback: z
+    .boolean()
+    .default(true)
+    .describe("Include semantic candidates in decision recall when enabled. Defaults to true."),
+  jev: decisionProbabilityOverridesSchemaV2
+    .optional()
+    .describe(
+      "TypeSafe JEV probability thresholds. Defaults: recall 0, durable subject 0.6, casual maximum 0.6, relevance 0.2.",
+    ),
+  luna: decisionProbabilityOverridesSchemaV2
+    .optional()
+    .describe(
+      "OpenAI Luna probability thresholds. Defaults: recall 0, durable subject 0.5, casual maximum 0.3, relevance 0.1.",
+    ),
+});
 
 const conversationSchemaV2 = z
   .object({
@@ -1246,7 +1201,6 @@ const conversationSchemaV2 = z
         autoInjectMode: z
           .enum(["llm", "decision", "jev"])
           .default("llm")
-          .transform((mode) => (mode === "jev" ? ("decision" as const) : mode))
           .describe(
             "Recall selection strategy: llm uses the search planner; decision uses classifier-based recall. Defaults to llm.",
           ),
@@ -1259,7 +1213,7 @@ const conversationSchemaV2 = z
           .optional()
           .describe("Legacy name for decisionAutoInject. Removed in configuration version 3."),
       })
-      .transform(({ jevAutoInject, decisionAutoInject, ...thread }) => ({
+      .transform((thread) => ({
         ...thread,
         autoInject: {
           ...thread.autoInject,
@@ -1268,14 +1222,13 @@ const conversationSchemaV2 = z
             : {
                 gate: {
                   mode: "shadow" as const,
-                  model: (decisionAutoInject ?? jevAutoInject ?? decisionAutoInjectDefaultsV2)
-                    .model,
+                  model:
+                    (thread.decisionAutoInject ?? thread.jevAutoInject)?.model ??
+                    DEFAULT_DECISION_MODELS,
                   skipMinProbability: 0.8,
                 },
               }),
         },
-        decisionAutoInject: decisionAutoInject ??
-          jevAutoInject ?? { ...decisionAutoInjectDefaultsV2 },
       }))
       .default({
         summarization: {
@@ -1297,7 +1250,6 @@ const conversationSchemaV2 = z
           filterCurrentParticipants: false,
         },
         autoInjectMode: "llm",
-        decisionAutoInject: decisionAutoInjectDefaultsV2,
       })
       .describe(
         "Thread memory: summaries, semantic embeddings, and related-thread metadata injection.",
@@ -1324,7 +1276,6 @@ const conversationSchemaV2 = z
         filterCurrentParticipants: false,
       },
       autoInjectMode: "llm",
-      decisionAutoInject: decisionAutoInjectDefaultsV2,
     },
   });
 
@@ -1869,7 +1820,13 @@ export function coreConfigV2ShapeToUniversal<
   // Zod default objects may be reused between parses. Isolate the decoded
   // config so runtime/test mutations cannot change a later parse's defaults.
   const isolated = structuredClone(parsed);
-  const { inspect: _removedInspect, ...tools } = isolated.tools;
+  const { inspect: _inspect, batch: _batch, ...tools } = isolated.tools;
+  const {
+    autoInjectMode: _autoInjectMode,
+    decisionAutoInject: _decisionAutoInject,
+    jevAutoInject: _jevAutoInject,
+    ...thread
+  } = isolated.conversation.thread;
   const { artifactTtl, ...output } = tools.output;
   const { firecrawl, ...web } = isolated.tools.web;
   const { attachmentCache, outputPreviewDelay, ...discord } = isolated.surface.discord;
@@ -1898,6 +1855,7 @@ export function coreConfigV2ShapeToUniversal<
         artifactTtlMs: artifactTtl,
       },
     },
+    conversation: { thread },
     surface: {
       ...isolated.surface,
       discord: {

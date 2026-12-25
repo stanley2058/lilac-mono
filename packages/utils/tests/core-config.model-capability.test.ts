@@ -106,34 +106,6 @@ describe("coreConfigInputSchemaV1 models.capability", () => {
     ).toThrow();
   });
 
-  it("defaults conversation thread auto inject to the LLM lane with Decision options", () => {
-    const v2 = coreConfigInputSchemaV2.parse({ configVersion: 2 });
-    const v1 = parseCoreConfigV1ToUniversal({ configVersion: 1 });
-    const expectedDecision = {
-      model: ["typesafe/jev-1.13.0"],
-      limit: 3,
-      candidateLimit: 40,
-      semanticFallback: true,
-      jev: {
-        recallMinProbability: 0,
-        durableSubjectMinProbability: 0.6,
-        casualMaxProbability: 0.6,
-        relevanceMinProbability: 0.2,
-      },
-      luna: {
-        recallMinProbability: 0,
-        durableSubjectMinProbability: 0.5,
-        casualMaxProbability: 0.3,
-        relevanceMinProbability: 0.1,
-      },
-    };
-
-    expect(v2.conversation.thread.autoInjectMode).toBe("llm");
-    expect(v2.conversation.thread.decisionAutoInject).toEqual(expectedDecision);
-    expect(v1.conversation.thread.autoInjectMode).toBe("llm");
-    expect(v1.conversation.thread.decisionAutoInject).toEqual(expectedDecision);
-  });
-
   it("migrates legacy decision modes to shadow and gives explicit gates precedence", () => {
     for (const autoInjectMode of ["decision", "jev"]) {
       const migrated = coreConfigInputSchemaV2.parse({
@@ -159,6 +131,22 @@ describe("coreConfigInputSchemaV1 models.capability", () => {
       });
       expect(explicit.conversation.thread.autoInject.gate?.mode).toBe("off");
     }
+    for (const [thread, model] of [
+      [{}, "typesafe/jev-1.13.0"],
+      [{ jevAutoInject: { model: "openai/gpt-6-luna" } }, "openai/gpt-6-luna"],
+      [
+        {
+          jevAutoInject: { model: "openai/gpt-6-luna" },
+          decisionAutoInject: { model: ["openai/gpt-6-sol"] },
+        },
+        "openai/gpt-6-sol",
+      ],
+    ] as const) {
+      const legacy = coreConfigInputSchemaV2.parse({
+        conversation: { thread: { autoInjectMode: "jev", ...thread } },
+      });
+      expect(legacy.conversation.thread.autoInject.gate?.model).toEqual([model]);
+    }
     const configured = coreConfigInputSchemaV2.parse({
       conversation: {
         thread: {
@@ -179,104 +167,27 @@ describe("coreConfigInputSchemaV1 models.capability", () => {
     }
   });
 
-  it("accepts Decision auto inject mode and partial option overrides", () => {
-    const parsed = coreConfigInputSchemaV2.parse({
-      configVersion: 2,
-      conversation: {
-        thread: {
-          autoInjectMode: "decision",
-          decisionAutoInject: { candidateLimit: 12, relevanceMinProbability: 0.75 },
-        },
-      },
-    });
-
-    expect(parsed.conversation.thread.autoInjectMode).toBe("decision");
-    expect(parsed.conversation.thread.decisionAutoInject).toMatchObject({
-      model: ["typesafe/jev-1.13.0"],
-      candidateLimit: 12,
-      jev: { relevanceMinProbability: 0.75 },
-    });
-  });
-
-  it("normalizes legacy Jev settings and gives explicit decision settings precedence", () => {
-    const legacy = coreConfigInputSchemaV2.parse({
-      configVersion: 2,
-      conversation: {
-        thread: {
-          autoInjectMode: "jev",
-          jevAutoInject: { candidateLimit: 12, relevanceMinProbability: 0.75 },
-        },
-      },
-    });
-    expect(legacy.conversation.thread.autoInjectMode).toBe("decision");
-    expect(legacy.conversation.thread.decisionAutoInject).toMatchObject({
-      candidateLimit: 12,
-      jev: { relevanceMinProbability: 0.75 },
-    });
-    expect("jevAutoInject" in legacy.conversation.thread).toBe(false);
-    const both = coreConfigInputSchemaV2.parse({
-      configVersion: 2,
-      conversation: {
-        thread: {
-          jevAutoInject: { candidateLimit: 12 },
-          decisionAutoInject: { model: "openai/gpt-6-luna", candidateLimit: 20 },
-        },
-      },
-    });
-    expect(both.conversation.thread.decisionAutoInject).toMatchObject({
-      model: ["openai/gpt-6-luna"],
-      candidateLimit: 20,
-    });
-  });
-
-  it("keeps model order and independent scoped thresholds, overriding legacy fields", () => {
-    const parsed = coreConfigInputSchemaV2.parse({
-      configVersion: 2,
-      conversation: {
-        thread: {
-          decisionAutoInject: {
-            model: ["typesafe/jev-1.13.0", "openai/gpt-6-luna"],
-            recallMinProbability: 0.8,
-            jev: { relevanceMinProbability: 0.72 },
-            luna: { recallMinProbability: 0.55, relevanceMinProbability: 0.92 },
-          },
-        },
-      },
-    });
-    expect(parsed.conversation.thread.decisionAutoInject).toMatchObject({
-      model: ["typesafe/jev-1.13.0", "openai/gpt-6-luna"],
-      jev: { recallMinProbability: 0.8, relevanceMinProbability: 0.72 },
-      luna: { recallMinProbability: 0.55, relevanceMinProbability: 0.92 },
-    });
-    expect("recallMinProbability" in parsed.conversation.thread.decisionAutoInject).toBe(false);
-    for (const value of [
-      { model: [] },
-      { model: [""] },
-      { jev: { recallMinProbability: -0.1 } },
-      { luna: { relevanceMinProbability: 1.1 } },
-    ]) {
-      expect(() =>
-        coreConfigInputSchemaV2.parse({
-          configVersion: 2,
-          conversation: { thread: { decisionAutoInject: value } },
-        }),
-      ).toThrow();
-    }
-  });
-
-  it("rejects unknown auto inject modes and Decision probabilities outside zero through one", () => {
+  it("rejects unknown auto inject modes and invalid ignored Decision settings", () => {
     expect(() =>
       coreConfigInputSchemaV2.parse({
         configVersion: 2,
         conversation: { thread: { autoInjectMode: "planner" } },
       }),
     ).toThrow();
-    expect(() =>
-      coreConfigInputSchemaV2.parse({
-        configVersion: 2,
-        conversation: { thread: { decisionAutoInject: { casualMaxProbability: 1.2 } } },
-      }),
-    ).toThrow();
+    for (const decisionAutoInject of [
+      { model: [] },
+      { model: [""] },
+      { casualMaxProbability: 1.2 },
+      { jev: { recallMinProbability: -0.1 } },
+      { luna: { relevanceMinProbability: 1.1 } },
+    ]) {
+      expect(() =>
+        coreConfigInputSchemaV2.parse({
+          configVersion: 2,
+          conversation: { thread: { decisionAutoInject } },
+        }),
+      ).toThrow();
+    }
   });
 
   it("defaults forceUnknownProviders and empty overrides", () => {

@@ -38,18 +38,27 @@ describe("core config unknown keys", () => {
       ["conversation", "thread", "decisionAutoInject", "luna", "typo"],
     ]);
   });
-  it("recognizes legacy decision aliases while reporting unknown children", async () => {
+  it("drops ignored legacy settings without reporting them as unknown", async () => {
     const warnings = collectWarnings();
     const parsed = await parseCoreConfig(
       {
         configVersion: 2,
+        tools: { batch: { maxCalls: 4 } },
         conversation: {
-          thread: { autoInjectMode: "jev", jevAutoInject: { candidateLimit: 12, typo: true } },
+          thread: {
+            autoInjectMode: "jev",
+            jevAutoInject: { candidateLimit: 12, recallMinProbability: 0.7, typo: true },
+          },
         },
       },
       warnings,
     );
-    expect(parsed.conversation.thread.decisionAutoInject.candidateLimit).toBe(12);
+    expect(parsed.tools).not.toHaveProperty("batch");
+    expect(Object.keys(parsed.conversation.thread).sort()).toEqual([
+      "autoInject",
+      "embedding",
+      "summarization",
+    ]);
     expect(warnings.paths).toEqual([["conversation", "thread", "jevAutoInject", "typo"]]);
   });
   it("reports unknown top-level and nested keys after successful validation", async () => {

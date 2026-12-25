@@ -1132,9 +1132,6 @@ function coreConfigV1ToUniversal(
         protectTokens: 40_000,
         minimumTokens: 20_000,
       },
-      batch: {
-        maxCalls: 8,
-      },
       media: {
         maxInlineBytesPerPart: 10 * 1024 * 1024,
         maxInlineBytesTotal: 20 * 1024 * 1024,
@@ -1162,25 +1159,6 @@ function coreConfigV1ToUniversal(
           expansionMinConfidence: 0.65,
           mode: "hybrid",
           filterCurrentParticipants: false,
-        },
-        autoInjectMode: "llm",
-        decisionAutoInject: {
-          model: ["typesafe/jev-1.13.0"],
-          limit: 3,
-          candidateLimit: 40,
-          semanticFallback: true,
-          jev: {
-            recallMinProbability: 0,
-            durableSubjectMinProbability: 0.6,
-            casualMaxProbability: 0.6,
-            relevanceMinProbability: 0.2,
-          },
-          luna: {
-            recallMinProbability: 0,
-            durableSubjectMinProbability: 0.5,
-            casualMaxProbability: 0.3,
-            relevanceMinProbability: 0.1,
-          },
         },
       },
     },

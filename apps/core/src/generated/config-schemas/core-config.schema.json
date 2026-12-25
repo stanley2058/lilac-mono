@@ -1832,8 +1832,8 @@
                   "markdownDescription": "Automatic injection of related thread title metadata before answers. Disabled by default."
                 },
                 "autoInjectMode": {
-                  "description": "Recall selection strategy: llm uses the search planner; decision uses classifier-based recall. Defaults to llm.",
                   "default": "llm",
+                  "description": "Recall selection strategy: llm uses the search planner; decision uses classifier-based recall. Defaults to llm.",
                   "type": "string",
                   "enum": ["llm", "decision", "jev"],
                   "markdownDescription": "Recall selection strategy: llm uses the search planner; decision uses classifier-based recall. Defaults to llm."
