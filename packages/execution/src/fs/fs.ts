@@ -15,9 +15,11 @@ import {
   type EffectiveSearchBackend,
   type FileEdit,
   type FsBackend,
+  type FuzzySearchResult,
   type GrepMode,
   type HashlineEdit,
   type HashlineWarning,
+  type ReadFileBytesResult,
   type ReadFileStart,
 } from "@stanley2058/lilac-fs";
 import { createLogger, env } from "@stanley2058/lilac-utils";
@@ -78,7 +80,6 @@ import {
   remoteReadFileBytes,
   remoteReadTextFile,
   toRemoteDebugPath,
-  type RemoteFuzzySearchOutput,
 } from "./remote-fs";
 
 const readErrorCodeSchema = z.enum(READ_ERROR_CODES);
@@ -1824,111 +1825,78 @@ export function fsTool(
               };
             }
             if (wantsAttachment) {
+              const maxBytes = inlineMediaMaxBytes(ext);
+              let bytesRes: ReadFileBytesResult;
               if (cwdTarget.kind === "ssh") {
-                const bytesRes = await remoteReadFileBytes({
+                const remoteRes = await remoteReadFileBytes({
                   host: cwdTarget.host,
                   cwd: cwdTarget.cwd,
                   filePath: input.path,
                   denyPaths: remoteDenyPaths,
-                  maxBytes: inlineMediaMaxBytes(ext),
+                  maxBytes,
                   signal: options.abortSignal,
                 });
-                const bytesError = bytesRes.match({ ok: () => null, err: (error) => error });
-                if (bytesError) {
+                if (remoteRes.isErr()) {
                   return {
                     success: false,
                     resolvedPath: toRemoteDebugPath(cwdTarget.host, input.path),
-                    error: { code: "UNKNOWN", message: bytesError.message },
+                    error: { code: "UNKNOWN", message: remoteRes.error.message },
                   };
                 }
-                const bytesOutput = selectResultValue(bytesRes);
-                if (!bytesOutput.ok) {
-                  const filename = path.basename(input.path);
-                  const mimeType = inferMimeTypeFromFilename(filename);
-                  const message =
-                    bytesOutput.errorCode === "MEDIA_TOO_LARGE"
+                bytesRes = remoteRes.value;
+              } else {
+                bytesRes = await fileSystem.readFileBytes(
+                  { path: input.path, dangerouslyAllow, maxBytes },
+                  opCwd,
+                );
+              }
+              const filename = path.basename(bytesRes.resolvedPath);
+              if (!bytesRes.success) {
+                const { code, message } = bytesRes.error;
+                const tooLarge = code === "MEDIA_TOO_LARGE";
+                return {
+                  success: false,
+                  resolvedPath:
+                    cwdTarget.kind === "ssh"
+                      ? toRemoteDebugPath(cwdTarget.host, input.path)
+                      : bytesRes.resolvedPath,
+                  error: {
+                    code: tooLarge || cwdTarget.kind === "ssh" ? "UNKNOWN" : code,
+                    message: tooLarge
                       ? buildInlineMediaLimitMessage({
                           filename,
-                          mimeType,
-                          maxBytes: inlineMediaMaxBytes(ext),
-                          detail: bytesOutput.error,
+                          mimeType: inferMimeTypeFromFilename(filename),
+                          maxBytes,
+                          detail: message,
                         })
-                      : bytesOutput.error;
-                  return {
-                    success: false as const,
-                    resolvedPath: toRemoteDebugPath(cwdTarget.host, input.path),
-                    error: {
-                      code: "UNKNOWN" as const,
-                      message,
-                    },
-                  };
-                }
+                      : message,
+                  },
+                };
+              }
 
-                const bytes = Buffer.from(bytesOutput.base64, "base64");
-                const remoteResolvedPath = toRemoteDebugPath(
-                  cwdTarget.host,
-                  bytesOutput.resolvedPath,
-                );
+              const { resolvedPath, fileHash } = bytesRes;
+              if (cwdTarget.kind === "ssh") {
                 recordRemoteFileAccess({
                   host: cwdTarget.host,
                   remoteCwd: cwdTarget.cwd,
                   inputPath: input.path,
-                  resolvedPath: bytesOutput.resolvedPath,
-                  fileHash: bytesOutput.fileHash,
-                });
-                const filename = path.basename(bytesOutput.resolvedPath);
-                return await finalizeAttachmentRead({
-                  source: "file",
-                  resolvedPath: remoteResolvedPath,
-                  filename,
-                  bytes,
-                  fileHash: bytesOutput.fileHash,
-                  reportedBytes: bytesOutput.bytesLength,
-                  toolCallId: options.toolCallId,
+                  resolvedPath,
+                  fileHash,
                 });
               }
-
-              const bytesRes = await fileSystem.readFileBytes(
-                {
-                  path: input.path,
-                  dangerouslyAllow,
-                  maxBytes: inlineMediaMaxBytes(ext),
-                },
-                opCwd,
-              );
-              if (!bytesRes.success) {
-                if (bytesRes.error.code === "MEDIA_TOO_LARGE") {
-                  const filename = path.basename(bytesRes.resolvedPath);
-                  const mimeType = inferMimeTypeFromFilename(filename);
-                  return {
-                    ...bytesRes,
-                    error: {
-                      ...bytesRes.error,
-                      code: "UNKNOWN" as const,
-                      message: buildInlineMediaLimitMessage({
-                        filename,
-                        mimeType,
-                        maxBytes: inlineMediaMaxBytes(ext),
-                        detail: bytesRes.error.message,
-                      }),
-                    },
-                  };
-                }
-                return { ...bytesRes, error: { ...bytesRes.error, code: bytesRes.error.code } };
-              }
-
-              const resolvedPath = bytesRes.resolvedPath;
-              const filename = path.basename(resolvedPath);
               const attachment = await finalizeAttachmentRead({
                 source: "file",
-                resolvedPath,
+                resolvedPath:
+                  cwdTarget.kind === "ssh"
+                    ? toRemoteDebugPath(cwdTarget.host, resolvedPath)
+                    : resolvedPath,
                 filename,
                 bytes: bytesRes.bytes,
-                fileHash: bytesRes.fileHash,
+                fileHash,
                 reportedBytes: bytesRes.bytesLength,
                 toolCallId: options.toolCallId,
               });
-              if (!attachment.success) return attachment;
+              if (!attachment.success || cwdTarget.kind === "ssh") return attachment;
 
               const instructions = await loadReadFileInstructions({
                 resolvedPath,
@@ -2266,7 +2234,7 @@ export function fsTool(
                   denyPaths: remoteDenyPaths,
                   signal: options.abortSignal,
                 });
-                const res = remoteResult.match<RemoteFuzzySearchOutput>({
+                const res = remoteResult.match<FuzzySearchResult>({
                   ok: (value) => value,
                   err: (error) => ({
                     results: [],

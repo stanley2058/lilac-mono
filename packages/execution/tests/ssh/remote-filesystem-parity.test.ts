@@ -208,23 +208,7 @@ describe("remote filesystem parity", () => {
         const actual = unwrap(
           await remoteReadFileBytes({ host: HOST, cwd: tree, denyPaths, ...input }),
         );
-        if (expected.success) {
-          expect(actual).toEqual({
-            ok: true,
-            resolvedPath: expected.resolvedPath,
-            fileHash: expected.fileHash,
-            bytesLength: expected.bytesLength,
-            ...(expected.totalBytes === undefined ? {} : { totalBytes: expected.totalBytes }),
-            base64: Buffer.from(expected.bytes).toString("base64"),
-          });
-        } else {
-          expect(sameRealpathSyscall(actual)).toEqual({
-            ok: false,
-            resolvedPath: expected.resolvedPath,
-            error: sameRealpathSyscall(expected.error.message),
-            errorCode: expected.error.code,
-          });
-        }
+        expect(sameRealpathSyscall(actual)).toEqual(sameRealpathSyscall(expected));
       }
     },
     TEST_TIMEOUT_MS,
@@ -405,7 +389,7 @@ describe("remote filesystem parity", () => {
             host: HOST,
             cwd: remoteTree,
             denyPaths,
-            input: { path: file, edits: [...edit] },
+            input: { path: file, edits: [...edit], expectedHash: read.fileHash },
           }),
         );
         const normalize = (value: object, root: string) =>
@@ -603,9 +587,10 @@ describe("remote filesystem parity", () => {
       const edits = [{ type: "replace_snippet" as const, target: "a", newText: "b" }];
       for (const file of ["pipe", "folder"]) {
         const input = { path: file };
+        const editInput = { ...input, edits, expectedHash: "0".repeat(64) };
         const read = await local(root).readFile(input);
         const bytes = await local(root).readFileBytes({ ...input, maxBytes: 100_000 });
-        const edit = await local(root).editFile({ ...input, edits, expectedHash: "0".repeat(64) });
+        const edit = await local(root).editFile(editInput);
         if (read.success || bytes.success || edit.success) throw new Error("expected refusals");
         if (file === "pipe") expect(read.error.message).toContain("not a regular file");
 
@@ -613,10 +598,11 @@ describe("remote filesystem parity", () => {
         expect(unwrap(await remoteReadTextFile({ ...remote, input }))).toEqual(read);
         expect(
           unwrap(await remoteReadFileBytes({ ...remote, filePath: file, maxBytes: 100_000 })),
-        ).toMatchObject({ ok: false, error: bytes.error.message, errorCode: bytes.error.code });
-        expect(
-          unwrap(await remoteEditFile({ ...remote, input: { ...input, edits } })),
-        ).toMatchObject({ success: false, error: edit.error });
+        ).toEqual(bytes);
+        expect(unwrap(await remoteEditFile({ ...remote, input: editInput }))).toMatchObject({
+          success: false,
+          error: edit.error,
+        });
         for (const hunk of [
           `*** Add File: ${file}\n+text`,
           `*** Update File: ${file}\n@@\n-a\n+b`,
@@ -649,6 +635,7 @@ describe("remote filesystem parity", () => {
       const input = {
         path: "invalid.txt",
         edits: [{ type: "replace_snippet" as const, target: "one", newText: "1" }],
+        expectedHash: "0".repeat(64),
       };
       const edit = await local(root).editFile(input);
       if (edit.success) throw new Error("expected a refusal");

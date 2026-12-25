@@ -406,7 +406,6 @@ exit 0
       cwd: tempDir,
       input: { path: "missing.ts" },
       denyPaths: [],
-      timeoutMs: 5_000,
     });
 
     expect(result.status).toBe("ok");
