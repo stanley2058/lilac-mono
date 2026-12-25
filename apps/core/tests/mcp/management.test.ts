@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -20,6 +20,7 @@ import {
   type UniversalMcpConfig,
 } from "@stanley2058/lilac-mcp";
 import { createBuiltinMcpPlugin } from "../../src/plugins/builtin/server-tools";
+import { ConfigFiles } from "../../src/runtime/config-files";
 import { McpManagement } from "../../src/tool-server/tools/mcp";
 
 const temporaryDirectories: string[] = [];
@@ -136,7 +137,12 @@ async function createTool() {
   const providers = createProviders();
   const configPath = resolveMcpConfigPath({ dataDir });
   const callback = createListeningCallback();
-  const tool = new McpManagement({ registry, providers, callback, configPath });
+  const tool = new McpManagement({
+    registry,
+    providers,
+    callback,
+    files: new ConfigFiles({ dataDir }),
+  });
   return { dataDir, configPath, registry, providers, tool };
 }
 
@@ -303,6 +309,147 @@ describe("MCP management calls", () => {
     });
   }
 
+  it("keeps comments and untouched servers when adding, replacing, and removing", async () => {
+    const setup = await createTool();
+    const original = [
+      "# keep me: ops notes",
+      "configVersion: 1",
+      "# our servers",
+      "servers:",
+      "  docs: # inline note",
+      "    transport: http",
+      "    url: https://docs.example.test/mcp # do not change",
+      "",
+    ].join("\n");
+    await writeFile(setup.configPath, original, "utf8");
+
+    for (const command of ["npx", "bunx"]) {
+      await callValue(setup.tool, "mcp.add", { serverId: "fs", transport: "stdio", command });
+      const text = await readFile(setup.configPath, "utf8");
+      expect(text).toStartWith(original);
+      expect(text).toContain(`command: ${command}`);
+    }
+    await callValue(setup.tool, "mcp.remove", { serverId: "fs" });
+    expect(await readFile(setup.configPath, "utf8")).toBe(original);
+
+    const unchanged = await callValue(setup.tool, "mcp.add", {
+      serverId: "docs",
+      transport: "http",
+      url: "https://docs.example.test/mcp",
+    });
+    expect(unchanged).toMatchObject({ mutation: { changed: false, result: "unchanged" } });
+    expect(await readFile(setup.configPath, "utf8")).toBe(original);
+
+    await callValue(setup.tool, "mcp.remove", { serverId: "docs" });
+    expect(await readFile(setup.configPath, "utf8")).toBe(
+      "# keep me: ops notes\nconfigVersion: 1\n# our servers\nservers: {}\n",
+    );
+  });
+
+  it("keeps a commented-out server when the only active one is removed and added again", async () => {
+    const setup = await createTool();
+    const original = [
+      "configVersion: 1",
+      "servers:",
+      "  # docs guide",
+      "  fs:",
+      "    transport: stdio",
+      "    allowSubagents: false",
+      "    command: npx",
+      "  # docs:",
+      "  #   transport: http",
+      "",
+    ].join("\n");
+    await writeFile(setup.configPath, original, "utf8");
+
+    await callValue(setup.tool, "mcp.remove", { serverId: "fs" });
+    expect(await readFile(setup.configPath, "utf8")).toBe(
+      "configVersion: 1\nservers:\n  # docs guide\n  {}\n  # docs:\n  #   transport: http\n",
+    );
+
+    await callValue(setup.tool, "mcp.add", { serverId: "fs", transport: "stdio", command: "npx" });
+    expect(await readFile(setup.configPath, "utf8")).toBe(original);
+  });
+
+  const docsServer = { transport: "http", url: "https://docs.example.test/mcp" };
+  for (const { name, servers, callable, input, expected } of [
+    {
+      name: "the first add",
+      servers: {},
+      callable: "mcp.add",
+      input: { serverId: "fs", transport: "stdio", command: "npx" },
+      expected: ["docs", "fs"],
+    },
+    {
+      name: "the removal of the only server",
+      servers: { fs: { transport: "stdio", command: "npx" } },
+      callable: "mcp.remove",
+      input: { serverId: "fs" },
+      expected: ["docs"],
+    },
+  ]) {
+    it(`keeps a server that another writer adds during ${name}`, async () => {
+      const setup = await createTool();
+      await writeFile(setup.configPath, JSON.stringify({ configVersion: 1, servers }), "utf8");
+      const [added] = await Promise.all([
+        new ConfigFiles({ dataDir: setup.dataDir }).patch({
+          kind: "mcp",
+          operations: [{ op: "set", path: ["servers", "docs"], value: docsServer }],
+        }),
+        callValue(setup.tool, callable, input),
+      ]);
+      expect(added.isOk()).toBe(true);
+      const { config } = await readConfigValue(setup.configPath);
+      expect(Object.keys(config.servers).sort()).toEqual(expected);
+    });
+  }
+
+  it("keeps the shipped template's guide and writes block YAML on the first add", async () => {
+    const setup = await createTool();
+    const template = await readFile(
+      path.resolve(
+        import.meta.dir,
+        "../../../../packages/utils/config-templates/mcp-config.example.yaml",
+      ),
+      "utf8",
+    );
+    await writeFile(setup.configPath, template, "utf8");
+
+    await callValue(setup.tool, "mcp.add", { serverId: "fs", transport: "stdio", command: "npx" });
+
+    expect(await readFile(setup.configPath, "utf8")).toBe(
+      template.replace(
+        "\nservers: {}\n",
+        "\nservers:\n  fs:\n    transport: stdio\n    allowSubagents: false\n    command: npx\n",
+      ),
+    );
+  });
+
+  it("creates a private config with the schema header when the file is absent", async () => {
+    const setup = await createTool();
+    await callValue(setup.tool, "mcp.add", { serverId: "fs", transport: "stdio", command: "npx" });
+    expect(await readFile(setup.configPath, "utf8")).toStartWith(
+      "# yaml-language-server: $schema=./.schemas/mcp-config.schema.json\nconfigVersion: 1\n",
+    );
+    expect((await stat(setup.configPath)).mode & 0o777).toBe(0o600);
+  });
+
+  it("refuses to change an invalid existing file", async () => {
+    const setup = await createTool();
+    const invalid = "configVersion: 1\nservers:\n  bad:\n    transport: websocket\n";
+    await writeFile(setup.configPath, invalid, "utf8");
+    expect(
+      await setup.tool.call("mcp.add", { serverId: "good", transport: "stdio", command: "bun" }),
+    ).toMatchObject({
+      status: "error",
+      error: {
+        kind: "unavailable",
+        message: expect.stringContaining("Invalid MCP configuration"),
+      },
+    });
+    expect(await readFile(setup.configPath, "utf8")).toBe(invalid);
+  });
+
   it("normalizes flattened stdio input and reconciles exactly once even for no-op mutations", async () => {
     const setup = await createTool();
     const input = {
@@ -404,7 +551,7 @@ describe("MCP management calls", () => {
       registry: setup.registry,
       providers: setup.providers,
       callback,
-      configPath: setup.configPath,
+      files: new ConfigFiles({ dataDir: setup.dataDir }),
     });
 
     expect(callback.start()).toMatchObject({ status: "unavailable" });
@@ -435,7 +582,7 @@ describe("MCP management calls", () => {
       registry: setup.registry,
       providers: setup.providers,
       callback,
-      configPath: setup.configPath,
+      files: new ConfigFiles({ dataDir: setup.dataDir }),
     });
 
     expect(await tool.call("mcp.auth", { serverId: "docs" })).toMatchObject({

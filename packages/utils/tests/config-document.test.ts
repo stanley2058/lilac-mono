@@ -66,6 +66,18 @@ describe("applyConfigPatch", () => {
     expect(next).toBe('surface:\n  discord:\n    allowedGuildIds: ["1", "2"]\n');
   });
 
+  it("keeps the comments of a collection that is emptied and filled again", () => {
+    const text = "map:\n  # first\n  a: 1\n  # last\nb: 2\n";
+    const emptied = patched(text, [{ op: "set", path: ["map"], value: {} }]);
+    expect(emptied).toBe("map:\n  # first\n  {}\n  # last\nb: 2\n");
+    expect(patched(emptied, [{ op: "set", path: ["map", "a"], value: 1 }])).toBe(text);
+  });
+
+  it("writes the first entry of an empty map in block style and keeps its comment", () => {
+    const next = patched("map: {} # note\n", [{ op: "set", path: ["map", "a"], value: 1 }]);
+    expect(next).toBe("map:\n  a: 1\n  # note\n");
+  });
+
   it("keeps untouched lines when the printer changes the line count", () => {
     const text = "a: 1\nlist: [\n  x,\n  y,\n]\nc:   3\n";
     const next = patched(text, [{ op: "set", path: ["a"], value: 2 }]);

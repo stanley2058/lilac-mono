@@ -10,19 +10,25 @@ import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters
 
 import {
   MCP_CONFIG_VERSION,
+  McpConfigError,
   mcpServerIdSchema,
   mcpServerInputSchemaV1,
-  mutateMcpConfigFile,
   parseMcpConfigDocument,
+  parseMcpConfigYaml,
   readMcpConfigFile,
   type McpOAuthCallbackControl,
   type McpOAuthProviderService,
   type McpRegistryApi,
   type McpRegistryConfigStatus,
   type McpReloadOutcome,
+  type McpServerDefinition,
+  type McpServerInputV1,
   type McpServerStatus,
+  type UniversalMcpConfig,
 } from "@stanley2058/lilac-mcp";
+import type { ConfigPatchOperation } from "@stanley2058/lilac-utils/config-document";
 import type { ServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
+import { ConfigFileError, type ConfigFiles } from "../../runtime/config-files";
 import { zodObjectToCliLines } from "./zod-cli";
 
 const emptyInputSchema = z.strictObject({});
@@ -50,6 +56,35 @@ const mcpAddInputSchema = z.discriminatedUnion("transport", [
     serverId: mcpServerIdSchema.describe("Configured MCP server ID."),
   }),
 ]);
+
+type McpServerChange = {
+  readonly serverId: string;
+  /** Absent to remove the server. */
+  readonly server?: {
+    readonly input: McpServerInputV1;
+    readonly definition: McpServerDefinition;
+  };
+};
+
+type McpServerChangeResult = {
+  readonly changed: boolean;
+  readonly replaced: boolean;
+  readonly config: UniversalMcpConfig;
+};
+
+const MAX_CONFIG_CHANGE_ATTEMPTS = 5;
+
+function serverPatchOperation(
+  previous: UniversalMcpConfig,
+  { serverId, server }: McpServerChange,
+): ConfigPatchOperation {
+  const path = ["servers", serverId];
+  if (server) return { op: "set", path, value: server.input };
+  // Removing the last entry would drop `servers` together with the comments in and above it.
+  if (Object.keys(previous.servers).length === 1)
+    return { op: "set", path: ["servers"], value: {} };
+  return { op: "unset", path };
+}
 
 type McpManagementProviders = Pick<McpOAuthProviderService, "reconcile" | "startAuthorization">;
 
@@ -112,7 +147,7 @@ export class McpManagement implements ServerTool {
       readonly registry: McpRegistryApi;
       readonly providers: McpManagementProviders;
       readonly callback?: McpOAuthCallbackControl;
-      readonly configPath: string;
+      readonly files: ConfigFiles;
     },
   ) {
     this.serverTool = defineServerTool({
@@ -194,7 +229,7 @@ export class McpManagement implements ServerTool {
   }
 
   private async callList(): Promise<ServerToolResult> {
-    return (await readMcpConfigFile(this.params.configPath))
+    return (await readMcpConfigFile(this.params.files.filePath("mcp")))
       .mapError(mapMcpFailure("unavailable"))
       .map((snapshot) => ({
         servers: Object.values(snapshot.config.servers)
@@ -230,12 +265,9 @@ export class McpManagement implements ServerTool {
     return await this.enqueueManagementOperation(async () => {
       return Result.gen(
         async function* (this: McpManagement) {
-          const mutation = yield* (
-            await mutateMcpConfigFile({
-              configPath: this.params.configPath,
-              mutation: { type: "upsert", server },
-            })
-          ).mapError(mapMcpFailure("unavailable"));
+          const mutation = yield* Result.await(
+            this.changeServer({ serverId, server: { input: transport, definition: server } }),
+          );
           yield* Result.await(this.waitUntilRegistryInitialized());
           yield* this.reconcileProviders(mutation.config);
           const reload = safeReloadOutcomes(
@@ -245,7 +277,7 @@ export class McpManagement implements ServerTool {
           );
           let mutationResult: "replaced" | "added" | "unchanged" = "unchanged";
           if (mutation.changed) {
-            mutationResult = mutation.previousConfig.servers[serverId] ? "replaced" : "added";
+            mutationResult = mutation.replaced ? "replaced" : "added";
           }
           return Result.ok({
             mutation: {
@@ -267,12 +299,7 @@ export class McpManagement implements ServerTool {
     return await this.enqueueManagementOperation(async () => {
       return Result.gen(
         async function* (this: McpManagement) {
-          const mutation = yield* (
-            await mutateMcpConfigFile({
-              configPath: this.params.configPath,
-              mutation: { type: "remove", serverId },
-            })
-          ).mapError(mapMcpFailure("unavailable"));
+          const mutation = yield* Result.await(this.changeServer({ serverId }));
           yield* Result.await(this.waitUntilRegistryInitialized());
           yield* this.reconcileProviders(mutation.config);
           const reload = safeReloadOutcomes(
@@ -292,6 +319,55 @@ export class McpManagement implements ServerTool {
         }.bind(this),
       );
     });
+  }
+
+  private async changeServer(
+    change: McpServerChange,
+  ): Promise<ResultType<McpServerChangeResult, ServerToolFailure>> {
+    for (let attempt = 1; ; attempt += 1) {
+      const changed = await this.tryChangeServer(change);
+      const conflict = changed.match({
+        ok: () => false,
+        err: (error) => ConfigFileError.is(error) && error.code === "conflict",
+      });
+      if (!conflict || attempt === MAX_CONFIG_CHANGE_ATTEMPTS)
+        return changed.mapError(mapMcpFailure("unavailable"));
+    }
+  }
+
+  /** Fails with a conflict when another writer changes the file after it was read here. */
+  private tryChangeServer(
+    change: McpServerChange,
+  ): Promise<ResultType<McpServerChangeResult, ConfigFileError | McpConfigError>> {
+    return Result.gen(async function* (this: McpManagement) {
+      const { files } = this.params;
+      const { text, revision } = yield* Result.await(files.read("mcp"));
+      const previous = yield* this.parseConfig(text);
+      const current = previous.servers[change.serverId];
+      const replaced = current !== undefined;
+      if (Bun.deepEquals(current, change.server?.definition))
+        return Result.ok({ changed: false, replaced, config: previous });
+      const { changed, document } = yield* Result.await(
+        files.patch({
+          kind: "mcp",
+          operations: [serverPatchOperation(previous, change)],
+          expectedRevision: revision,
+        }),
+      );
+      const config = yield* this.parseConfig(document.text);
+      return Result.ok({ changed, replaced, config });
+    }, this);
+  }
+
+  private parseConfig(text: string): ResultType<UniversalMcpConfig, McpConfigError> {
+    const parsed = parseMcpConfigYaml(text);
+    if (parsed.ok) return Result.ok(parsed.config);
+    return Result.err(
+      new McpConfigError({
+        configPath: this.params.files.filePath("mcp"),
+        issues: parsed.issues,
+      }),
+    );
   }
 
   private callStatus({ serverId }: z.output<typeof optionalServerIdInputSchema>) {
@@ -357,7 +433,7 @@ export class McpManagement implements ServerTool {
       return Result.gen(
         async function* (this: McpManagement) {
           yield* Result.await(this.waitUntilRegistryInitialized());
-          const read = await readMcpConfigFile(this.params.configPath);
+          const read = await readMcpConfigFile(this.params.files.filePath("mcp"));
           yield* read.match<ResultType<void, ServerToolFailure>>({
             err: () => Result.ok(undefined),
             ok: (snapshot) => this.reconcileProviders(snapshot.config),

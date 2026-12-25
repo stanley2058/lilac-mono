@@ -192,6 +192,9 @@ function setValue(
 }
 
 function replaceValue(document: Document, path: YamlKeyPath, value: ConfigValue): void {
+  const parent = document.getIn(path.slice(0, -1), true);
+  // `{}` is how an empty map is written, not a choice of flow style for its entries.
+  if (isMap(parent) && parent.items.length === 0) parent.flow = false;
   // A plain scalar replaces an existing scalar in place, which keeps its comments.
   if (value === null || typeof value !== "object") return document.setIn(path, value);
   const node = document.createNode(value);
@@ -200,6 +203,8 @@ function replaceValue(document: Document, path: YamlKeyPath, value: ConfigValue)
     // Keep a `[a, b]` or `{a: b}` collection in flow style, and keep its anchor for aliases.
     node.flow = current.flow;
     node.anchor = current.anchor;
+    node.commentBefore = current.commentBefore;
+    node.comment = current.comment;
   }
   document.setIn(path, node);
 }
