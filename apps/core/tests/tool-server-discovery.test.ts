@@ -169,7 +169,6 @@ describe("tool-server discovery", () => {
 
     const rawTool = new Discovery({ discovery: discoveryService });
     const tool = {
-      list: () => rawTool.list(),
       callResult: (...args: Parameters<Discovery["call"]>) => rawTool.call(...args),
       async call(...args: Parameters<Discovery["call"]>): Promise<unknown> {
         const outcome = (await rawTool.call(...args)).match<
@@ -191,40 +190,39 @@ describe("tool-server discovery", () => {
       discoveryService,
       discordSearchStore,
       transcriptStore,
+      [Symbol.dispose]() {
+        discoveryService.close();
+        discordSearchStore.close();
+        transcriptStore.close();
+      },
     };
   }
 
   it("pins restricted discovery to the caller and omits prompt and heartbeat sources", async () => {
-    const fixture = await makeFixture();
-    try {
-      const result = (await fixture.tool.call(
-        "discovery.search",
-        { query: "deploy", sessionId: "c2", sources: ["conversation", "prompt", "heartbeat"] },
-        { context: { safetyMode: "restricted", sessionId: "c1" } },
-      )) as { groups: Array<{ source: string; origin?: { sessionId?: string } }> };
-      expect(result.groups.length).toBeGreaterThan(0);
-      for (const group of result.groups) {
-        expect(group.source).toBe("conversation");
-        expect(group.origin?.sessionId).toBe("c1");
-      }
-      expect(
-        (
-          await fixture.tool.callResult(
-            "discovery.search",
-            { query: "deploy" },
-            { context: { safetyMode: "restricted" } },
-          )
-        ).isErr(),
-      ).toBe(true);
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
+    using fixture = await makeFixture();
+    const result = (await fixture.tool.call(
+      "discovery.search",
+      { query: "deploy", sessionId: "c2", sources: ["conversation", "prompt", "heartbeat"] },
+      { context: { safetyMode: "restricted", sessionId: "c1" } },
+    )) as { groups: Array<{ source: string; origin?: { sessionId?: string } }> };
+    expect(result.groups.length).toBeGreaterThan(0);
+    for (const group of result.groups) {
+      expect(group.source).toBe("conversation");
+      expect(group.origin?.sessionId).toBe("c1");
     }
+    expect(
+      (
+        await fixture.tool.callResult(
+          "discovery.search",
+          { query: "deploy" },
+          { context: { safetyMode: "restricted" } },
+        )
+      ).isErr(),
+    ).toBe(true);
   });
 
   it("skips unchanged transcript enumeration using the store change watermark", async () => {
-    const fixture = await makeFixture();
+    using fixture = await makeFixture();
     const list = spyOn(fixture.transcriptStore, "listDiscoveryRecords");
     try {
       await fixture.tool.call("discovery.search", { query: "deploy" });
@@ -242,14 +240,11 @@ describe("tool-server discovery", () => {
       expect(list).toHaveBeenCalledTimes(2);
     } finally {
       list.mockRestore();
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
     }
   });
 
   it("reads only changed transcript records and reconciles deletions and coverage changes", async () => {
-    const fixture = await makeFixture();
+    using fixture = await makeFixture();
     const list = spyOn(fixture.transcriptStore, "listDiscoveryRecords");
     const initialTime = Date.now();
     const clock = spyOn(Date, "now").mockReturnValue(initialTime + 10_000);
@@ -299,9 +294,6 @@ describe("tool-server discovery", () => {
     } finally {
       clock.mockRestore();
       list.mockRestore();
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
     }
   });
 
@@ -337,512 +329,384 @@ describe("tool-server discovery", () => {
   }
 
   it("does not write discovery documents on an identical repeated search", async () => {
-    const fixture = await makeFixture();
-
-    try {
-      await fixture.discoveryService.search({ query: "deploy" });
-      const audit = openDiscoveryWriteAudit(path.join(fixture.root, "discovery.db"));
-      try {
-        const dataVersionBefore = Number(audit.query("PRAGMA data_version").values()[0]?.[0]);
-        await fixture.discoveryService.search({ query: "deploy" });
-        expect(discoveryWriteAuditRows(audit)).toEqual([]);
-        expect(Number(audit.query("PRAGMA data_version").values()[0]?.[0])).toBe(dataVersionBefore);
-      } finally {
-        audit.close();
-      }
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
+    using fixture = await makeFixture();
+    await fixture.discoveryService.search({ query: "deploy" });
+    using audit = openDiscoveryWriteAudit(path.join(fixture.root, "discovery.db"));
+    const dataVersionBefore = Number(audit.query("PRAGMA data_version").values()[0]?.[0]);
+    await fixture.discoveryService.search({ query: "deploy" });
+    expect(discoveryWriteAuditRows(audit)).toEqual([]);
+    expect(Number(audit.query("PRAGMA data_version").values()[0]?.[0])).toBe(dataVersionBefore);
   }, 20_000);
 
   it("updates only the edited discovery document", async () => {
-    const fixture = await makeFixture();
-
-    try {
-      const agentsPath = path.join(fixture.dataDir, "prompts", "AGENTS.md");
-      await Bun.write(agentsPath, "original discovery document\n");
-      await fixture.discoveryService.search({ query: "original" });
-      const audit = openDiscoveryWriteAudit(path.join(fixture.root, "discovery.db"));
-      try {
-        await Bun.write(agentsPath, "edited discovery document\n");
-        await fixture.discoveryService.search({ query: "edited" });
-        expect(discoveryWriteAuditRows(audit)).toEqual([{ operation: "update", count: 1 }]);
-      } finally {
-        audit.close();
-      }
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
+    using fixture = await makeFixture();
+    const agentsPath = path.join(fixture.dataDir, "prompts", "AGENTS.md");
+    await Bun.write(agentsPath, "original discovery document\n");
+    await fixture.discoveryService.search({ query: "original" });
+    using audit = openDiscoveryWriteAudit(path.join(fixture.root, "discovery.db"));
+    await Bun.write(agentsPath, "edited discovery document\n");
+    await fixture.discoveryService.search({ query: "edited" });
+    expect(discoveryWriteAuditRows(audit)).toEqual([{ operation: "update", count: 1 }]);
   });
 
   it("deletes discovery documents removed from a source", async () => {
-    const fixture = await makeFixture();
-
-    try {
-      const agentsPath = path.join(fixture.dataDir, "prompts", "AGENTS.md");
-      await Bun.write(agentsPath, "removable discovery document\n");
-      await fixture.discoveryService.search({ query: "removable" });
-      const audit = openDiscoveryWriteAudit(path.join(fixture.root, "discovery.db"));
-      try {
-        await Bun.write(agentsPath, "\n");
-        await fixture.discoveryService.search({ query: "removable" });
-        expect(discoveryWriteAuditRows(audit)).toEqual([{ operation: "delete", count: 1 }]);
-      } finally {
-        audit.close();
-      }
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
+    using fixture = await makeFixture();
+    const agentsPath = path.join(fixture.dataDir, "prompts", "AGENTS.md");
+    await Bun.write(agentsPath, "removable discovery document\n");
+    await fixture.discoveryService.search({ query: "removable" });
+    using audit = openDiscoveryWriteAudit(path.join(fixture.root, "discovery.db"));
+    await Bun.write(agentsPath, "\n");
+    await fixture.discoveryService.search({ query: "removable" });
+    expect(discoveryWriteAuditRows(audit)).toEqual([{ operation: "delete", count: 1 }]);
   });
 
   it("shares one source synchronization across concurrent searches", async () => {
-    const fixture = await makeFixture();
-    const audit = openDiscoveryWriteAudit(path.join(fixture.root, "discovery.db"));
+    using fixture = await makeFixture();
+    using audit = openDiscoveryWriteAudit(path.join(fixture.root, "discovery.db"));
+    await Promise.all(
+      Array.from({ length: 4 }, () => fixture.discoveryService.search({ query: "deploy" })),
+    );
 
-    try {
-      await Promise.all(
-        Array.from({ length: 4 }, () => fixture.discoveryService.search({ query: "deploy" })),
-      );
-
-      const documentCount = Number(
-        audit.query("SELECT COUNT(*) FROM discovery_documents").values()[0]?.[0],
-      );
-      expect(discoveryWriteAuditRows(audit)).toEqual([
-        { operation: "insert", count: documentCount },
-      ]);
-    } finally {
-      audit.close();
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
+    const documentCount = Number(
+      audit.query("SELECT COUNT(*) FROM discovery_documents").values()[0]?.[0],
+    );
+    expect(discoveryWriteAuditRows(audit)).toEqual([{ operation: "insert", count: documentCount }]);
   });
 
   it("groups by origin, dedupes linked transcripts, and hides verbose fields by default", async () => {
-    const fixture = await makeFixture();
-
-    try {
-      const result = (await fixture.tool.call("discovery.search", {
-        query: "deploy",
-        sources: ["conversation", "prompt", "heartbeat"],
-        groupBy: "origin",
-        limit: 10,
-      })) as {
-        meta: {
-          surrounding: number;
-        };
-        groups: Array<{
-          source: string;
-          time?: string;
-          score?: number;
-          ts?: number;
-          origin?: { kind: string; sessionId?: string; label?: string; filePath?: string };
-          entries: Array<
-            Array<{
-              kind: string;
-              text: string;
-              time?: string;
-              matched?: boolean;
-              requestId?: string;
-              author?: string;
-              score?: number;
-              ts?: number;
-            }>
-          >;
-        }>;
+    using fixture = await makeFixture();
+    const result = (await fixture.tool.call("discovery.search", {
+      query: "deploy",
+      sources: ["conversation", "prompt", "heartbeat"],
+      groupBy: "origin",
+      limit: 10,
+    })) as {
+      meta: {
+        surrounding: number;
       };
+      groups: Array<{
+        source: string;
+        time?: string;
+        score?: number;
+        ts?: number;
+        origin?: { kind: string; sessionId?: string; label?: string; filePath?: string };
+        entries: Array<
+          Array<{
+            kind: string;
+            text: string;
+            time?: string;
+            matched?: boolean;
+            requestId?: string;
+            author?: string;
+            score?: number;
+            ts?: number;
+          }>
+        >;
+      }>;
+    };
 
-      expect(result.meta.surrounding).toBe(1);
+    expect(result.meta.surrounding).toBe(1);
 
-      const conversationGroup = result.groups.find(
-        (group) => group.source === "conversation" && group.origin?.sessionId === "c1",
-      );
-      expect(conversationGroup).toBeDefined();
-      expect(conversationGroup?.origin?.label).toBe("ops");
-      expect(typeof conversationGroup?.time).toBe("string");
-      expect(Object.prototype.hasOwnProperty.call(conversationGroup ?? {}, "score")).toBe(false);
-      expect(Object.prototype.hasOwnProperty.call(conversationGroup ?? {}, "ts")).toBe(false);
-      expect(conversationGroup?.entries).toHaveLength(1);
-      expect(conversationGroup?.entries[0]?.map((entry) => entry.text)).toEqual([
-        "start release prep",
-        "deploy completed successfully",
-        "post deploy checklist pending",
+    const conversationGroup = result.groups.find(
+      (group) => group.source === "conversation" && group.origin?.sessionId === "c1",
+    );
+    expect(conversationGroup).toBeDefined();
+    expect(conversationGroup?.origin?.label).toBe("ops");
+    expect(typeof conversationGroup?.time).toBe("string");
+    expect(Object.prototype.hasOwnProperty.call(conversationGroup ?? {}, "score")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(conversationGroup ?? {}, "ts")).toBe(false);
+    expect(conversationGroup?.entries).toHaveLength(1);
+    expect(conversationGroup?.entries[0]?.map((entry) => entry.text)).toEqual([
+      "start release prep",
+      "deploy completed successfully",
+      "post deploy checklist pending",
+    ]);
+    expect(conversationGroup?.entries[0]?.[1]?.author).toBe("releaseCaptain (bob; u2)");
+    expect(typeof conversationGroup?.entries[0]?.[1]?.time).toBe("string");
+    expect(
+      Object.prototype.hasOwnProperty.call(conversationGroup?.entries[0]?.[1] ?? {}, "score"),
+    ).toBe(false);
+    expect(
+      Object.prototype.hasOwnProperty.call(conversationGroup?.entries[0]?.[1] ?? {}, "ts"),
+    ).toBe(false);
+    expect((conversationGroup?.entries[0]?.filter((entry) => entry.matched).length ?? 0) >= 1).toBe(
+      true,
+    );
+
+    const transcriptOnlyGroup = result.groups.find(
+      (group) => group.source === "conversation" && group.origin?.sessionId === "c3",
+    );
+    expect(transcriptOnlyGroup?.entries[0]?.[0]?.requestId).toBe("req-orphan");
+
+    const githubTranscriptGroup = result.groups.find(
+      (group) => group.source === "conversation" && group.origin?.sessionId === "owner/repo#12",
+    );
+    expect(githubTranscriptGroup?.entries[0]?.[0]?.requestId).toBe("req-github");
+
+    const duplicateTranscript = result.groups.find(
+      (group) =>
+        group.source === "conversation" &&
+        group.entries.some((window) => window.some((entry) => entry.requestId === "req-surface")),
+    );
+    expect(duplicateTranscript).toBeUndefined();
+
+    const indexedConversationSources = new Database(path.join(fixture.root, "discovery.db"));
+    try {
+      expect(
+        indexedConversationSources
+          .query<{ doc_key: string; kind: string }, []>(
+            `SELECT doc_key, kind
+             FROM discovery_documents
+             WHERE doc_key IN (
+               'conversation:surface:discord:c1:m2',
+               'conversation:transcript:discord:c1:req-surface',
+               'conversation:transcript:github:owner/repo#12:req-github'
+             )
+             ORDER BY doc_key`,
+          )
+          .all(),
+      ).toEqual([
+        {
+          doc_key: "conversation:surface:discord:c1:m2",
+          kind: "surface_message",
+        },
+        {
+          doc_key: "conversation:transcript:github:owner/repo#12:req-github",
+          kind: "transcript_request",
+        },
       ]);
-      expect(conversationGroup?.entries[0]?.[1]?.author).toBe("releaseCaptain (bob; u2)");
-      expect(typeof conversationGroup?.entries[0]?.[1]?.time).toBe("string");
-      expect(
-        Object.prototype.hasOwnProperty.call(conversationGroup?.entries[0]?.[1] ?? {}, "score"),
-      ).toBe(false);
-      expect(
-        Object.prototype.hasOwnProperty.call(conversationGroup?.entries[0]?.[1] ?? {}, "ts"),
-      ).toBe(false);
-      expect(
-        (conversationGroup?.entries[0]?.filter((entry) => entry.matched).length ?? 0) >= 1,
-      ).toBe(true);
-
-      const transcriptOnlyGroup = result.groups.find(
-        (group) => group.source === "conversation" && group.origin?.sessionId === "c3",
-      );
-      expect(transcriptOnlyGroup?.entries[0]?.[0]?.requestId).toBe("req-orphan");
-
-      const githubTranscriptGroup = result.groups.find(
-        (group) => group.source === "conversation" && group.origin?.sessionId === "owner/repo#12",
-      );
-      expect(githubTranscriptGroup?.entries[0]?.[0]?.requestId).toBe("req-github");
-
-      const duplicateTranscript = result.groups.find(
-        (group) =>
-          group.source === "conversation" &&
-          group.entries.some((window) => window.some((entry) => entry.requestId === "req-surface")),
-      );
-      expect(duplicateTranscript).toBeUndefined();
-
-      const indexedConversationSources = new Database(path.join(fixture.root, "discovery.db"));
-      try {
-        expect(
-          indexedConversationSources
-            .query<{ doc_key: string; kind: string }, []>(
-              `SELECT doc_key, kind
-               FROM discovery_documents
-               WHERE doc_key IN (
-                 'conversation:surface:discord:c1:m2',
-                 'conversation:transcript:discord:c1:req-surface',
-                 'conversation:transcript:github:owner/repo#12:req-github'
-               )
-               ORDER BY doc_key`,
-            )
-            .all(),
-        ).toEqual([
-          {
-            doc_key: "conversation:surface:discord:c1:m2",
-            kind: "surface_message",
-          },
-          {
-            doc_key: "conversation:transcript:github:owner/repo#12:req-github",
-            kind: "transcript_request",
-          },
-        ]);
-      } finally {
-        indexedConversationSources.close();
-      }
-
-      const fileGroups = result.groups.filter((group) => group.origin?.kind === "file");
-      expect(fileGroups.length).toBeGreaterThan(0);
-      expect(
-        fileGroups.some((group) => group.origin?.filePath?.endsWith("MEMORY.md") === true),
-      ).toBe(true);
     } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
+      indexedConversationSources.close();
     }
+
+    const fileGroups = result.groups.filter((group) => group.origin?.kind === "file");
+    expect(fileGroups.length).toBeGreaterThan(0);
+    expect(fileGroups.some((group) => group.origin?.filePath?.endsWith("MEMORY.md") === true)).toBe(
+      true,
+    );
   });
 
   it("supports lookback windows and time ordering", async () => {
-    const fixture = await makeFixture();
-
-    try {
-      const result = (await fixture.tool.call("discovery.search", {
-        query: "deploy",
-        sources: ["conversation"],
-        orderBy: "time",
-        direction: "desc",
-        groupBy: "none",
-        lookbackTime: "1d",
-        offsetTime: 0,
-        limit: 10,
-        verbose: true,
-      })) as {
-        meta: {
-          window?: {
-            startTime: string;
-            endTime: string;
-            startTs?: number;
-            endTs?: number;
-          };
+    using fixture = await makeFixture();
+    const result = (await fixture.tool.call("discovery.search", {
+      query: "deploy",
+      sources: ["conversation"],
+      orderBy: "time",
+      direction: "desc",
+      groupBy: "none",
+      lookbackTime: "1d",
+      offsetTime: 0,
+      limit: 10,
+      verbose: true,
+    })) as {
+      meta: {
+        window?: {
+          startTime: string;
+          endTime: string;
+          startTs?: number;
+          endTs?: number;
         };
-        groups: Array<{
-          ts?: number;
-          time?: string;
-          origin?: { sessionId?: string };
-        }>;
       };
+      groups: Array<{
+        ts?: number;
+        time?: string;
+        origin?: { sessionId?: string };
+      }>;
+    };
 
-      expect(result.groups.every((group) => group.origin?.sessionId !== "c2")).toBe(true);
-      expect(["c3", "owner/repo#12"]).toContain(result.groups[0]?.origin?.sessionId ?? "");
-      expect(typeof result.groups[0]?.time).toBe("string");
-      expect((result.groups[0]?.ts ?? 0) >= (result.groups[1]?.ts ?? 0)).toBe(true);
-      expect(result.meta.window?.startTs).toBeDefined();
-      expect(result.meta.window?.endTs).toBeDefined();
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
+    expect(result.groups.every((group) => group.origin?.sessionId !== "c2")).toBe(true);
+    expect(["c3", "owner/repo#12"]).toContain(result.groups[0]?.origin?.sessionId ?? "");
+    expect(typeof result.groups[0]?.time).toBe("string");
+    expect((result.groups[0]?.ts ?? 0) >= (result.groups[1]?.ts ?? 0)).toBe(true);
+    expect(result.meta.window?.startTs).toBeDefined();
+    expect(result.meta.window?.endTs).toBeDefined();
   });
 
   it("rejects invalid time windows with owned input failures", async () => {
-    const fixture = await makeFixture();
-
-    try {
-      const invalidResult = await fixture.discoveryService.searchResult({
-        query: "deploy",
-        offsetTime: "1h",
-      });
-      expect(invalidResult.status).toBe("error");
-      if (invalidResult.status === "error") {
-        expect(invalidResult.error).toMatchObject({
-          _tag: "DiscoverySearchInputError",
-          field: "offsetTime",
-        });
-      }
-      await expect(
-        fixture.discoveryService.search({ query: "deploy", offsetTime: "1h" }),
-      ).rejects.toMatchObject({ _tag: "DiscoverySearchInputError", field: "offsetTime" });
-      await expect(
-        fixture.discoveryService.search({ query: "deploy", lookbackTime: "invalid" }),
-      ).rejects.toMatchObject({ _tag: "DiscoverySearchInputError", field: "lookbackTime" });
-      await expect(fixture.discoveryService.search({ query: "  " })).rejects.toMatchObject({
+    using fixture = await makeFixture();
+    const invalidResult = await fixture.discoveryService.searchResult({
+      query: "deploy",
+      offsetTime: "1h",
+    });
+    expect(invalidResult.status).toBe("error");
+    if (invalidResult.status === "error") {
+      expect(invalidResult.error).toMatchObject({
         _tag: "DiscoverySearchInputError",
-        field: "query",
+        field: "offsetTime",
       });
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
     }
+    await expect(
+      fixture.discoveryService.search({ query: "deploy", offsetTime: "1h" }),
+    ).rejects.toMatchObject({ _tag: "DiscoverySearchInputError", field: "offsetTime" });
+    await expect(
+      fixture.discoveryService.search({ query: "deploy", lookbackTime: "invalid" }),
+    ).rejects.toMatchObject({ _tag: "DiscoverySearchInputError", field: "lookbackTime" });
+    await expect(fixture.discoveryService.search({ query: "  " })).rejects.toMatchObject({
+      _tag: "DiscoverySearchInputError",
+      field: "query",
+    });
   });
 
   it("filters conversation search by platform, session, and author", async () => {
-    const fixture = await makeFixture();
+    using fixture = await makeFixture();
+    const byAuthor = (await fixture.tool.call("discovery.search", {
+      query: "deploy",
+      sources: ["conversation", "prompt", "heartbeat"],
+      authorId: "u2",
+      groupBy: "origin",
+      limit: 10,
+    })) as {
+      meta: { authorId?: string };
+      groups: Array<{
+        origin?: { kind: string; platform?: string; sessionId?: string };
+        entries: Array<Array<{ text: string; matched?: boolean; author?: string }>>;
+      }>;
+    };
 
-    try {
-      const byAuthor = (await fixture.tool.call("discovery.search", {
-        query: "deploy",
-        sources: ["conversation", "prompt", "heartbeat"],
-        authorId: "u2",
-        groupBy: "origin",
-        limit: 10,
-      })) as {
-        meta: { authorId?: string };
-        groups: Array<{
-          origin?: { kind: string; platform?: string; sessionId?: string };
-          entries: Array<Array<{ text: string; matched?: boolean; author?: string }>>;
-        }>;
-      };
+    expect(byAuthor.meta.authorId).toBe("u2");
+    expect(byAuthor.groups).toHaveLength(1);
+    expect(byAuthor.groups[0]?.origin).toMatchObject({
+      kind: "session",
+      platform: "discord",
+      sessionId: "c1",
+    });
+    expect(byAuthor.groups[0]?.entries[0]?.map((entry) => entry.text)).toEqual([
+      "start release prep",
+      "deploy completed successfully",
+      "post deploy checklist pending",
+    ]);
+    expect(
+      byAuthor.groups[0]?.entries[0]?.filter((entry) => entry.matched).map((entry) => entry.author),
+    ).toEqual(["releaseCaptain (bob; u2)"]);
 
-      expect(byAuthor.meta.authorId).toBe("u2");
-      expect(byAuthor.groups).toHaveLength(1);
-      expect(byAuthor.groups[0]?.origin).toMatchObject({
-        kind: "session",
-        platform: "discord",
-        sessionId: "c1",
-      });
-      expect(byAuthor.groups[0]?.entries[0]?.map((entry) => entry.text)).toEqual([
-        "start release prep",
-        "deploy completed successfully",
-        "post deploy checklist pending",
-      ]);
-      expect(
-        byAuthor.groups[0]?.entries[0]
-          ?.filter((entry) => entry.matched)
-          .map((entry) => entry.author),
-      ).toEqual(["releaseCaptain (bob; u2)"]);
+    const byPlatform = (await fixture.tool.call("discovery.search", {
+      query: "deploy",
+      platform: "github",
+      groupBy: "none",
+      limit: 10,
+    })) as {
+      meta: { platform?: string };
+      groups: Array<{
+        origin?: { kind: string; platform?: string; sessionId?: string; filePath?: string };
+      }>;
+    };
 
-      const byPlatform = (await fixture.tool.call("discovery.search", {
-        query: "deploy",
-        platform: "github",
-        groupBy: "none",
-        limit: 10,
-      })) as {
-        meta: { platform?: string };
-        groups: Array<{
-          origin?: { kind: string; platform?: string; sessionId?: string; filePath?: string };
-        }>;
-      };
+    expect(byPlatform.meta.platform).toBe("github");
+    expect(byPlatform.groups).toHaveLength(1);
+    expect(byPlatform.groups[0]?.origin).toMatchObject({
+      kind: "session",
+      platform: "github",
+      sessionId: "owner/repo#12",
+    });
 
-      expect(byPlatform.meta.platform).toBe("github");
-      expect(byPlatform.groups).toHaveLength(1);
-      expect(byPlatform.groups[0]?.origin).toMatchObject({
-        kind: "session",
-        platform: "github",
-        sessionId: "owner/repo#12",
-      });
+    const bySession = (await fixture.tool.call("discovery.search", {
+      query: "deploy",
+      sessionId: "c3",
+      groupBy: "none",
+      limit: 10,
+    })) as {
+      meta: { sessionId?: string };
+      groups: Array<{
+        origin?: { kind: string; platform?: string; sessionId?: string; filePath?: string };
+        entries: Array<Array<{ text: string }>>;
+      }>;
+    };
 
-      const bySession = (await fixture.tool.call("discovery.search", {
-        query: "deploy",
-        sessionId: "c3",
-        groupBy: "none",
-        limit: 10,
-      })) as {
-        meta: { sessionId?: string };
-        groups: Array<{
-          origin?: { kind: string; platform?: string; sessionId?: string; filePath?: string };
-          entries: Array<Array<{ text: string }>>;
-        }>;
-      };
+    expect(bySession.meta.sessionId).toBe("c3");
+    expect(bySession.groups).toHaveLength(1);
+    expect(bySession.groups[0]?.origin).toMatchObject({
+      kind: "session",
+      platform: "discord",
+      sessionId: "c3",
+    });
+    expect(bySession.groups[0]?.entries[0]?.[0]?.text).toBe(
+      "deploy retrospective summary followup",
+    );
 
-      expect(bySession.meta.sessionId).toBe("c3");
-      expect(bySession.groups).toHaveLength(1);
-      expect(bySession.groups[0]?.origin).toMatchObject({
-        kind: "session",
-        platform: "discord",
-        sessionId: "c3",
-      });
-      expect(bySession.groups[0]?.entries[0]?.[0]?.text).toBe(
-        "deploy retrospective summary followup",
-      );
+    const unknownAuthor = (await fixture.tool.call("discovery.search", {
+      query: "deploy",
+      authorId: "missing-user",
+      limit: 10,
+    })) as { groups: unknown[] };
 
-      const unknownAuthor = (await fixture.tool.call("discovery.search", {
-        query: "deploy",
-        authorId: "missing-user",
-        limit: 10,
-      })) as { groups: unknown[] };
-
-      expect(unknownAuthor.groups).toHaveLength(0);
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
+    expect(unknownAuthor.groups).toHaveLength(0);
   });
 
   it("applies limit after origin grouping", async () => {
-    const fixture = await makeFixture();
+    using fixture = await makeFixture();
+    const result = (await fixture.tool.call("discovery.search", {
+      query: "deploy",
+      sources: ["conversation", "prompt", "heartbeat"],
+      groupBy: "origin",
+      limit: 2,
+    })) as {
+      groups: Array<{
+        origin?: { kind: string; sessionId?: string; filePath?: string };
+      }>;
+    };
 
-    try {
-      const result = (await fixture.tool.call("discovery.search", {
-        query: "deploy",
-        sources: ["conversation", "prompt", "heartbeat"],
-        groupBy: "origin",
-        limit: 2,
-      })) as {
-        groups: Array<{
-          origin?: { kind: string; sessionId?: string; filePath?: string };
-        }>;
-      };
-
-      expect(result.groups.length).toBe(2);
-      const uniqueOrigins = new Set(
-        result.groups.map(
-          (group) => group.origin?.sessionId ?? group.origin?.filePath ?? "missing",
-        ),
-      );
-      expect(uniqueOrigins.size).toBe(2);
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
+    expect(result.groups.length).toBe(2);
+    const uniqueOrigins = new Set(
+      result.groups.map((group) => group.origin?.sessionId ?? group.origin?.filePath ?? "missing"),
+    );
+    expect(uniqueOrigins.size).toBe(2);
   });
 
   it("accepts scalar source shorthand", async () => {
-    const fixture = await makeFixture();
+    using fixture = await makeFixture();
+    const result = (await fixture.tool.call("discovery.search", {
+      query: "deploy",
+      sources: "conversation",
+      limit: 10,
+    })) as {
+      meta: { sources: string[] };
+      groups: Array<{ source: string }>;
+    };
 
-    try {
-      const result = (await fixture.tool.call("discovery.search", {
-        query: "deploy",
-        sources: "conversation",
-        limit: 10,
-      })) as {
-        meta: { sources: string[] };
-        groups: Array<{ source: string }>;
-      };
-
-      expect(result.meta.sources).toEqual(["conversation"]);
-      expect(result.groups.every((group) => group.source === "conversation")).toBe(true);
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
+    expect(result.meta.sources).toEqual(["conversation"]);
+    expect(result.groups.every((group) => group.source === "conversation")).toBe(true);
   });
 
-  it("renders source array help clearly", async () => {
-    const fixture = await makeFixture();
-
-    try {
-      const entry = (await fixture.tool.list()).find(
-        (item) => item.callableId === "discovery.search",
-      );
-      expect(entry?.input?.find((line) => line.startsWith("--sources="))).toContain(
-        '("conversation" | "prompt" | "heartbeat")[]',
-      );
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
+  it("declares the query positional and renders source array help", async () => {
+    const tool = new Discovery({ discovery: {} as DiscoveryService });
+    const entry = (await tool.list()).find((item) => item.callableId === "discovery.search");
+    expect(entry?.primaryPositional?.field).toBe("query");
+    expect(entry?.input?.find((line) => line.startsWith("--sources="))).toContain(
+      '("conversation" | "prompt" | "heartbeat")[]',
+    );
   });
 
   it("returns guided validation errors for invalid input", async () => {
-    const fixture = await makeFixture();
-
-    try {
-      const result = await fixture.tool.callResult("discovery.search", {
-        query: "deploy",
-        sources: "missing",
-      });
-      expect(result.status).toBe("error");
-      if (result.status === "error") {
-        expect(result.error.kind).toBe("usage");
-        expect(result.error.message).toContain("discovery.search has invalid input.");
-      }
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
-  });
-
-  it("declares query as the primary positional argument", async () => {
-    const fixture = await makeFixture();
-
-    try {
-      const entry = (await fixture.tool.list()).find(
-        (item) => item.callableId === "discovery.search",
-      );
-      expect(entry?.primaryPositional?.field).toBe("query");
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
+    using fixture = await makeFixture();
+    const result = await fixture.tool.callResult("discovery.search", {
+      query: "deploy",
+      sources: "missing",
+    });
+    expect(result.status).toBe("error");
+    if (result.status === "error") {
+      expect(result.error.kind).toBe("usage");
+      expect(result.error.message).toContain("discovery.search has invalid input.");
     }
   });
 
   it("includes the year in formatted time for non-current-year hits", async () => {
-    const fixture = await makeFixture();
+    using fixture = await makeFixture();
+    const result = (await fixture.tool.call("discovery.search", {
+      query: "annual archive note",
+      sources: ["conversation"],
+      groupBy: "none",
+      limit: 1,
+    })) as {
+      groups: Array<{
+        entries: Array<Array<{ time?: string }>>;
+      }>;
+    };
 
-    try {
-      const result = (await fixture.tool.call("discovery.search", {
-        query: "annual archive note",
-        sources: ["conversation"],
-        groupBy: "none",
-        limit: 1,
-      })) as {
-        groups: Array<{
-          entries: Array<Array<{ time?: string }>>;
-        }>;
-      };
-
-      expect(result.groups[0]?.entries[0]?.[0]?.time).toContain(
-        String(new Date().getFullYear() - 1),
-      );
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
+    expect(result.groups[0]?.entries[0]?.[0]?.time).toContain(String(new Date().getFullYear() - 1));
   });
 
   it("merges adjacent, overlapping, and disjoint conversation windows using keyset lookup", async () => {
-    const fixture = await makeFixture();
+    using fixture = await makeFixture();
     const base = fixture.now - 10_000;
     fixture.discordSearchStore.upsertMessages(
       [
@@ -865,46 +729,39 @@ describe("tool-server discovery", () => {
         ts: base + index * 100,
       })),
     );
+    // surrounding=1: w1/w2/w4 merge into [w0..w5], w8 stays separate [w7..w9]
+    const withSurrounding = (await fixture.tool.call("discovery.search", {
+      query: "windowneedle",
+      sources: ["conversation"],
+      sessionId: "c-win",
+      groupBy: "origin",
+      surrounding: 1,
+    })) as {
+      groups: Array<{ entries: Array<Array<{ messageId?: string; matched?: boolean }>> }>;
+    };
+    expect(withSurrounding.groups).toHaveLength(1);
+    expect(
+      withSurrounding.groups[0]!.entries.map((window) => window.map((entry) => entry.messageId)),
+    ).toEqual([
+      ["w0", "w1", "w2", "w3", "w4", "w5"],
+      ["w7", "w8", "w9"],
+    ]);
 
-    try {
-      // surrounding=1: w1/w2/w4 merge into [w0..w5], w8 stays separate [w7..w9]
-      const withSurrounding = (await fixture.tool.call("discovery.search", {
-        query: "windowneedle",
-        sources: ["conversation"],
-        sessionId: "c-win",
-        groupBy: "origin",
-        surrounding: 1,
-      })) as {
-        groups: Array<{ entries: Array<Array<{ messageId?: string; matched?: boolean }>> }>;
-      };
-      expect(withSurrounding.groups).toHaveLength(1);
-      expect(
-        withSurrounding.groups[0]!.entries.map((window) => window.map((entry) => entry.messageId)),
-      ).toEqual([
-        ["w0", "w1", "w2", "w3", "w4", "w5"],
-        ["w7", "w8", "w9"],
-      ]);
-
-      // surrounding=0: adjacent w1+w2 merge into [w1, w2]; w4 and w8 stay separate
-      const zeroSurrounding = (await fixture.tool.call("discovery.search", {
-        query: "windowneedle",
-        sources: ["conversation"],
-        sessionId: "c-win",
-        groupBy: "origin",
-        surrounding: 0,
-      })) as { groups: Array<{ entries: Array<Array<{ messageId?: string }>> }> };
-      expect(
-        zeroSurrounding.groups[0]!.entries.map((window) => window.map((entry) => entry.messageId)),
-      ).toEqual([["w1", "w2"], ["w4"], ["w8"]]);
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
+    // surrounding=0: adjacent w1+w2 merge into [w1, w2]; w4 and w8 stay separate
+    const zeroSurrounding = (await fixture.tool.call("discovery.search", {
+      query: "windowneedle",
+      sources: ["conversation"],
+      sessionId: "c-win",
+      groupBy: "origin",
+      surrounding: 0,
+    })) as { groups: Array<{ entries: Array<Array<{ messageId?: string }>> }> };
+    expect(
+      zeroSurrounding.groups[0]!.entries.map((window) => window.map((entry) => entry.messageId)),
+    ).toEqual([["w1", "w2"], ["w4"], ["w8"]]);
   });
 
   it("skips unchanged Discord syncs, handles binary tie-breaks, recovers missing files, and reconciles restarts", async () => {
-    const fixture = await makeFixture();
+    using fixture = await makeFixture();
     const listSpy = spyOn(fixture.discordSearchStore, "listMessagesForDiscovery");
     try {
       await fixture.discoveryService.search({ query: "deploy", sources: ["conversation"] });
@@ -1066,8 +923,6 @@ describe("tool-server discovery", () => {
       }
     } finally {
       listSpy.mockRestore();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
     }
   });
 
@@ -1116,95 +971,82 @@ describe("tool-server discovery", () => {
   }
 
   it("finds Chinese, Japanese, and Korean words inside a sentence", async () => {
-    const fixture = await makeFixture();
-    try {
-      const texts = [
-        "部署伺服器到正式環境的 release 流程",
-        "データベースの移行を確認する",
-        "서버를 배포했습니다",
-        "使用率50%以上_警告",
-        "使用率50個以上的警告",
-      ];
-      const [zh, ja, ko, escaped] = texts;
-      fixture.discordSearchStore.upsertMessages(
-        makeMessages(texts.length).map((message, index) => ({
-          ...message,
-          text: texts[index]!,
-          userId: index === 0 ? "u2" : "u1",
-        })),
-      );
-      saveTranscript(fixture.transcriptStore, "zh", "自動部署完成");
-      await Bun.write(path.join(fixture.dataDir, "prompts", "MEMORY.md"), "# 備忘\n\n部署前先備份");
+    using fixture = await makeFixture();
+    const texts = [
+      "部署伺服器到正式環境的 release 流程",
+      "データベースの移行を確認する",
+      "서버를 배포했습니다",
+      "使用率50%以上_警告",
+      "使用率50個以上的警告",
+    ];
+    const [zh, ja, ko, escaped] = texts;
+    fixture.discordSearchStore.upsertMessages(
+      makeMessages(texts.length).map((message, index) => ({
+        ...message,
+        text: texts[index]!,
+        userId: index === 0 ? "u2" : "u1",
+      })),
+    );
+    saveTranscript(fixture.transcriptStore, "zh", "自動部署完成");
+    await Bun.write(path.join(fixture.dataDir, "prompts", "MEMORY.md"), "# 備忘\n\n部署前先備份");
 
-      const find = async (
-        query: string,
-        filters: Omit<DiscoverySearchInput, "query"> = { sources: ["conversation"] },
-      ) =>
-        (await fixture.discoveryService.search({ query, groupBy: "none", ...filters })).groups.map(
-          (group) => group.entries[0]?.[0]?.text,
-        );
-      expect(await find("部署", {})).toEqual(["自動部署完成", "部署前先備份", zh]);
-      expect(await find("部署", { sources: ["prompt"] })).toEqual(["部署前先備份"]);
-      expect(await find("部署", { platform: "discord", sessionId: "c-bulk" })).toEqual([zh]);
-      expect(await find("部署", { authorId: "u1" })).toEqual([]);
-      expect(await find("部署", { lookbackTime: "1h" })).toHaveLength(2);
-      expect(await find("部署", { limit: 1 })).toHaveLength(1);
-      expect(await find("「正式環境」 部署？")).toEqual([zh]);
-      expect(await find("移行")).toEqual([ja]);
-      expect(await find("배포")).toEqual([ko]);
-      expect(await find("部署 release")).toEqual([zh]);
-      expect(await find("部署 rollback")).toEqual([]);
-      expect(await find("測試 release")).toEqual([]);
-      expect(await find("使用率50%以上")).toEqual([escaped]);
-      expect(await find("以上_警告")).toEqual([escaped]);
-    } finally {
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
+    const find = async (
+      query: string,
+      filters: Omit<DiscoverySearchInput, "query"> = { sources: ["conversation"] },
+    ) =>
+      (await fixture.discoveryService.search({ query, groupBy: "none", ...filters })).groups.map(
+        (group) => group.entries[0]?.[0]?.text,
+      );
+    expect(await find("部署", {})).toEqual(["自動部署完成", "部署前先備份", zh]);
+    expect(await find("部署", { sources: ["prompt"] })).toEqual(["部署前先備份"]);
+    expect(await find("部署", { platform: "discord", sessionId: "c-bulk" })).toEqual([zh]);
+    expect(await find("部署", { authorId: "u1" })).toEqual([]);
+    expect(await find("部署", { lookbackTime: "1h" })).toHaveLength(2);
+    expect(await find("部署", { limit: 1 })).toHaveLength(1);
+    expect(await find("「正式環境」 部署？")).toEqual([zh]);
+    expect(await find("移行")).toEqual([ja]);
+    expect(await find("배포")).toEqual([ko]);
+    expect(await find("部署 release")).toEqual([zh]);
+    expect(await find("部署 rollback")).toEqual([]);
+    expect(await find("測試 release")).toEqual([]);
+    expect(await find("使用率50%以上")).toEqual([escaped]);
+    expect(await find("以上_警告")).toEqual([escaped]);
   });
 
   it("lets other work run while the first search copies a large history", async () => {
-    const fixture = await makeFixture();
-    const index = new Database(path.join(fixture.root, "discovery.db"));
+    using fixture = await makeFixture();
+    using index = new Database(path.join(fixture.root, "discovery.db"));
     const filePath = path.join(fixture.dataDir, "prompts", "heartbeat", "archive", "large.md");
-    try {
-      fixture.discordSearchStore.upsertMessages(makeMessages(900));
-      for (let request = 0; request < 900; request += 1) {
-        saveTranscript(fixture.transcriptStore, `bulk-${request}`, `bulkrun ${request}`);
-      }
-      await Bun.write(filePath, Array.from({ length: 900 }, (_, i) => `block ${i}`).join("\n\n"));
-
-      let indexed = 0;
-      let largestStep = 0;
-      const note = () => {
-        const count = countDocuments(index, "");
-        largestStep = Math.max(largestStep, Math.abs(count - indexed));
-        indexed = count;
-      };
-      await watchTurns(fixture.discoveryService.search({ query: "deploy" }), note);
-      note();
-      expect(countDocuments(index, "conversation:surface:discord:c-bulk:")).toBe(900);
-      expect(countDocuments(index, "conversation:transcript:github:owner/repo#7:")).toBe(900);
-      expect(countDocuments(index, `heartbeat:file:${filePath}:`)).toBe(900);
-      expect(largestStep).toBeLessThanOrEqual(500);
-
-      await fs.rm(filePath);
-      await watchTurns(fixture.discoveryService.search({ query: "deploy" }), note);
-      note();
-      expect(countDocuments(index, `heartbeat:file:${filePath}:`)).toBe(0);
-      expect(largestStep).toBeLessThanOrEqual(500);
-    } finally {
-      index.close();
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
+    fixture.discordSearchStore.upsertMessages(makeMessages(900));
+    for (let request = 0; request < 900; request += 1) {
+      saveTranscript(fixture.transcriptStore, `bulk-${request}`, `bulkrun ${request}`);
     }
+    await Bun.write(filePath, Array.from({ length: 900 }, (_, i) => `block ${i}`).join("\n\n"));
+
+    let indexed = 0;
+    let largestStep = 0;
+    const note = () => {
+      const count = countDocuments(index, "");
+      largestStep = Math.max(largestStep, Math.abs(count - indexed));
+      indexed = count;
+    };
+    await watchTurns(fixture.discoveryService.search({ query: "deploy" }), note);
+    note();
+    expect(countDocuments(index, "conversation:surface:discord:c-bulk:")).toBe(900);
+    expect(countDocuments(index, "conversation:transcript:github:owner/repo#7:")).toBe(900);
+    expect(countDocuments(index, `heartbeat:file:${filePath}:`)).toBe(900);
+    expect(largestStep).toBeLessThanOrEqual(500);
+
+    await fs.rm(filePath);
+    await watchTurns(fixture.discoveryService.search({ query: "deploy" }), note);
+    note();
+    expect(countDocuments(index, `heartbeat:file:${filePath}:`)).toBe(0);
+    expect(largestStep).toBeLessThanOrEqual(500);
   });
 
   it("finds messages, transcripts, and files that change while the first search copies them", async () => {
-    const fixture = await makeFixture();
-    const index = new Database(path.join(fixture.root, "discovery.db"));
+    using fixture = await makeFixture();
+    using index = new Database(path.join(fixture.root, "discovery.db"));
     const filePath = path.join(fixture.dataDir, "prompts", "heartbeat", "archive", "large.md");
     const copyTime = Date.now() + 60_000;
     const clock = spyOn(Date, "now").mockReturnValue(copyTime);
@@ -1259,39 +1101,28 @@ describe("tool-server discovery", () => {
       expect(countDocuments(index, `heartbeat:file:${filePath}:`)).toBe(1);
     } finally {
       clock.mockRestore();
-      index.close();
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
     }
   });
 
   it("syncs again for a search that arrives while an older sync runs", async () => {
-    const fixture = await makeFixture();
-    const index = new Database(path.join(fixture.root, "discovery.db"));
-    try {
-      saveTranscript(fixture.transcriptStore, "bulk", "bulkrun");
-      let second: Promise<number> | undefined;
-      await watchTurns(fixture.discoveryService.search({ query: "deploy" }), () => {
-        if (second || countDocuments(index, "conversation:transcript:") === 0) return;
-        fixture.discordSearchStore.upsertMessages(makeMessages(1, "arrivedneedle"));
-        second = fixture.discoveryService
-          .search({ query: "arrivedneedle", groupBy: "none" })
-          .then((result) => result.groups.length);
-      });
-      expect(second).toBeDefined();
-      expect(await second).toBe(1);
-    } finally {
-      index.close();
-      fixture.discoveryService.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
-    }
+    using fixture = await makeFixture();
+    using index = new Database(path.join(fixture.root, "discovery.db"));
+    saveTranscript(fixture.transcriptStore, "bulk", "bulkrun");
+    let second: Promise<number> | undefined;
+    await watchTurns(fixture.discoveryService.search({ query: "deploy" }), () => {
+      if (second || countDocuments(index, "conversation:transcript:") === 0) return;
+      fixture.discordSearchStore.upsertMessages(makeMessages(1, "arrivedneedle"));
+      second = fixture.discoveryService
+        .search({ query: "arrivedneedle", groupBy: "none" })
+        .then((result) => result.groups.length);
+    });
+    expect(second).toBeDefined();
+    expect(await second).toBe(1);
   });
 
   it("continues an interrupted first copy, and reads only new changes after a restart", async () => {
-    const fixture = await makeFixture();
-    const index = new Database(path.join(fixture.root, "discovery.db"));
+    using fixture = await makeFixture();
+    using index = new Database(path.join(fixture.root, "discovery.db"));
     const listRecords = spyOn(fixture.transcriptStore, "listDiscoveryRecords");
     const startTime = Date.now() + 60_000;
     const clock = spyOn(Date, "now").mockReturnValue(startTime);
@@ -1357,10 +1188,7 @@ describe("tool-server discovery", () => {
       clock.mockRestore();
       listMessages.mockRestore();
       listRecords.mockRestore();
-      index.close();
       service.close();
-      fixture.discordSearchStore.close();
-      fixture.transcriptStore.close();
     }
   });
 });
