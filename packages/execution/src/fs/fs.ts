@@ -279,11 +279,6 @@ type GrepOutput = z.infer<ReturnType<typeof buildGrepOutputZod>>;
 
 type EditFileInput = z.infer<ReturnType<typeof createEditFileInputSchema>>;
 type LegacyEditFileInput = Extract<EditFileInput, { oldText: string }>;
-type HashlineEditFileInput = Exclude<EditFileInput, LegacyEditFileInput>;
-
-function isLegacyEditFileInput(input: EditFileInput): input is LegacyEditFileInput {
-  return "oldText" in input;
-}
 
 const editFileOutputZod = z.union([
   z.object({
@@ -790,6 +785,17 @@ async function writeResourceChunk(
 function resolveExpectedMatches(input: LegacyEditFileInput): "any" | number {
   if (input.expectedMatches !== undefined) return input.expectedMatches;
   return input.replaceAll ? "any" : 1;
+}
+
+function legacyFileEdit(input: LegacyEditFileInput): FileEdit {
+  return {
+    type: "replace_snippet",
+    target: input.oldText,
+    matching: input.matching,
+    newText: input.newText,
+    occurrence: input.replaceAll ? "all" : "first",
+    expectedMatches: resolveExpectedMatches(input),
+  };
 }
 
 function normalizeEditOutput(output: {
@@ -1541,7 +1547,7 @@ export function fsTool(
     host: string;
     remoteCwd: string;
     inputPath: string;
-  }): { resolvedPath: string; hash: string } | null {
+  }): string | undefined {
     const resolvedPath = remoteResolvedPathByLookup.get(
       remoteLookupKey(
         params.host,
@@ -1549,14 +1555,8 @@ export function fsTool(
         normalizeRemoteLookupInputPath(params.inputPath),
       ),
     );
-    if (!resolvedPath) return null;
-
-    const hash = remoteFileAccessByResolvedPath.get(
-      remoteResolvedPathKey(params.host, resolvedPath),
-    );
-    if (!hash) return null;
-
-    return { resolvedPath, hash };
+    if (!resolvedPath) return undefined;
+    return remoteFileAccessByResolvedPath.get(remoteResolvedPathKey(params.host, resolvedPath));
   }
 
   const baseTools = {
@@ -2328,7 +2328,7 @@ export function fsTool(
       ) => {
         const cwdTarget = parseSshCwdTarget(opCwd);
         const remoteDenyPaths = resolveRemoteDenyPaths(dangerouslyAllow);
-        const isLegacy = isLegacyEditFileInput(input);
+        const isLegacy = "oldText" in input;
 
         logger.info("fs.editFile", {
           path: input.path,
@@ -2343,193 +2343,68 @@ export function fsTool(
           dangerouslyAllow: dangerouslyAllow === true,
         });
 
-        const res = hashlineEnabled
-          ? await (async () => {
-              const hashlineInput = input as HashlineEditFileInput;
-              if (cwdTarget.kind === "ssh") {
-                let expectedHash = hashlineInput.expectedHash;
-                let resolvedPathHint: string | undefined;
+        const { path: filePath } = input;
+        if (cwdTarget.kind === "ssh") {
+          const { host, cwd: remoteCwd } = cwdTarget;
+          const debugPath = toRemoteDebugPath(host, filePath);
+          const expectedHash =
+            input.expectedHash || lookupRemoteReadHash({ host, remoteCwd, inputPath: filePath });
+          if (!expectedHash) {
+            return {
+              success: false as const,
+              resolvedPath: debugPath,
+              error: {
+                code: "NOT_READ" as const,
+                message: `File must be read before editing: ${debugPath}`,
+              },
+            };
+          }
 
-                if (!expectedHash) {
-                  const prior = lookupRemoteReadHash({
-                    host: cwdTarget.host,
-                    remoteCwd: cwdTarget.cwd,
-                    inputPath: hashlineInput.path,
-                  });
-                  if (!prior) {
-                    return {
-                      success: false as const,
-                      resolvedPath: toRemoteDebugPath(cwdTarget.host, hashlineInput.path),
-                      error: {
-                        code: "NOT_READ" as const,
-                        message: `File must be read before editing: ${toRemoteDebugPath(cwdTarget.host, hashlineInput.path)}`,
-                      },
-                    };
-                  }
-                  expectedHash = prior.hash;
-                  resolvedPathHint = prior.resolvedPath;
-                }
+          const remoteRes = await remoteEditFile({
+            host,
+            cwd: remoteCwd,
+            input: isLegacy
+              ? { path: filePath, edits: [legacyFileEdit(input)], expectedHash, mode: "legacy" }
+              : { path: filePath, edits: input.edits, expectedHash, mode: "hashline" },
+            denyPaths: remoteDenyPaths,
+            signal: options.abortSignal,
+          });
+          const remoteError = remoteRes.match({ ok: () => null, err: (error) => error });
+          if (remoteError) {
+            return normalizeEditOutput({
+              success: false,
+              resolvedPath: debugPath,
+              error: { code: "UNKNOWN", message: remoteError.message },
+            });
+          }
+          const remoteOutput = selectResultValue(remoteRes);
+          if (remoteOutput.success) {
+            recordRemoteFileAccess({
+              host,
+              remoteCwd,
+              inputPath: filePath,
+              resolvedPath: remoteOutput.resolvedPath,
+              fileHash: remoteOutput.newHash,
+            });
+          }
+          return normalizeEditOutput({
+            ...remoteOutput,
+            resolvedPath: toRemoteDebugPath(host, remoteOutput.resolvedPath),
+          });
+        }
 
-                const remoteRes = await remoteEditFile({
-                  host: cwdTarget.host,
-                  cwd: cwdTarget.cwd,
-                  input: {
-                    path: hashlineInput.path,
-                    edits: hashlineInput.edits,
-                    mode: "hashline",
-                    expectedHash,
-                  },
-                  denyPaths: remoteDenyPaths,
-                  signal: options.abortSignal,
-                });
-                const remoteError = remoteRes.match({ ok: () => null, err: (error) => error });
-                if (remoteError) {
-                  if (resolvedPathHint) {
-                    remoteResolvedPathByLookup.set(
-                      remoteLookupKey(cwdTarget.host, cwdTarget.cwd, hashlineInput.path),
-                      resolvedPathHint,
-                    );
-                  }
-                  return normalizeEditOutput({
-                    success: false,
-                    resolvedPath: toRemoteDebugPath(cwdTarget.host, hashlineInput.path),
-                    error: { code: "UNKNOWN", message: remoteError.message },
-                  });
-                }
-                const remoteOutput = selectResultValue(remoteRes);
-                if (remoteOutput.success) {
-                  recordRemoteFileAccess({
-                    host: cwdTarget.host,
-                    remoteCwd: cwdTarget.cwd,
-                    inputPath: hashlineInput.path,
-                    resolvedPath: remoteOutput.resolvedPath,
-                    fileHash: remoteOutput.newHash,
-                  });
-                } else if (resolvedPathHint) {
-                  remoteResolvedPathByLookup.set(
-                    remoteLookupKey(cwdTarget.host, cwdTarget.cwd, hashlineInput.path),
-                    resolvedPathHint,
-                  );
-                }
-                return normalizeEditOutput({
-                  ...remoteOutput,
-                  resolvedPath: toRemoteDebugPath(cwdTarget.host, remoteOutput.resolvedPath),
-                });
-              }
-
-              return normalizeEditOutput(
-                await fileSystem.hashlineEditFile(
-                  {
-                    path: hashlineInput.path,
-                    edits: hashlineInput.edits,
-                    expectedHash: hashlineInput.expectedHash,
-                    dangerouslyAllow,
-                  },
-                  opCwd,
-                ),
-              );
-            })()
-          : await (async () => {
-              const legacyInput = input as LegacyEditFileInput;
-              const occurrence: "all" | "first" = legacyInput.replaceAll ? "all" : "first";
-              const editPayload: {
-                path: string;
-                edits: FileEdit[];
-                expectedHash?: string;
-              } = {
-                path: legacyInput.path,
-                edits: [
-                  {
-                    type: "replace_snippet",
-                    target: legacyInput.oldText,
-                    matching: legacyInput.matching,
-                    newText: legacyInput.newText,
-                    occurrence,
-                    expectedMatches: resolveExpectedMatches(legacyInput),
-                  },
-                ],
-                expectedHash: legacyInput.expectedHash,
-              };
-
-              if (cwdTarget.kind === "ssh") {
-                let expectedHash = legacyInput.expectedHash;
-                let resolvedPathHint: string | undefined;
-
-                if (!expectedHash) {
-                  const prior = lookupRemoteReadHash({
-                    host: cwdTarget.host,
-                    remoteCwd: cwdTarget.cwd,
-                    inputPath: legacyInput.path,
-                  });
-                  if (!prior) {
-                    return {
-                      success: false as const,
-                      resolvedPath: toRemoteDebugPath(cwdTarget.host, legacyInput.path),
-                      error: {
-                        code: "NOT_READ" as const,
-                        message: `File must be read before editing: ${toRemoteDebugPath(cwdTarget.host, legacyInput.path)}`,
-                      },
-                    };
-                  }
-                  expectedHash = prior.hash;
-                  resolvedPathHint = prior.resolvedPath;
-                }
-
-                const remoteRes = await remoteEditFile({
-                  host: cwdTarget.host,
-                  cwd: cwdTarget.cwd,
-                  input: {
-                    path: editPayload.path,
-                    edits: editPayload.edits,
-                    expectedHash,
-                    mode: "legacy",
-                  },
-                  denyPaths: remoteDenyPaths,
-                  signal: options.abortSignal,
-                });
-                const remoteError = remoteRes.match({ ok: () => null, err: (error) => error });
-                if (remoteError) {
-                  if (resolvedPathHint) {
-                    remoteResolvedPathByLookup.set(
-                      remoteLookupKey(cwdTarget.host, cwdTarget.cwd, legacyInput.path),
-                      resolvedPathHint,
-                    );
-                  }
-                  return normalizeEditOutput({
-                    success: false,
-                    resolvedPath: toRemoteDebugPath(cwdTarget.host, legacyInput.path),
-                    error: { code: "UNKNOWN", message: remoteError.message },
-                  });
-                }
-                const remoteOutput = selectResultValue(remoteRes);
-
-                if (remoteOutput.success) {
-                  recordRemoteFileAccess({
-                    host: cwdTarget.host,
-                    remoteCwd: cwdTarget.cwd,
-                    inputPath: legacyInput.path,
-                    resolvedPath: remoteOutput.resolvedPath,
-                    fileHash: remoteOutput.newHash,
-                  });
-                } else if (resolvedPathHint) {
-                  remoteResolvedPathByLookup.set(
-                    remoteLookupKey(cwdTarget.host, cwdTarget.cwd, legacyInput.path),
-                    resolvedPathHint,
-                  );
-                }
-
-                return normalizeEditOutput({
-                  ...remoteOutput,
-                  resolvedPath: toRemoteDebugPath(cwdTarget.host, remoteOutput.resolvedPath),
-                });
-              }
-
-              return normalizeEditOutput(
-                await fileSystem.editFile({ ...editPayload, dangerouslyAllow }, opCwd),
-              );
-            })();
-
-        return res;
+        const { expectedHash } = input;
+        return normalizeEditOutput(
+          isLegacy
+            ? await fileSystem.editFile(
+                { path: filePath, edits: [legacyFileEdit(input)], expectedHash, dangerouslyAllow },
+                opCwd,
+              )
+            : await fileSystem.hashlineEditFile(
+                { path: filePath, edits: input.edits, expectedHash, dangerouslyAllow },
+                opCwd,
+              ),
+        );
       },
     }),
   };
