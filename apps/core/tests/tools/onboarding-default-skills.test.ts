@@ -233,9 +233,27 @@ describe("onboarding default skills", () => {
         status: "error",
         error: { kind: "denied", retryable: false, message: "test write denied" },
       });
+      expect(await fs.readdir(path.join(dataDir, "tmp"))).toEqual([]);
     } finally {
       writeFile.mockRestore();
     }
+  });
+
+  it("removes the repository of a successful Git identity test", async () => {
+    dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-onboarding-git-test-"));
+    const tool = onboardingWith();
+    await tool.call("onboarding.git_identity", {
+      mode: "configure",
+      dataDir,
+      userName: "Test",
+      userEmail: "test@example.com",
+    });
+
+    expect(await tool.call("onboarding.git_identity", { mode: "test", dataDir })).toMatchObject({
+      status: "ok",
+      value: { committed: true },
+    });
+    expect(await fs.readdir(path.join(dataDir, "tmp"))).toEqual([]);
   });
 
   it("returns GitHub user and App service failures as semantic errors", async () => {

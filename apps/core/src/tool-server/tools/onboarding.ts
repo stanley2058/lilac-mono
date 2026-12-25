@@ -1417,36 +1417,16 @@ export class Onboarding implements ServerTool {
           const repoDir = yield* Result.await(
             captureOperation(() => fs.mkdtemp(path.join(paths.tmpDir, "git-test-"))),
           );
-
-          const init = await runGit({ args: ["init"], cwd: repoDir, env: vcsEnv });
-          if (init.code !== 0) {
-            return Result.err(
-              onboardingFailure("unavailable", init.stderr || init.stdout || "git init failed"),
-            );
-          }
-
+          const committed = await this.commitGitTest(repoDir, vcsEnv, captureOperation);
           yield* Result.await(
-            captureOperation(() => fs.writeFile(path.join(repoDir, "README.md"), "test\n", "utf8")),
+            captureOperation(() => fs.rm(repoDir, { recursive: true, force: true })),
           );
-          const add = await runGit({ args: ["add", "README.md"], cwd: repoDir, env: vcsEnv });
-          if (add.code !== 0) {
-            return Result.err(
-              onboardingFailure("unavailable", add.stderr || add.stdout || "git add failed"),
-            );
-          }
-
-          const commit = await runGit({
-            args: ["commit", "-m", "test commit"],
-            cwd: repoDir,
-            env: vcsEnv,
-          });
-          const ok = commit.code === 0;
+          const commit = yield* committed;
 
           return Result.ok({
             ok: true as const,
             dataDir: paths.dataDir,
-            repoDir,
-            committed: ok,
+            committed: commit.code === 0,
             exitCode: commit.code,
             stdout: commit.stdout,
             stderr: commit.stderr,
@@ -1457,6 +1437,35 @@ export class Onboarding implements ServerTool {
         return Result.err(onboardingFailure("internal", String(_exhaustive)));
       }.bind(this),
     );
+  }
+
+  private async commitGitTest(
+    repoDir: string,
+    vcsEnv: ReturnType<typeof buildVcsEnv>,
+    captureOperation: <T>(operation: () => Promise<T>) => Promise<ResultType<T, ServerToolFailure>>,
+  ): Promise<ResultType<Awaited<ReturnType<typeof runGit>>, ServerToolFailure>> {
+    return Result.gen(async function* () {
+      const init = await runGit({ args: ["init"], cwd: repoDir, env: vcsEnv });
+      if (init.code !== 0) {
+        return Result.err(
+          onboardingFailure("unavailable", init.stderr || init.stdout || "git init failed"),
+        );
+      }
+
+      yield* Result.await(
+        captureOperation(() => fs.writeFile(path.join(repoDir, "README.md"), "test\n", "utf8")),
+      );
+      const add = await runGit({ args: ["add", "README.md"], cwd: repoDir, env: vcsEnv });
+      if (add.code !== 0) {
+        return Result.err(
+          onboardingFailure("unavailable", add.stderr || add.stdout || "git add failed"),
+        );
+      }
+
+      return Result.ok(
+        await runGit({ args: ["commit", "-m", "test commit"], cwd: repoDir, env: vcsEnv }),
+      );
+    });
   }
 
   private async runBootstrap(
