@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { existsSync, watch } from "node:fs";
-import fs, { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import fs, { chmod, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -21,6 +21,20 @@ describe("filesystem operational Results", () => {
       } finally {
         realpath.mockRestore();
       }
+    }
+  });
+
+  it("stops at a symlink cycle that passes through a missing directory", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "lilac-fs-symlink-cycle-"));
+    try {
+      await symlink("missing/../cycle", path.join(root, "cycle"));
+      const result = await canonicalizePathAsFarAsExists(path.join(root, "cycle", "file"));
+      expect(result).toMatchObject({
+        status: "error",
+        error: { _tag: "FileSystemOperationFailed", code: "ELOOP" },
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 });
