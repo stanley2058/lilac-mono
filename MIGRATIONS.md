@@ -159,6 +159,14 @@ it when the user writes another one there. It also trims the drafts that it can 
   self-hosted Firecrawl must block private addresses itself. A configured
   default mode of `browser` becomes `auto` for them. Trusted requests are unchanged.
 
+### Container paths in `compose.yaml`
+
+`compose.yaml` no longer reads these variables from the shell or the root `.env`: `REDIS_URL`, `DATA_DIR`,
+`LILAC_WORKSPACE_DIR`, `GIT_CONFIG_GLOBAL`, `GNUPGHOME`, `BUN_INSTALL_GLOBAL_DIR`, `BUN_INSTALL_BIN`,
+`BUN_INSTALL_CACHE_DIR`, and `NPM_CONFIG_PREFIX`. The container always gets the values in that file. If you set
+one of them for the container, move it to `services.lilac.environment` in `compose.override.yaml` before the
+upgrade. `LILAC_XDG_CONFIG_HOME` still sets the container's `XDG_CONFIG_HOME`.
+
 ### Installed web themes
 
 Core now serves web color themes and styles from `packages/surface-native/builtin-themes/` and
