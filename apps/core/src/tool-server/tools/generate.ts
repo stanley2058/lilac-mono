@@ -60,7 +60,7 @@ function generateFailure(kind: ServerToolFailure["kind"], message: string): Serv
   });
 }
 
-type SupportedVideoModelId = "grok-imagine-video";
+const GROK_VIDEO_MODEL_ID = "grok-imagine-video";
 
 const GROK_VIDEO_ALLOWED_ASPECT_RATIOS = [
   "1:1",
@@ -72,7 +72,6 @@ const GROK_VIDEO_ALLOWED_ASPECT_RATIOS = [
   "2:3",
 ] as const;
 const GROK_VIDEO_ALLOWED_RESOLUTIONS = ["1280x720", "854x480", "640x480"] as const;
-const DEFAULT_VIDEO_MODEL_FALLBACK_ORDER: readonly SupportedVideoModelId[] = ["grok-imagine-video"];
 const VIDEO_GENERATE_DESCRIPTION =
   "Generate a video with a configured provider and write it to a local file (appends extension if omitted; never overwrites existing files, adding ' (1)' suffixes; restricted sessions are limited to their private /tmp directory).";
 export const videoGenerateInputSchema = z.object({
@@ -127,40 +126,6 @@ export const videoGenerateInputSchema = z.object({
 type VideoGenerateInput = z.infer<typeof videoGenerateInputSchema>;
 
 type VideoModelObject = Exclude<Parameters<typeof generateVideo>[0]["model"], string>;
-type GenerationProvider = "openai" | "openrouter" | "xai" | "vercel";
-
-type ModelDescriptor<TId extends string, TModel, TInput> = {
-  id: TId;
-  createModel: (providers: ReturnType<typeof getModelProviders>) => TModel | undefined;
-  validateInput: (input: TInput) => ResultType<void, ServerToolFailure>;
-};
-
-type VideoModelDescriptor = ModelDescriptor<
-  SupportedVideoModelId,
-  VideoModelObject,
-  VideoGenerateInput
->;
-
-function hasConfiguredProviderValue(config: {
-  readonly apiKey: string | undefined;
-  readonly baseUrl: string | undefined;
-}): boolean {
-  return Boolean(config.apiKey?.trim() || config.baseUrl?.trim());
-}
-
-function isConfiguredProvider(provider: GenerationProvider): boolean {
-  switch (provider) {
-    case "openai":
-      return hasConfiguredProviderValue(env.providers.openai);
-    case "openrouter":
-      return hasConfiguredProviderValue(env.providers.openrouter);
-    case "xai":
-      return hasConfiguredProviderValue(env.providers.xai);
-    case "vercel":
-      return hasConfiguredProviderValue(env.providers.vercel);
-  }
-}
-
 function isOneOf<const T extends readonly string[]>(allowed: T, value: string): value is T[number] {
   return (allowed as readonly string[]).includes(value);
 }
@@ -186,96 +151,27 @@ function validateGrokVideoInput(input: VideoGenerateInput): ResultType<void, Ser
   return Result.ok(undefined);
 }
 
-const VIDEO_MODEL_DESCRIPTORS: readonly VideoModelDescriptor[] = [
-  {
-    id: "grok-imagine-video",
-    createModel: (providers) => {
-      if (!isConfiguredProvider("xai")) {
-        return undefined;
-      }
-
-      const xaiProvider = providers.xai;
-      if (!xaiProvider || !("video" in xaiProvider)) {
-        return undefined;
-      }
-
-      const createVideoModel = xaiProvider.video;
-      if (typeof createVideoModel !== "function") {
-        return undefined;
-      }
-
-      return createVideoModel("grok-imagine-video") as VideoModelObject;
-    },
-    validateInput: validateGrokVideoInput,
-  },
-];
-
-function resolveAvailableModels<TId extends string, TModel, TInput>(
-  descriptors: readonly ModelDescriptor<TId, TModel, TInput>[],
-  providers: ReturnType<typeof getModelProviders>,
-): {
-  available: Partial<Record<TId, TModel>>;
-  byId: Map<TId, ModelDescriptor<TId, TModel, TInput>>;
-  ids: TId[];
-} {
-  const available: Partial<Record<TId, TModel>> = {};
-  const byId = new Map<TId, ModelDescriptor<TId, TModel, TInput>>();
-  const ids: TId[] = [];
-
-  for (const descriptor of descriptors) {
-    const model = descriptor.createModel(providers);
-    if (!model) continue;
-    available[descriptor.id] = model;
-    byId.set(descriptor.id, descriptor);
-    ids.push(descriptor.id);
-  }
-
-  return {
-    available,
-    byId,
-    ids,
-  };
+function resolveGrokVideoModel(): VideoModelObject | undefined {
+  const { apiKey, baseUrl } = env.providers.xai;
+  if (!apiKey?.trim() && !baseUrl?.trim()) return undefined;
+  const xaiProvider = getModelProviders().xai;
+  if (!xaiProvider || !("video" in xaiProvider)) return undefined;
+  const createVideoModel = xaiProvider.video;
+  if (typeof createVideoModel !== "function") return undefined;
+  return createVideoModel(GROK_VIDEO_MODEL_ID) as VideoModelObject;
 }
 
-function getAvailableVideoModels() {
-  const providers = getModelProviders();
-  return resolveAvailableModels(VIDEO_MODEL_DESCRIPTORS, providers);
-}
-
-function pickModel<TId extends string, TModel>(
-  available: Partial<Record<TId, TModel>>,
+function selectVideoModel(
   requested: string | undefined,
-  fallbackOrder: readonly TId[],
-  modalityLabel: string,
-): ResultType<{ id: TId; model: TModel }, ServerToolFailure> {
-  if (requested) {
-    const model = available[requested as TId];
-    if (!model) {
-      return Result.err(
-        generateFailure(
-          "unavailable",
-          `Requested model '${requested}' is not available for ${modalityLabel} generation (configured: ${Object.keys(available).join(", ") || "none"}).`,
-        ),
-      );
-    }
-
-    return Result.ok({
-      id: requested as TId,
-      model,
-    });
-  }
-
-  for (const id of fallbackOrder) {
-    const model = available[id];
-    if (model) {
-      return Result.ok({ id, model });
-    }
-  }
-
+): ResultType<VideoModelObject, ServerToolFailure> {
+  const model = resolveGrokVideoModel();
+  if (model && (!requested || requested === GROK_VIDEO_MODEL_ID)) return Result.ok(model);
   return Result.err(
     generateFailure(
       "unavailable",
-      `No ${modalityLabel} generation models are configured. Configure at least one provider for ${modalityLabel} generation.`,
+      requested
+        ? `Requested model '${requested}' is not available for video generation (configured: ${model ? GROK_VIDEO_MODEL_ID : "none"}).`
+        : "No video generation models are configured. Configure at least one provider for video generation.",
     ),
   );
 }
@@ -411,26 +307,6 @@ async function writeFileWithUniqueName(
   );
 }
 
-export function generateVideoWithModel(
-  model: VideoModelObject,
-  prompt: GenerateVideoPrompt,
-  opts?: {
-    abortSignal?: AbortSignal;
-    aspectRatio?: `${number}:${number}`;
-    resolution?: `${number}x${number}`;
-    duration?: number;
-  },
-) {
-  return generateVideo({
-    model,
-    prompt,
-    abortSignal: opts?.abortSignal,
-    aspectRatio: opts?.aspectRatio,
-    resolution: opts?.resolution,
-    duration: opts?.duration,
-  });
-}
-
 export class Generate extends DefinedServerTool {
   protected readonly tool = defineServerTool({
     id: "generate",
@@ -454,10 +330,9 @@ export class Generate extends DefinedServerTool {
         inputSchema: videoGenerateInputSchema,
         validation: "zod",
         catalog: () => {
-          const videoModels = getAvailableVideoModels().ids;
-          if (videoModels.length === 0) return false;
+          if (!resolveGrokVideoModel()) return false;
           return {
-            description: `${VIDEO_GENERATE_DESCRIPTION} Available models: ${videoModels.join(", ")}.`,
+            description: `${VIDEO_GENERATE_DESCRIPTION} Available models: ${GROK_VIDEO_MODEL_ID}.`,
           };
         },
         run: (input, opts) => this.callGenerateVideo(input, opts),
@@ -471,21 +346,8 @@ export class Generate extends DefinedServerTool {
   ): Promise<ServerToolResult> {
     return Result.gen(
       async function* (this: Generate) {
-        const availableModels = getAvailableVideoModels();
-        const picked = yield* pickModel(
-          availableModels.available,
-          payload.model,
-          DEFAULT_VIDEO_MODEL_FALLBACK_ORDER,
-          "video",
-        );
-
-        const descriptor = availableModels.byId.get(picked.id);
-        if (!descriptor) {
-          return Result.err(
-            generateFailure("internal", `Model descriptor not found for '${picked.id}'.`),
-          );
-        }
-        yield* descriptor.validateInput(payload);
+        const model = yield* selectVideoModel(payload.model);
+        yield* validateGrokVideoInput(payload);
 
         const cwd = opts?.context?.cwd ?? process.cwd();
         const resolvedTarget = yield* settleCapturedError(
@@ -519,7 +381,9 @@ export class Generate extends DefinedServerTool {
           settleCapturedPromise(
             Result.tryPromise({
               try: () =>
-                generateVideoWithModel(picked.model, prompt, {
+                generateVideo({
+                  model,
+                  prompt,
                   abortSignal: opts?.signal,
                   aspectRatio: payload.aspectRatio as `${number}:${number}` | undefined,
                   resolution: payload.resolution as `${number}x${number}` | undefined,
@@ -563,7 +427,7 @@ export class Generate extends DefinedServerTool {
           path: formatToolPathForRequestContext({ path: outPath, context: opts?.context }),
           bytes: video.uint8Array.byteLength,
           mimeType: video.mediaType,
-          model: picked.id,
+          model: GROK_VIDEO_MODEL_ID,
           warnings: res.warnings,
           providerMetadata: res.providerMetadata,
         });
