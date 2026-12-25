@@ -64,20 +64,6 @@ type WordAnalysis =
   | { readonly blocked: AnalyzeResult }
   | { readonly blocked: null; readonly value: WordValue };
 
-const REDIRECTION_OPERATORS = new Set([
-  "<",
-  ">",
-  ">>",
-  ">&",
-  "<&",
-  "<>",
-  ">|",
-  "&>",
-  "&>>",
-  "<<<",
-  "<<",
-  "<<-",
-]);
 const OUTPUT_REDIRECTION_OPERATORS = new Set([">", ">>", ">&", "<>", ">|", "&>", "&>>"]);
 
 export function analyzeScript(
@@ -86,11 +72,6 @@ export function analyzeScript(
   state: CwdState,
   stdinSource: ShellStdinSource = NO_STDIN,
 ): AnalyzeResult | null {
-  const scriptType: string = script.type;
-  if (scriptType !== "Script") {
-    return null;
-  }
-
   for (const statement of script.statements) {
     const result = analyzeStatement(statement, context, state, stdinSource);
     if (result) return result;
@@ -105,11 +86,6 @@ function analyzeStatement(
   stdinSource: ShellStdinSource = NO_STDIN,
 ): AnalyzeResult | null {
   const segment = statement.sourceText?.trim() || `line ${statement.line ?? "unknown"}`;
-  const statementType: string = statement.type;
-  if (statementType !== "Statement") {
-    return null;
-  }
-
   let branches: CwdBranch[] = [{ cwd: state.cwd, status: "success" }];
   for (let i = 0; i < statement.pipelines.length; i++) {
     const pipeline = statement.pipelines[i];
@@ -202,11 +178,6 @@ function analyzePipeline(
   segment: string,
   inheritedStdin: ShellStdinSource = NO_STDIN,
 ): AnalyzeResult | null {
-  const pipelineType: string = pipeline.type;
-  if (pipelineType !== "Pipeline") {
-    return null;
-  }
-
   if (pipeline.commands.length === 1) {
     const command = pipeline.commands[0];
     return command ? analyzeCommandNode(command, context, state, segment, inheritedStdin) : null;
@@ -381,10 +352,6 @@ function analyzeSimpleCommand(
 ): AnalyzeResult | null {
   const tokens: string[] = [];
   for (const assignment of command.assignments) {
-    const assignmentType: string = assignment.type;
-    if (assignmentType !== "Assignment") {
-      continue;
-    }
     if (assignment.value) {
       const analyzed = analyzeWord(assignment.value, context, state, segment, stdinSource);
       if (analyzed.blocked) return analyzed.blocked;
@@ -503,10 +470,6 @@ function analyzeCase(
 
   const possibleCwds: Array<string | null | undefined> = [state.cwd];
   for (const item of command.items) {
-    const itemType: string = item.type;
-    if (itemType !== "CaseItem") {
-      continue;
-    }
     const patternResult = analyzeWords(item.patterns, context, state, segment, stdinSource);
     if (patternResult) return patternResult;
     const itemState: CwdState = { cwd: state.cwd };
@@ -565,10 +528,6 @@ function analyzeWord(
   segment: string,
   stdinSource: ShellStdinSource = NO_STDIN,
 ): WordAnalysis {
-  const wordType: string = word.type;
-  if (wordType !== "Word") {
-    return dynamicWord();
-  }
   const values: string[] = [];
   let dynamic = false;
   for (const part of word.parts) {
@@ -759,14 +718,6 @@ function analyzeRedirections(
   stdinSource: ShellStdinSource = NO_STDIN,
 ): AnalyzeResult | null {
   for (const redirection of redirections) {
-    const redirectionType: string = redirection.type;
-    if (redirectionType !== "Redirection") {
-      continue;
-    }
-    if (!REDIRECTION_OPERATORS.has(redirection.operator)) {
-      continue;
-    }
-    const targetType: string = redirection.target.type;
     if (redirection.target.type === "HereDoc") {
       if (!redirection.target.quoted) {
         const analyzed = analyzeWord(
@@ -778,9 +729,6 @@ function analyzeRedirections(
         );
         if (analyzed.blocked) return analyzed.blocked;
       }
-      continue;
-    }
-    if (targetType !== "Word") {
       continue;
     }
 
@@ -996,10 +944,6 @@ function analyzeArithmeticExpression(
   state: CwdState,
   _segment: string,
 ): AnalyzeResult | null {
-  const expressionType: string = expression.type;
-  if (expressionType !== "ArithmeticExpression") {
-    return null;
-  }
   return analyzeArithExpr(expression.expression, context, state);
 }
 
