@@ -5239,7 +5239,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "stopWorkflowWaitResolverResult",
           "captureWorkflowWaitResolverBarrierPublication",
           "reconcileTimersResult",
-          "captureWorkflowWaitResolverWakeupPublication",
         ].map((exportName) => ({
           module: "packages/workflow/src/workflow-wait-resolver.ts",
           exportName: `WorkflowWaitResolver.${exportName}`,

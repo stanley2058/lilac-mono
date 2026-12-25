@@ -471,25 +471,6 @@ for (const historicalVersion of [26, 27]) {
       expect(schemaVersion()).toBe(29);
       expect(workflowStoreValue(store.getRun("run-1"))).toEqual(previousRun);
       expect(workflowStoreValue(store.getWait("run-1", "sleep"))).toEqual(previousWait);
-      const wakeup = Promise.withResolvers<void>();
-      requireBusOk(
-        await f.bus.subscribeTopic(
-          "evt.workflow",
-          {
-            mode: "fanout",
-            subscriptionId: "upgraded-wait-progress",
-          },
-          async (message) => {
-            if (
-              message.type === lilacEventTypes.EvtWorkflowProgressRequested &&
-              message.data.runId === "run-1"
-            )
-              wakeup.resolve();
-            return Result.ok(undefined);
-          },
-          () => "stop",
-        ),
-      );
       resolver = new WorkflowWaitResolver({
         bus: f.bus,
         store,
@@ -499,7 +480,6 @@ for (const historicalVersion of [26, 27]) {
       });
       await resolver.start();
       await resolver.reconcileTimers();
-      await withBusDeadline(wakeup.promise, "retained workflow wait wakeup");
       expect(workflowStoreValue(store.getWait("run-1", "sleep"))?.state).toBe("resolved");
       await resolver.stop();
       resolver = undefined;

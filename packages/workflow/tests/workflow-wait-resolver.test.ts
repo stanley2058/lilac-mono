@@ -98,22 +98,6 @@ class IdleRawBus implements RawBus {
   }
   async close() {}
 }
-class FailingFirstWakeupRawBus extends IdleRawBus {
-  wakeupFailures = 0;
-  override async publish<TData>(
-    message: Omit<Message<TData>, "id" | "ts">,
-    options: PublishOptions,
-  ) {
-    if (
-      message.type === lilacEventTypes.EvtWorkflowProgressRequested &&
-      this.wakeupFailures === 0
-    ) {
-      this.wakeupFailures += 1;
-      throw new Error("simulated advisory wakeup failure");
-    }
-    return await super.publish(message, options);
-  }
-}
 class ConfigurablePublicationFailureRawBus extends IdleRawBus {
   barrierFailure: Error | null = null;
   override async publish<TData>(
@@ -470,80 +454,6 @@ describe("WorkflowWaitResolver", () => {
       await resolver.stop();
       await Promise.resolve();
       expect(raw.subscriptionCount).toBe(1);
-    } finally {
-      await resolver.stop();
-      await bus.close();
-      store.close();
-      rmSync(dbPath, { force: true });
-    }
-  });
-  it("advances its checkpoint and processes the next reply after wakeup publication fails", async () => {
-    const dbPath = join(tmpdir(), `workflow-wait-advisory-wakeup-${crypto.randomUUID()}.sqlite`);
-    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
-    const raw = new FailingFirstWakeupRawBus();
-    const bus = createLilacBus(raw);
-    const resolver = new WorkflowWaitResolver({
-      bus,
-      store,
-      subscriptionId: "advisory-wakeup",
-      now: () => 10,
-    });
-    try {
-      for (const index of [1, 2]) {
-        createRunAndWait(store, {
-          runId: `run-${index}`,
-          operationId: `wait-${index}`,
-          wait: {
-            state: "pending",
-            match: {
-              kind: "reply",
-              platform: "discord",
-              channelId: `channel-${index}`,
-              messageId: `anchor-${index}`,
-              fromUserId: "user-1",
-            },
-            matchKey: `discord:channel-${index}`,
-            dueAt: null,
-            deadlineAt: 1000,
-            resolverCursor: null,
-            result: null,
-            resolvedBy: null,
-            claimedBy: null,
-            claimedAt: null,
-            createdAt: 3,
-            updatedAt: 3,
-            resolvedAt: null,
-          },
-        });
-      }
-      await resolver.start();
-      const firstResult = await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-        platform: "discord",
-        channelId: "channel-1",
-        messageId: "reply-1",
-        userId: "user-1",
-        text: "first",
-        ts: 10,
-        raw: { discord: { replyToMessageId: "anchor-1" } },
-      });
-      const secondResult = await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
-        platform: "discord",
-        channelId: "channel-2",
-        messageId: "reply-2",
-        userId: "user-1",
-        text: "second",
-        ts: 10,
-        raw: { discord: { replyToMessageId: "anchor-2" } },
-      });
-      if (firstResult.status === "error") throw firstResult.error;
-      if (secondResult.status === "error") throw secondResult.error;
-      const first = firstResult.value;
-      const second = secondResult.value;
-      expect(raw.wakeupFailures).toBe(1);
-      expect(workflowStoreValue(store.getWait("run-1", "wait-1"))?.state).toBe("resolved");
-      expect(workflowStoreValue(store.getWait("run-2", "wait-2"))?.state).toBe("resolved");
-      expect(store.getWorkflowWaitResolverCheckpoint("evt.adapter")).toBe(second.cursor);
-      expect(first.cursor).not.toBe(second.cursor);
     } finally {
       await resolver.stop();
       await bus.close();

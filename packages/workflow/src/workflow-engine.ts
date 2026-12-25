@@ -426,7 +426,6 @@ export class WorkflowEngine {
   private readonly active = new Map<string, ActiveRun>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private stopping = false;
-  private readonly waiters = new Set<() => void>();
   private leaseTimer: ReturnType<typeof setInterval> | null = null;
   private readonly ownedClaims = new Map<string, AbortController>();
   private wakeSubscription: WorkflowEventSubscription | null = null;
@@ -601,7 +600,6 @@ export class WorkflowEngine {
             }),
           );
         }
-        for (const notify of this.waiters) notify();
         await this.requestTick();
         return Result.ok(undefined);
       },
@@ -663,7 +661,6 @@ export class WorkflowEngine {
     return new Promise((resolve) => {
       const finish = () => {
         clearTimeout(timer);
-        this.waiters.delete(finish);
         unsubscribe();
         signal.removeEventListener("abort", finish);
         resolve();
@@ -671,7 +668,6 @@ export class WorkflowEngine {
       const unsubscribe = this.input.store.subscribeChanges(finish);
       const timer = setTimeout(finish, 5_000);
       timer.unref?.();
-      this.waiters.add(finish);
       signal.addEventListener("abort", finish, { once: true });
       if (signal.aborted) finish();
     });
