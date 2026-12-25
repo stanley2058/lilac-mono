@@ -6400,7 +6400,7 @@ export async function startBusAgentRunner(params: {
               event.type === "message_update" &&
               event.assistantMessageEvent.type === "text_start"
             ) {
-              const phase = openAIMessagePhase(event.assistantMessageEvent.raw.providerMetadata);
+              const phase = openAIMessagePhase(event.assistantMessageEvent.providerMetadata);
               nativeOutput?.textStart({
                 partId: event.assistantMessageEvent.id,
                 stepId: nativeStepId(),
@@ -6420,7 +6420,7 @@ export async function startBusAgentRunner(params: {
               event.assistantMessageEvent.type === "text_delta"
             ) {
               const phase =
-                openAIMessagePhase(event.assistantMessageEvent.raw.providerMetadata) ??
+                openAIMessagePhase(event.assistantMessageEvent.providerMetadata) ??
                 assistantTextPhaseByPartId.get(event.assistantMessageEvent.id);
               if (phase === "final_answer" && currentTextPhase === "commentary") {
                 if (pendingNoReplyTurnText.length > 0) {

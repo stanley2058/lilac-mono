@@ -27,6 +27,7 @@ import {
   resultOutcome,
   upsertTextPart,
   recoveryToolOutput,
+  type AgentAssistantMessageEvent,
   type AgentEvent,
   type TurnAbortReason,
   type TurnErrorPhase,
@@ -175,6 +176,13 @@ export async function executeAiSdkModelCall(
   const checkpointDraft = () =>
     input.host.checkpointDraft(normalizeMessageProviderOptions(partialAssistant));
 
+  const emitUpdate = (assistantMessageEvent: AgentAssistantMessageEvent) =>
+    input.host.emit({
+      type: "message_update",
+      message: cloneMessage(partialAssistant),
+      assistantMessageEvent,
+    });
+
   let aborted = false;
 
   for await (const externalPart of result.stream) {
@@ -220,21 +228,7 @@ export async function executeAiSdkModelCall(
         // Some providers omit the preceding block's explicit end event. A new
         // block still makes the accumulated prefix a completed boundary.
         checkpointDraft();
-        input.host.emit({
-          type: "message_update",
-          message: cloneMessage(partialAssistant),
-          assistantMessageEvent: {
-            type: "text_start",
-            id: part.id,
-            raw: {
-              type: part.type,
-              id: part.id,
-              ...(part.providerMetadata === undefined
-                ? {}
-                : { providerMetadata: part.providerMetadata }),
-            },
-          },
-        });
+        emitUpdate({ type: "text_start", id: part.id, providerMetadata: part.providerMetadata });
         break;
       }
       case "text-delta": {
@@ -244,22 +238,11 @@ export async function executeAiSdkModelCall(
         }
         upsertTextPart(partialAssistant.content, "text", part.text);
         input.host.setStreamMessage(partialAssistant);
-        input.host.emit({
-          type: "message_update",
-          message: cloneMessage(partialAssistant),
-          assistantMessageEvent: {
-            type: "text_delta",
-            id: part.id,
-            delta: part.text,
-            raw: {
-              type: part.type,
-              id: part.id,
-              text: part.text,
-              ...(part.providerMetadata === undefined
-                ? {}
-                : { providerMetadata: part.providerMetadata }),
-            },
-          },
+        emitUpdate({
+          type: "text_delta",
+          id: part.id,
+          delta: part.text,
+          providerMetadata: part.providerMetadata,
         });
         break;
       }
@@ -267,41 +250,13 @@ export async function executeAiSdkModelCall(
         const part = projectedPart.raw;
         if (input.abortSignal?.aborted) break;
         checkpointDraft();
-        input.host.emit({
-          type: "message_update",
-          message: cloneMessage(partialAssistant),
-          assistantMessageEvent: {
-            type: "text_end",
-            id: part.id,
-            raw: {
-              type: part.type,
-              id: part.id,
-              ...(part.providerMetadata === undefined
-                ? {}
-                : { providerMetadata: part.providerMetadata }),
-            },
-          },
-        });
+        emitUpdate({ type: "text_end", id: part.id });
         break;
       }
       case "reasoning-start": {
         const part = projectedPart.raw;
         checkpointDraft();
-        input.host.emit({
-          type: "message_update",
-          message: cloneMessage(partialAssistant),
-          assistantMessageEvent: {
-            type: "thinking_start",
-            id: part.id,
-            raw: {
-              type: part.type,
-              id: part.id,
-              ...(part.providerMetadata === undefined
-                ? {}
-                : { providerMetadata: part.providerMetadata }),
-            },
-          },
-        });
+        emitUpdate({ type: "thinking_start", id: part.id });
         break;
       }
       case "reasoning-delta": {
@@ -311,44 +266,14 @@ export async function executeAiSdkModelCall(
         }
         upsertTextPart(partialAssistant.content, "reasoning", part.text);
         input.host.setStreamMessage(partialAssistant);
-        input.host.emit({
-          type: "message_update",
-          message: cloneMessage(partialAssistant),
-          assistantMessageEvent: {
-            type: "thinking_delta",
-            id: part.id,
-            delta: part.text,
-            raw: {
-              type: part.type,
-              id: part.id,
-              text: part.text,
-              ...(part.providerMetadata === undefined
-                ? {}
-                : { providerMetadata: part.providerMetadata }),
-            },
-          },
-        });
+        emitUpdate({ type: "thinking_delta", id: part.id, delta: part.text });
         break;
       }
       case "reasoning-end": {
         const part = projectedPart.raw;
         if (input.abortSignal?.aborted) break;
         checkpointDraft();
-        input.host.emit({
-          type: "message_update",
-          message: cloneMessage(partialAssistant),
-          assistantMessageEvent: {
-            type: "thinking_end",
-            id: part.id,
-            raw: {
-              type: part.type,
-              id: part.id,
-              ...(part.providerMetadata === undefined
-                ? {}
-                : { providerMetadata: part.providerMetadata }),
-            },
-          },
-        });
+        emitUpdate({ type: "thinking_end", id: part.id });
         break;
       }
       case "tool-input-start": {
@@ -359,163 +284,27 @@ export async function executeAiSdkModelCall(
         } else {
           input.host.markLocalToolDraft(part.id);
         }
-        input.host.emit({
-          type: "message_update",
-          message: cloneMessage(partialAssistant),
-          assistantMessageEvent: {
-            type: "toolcall_start",
-            toolCallId: part.id,
-            toolName: part.toolName,
-            raw: {
-              type: part.type,
-              id: part.id,
-              toolName: part.toolName,
-              ...(part.toolMetadata === undefined ? {} : { toolMetadata: part.toolMetadata }),
-              ...(part.providerExecuted === undefined
-                ? {}
-                : { providerExecuted: part.providerExecuted }),
-              ...(part.dynamic === undefined ? {} : { dynamic: part.dynamic }),
-              ...(part.title === undefined ? {} : { title: part.title }),
-              ...(part.providerMetadata === undefined
-                ? {}
-                : { providerMetadata: part.providerMetadata }),
-            },
-          },
-        });
+        emitUpdate({ type: "toolcall_start", toolCallId: part.id, toolName: part.toolName });
         break;
       }
       case "tool-input-delta": {
         const part = projectedPart.raw;
-        input.host.emit({
-          type: "message_update",
-          message: cloneMessage(partialAssistant),
-          assistantMessageEvent: {
-            type: "toolcall_delta",
-            toolCallId: part.id,
-            delta: part.delta,
-            raw: {
-              type: part.type,
-              id: part.id,
-              delta: part.delta,
-              ...(part.providerMetadata === undefined
-                ? {}
-                : { providerMetadata: part.providerMetadata }),
-            },
-          },
-        });
+        emitUpdate({ type: "toolcall_delta", toolCallId: part.id, delta: part.delta });
         break;
       }
       case "tool-input-end": {
         const part = projectedPart.raw;
-        input.host.emit({
-          type: "message_update",
-          message: cloneMessage(partialAssistant),
-          assistantMessageEvent: {
-            type: "toolcall_end",
-            toolCallId: part.id,
-            raw: {
-              type: part.type,
-              id: part.id,
-              ...(part.providerMetadata === undefined
-                ? {}
-                : { providerMetadata: part.providerMetadata }),
-            },
-          },
-        });
+        emitUpdate({ type: "toolcall_end", toolCallId: part.id });
         break;
       }
-      case "custom": {
-        const part = projectedPart.raw;
-        input.host.emit({
-          type: "message_update",
-          message: cloneMessage(partialAssistant),
-          assistantMessageEvent: {
-            type: "custom",
-            raw: {
-              type: part.type,
-              kind: part.kind,
-              ...(part.providerMetadata === undefined
-                ? {}
-                : { providerMetadata: part.providerMetadata }),
-            },
-          },
-        });
+      case "custom":
+      case "source":
+      case "file":
+        emitUpdate({ type: projectedPart.kind });
         break;
-      }
-      case "source": {
-        const part = projectedPart.raw;
-        input.host.emit({
-          type: "message_update",
-          message: cloneMessage(partialAssistant),
-          assistantMessageEvent: {
-            type: "source",
-            raw: {
-              type: part.type,
-              id: part.id,
-              ...(part.sourceType === "url"
-                ? {
-                    sourceType: "url" as const,
-                    url: part.url,
-                    ...(part.title === undefined ? {} : { title: part.title }),
-                  }
-                : {
-                    sourceType: "document" as const,
-                    mediaType: part.mediaType,
-                    title: part.title,
-                    ...(part.filename === undefined ? {} : { filename: part.filename }),
-                  }),
-              ...(part.providerMetadata === undefined
-                ? {}
-                : { providerMetadata: part.providerMetadata }),
-            },
-          },
-        });
+      case "reasoning-file":
+        emitUpdate({ type: "reasoning_file" });
         break;
-      }
-      case "file": {
-        const part = projectedPart.raw;
-        input.host.emit({
-          type: "message_update",
-          message: cloneMessage(partialAssistant),
-          assistantMessageEvent: {
-            type: "file",
-            raw: {
-              type: part.type,
-              file: {
-                base64: part.file.base64,
-                uint8Array: new Uint8Array(part.file.uint8Array),
-                mediaType: part.file.mediaType,
-              },
-              ...(part.providerMetadata === undefined
-                ? {}
-                : { providerMetadata: part.providerMetadata }),
-            },
-          },
-        });
-        break;
-      }
-      case "reasoning-file": {
-        const part = projectedPart.raw;
-        input.host.emit({
-          type: "message_update",
-          message: cloneMessage(partialAssistant),
-          assistantMessageEvent: {
-            type: "reasoning_file",
-            raw: {
-              type: part.type,
-              file: {
-                base64: part.file.base64,
-                uint8Array: new Uint8Array(part.file.uint8Array),
-                mediaType: part.file.mediaType,
-              },
-              ...(part.providerMetadata === undefined
-                ? {}
-                : { providerMetadata: part.providerMetadata }),
-            },
-          },
-        });
-        break;
-      }
       case "tool-call": {
         const part = projectedPart.raw;
         if (input.abortSignal?.aborted) break;

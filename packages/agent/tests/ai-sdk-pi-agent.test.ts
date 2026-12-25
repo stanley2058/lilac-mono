@@ -887,17 +887,15 @@ describe("AiSdkPiAgent streamText retries", () => {
 
 describe("AiSdkPiAgent provider stream parts", () => {
   it("emits custom, source, file, and reasoning-file updates without text or tools", async () => {
-    const providerMetadata = { test: { itemId: "provider-item" } };
     const model = mockModel(
       streamOf(
-        { type: "custom", kind: "test.redacted", providerMetadata },
+        { type: "custom", kind: "test.redacted" },
         {
           type: "source",
           sourceType: "url",
           id: "url-source",
           url: "https://example.test/source",
           title: "URL source",
-          providerMetadata,
         },
         {
           type: "source",
@@ -906,36 +904,29 @@ describe("AiSdkPiAgent provider stream parts", () => {
           mediaType: "application/pdf",
           title: "Document source",
           filename: "source.pdf",
-          providerMetadata,
         },
         {
           type: "file",
           mediaType: "text/plain",
           data: { type: "data", data: "ZmlsZQ==" },
-          providerMetadata,
         },
         {
           type: "reasoning-file",
           mediaType: "application/json",
           data: { type: "data", data: "e30=" },
-          providerMetadata,
         },
         finish("stop"),
       ),
     );
     const agent = createAgent({ model });
-    const updates: Array<{ type: string; rawType: string; providerMetadata: unknown }> = [];
+    const updates: string[] = [];
     let messageStarts = 0;
     let messageEnds = 0;
     agent.subscribe((event) => {
       if (event.type === "message_start" && event.message.role === "assistant") messageStarts += 1;
       if (event.type === "message_end" && event.message.role === "assistant") messageEnds += 1;
       if (event.type === "message_update") {
-        updates.push({
-          type: event.assistantMessageEvent.type,
-          rawType: event.assistantMessageEvent.raw.type,
-          providerMetadata: event.assistantMessageEvent.raw.providerMetadata,
-        });
+        updates.push(event.assistantMessageEvent.type);
       }
     });
 
@@ -943,14 +934,7 @@ describe("AiSdkPiAgent provider stream parts", () => {
 
     expect(messageStarts).toBe(1);
     expect(messageEnds).toBe(1);
-    expect(updates.map(({ type, rawType }) => [type, rawType])).toEqual([
-      ["custom", "custom"],
-      ["source", "source"],
-      ["source", "source"],
-      ["file", "file"],
-      ["reasoning_file", "reasoning-file"],
-    ]);
-    expect(updates.every((update) => update.providerMetadata === providerMetadata)).toBe(true);
+    expect(updates).toEqual(["custom", "source", "source", "file", "reasoning_file"]);
   });
 
   it("normalizes response tool messages before events and the next model call", async () => {
