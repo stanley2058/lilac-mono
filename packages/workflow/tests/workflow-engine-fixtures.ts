@@ -1,4 +1,5 @@
-import { normalizeWorkflowResourcePolicy } from "./workflow-store-test-helpers";
+import { expect } from "bun:test";
+import { normalizeWorkflowResourcePolicy, workflowStoreValue } from "./workflow-store-test-helpers";
 import {
   lilacEventTypes,
   type FetchOptions,
@@ -16,6 +17,7 @@ import { revision, run } from "./helpers/workflow-records";
 import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
 import { canonicalJsonSha256, sha256 } from "../src/workflow-definition";
 import { type WorkflowCompletionTarget } from "../src/workflow-domain";
+import type { WorkflowEngine } from "../src/workflow-engine";
 import { compileWorkflowSourceResult } from "../src/workflow-source-compiler";
 
 export const blobStore = await createWorkflowTestBlobStore();
@@ -262,6 +264,42 @@ export function createApprovedRun(
     },
   });
 }
+type AgentDispatch = Parameters<
+  NonNullable<ConstructorParameters<typeof WorkflowEngine>[0]["dispatchAgentRequest"]>
+>[0];
+
+export function claimDispatch(
+  store: DurableWorkflowStore,
+  { requestId, dispatchEpoch, run, operation }: AgentDispatch,
+  ownerId: string,
+  now: number,
+) {
+  const { runId } = run;
+  const { operationId } = operation;
+  const runOwnerId = workflowStoreValue(store.getRun(runId))?.claimedBy;
+  if (!runOwnerId) throw new Error("Missing run owner");
+  expect(
+    store.claimWorkflowRequestPromptPublication({ requestId, runId, operationId, runOwnerId, now }),
+  ).toBe(true);
+  expect(store.claimWorkflowRequest({ requestId, dispatchEpoch, ownerId, now })).toBe(true);
+  return { requestId, runId, operationId, dispatchEpoch };
+}
+
+export function cancelledOnAbort(
+  signal: AbortSignal,
+  detail: string,
+): ReturnType<
+  NonNullable<ConstructorParameters<typeof WorkflowEngine>[0]["dispatchAgentRequest"]>
+> {
+  return new Promise((resolve) => {
+    signal.addEventListener(
+      "abort",
+      () => resolve({ state: "cancelled", output: "", detail, usage: null }),
+      { once: true },
+    );
+  });
+}
+
 export async function waitFor(predicate: () => boolean): Promise<void> {
   const deadline = Date.now() + 3000;
   while (!predicate()) {

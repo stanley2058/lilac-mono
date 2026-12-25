@@ -41,6 +41,7 @@ import {
   CapturingRawBus,
   LiveCapturingRawBus,
   FailingWorkflowRunPublishRawBus,
+  cancelledOnAbort,
   createApprovedRun,
   waitFor,
   workflowSource,
@@ -165,14 +166,7 @@ describe("WorkflowEngine", () => {
       runClaimHeartbeatMs: 20000,
       loadSnapshot: async () => agentWorkflowSource("hold the run open"),
       compileSource: compileTestWorkflow,
-      dispatchAgentRequest: async ({ signal }) =>
-        await new Promise((resolve) => {
-          signal.addEventListener(
-            "abort",
-            () => resolve({ state: "cancelled", output: "", detail: "stopped", usage: null }),
-            { once: true },
-          );
-        }),
+      dispatchAgentRequest: async ({ signal }) => cancelledOnAbort(signal, "stopped"),
     });
     const triggerTick = async (): Promise<void> => {
       const scanned = store.observeNextQueuedScan();
@@ -513,13 +507,7 @@ describe("WorkflowEngine", () => {
         }),
         dispatchAgentRequest: async (request) => {
           firstDispatched = true;
-          return await new Promise((resolve) => {
-            request.signal.addEventListener(
-              "abort",
-              () => resolve({ state: "cancelled", output: "", detail: "paused", usage: null }),
-              { once: true },
-            );
-          });
+          return cancelledOnAbort(request.signal, "paused");
         },
       });
       const replacement = new WorkflowEngine({

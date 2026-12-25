@@ -31,6 +31,8 @@ import {
   CapturingRawBus,
   LiveCapturingRawBus,
   DeferredInterruptFailureRawBus,
+  cancelledOnAbort,
+  claimDispatch,
   createApprovedRun,
   waitFor,
   persistedAgentInput,
@@ -79,45 +81,17 @@ describe("WorkflowEngine", () => {
       loadSnapshot: async () => agentWorkflowSource(),
       compileSource: compileTestWorkflow,
       dispatchAgentRequest: async (request) => {
-        const runOwnerId = workflowStoreValue(store.getRun(request.run.runId))?.claimedBy;
-        if (!runOwnerId) throw new Error("Missing initial run owner");
-        expect(
-          store.claimWorkflowRequestPromptPublication({
-            requestId: request.requestId,
-            runId: request.run.runId,
-            operationId: request.operation.operationId,
-            runOwnerId,
-            now: firstNow,
-          }),
-        ).toBe(true);
-        expect(
-          store.claimWorkflowRequest({
-            requestId: request.requestId,
-            dispatchEpoch: request.dispatchEpoch,
-            ownerId: "runner-before-crash",
-            now: firstNow,
-          }),
-        ).toBe(true);
+        const dispatch = claimDispatch(store, request, "runner-before-crash", firstNow);
         firstNow += 1;
         receiptCommitted = store.recordWorkflowRequestTerminal({
-          requestId: request.requestId,
-          runId: request.run.runId,
-          operationId: request.operation.operationId,
-          dispatchEpoch: request.dispatchEpoch,
+          ...dispatch,
           ownerId: "runner-before-crash",
           state: "resolved",
           output: "replacement receipt result",
           usage: { inputTokens: 7, outputTokens: 5, totalTokens: 12 },
           now: firstNow,
         });
-        return await new Promise((resolve) => {
-          request.signal.addEventListener(
-            "abort",
-            () =>
-              resolve({ state: "cancelled", output: "", detail: "engine crashed", usage: null }),
-            { once: true },
-          );
-        });
+        return cancelledOnAbort(request.signal, "engine crashed");
       },
     });
     let replacementDispatches = 0;
@@ -173,14 +147,7 @@ describe("WorkflowEngine", () => {
       const store = new HandoffInterceptStore(migratedWorkflowDb(dbPath));
       const bus = createLilacBus(new CapturingRawBus());
       createApprovedRun(store);
-      let captured:
-        | {
-            requestId: string;
-            runId: string;
-            operationId: string;
-            dispatchEpoch: string;
-          }
-        | undefined;
+      let captured: ReturnType<typeof claimDispatch> | undefined;
       const first = new WorkflowEngine({
         bus,
         store,
@@ -192,38 +159,8 @@ describe("WorkflowEngine", () => {
         loadSnapshot: async () => agentWorkflowSource(),
         compileSource: compileTestWorkflow,
         dispatchAgentRequest: async (request) => {
-          const runOwnerId = workflowStoreValue(store.getRun(request.run.runId))?.claimedBy;
-          if (!runOwnerId) throw new Error("Missing initial run owner");
-          expect(
-            store.claimWorkflowRequestPromptPublication({
-              requestId: request.requestId,
-              runId: request.run.runId,
-              operationId: request.operation.operationId,
-              runOwnerId,
-              now: 10,
-            }),
-          ).toBe(true);
-          expect(
-            store.claimWorkflowRequest({
-              requestId: request.requestId,
-              dispatchEpoch: request.dispatchEpoch,
-              ownerId: "handoff-runner",
-              now: 10,
-            }),
-          ).toBe(true);
-          captured = {
-            requestId: request.requestId,
-            runId: request.run.runId,
-            operationId: request.operation.operationId,
-            dispatchEpoch: request.dispatchEpoch,
-          };
-          return await new Promise((resolve) => {
-            request.signal.addEventListener(
-              "abort",
-              () => resolve({ state: "cancelled", output: "", detail: "stopped", usage: null }),
-              { once: true },
-            );
-          });
+          captured = claimDispatch(store, request, "handoff-runner", 10);
+          return cancelledOnAbort(request.signal, "stopped");
         },
       });
       let replacementDispatches = 0;
@@ -304,13 +241,9 @@ describe("WorkflowEngine", () => {
     const raw = new EarlyEndRawBus();
     const bus = createLilacBus(raw);
     createApprovedRun(store);
-    const dispatched = Promise.withResolvers<{
-      requestId: string;
-      runId: string;
-      operationId: string;
-      dispatchEpoch: string;
-      sessionId: string;
-    }>();
+    const dispatched = Promise.withResolvers<
+      ReturnType<typeof claimDispatch> & { sessionId: string }
+    >();
     const options = {
       bus,
       store,
@@ -325,39 +258,11 @@ describe("WorkflowEngine", () => {
       subscriptionId: "live-adoption-first",
       now: () => 10,
       dispatchAgentRequest: async (request) => {
-        const runOwnerId = workflowStoreValue(store.getRun("run-1"))?.claimedBy;
-        if (!runOwnerId) throw new Error("Missing initial run owner");
-        expect(
-          store.claimWorkflowRequestPromptPublication({
-            requestId: request.requestId,
-            runId: request.run.runId,
-            operationId: request.operation.operationId,
-            runOwnerId,
-            now: 10,
-          }),
-        ).toBe(true);
-        expect(
-          store.claimWorkflowRequest({
-            requestId: request.requestId,
-            dispatchEpoch: request.dispatchEpoch,
-            ownerId: "live-runner",
-            now: 10,
-          }),
-        ).toBe(true);
         dispatched.resolve({
-          requestId: request.requestId,
-          runId: request.run.runId,
-          operationId: request.operation.operationId,
-          dispatchEpoch: request.dispatchEpoch,
+          ...claimDispatch(store, request, "live-runner", 10),
           sessionId: request.sessionId,
         });
-        return await new Promise((resolve) => {
-          request.signal.addEventListener(
-            "abort",
-            () => resolve({ state: "cancelled", output: "", detail: "stopped", usage: null }),
-            { once: true },
-          );
-        });
+        return cancelledOnAbort(request.signal, "stopped");
       },
     });
     const replacement = new WorkflowEngine({
@@ -424,23 +329,8 @@ describe("WorkflowEngine", () => {
     createApprovedRun(store);
     let now = 10;
     let dispatches = 0;
-    let captured:
-      | {
-          requestId: string;
-          runId: string;
-          operationId: string;
-          dispatchEpoch: string;
-        }
-      | undefined;
-    const capturedByRun = new Map<
-      string,
-      {
-        requestId: string;
-        runId: string;
-        operationId: string;
-        dispatchEpoch: string;
-      }
-    >();
+    let captured: ReturnType<typeof claimDispatch> | undefined;
+    const capturedByRun = new Map<string, ReturnType<typeof claimDispatch>>();
     const engine = new WorkflowEngine({
       bus,
       store,
@@ -453,39 +343,9 @@ describe("WorkflowEngine", () => {
       compileSource: compileTestWorkflow,
       dispatchAgentRequest: async (request) => {
         dispatches += 1;
-        const runOwnerId = workflowStoreValue(store.getRun(request.run.runId))?.claimedBy;
-        if (!runOwnerId) throw new Error("Missing run owner");
-        expect(
-          store.claimWorkflowRequestPromptPublication({
-            requestId: request.requestId,
-            runId: request.run.runId,
-            operationId: request.operation.operationId,
-            runOwnerId,
-            now,
-          }),
-        ).toBe(true);
-        expect(
-          store.claimWorkflowRequest({
-            requestId: request.requestId,
-            dispatchEpoch: request.dispatchEpoch,
-            ownerId: "pause-runner",
-            now,
-          }),
-        ).toBe(true);
-        captured = {
-          requestId: request.requestId,
-          runId: request.run.runId,
-          operationId: request.operation.operationId,
-          dispatchEpoch: request.dispatchEpoch,
-        };
+        captured = claimDispatch(store, request, "pause-runner", now);
         capturedByRun.set(request.run.runId, captured);
-        return await new Promise((resolve) => {
-          request.signal.addEventListener(
-            "abort",
-            () => resolve({ state: "cancelled", output: "", detail: "paused", usage: null }),
-            { once: true },
-          );
-        });
+        return cancelledOnAbort(request.signal, "paused");
       },
     });
     try {
@@ -593,14 +453,7 @@ describe("WorkflowEngine", () => {
       now: () => now,
       loadSnapshot: async () => agentWorkflowSource(),
       compileSource: compileTestWorkflow,
-      dispatchAgentRequest: async ({ signal }) =>
-        await new Promise((resolve) => {
-          signal.addEventListener(
-            "abort",
-            () => resolve({ state: "cancelled", output: "", detail: "lease lost", usage: null }),
-            { once: true },
-          );
-        }),
+      dispatchAgentRequest: async ({ signal }) => cancelledOnAbort(signal, "lease lost"),
     });
     try {
       await engine.start();
@@ -1179,24 +1032,12 @@ describe("WorkflowEngine", () => {
       dispatchAgentRequest: async ({ run, signal }) => {
         launches += 1;
         if (run.runId === "run-cancel") {
-          return await new Promise((resolve) => {
-            signal.addEventListener(
-              "abort",
-              () => resolve({ state: "cancelled", output: "", detail: "cancelled", usage: null }),
-              { once: true },
-            );
-          });
+          return cancelledOnAbort(signal, "cancelled");
         }
         if (launches > 1) {
           return { state: "resolved", output: "resumed", detail: null, usage: null };
         }
-        return await new Promise((resolve) => {
-          signal.addEventListener(
-            "abort",
-            () => resolve({ state: "cancelled", output: "", detail: "paused", usage: null }),
-            { once: true },
-          );
-        });
+        return cancelledOnAbort(signal, "paused");
       },
     });
     try {
