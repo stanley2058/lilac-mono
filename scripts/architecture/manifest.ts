@@ -123,11 +123,6 @@ export interface OpenProtocolAdapter {
   readonly reason: string;
 }
 
-export interface PanicSite {
-  readonly fingerprint: string;
-  readonly reason: string;
-}
-
 export interface RuleZone {
   readonly include: string;
 }
@@ -220,7 +215,6 @@ export interface WorkspaceArchitecture {
   readonly capabilityPredicates: readonly ReasonedSymbolException[];
   readonly exceptionAdapters: readonly ExceptionAdapter[];
   readonly openProtocolAdapters: readonly OpenProtocolAdapter[];
-  readonly panicSites: readonly PanicSite[];
   readonly compatibilityOutputs: readonly CompatibilityOutput[];
   readonly structuredLoggers: readonly StructuredLogger[];
   readonly taggedErrorFormatters: readonly CompatibilitySink[];
@@ -291,7 +285,6 @@ const EMPTY_POLICY = {
   capabilityPredicates: [],
   exceptionAdapters: [],
   openProtocolAdapters: [],
-  panicSites: [],
   compatibilityOutputs: [],
   structuredLoggers: [],
   taggedErrorFormatters: [],

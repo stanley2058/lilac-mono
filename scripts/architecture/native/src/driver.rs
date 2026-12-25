@@ -256,16 +256,21 @@ fn judge(passes: &Passes) -> Fallible<Vec<Finding>> {
     Ok(merge_findings(findings))
 }
 
-/// Keeps one finding per fingerprint: the place of the first and the content of the last.
+/// Keeps one finding per rule and node: the place of the first and the content of the last.
 fn merge_findings(findings: Vec<Finding>) -> Vec<Finding> {
-    let mut positions: Map<String, usize> = Map::default();
+    let mut positions: Map<(String, String, (u32, u32)), usize> = Map::default();
     let mut merged: Vec<Finding> = Vec::new();
     for finding in findings {
-        if let Some(&index) = positions.get(&finding.fingerprint) {
+        let site = (
+            finding.rule.clone(),
+            finding.location.file.clone(),
+            finding.span,
+        );
+        if let Some(&index) = positions.get(&site) {
             merged[index] = finding;
             continue;
         }
-        positions.insert(finding.fingerprint.clone(), merged.len());
+        positions.insert(site, merged.len());
         merged.push(finding);
     }
     merged

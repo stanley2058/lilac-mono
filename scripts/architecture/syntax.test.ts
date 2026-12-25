@@ -75,7 +75,6 @@ function manifestWithAdapters(adapters: readonly ExceptionAdapter[]): Registrati
         capabilityPredicates: [],
         exceptionAdapters: adapters,
         openProtocolAdapters: [],
-        panicSites: [],
         compatibilityOutputs: [],
         structuredLoggers: [],
         taggedErrorFormatters: [],

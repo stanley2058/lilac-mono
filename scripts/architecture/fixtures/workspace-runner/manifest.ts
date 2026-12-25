@@ -9,7 +9,6 @@ const EMPTY_POLICY = {
   capabilityPredicates: [],
   exceptionAdapters: [],
   openProtocolAdapters: [],
-  panicSites: [],
   compatibilityOutputs: [],
   structuredLoggers: [],
   taggedErrorFormatters: [],

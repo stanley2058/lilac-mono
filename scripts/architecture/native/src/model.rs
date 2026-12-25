@@ -125,13 +125,13 @@ pub struct Location {
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Finding {
     pub rule: String,
-    pub severity: String,
     pub workspace: String,
     pub message: String,
     pub suggestion: String,
     pub identity: String,
-    pub fingerprint: String,
     pub location: Location,
+    #[serde(skip)]
+    pub span: (u32, u32),
 }
 
 #[derive(Clone, Deserialize)]
@@ -231,11 +231,6 @@ pub struct OpenProtocolAdapter {
     pub external_protocol: ExternalSymbolIdentity,
     pub protocol_parameter: usize,
     pub fallback_variant: FallbackVariant,
-}
-
-#[derive(Deserialize)]
-pub struct PanicSite {
-    pub fingerprint: String,
 }
 
 #[derive(Deserialize)]
@@ -350,7 +345,6 @@ pub struct Workspace {
     pub capability_predicates: Vec<Registration>,
     pub exception_adapters: Vec<ExceptionAdapter>,
     pub open_protocol_adapters: Vec<OpenProtocolAdapter>,
-    pub panic_sites: Vec<PanicSite>,
     pub compatibility_outputs: Vec<CompatibilityOutput>,
     pub structured_loggers: Vec<StructuredLogger>,
     pub tagged_error_formatters: Vec<CompatibilitySink>,

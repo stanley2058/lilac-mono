@@ -2,8 +2,7 @@
 
 The permanent architecture gate combines type-aware analysis with focused production-syntax
 checks. It analyzes one TypeScript `Program` per active Bun workspace and reports every finding as an error
-with an exact source location, rule, owning symbol, and remediation. Type-aware findings also carry a
-fingerprint.
+with an exact source location, rule, owning symbol, and remediation.
 
 ```sh
 # Standalone subsets for focused development
@@ -46,7 +45,7 @@ registrations, and manifest integrity rejects missing, stale, wildcard, or extra
 - open-protocol adapters and their explicit local fallback variants;
 - event, Result-decoder, persistence, and SQLite contracts;
 - event delivery APIs and cross-workspace consumers;
-- operational Result APIs, compatibility outputs, and Panic sites; and
+- operational Result APIs and compatibility outputs; and
 - host-signal adapters and defect supervisors.
 
 Registrations name exact modules and symbols, and a registration whose symbol is gone fails its workspace.
@@ -79,8 +78,6 @@ References inside a registration follow the file they name:
   `workspace`, which the analyzer matches by package, module and name.
 - An exception adapter may signal its host through an adapter of another workspace.
 
-A `panicSites` fingerprint contains its workspace and module, so a moved site needs a new fingerprint.
-
 ## Permanent Rules
 
 `architecture/no-deprecated` promotes TypeScript's deprecated-reference suggestions to errors in every
@@ -92,7 +89,7 @@ covers only references to deprecated declarations.
 The existing source exclusions apply; this is not a scan of dependency implementations or test files.
 
 Semantic rules enforce boundary decoding, domain-owned `unknown`, assertion and predicate safety, closed
-union exhaustiveness, declarative Result handling, Panic registration, compatibility serialization,
+union exhaustiveness, declarative Result handling, direct Panic calls, compatibility serialization,
 redacted TaggedError logging, event delivery, persisted codecs, and SQLite transaction atomicity.
 Production code must compose actual `better-result` values through `match`, `map`, `mapError`, `andThen`,
 `tryRecover`, `gen`, or collection helpers instead of reading branch discriminants, invoking branch guards,

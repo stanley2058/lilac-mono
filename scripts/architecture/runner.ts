@@ -57,7 +57,7 @@ function formatDiagnostic(diagnostic: ArchitectureDiagnostic): string {
   const location = diagnostic.location
     ? `${diagnostic.workspace}/${diagnostic.location.file}:${diagnostic.location.line}:${diagnostic.location.column}`
     : diagnostic.workspace;
-  return `${location} ${diagnostic.severity} ${diagnostic.rule}: ${diagnostic.message} ${diagnostic.suggestion} [${diagnostic.fingerprint}]`;
+  return `${location} error ${diagnostic.rule}: ${diagnostic.message} ${diagnostic.suggestion} [${diagnostic.identity}]`;
 }
 
 export function formatSyntaxFinding(finding: SyntaxFinding): string {

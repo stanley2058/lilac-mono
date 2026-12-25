@@ -192,25 +192,6 @@ pub fn is_string_literal_like(node: Node) -> bool {
     is_string_literal(node) || is_no_substitution_template_literal(node)
 }
 
-/// Syntax names are stored in registered identities and fingerprints, so a heritage operand keeps
-/// the name it had when those were recorded.
-pub fn syntax_kind_name(node: Node) -> String {
-    if is_heritage_type_reference(node) {
-        return "ExpressionWithTypeArguments".into();
-    }
-    // The compiler's JavaScript enum reports the marker it declares last for these kinds.
-    match node.kind() {
-        Kind::NumericLiteral => "FirstLiteralToken".into(),
-        Kind::NoSubstitutionTemplateLiteral => "FirstTemplateToken".into(),
-        Kind::QualifiedName => "FirstNode".into(),
-        Kind::TypePredicate => "FirstTypeNode".into(),
-        Kind::ImportType => "LastTypeNode".into(),
-        Kind::VariableStatement => "FirstStatement".into(),
-        Kind::DebuggerStatement => "LastStatement".into(),
-        kind => format!("{kind:?}"),
-    }
-}
-
 pub fn operator(node: Node) -> Kind {
     node.as_binary_expression().operator_token.kind()
 }

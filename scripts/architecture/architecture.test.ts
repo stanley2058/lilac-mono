@@ -66,7 +66,6 @@ const BASE_WORKSPACE = {
   capabilityPredicates: [],
   exceptionAdapters: [],
   openProtocolAdapters: [],
-  panicSites: [],
   compatibilityOutputs: [],
   structuredLoggers: [],
   taggedErrorFormatters: [],
@@ -266,8 +265,6 @@ describe.concurrent("deprecated API references", () => {
         expect(lines).not.toContain(10);
         expect(lines).not.toContain(11);
         expect(findings.every((finding) => finding.location?.file === "usage.ts")).toBe(true);
-        expect(findings.every((finding) => finding.severity === "error")).toBe(true);
-        expect(new Set(findings.map((finding) => finding.fingerprint)).size).toBe(findings.length);
         expect(findings.find((finding) => finding.location?.line === 3)?.suggestion).toBe(
           "Pass a number instead.",
         );
@@ -927,19 +924,8 @@ describe.concurrent("failure flow rules", () => {
     ]);
   });
 
-  test("registers Panic by movement-tolerant exact callsite fingerprint", async () => {
-    const initial = await findingsFor("architecture/registered-panic-site", "result.ts");
-    expect(initial).toHaveLength(2);
-    const findings = await findingsFor("architecture/registered-panic-site", "result.ts", {
-      panicSites: [
-        {
-          fingerprint: initial[0]?.fingerprint ?? "missing",
-          reason: "The fixture proves exact hard-invariant registration.",
-        },
-      ],
-    });
-    expect(findings).toHaveLength(1);
-    expect(findings[0]?.fingerprint).not.toBe(initial[0]?.fingerprint);
+  test("rejects every direct Panic call", async () => {
+    expect(await findingsFor("architecture/registered-panic-site", "result.ts")).toHaveLength(2);
   });
 
   test("uses resolved Result and TaggedError types only at registered outputs", async () => {
@@ -2596,40 +2582,21 @@ describe.concurrent("gate infrastructure", () => {
     );
   });
 
-  test("fingerprints tolerate line movement and unrelated surrounding edits", async () => {
-    const assertion = [
-      "export function decode(input: unknown) {",
-      "  return input as { id: string };",
-      "}",
-    ];
-    const before = await programFindings("architecture/no-unknown-assertion", {
-      "a.ts": assertion.join("\n"),
-    });
-    const after = await programFindings("architecture/no-unknown-assertion", {
-      "a.ts": ["const unrelated = 1;", "", "", ...assertion].join("\n"),
-    });
-
-    expect(before).toHaveLength(1);
-    expect(after[0]?.location?.line).toBe(5);
-    expect(after.map(({ fingerprint }) => fingerprint)).toEqual(
-      before.map(({ fingerprint }) => fingerprint),
-    );
-  });
-
-  test("fingerprints separate same-named symbols across modules and classes", async () => {
-    const source = ["Left", "Right"]
-      .map(
-        (name) =>
-          `export class ${name} { decode(input: unknown) { return input as { id: string }; } }`,
-      )
-      .join("\n");
+  test("reports each of two equal sites in one inline callback", async () => {
     const findings = await programFindings("architecture/no-unknown-assertion", {
-      "same.ts": source,
-      "other.ts": source,
+      "a.ts": [
+        "declare function register(callback: (input: unknown) => unknown[]): void;",
+        "register((input) => [",
+        "  input as { id: string },",
+        "  input as { id: string },",
+        "]);",
+      ].join("\n"),
     });
 
-    expect(findings).toHaveLength(4);
-    expect(new Set(findings.map(({ fingerprint }) => fingerprint)).size).toBe(4);
+    expect(findings.map(({ identity, location }) => [identity, location?.line])).toEqual([
+      ["a.ts#register.<callback@1>", 3],
+      ["a.ts#register.<callback@1>", 4],
+    ]);
   });
 
   test("judges each workspace of a manifest as it would on its own", async () => {
@@ -3069,17 +3036,9 @@ describe.concurrent("gate infrastructure", () => {
       expect(line).toMatch(
         /^fixture-findings\/fixture\.ts:\d+:\d+ error architecture\/no-unknown-assertion: /,
       );
-      const fingerprint = line.match(
-        /\[arch-v2\|workspace=([^|]+)\|rule=([^|]+)\|identity=([^|]+)\|sha256=([0-9a-f]{64})\]$/,
-      );
-      expect(fingerprint?.[1]).toBe("fixture-findings");
-      expect(decodeURIComponent(fingerprint?.[2] ?? "")).toBe("architecture/no-unknown-assertion");
-      return decodeURIComponent(fingerprint?.[3] ?? "");
+      return line.match(/\[([^[\]]+)\]$/)?.[1];
     });
-    expect(identities).toEqual([
-      "fixture.ts#firstProjection[AsExpression]@1",
-      "fixture.ts#secondProjection[AsExpression]@1",
-    ]);
+    expect(identities).toEqual(["fixture.ts#firstProjection", "fixture.ts#secondProjection"]);
 
     const branching = await check("/manual-result");
     expect(branching.hasFindings).toBeTrue();

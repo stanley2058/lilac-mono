@@ -41,11 +41,9 @@ export interface SourceLocation {
 
 export interface ArchitectureDiagnostic {
   readonly rule: ArchitectureRule;
-  readonly severity: "error" | "warning";
   readonly workspace: string;
   readonly message: string;
   readonly suggestion: string;
   readonly identity: string;
-  readonly fingerprint: string;
   readonly location?: SourceLocation;
 }
