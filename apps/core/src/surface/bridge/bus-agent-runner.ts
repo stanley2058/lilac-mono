@@ -2017,14 +2017,12 @@ export async function startBusAgentRunner(params: {
               params.jobs?.noteUserInput(sessionId);
             }
             const entry: Enqueued = {
-              queueEntryId: msg.id,
               ...(acceptedRecord ? { requestDeliveryId: acceptedRecord.requestDeliveryId } : {}),
               requestId,
               sessionId,
               requestClient,
               queue: deliveryData.queue,
               runPolicy: deliveryData.runPolicy ?? "normal",
-              origin: deliveryData.origin,
               messages,
               storedMessages,
               corePrimaryLineage: validateCorePrimaryLineageAtRunnerIntake({
@@ -2172,10 +2170,6 @@ export async function startBusAgentRunner(params: {
                   kind,
                   code,
                 });
-                state.activeRun.storedMessages = [
-                  ...state.activeRun.storedMessages,
-                  ...entry.storedMessages,
-                ];
               }
               if (checkpoint.kind === "canonical") {
                 state.activeRun.checkpointedRetainedRequestDeliveryIds.add(entry.requestDeliveryId);
@@ -3755,11 +3749,6 @@ export async function startBusAgentRunner(params: {
       sessionId: next.sessionId,
       requestClient: next.requestClient,
       runProfile,
-      queue: next.queue,
-      runPolicy: next.runPolicy,
-      origin: next.origin,
-      messages: next.messages,
-      storedMessages: next.storedMessages,
       corePrimaryLineage: next.corePrimaryLineage,
       toolAuthority,
       questionContinuation,
@@ -3767,7 +3756,6 @@ export async function startBusAgentRunner(params: {
       currentTurnUserId: next.currentTurnUserId,
       anthropicThinkingRepaired: next.recovery?.anthropicThinkingRepaired,
       finishedReply: undefined,
-      currentTurnMessageRef: next.currentTurnMessageRef,
       raw: next.raw,
       resolvedModelSpec: null,
       resolvedReasoning: undefined,
@@ -4864,7 +4852,6 @@ export async function startBusAgentRunner(params: {
             );
           }
           if (state.activeRun) {
-            state.activeRun.messages = next.messages;
             state.activeRun.materializeStoredMessages = (messages) =>
               materializeForBinding(messages, activeBinding);
           }
@@ -5245,7 +5232,6 @@ export async function startBusAgentRunner(params: {
             if (messageRef?.platform === "discord" && messageRef.channelId === headers.session_id)
               admittedDiscordMessageIds.add(messageRef.messageId);
             if (state.activeRun) state.activeRun.currentTurnUserId = userId;
-            if (state.activeRun) state.activeRun.currentTurnMessageRef = messageRef;
             activeBinding.requestContext.currentTurnUserId = userId;
             activeBinding.requestContext.currentTurnMessageRef = messageRef;
             agent?.setContext(activeBinding.requestContext);
@@ -6672,10 +6658,6 @@ export async function startBusAgentRunner(params: {
                     retained.requestDeliveryId,
                   );
                 }
-                state.activeRun.storedMessages = [
-                  ...state.activeRun.storedMessages,
-                  ...discarded.storedMessages,
-                ];
               }
               if (discarded.identityOwner)
                 requestMessageCache.releaseOwner(discarded.identityOwner);
@@ -8687,14 +8669,12 @@ export async function startBusAgentRunner(params: {
       transcriptStore: params.transcriptStore,
     });
     const entry: Enqueued = {
-      queueEntryId: record.publication?.streamId ?? `accepted:${record.requestDeliveryId}`,
       requestDeliveryId: record.requestDeliveryId,
       requestId: work.requestId,
       sessionId: work.sessionId,
       requestClient: work.requestClient,
       queue: work.data.queue,
       runPolicy: work.data.runPolicy ?? "normal",
-      origin: work.data.origin,
       messages: [],
       storedMessages: [...work.data.messages],
       corePrimaryLineage:

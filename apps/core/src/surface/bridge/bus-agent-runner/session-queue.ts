@@ -6,7 +6,6 @@ import { type ModelMessage, type ToolSet } from "ai";
 import type { DurableResolvedModelRequest, ModelReasoningEffort } from "@stanley2058/lilac-utils";
 import {
   type AdapterPlatform,
-  type RequestOrigin,
   type RequestQueueMode,
   type RequestRunPolicy,
   type StoredMessageV1,
@@ -56,14 +55,12 @@ export type AgentRunnerRetainedRequestDelivery = {
 
 export type Enqueued = {
   nativeHistoryProviderState?: HistoryProviderState;
-  queueEntryId: string;
   requestDeliveryId?: string;
   requestId: string;
   sessionId: string;
   requestClient: AdapterPlatform;
   queue: RequestQueueMode;
   runPolicy: RequestRunPolicy;
-  origin?: RequestOrigin;
   messages: ModelMessage[];
   storedMessages: StoredMessageV1[];
   corePrimaryLineage?: RunCorePrimaryLineage;
@@ -256,11 +253,6 @@ export type SessionQueue = {
     sessionId: string;
     requestClient: AdapterPlatform;
     runProfile: AgentRunProfile;
-    queue: RequestQueueMode;
-    runPolicy: RequestRunPolicy;
-    origin?: RequestOrigin;
-    messages: ModelMessage[];
-    storedMessages: StoredMessageV1[];
     anthropicThinkingRepaired?: boolean;
     /** Set while the last model turn ended with a full answer and no other turn has started. */
     finishedReply: FinishedReply | undefined;
@@ -269,7 +261,6 @@ export type SessionQueue = {
     questionContinuation: QuestionContinuation;
     modelOverride?: string;
     currentTurnUserId?: string;
-    currentTurnMessageRef?: MsgRef;
     raw?: AgentRunnerRaw;
     resolvedModelSpec: string | null;
     resolvedReasoning: ModelReasoningEffort | undefined;
