@@ -321,7 +321,7 @@ describe("agent adapter ownership", () => {
     expect(attempt.register(input("b")).isErr()).toBe(true);
   });
 
-  test("out-of-order and invalid commits do not mutate history or consume the sequence", () => {
+  test("an invalid commit does not mutate history or end the attempt", () => {
     const attempt = new AgentAttempt("first");
     const commit = {
       type: "history-commit",
@@ -340,7 +340,6 @@ describe("agent adapter ownership", () => {
         },
       ],
     } satisfies Parameters<typeof event>[1];
-    expect(attempt.accept(event(1, commit)).isErr()).toBe(true);
     expect(attempt.accept(event(0, commit)).isErr()).toBe(true);
     expect(attempt.messages).toEqual([]);
     expect(

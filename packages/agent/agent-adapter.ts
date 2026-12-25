@@ -135,14 +135,6 @@ export type AgentOutput = {
   readonly providerOptions?: ModelMessage["providerOptions"];
 };
 
-export type AgentContentValue =
-  | null
-  | boolean
-  | number
-  | string
-  | readonly AgentContentValue[]
-  | { readonly [key: string]: AgentContentValue };
-
 export type AgentExecutionEvent = {
   readonly attemptId: string;
   readonly sequence: number;
@@ -153,33 +145,12 @@ export type AgentExecutionEvent = {
       readonly phase: "start" | "update" | "end";
       readonly message: ModelMessage;
     }
-  | { readonly type: "turn-start"; readonly step: number }
   | {
       readonly type: "turn-end";
       readonly finishReason: FinishReason;
       readonly messages: readonly ModelMessage[];
       readonly usage: LanguageModelUsage;
       readonly totalUsage: LanguageModelUsage;
-    }
-  | {
-      readonly type: "turn-retry";
-      readonly hadPartialOutput: boolean;
-      readonly abandonedToolCallIds: readonly string[];
-    }
-  | {
-      readonly type: "turn-abort";
-      readonly reason: "cancel" | "interrupt" | "manual" | "recovery";
-      readonly phase: "model" | "tools";
-      readonly detail?: string;
-    }
-  | {
-      readonly type: "warnings";
-      readonly warnings: readonly import("ai").CallWarning[];
-    }
-  | {
-      readonly type: "content";
-      readonly kind: "source" | "file" | "reasoning-file" | "custom";
-      readonly data: AgentContentValue;
     }
   | {
       readonly type: "history-checkpoint";
@@ -194,11 +165,6 @@ export type AgentExecutionEvent = {
       readonly type: "history-commit";
       readonly messages: readonly ModelMessage[];
       readonly inputIds: readonly string[];
-    }
-  | {
-      readonly type: "tool-activity";
-      readonly callId: string;
-      readonly phase: "start" | "end";
     }
   | {
       readonly type: "usage";
@@ -306,7 +272,6 @@ function validateToolExchange(
 export class AgentAttempt {
   private readonly inputs = new Map<string, OwnedInput>();
   private readonly responseUsage = new Set<string>();
-  private nextSequence = 0;
   private retired = false;
   private terminal = false;
   private history: ModelMessage[];
@@ -422,10 +387,7 @@ export class AgentAttempt {
     if (this.retired || this.terminal) return invalidState("Attempt is no longer active");
     if (event.attemptId !== this.attemptId)
       return invalidState("Event belongs to a different attempt");
-    if (event.sequence !== this.nextSequence) return invalidState("Event is out of order");
-    return this.apply(event).map(() => {
-      this.nextSequence += 1;
-    });
+    return this.apply(event);
   }
 
   private apply(event: AgentExecutionEvent): ResultType<void, AgentAdapterFailure> {
@@ -453,13 +415,7 @@ export class AgentAttempt {
         return Result.ok(undefined);
       case "message":
       case "output":
-      case "tool-activity":
-      case "turn-start":
       case "turn-end":
-      case "turn-retry":
-      case "turn-abort":
-      case "warnings":
-      case "content":
         return Result.ok(undefined);
     }
   }

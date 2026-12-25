@@ -116,17 +116,6 @@ export type AgentExecutorOptions<TOOLS extends ToolSet = ToolSet> = AgentOptions
   adapter: AgentAdapter<AgentExecutionHost<TOOLS>>;
 };
 
-function presentationMessagePhase(type: "message_start" | "message_update" | "message_end") {
-  switch (type) {
-    case "message_start":
-      return "start";
-    case "message_update":
-      return "update";
-    case "message_end":
-      return "end";
-  }
-}
-
 type RetiredExecution = {
   readonly attemptId: string;
   readonly retryOwner: "host" | "adapter";
@@ -271,8 +260,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   }
 
   private emit(event: AgentEvent<TOOLS>) {
-    if (this.attempt && this.execution && !this.executionTerminated)
-      this.acceptPresentation(this.attempt.attemptId, event);
     for (const listener of Array.from(this.listeners)) listener(event);
   }
 
@@ -1770,7 +1757,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (!returned.ok) this.failAdapter(returned.error);
     for (const entry of entries) this.boundaryReturnedInputIds.add(entry.id);
   }
-  private attemptSequence = 0;
   private adapterSequence = 0;
   private acceptedAdapterSequence = -1;
   private readonly eventWaiters = new Map<
@@ -1836,9 +1822,8 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
           replaySafety: "reconcile",
         }),
       );
-    const accepted = resultOutcome(attempt.accept({ ...event, sequence: this.attemptSequence }));
+    const accepted = resultOutcome(attempt.accept(event));
     if (!accepted.ok) return this.failAdapter(accepted.error);
-    this.attemptSequence += 1;
   }
   private synchronizeCanonicalHistory(): void {
     const attempt = this.attempt;
@@ -2513,7 +2498,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   private async runSingleAdapterExecution(setup: "none" | "inputs" | "controls"): Promise<void> {
     const attemptId = `execution-${++this.attemptCounter}`;
     this.attempt = new AgentAttempt(attemptId, this.state.messages);
-    this.attemptSequence = 0;
     this.adapterSequence = 0;
     this.acceptedAdapterSequence = -1;
     this.executionTerminated = false;
@@ -2676,78 +2660,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (disposeOutcome && !disposeOutcome.ok) this.failAdapter(disposeOutcome.error);
   }
 
-  private acceptPresentation(attemptId: string, event: AgentEvent<ToolSet>): void {
-    switch (event.type) {
-      case "message_start":
-      case "message_update":
-      case "message_end":
-        this.acceptAttemptEvent({
-          attemptId,
-          sequence: 0,
-          type: "message",
-          phase: presentationMessagePhase(event.type),
-          message: event.message,
-        });
-        return;
-      case "turn_warnings":
-        this.acceptAttemptEvent({
-          attemptId,
-          sequence: 0,
-          type: "warnings",
-          warnings: event.warnings,
-        });
-        return;
-      case "turn_start":
-        this.acceptAttemptEvent({
-          attemptId,
-          sequence: 0,
-          type: "turn-start",
-          step: this.turnCounter,
-        });
-        return;
-      case "turn_end":
-        this.acceptAttemptEvent({
-          attemptId,
-          sequence: 0,
-          type: "turn-end",
-          finishReason: event.finishReason,
-          messages: event.newMessages,
-          usage: event.usage,
-          totalUsage: event.totalUsage,
-        });
-        return;
-      case "turn_retry":
-        this.acceptAttemptEvent({
-          attemptId,
-          sequence: 0,
-          type: "turn-retry",
-          hadPartialOutput: event.hadPartialOutput,
-          abandonedToolCallIds: event.abandonedToolCallIds,
-        });
-        return;
-      case "turn_abort":
-        this.acceptAttemptEvent({
-          attemptId,
-          sequence: 0,
-          type: "turn-abort",
-          reason: event.reason,
-          phase: event.phase,
-          detail: event.detail,
-        });
-        return;
-      case "model_request_sent":
-      case "tool_execution_start":
-      case "tool_execution_update":
-      case "tool_execution_end":
-      case "agent_start":
-      case "agent_end":
-      case "inputs_applied":
-      case "steering_delivery_failed":
-      case "messages_reset":
-        return;
-    }
-  }
-
   private expandNativeInputIds(event: AgentExecutionEvent): AgentExecutionEvent {
     if (event.type !== "delivery" && event.type !== "history-commit") return event;
     const inputIds = [
@@ -2813,9 +2725,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
           this.emit({ type: "message_end", message: cloneMessage(partial) });
         return;
       }
-      case "turn-start":
-        this.emit({ type: "turn_start" });
-        return;
       case "turn-end":
         this.emit({
           type: "turn_end",
@@ -2825,31 +2734,11 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
           totalUsage: event.totalUsage,
         });
         return;
-      case "turn-retry":
-        this.emit({
-          type: "turn_retry",
-          hadPartialOutput: event.hadPartialOutput,
-          abandonedToolCallIds: [...event.abandonedToolCallIds],
-        });
-        return;
-      case "turn-abort":
-        this.emit({
-          type: "turn_abort",
-          reason: event.reason,
-          phase: event.phase,
-          detail: event.detail,
-        });
-        return;
-      case "warnings":
-        this.emit({ type: "turn_warnings", warnings: [...event.warnings] });
-        return;
       case "delivery":
         if (event.status === "returned") {
           for (const id of event.inputIds) this.boundaryReturnedInputIds.add(id);
         }
         return;
-      case "tool-activity":
-      case "content":
       case "terminal":
         return;
     }
