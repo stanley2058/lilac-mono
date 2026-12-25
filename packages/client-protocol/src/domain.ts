@@ -248,16 +248,12 @@ export type NativeUser = z.infer<typeof nativeUserSchema>;
 export type NativeThread = z.infer<typeof nativeThreadSchema>;
 export type NativeInput = z.infer<typeof nativeInputSchema>;
 export type NativeInputReceipt = z.infer<typeof nativeInputReceiptSchema>;
-export type NativeInputState = z.infer<typeof nativeInputStateSchema>;
 export type DisplayCatalog = z.infer<typeof displayCatalogSchema>;
 export type ResourceDisplay = z.infer<typeof resourceDisplaySchema>;
-export type NativeDomainError = z.infer<typeof nativeDomainErrorSchema>;
 export type QueuedInput = z.infer<typeof queuedInputSchema>;
 export type ModelChoice = z.infer<typeof modelChoiceSchema>;
 export type SkillChoice = z.infer<typeof skillChoiceSchema>;
-export type CommandChoice = z.infer<typeof commandChoiceSchema>;
 export type Participant = z.infer<typeof participantSchema>;
-export type ToolMode = z.infer<typeof toolModeSchema>;
 
 export const mcpReloadReplySchema = z.strictObject({
   servers: z
@@ -280,7 +276,6 @@ export const mcpReloadReplySchema = z.strictObject({
     )
     .max(256),
 });
-export type McpReloadReply = z.infer<typeof mcpReloadReplySchema>;
 export const mcpStatusReplySchema = z.strictObject({
   servers: z
     .array(
@@ -295,7 +290,6 @@ export const mcpStatusReplySchema = z.strictObject({
     .max(256),
   oauthCallbackUrl: z.url().max(2048).optional(),
 });
-export type McpStatusReply = z.infer<typeof mcpStatusReplySchema>;
 export const mcpAuthorizeReplySchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("authorized") }),
   z.strictObject({
@@ -303,7 +297,6 @@ export const mcpAuthorizeReplySchema = z.discriminatedUnion("status", [
     authorizationUrl: z.url().max(8192),
   }),
 ]);
-export type McpAuthorizeReply = z.infer<typeof mcpAuthorizeReplySchema>;
 export type ConfigDocument = z.infer<typeof configDocumentSchema>;
 
 export const resourcePreviewSchema = z.strictObject({

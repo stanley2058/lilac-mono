@@ -679,10 +679,7 @@ export type BootstrapInput = z.infer<typeof bootstrapInputSchema>;
 export type CatalogEvent = z.infer<typeof catalogEventSchema>;
 export type TurnPage = z.infer<typeof turnPageSchema>;
 export type ActivityText = z.infer<typeof activityTextSchema>;
-export type HydrationInput = z.infer<typeof hydrationInputSchema>;
 export type NativeErrorCode = keyof typeof nativeErrorMap;
 
 export type NativeRpcInputs = InferContractRouterInputs<typeof nativeContract>;
 export type NativeRpcOutputs = InferContractRouterOutputs<typeof nativeContract>;
-
-export type TurnPageChunk = z.infer<typeof turnPageChunkSchema>;
