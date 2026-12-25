@@ -60,8 +60,11 @@ const SECRET_ASSIGNMENT = new RegExp(
     SECRET_VALUE_BODY,
   "giu",
 );
+/** A `#` outside the query of a URL, as in the form body `user=a&password=b#c`. */
+const HASH_IN_VALUE = String.raw`#(?<!://[^\s"'?#]*\?[^\s"'#]*#)`;
 const SECRET_QUERY_PARAMETER = new RegExp(
-  `(${SECRET_QUERY_NAME})${SECRET_VALUE_OPENING}${SECRET_QUERY_VALUE_BODY}`,
+  `(${SECRET_QUERY_NAME})${SECRET_VALUE_OPENING}${SECRET_QUERY_VALUE_BODY}` +
+    `(?:${HASH_IN_VALUE}${SECRET_QUERY_VALUE_BODY})*`,
   "gi",
 );
 
