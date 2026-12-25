@@ -187,7 +187,7 @@ export function AssistantSelectionToolbar({
       <Button
         ref={button}
         variant="secondary"
-        className="motion-safe:animate-in motion-safe:fade-in-0"
+        className="motion-safe:animate-[backdrop-open_var(--ui-motion-duration)_ease]"
         data-ui="cite-selection"
         disabled={tooLong}
         onClick={cite}
@@ -200,7 +200,7 @@ export function AssistantSelectionToolbar({
   return createPortal(
     <div
       ref={toolbar}
-      className="fixed z-50 flex rounded-lg bg-popover p-0.5 text-popover-foreground shadow-md ring-1 ring-border motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-95 data-[side=bottom]:motion-safe:slide-in-from-top-1 data-[side=top]:motion-safe:slide-in-from-bottom-1"
+      className="fixed z-50 flex rounded-lg bg-popover p-0.5 text-popover-foreground shadow-md ring-1 ring-border motion-safe:animate-[backdrop-open_var(--ui-motion-duration)_ease]"
       style={{ left: point.x, top: point.top }}
       onPointerDown={(event) => event.preventDefault()}
     >
