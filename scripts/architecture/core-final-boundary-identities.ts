@@ -365,7 +365,6 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
     "apps/core/src/surface/bridge/bus-agent-runner/auto-inject-thread-search.ts",
     "collectAutoInjectedEntryIds",
   ],
-  ["apps/core/src/surface/bridge/bus-agent-runner.ts", "closeLegacyDeferredSubagentCalls"],
   [
     "apps/core/src/surface/bridge/bus-agent-runner/lineage.ts",
     "validateCorePrimaryLineageAtRunnerIntake",
