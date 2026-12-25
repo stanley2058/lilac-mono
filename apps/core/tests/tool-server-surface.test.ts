@@ -51,6 +51,25 @@ function testConfig(input: unknown): CoreConfig {
   return { ...cfg, agent: { ...cfg.agent, systemPrompt: "(test)" } };
 }
 
+function discordConfig(
+  channelIds: readonly string[],
+  options: {
+    readonly guilds?: readonly string[];
+    readonly sessions?: Readonly<Record<string, unknown>>;
+  } = {},
+): CoreConfig {
+  return testConfig({
+    surface: {
+      discord: {
+        botName: "lilac",
+        allowedChannelIds: channelIds,
+        allowedGuildIds: options.guilds ?? [],
+      },
+    },
+    entity: { sessions: { discord: options.sessions ?? {} } },
+  });
+}
+
 function createGithubTestAdapter(api: GithubSurfaceApi) {
   return createDescriptorBoundSurfaceAdapter("github", new GithubAdapter({ api }));
 }
@@ -299,9 +318,7 @@ describe("tool-server surface", () => {
     const tool = new Surface({
       adapter,
       discordSearch,
-      config: testConfig({
-        surface: { discord: { botName: "lilac", allowedChannelIds: [channelId] } },
-      }),
+      config: discordConfig([channelId]),
     });
     const target = {
       client: "discord",
@@ -379,9 +396,7 @@ describe("tool-server surface", () => {
     const tool = new Surface({
       adapter,
       discordSearch,
-      config: testConfig({
-        surface: { discord: { botName: "lilac", allowedChannelIds: [channelId] } },
-      }),
+      config: discordConfig([channelId]),
     });
     try {
       await tool.call("surface.messages.edit", {
@@ -423,9 +438,7 @@ describe("tool-server surface", () => {
     const tool = new Surface({
       adapter,
       discordSearch,
-      config: testConfig({
-        surface: { discord: { botName: "lilac", allowedChannelIds: [channelId] } },
-      }),
+      config: discordConfig([channelId]),
     });
     try {
       const result = await tool.call("surface.messages.send", {
@@ -442,22 +455,8 @@ describe("tool-server surface", () => {
   });
 
   it("filters sessions list by allowlist and includes alias", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: ["c1"],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: {
-        sessions: {
-          discord: {
-            ops: { discord: "c1", comment: "Deploy coordination" },
-          },
-        },
-      },
+    const cfg = discordConfig(["c1"], {
+      sessions: { ops: { discord: "c1", comment: "Deploy coordination" } },
     });
 
     const adapter = new FakeAdapter(
@@ -487,16 +486,7 @@ describe("tool-server surface", () => {
   });
 
   it("limits surface.sessions.list after allowlist filtering", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: ["c1", "c2", "c3"],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig(["c1", "c2", "c3"]);
 
     const adapter = new FakeAdapter(
       [
@@ -539,22 +529,8 @@ describe("tool-server surface", () => {
   });
 
   it("includes alias in surface.help context when request session is aliased", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: ["c1"],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: {
-        sessions: {
-          discord: {
-            ops: { discord: "c1", comment: "Deploy coordination" },
-          },
-        },
-      },
+    const cfg = discordConfig(["c1"], {
+      sessions: { ops: { discord: "c1", comment: "Deploy coordination" } },
     });
 
     const adapter = new FakeAdapter([], {});
@@ -596,16 +572,7 @@ describe("tool-server surface", () => {
       const adapter = new FakeAdapter([], {});
       const tool = new Surface({
         adapter,
-        config: testConfig({
-          surface: {
-            discord: {
-              tokenEnv: "DISCORD_TOKEN",
-              allowedChannelIds: ["123456789012345678"],
-              allowedGuildIds: [],
-              botName: "lilac",
-            },
-          },
-        }),
+        config: discordConfig(["123456789012345678"]),
       });
 
       await tool.call(
@@ -789,17 +756,7 @@ describe("tool-server surface", () => {
 
   it("lists session participants", async () => {
     const channelId = "123456789012345678";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: channelId } } },
-    });
+    const cfg = discordConfig([channelId], { sessions: { ops: channelId } });
 
     const adapter = new FakeAdapter(
       [{ ref: { platform: "discord", channelId }, kind: "thread" }],
@@ -840,17 +797,7 @@ describe("tool-server surface", () => {
 
   it("defaults sessionId from request context for participant listing", async () => {
     const channelId = "223456789012345678";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: channelId } } },
-    });
+    const cfg = discordConfig([channelId], { sessions: { ops: channelId } });
 
     const adapter = new FakeAdapter(
       [],
@@ -889,17 +836,7 @@ describe("tool-server surface", () => {
 
   it("defaults sessionId from request context", async () => {
     const channelId = "123";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: channelId } } },
-    });
+    const cfg = discordConfig([channelId], { sessions: { ops: channelId } });
 
     const adapter = new FakeAdapter(
       [{ ref: { platform: "discord", channelId }, kind: "channel" }],
@@ -935,17 +872,7 @@ describe("tool-server surface", () => {
 
   it("defaults sessionId and messageId from discord requestId", async () => {
     const channelId = "123";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: channelId } } },
-    });
+    const cfg = discordConfig([channelId], { sessions: { ops: channelId } });
 
     const adapter = new FakeAdapter(
       [{ ref: { platform: "discord", channelId }, kind: "channel" }],
@@ -1012,17 +939,7 @@ describe("tool-server surface", () => {
 
   it("omits read raw payload by default and includes it on demand", async () => {
     const channelId = "123";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: channelId } } },
-    });
+    const cfg = discordConfig([channelId], { sessions: { ops: channelId } });
 
     const adapter = new FakeAdapter(
       [{ ref: { platform: "discord", channelId }, kind: "channel" }],
@@ -1084,16 +1001,7 @@ describe("tool-server surface", () => {
 
   it("uses stored discord tagged text for read richText", async () => {
     const channelId = "123";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([channelId]);
 
     const adapter = new FakeAdapter(
       [{ ref: { platform: "discord", channelId }, kind: "channel" }],
@@ -1148,16 +1056,7 @@ describe("tool-server surface", () => {
 
   it("keeps forward comment text and appends snapshot richText", async () => {
     const channelId = "123";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([channelId]);
 
     const adapter = new FakeAdapter(
       [{ ref: { platform: "discord", channelId }, kind: "channel" }],
@@ -1219,16 +1118,7 @@ describe("tool-server surface", () => {
 
   it("accepts discord:channel:<id> as sessionId", async () => {
     const channelId = "123";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([channelId]);
 
     const adapter = new FakeAdapter(
       [{ ref: { platform: "discord", channelId }, kind: "channel" }],
@@ -1258,16 +1148,7 @@ describe("tool-server surface", () => {
 
   it("includes discord message type hints in surface.messages.list", async () => {
     const channelId = "123";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([channelId]);
 
     const adapter = new FakeAdapter(
       [{ ref: { platform: "discord", channelId }, kind: "channel" }],
@@ -1326,16 +1207,7 @@ describe("tool-server surface", () => {
   it("expands a ThreadStarterMessage parent seed into referenced", async () => {
     const parentChannelId = "111";
     const threadId = "222";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [parentChannelId, threadId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([parentChannelId, threadId]);
 
     const seed: SurfaceMessage = {
       ref: { platform: "discord", channelId: parentChannelId, messageId: "seed" },
@@ -1404,16 +1276,7 @@ describe("tool-server surface", () => {
   it("expands same-session references and skips normal cross-session references", async () => {
     const channelId = "333";
     const otherChannelId = "444";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId, otherChannelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([channelId, otherChannelId]);
 
     const root: SurfaceMessage = {
       ref: { platform: "discord", channelId, messageId: "root" },
@@ -1481,16 +1344,7 @@ describe("tool-server surface", () => {
 
   it("does not live-expand forwarded references", async () => {
     const channelId = "555";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([channelId]);
 
     const original: SurfaceMessage = {
       ref: { platform: "discord", channelId, messageId: "orig" },
@@ -1533,16 +1387,7 @@ describe("tool-server surface", () => {
   it("memoizes duplicate live reference fetches during list expansion", async () => {
     const channelId = "666";
     const parentChannelId = "777";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId, parentChannelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([channelId, parentChannelId]);
 
     const seed: SurfaceMessage = {
       ref: { platform: "discord", channelId: parentChannelId, messageId: "seed" },
@@ -1591,16 +1436,7 @@ describe("tool-server surface", () => {
 
   it("supports list order and includeRaw options", async () => {
     const channelId = "123";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([channelId]);
 
     const adapter = new FakeAdapter(
       [{ ref: { platform: "discord", channelId }, kind: "channel" }],
@@ -1657,16 +1493,7 @@ describe("tool-server surface", () => {
 
   it("returns attachment/media hints in list and full metadata on demand", async () => {
     const channelId = "123";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([channelId]);
 
     const adapter = new FakeAdapter(
       [{ ref: { platform: "discord", channelId }, kind: "channel" }],
@@ -1758,16 +1585,7 @@ describe("tool-server surface", () => {
 
   it("falls back to top-level attachments when forwarded snapshot attachments are empty", async () => {
     const channelId = "123";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([channelId]);
 
     const raw = {
       reference: {
@@ -1844,16 +1662,7 @@ describe("tool-server surface", () => {
 
   it("errors clearly when sessionId looks like requestId", async () => {
     const channelId = "123";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([channelId]);
 
     const adapter = new FakeAdapter(
       [{ ref: { platform: "discord", channelId }, kind: "channel" }],
@@ -1871,16 +1680,7 @@ describe("tool-server surface", () => {
 
   it("requires messageId when requestId is not discord-anchored", async () => {
     const channelId = "123";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([channelId]);
 
     const adapter = new FakeAdapter(
       [{ ref: { platform: "discord", channelId }, kind: "channel" }],
@@ -1903,22 +1703,8 @@ describe("tool-server surface", () => {
     const tmp = await fs.mkdtemp(join(tmpdir(), "lilac-surface-"));
     const p = join(tmp, "hello.txt");
     await fs.writeFile(p, "hello", "utf8");
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: ["c1"],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: {
-        sessions: {
-          discord: {
-            ops: { discord: "c1", comment: "Deploy coordination" },
-          },
-        },
-      },
+    const cfg = discordConfig(["c1"], {
+      sessions: { ops: { discord: "c1", comment: "Deploy coordination" } },
     });
 
     const adapter = new FakeAdapter([], {});
@@ -1981,16 +1767,7 @@ describe("tool-server surface", () => {
 
   it("keeps Discord attachment path validation before sending", async () => {
     const channelId = "123456789012345678";
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [channelId],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = discordConfig([channelId]);
     const adapter = new FakeAdapter([], {});
     const tool = new Surface({ adapter, config: cfg });
     const missingPath = join(tmpdir(), `missing-surface-attachment-${crypto.randomUUID()}.txt`);
@@ -2007,17 +1784,7 @@ describe("tool-server surface", () => {
   });
 
   it("forwards silent=true for send", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: ["c1"],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: "c1" } } },
-    });
+    const cfg = discordConfig(["c1"], { sessions: { ops: "c1" } });
 
     const adapter = new FakeAdapter([], {});
     const tool = new Surface({ adapter, config: cfg });
@@ -2045,17 +1812,7 @@ describe("tool-server surface", () => {
   });
 
   it("defaults Discord sends to plain and forwards an explicit style", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: ["c1"],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: "c1" } } },
-    });
+    const cfg = discordConfig(["c1"], { sessions: { ops: "c1" } });
 
     const adapter = new FakeAdapter([], {});
     const tool = new Surface({ adapter, config: cfg });
@@ -2084,17 +1841,7 @@ describe("tool-server surface", () => {
   });
 
   it("links sent messages back to the request transcript", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: ["c1"],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: "c1" } } },
-    });
+    const cfg = discordConfig(["c1"], { sessions: { ops: "c1" } });
 
     const linked: Array<{ requestId: string; created: readonly MsgRef[]; last: MsgRef }> = [];
     const transcriptStore: TranscriptStore = {
@@ -2140,17 +1887,7 @@ describe("tool-server surface", () => {
   });
 
   it("does not auto-link non-heartbeat sends", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: ["c1"],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: "c1" } } },
-    });
+    const cfg = discordConfig(["c1"], { sessions: { ops: "c1" } });
 
     const linked: Array<{ requestId: string; created: readonly MsgRef[]; last: MsgRef }> = [];
     const transcriptStore: TranscriptStore = {
@@ -2189,23 +1926,7 @@ describe("tool-server surface", () => {
   });
 
   it("lists recent visible agent writes with thin previews", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: ["c1"],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: {
-        sessions: {
-          discord: {
-            ops: "c1",
-          },
-        },
-      },
-    });
+    const cfg = discordConfig(["c1"], { sessions: { ops: "c1" } });
 
     const longText = `Agent update\n\n${"x".repeat(140)}`;
     const adapter = new FakeAdapter([], {
@@ -2303,17 +2024,7 @@ describe("tool-server surface", () => {
   });
 
   it("errors clearly when recent agent writes are unavailable", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: ["c1"],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: "c1" } } },
-    });
+    const cfg = discordConfig(["c1"], { sessions: { ops: "c1" } });
 
     const tool = new Surface({
       adapter: new FakeAdapter([], {}),
@@ -2358,16 +2069,7 @@ describe("tool-server surface", () => {
       const tool = new Surface({
         adapter,
         transcriptStore,
-        config: testConfig({
-          surface: {
-            discord: {
-              tokenEnv: "DISCORD_TOKEN",
-              allowedChannelIds: ["c1"],
-              allowedGuildIds: [],
-              botName: "lilac",
-            },
-          },
-        }),
+        config: discordConfig(["c1"]),
       });
 
       const output = (await tool.call("surface.activities.recentAgentWrites", {})) as Array<{
@@ -2408,16 +2110,7 @@ describe("tool-server surface", () => {
       const tool = new Surface({
         adapter,
         transcriptStore,
-        config: testConfig({
-          surface: {
-            discord: {
-              tokenEnv: "DISCORD_TOKEN",
-              allowedChannelIds: ["c1"],
-              allowedGuildIds: [],
-              botName: "lilac",
-            },
-          },
-        }),
+        config: discordConfig(["c1"]),
       });
 
       const [settled] = await Promise.allSettled([
@@ -2432,17 +2125,7 @@ describe("tool-server surface", () => {
   });
 
   it("allows guild allowlist when channel is not cached", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [],
-          allowedGuildIds: ["g1"],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: "c1" } } },
-    });
+    const cfg = discordConfig([], { guilds: ["g1"], sessions: { ops: "c1" } });
 
     const adapter = new FakeAdapter([], {}, { c1: "g1" });
     const tool = new Surface({ adapter, config: cfg });
@@ -2463,11 +2146,7 @@ describe("tool-server surface", () => {
   });
 
   it("allows a thread through its parent channel, and not a channel through its threads", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: { tokenEnv: "DISCORD_TOKEN", allowedChannelIds: ["100", "202"], botName: "lilac" },
-      },
-    });
+    const cfg = discordConfig(["100", "202"]);
     const adapter = new FakeAdapter([], {}, { "300": "g1" });
     adapter.parentIdByChannelId = { "200": "100", "201": "101", "202": "102" };
     const tool = new Surface({ adapter, config: cfg });
@@ -2481,17 +2160,7 @@ describe("tool-server surface", () => {
   });
 
   it("preserves Panic from guild resolution instead of degrading it to a cache miss", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [],
-          allowedGuildIds: ["g1"],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: "c1" } } },
-    });
+    const cfg = discordConfig([], { guilds: ["g1"], sessions: { ops: "c1" } });
     const panic = new Panic({ message: "guild resolver invariant" });
     const rawAdapter = new FakeAdapter([], {});
     rawAdapter.fetchChannelScope = async () => {
@@ -2513,17 +2182,7 @@ describe("tool-server surface", () => {
   });
 
   it("adds reaction", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: ["c1"],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-      entity: { sessions: { discord: { ops: "c1" } } },
-    });
+    const cfg = discordConfig(["c1"], { sessions: { ops: "c1" } });
 
     const adapter = new FakeAdapter([], {});
     const tool = new Surface({ adapter, config: cfg });
@@ -2546,16 +2205,7 @@ describe("tool-server surface", () => {
   });
 
   it("returns the GitHub adapter's stable unsupported sessions.list output", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = testConfig({});
 
     const adapter = new FakeAdapter([], {});
     const tool = new Surface({ adapter, config: cfg });
@@ -2641,16 +2291,7 @@ describe("tool-server surface", () => {
       );
     const tool = new Surface({
       adapter,
-      config: testConfig({
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [channelId],
-            allowedGuildIds: [],
-            botName: "lilac",
-          },
-        },
-      }),
+      config: discordConfig([channelId]),
     });
 
     const result = await tool.callResult("surface.messages.send", {
@@ -2672,16 +2313,7 @@ describe("tool-server surface", () => {
   });
 
   it("returns the GitHub adapter's stable unsupported participant output", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = testConfig({});
 
     const adapter = new FakeAdapter([], {});
     const tool = new Surface({ adapter, config: cfg });
@@ -2724,16 +2356,7 @@ describe("tool-server surface", () => {
   });
 
   it("marks github surface send comments as agent-authored", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = testConfig({});
 
     const calls: Array<Parameters<GithubSurfaceApi["createIssueComment"]>[0]> = [];
     const githubApi: GithubSurfaceApi = {
@@ -2910,16 +2533,7 @@ describe("tool-server surface", () => {
   });
 
   it("defaults github sessionId/messageId from requestId", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = testConfig({});
 
     const calls: Array<{ owner: string; repo: string; commentId: number }> = [];
 
@@ -2972,16 +2586,7 @@ describe("tool-server surface", () => {
   });
 
   it("reads github issue body when messageId matches issue number", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = testConfig({});
 
     const githubApi: GithubSurfaceApi = {
       getIssue: async () => ({
@@ -3029,16 +2634,7 @@ describe("tool-server surface", () => {
   });
 
   it("maps github reaction emoji to content on add", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = testConfig({});
 
     const calls: Array<{ owner: string; repo: string; commentId: number; content: string }> = [];
 
@@ -3088,16 +2684,7 @@ describe("tool-server surface", () => {
   });
 
   it("removes only bot-owned github reactions", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = testConfig({});
 
     const deleted: number[] = [];
 
@@ -3143,16 +2730,7 @@ describe("tool-server surface", () => {
   });
 
   it("removes only preferred outbound actor reactions when available", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = testConfig({});
 
     const deleted: number[] = [];
 
@@ -3199,16 +2777,7 @@ describe("tool-server surface", () => {
   });
 
   it("fails safely when outbound actor login cannot be resolved for github reaction removal", async () => {
-    const cfg = testConfig({
-      surface: {
-        discord: {
-          tokenEnv: "DISCORD_TOKEN",
-          allowedChannelIds: [],
-          allowedGuildIds: [],
-          botName: "lilac",
-        },
-      },
-    });
+    const cfg = testConfig({});
 
     let deleteCalls = 0;
 
@@ -3324,16 +2893,7 @@ describe("Discord projection parity", () => {
         },
       };
       const adapter = new FakeAdapter([], { [channelId]: [message] });
-      const cfg = testConfig({
-        surface: {
-          discord: {
-            tokenEnv: "DISCORD_TOKEN",
-            allowedChannelIds: [channelId],
-            allowedGuildIds: [],
-            botName: "lilac",
-          },
-        },
-      });
+      const cfg = discordConfig([channelId]);
       const tool = new Surface({ adapter, config: cfg });
       const listed = (await tool.call("surface.messages.list", {
         client: "discord",
@@ -3399,9 +2959,7 @@ it("limits restricted message edits and deletes to the bot's messages", async ()
   const adapter = new FakeAdapter([], { [channelId]: messages });
   const tool = new Surface({
     adapter,
-    config: testConfig({
-      surface: { discord: { botName: "lilac", allowedChannelIds: [channelId] } },
-    }),
+    config: discordConfig([channelId]),
   });
   for (const callable of ["surface.messages.edit", "surface.messages.delete"]) {
     const input = {
