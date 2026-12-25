@@ -900,7 +900,6 @@ export class WorkflowEngine {
           callSites: compiled.callSites,
           args: run.args,
           signal,
-          reportFatalPanic: this.input.reportFatalError,
           onCall: async (call) =>
             await this.handleCall(run.runId, revision, call, semaphore, signal),
         }),

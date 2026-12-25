@@ -100,9 +100,6 @@ function controlledRuntime(
     immediateSleep?: boolean;
     controlledSleep?: boolean;
     stdinEndFailure?: Error;
-    sigtermFailure?: Error;
-    sigkillFailure?: Error;
-    sleepFailure?: Error;
   } = {},
 ) {
   let spawnCount = 0;
@@ -160,23 +157,17 @@ function controlledRuntime(
           killSignals.push(signal);
           if (signal === "SIGTERM") sigtermSent.resolve();
           else sigkillSent.resolve();
-          const failure = signal === "SIGTERM" ? input.sigtermFailure : input.sigkillFailure;
-          if (failure) throw failure;
           if ((signal === "SIGKILL" && !input.refuseSigkill) || input.exitOnSigterm) {
             exit(signal === "SIGKILL" ? 137 : 143);
           }
         },
       };
     },
-    sleep: input.sleepFailure
-      ? async () => {
-          throw input.sleepFailure;
-        }
-      : input.controlledSleep
-        ? () => new Promise<void>((resolve) => sleepResolvers.push(resolve))
-        : input.immediateSleep
-          ? async () => {}
-          : Bun.sleep,
+    sleep: input.controlledSleep
+      ? () => new Promise<void>((resolve) => sleepResolvers.push(resolve))
+      : input.immediateSleep
+        ? async () => {}
+        : Bun.sleep,
   };
   return {
     runtime,
@@ -473,10 +464,10 @@ describe("workflow sandbox cancellation", () => {
     expect(fake.killSignals).toEqual(["SIGTERM", "SIGKILL"]);
   });
 
-  it("captures stdin close failure and still signals the child", async () => {
+  it("signals the child although it has already closed its stdin", async () => {
     const fake = controlledRuntime({
       exitOnSigterm: true,
-      stdinEndFailure: new Error("stdin close failed"),
+      stdinEndFailure: new Error("EPIPE: broken pipe, write"),
     });
     const sandbox = startWorkflowSandbox({
       source: "while (true) {}",
@@ -485,19 +476,13 @@ describe("workflow sandbox cancellation", () => {
       runtimeProbes: fake.runtime,
     });
 
-    const cancelled = await sandbox.cancel();
-    expect(cancelled.status).toBe("error");
-    if (cancelled.status === "error")
-      expect(cancelled.error.message).toContain("stdin close failed");
+    await expect(sandbox.cancel()).resolves.toMatchObject({ status: "ok" });
     expect(fake.killSignals).toEqual(["SIGTERM"]);
-    await sandbox.result;
+    await expect(sandboxResult(sandbox)).rejects.toThrow("cancelled");
   });
 
-  it("captures signal and deadline failures while continuing forced cleanup", async () => {
-    const fake = controlledRuntime({
-      sigtermFailure: new Error("SIGTERM failed"),
-      sleepFailure: new Error("deadline failed"),
-    });
+  it("reports a child that survives SIGKILL", async () => {
+    const fake = controlledRuntime({ refuseSigkill: true, immediateSleep: true });
     const sandbox = startWorkflowSandbox({
       source: "while (true) {}",
       args: {},
@@ -506,30 +491,9 @@ describe("workflow sandbox cancellation", () => {
     });
 
     const cancelled = await sandbox.cancel();
-    expect(cancelled.status).toBe("error");
-    if (cancelled.status === "error") {
-      expect(cancelled.error.message).toContain("SIGTERM failed");
-      expect(cancelled.error.message).toContain("deadline failed");
-    }
-    expect(fake.killSignals).toEqual(["SIGTERM", "SIGKILL"]);
-    await sandbox.result;
-  });
-
-  it("preserves cleanup Panic after attempting the remaining termination steps", async () => {
-    const panic = new Panic({ message: "stdin cleanup defect" });
-    const fake = controlledRuntime({ stdinEndFailure: panic, immediateSleep: true });
-    const sandbox = startWorkflowSandbox({
-      source: "while (true) {}",
-      args: {},
-      onCall: async () => null,
-      runtimeProbes: fake.runtime,
-    });
-
-    const outcomes = Promise.allSettled([sandbox.cancel(), sandbox.result]);
-    const [cancelled, result] = await outcomes;
-    expect(cancelled).toEqual({ status: "rejected", reason: panic });
-    expect(fake.killSignals).toEqual(["SIGTERM", "SIGKILL"]);
-    expect(result).toEqual({ status: "rejected", reason: panic });
+    expect(cancelled.isErr() && cancelled.error.message).toContain("did not exit within 3000ms");
+    await expect(sandboxResult(sandbox)).rejects.toThrow("did not exit within 3000ms");
+    fake.exit(137);
   });
 
   it("cancels a busy child from an AbortSignal", async () => {
