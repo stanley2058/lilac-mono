@@ -66,6 +66,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "createCoreToolPluginManager.adaptPluginResultToHost.err.<callback>",
     "signal",
   ],
+  ["apps/core/src/runtime/config-schemas.ts", "publishConfigSchemas", "signal"],
   ["apps/core/src/runtime/core-config-watch.ts", "captureCoreConfigWatchRead", "signal"],
   [
     "apps/core/src/runtime/core-event-bus.ts",
@@ -158,11 +159,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   [
     "packages/mcp/src/credential-file.ts",
     "writeMcpOAuthCredentialFileAtomic.err.<callback>",
-    "signal",
-  ],
-  [
-    "packages/mcp/src/credential-file.ts",
-    "writeMcpOAuthCredentialFileAtomicResult.ok.<callback>.finish",
     "signal",
   ],
   [
@@ -615,7 +611,6 @@ export const PRECISE_EXCEPTION_IDENTITIES: Readonly<
     ["codex-oauth.ts", "startCodexOAuthLogin.runExchangeResult", "signal"],
     ["codex-oauth.ts", "startCodexOAuthLogin", "signal"],
     ["codex-oauth.ts", "writeCodexTokens", "signal"],
-    ["codex-oauth.ts", "writeSecretFileResult", "signal"],
     ["core-config.ts", "decodeCoreConfigYaml", "signal"],
     ["core-config.ts", "getCoreConfig", "signal"],
     ["core-config.ts", "parseCoreConfig", "signal"],

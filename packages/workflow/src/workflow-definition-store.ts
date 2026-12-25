@@ -3,6 +3,7 @@ import path from "node:path";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import { errorCode, isPanic, opaqueErrorMessage } from "@stanley2058/lilac-utils";
+import { writeFileAtomic } from "@stanley2058/lilac-utils/atomic-file";
 
 import { projectRuntimeError } from "@stanley2058/lilac-utils/runtime-error-format";
 import {
@@ -237,26 +238,13 @@ async function commitDefinitionSource(input: {
   const expected = await checkExpectedSource(input);
   if (expected.isErr()) return Result.err(expected.error);
 
-  const tempPath = path.join(input.root, `.${input.name}.${crypto.randomUUID()}.tmp`);
-  const [written] = await Promise.allSettled([
-    (async () => {
-      const handle = await fs.open(tempPath, "wx", input.mode);
-      await handle
-        .writeFile(input.source, "utf8")
-        .then(() => handle.sync())
-        .finally(() => handle.close());
-      await fs.rename(tempPath, input.candidate);
-      if (input.mode === 0o600) await fs.chmod(input.candidate, input.mode);
-    })(),
-  ]);
-  if (written.status === "rejected") {
-    await fs.rm(tempPath, { force: true });
-    if (isPanic(written.reason)) preserveToolPanic(written.reason);
+  const written = await writeFileAtomic(input.candidate, input.source, {
+    mode: input.mode,
+    ignoreUmask: input.mode === 0o600,
+  });
+  if (written.isErr()) {
     return Result.err(
-      storeFailure(
-        "save",
-        `Could not commit workflow ${input.name}: ${opaqueErrorMessage(written.reason, "opaque save failure")}`,
-      ),
+      storeFailure("save", `Could not commit workflow ${input.name}: ${written.error.message}`),
     );
   }
 

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -84,6 +84,20 @@ describe("config file patching", () => {
     });
     expect(errorOf(result)).toStartWith("invalid:");
     expect(errorOf(result)).toContain("port");
+    expect(await fs.readFile(path.join(dataDir, "core-config.yaml"), "utf8")).toBe(CORE);
+  });
+
+  it("names the step that failed when the file cannot be written", async () => {
+    const { files, dataDir } = await fixture();
+    using _fault = spyOn(fs, "rename").mockImplementationOnce(async (from, to) => {
+      await fs.rm(from);
+      await fs.rename(from, to);
+    });
+    const result = await files.patch({
+      kind: "core",
+      operations: [{ op: "set", path: ["agent", "subagents", "maxDepth"], value: 2 }],
+    });
+    expect(errorOf(result)).toBe("io: Cannot replace configuration");
     expect(await fs.readFile(path.join(dataDir, "core-config.yaml"), "utf8")).toBe(CORE);
   });
 

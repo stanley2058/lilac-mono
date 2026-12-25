@@ -1,7 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
+import { writeFileAtomic, type AtomicFileWriteStep } from "@stanley2058/lilac-utils/atomic-file";
 import {
   commonConfigLines,
   applyConfigPatch,
@@ -328,40 +329,17 @@ export class ConfigFiles {
   }
 }
 
+const WRITE_FAILURE_MESSAGES: Readonly<Record<AtomicFileWriteStep, string>> = {
+  create: "Cannot create temporary configuration",
+  write: "Cannot write temporary configuration",
+  close: "Cannot close temporary configuration",
+  replace: "Cannot replace configuration",
+  remove: "Cannot remove temporary configuration",
+};
+
 async function writeAtomic(file: string, text: string): Promise<ResultType<void, ConfigFileError>> {
-  const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-  const written = await Result.gen(async function* () {
-    const handle = yield* Result.await(
-      Result.tryPromise({
-        try: () => fs.open(temporary, "wx", 0o600),
-        catch: () => failure("io", "Cannot create temporary configuration"),
-      }),
-    );
-    const content = await Result.tryPromise({
-      try: async () => {
-        await handle.writeFile(text, "utf8");
-        await handle.sync();
-      },
-      catch: () => failure("io", "Cannot write temporary configuration"),
-    });
-    const closed = await Result.tryPromise({
-      try: () => handle.close(),
-      catch: () => failure("io", "Cannot close temporary configuration"),
-    });
-    yield* Result.all([content, closed]);
-    yield* Result.await(
-      Result.tryPromise({
-        try: () => fs.rename(temporary, file),
-        catch: () => failure("io", "Cannot replace configuration"),
-      }),
-    );
-    return Result.ok();
-  });
-  const cleanup = await Result.tryPromise({
-    try: () => fs.rm(temporary, { force: true }),
-    catch: () => failure("io", "Cannot remove temporary configuration"),
-  });
-  return Result.all([written, cleanup]).map(() => undefined);
+  const written = await writeFileAtomic(file, text, { mode: 0o600 });
+  return written.mapError(({ step }) => failure("io", WRITE_FAILURE_MESSAGES[step]));
 }
 
 type DiffLine = { readonly mark: " " | "-" | "+"; readonly text: string };

@@ -4,11 +4,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { Panic } from "better-result";
-
 import {
   clearCodexTokensResult,
-  CodexTokensWriteAndCleanupFailed,
   codexTokensCodecCases,
   decodeCodexTokens,
   exchangeCodeForTokensResult,
@@ -19,13 +16,12 @@ import {
   startCodexOAuthLogin,
   writeCodexTokens,
   writeCodexTokensResult,
-  writeSecretFileResult,
-  type CodexSecretFileOperations,
   type CodexOAuthFetch,
   type CodexOAuthTokens,
 } from "../codex-oauth";
 import { createLogger } from "../logging";
 import { formatTaggedErrorForLog } from "../tagged-error-log";
+import { closeFault, replacedDirectoryFault } from "./helpers/file-write-fault";
 
 function jwt(claims: Record<string, unknown>): string {
   return `header.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature`;
@@ -61,26 +57,6 @@ function deferred<T>(): {
     resolve = done;
   });
   return { promise, resolve };
-}
-
-function secretFileOperations(
-  overrides: Partial<CodexSecretFileOperations> = {},
-): CodexSecretFileOperations {
-  const handle = {
-    writeFile: async () => {},
-    sync: async () => {},
-    close: async () => {},
-  };
-  return {
-    ensureDirectory: async () => {},
-    openTemporaryFile: async () => handle,
-    openDirectory: async () => handle,
-    rename: async () => {},
-    chmod: async () => {},
-    unlink: async () => {},
-    syncDirectory: false,
-    ...overrides,
-  };
 }
 
 describe("Codex OAuth login", () => {
@@ -159,152 +135,41 @@ describe("Codex OAuth login", () => {
   });
 
   it("reports cleanup-only and combined secret write failures with exact causes", async () => {
-    const writeFailure = new Error("write failed");
-    const closeFailure = new Error("close failed");
-    const unlinkFailure = new Error("unlink failed");
-    let unlinkAttempts = 0;
-
-    const cleanupOnly = await writeSecretFileResult(
-      "/secret/codex.json",
-      "{}\n",
-      secretFileOperations({
-        openTemporaryFile: async () => ({
-          writeFile: async () => {},
-          sync: async () => {},
-          close: async () => {
-            throw closeFailure;
-          },
-        }),
-        unlink: async () => {
-          unlinkAttempts += 1;
+    const root = await mkdtemp(path.join(tmpdir(), "codex-oauth-cleanup-"));
+    const directory = path.join(root, "secret");
+    const storagePath = path.join(directory, "codex.json");
+    const tokens: CodexOAuthTokens = {
+      type: "oauth",
+      access: "access",
+      refresh: "refresh",
+      expires: 1,
+    };
+    try {
+      using _close = closeFault();
+      const cleanupOnly = await writeCodexTokensResult(tokens, storagePath);
+      expect(cleanupOnly).toMatchObject({
+        error: {
+          _tag: "CodexTokensCleanupFailed",
+          causes: [expect.objectContaining({ code: "EBADF" })],
         },
-      }),
-    );
-    expect(cleanupOnly.status).toBe("error");
-    if (cleanupOnly.status === "error") {
-      expect(cleanupOnly.error._tag).toBe("CodexTokensCleanupFailed");
-      if (cleanupOnly.error._tag === "CodexTokensCleanupFailed") {
-        expect(cleanupOnly.error.causes).toEqual([closeFailure]);
-      }
-    }
+      });
+      expect(await readdir(directory)).toEqual([]);
 
-    const combined = await writeSecretFileResult(
-      "/secret/codex.json",
-      "{}\n",
-      secretFileOperations({
-        openTemporaryFile: async () => ({
-          writeFile: async () => {
-            throw writeFailure;
-          },
-          sync: async () => {},
-          close: async () => {
-            throw closeFailure;
-          },
-        }),
-        unlink: async () => {
-          unlinkAttempts += 1;
-          throw unlinkFailure;
+      using _replaced = replacedDirectoryFault(directory);
+      const combined = await writeCodexTokensResult(tokens, storagePath);
+      expect(combined).toMatchObject({
+        error: {
+          _tag: "CodexTokensWriteAndCleanupFailed",
+          writeError: { cause: { code: "ENOTDIR" } },
+          cleanupError: { causes: [expect.any(Error)] },
         },
-      }),
-    );
-    expect(combined.status).toBe("error");
-    if (combined.status === "error") {
-      expect(combined.error._tag).toBe("CodexTokensWriteAndCleanupFailed");
-      if (combined.error._tag === "CodexTokensWriteAndCleanupFailed") {
-        expect(combined.error.writeError.cause).toBe(writeFailure);
-        expect(combined.error.cleanupError.causes).toEqual([closeFailure, unlinkFailure]);
-      }
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
-    expect(unlinkAttempts).toBe(2);
   });
 
-  it("attempts every cleanup before rethrowing an exact Panic", async () => {
-    const panic = new Panic({ message: "write invariant" });
-    const cleanupAttempts: string[] = [];
-    let caught: unknown;
-    try {
-      await writeSecretFileResult(
-        "/secret/codex.json",
-        "{}\n",
-        secretFileOperations({
-          openTemporaryFile: async () => ({
-            writeFile: async () => {
-              throw panic;
-            },
-            sync: async () => {},
-            close: async () => {
-              cleanupAttempts.push("close");
-            },
-          }),
-          unlink: async () => {
-            cleanupAttempts.push("unlink");
-          },
-        }),
-      );
-    } catch (cause) {
-      caught = cause;
-    }
-    expect(caught).toBe(panic);
-    expect(cleanupAttempts).toEqual(["close", "unlink"]);
-
-    const cleanupPanic = new Panic({ message: "cleanup invariant" });
-    const laterCleanupAttempts: string[] = [];
-    caught = undefined;
-    try {
-      await writeSecretFileResult(
-        "/secret/codex.json",
-        "{}\n",
-        secretFileOperations({
-          openTemporaryFile: async () => ({
-            writeFile: async () => {},
-            sync: async () => {},
-            close: async () => {
-              throw cleanupPanic;
-            },
-          }),
-          unlink: async () => {
-            laterCleanupAttempts.push("unlink");
-          },
-        }),
-      );
-    } catch (cause) {
-      caught = cause;
-    }
-    expect(caught).toBe(cleanupPanic);
-    expect(laterCleanupAttempts).toEqual(["unlink"]);
-  });
-
-  it("keeps every write, cleanup and request failure cause", async () => {
-    const writeFailure = new Error("write failed");
-    const closeFailure = new Error("close failed");
-    const unlinkFailure = new Error("unlink failed");
-    let caught: unknown;
-    try {
-      await writeCodexTokens(
-        { type: "oauth", access: "access", refresh: "refresh", expires: 1 },
-        "/secret/codex.json",
-        secretFileOperations({
-          openTemporaryFile: async () => ({
-            writeFile: async () => {
-              throw writeFailure;
-            },
-            sync: async () => {},
-            close: async () => {
-              throw closeFailure;
-            },
-          }),
-          unlink: async () => {
-            throw unlinkFailure;
-          },
-        }),
-      );
-    } catch (cause) {
-      caught = cause;
-    }
-    if (!CodexTokensWriteAndCleanupFailed.is(caught)) throw caught;
-    expect(caught.writeError.cause).toBe(writeFailure);
-    expect(caught.cleanupError.causes).toEqual([closeFailure, unlinkFailure]);
-
+  it("keeps the token exchange request failure cause", async () => {
     const requestFailure = new Error("request failed");
     const exchanged = await exchangeCodeForTokensResult({
       code: "code",

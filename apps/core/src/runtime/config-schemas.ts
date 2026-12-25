@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { writeFileAtomic } from "@stanley2058/lilac-utils/atomic-file";
 import coreSchema from "../generated/config-schemas/core-config.schema.json";
 import mcpSchema from "../generated/config-schemas/mcp-config.schema.json";
 
@@ -17,11 +17,7 @@ export async function publishConfigSchemas(dataDir: string): Promise<void> {
     const current = Bun.file(destination);
     if ((await current.exists()) && (await current.text()) === content) continue;
 
-    const temporary = path.join(directory, `.${name}.${randomUUID()}.tmp`);
-    await using _cleanup = {
-      [Symbol.asyncDispose]: () => fs.rm(temporary, { force: true }),
-    };
-    await fs.writeFile(temporary, content, { flag: "wx", mode: 0o644 });
-    await fs.rename(temporary, destination);
+    const written = await writeFileAtomic(destination, content, { mode: 0o644 });
+    if (written.isErr()) throw written.error;
   }
 }

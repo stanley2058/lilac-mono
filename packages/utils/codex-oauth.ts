@@ -1,4 +1,3 @@
-import { chmod, mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import { Result, TaggedError, type Result as ResultType } from "better-result";
@@ -11,13 +10,13 @@ import {
   shareOAuthRefresh,
   waitForOAuthRefresh,
 } from "./oauth-refresh";
+import { writeFileAtomic, type AtomicFileWriteFailed } from "./atomic-file";
 import { env } from "./env";
 import type { DecodedPersistedValue } from "./persistence";
 import {
   capturePromiseResult,
   captureResultOutcome,
   isPanic,
-  opaqueErrorMessage,
   settlePromiseResult,
   settleSyncResult,
 } from "./runtime-utils";
@@ -300,130 +299,46 @@ export function extractAccountId(tokens: {
   return undefined;
 }
 
-async function ensureSecretDir(storagePath: string): Promise<void> {
-  const directory = path.dirname(storagePath);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") await chmod(directory, 0o700);
-}
-
-type CodexSecretFileHandle = Pick<FileHandle, "close" | "sync" | "writeFile">;
-
-export type CodexSecretFileOperations = {
-  readonly ensureDirectory: (storagePath: string) => Promise<void>;
-  readonly openTemporaryFile: (temporaryPath: string) => Promise<CodexSecretFileHandle>;
-  readonly openDirectory: (directoryPath: string) => Promise<CodexSecretFileHandle>;
-  readonly rename: (temporaryPath: string, storagePath: string) => Promise<void>;
-  readonly chmod: (storagePath: string, mode: number) => Promise<void>;
-  readonly unlink: (temporaryPath: string) => Promise<void>;
-  readonly syncDirectory: boolean;
-};
-
-const CODEX_SECRET_FILE_OPERATIONS: CodexSecretFileOperations = {
-  ensureDirectory: ensureSecretDir,
-  openTemporaryFile: (temporaryPath) => open(temporaryPath, "wx", 0o600),
-  openDirectory: (directoryPath) => open(directoryPath, "r"),
-  rename,
-  chmod,
-  unlink,
-  syncDirectory: process.platform !== "win32",
-};
-
-export async function writeSecretFileResult(
+async function writeSecretFileResult(
   storagePath: string,
   contents: string,
-  operations: CodexSecretFileOperations = CODEX_SECRET_FILE_OPERATIONS,
 ): Promise<
   ResultType<
     void,
     CodexTokensWriteFailed | CodexTokensCleanupFailed | CodexTokensWriteAndCleanupFailed
   >
 > {
-  const directory = path.dirname(storagePath);
-  const temporaryPath = path.join(
-    directory,
-    `.${path.basename(storagePath)}.${crypto.randomUUID()}.tmp`,
-  );
-  let handle: CodexSecretFileHandle | undefined;
-  let directoryHandle: CodexSecretFileHandle | undefined;
-  let needsCleanup = false;
-  let writeFailed = false;
-  let writeCause: unknown;
-  const cleanupCauses: unknown[] = [];
-
-  const written = await settlePromiseResult(async () => {
-    await operations.ensureDirectory(storagePath);
-    handle = await operations.openTemporaryFile(temporaryPath);
-    needsCleanup = true;
-    await handle.writeFile(contents, "utf8");
-    await handle.sync();
+  const written = await writeFileAtomic(storagePath, contents, {
+    mode: 0o600,
+    ignoreUmask: true,
+    privateDirectory: true,
+    syncDirectory: process.platform !== "win32",
   });
-  if (written.kind !== "value") {
-    writeFailed = true;
-    writeCause = written.kind === "panic" ? written.panic : written.restoreCause();
-  }
+  return written.mapError((failure) => secretFileWriteError(storagePath, failure));
+}
 
-  if (handle) {
-    const closed = await settlePromiseResult(() => handle!.close());
-    if (closed.kind !== "value")
-      cleanupCauses.push(closed.kind === "panic" ? closed.panic : closed.restoreCause());
-    handle = undefined;
-  }
-
-  if (!writeFailed && cleanupCauses.length === 0) {
-    const committed = await settlePromiseResult(async () => {
-      if (operations.syncDirectory) directoryHandle = await operations.openDirectory(directory);
-      await operations.rename(temporaryPath, storagePath);
-      needsCleanup = false;
-      if (process.platform !== "win32") await operations.chmod(storagePath, 0o600);
-      await directoryHandle?.sync();
-    });
-    if (committed.kind !== "value") {
-      writeFailed = true;
-      writeCause = committed.kind === "panic" ? committed.panic : committed.restoreCause();
-    }
-  }
-
-  if (directoryHandle) {
-    const closed = await settlePromiseResult(() => directoryHandle!.close());
-    if (closed.kind !== "value")
-      cleanupCauses.push(closed.kind === "panic" ? closed.panic : closed.restoreCause());
-  }
-  if (needsCleanup) {
-    const unlinked = await settlePromiseResult(() => operations.unlink(temporaryPath));
-    if (unlinked.kind !== "value")
-      cleanupCauses.push(unlinked.kind === "panic" ? unlinked.panic : unlinked.restoreCause());
-  }
-
-  if (isPanic(writeCause)) throw writeCause;
-  const cleanupPanic = cleanupCauses.find(isPanic);
-  if (cleanupPanic) throw cleanupPanic;
-
-  const cleanupError =
-    cleanupCauses.length > 0
-      ? new CodexTokensCleanupFailed({
-          storagePath,
-          causes: cleanupCauses,
-          message: `Failed to clean up resources after writing Codex OAuth tokens to '${storagePath}'`,
-        })
-      : undefined;
-  if (writeFailed) {
-    const writeError = new CodexTokensWriteFailed({
-      storagePath,
-      cause: writeCause,
-      message: `Failed to write Codex OAuth tokens to '${storagePath}': ${opaqueErrorMessage(writeCause, "Unknown write failure")}`,
-    });
-    return cleanupError
-      ? Result.err(
-          new CodexTokensWriteAndCleanupFailed({
-            storagePath,
-            writeError,
-            cleanupError,
-            message: `Failed to write Codex OAuth tokens to '${storagePath}' and clean up resources`,
-          }),
-        )
-      : Result.err(writeError);
-  }
-  return cleanupError ? Result.err(cleanupError) : Result.ok(undefined);
+function secretFileWriteError(
+  storagePath: string,
+  { writeError: cause, cleanupErrors }: AtomicFileWriteFailed,
+): CodexTokensWriteFailed | CodexTokensCleanupFailed | CodexTokensWriteAndCleanupFailed {
+  const cleanupError = new CodexTokensCleanupFailed({
+    storagePath,
+    causes: cleanupErrors,
+    message: `Failed to clean up resources after writing Codex OAuth tokens to '${storagePath}'`,
+  });
+  if (!cause) return cleanupError;
+  const writeError = new CodexTokensWriteFailed({
+    storagePath,
+    cause,
+    message: `Failed to write Codex OAuth tokens to '${storagePath}': ${cause.message}`,
+  });
+  if (cleanupErrors.length === 0) return writeError;
+  return new CodexTokensWriteAndCleanupFailed({
+    storagePath,
+    writeError,
+    cleanupError,
+    message: `Failed to write Codex OAuth tokens to '${storagePath}' and clean up resources`,
+  });
 }
 
 export async function readCodexTokensResult(
@@ -508,23 +423,21 @@ export async function saveRotatedCodexTokens(
   const latest = await readCodexTokens();
   if (latest?.refresh !== expected.refresh || latest.access !== expected.access)
     return Result.ok(latest);
-  const saved = await writeValidatedCodexTokens(next, STORAGE_PATH, CODEX_SECRET_FILE_OPERATIONS);
+  const saved = await writeValidatedCodexTokens(next, STORAGE_PATH);
   return saved.map(() => next);
 }
 
 export async function writeCodexTokensResult(
   tokens: CodexOAuthTokens,
   storagePath: string = STORAGE_PATH,
-  operations: CodexSecretFileOperations = CODEX_SECRET_FILE_OPERATIONS,
 ): Promise<CodexWriteResult> {
   using lock = await lockCodexTokenStore();
-  return await writeValidatedCodexTokens(tokens, storagePath, operations);
+  return await writeValidatedCodexTokens(tokens, storagePath);
 }
 
 async function writeValidatedCodexTokens(
   tokens: CodexOAuthTokens,
   storagePath: string,
-  operations: CodexSecretFileOperations,
 ): Promise<CodexWriteResult> {
   const validated = codexOAuthTokensSchema.safeParse(tokens);
   if (!validated.success) {
@@ -536,19 +449,14 @@ async function writeValidatedCodexTokens(
       }),
     );
   }
-  return writeSecretFileResult(
-    storagePath,
-    `${JSON.stringify(validated.data, null, 2)}\n`,
-    operations,
-  );
+  return writeSecretFileResult(storagePath, `${JSON.stringify(validated.data, null, 2)}\n`);
 }
 
 export async function writeCodexTokens(
   tokens: CodexOAuthTokens,
   storagePath: string = STORAGE_PATH,
-  operations: CodexSecretFileOperations = CODEX_SECRET_FILE_OPERATIONS,
 ): Promise<void> {
-  const result = await writeCodexTokensResult(tokens, storagePath, operations);
+  const result = await writeCodexTokensResult(tokens, storagePath);
   if (result.isErr()) throw result.error;
 }
 
