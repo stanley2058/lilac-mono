@@ -396,7 +396,8 @@ cache rows (which hold every display part) with their strict schemas, so those p
 the baseline exactly. Other oRPC results reach clients unvalidated; for them the gate allows added
 properties but fails on a removed, renamed or retyped field.
 It includes all exported protocol schemas and every oRPC output, including inline
-outputs and subscription yields. Cache envelopes mirror the TypeScript-only types
+outputs and subscription yields. Names with the same schema share one file, and
+`aliases.json` maps the other names to it. Cache envelopes mirror the TypeScript-only types
 in `packages/client/src/cache.ts`; update their test schema if those types change.
 Zod's JSON Schema export preserves structural constraints, but cannot represent
 custom refinements such as replay byte budgets. Existing Zod tests still own those.
