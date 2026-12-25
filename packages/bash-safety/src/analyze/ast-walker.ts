@@ -44,12 +44,8 @@ interface CwdState {
   cwd: string | null | undefined;
 }
 
-type ShellStdinSource =
-  | { readonly kind: "none" | "pipeline" | "dynamic" | "file" | "unknown" }
-  | { readonly kind: "static"; readonly payload: string };
-
-const NO_STDIN: ShellStdinSource = { kind: "none" };
-const UNINSPECTABLE_STDIN: ShellStdinSource = { kind: "pipeline" };
+/** What a command reads from stdin, or null when the script does not say. */
+type StdinText = string | null;
 
 interface WordValue {
   readonly text: string;
@@ -66,10 +62,10 @@ export function analyzeScript(
   script: ScriptNode,
   context: WalkContext,
   state: CwdState,
-  stdinSource: ShellStdinSource = NO_STDIN,
+  stdin: StdinText,
 ): AnalyzeResult | null {
   for (const statement of script.statements) {
-    const result = analyzeStatement(statement, context, state, stdinSource);
+    const result = analyzeStatement(statement, context, state, stdin);
     if (result) return result;
   }
   return null;
@@ -79,7 +75,7 @@ function analyzeStatement(
   statement: StatementNode,
   context: WalkContext,
   state: CwdState,
-  stdinSource: ShellStdinSource = NO_STDIN,
+  stdin: StdinText,
 ): AnalyzeResult | null {
   const segment = statement.sourceText?.trim() || `line ${statement.line ?? "unknown"}`;
   let branches: CwdBranch[] = [{ cwd: state.cwd, status: "success" }];
@@ -100,7 +96,7 @@ function analyzeStatement(
       }
 
       const pipelineState: CwdState = { cwd: branch.cwd };
-      const result = analyzePipeline(pipeline, context, pipelineState, segment, stdinSource);
+      const result = analyzePipeline(pipeline, context, pipelineState, segment, stdin);
       if (result) return result;
 
       const knownStatus = staticallyKnownPipelineStatus(pipeline);
@@ -172,7 +168,7 @@ function analyzePipeline(
   context: WalkContext,
   state: CwdState,
   segment: string,
-  inheritedStdin: ShellStdinSource = NO_STDIN,
+  inheritedStdin: StdinText,
 ): AnalyzeResult | null {
   if (pipeline.commands.length === 1) {
     const command = pipeline.commands[0];
@@ -188,7 +184,7 @@ function analyzePipeline(
       context,
       pipelineState,
       segment,
-      i === 0 ? inheritedStdin : UNINSPECTABLE_STDIN,
+      i === 0 ? inheritedStdin : null,
     );
     if (result) return result;
   }
@@ -200,140 +196,59 @@ function analyzeCommandNode(
   context: WalkContext,
   state: CwdState,
   segment: string,
-  stdinSource: ShellStdinSource = NO_STDIN,
+  inheritedStdin: StdinText,
 ): AnalyzeResult | null {
+  if (command.type === "SimpleCommand") {
+    return analyzeSimpleCommand(command, context, state, segment, inheritedStdin);
+  }
+  const resolved = resolveRedirections(
+    command.redirections,
+    inheritedStdin,
+    context,
+    state,
+    segment,
+  );
+  if ("blocked" in resolved) return resolved.blocked;
+  const { stdin } = resolved;
+
   switch (command.type) {
-    case "SimpleCommand":
-      return analyzeSimpleCommand(command, context, state, segment, stdinSource);
     case "If":
-      return analyzeIf(
-        command,
-        context,
-        state,
-        segment,
-        resolveCompoundStdin(command.redirections, stdinSource, context, state, segment),
+      return analyzeIf(command, context, state, stdin);
+    case "For":
+      return (
+        analyzeWords(command.words ?? [], context, state, segment, stdin) ??
+        analyzeLoopBody(command.body, context, state, stdin)
       );
-    case "For": {
-      const compoundStdin = resolveCompoundStdin(
-        command.redirections,
-        stdinSource,
-        context,
-        state,
-        segment,
-      );
-      if ("blocked" in compoundStdin) return compoundStdin.blocked;
-      if (command.words) {
-        const result = analyzeWords(command.words, context, state, segment, compoundStdin.source);
-        if (result) return result;
-      }
-      const result = analyzeLoopBody(command.body, context, state, compoundStdin.source);
-      if (result) return result;
-      return null;
-    }
     case "CStyleFor": {
-      const compoundStdin = resolveCompoundStdin(
-        command.redirections,
-        stdinSource,
-        context,
-        state,
-        segment,
-      );
-      if ("blocked" in compoundStdin) return compoundStdin.blocked;
       for (const expression of [command.init, command.condition, command.update]) {
         if (!expression) continue;
         const result = analyzeArithmeticExpression(expression, context, state, segment);
         if (result) return result;
       }
-      const result = analyzeLoopBody(command.body, context, state, compoundStdin.source);
-      if (result) return result;
-      return null;
+      return analyzeLoopBody(command.body, context, state, stdin);
     }
     case "While":
-    case "Until": {
-      const compoundStdin = resolveCompoundStdin(
-        command.redirections,
-        stdinSource,
-        context,
-        state,
-        segment,
-      );
-      if ("blocked" in compoundStdin) return compoundStdin.blocked;
-      const loopState: CwdState = { cwd: state.cwd };
-      let result = analyzeStatements(command.condition, context, loopState, compoundStdin.source);
-      if (result) return result;
-      result = analyzeStatements(command.body, context, loopState, compoundStdin.source);
-      if (result) return result;
-      if (loopState.cwd !== state.cwd) state.cwd = null;
-      return null;
-    }
+    case "Until":
+      return analyzeLoopBody([...command.condition, ...command.body], context, state, stdin);
     case "Case":
-      return analyzeCase(
-        command,
-        context,
-        state,
-        segment,
-        resolveCompoundStdin(command.redirections, stdinSource, context, state, segment),
-      );
-    case "Subshell": {
-      const compoundStdin = resolveCompoundStdin(
-        command.redirections,
-        stdinSource,
-        context,
-        state,
-        segment,
-      );
-      if ("blocked" in compoundStdin) return compoundStdin.blocked;
-      const subshellState: CwdState = { cwd: state.cwd };
-      const result = analyzeStatements(command.body, context, subshellState, compoundStdin.source);
-      if (result) return result;
-      return null;
-    }
-    case "Group": {
-      const compoundStdin = resolveCompoundStdin(
-        command.redirections,
-        stdinSource,
-        context,
-        state,
-        segment,
-      );
-      if ("blocked" in compoundStdin) return compoundStdin.blocked;
-      const result = analyzeStatements(command.body, context, state, compoundStdin.source);
-      if (result) return result;
-      return null;
-    }
-    case "FunctionDef": {
-      const currentStdin = resolveCompoundStdin(
-        command.redirections,
-        stdinSource,
-        context,
-        state,
-        segment,
-      );
-      if ("blocked" in currentStdin) return currentStdin.blocked;
-      return analyzeCommandNode(
-        command.body,
-        context,
-        { cwd: state.cwd },
-        segment,
-        currentStdin.source,
-      );
-    }
-    case "ArithmeticCommand": {
-      const result = analyzeArithmeticExpression(command.expression, context, state, segment);
-      if (result) return result;
-      return analyzeRedirections(command.redirections, context, state, segment, stdinSource);
-    }
-    case "ConditionalCommand": {
-      const result = analyzeConditionalExpression(
+      return analyzeCase(command, context, state, segment, stdin);
+    case "Subshell":
+      return analyzeStatements(command.body, context, { cwd: state.cwd }, stdin);
+    case "Group":
+      return analyzeStatements(command.body, context, state, stdin);
+    case "FunctionDef":
+      return analyzeCommandNode(command.body, context, { cwd: state.cwd }, segment, stdin);
+    case "ArithmeticCommand":
+      return analyzeArithmeticExpression(command.expression, context, state, segment);
+    case "ConditionalCommand":
+      // Substitutions in `[[ ]]` are not checked against the command's own here-string.
+      return analyzeConditionalExpression(
         command.expression,
         context,
         state,
         segment,
-        stdinSource,
+        inheritedStdin,
       );
-      if (result) return result;
-      return analyzeRedirections(command.redirections, context, state, segment, stdinSource);
-    }
     default:
       return null;
   }
@@ -344,12 +259,12 @@ function analyzeSimpleCommand(
   context: WalkContext,
   state: CwdState,
   segment: string,
-  stdinSource: ShellStdinSource,
+  stdin: StdinText,
 ): AnalyzeResult | null {
   const tokens: string[] = [];
   for (const assignment of command.assignments) {
     if (assignment.value) {
-      const analyzed = analyzeWord(assignment.value, context, state, segment, stdinSource);
+      const analyzed = analyzeWord(assignment.value, context, state, segment, stdin);
       if (analyzed.blocked) return analyzed.blocked;
       tokens.push(`${assignment.name}${assignment.append ? "+" : ""}=${analyzed.value.text}`);
     } else {
@@ -357,49 +272,30 @@ function analyzeSimpleCommand(
     }
 
     if (assignment.array) {
-      const result = analyzeWords(assignment.array, context, state, segment, stdinSource);
+      const result = analyzeWords(assignment.array, context, state, segment, stdin);
       if (result) return result;
     }
   }
 
   if (command.name) {
-    const analyzed = analyzeWord(command.name, context, state, segment, stdinSource);
+    const analyzed = analyzeWord(command.name, context, state, segment, stdin);
     if (analyzed.blocked) return analyzed.blocked;
     tokens.push(analyzed.value.text);
   }
 
   for (const arg of command.args) {
-    const analyzed = analyzeWord(arg, context, state, segment, stdinSource);
+    const analyzed = analyzeWord(arg, context, state, segment, stdin);
     if (analyzed.blocked) return analyzed.blocked;
     tokens.push(analyzed.value.text);
   }
 
-  const redirectionResult = analyzeRedirections(
-    command.redirections,
-    context,
-    state,
-    segment,
-    stdinSource,
-  );
-  if (redirectionResult) return redirectionResult;
+  const resolved = resolveRedirections(command.redirections, stdin, context, state, segment);
+  if ("blocked" in resolved) return resolved.blocked;
 
   const wrapperInfo = stripWrappersWithInfo(tokens);
   const commandCwd = resolveChildCwd(state.cwd, wrapperInfo.childCwd, wrapperInfo.childCwdUnknown);
   const shellTokens = unwrapExecutionWrappers(wrapperInfo.tokens);
-  const resolvedStdin = resolveStdinSource(
-    command.redirections,
-    stdinSource,
-    context,
-    state,
-    segment,
-  );
-  if ("blocked" in resolvedStdin) return resolvedStdin.blocked;
-  const shellStdinResult = analyzeShellStdin(
-    shellTokens,
-    resolvedStdin.source,
-    context,
-    commandCwd,
-  );
+  const shellStdinResult = analyzeShellStdin(shellTokens, resolved.stdin, context, commandCwd);
   if (shellStdinResult) return shellStdinResult;
 
   if (command.name) {
@@ -424,24 +320,21 @@ function analyzeIf(
   command: Extract<CommandNode, { type: "If" }>,
   context: WalkContext,
   state: CwdState,
-  segment: string,
-  stdinResolution: StdinResolution,
+  stdin: StdinText,
 ): AnalyzeResult | null {
-  if ("blocked" in stdinResolution) return stdinResolution.blocked;
-  const stdinSource = stdinResolution.source;
   const possibleCwds: Array<string | null | undefined> = [];
   for (const clause of command.clauses) {
     const branchState: CwdState = { cwd: state.cwd };
-    let result = analyzeStatements(clause.condition, context, branchState, stdinSource);
+    let result = analyzeStatements(clause.condition, context, branchState, stdin);
     if (result) return result;
-    result = analyzeStatements(clause.body, context, branchState, stdinSource);
+    result = analyzeStatements(clause.body, context, branchState, stdin);
     if (result) return result;
     possibleCwds.push(branchState.cwd);
   }
 
   if (command.elseBody) {
     const elseState: CwdState = { cwd: state.cwd };
-    const result = analyzeStatements(command.elseBody, context, elseState, stdinSource);
+    const result = analyzeStatements(command.elseBody, context, elseState, stdin);
     if (result) return result;
     possibleCwds.push(elseState.cwd);
   } else {
@@ -449,7 +342,7 @@ function analyzeIf(
   }
 
   state.cwd = commonCwd(possibleCwds);
-  return analyzeRedirections(command.redirections, context, state, segment);
+  return null;
 }
 
 function analyzeCase(
@@ -457,34 +350,32 @@ function analyzeCase(
   context: WalkContext,
   state: CwdState,
   segment: string,
-  stdinResolution: StdinResolution,
+  stdin: StdinText,
 ): AnalyzeResult | null {
-  if ("blocked" in stdinResolution) return stdinResolution.blocked;
-  const stdinSource = stdinResolution.source;
-  const word = analyzeWord(command.word, context, state, segment, stdinSource);
+  const word = analyzeWord(command.word, context, state, segment, stdin);
   if (word.blocked) return word.blocked;
 
   const possibleCwds: Array<string | null | undefined> = [state.cwd];
   for (const item of command.items) {
-    const patternResult = analyzeWords(item.patterns, context, state, segment, stdinSource);
+    const patternResult = analyzeWords(item.patterns, context, state, segment, stdin);
     if (patternResult) return patternResult;
     const itemState: CwdState = { cwd: state.cwd };
-    const result = analyzeStatements(item.body, context, itemState, stdinSource);
+    const result = analyzeStatements(item.body, context, itemState, stdin);
     if (result) return result;
     possibleCwds.push(itemState.cwd);
   }
   state.cwd = commonCwd(possibleCwds);
-  return analyzeRedirections(command.redirections, context, state, segment);
+  return null;
 }
 
 function analyzeLoopBody(
   body: readonly StatementNode[],
   context: WalkContext,
   state: CwdState,
-  stdinSource: ShellStdinSource,
+  stdin: StdinText,
 ): AnalyzeResult | null {
   const bodyState: CwdState = { cwd: state.cwd };
-  const result = analyzeStatements(body, context, bodyState, stdinSource);
+  const result = analyzeStatements(body, context, bodyState, stdin);
   if (result) return result;
   if (bodyState.cwd !== state.cwd) state.cwd = null;
   return null;
@@ -494,10 +385,10 @@ function analyzeStatements(
   statements: readonly StatementNode[],
   context: WalkContext,
   state: CwdState,
-  stdinSource: ShellStdinSource = NO_STDIN,
+  stdin: StdinText,
 ): AnalyzeResult | null {
   for (const statement of statements) {
-    const result = analyzeStatement(statement, context, state, stdinSource);
+    const result = analyzeStatement(statement, context, state, stdin);
     if (result) return result;
   }
   return null;
@@ -508,10 +399,10 @@ function analyzeWords(
   context: WalkContext,
   state: CwdState,
   segment: string,
-  stdinSource: ShellStdinSource = NO_STDIN,
+  stdin: StdinText,
 ): AnalyzeResult | null {
   for (const word of words) {
-    const analyzed = analyzeWord(word, context, state, segment, stdinSource);
+    const analyzed = analyzeWord(word, context, state, segment, stdin);
     if (analyzed.blocked) return analyzed.blocked;
   }
   return null;
@@ -522,12 +413,12 @@ function analyzeWord(
   context: WalkContext,
   state: CwdState,
   segment: string,
-  stdinSource: ShellStdinSource = NO_STDIN,
+  stdin: StdinText,
 ): WordAnalysis {
   const values: string[] = [];
   let dynamic = false;
   for (const part of word.parts) {
-    const analyzed = analyzeWordPart(part, context, state, segment, stdinSource);
+    const analyzed = analyzeWordPart(part, context, state, segment, stdin);
     if (analyzed.blocked) return analyzed;
     values.push(analyzed.value.text);
     dynamic ||= analyzed.value.dynamic;
@@ -540,7 +431,7 @@ function analyzeWordPart(
   context: WalkContext,
   state: CwdState,
   segment: string,
-  stdinSource: ShellStdinSource,
+  stdin: StdinText,
 ): WordAnalysis {
   switch (part.type) {
     case "Literal":
@@ -551,7 +442,7 @@ function analyzeWordPart(
       const values: string[] = [];
       let dynamic = false;
       for (const nestedPart of part.parts) {
-        const analyzed = analyzeWordPart(nestedPart, context, state, segment, stdinSource);
+        const analyzed = analyzeWordPart(nestedPart, context, state, segment, stdin);
         if (analyzed.blocked) return analyzed;
         values.push(analyzed.value.text);
         dynamic ||= analyzed.value.dynamic;
@@ -559,13 +450,7 @@ function analyzeWordPart(
       return { blocked: null, value: { text: values.join(""), dynamic } };
     }
     case "ParameterExpansion": {
-      const result = analyzeParameterOperation(
-        part.operation,
-        context,
-        state,
-        segment,
-        stdinSource,
-      );
+      const result = analyzeParameterOperation(part.operation, context, state, segment, stdin);
       if (result) return { blocked: result };
       if (part.operation === null && (part.parameter === "HOME" || part.parameter === "TMPDIR")) {
         return {
@@ -576,7 +461,7 @@ function analyzeWordPart(
       return dynamicWord();
     }
     case "CommandSubstitution": {
-      const result = analyzeNestedScript(part.body, context, state, segment, stdinSource);
+      const result = analyzeNestedScript(part.body, context, state, segment, stdin);
       return result ? { blocked: result } : dynamicWord();
     }
     case "ArithmeticExpansion": {
@@ -584,14 +469,14 @@ function analyzeWordPart(
       return result ? { blocked: result } : dynamicWord();
     }
     case "ProcessSubstitution": {
-      const result = analyzeNestedScript(part.body, context, state, segment, stdinSource);
+      const result = analyzeNestedScript(part.body, context, state, segment, stdin);
       return result ? { blocked: result } : staticWord("/dev/fd/__LILAC_PROCESS_SUBSTITUTION__");
     }
     case "BraceExpansion": {
       let hasGlob = false;
       for (const item of part.items) {
         if (item.type === "Word") {
-          const analyzed = analyzeWord(item.word, context, state, segment, stdinSource);
+          const analyzed = analyzeWord(item.word, context, state, segment, stdin);
           if (analyzed.blocked) return analyzed;
           hasGlob ||= analyzed.value.text.includes(GLOB_EXPANSION_MARKER);
         }
@@ -622,17 +507,17 @@ function analyzeParameterOperation(
   context: WalkContext,
   state: CwdState,
   segment: string,
-  stdinSource: ShellStdinSource,
+  stdin: StdinText,
 ): AnalyzeResult | null {
   if (!operation) return null;
   switch (operation.type) {
     case "DefaultValue":
     case "AssignDefault":
     case "UseAlternative":
-      return blockedFromWord(operation.word, context, state, segment, stdinSource);
+      return blockedFromWord(operation.word, context, state, segment, stdin);
     case "ErrorIfUnset":
       return operation.word
-        ? blockedFromWord(operation.word, context, state, segment, stdinSource)
+        ? blockedFromWord(operation.word, context, state, segment, stdin)
         : null;
     case "Substring": {
       let result = analyzeArithmeticExpression(operation.offset, context, state, segment);
@@ -643,23 +528,23 @@ function analyzeParameterOperation(
       return result;
     }
     case "PatternRemoval":
-      return blockedFromWord(operation.pattern, context, state, segment, stdinSource);
+      return blockedFromWord(operation.pattern, context, state, segment, stdin);
     case "PatternReplacement": {
-      const result = blockedFromWord(operation.pattern, context, state, segment, stdinSource);
+      const result = blockedFromWord(operation.pattern, context, state, segment, stdin);
       if (result) return result;
       return operation.replacement
-        ? blockedFromWord(operation.replacement, context, state, segment, stdinSource)
+        ? blockedFromWord(operation.replacement, context, state, segment, stdin)
         : null;
     }
     case "CaseModification":
       return operation.pattern
-        ? blockedFromWord(operation.pattern, context, state, segment, stdinSource)
+        ? blockedFromWord(operation.pattern, context, state, segment, stdin)
         : null;
     case "Transform":
       return null;
     case "Indirection":
       return operation.innerOp
-        ? analyzeParameterOperation(operation.innerOp, context, state, segment, stdinSource)
+        ? analyzeParameterOperation(operation.innerOp, context, state, segment, stdin)
         : null;
     case "Length":
     case "ArrayKeys":
@@ -678,9 +563,9 @@ function blockedFromWord(
   context: WalkContext,
   state: CwdState,
   segment: string,
-  stdinSource: ShellStdinSource,
+  stdin: StdinText,
 ): AnalyzeResult | null {
-  const result = analyzeWord(word, context, state, segment, stdinSource);
+  const result = analyzeWord(word, context, state, segment, stdin);
   return result.blocked;
 }
 
@@ -689,154 +574,74 @@ function analyzeNestedScript(
   context: WalkContext,
   state: CwdState,
   segment: string,
-  stdinSource: ShellStdinSource,
+  stdin: StdinText,
 ): AnalyzeResult | null {
   if (context.depth + 1 >= MAX_RECURSION_DEPTH) {
     return null;
   }
-  return analyzeScript(
-    script,
-    { ...context, depth: context.depth + 1 },
-    { cwd: state.cwd },
-    stdinSource,
-  );
-}
-
-function analyzeRedirections(
-  redirections: readonly RedirectionNode[],
-  context: WalkContext,
-  state: CwdState,
-  segment: string,
-  stdinSource: ShellStdinSource = NO_STDIN,
-): AnalyzeResult | null {
-  for (const redirection of redirections) {
-    if (redirection.target.type === "HereDoc") {
-      if (!redirection.target.quoted) {
-        const analyzed = analyzeWord(
-          redirection.target.content,
-          context,
-          state,
-          segment,
-          stdinSource,
-        );
-        if (analyzed.blocked) return analyzed.blocked;
-      }
-      continue;
-    }
-
-    const analyzed = analyzeWord(redirection.target, context, state, segment, stdinSource);
-    if (analyzed.blocked) return analyzed.blocked;
-
-    if (redirection.operator !== "<<<") {
-      const violation =
-        (OUTPUT_REDIRECTION_OPERATORS.has(redirection.operator)
-          ? analyzeGitMetadataOutputPath(analyzed.value.text, state.cwd)
-          : null) ??
-        analyzeSensitiveTokens([analyzed.value.text]) ??
-        analyzeProtectedPathTokens([analyzed.value.text], {
-          cwd: context.originalCwd,
-          effectiveCwd: state.cwd,
-          protectedPaths: context.options.protectedPaths,
-        });
-      if (violation) return { ...violation, segment };
-    }
-  }
-  return null;
+  return analyzeScript(script, { ...context, depth: context.depth + 1 }, { cwd: state.cwd }, stdin);
 }
 
 function analyzeShellStdin(
   wrappedTokens: readonly string[] | null,
-  stdinSource: ShellStdinSource,
+  stdin: StdinText,
   context: WalkContext,
   effectiveCwd: string | null | undefined,
 ): AnalyzeResult | null {
-  if (!wrappedTokens) return null;
+  if (!wrappedTokens || stdin === null) return null;
   const staticTokens = wrappedTokens.map(stripExpansionMarkers);
   const shell = normalizeCommandToken(staticTokens[0] ?? "");
   if (!SHELL_WRAPPERS.has(shell)) return null;
 
-  if (stdinSource.kind === "none") return null;
-  if (stdinSource.kind === "static") {
-    return context.analyzeNestedCommand(stdinSource.payload, context.depth + 1, effectiveCwd);
-  }
-  return null;
+  return context.analyzeNestedCommand(stdin, context.depth + 1, effectiveCwd);
 }
 
-type StdinResolution = { readonly source: ShellStdinSource } | { readonly blocked: AnalyzeResult };
-
-function resolveCompoundStdin(
+function resolveRedirections(
   redirections: readonly RedirectionNode[],
-  inheritedSource: ShellStdinSource,
+  inheritedStdin: StdinText,
   context: WalkContext,
   state: CwdState,
   segment: string,
-): StdinResolution {
-  const redirectionResult = analyzeRedirections(
-    redirections,
-    context,
-    state,
-    segment,
-    inheritedSource,
-  );
-  if (redirectionResult) return { blocked: redirectionResult };
-  return resolveStdinSource(redirections, inheritedSource, context, state, segment);
-}
+): { readonly stdin: StdinText } | { readonly blocked: AnalyzeResult } {
+  const fdTexts = new Map<number, StdinText>([[0, inheritedStdin]]);
 
-function resolveStdinSource(
-  redirections: readonly RedirectionNode[],
-  inheritedSource: ShellStdinSource,
-  context: WalkContext,
-  state: CwdState,
-  segment: string,
-): StdinResolution {
-  const fdSources = new Map<number, ShellStdinSource>();
-  fdSources.set(0, inheritedSource);
+  for (const { fd: explicitFd, operator, target } of redirections) {
+    const fd = explicitFd ?? defaultRedirectionFd(operator);
+    const word = target.type === "HereDoc" ? target.content : target;
+    const analyzed = analyzeWord(word, context, state, segment, inheritedStdin);
+    if (analyzed.blocked) return { blocked: analyzed.blocked };
+    const text = stripExpansionMarkers(analyzed.value.text);
 
-  for (const redirection of redirections) {
-    const fd = redirection.fd ?? defaultRedirectionFd(redirection.operator);
-    if (
-      redirection.operator === "<<" ||
-      redirection.operator === "<<-" ||
-      redirection.operator === "<<<"
-    ) {
-      const word =
-        redirection.target.type === "HereDoc" ? redirection.target.content : redirection.target;
-      const analyzed = analyzeWord(word, context, state, segment, inheritedSource);
-      if (analyzed.blocked) return { blocked: analyzed.blocked };
-      fdSources.set(
-        fd,
-        analyzed.value.dynamic
-          ? { kind: "dynamic" }
-          : { kind: "static", payload: stripExpansionMarkers(analyzed.value.text) },
-      );
+    if (target.type === "HereDoc" || operator === "<<<") {
+      fdTexts.set(fd, analyzed.value.dynamic ? null : text);
       continue;
     }
 
-    if (redirection.target.type !== "Word") continue;
-    const target = analyzeWord(redirection.target, context, state, segment, inheritedSource);
-    if (target.blocked) return { blocked: target.blocked };
-    const staticTarget = stripExpansionMarkers(target.value.text);
+    const violation =
+      (OUTPUT_REDIRECTION_OPERATORS.has(operator)
+        ? analyzeGitMetadataOutputPath(analyzed.value.text, state.cwd)
+        : null) ??
+      analyzeSensitiveTokens([analyzed.value.text]) ??
+      analyzeProtectedPathTokens([analyzed.value.text], {
+        cwd: context.originalCwd,
+        effectiveCwd: state.cwd,
+        protectedPaths: context.options.protectedPaths,
+      });
+    if (violation) return { blocked: { ...violation, segment } };
 
-    if (redirection.operator === "<" || redirection.operator === "<>") {
-      fdSources.set(fd, staticTarget === "/dev/null" ? { kind: "none" } : { kind: "file" });
+    if (operator === "<" || operator === "<>") {
+      fdTexts.set(fd, null);
       continue;
     }
 
-    if (redirection.operator === "<&" || (redirection.operator === ">&" && fd === 0)) {
-      if (staticTarget === "-") {
-        fdSources.set(fd, { kind: "none" });
-        continue;
-      }
-      const sourceFd = parseFdTarget(staticTarget);
-      fdSources.set(
-        fd,
-        sourceFd === null ? { kind: "unknown" } : (fdSources.get(sourceFd) ?? { kind: "unknown" }),
-      );
-      if (staticTarget.endsWith("-") && sourceFd !== null) fdSources.delete(sourceFd);
+    if (operator === "<&" || (operator === ">&" && fd === 0)) {
+      const sourceFd = parseFdTarget(text);
+      fdTexts.set(fd, sourceFd === null ? null : (fdTexts.get(sourceFd) ?? null));
+      if (text.endsWith("-") && sourceFd !== null) fdTexts.delete(sourceFd);
     }
   }
 
-  return { source: fdSources.get(0) ?? { kind: "unknown" } };
+  return { stdin: fdTexts.get(0) ?? null };
 }
 
 function defaultRedirectionFd(operator: RedirectionNode["operator"]): number {
@@ -865,13 +670,13 @@ function analyzeConditionalExpression(
   context: WalkContext,
   state: CwdState,
   segment: string,
-  stdinSource: ShellStdinSource = NO_STDIN,
+  stdin: StdinText,
 ): AnalyzeResult | null {
   switch (expression.type) {
     case "CondBinary": {
-      const left = analyzeWord(expression.left, context, state, segment, stdinSource);
+      const left = analyzeWord(expression.left, context, state, segment, stdin);
       if (left.blocked) return left.blocked;
-      const right = analyzeWord(expression.right, context, state, segment, stdinSource);
+      const right = analyzeWord(expression.right, context, state, segment, stdin);
       if (right.blocked) return right.blocked;
       const tokens = [left.value.text, right.value.text];
       const violation =
@@ -890,7 +695,7 @@ function analyzeConditionalExpression(
         context,
         state,
         segment,
-        stdinSource,
+        stdin,
       );
       if (word.blocked) return word.blocked;
       const violation =
@@ -903,28 +708,14 @@ function analyzeConditionalExpression(
       return violation ? { ...violation, segment } : null;
     }
     case "CondNot":
-      return analyzeConditionalExpression(expression.operand, context, state, segment, stdinSource);
+      return analyzeConditionalExpression(expression.operand, context, state, segment, stdin);
     case "CondAnd":
     case "CondOr": {
-      const left = analyzeConditionalExpression(
-        expression.left,
-        context,
-        state,
-        segment,
-        stdinSource,
-      );
-      return (
-        left ?? analyzeConditionalExpression(expression.right, context, state, segment, stdinSource)
-      );
+      const left = analyzeConditionalExpression(expression.left, context, state, segment, stdin);
+      return left ?? analyzeConditionalExpression(expression.right, context, state, segment, stdin);
     }
     case "CondGroup":
-      return analyzeConditionalExpression(
-        expression.expression,
-        context,
-        state,
-        segment,
-        stdinSource,
-      );
+      return analyzeConditionalExpression(expression.expression, context, state, segment, stdin);
     default:
       return null;
   }

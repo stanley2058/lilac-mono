@@ -63,6 +63,7 @@ function analyzeCommandAtCwd(
             analyzeCommandAtCwd(nestedCommand, nestedDepth, options, nestedCwd),
         },
         { cwd: effectiveCwd },
+        null,
       ),
     err: () => () => {
       const violation = dangerousReasonInText(command, options);
