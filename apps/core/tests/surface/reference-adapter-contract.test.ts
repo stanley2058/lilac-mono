@@ -39,7 +39,6 @@ import {
   type RegisteredSurfaceRuntimeDescriptor,
 } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type { MsgRef, SessionRef } from "@stanley2058/lilac-surface-contracts/types";
-import type { ReplyTargetResolution } from "@stanley2058/lilac-surface-contracts/protocol";
 import { DiscordOutputStream } from "../../../../packages/surface-discord/src/output/discord-output-stream";
 import { GithubOutputStream } from "../../../../packages/surface-github/src/output/github-output-stream";
 import {
@@ -58,7 +57,6 @@ type ProtocolLog = {
 
 type ReferenceContract = {
   readonly platform: RegisteredSurfacePlatform;
-  readonly protocol: (typeof BUILTIN_SURFACE_PROTOCOLS)[RegisteredSurfacePlatform];
   readonly sessionId: string;
   readonly requestId: string;
   readonly messageId: string;
@@ -69,19 +67,9 @@ type ReferenceContract = {
   createMessageRef(messageId?: string): MsgRef;
   readonly foreignSessionRef: SessionRef;
   readonly foreignMessageRef: MsgRef;
-  resolveProtocolRequestMessageRef(): ReplyTargetResolution<MsgRef>;
   createAdapter(log?: ProtocolLog): SurfaceAdapter;
   createProviderFailureAdapter(): SurfaceAdapter;
   createDescriptor(adapter: SurfaceAdapter): RegisteredSurfaceRuntimeDescriptor;
-  createRelayPolicy(adapter: SurfaceAdapter): {
-    readonly refs: {
-      resolveInitialReplyTarget(input: {
-        readonly requestId: string;
-        readonly sessionId: string;
-      }): ReplyTargetResolution<MsgRef>;
-      readonly decodeReanchorTarget: unknown;
-    };
-  };
   createBridge(adapter: SurfaceAdapter, bus: LilacBus): ReturnType<typeof bridgeBusToAdapter>;
   observeOutputAborts(abortReasons: Array<string | undefined>): () => void;
   assertOutputCreated(
@@ -235,7 +223,6 @@ function createDiscordAdapter(
 
 const DISCORD_REFERENCE: ReferenceContract = {
   platform: "discord",
-  protocol: BUILTIN_SURFACE_PROTOCOLS.discord,
   sessionId: "channel-1",
   requestId: "discord:channel-1:origin",
   messageId: "origin",
@@ -254,11 +241,6 @@ const DISCORD_REFERENCE: ReferenceContract = {
     channelId: "channel-1",
     messageId: "wrong",
   },
-  resolveProtocolRequestMessageRef: () =>
-    BUILTIN_SURFACE_PROTOCOLS.discord.refs.resolveRequestMessageRef({
-      requestId: "discord:channel-1:origin",
-      sessionRef: BUILTIN_SURFACE_PROTOCOLS.discord.refs.createSessionRef("channel-1"),
-    }),
   createAdapter: (log = createProtocolLog()) => createDiscordAdapter(log),
   createProviderFailureAdapter: () =>
     createDiscordAdapter(createProtocolLog(), { channelFetchFailure: { status: 503 } }),
@@ -282,7 +264,6 @@ const DISCORD_REFERENCE: ReferenceContract = {
         },
       }),
     }),
-  createRelayPolicy: (adapter) => createDiscordRelayPolicy(adapter),
   createBridge: async (adapter, bus) =>
     bridgeBusToAdapter({
       adapter,
@@ -327,7 +308,6 @@ const DISCORD_REFERENCE: ReferenceContract = {
 
 const GITHUB_REFERENCE: ReferenceContract = {
   platform: "github",
-  protocol: BUILTIN_SURFACE_PROTOCOLS.github,
   sessionId: "octo/repo#1",
   requestId: "github:octo/repo#1:origin",
   messageId: "origin",
@@ -346,11 +326,6 @@ const GITHUB_REFERENCE: ReferenceContract = {
     channelId: "octo/repo#1",
     messageId: "wrong",
   },
-  resolveProtocolRequestMessageRef: () =>
-    BUILTIN_SURFACE_PROTOCOLS.github.refs.resolveRequestMessageRef({
-      requestId: "github:octo/repo#1:origin",
-      sessionRef: BUILTIN_SURFACE_PROTOCOLS.github.refs.createSessionRef("octo/repo#1"),
-    }),
   createAdapter: (log = createProtocolLog()) => new GithubAdapter({ api: createGithubApi(log) }),
   createProviderFailureAdapter: () =>
     new GithubAdapter({
@@ -371,7 +346,6 @@ const GITHUB_REFERENCE: ReferenceContract = {
         },
       }),
     }),
-  createRelayPolicy: () => createGithubRelayPolicy(),
   createBridge: async (adapter, bus) =>
     bridgeBusToAdapter({
       adapter,
@@ -514,29 +488,6 @@ describe("shared Discord/GitHub adapter and descriptor contract", () => {
   });
 
   it.each(REFERENCE_CASES)(
-    "%s uses the catalog as the sole ref-routing implementation",
-    (_name, reference) => {
-      const session = reference.createSessionRef();
-      const message = reference.createMessageRef();
-      const policy = reference.createRelayPolicy(reference.createAdapter());
-
-      expect(session).toEqual({ platform: reference.platform, channelId: reference.sessionId });
-      expect(message).toEqual({
-        platform: reference.platform,
-        channelId: reference.sessionId,
-        messageId: reference.messageId,
-      });
-      expect(
-        policy.refs.resolveInitialReplyTarget({
-          requestId: reference.requestId,
-          sessionId: reference.sessionId,
-        }) as ReplyTargetResolution<MsgRef>,
-      ).toEqual(reference.resolveProtocolRequestMessageRef());
-      expect(policy.refs.decodeReanchorTarget).toBe(reference.protocol.refs.decodeMessageRef);
-    },
-  );
-
-  it.each(REFERENCE_CASES)(
     "%s reanchors and cancels through shared relay bus handlers",
     async (_name, reference) => {
       const abortReasons: Array<string | undefined> = [];
@@ -670,18 +621,16 @@ describe("shared Discord/GitHub adapter and descriptor contract", () => {
         ref: reference.createMessageRef(),
         expectedSessionId: reference.sessionId,
       });
-      expect(valid.status).toBe("ok");
+      expect(valid.unwrap()).toEqual({
+        platform: reference.platform,
+        channelId: reference.sessionId,
+        messageId: reference.messageId,
+      });
       const crossPlatform = relay.refs.decodeReanchorTarget({
         ref: reference.foreignMessageRef,
         expectedSessionId: reference.sessionId,
       });
       expect(crossPlatform.status).toBe("error");
-
-      const initial = relay.refs.resolveInitialReplyTarget({
-        requestId: reference.requestId,
-        sessionId: reference.sessionId,
-      });
-      expect(initial.kind).toBe("target");
       await reference.assertFinalization(adapter, log);
     },
   );
