@@ -259,7 +259,7 @@ exit 0
 
       expect(captured.status).toBe("ok");
       if (captured.status === "error") throw new Error(captured.error.message);
-      expect(captured.value).toEqual({ text: "ab😀", totalChars: 5, capped: true });
+      expect(captured.value).toEqual({ text: "ab😀", totalChars: 5, totalBytes: 7, capped: true });
     } finally {
       bufferFromSpy.mockRestore();
     }

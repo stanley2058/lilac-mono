@@ -60,7 +60,7 @@ export function captureSshOperation<T, E extends Error>(params: {
   })();
 }
 
-export async function captureSshPromise<T, E extends Error>(params: {
+async function captureSshPromise<T, E extends Error>(params: {
   readonly run: () => Promise<T>;
   readonly fallback: string;
   readonly mapError: (cause: Error) => E;
@@ -239,7 +239,9 @@ function readCommandOutput(
   });
 }
 
-function waitForCommandExit(exit: Promise<number>): Promise<ResultType<number, SshCommandError>> {
+export function waitForCommandExit(
+  exit: Promise<number>,
+): Promise<ResultType<number, SshCommandError>> {
   return captureSshPromise({
     run: () => exit,
     fallback: "Opaque SSH exit wait failure",
