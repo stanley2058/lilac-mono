@@ -1,15 +1,12 @@
 import { describe, expect, it } from "bun:test";
 
-import {
-  parseCoreConfigV1,
-  parseCoreConfigV1ToUniversal,
-  parseCoreConfigV2,
-  parseCoreConfigV2ToUniversal,
-} from "../core-config";
+import { parseCoreConfigV1ToUniversal, parseCoreConfigV2ToUniversal } from "../core-config";
+import { coreConfigInputSchemaV1 } from "../core-config/v1";
+import { coreConfigInputSchemaV2 } from "../core-config/v2";
 
 describe("core blob storage config", () => {
   it("keeps the v1 input frozen while supplying the universal local default", () => {
-    const parsedInput = parseCoreConfigV1({
+    const parsedInput = coreConfigInputSchemaV1.parse({
       configVersion: 1,
       blobStorage: { kind: "s3" },
     });
@@ -21,7 +18,7 @@ describe("core blob storage config", () => {
   });
 
   it("supplies the same universal local default for an omitted v2 field", () => {
-    const parsedInput = parseCoreConfigV2({ configVersion: 2 });
+    const parsedInput = coreConfigInputSchemaV2.parse({ configVersion: 2 });
 
     expect(parsedInput.blobStorage).toBeUndefined();
     expect(parseCoreConfigV2ToUniversal({ configVersion: 2 }).blobStorage).toEqual({
@@ -49,7 +46,7 @@ describe("core blob storage config", () => {
 
   it("rejects an explicit local adapter without an absolute root", () => {
     for (const blobStorage of [{ kind: "local" }, { kind: "local", root: "blobs" }]) {
-      expect(() => parseCoreConfigV2({ configVersion: 2, blobStorage })).toThrow();
+      expect(() => coreConfigInputSchemaV2.parse({ configVersion: 2, blobStorage })).toThrow();
     }
   });
 
@@ -101,7 +98,7 @@ describe("core blob storage config", () => {
       { ...base, secretAccessKey: "literal-secret" },
       { ...base, sessionToken: "literal-token" },
     ]) {
-      expect(() => parseCoreConfigV2({ configVersion: 2, blobStorage })).toThrow();
+      expect(() => coreConfigInputSchemaV2.parse({ configVersion: 2, blobStorage })).toThrow();
     }
   });
 });

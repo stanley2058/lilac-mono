@@ -1,15 +1,13 @@
 import { describe, expect, it } from "bun:test";
 
-import {
-  coreConfigInputSchemaV2,
-  coreConfigInputSchemaV3,
-  coreConfigSchema,
-  parseCoreConfigV1ToUniversal,
-} from "../core-config";
+import { parseCoreConfigV1ToUniversal } from "../core-config";
+import { coreConfigInputSchemaV1 } from "../core-config/v1";
+import { coreConfigInputSchemaV2 } from "../core-config/v2";
+import { coreConfigInputSchemaV3 } from "../core-config/v3";
 
 import type { ModelCapabilityOverride } from "../core-config/types";
 
-describe("coreConfigSchema models.capability", () => {
+describe("coreConfigInputSchemaV1 models.capability", () => {
   it("defaults conversation thread summarization, embedding, and auto injection config", () => {
     const v2 = coreConfigInputSchemaV2.parse({ configVersion: 2 });
     expect(v2.conversation.thread.summarization).toEqual({
@@ -282,13 +280,13 @@ describe("coreConfigSchema models.capability", () => {
   });
 
   it("defaults forceUnknownProviders and empty overrides", () => {
-    const parsed = coreConfigSchema.parse({});
+    const parsed = coreConfigInputSchemaV1.parse({});
     expect(parsed.models.capability.forceUnknownProviders).toEqual(["openai-compatible"]);
     expect(parsed.models.capability.overrides).toEqual({});
   });
 
   it("accepts inherited override patches", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       models: {
         capability: {
           overrides: {
@@ -312,7 +310,7 @@ describe("coreConfigSchema models.capability", () => {
   });
 
   it("accepts over-200k cost tier in inherited overrides", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       models: {
         capability: {
           overrides: {
@@ -343,7 +341,7 @@ describe("coreConfigSchema models.capability", () => {
   });
 
   it("accepts full manual overrides without inherit", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       models: {
         capability: {
           overrides: {
@@ -412,7 +410,7 @@ describe("coreConfigSchema models.capability", () => {
 
   it("rejects direct override without limit.context", () => {
     expect(() =>
-      coreConfigSchema.parse({
+      coreConfigInputSchemaV1.parse({
         models: {
           capability: {
             overrides: {
@@ -431,7 +429,7 @@ describe("coreConfigSchema models.capability", () => {
 
   it("rejects direct partial cost patches without inherit", () => {
     expect(() =>
-      coreConfigSchema.parse({
+      coreConfigInputSchemaV1.parse({
         models: {
           capability: {
             overrides: {

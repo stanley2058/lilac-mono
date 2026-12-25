@@ -461,8 +461,3 @@ export type RouterSessionConfigScope = {
   parentChannelId?: string | null;
   guildId?: string | null;
 };
-
-export interface ConfigParser {
-  readonly version: CoreConfigVersion;
-  parse(input: object, options?: CoreConfigParseOptions): Promise<UniversalCoreConfig>;
-}

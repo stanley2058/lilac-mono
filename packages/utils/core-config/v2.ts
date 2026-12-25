@@ -25,7 +25,6 @@ import { defaultNativeSurfaceConfig, discordOutputPreviewDelayMs } from "./types
 import { configUi } from "./ui-meta";
 
 import type {
-  ConfigParser,
   CoreConfigParseOptions,
   CoreConfigVersion,
   JSONObject,
@@ -1846,10 +1845,6 @@ export function decodeCoreConfigV2(
       );
 }
 
-export function parseCoreConfigV2(raw: unknown): ParsedCoreConfigV2 {
-  return coreConfigInputSchemaV2.parse(raw);
-}
-
 type UniversalSubagentsConfig = UniversalCoreConfig["agent"]["subagents"];
 
 export function coreConfigV2ShapeToUniversal<
@@ -1996,12 +1991,4 @@ export function parseCoreConfigV2ToUniversal(
   });
   if ("error" in resolved) throw resolved.error.cause;
   return resolved.value;
-}
-
-export class V2CoreConfigParser implements ConfigParser {
-  readonly version = V2_CORE_CONFIG_VERSION;
-
-  async parse(input: object, options?: CoreConfigParseOptions): Promise<UniversalCoreConfig> {
-    return parseCoreConfigV2ToUniversal(input, options);
-  }
 }

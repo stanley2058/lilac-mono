@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 
-import { coreConfigSchema } from "../core-config";
+import { coreConfigInputSchemaV1 } from "../core-config/v1";
 
-describe("coreConfigSchema plugins", () => {
+describe("coreConfigInputSchemaV1 plugins", () => {
   it("defaults plugins.disabled and plugins.config", () => {
-    const parsed = coreConfigSchema.parse({});
+    const parsed = coreConfigInputSchemaV1.parse({});
 
     expect(parsed.plugins).toEqual({
       disabled: [],
@@ -13,7 +13,7 @@ describe("coreConfigSchema plugins", () => {
   });
 
   it("accepts disabled ids and opaque per-plugin config", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       plugins: {
         disabled: ["surface", "workflow"],
         config: {

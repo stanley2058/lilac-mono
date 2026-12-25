@@ -1,10 +1,11 @@
 import { describe, expect, it } from "bun:test";
 
-import { coreConfigSchema, parseCoreConfigV2ToUniversal } from "../core-config";
+import { parseCoreConfigV2ToUniversal } from "../core-config";
+import { coreConfigInputSchemaV1 } from "../core-config/v1";
 
-describe("coreConfigSchema surface.discord.outputMode", () => {
+describe("coreConfigInputSchemaV1 surface.discord.outputMode", () => {
   it("accepts preview mode", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       surface: {
         discord: {
           botName: "lilac",
@@ -17,7 +18,7 @@ describe("coreConfigSchema surface.discord.outputMode", () => {
   });
 
   it("accepts plain previewFinalOutputStyle", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       surface: {
         discord: {
           botName: "lilac",
@@ -31,12 +32,12 @@ describe("coreConfigSchema surface.discord.outputMode", () => {
   });
 
   it("keeps outputNotification optional by default", () => {
-    const parsed = coreConfigSchema.parse({});
+    const parsed = coreConfigInputSchemaV1.parse({});
     expect(parsed.surface.discord.outputNotification).toBeUndefined();
   });
 
   it("accepts outputNotification=true", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       surface: {
         discord: {
           botName: "lilac",
@@ -49,7 +50,7 @@ describe("coreConfigSchema surface.discord.outputMode", () => {
   });
 
   it("accepts custom workingIndicators", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       surface: {
         discord: {
           botName: "lilac",
@@ -82,12 +83,12 @@ describe("coreConfigSchema surface.discord.outputMode", () => {
   });
 
   it("keeps memberPresence optional by default", () => {
-    const parsed = coreConfigSchema.parse({});
+    const parsed = coreConfigInputSchemaV1.parse({});
     expect(parsed.surface.discord.memberPresence).toBeUndefined();
   });
 
   it("accepts memberPresence=true", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       surface: {
         discord: {
           botName: "lilac",
@@ -100,7 +101,7 @@ describe("coreConfigSchema surface.discord.outputMode", () => {
   });
 
   it("accepts markdown table render experimental overrides", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       surface: {
         discord: {
           botName: "lilac",

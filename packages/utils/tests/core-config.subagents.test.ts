@@ -1,18 +1,18 @@
 import { describe, expect, it } from "bun:test";
 
 import {
-  coreConfigSchema,
   parseCoreConfigV1ToUniversal,
   parseCoreConfigV2ToUniversal,
   parseCoreConfigV3ToUniversal,
 } from "../core-config";
+import { coreConfigInputSchemaV1 } from "../core-config/v1";
 import {
   isPermissionProfileWithin,
   resolveSubagentPermissionProfile,
   resolveSubagentPermissionProfileName,
 } from "../subagent-profile";
 
-describe("coreConfigSchema agent.subagents", () => {
+describe("coreConfigInputSchemaV1 agent.subagents", () => {
   it("defaults v3 to full and restricted permission profiles", () => {
     const parsed = parseCoreConfigV3ToUniversal({ configVersion: 3 });
     expect(parsed.agent.subagents.maxDepth).toBe(2);
@@ -141,7 +141,7 @@ describe("coreConfigSchema agent.subagents", () => {
   });
 
   it("accepts profile model alias/spec with options", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       agent: {
         subagents: {
           profiles: {
@@ -173,7 +173,7 @@ describe("coreConfigSchema agent.subagents", () => {
   });
 
   it("accepts maxDepth=2 and rejects values above 2", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       agent: {
         subagents: {
           maxDepth: 2,
@@ -184,7 +184,7 @@ describe("coreConfigSchema agent.subagents", () => {
     expect(parsed.agent.subagents.maxDepth).toBe(2);
 
     expect(() =>
-      coreConfigSchema.parse({
+      coreConfigInputSchemaV1.parse({
         agent: {
           subagents: {
             maxDepth: 3,
@@ -196,7 +196,7 @@ describe("coreConfigSchema agent.subagents", () => {
 
   it("rejects explore options when model is not set", () => {
     expect(() =>
-      coreConfigSchema.parse({
+      coreConfigInputSchemaV1.parse({
         agent: {
           subagents: {
             profiles: {
@@ -216,7 +216,7 @@ describe("coreConfigSchema agent.subagents", () => {
 
   it("rejects self options when model is not set", () => {
     expect(() =>
-      coreConfigSchema.parse({
+      coreConfigInputSchemaV1.parse({
         agent: {
           subagents: {
             profiles: {

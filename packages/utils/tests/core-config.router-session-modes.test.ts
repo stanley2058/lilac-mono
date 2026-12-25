@@ -1,12 +1,9 @@
 import { describe, expect, it } from "bun:test";
 
-import {
-  coreConfigSchema,
-  parseCoreConfigV1ToUniversal,
-  resolveRouterSessionConfig,
-} from "../core-config";
+import { parseCoreConfigV1ToUniversal, resolveRouterSessionConfig } from "../core-config";
+import { coreConfigInputSchemaV1 } from "../core-config/v1";
 
-describe("coreConfigSchema surface.router.sessionModes", () => {
+describe("coreConfigInputSchemaV1 surface.router.sessionModes", () => {
   it("inherits every option independently from guild through parent and channel", () => {
     const parsed = parseCoreConfigV1ToUniversal({
       surface: {
@@ -71,7 +68,7 @@ describe("coreConfigSchema surface.router.sessionModes", () => {
   });
 
   it("accepts gate-only session overrides", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       surface: {
         router: {
           defaultMode: "active",
@@ -90,7 +87,7 @@ describe("coreConfigSchema surface.router.sessionModes", () => {
   });
 
   it("accepts additionalPrompts session overrides", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       surface: {
         router: {
           sessionModes: {
@@ -112,7 +109,7 @@ describe("coreConfigSchema surface.router.sessionModes", () => {
   });
 
   it("accepts model session overrides", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       surface: {
         router: {
           sessionModes: {
@@ -128,7 +125,7 @@ describe("coreConfigSchema surface.router.sessionModes", () => {
   });
 
   it("accepts restricted safety mode session overrides", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       surface: {
         router: {
           sessionModes: {
@@ -144,7 +141,7 @@ describe("coreConfigSchema surface.router.sessionModes", () => {
   });
 
   it("accepts canonical and alias heartbeat session keys", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       surface: {
         router: {
           sessionModes: {
@@ -164,9 +161,9 @@ describe("coreConfigSchema surface.router.sessionModes", () => {
   });
 });
 
-describe("coreConfigSchema entity aliases", () => {
+describe("coreConfigInputSchemaV1 entity aliases", () => {
   it("accepts optional alias comments and legacy session strings", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       entity: {
         users: {
           alice: {

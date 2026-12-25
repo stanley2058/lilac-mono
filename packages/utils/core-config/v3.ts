@@ -18,7 +18,6 @@ import {
 } from "./v2";
 
 import type {
-  ConfigParser,
   CoreConfigParseOptions,
   CoreConfigVersion,
   SubagentPermissionProfileConfig,
@@ -629,10 +628,6 @@ export function decodeCoreConfigV3(
       );
 }
 
-export function parseCoreConfigV3(raw: unknown): ParsedCoreConfigV3 {
-  return coreConfigInputSchemaV3.parse(raw);
-}
-
 function subagentsV3ToUniversal(
   subagents: ParsedCoreConfigV3["agent"]["subagents"],
 ): UniversalCoreConfig["agent"]["subagents"] {
@@ -676,12 +671,4 @@ export function parseCoreConfigV3ToUniversal(
   });
   if ("error" in resolved) throw resolved.error.cause;
   return resolved.value;
-}
-
-export class V3CoreConfigParser implements ConfigParser {
-  readonly version = V3_CORE_CONFIG_VERSION;
-
-  async parse(input: object, options?: CoreConfigParseOptions): Promise<UniversalCoreConfig> {
-    return parseCoreConfigV3ToUniversal(input, options);
-  }
 }

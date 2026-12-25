@@ -13,31 +13,9 @@ import {
   CORE_PROMPT_FILES,
   promptWorkspaceSignature,
 } from "./agent-prompts";
-import {
-  coreConfigInputSchemaV1,
-  coreConfigSchema,
-  decodeCoreConfigV1,
-  decodeCoreConfigV1ToUniversal,
-  parseCoreConfigV1,
-  parseCoreConfigV1ToUniversal,
-  CoreConfigV1Invalid,
-} from "./core-config/v1";
-import {
-  coreConfigInputSchemaV2,
-  decodeCoreConfigV2,
-  decodeCoreConfigV2ToUniversal,
-  parseCoreConfigV2,
-  parseCoreConfigV2ToUniversal,
-  CoreConfigV2Invalid,
-} from "./core-config/v2";
-import {
-  coreConfigInputSchemaV3,
-  decodeCoreConfigV3,
-  decodeCoreConfigV3ToUniversal,
-  parseCoreConfigV3,
-  parseCoreConfigV3ToUniversal,
-  CoreConfigV3Invalid,
-} from "./core-config/v3";
+import { parseCoreConfigV1ToUniversal, CoreConfigV1Invalid } from "./core-config/v1";
+import { parseCoreConfigV2ToUniversal, CoreConfigV2Invalid } from "./core-config/v2";
+import { parseCoreConfigV3ToUniversal, CoreConfigV3Invalid } from "./core-config/v3";
 import { formatCoreConfigKeyPath } from "./core-config/unknown-keys";
 import {
   CoreConfigMustBeObject,
@@ -59,24 +37,7 @@ import type {
   DiscordUserAliasConfig,
 } from "./core-config/types";
 
-export {
-  coreConfigInputSchemaV1,
-  coreConfigSchema,
-  coreConfigInputSchemaV2,
-  decodeCoreConfigV1,
-  decodeCoreConfigV1ToUniversal,
-  decodeCoreConfigV2,
-  decodeCoreConfigV2ToUniversal,
-  parseCoreConfigV1,
-  parseCoreConfigV1ToUniversal,
-  parseCoreConfigV2,
-  parseCoreConfigV2ToUniversal,
-  coreConfigInputSchemaV3,
-  decodeCoreConfigV3,
-  decodeCoreConfigV3ToUniversal,
-  parseCoreConfigV3,
-  parseCoreConfigV3ToUniversal,
-};
+export { parseCoreConfigV1ToUniversal, parseCoreConfigV2ToUniversal, parseCoreConfigV3ToUniversal };
 export {
   DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS,
   DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS,
@@ -87,7 +48,6 @@ export type {
   BlobStorageConfig,
   ConfiguredModelChainEntry,
   ConfiguredModelRef,
-  ConfigParser,
   CoreConfig,
   CoreConfigKeyPath,
   CoreConfigModelOptionWarning,

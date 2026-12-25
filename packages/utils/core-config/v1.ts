@@ -7,7 +7,6 @@ import { collectUnknownConfigKeyPaths } from "./unknown-keys";
 import { configUi } from "./ui-meta";
 
 import type {
-  ConfigParser,
   CoreConfigParseOptions,
   CoreConfigVersion,
   JSONObject,
@@ -1077,8 +1076,6 @@ export const coreConfigInputSchemaV1 = z.object({
     .describe("Optional base prompt prepended to the prompt files under DATA_DIR/prompts."),
 });
 
-export const coreConfigSchema = coreConfigInputSchemaV1;
-
 export type ParsedCoreConfigV1 = z.infer<typeof coreConfigInputSchemaV1>;
 
 export class CoreConfigV1Invalid extends TaggedError("CoreConfigV1Invalid")<{
@@ -1098,10 +1095,6 @@ export function decodeCoreConfigV1(
           message: parsed.error.issues.map((issue) => issue.message).join("; "),
         }),
       );
-}
-
-export function parseCoreConfigV1(raw: unknown): ParsedCoreConfigV1 {
-  return coreConfigInputSchemaV1.parse(raw);
 }
 
 function coreConfigV1ToUniversal(
@@ -1328,12 +1321,4 @@ export function parseCoreConfigV1ToUniversal(
   });
   if ("error" in resolved) throw resolved.error.cause;
   return resolved.value;
-}
-
-export class V1CoreConfigParser implements ConfigParser {
-  readonly version = V1_CORE_CONFIG_VERSION;
-
-  async parse(input: object, options?: CoreConfigParseOptions): Promise<UniversalCoreConfig> {
-    return parseCoreConfigV1ToUniversal(input, options);
-  }
 }

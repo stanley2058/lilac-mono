@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 
-import { coreConfigSchema } from "../core-config";
+import { coreConfigInputSchemaV1 } from "../core-config/v1";
 
-describe("coreConfigSchema agent.reasoningDisplay", () => {
+describe("coreConfigInputSchemaV1 agent.reasoningDisplay", () => {
   it("accepts detailed mode", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       agent: {
         reasoningDisplay: "detailed",
       },
@@ -14,7 +14,7 @@ describe("coreConfigSchema agent.reasoningDisplay", () => {
   });
 
   it("accepts none mode", () => {
-    const parsed = coreConfigSchema.parse({
+    const parsed = coreConfigInputSchemaV1.parse({
       agent: {
         reasoningDisplay: "none",
       },
