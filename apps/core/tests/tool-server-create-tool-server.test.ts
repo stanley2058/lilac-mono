@@ -528,7 +528,6 @@ describe("createToolServer", () => {
 
   it("reports output serialization defects opaquely while preserving mcp.add safety", async () => {
     const secret = "mcp-output-serialization-secret";
-    const reported: Error[] = [];
     let calls = 0;
     const tool = serverTool(
       "output-serialization-defect",
@@ -546,7 +545,6 @@ describe("createToolServer", () => {
     await using server = await initToolServer({
       tools: [tool],
       logger: createTestLogger(chunks, "output-serialization-defect-test"),
-      reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
     const response = await callTool(server, "mcp.add");
     const body = await response.json();
@@ -559,15 +557,11 @@ describe("createToolServer", () => {
       ),
     );
     expect(calls).toBe(1);
-    expect(reported).toHaveLength(0);
-    expect(`${JSON.stringify(body)}\n${chunks.join("\n")}\n${reported[0]?.message}`).not.toContain(
-      secret,
-    );
+    expect(`${JSON.stringify(body)}\n${chunks.join("\n")}`).not.toContain(secret);
   });
 
   it("turns malformed plugin Results into opaque internal contract failures", async () => {
     const secret = "legacy-result-secret";
-    const reported: Error[] = [];
     const chunks: string[] = [];
     const call = async (callableId: string) => {
       if (callableId === "legacy.envelope") return { status: "ok", value: { secret } };
@@ -588,7 +582,6 @@ describe("createToolServer", () => {
     await using server = await initToolServer({
       tools: [tool],
       logger: createTestLogger(chunks, "malformed-result-test"),
-      reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
     for (const callableId of callableIds) {
       const response = await callTool(server, callableId);
@@ -597,7 +590,6 @@ describe("createToolServer", () => {
         toolError("internal", "plugin_call_failed", "Internal tool server failure"),
       );
     }
-    expect(reported).toEqual([]);
     const logged = chunks.join("\n");
     for (const callableId of callableIds) expect(logged).toContain(callableId);
     expect(logged).not.toContain(secret);
@@ -1982,7 +1974,6 @@ describe("createToolServer", () => {
 
   it("contains an immediate Level 2 Panic as a tool error", async () => {
     const panic = new Panic({ message: "immediate tool invariant" });
-    const reported: unknown[] = [];
     const chunks: string[] = [];
     const tool = serverTool(
       "immediate-panic",
@@ -1994,14 +1985,12 @@ describe("createToolServer", () => {
     await using server = await initToolServer({
       tools: [tool],
       logger: createTestLogger(chunks, "immediate-panic-test"),
-      reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
     const response = await callTool(server, "immediate-panic.call");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(
       toolError("internal", "plugin_call_failed", "Internal tool server failure"),
     );
-    expect(reported).toEqual([]);
     expect(chunks.join("\n")).toContain("tool call defect contained");
 
     const throwingLogger = createLogger({ module: "throwing-logger-test" });
@@ -2025,7 +2014,6 @@ describe("createToolServer", () => {
   it("contains a late Panic without changing the timeout response", async () => {
     const started = Promise.withResolvers<void>();
     const contained = Promise.withResolvers<void>();
-    const reported: Error[] = [];
     const logger = createLogger({ module: "late-panic-test" });
     Object.defineProperty(logger, "error", {
       value(message: string) {
@@ -2047,7 +2035,6 @@ describe("createToolServer", () => {
       tools: [tool],
       logger,
       toolCallTimeouts: { defaultTimeoutMs: 10 },
-      reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
     const response = callTool(server, "late-panic.call");
     await started.promise;
@@ -2056,13 +2043,11 @@ describe("createToolServer", () => {
       toolError("timeout", "tool_timeout", timeoutMessage(10)),
     );
     await contained.promise;
-    expect(reported).toEqual([]);
   });
 
-  it("contains a late non-Panic rejection without reporting it as fatal", async () => {
+  it("contains a late non-Panic rejection when logging its failure throws", async () => {
     const started = Promise.withResolvers<void>();
     const contained = Promise.withResolvers<void>();
-    const reported: Error[] = [];
     const logger = createLogger({ module: "late-error-test" });
     Object.defineProperty(logger, "error", {
       value(message: string) {
@@ -2085,7 +2070,6 @@ describe("createToolServer", () => {
       tools: [tool],
       logger,
       toolCallTimeouts: { defaultTimeoutMs: 10 },
-      reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
     const response = callTool(server, "late-error.call");
     await started.promise;
@@ -2094,7 +2078,6 @@ describe("createToolServer", () => {
       toolError("timeout", "tool_timeout", timeoutMessage(10)),
     );
     await contained.promise;
-    expect(reported).toEqual([]);
   });
 
   it("lets reloads and later calls proceed while a timed-out call never settles", async () => {
@@ -2280,41 +2263,7 @@ describe("createToolServer", () => {
     expect(await response.json()).toEqual({ status: "ok", value: { stable: true } });
   });
 
-  it("does not report an ordinary Level 2 completion after timeout", async () => {
-    const started = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const settled = Promise.withResolvers<void>();
-    const reported: Error[] = [];
-    const tool = serverTool("late-success", [toolEntry("late-success.call")], async () => {
-      started.resolve();
-      await release.promise;
-      settled.resolve();
-      return Result.ok({ late: true });
-    });
-    using _timers = useFakeTimers();
-    await using server = await initToolServer({
-      tools: [tool],
-      toolCallTimeouts: { defaultTimeoutMs: 10 },
-      reportFatalToolCallDefect: (defect) => reported.push(defect),
-    });
-    try {
-      const response = callTool(server, "late-success.call");
-      await started.promise;
-      jest.advanceTimersByTime(10);
-      expect(await (await response).json()).toEqual(
-        toolError("timeout", "tool_timeout", timeoutMessage(10)),
-      );
-      release.resolve();
-      await settled.promise;
-      await Promise.resolve();
-      expect(reported).toEqual([]);
-    } finally {
-      release.resolve();
-    }
-  });
-
   it("does not leak active tool calls when tool.call throws synchronously", async () => {
-    const reported: Error[] = [];
     const tool = serverTool(
       "sync-throw",
       [
@@ -2339,7 +2288,6 @@ describe("createToolServer", () => {
         maxMainIsolateBytes: Number.MAX_SAFE_INTEGER,
         toolCallOverdueGraceMs: 10,
       },
-      reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
     await server.start(0);
 
@@ -2347,7 +2295,6 @@ describe("createToolServer", () => {
     expect(await callRes.json()).toEqual(
       toolError("internal", "plugin_call_failed", "Internal tool server failure"),
     );
-    expect(reported).toHaveLength(0);
 
     jest.advanceTimersByTime(31);
 
@@ -2370,7 +2317,6 @@ describe("createToolServer", () => {
       readonly message: string;
     }> {}
     const chunks: string[] = [];
-    const reported: Error[] = [];
     const secret = "plugin-tagged-secret-value";
     const tool = serverTool(
       "tagged-secret",
@@ -2382,14 +2328,12 @@ describe("createToolServer", () => {
     await using server = await initToolServer({
       tools: [tool],
       logger: createTestLogger(chunks, "tagged-plugin-error-test"),
-      reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
     const response = await callTool(server, "tagged-secret.fail");
     const body = await response.json();
     expect(body).toEqual(
       toolError("internal", "plugin_call_failed", "Internal tool server failure"),
     );
-    expect(reported).toHaveLength(0);
     expect(`${JSON.stringify(body)}\n${chunks.join("\n")}`).not.toContain(secret);
   });
 
@@ -2445,7 +2389,6 @@ describe("createToolServer", () => {
 
   it("never logs mcp.add input or retained validation secrets", async () => {
     const chunks: string[] = [];
-    const reported: Error[] = [];
     const tool = serverTool(
       "mcp-log-redaction",
       [{ ...toolEntry("mcp.add", "MCP Add", "validates sensitive MCP input"), input: [] }],
@@ -2485,7 +2428,6 @@ describe("createToolServer", () => {
     await using server = await initToolServer({
       tools: [tool],
       logger: createTestLogger(chunks, "mcp-log-redaction-test", "debug"),
-      reportFatalToolCallDefect: (defect) => reported.push(defect),
     });
     const secrets = {
       clientSecret: "client-secret-value",
@@ -2552,8 +2494,7 @@ describe("createToolServer", () => {
     expect(logged).not.toContain("MCP runtime failed");
     expect(logged).not.toContain("mcp.add has invalid input");
     expect(logged).not.toContain("?code=");
-    expect(reported).toHaveLength(0);
-    const observableOutput = `${logged}\n${reported[0]?.message}\n${JSON.stringify({ validationResult, runtimeResult, defectResult })}`;
+    const observableOutput = `${logged}\n${JSON.stringify({ validationResult, runtimeResult, defectResult })}`;
     for (const secret of Object.values(secrets)) expect(observableOutput).not.toContain(secret);
   });
 
