@@ -137,9 +137,9 @@ bundle.
 
 A workflow now sends the prompt of an agent under the same delivery ID when Core sends it again, and its cancel
 names the attempt that it stops. The database schema does not change. If an older Core sent an agent's prompt just
-before the upgrade, the agent can get it once more. After a rollback the same is possible, and a cancel that is
-still on its way can stop an agent that was resumed. To avoid both, let active workflow agents finish before an
-upgrade or a rollback.
+before the upgrade, the agent can get it once more. A cancel that the older Core sent and that is still on its way
+can also stop an agent that was resumed since. Both are possible after a rollback too. To avoid them, let active
+workflow agents finish before an upgrade or a rollback.
 
 ### Replies that a workflow waits for
 

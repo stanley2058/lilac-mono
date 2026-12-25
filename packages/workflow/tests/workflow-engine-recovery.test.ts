@@ -1530,6 +1530,8 @@ describe("WorkflowEngine", () => {
       expect(store.claimWorkflowRequest({ ...runner, now: Date.now() })).toBe(true);
 
       raw.goAway();
+      const agentOutageStartedAt = Date.now();
+      await waitFor(() => Date.now() - agentOutageStartedAt > 1.2 * operationIdleTimeoutMs);
       expect(
         store.recordWorkflowRequestTerminal({
           ...runner,
@@ -1559,7 +1561,7 @@ describe("WorkflowEngine", () => {
       store.close();
       rmSync(dbPath, { force: true });
     }
-  });
+  }, 15_000);
   it("resumes a paused run and starts others while Redis is away", async () => {
     const dbPath = join(tmpdir(), `workflow-engine-outage-pause-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));

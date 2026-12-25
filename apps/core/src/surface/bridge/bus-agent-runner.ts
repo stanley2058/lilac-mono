@@ -8355,16 +8355,15 @@ export async function startBusAgentRunner(params: {
       sessionId,
       raw: preserveAgentRunnerRaw(msg),
     };
-    if (native && kind === "request") {
-      const nativeError = await publishNativeIntakeFailure(nativeRequest);
-      // This failure also stops Core, and the next start reports the request again.
-      if (options?.lastDelivery && nativeError?.causeTag === "NativeOutputPublishFailed") {
-        return Result.err(
-          new BusAgentRunnerRecoveryStopped({
-            message: "The native output stopped before it could show a failed request",
-          }),
-        );
-      }
+    const nativeError =
+      native && kind === "request" ? await publishNativeIntakeFailure(nativeRequest) : null;
+    // This failure also stops Core, and the next start reports the request again.
+    if (nativeError?.causeTag === "NativeOutputPublishFailed") {
+      return Result.err(
+        new BusAgentRunnerRecoveryStopped({
+          message: "The native output stopped before it could show a failed request",
+        }),
+      );
     }
     const announce = () =>
       captureBusAgentRunnerOperation("request intake failure notice", () =>

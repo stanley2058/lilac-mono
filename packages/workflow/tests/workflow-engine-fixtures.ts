@@ -190,6 +190,7 @@ export class OutageRawBus extends LiveCapturingRawBus {
     options: SubscriptionOptions,
     handler: TestRawMessageHandler,
   ) {
+    if (this.away && topic.startsWith("out.req.")) return await this.away.promise;
     const subscription = await super.openTestSubscription(topic, options, handler);
     if (!topic.startsWith("out.req.")) return subscription;
     this.outputSubscriptions += 1;

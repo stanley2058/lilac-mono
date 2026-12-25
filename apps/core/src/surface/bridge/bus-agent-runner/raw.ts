@@ -262,12 +262,14 @@ export function parseRequestControlFromRaw(raw: unknown): RequestControl {
   };
 }
 
+/** Input for a running agent names no dispatch and goes with the one that it joined. */
 export function controlsDispatchOf(
   control: RequestControl,
   raw: AgentRunnerRaw | undefined,
 ): boolean {
-  if (control.targetDispatchEpoch === null) return true;
-  return parseWorkflowRequestHintFromRaw(raw)?.dispatchEpoch === control.targetDispatchEpoch;
+  const dispatchEpoch = parseWorkflowRequestHintFromRaw(raw)?.dispatchEpoch;
+  if (control.targetDispatchEpoch === null || dispatchEpoch === undefined) return true;
+  return dispatchEpoch === control.targetDispatchEpoch;
 }
 
 export function parseBufferedForActiveRequestIdFromRaw(raw: unknown): string | null {

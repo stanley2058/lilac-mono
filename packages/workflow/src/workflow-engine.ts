@@ -2094,7 +2094,9 @@ export class WorkflowEngine {
     let settled = false;
     // A child counts as idle only once it has started. Until then it may wait for its session.
     let started = input.operation.state === "running";
+    // Without either, the engine cannot tell whether the agent is idle.
     let promptSent = !input.publishRequest;
+    let hearsOutput = true;
     let idleTimedOut = false;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     let idleCancellationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2282,7 +2284,7 @@ export class WorkflowEngine {
     };
     const expireIdle = (queuedWhenArmed: boolean): void => {
       if (settled || idleTimedOut) return;
-      if (!promptSent) return armIdle();
+      if (!promptSent || !hearsOutput) return armIdle();
       // The earlier child may have ended a moment ago, so this one still gets a full period.
       if (!started && (queuedWhenArmed || isQueuedInSession())) return armIdle();
       idleTimedOut = true;
@@ -2475,8 +2477,7 @@ export class WorkflowEngine {
         if (!isEventBusUnavailable(failure)) {
           return failedAgentRequest(eventDeliveryDoneDetail("Workflow output", failure));
         }
-        // The engine could not hear the agent, so it does not count as idle.
-        if (!idleTimedOut) armIdle();
+        hearsOutput = false;
         await this.waitToRepeat();
         if (ended() || this.stopping) return await unsettled;
         const restarted = await subscribeOutput();
@@ -2494,6 +2495,8 @@ export class WorkflowEngine {
         if (startFailure) {
           return failedAgentRequest(`Workflow output subscription failed: ${startFailure.message}`);
         }
+        hearsOutput = true;
+        if (!idleTimedOut) armIdle();
       }
     };
     // The reader of all agents must not wait for the work of this one.

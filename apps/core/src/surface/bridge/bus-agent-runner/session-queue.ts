@@ -347,9 +347,10 @@ export function takeRecoveredCancel(
   });
   const cancel = queue[cancelIndex];
   if (!cancel) return null;
+  const cancelControl = parseRequestControlFromRaw(cancel.raw);
   const cancelledInput = queue.slice(0, cancelIndex).filter((entry) => {
     if (reservedQueueEntries.has(entry)) return false;
-    if (entry.requestId === first.requestId) return true;
+    if (entry.requestId === first.requestId) return controlsDispatchOf(cancelControl, entry.raw);
     return entry.queue !== "prompt" && parseRequestControlFromRaw(entry.raw).requiresActive;
   });
   removeQueuedEntriesByReference(queue, [cancel, ...cancelledInput]);

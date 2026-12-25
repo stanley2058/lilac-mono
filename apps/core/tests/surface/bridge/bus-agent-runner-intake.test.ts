@@ -1546,12 +1546,12 @@ describe("storage errors at intake", () => {
     expect(storage.outcomes).toEqual([]);
   });
 
-  async function delegateToAgent(
+  function delegatingEngine(
     bus: ReturnType<typeof createLilacBus>,
     store: DurableWorkflowStore,
     root: string,
-  ) {
-    const engine = new WorkflowEngine({
+  ): WorkflowEngine {
+    return new WorkflowEngine({
       bus,
       blobStore: TEST_BLOB_STORE,
       store,
@@ -1569,7 +1569,9 @@ describe("storage errors at intake", () => {
         },
       }),
     });
-    await engine.start();
+  }
+
+  async function delegateToAgent(store: DurableWorkflowStore, root: string): Promise<string> {
     const dispatcher = WorkflowSubagentDispatcher.create({
       store,
       blobStore: TEST_BLOB_STORE,
@@ -1608,7 +1610,7 @@ describe("storage errors at intake", () => {
       projectRoot: root,
       fallbackSurface: { platform: "discord", userId: "user-1", sessionId: "channel" },
     });
-    return { engine, runId };
+    return runId;
   }
 
   it("fails the agent operation of a workflow whose request cannot be stored", async () => {
@@ -1620,8 +1622,10 @@ describe("storage errors at intake", () => {
       durableWorkflowStore: store,
       doStream: async () => level1TextStep("must not run"),
     });
-    const { engine, runId } = await delegateToAgent(harness.bus, store, root);
+    const engine = delegatingEngine(harness.bus, store, root);
     try {
+      await engine.start();
+      const runId = await delegateToAgent(store, root);
       const runState = () => transcriptResultValue(store.getRun(runId))?.state;
       await waitFor(() => runState() === "failed" || runState() === "paused");
 
@@ -1654,8 +1658,10 @@ describe("storage errors at intake", () => {
         return level1TextStep("done");
       },
     });
-    const { engine, runId } = await delegateToAgent(harness.bus, store, root);
+    const engine = delegatingEngine(harness.bus, store, root);
     try {
+      await engine.start();
+      const runId = await delegateToAgent(store, root);
       await entered.promise;
       const operation = transcriptResultValue(store.listOperations(runId))[0];
       const requestId = operation?.requestId ?? "";

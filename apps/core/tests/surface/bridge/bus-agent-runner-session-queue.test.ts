@@ -12,6 +12,11 @@ import {
   type BusAgentRunnerRequestDelivery,
   unconsumedControlDisposition,
 } from "../../../src/surface/bridge/bus-agent-runner";
+import type { AgentRunnerRaw } from "../../../src/surface/bridge/bus-agent-runner/raw";
+import {
+  takeRecoveredCancel,
+  type Enqueued,
+} from "../../../src/surface/bridge/bus-agent-runner/session-queue";
 import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import type { AgentRunRecoveryHead } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { ResourceNotFound } from "@stanley2058/lilac-transcript/resource/errors";
@@ -1314,20 +1319,6 @@ describe("controls that a restart recovers", () => {
     });
   });
 
-  it("does not take a recovered workflow cancel of an earlier dispatch", async () => {
-    const recovered = await recover({
-      checkpointed: true,
-      controls: [
-        {
-          queue: "interrupt",
-          raw: { cancel: true, cancelQueued: true, workflowDispatchEpoch: "earlier-dispatch" },
-        },
-      ],
-    });
-    expect(recovered.prompts).toHaveLength(1);
-    expect(recovered.outcomes.first).toBe("completed");
-  });
-
   it("cancels a recovered run that the cancel names by its message", async () => {
     const recovered = await recover({
       checkpointed: true,
@@ -1403,6 +1394,42 @@ describe("controls that a restart recovers", () => {
       "control-0": "abandoned control-target-absent",
       "control-1": "completed",
     });
+  });
+});
+
+describe("takeRecoveredCancel", () => {
+  const entry = (queueEntryId: string, raw?: AgentRunnerRaw): Enqueued => ({
+    queueEntryId,
+    requestId: "wfr:agent",
+    sessionId: "workflow:agent",
+    requestClient: "unknown",
+    queue: "prompt",
+    runPolicy: "normal",
+    messages: [],
+    storedMessages: [],
+    raw,
+  });
+  const prompt = (id: string, dispatchEpoch: string) =>
+    entry(id, { workflow: { runId: "run", operationId: "operation", dispatchEpoch } });
+  const cancel = entry("cancel", {
+    cancel: true,
+    cancelQueued: true,
+    workflowDispatchEpoch: "dispatch-epoch-old",
+  });
+
+  it("cancels the dispatch that a workflow names, with its input, and keeps a newer one", () => {
+    const steer = entry("steer");
+    const newer = prompt("newer", "dispatch-epoch-new");
+    const queue = [steer, newer, cancel];
+    const taken = takeRecoveredCancel(prompt("older", "dispatch-epoch-old"), queue, new Set());
+    expect(taken).toEqual({ cancel, cancelledInput: [steer] });
+    expect(queue).toEqual([newer]);
+  });
+
+  it("leaves a newer dispatch running", () => {
+    const queue = [cancel];
+    expect(takeRecoveredCancel(prompt("newer", "dispatch-epoch-new"), queue, new Set())).toBeNull();
+    expect(queue).toEqual([cancel]);
   });
 });
 
