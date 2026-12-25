@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { mergeByDiscordWindow, splitByDiscordWindowOldestToNewest } from "../src/merge-window";
+import { splitByDiscordWindowOldestToNewest } from "../src/merge-window";
 
 describe("discord merge window", () => {
   it("splits groups by author and group-start window", () => {
@@ -13,18 +13,6 @@ describe("discord merge window", () => {
     ]);
 
     expect(groups.map((g) => g.map((m) => m.id))).toEqual([["a", "b"], ["c"], ["d"]]);
-  });
-
-  it("merges only the newest discord-style group for descending input", () => {
-    const minuteMs = 60_000;
-    const out = mergeByDiscordWindow([
-      { messageId: "c", authorId: "u", ts: 55 * minuteMs, content: "C" },
-      { messageId: "b", authorId: "u", ts: 50 * minuteMs, content: "B" },
-      { messageId: "a", authorId: "u", ts: 47 * minuteMs, content: "A" },
-    ]);
-
-    expect(out.mergedMessageIds).toEqual(["c"]);
-    expect(out.mergedText).toBe("C");
   });
 
   it("forces a hard break when a reply-targeted message starts a block", () => {

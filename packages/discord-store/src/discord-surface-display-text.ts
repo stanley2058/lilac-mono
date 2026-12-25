@@ -1,14 +1,10 @@
 import { buildDiscordRichTextFromContentAndEmbeds } from "./discord-embed-text";
-import { normalizeDiscordRaw, type NormalizedDiscordRaw } from "./discord-raw-normalizer";
+import type { NormalizedDiscordRaw } from "./discord-raw-normalizer";
 
 function joinTextBlocks(blocks: readonly string[]): string | undefined {
   const nonEmpty = blocks.map((block) => block.trim()).filter((block) => block.length > 0);
   if (nonEmpty.length === 0) return undefined;
   return nonEmpty.join("\n\n");
-}
-
-export function getDiscordSurfaceTextFromRaw(raw: unknown): string | undefined {
-  return getDiscordSurfaceText(normalizeDiscordRaw(raw));
 }
 
 export function getDiscordSurfaceText(discordRaw: NormalizedDiscordRaw | null): string | undefined {
@@ -37,15 +33,4 @@ export function getDiscordSurfaceText(discordRaw: NormalizedDiscordRaw | null): 
   });
 
   return richText.length > 0 ? richText : undefined;
-}
-
-export function getDiscordSurfaceDisplayText(input: {
-  raw?: unknown;
-  fallbackText?: string;
-}): string {
-  if (typeof input.fallbackText === "string" && input.fallbackText.length > 0) {
-    return input.fallbackText;
-  }
-
-  return getDiscordSurfaceTextFromRaw(input.raw) ?? input.fallbackText ?? "";
 }
