@@ -1027,7 +1027,7 @@ export function MessageCard({
             {images.length > 0 ? (
               <div
                 data-ui="message-image-attachments"
-                className="message-attachments flex flex-wrap items-start gap-2 message-image-attachments"
+                className={`message-attachments flex flex-wrap items-start gap-2 message-image-attachments ${content.texts.length > 0 ? "mb-3" : ""}`}
               >
                 {images.map((part) => (
                   <ResourceAttachment key={part.id} part={part} />
@@ -1047,9 +1047,7 @@ export function MessageCard({
               <div
                 data-ui="message-attachments"
                 className={`message-attachments flex flex-wrap items-start gap-2 ${
-                  trailingAttachments?.length && (content.texts.length > 0 || images.length > 0)
-                    ? "mt-3"
-                    : ""
+                  content.texts.length > 0 || images.length > 0 ? "mt-3" : ""
                 }`}
               >
                 {bottomAttachments.map((part) => (

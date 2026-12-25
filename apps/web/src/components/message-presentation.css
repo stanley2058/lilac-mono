@@ -54,12 +54,6 @@
   text-wrap: pretty;
 }
 
-.message-bubble .markdown + .message-attachments {
-  margin-top: calc(var(--ui-space-unit) * 3);
-}
-.message-bubble .message-image-attachments + .markdown {
-  margin-top: calc(var(--ui-space-unit) * 3);
-}
 .user-turn:has(.native-message) {
   margin-left: 0;
 }
