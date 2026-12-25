@@ -134,6 +134,10 @@ async function childEntry(root: string): Promise<string> {
 export type CoreProcess = {
   readonly child: Bun.Subprocess;
   readonly output: () => string;
+  /** Errors that the runtime reported as fatal. */
+  readonly fatal: readonly string[];
+  /** Waits until the child reports the phase, and fails when it exits first. */
+  phase(name: string): Promise<void>;
   ready(): Promise<void>;
   stop(): Promise<void>;
   kill(): Promise<void>;
@@ -143,9 +147,10 @@ export async function startCore(
   layout: CoreLayout,
   redisUrl: string,
   root: string = REPO_ROOT,
+  childEntryPath?: string,
 ): Promise<CoreProcess> {
   await writeToolsShim(layout, root);
-  const entry = await childEntry(root);
+  const entry = childEntryPath ?? (await childEntry(root));
   const phases = new Map<string, PromiseWithResolvers<void>>();
   const seen = new Set<string>();
   const fatal: string[] = [];
@@ -193,6 +198,8 @@ export async function startCore(
   return {
     child,
     output: () => output,
+    fatal,
+    phase: (name) => phase(name),
     ready: () => phase("ready"),
     async stop() {
       if (child.exitCode !== null) return;
