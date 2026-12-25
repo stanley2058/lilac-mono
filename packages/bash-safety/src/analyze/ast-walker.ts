@@ -6,14 +6,10 @@ import type { AnalyzeOptions, AnalyzeResult, BashSafetyViolation } from "../type
 import { MAX_RECURSION_DEPTH, SHELL_WRAPPERS } from "../types";
 import { analyzeGitMetadataOutputPath } from "../rules-filesystem";
 import {
-  ARITHMETIC_EXPANSION_MARKER,
   BRACE_EXPANSION_MARKER,
-  COMMAND_SUBSTITUTION_MARKER,
   DYNAMIC_EXPANSION_MARKER,
   GLOB_EXPANSION_MARKER,
-  NONTRIVIAL_DYNAMIC_EXPANSION_MARKER,
   normalizeCommandToken,
-  PARAMETER_EXPANSION_MARKER,
   stripExpansionMarkers,
   stripWrappersWithInfo,
 } from "../shell";
@@ -574,20 +570,18 @@ function analyzeWordPart(
       if (part.operation === null && (part.parameter === "HOME" || part.parameter === "TMPDIR")) {
         return {
           blocked: null,
-          value: { text: "${" + part.parameter + "}" + PARAMETER_EXPANSION_MARKER, dynamic: true },
+          value: { text: "${" + part.parameter + "}" + DYNAMIC_EXPANSION_MARKER, dynamic: true },
         };
       }
-      return dynamicWord(
-        part.operation !== null ? NONTRIVIAL_DYNAMIC_EXPANSION_MARKER : PARAMETER_EXPANSION_MARKER,
-      );
+      return dynamicWord();
     }
     case "CommandSubstitution": {
       const result = analyzeNestedScript(part.body, context, state, segment, stdinSource);
-      return result ? { blocked: result } : dynamicWord(COMMAND_SUBSTITUTION_MARKER);
+      return result ? { blocked: result } : dynamicWord();
     }
     case "ArithmeticExpansion": {
       const result = analyzeArithmeticExpression(part.expression, context, state, segment);
-      return result ? { blocked: result } : dynamicWord(ARITHMETIC_EXPANSION_MARKER);
+      return result ? { blocked: result } : dynamicWord();
     }
     case "ProcessSubstitution": {
       const result = analyzeNestedScript(part.body, context, state, segment, stdinSource);
@@ -600,8 +594,6 @@ function analyzeWordPart(
           const analyzed = analyzeWord(item.word, context, state, segment, stdinSource);
           if (analyzed.blocked) return analyzed;
           hasGlob ||= analyzed.value.text.includes(GLOB_EXPANSION_MARKER);
-        } else if (item.type !== "Range") {
-          return dynamicWord(BRACE_EXPANSION_MARKER);
         }
       }
       return {
@@ -1092,11 +1084,11 @@ function staticWord(text: string): WordAnalysis {
   return { blocked: null, value: { text, dynamic: false } };
 }
 
-function dynamicWord(marker = DYNAMIC_EXPANSION_MARKER): WordAnalysis {
+function dynamicWord(): WordAnalysis {
   return {
     blocked: null,
     value: {
-      text: marker,
+      text: DYNAMIC_EXPANSION_MARKER,
       dynamic: true,
     },
   };

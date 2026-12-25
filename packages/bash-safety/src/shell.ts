@@ -1,43 +1,18 @@
 import { MAX_STRIP_ITERATIONS } from "./types";
 
 export const DYNAMIC_EXPANSION_MARKER = "__LILAC_DYNAMIC_SHELL_EXPANSION__";
-export const NONTRIVIAL_DYNAMIC_EXPANSION_MARKER = `${DYNAMIC_EXPANSION_MARKER}NONTRIVIAL__`;
-export const PARAMETER_EXPANSION_MARKER = `${DYNAMIC_EXPANSION_MARKER}PARAMETER__`;
-export const COMMAND_SUBSTITUTION_MARKER = `${DYNAMIC_EXPANSION_MARKER}COMMAND_SUBSTITUTION__`;
-export const ARITHMETIC_EXPANSION_MARKER = `${DYNAMIC_EXPANSION_MARKER}ARITHMETIC__`;
 export const BRACE_EXPANSION_MARKER = `${DYNAMIC_EXPANSION_MARKER}BRACE__`;
 export const GLOB_EXPANSION_MARKER = `${DYNAMIC_EXPANSION_MARKER}GLOB__`;
-
-const EXPANSION_MARKERS = [
-  NONTRIVIAL_DYNAMIC_EXPANSION_MARKER,
-  PARAMETER_EXPANSION_MARKER,
-  COMMAND_SUBSTITUTION_MARKER,
-  ARITHMETIC_EXPANSION_MARKER,
-  BRACE_EXPANSION_MARKER,
-  GLOB_EXPANSION_MARKER,
-  DYNAMIC_EXPANSION_MARKER,
-];
 
 export function hasDynamicExpansion(token: string): boolean {
   return token.includes(DYNAMIC_EXPANSION_MARKER);
 }
 
-export function hasNontrivialDynamicExpansion(token: string): boolean {
-  return token.includes(NONTRIVIAL_DYNAMIC_EXPANSION_MARKER);
-}
-
-export function hasCommandSubstitution(token: string): boolean {
-  return token.includes(COMMAND_SUBSTITUTION_MARKER);
-}
-
-export function hasGlobExpansion(token: string): boolean {
-  return token.includes(GLOB_EXPANSION_MARKER);
-}
-
 export function stripExpansionMarkers(token: string): string {
-  let result = token;
-  for (const marker of EXPANSION_MARKERS) result = result.replaceAll(marker, "");
-  return result;
+  return token
+    .replaceAll(BRACE_EXPANSION_MARKER, "")
+    .replaceAll(GLOB_EXPANSION_MARKER, "")
+    .replaceAll(DYNAMIC_EXPANSION_MARKER, "");
 }
 
 /**
