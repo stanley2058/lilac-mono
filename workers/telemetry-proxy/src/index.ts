@@ -118,6 +118,7 @@ const ALLOWED_STATIC_EVENTS = new Set([
   "tool-server watchdog detected unhealthy runtime",
 ]);
 
+// Older Core releases report here too, so this keeps identifiers that current Core no longer uses.
 const ALLOWED_ERROR_IDENTIFIERS = new Set([
   "Error",
   "TypeError",
@@ -165,6 +166,7 @@ const ALLOWED_ERROR_IDENTIFIERS = new Set([
   "ConversationThreadSummarizationRuntimeError",
   "ConversationThreadSummarizationTransportError",
   "AttachmentOutputLifecycleError",
+  "AgentRunJournalMigrationFailure",
   "OpenObserveTimeout",
   "OpenObserveRequestFailed",
   "OpenObserveHttpFailed",
