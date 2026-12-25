@@ -49,7 +49,6 @@ import {
 } from "./workspace-inventory.ts";
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dir, "../..");
-const FIXTURE_ROOT = path.join(import.meta.dir, "fixtures/stage0");
 const FIXTURE_TSCONFIG = "scripts/architecture/fixtures/stage0/tsconfig.json";
 const PERMANENT_RULE_ZONES = Object.fromEntries(
   FINAL_PACKAGE_WIDE_ARCHITECTURE_RULES.map((rule) => [rule, [{ include: "**" }]]),
