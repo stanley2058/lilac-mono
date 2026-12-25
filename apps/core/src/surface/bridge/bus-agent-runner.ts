@@ -7824,6 +7824,7 @@ export async function startBusAgentRunner(params: {
                   target: {
                     provider: resolvedProviderName,
                     transport: failedTransport,
+                    ...(resolvedProviderName === "anthropic" ? { profileFamily: "anthropic" } : {}),
                     routed:
                       resolvedProviderName === "openrouter" || resolvedProviderName === "vercel",
                   },
