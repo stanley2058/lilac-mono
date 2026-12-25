@@ -15,7 +15,7 @@ import {
   type SubscriptionOptions,
 } from "@stanley2058/lilac-event-bus";
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
-import { computeNextCronAtMs, computeNextCronAtMsResult } from "../src/cron";
+import { computeNextCronAtMsResult } from "../src/cron";
 import { canonicalJsonSha256 } from "../src/workflow-definition";
 import type { WorkflowProgressCardService } from "../src/workflow-progress-projector";
 import { formatWorkflowErrorForLog } from "../src/workflow-error-log";
@@ -61,13 +61,12 @@ describe("workflow trigger scheduler", () => {
     expect(JSON.stringify(projected)).not.toContain("secret-scheduler-token");
   });
 
-  it("keeps cron compatibility output and returns invalid schedules as values", () => {
+  it("computes the next cron time and returns invalid schedules as values", () => {
     const now = Date.UTC(2026, 0, 1, 12, 0, 0);
-    const computed = computeNextCronAtMsResult({ expr: "*/5 * * * *" }, now);
-    expect(computed.status).toBe("ok");
-    if (computed.status === "ok") {
-      expect(computed.value).toBe(computeNextCronAtMs({ expr: "*/5 * * * *" }, now));
-    }
+    expect(computeNextCronAtMsResult({ expr: "*/5 * * * *" }, now)).toEqual(Result.ok(now));
+    expect(computeNextCronAtMsResult({ expr: "0 9 * * *", tz: "Asia/Taipei" }, now)).toEqual(
+      Result.ok(Date.UTC(2026, 0, 2, 1, 0, 0)),
+    );
     const invalid = computeNextCronAtMsResult({ expr: "* * *" }, now);
     expect(invalid.status).toBe("error");
     if (invalid.status === "error") expect(invalid.error._tag).toBe("WorkflowCronInvalid");

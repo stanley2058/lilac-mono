@@ -297,7 +297,7 @@ describe("workflow progress view", () => {
 
     expect(rendered.text).toContain("**Succeeded** · 1m 24s");
     expect(rendered.text).toContain("Ask Lilac for the full workflow result.");
-    expect(rendered.text).not.toContain("internal-artifact-id");
+    expect(rendered.text).not.toContain(terminalRun.resultArtifact.artifactId);
     expect(rendered.text.length).toBeLessThanOrEqual(4_000);
   });
 
