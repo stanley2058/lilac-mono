@@ -609,6 +609,34 @@ describe("surface workflow progress ports", () => {
     },
   );
 
+  it.each([
+    ["discord", createDiscordWorkflowProgressPort],
+    ["github", createGithubWorkflowProgressPort],
+  ] as const)(
+    "passes unclassified %s adapter rejections through unchanged",
+    async (platform, createPort) => {
+      const failure = new Error("unclassified provider failure");
+      const adapter = new TestAdapter(platform);
+      spyOn(adapter, "readMsg").mockRejectedValue(failure);
+      spyOn(adapter, "sendMsg").mockRejectedValue(failure);
+      spyOn(adapter, "editMsg").mockRejectedValue(failure);
+      const port = createPort(adapter);
+      const target = { channelId: "channel", messageId: "message" };
+      const content = { text: "Queued" };
+
+      const settled = await Promise.allSettled([
+        port.checkMessage(target),
+        port.send({ channelId: "channel", content }),
+        port.edit(target, content),
+      ]);
+
+      for (const outcome of settled) {
+        if (outcome.status === "fulfilled") throw new Error("Expected the adapter rejection");
+        expect(outcome.reason).toBe(failure);
+      }
+    },
+  );
+
   it("constructs protocol refs and preserves action content and silent reply options", async () => {
     const adapter = new TestAdapter("discord");
     const send = spyOn(adapter, "sendMsg");
