@@ -5,8 +5,6 @@ import {
   formatDiscordSlashRequestId,
   formatGenericRequestId,
   formatQueuedRequestId,
-  formatWorkflowRequestId,
-  isDiscordRequestId,
   parseRequestId,
 } from "../src/request-ids";
 
@@ -32,7 +30,6 @@ describe("request id protocol", () => {
       channelId: "c1",
       messageId: "m1",
     });
-    expect(isDiscordRequestId(requestId)).toBe(true);
   });
 
   it("roundtrips discord slash request ids", () => {
@@ -43,17 +40,13 @@ describe("request id protocol", () => {
       channelId: "c1",
       interactionId: "i1",
     });
-    expect(isDiscordRequestId(requestId)).toBe(true);
   });
 
-  it("roundtrips workflow request ids", () => {
-    const requestId = formatWorkflowRequestId({ workflowId: "wf:with:colon", sequence: 12 });
-    expect(requestId).toBe("wf:wf:with:colon:12");
-    expect(parseRequestId(requestId)).toEqual({
+  it("parses workflow request ids", () => {
+    expect(parseRequestId("wf:wf:with:colon:12")).toEqual({
       kind: "workflow",
       workflowId: "wf:with:colon",
       sequence: 12,
     });
-    expect(isDiscordRequestId(requestId)).toBe(false);
   });
 });

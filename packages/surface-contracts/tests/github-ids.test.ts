@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { githubMessageUrl, githubReplyPrefix, githubWebBaseUrl } from "../src/github/github-ids";
+import { githubReplyPrefix, githubWebBaseUrl } from "../src/github/github-ids";
 
 describe("githubWebBaseUrl", () => {
   it("defaults to github.com", () => {
@@ -32,19 +32,17 @@ describe("githubWebBaseUrl", () => {
   });
 });
 
-describe("githubMessageUrl", () => {
+describe("githubReplyPrefix", () => {
   it("builds links on the configured web host", () => {
     expect(
-      githubMessageUrl({
+      githubReplyPrefix({
         sessionId: "octo/repo#47",
         messageId: "1",
         webBaseUrl: "https://github.example.com/",
       }),
-    ).toBe("https://github.example.com/octo/repo/issues/47#issuecomment-1");
+    ).toBe("In reply to https://github.example.com/octo/repo/issues/47#issuecomment-1:\n\n");
   });
-});
 
-describe("githubReplyPrefix", () => {
   it("keeps the bare message id when the session is not a GitHub thread", () => {
     expect(githubReplyPrefix({ sessionId: "channel-1", messageId: "42" })).toBe(
       "In reply to 42:\n\n",

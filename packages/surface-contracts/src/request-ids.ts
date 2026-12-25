@@ -55,15 +55,6 @@ export function formatDiscordSlashRequestId(input: {
   return `discord:${input.channelId}:slash:${input.interactionId}`;
 }
 
-export function formatWorkflowRequestId(input: { workflowId: string; sequence: number }): string {
-  return `wf:${input.workflowId}:${input.sequence}`;
-}
-
-export function isDiscordRequestId(requestId: string): boolean {
-  const parsed = parseRequestId(requestId);
-  return parsed?.kind === "discord_message" || parsed?.kind === "discord_slash";
-}
-
 export function parseRequestId(requestId: string): ParsedRequestId | null {
   if (requestId.startsWith("req:")) {
     const id = requestId.slice("req:".length);
