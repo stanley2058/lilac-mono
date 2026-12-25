@@ -1420,10 +1420,15 @@ describe("takeRecoveredCancel", () => {
   it("cancels the dispatch that a workflow names, with its input, and keeps a newer one", () => {
     const steer = entry("steer");
     const newer = prompt("newer", "dispatch-epoch-new");
-    const queue = [steer, newer, cancel];
+    const newerCancel = entry("newer-cancel", {
+      cancel: true,
+      cancelQueued: true,
+      workflowDispatchEpoch: "dispatch-epoch-new",
+    });
+    const queue = [steer, newer, newerCancel, cancel];
     const taken = takeRecoveredCancel(prompt("older", "dispatch-epoch-old"), queue, new Set());
     expect(taken).toEqual({ cancel, cancelledInput: [steer] });
-    expect(queue).toEqual([newer]);
+    expect(queue).toEqual([newer, newerCancel]);
   });
 
   it("leaves a newer dispatch running", () => {

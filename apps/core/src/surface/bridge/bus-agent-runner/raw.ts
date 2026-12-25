@@ -267,8 +267,10 @@ export function controlsDispatchOf(
   control: RequestControl,
   raw: AgentRunnerRaw | undefined,
 ): boolean {
-  const dispatchEpoch = parseWorkflowRequestHintFromRaw(raw)?.dispatchEpoch;
-  if (control.targetDispatchEpoch === null || dispatchEpoch === undefined) return true;
+  const dispatchEpoch =
+    parseWorkflowRequestHintFromRaw(raw)?.dispatchEpoch ??
+    parseRequestControlFromRaw(raw).targetDispatchEpoch;
+  if (control.targetDispatchEpoch === null || dispatchEpoch === null) return true;
   return dispatchEpoch === control.targetDispatchEpoch;
 }
 

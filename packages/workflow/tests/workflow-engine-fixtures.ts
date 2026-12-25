@@ -158,6 +158,7 @@ export class OutageRawBus extends LiveCapturingRawBus {
   readonly failedPublications: string[] = [];
   failedFetches = 0;
   outputSubscriptions = 0;
+  failedOutputSubscriptions = 0;
   private away: PromiseWithResolvers<never> | null = null;
   private outage = Promise.withResolvers<never>();
   goAway(): void {
@@ -190,7 +191,10 @@ export class OutageRawBus extends LiveCapturingRawBus {
     options: SubscriptionOptions,
     handler: TestRawMessageHandler,
   ) {
-    if (this.away && topic.startsWith("out.req.")) return await this.away.promise;
+    if (this.away && topic.startsWith("out.req.")) {
+      this.failedOutputSubscriptions += 1;
+      return await this.away.promise;
+    }
     const subscription = await super.openTestSubscription(topic, options, handler);
     if (!topic.startsWith("out.req.")) return subscription;
     this.outputSubscriptions += 1;
