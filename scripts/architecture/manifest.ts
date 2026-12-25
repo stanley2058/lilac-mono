@@ -2903,7 +2903,8 @@ const CORE_THREAD_PERSISTED_CODECS = [
       module: "packages/conversation-memory/src/thread-summary-persistence-codec.ts",
       exportName: "conversationThreadSummaryRowCodecCases",
     },
-    provenance: ["current", "migrated", "missing-defaulted"],
+    provenance: ["current", "missing-defaulted"],
+    legacyOutcome: "rejected",
   },
 ] as const satisfies readonly PersistedCodecRegistration[];
 
