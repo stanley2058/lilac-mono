@@ -3977,7 +3977,7 @@ export async function startBusAgentRunner(params: {
       "provider"
     > | null = null;
     let initialMessagesEndWithGeneratedContext = false;
-    let responseStartIndex = 0;
+    let responseStartIndex = recoveredInputEnd ?? 0;
     let repairedCheckpointPending = false;
     let recoveredAnthropicThinking = next.recovery?.anthropicThinkingRepaired === true;
     let transcriptHasCompactionCheckpoint = corePrimaryLineageHasCompactionCheckpoint(

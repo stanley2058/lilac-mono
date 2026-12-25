@@ -8,7 +8,7 @@ import {
   NativeOutputPublishFailed,
   type NativeOutputEvent,
 } from "@stanley2058/lilac-surface-native/output";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import path from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1409,6 +1409,57 @@ describe("durable accepted runner recovery", () => {
       await bus.close();
       await rm(dataDir, { recursive: true, force: true });
     }
+  });
+
+  it("saves only the response when a recovered run fails before it starts", async () => {
+    await using transcripts = await temporaryTranscriptStore();
+    const { store } = transcripts;
+    const sessionId = "recovered-setup-failure";
+    const requestId = `discord:${sessionId}:first`;
+    const question = { role: "user" as const, content: "question" };
+    const lineage = buildCoreLineageManifestV2([
+      admitPrimarySurface(store, sessionId, "input-first", [question]),
+    ]);
+    await using harness = await startScriptedRunner({
+      startPaused: true,
+      transcriptStore: store,
+      agentRunJournal: testJournal(),
+      createAgent: (options) => {
+        const agent = new AiSdkPiAgent(options);
+        spyOn(agent, "subscribe").mockImplementation(() => {
+          throw new Error("Synthetic setup failure");
+        });
+        return agent;
+      },
+    });
+    const accepted = acceptedRunnerDelivery({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId,
+      sessionId,
+      requestClient: "discord",
+      queue: "prompt",
+      messages: [question],
+      corePrimaryLineage: lineage,
+    });
+    const lifecycle = await harness.observe(requestId);
+    transcriptResultValue(
+      await harness.runner.resumeAcceptedDelivery(
+        accepted,
+        activeRecoveryHead(accepted, 2, {
+          checkpoint: {
+            version: 1,
+            messages: [question, { role: "assistant", content: "partial answer" }],
+            corePrimaryLineage: lineage,
+            retainedRequestDeliveries: [],
+          },
+        }),
+      ),
+    );
+    harness.runner.activate();
+    await expect(lifecycle.terminal).resolves.toBe("failed");
+    await harness.runner.waitForIdle();
+    const saved = transcriptResultValue(store.getRequestTranscript({ requestId }));
+    expect(saved?.messages).toEqual([{ role: "assistant", content: "partial answer" }]);
   });
 
   it("hands the work before a restart to the next request in full", async () => {
