@@ -54,7 +54,6 @@ import {
 } from "@stanley2058/lilac-discord-store/discord-raw-normalizer";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
-  CoreOwnedBlobIntegrityError,
   type TranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
 import {
@@ -91,7 +90,6 @@ import {
   resolveSessionModelOverride,
   buildDiscordUserAliasById,
   getDiscordFlags,
-  compareMessagePosition,
 } from "./discord-request-router/common";
 
 import {
@@ -116,12 +114,11 @@ import {
   publishActiveChannelPrompt as publishActiveChannelPromptImpl,
   publishBusRequest as publishBusRequestImpl,
   publishComposedRequest as publishComposedRequestImpl,
-  publishSingleMessagePrompt as publishSingleMessagePromptImpl,
-  publishSingleMessageToActiveRequest as publishSingleMessageToActiveRequestImpl,
-  publishSurfaceOutputReanchor as publishSurfaceOutputReanchorImpl,
+  publishSingleMessage as publishSingleMessageImpl,
+  publishSurfaceOutputReanchor,
   resolveCorrelatedOriginMessage,
+  uniqueNonEmptyStrings,
 } from "./discord-request-router/publish";
-import type { DiscordAttachmentCacheAccess } from "@stanley2058/lilac-discord-store/discord-attachment";
 import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import {
   ResourceIdCollisionExhausted,
@@ -149,6 +146,7 @@ import {
   type DiscordRelayRaw,
 } from "@stanley2058/lilac-discord-store/discord-relay";
 import { deleteRequestBlobHandles } from "@stanley2058/lilac-request-delivery/request-blob-handles";
+import { compareMessagePosition } from "./discord-message-position";
 import {
   parseLeadingContinueDirective,
   stripLeadingContinueDirective,
@@ -157,17 +155,6 @@ import {
   isDiscordContextTextCommand,
   type DiscordContextReportProvider,
 } from "./discord-context-command";
-
-function continueResult<T, E, ROk, RErr>(
-  result: ResultType<T, E>,
-  branches: { ok: (value: T) => ROk; err: (error: E) => RErr },
-): ROk | RErr {
-  const continuation = result.match<() => ROk | RErr>({
-    ok: (value) => () => branches.ok(value),
-    err: (error) => () => branches.err(error),
-  });
-  return continuation();
-}
 
 export type DiscordRequestCompositionFailurePolicy = {
   readonly disposition:
@@ -181,9 +168,6 @@ export type DiscordRequestCompositionFailurePolicy = {
 export function discordRequestCompositionFailurePolicy(
   error: RequestCompositionError,
 ): DiscordRequestCompositionFailurePolicy {
-  if (error instanceof CoreOwnedBlobIntegrityError) {
-    return { disposition: "drop-integrity-failure", level: "error", retryable: false };
-  }
   if (error instanceof ResourceStoreFailure || error instanceof ResourceIdCollisionExhausted) {
     return {
       disposition: "drop-transient-gateway-event",
@@ -198,13 +182,6 @@ export function discordRequestCompositionFailurePolicy(
     error._tag === "StoredMessageValidationError"
   ) {
     return { disposition: "drop-integrity-failure", level: "error", retryable: false };
-  }
-  if (error._tag === "DiscordAttachmentPreparationFailed") {
-    return {
-      disposition: "drop-transient-gateway-event",
-      level: "warn",
-      retryable: true,
-    };
   }
   return discordSurfaceCompositionFailurePolicy(error);
 }
@@ -241,69 +218,22 @@ function logDiscordRequestCompositionFailure(
   sessionId: string,
   error: RequestCompositionError,
 ): void {
-  if (error instanceof CoreOwnedBlobIntegrityError) {
-    logger.error("request composition failed", {
-      requestId,
-      sessionId,
-      disposition: "drop-integrity-failure",
-      retryable: false,
-      errorType: "CoreOwnedBlobIntegrityError",
-      errorMessage: "Core owned blob integrity check failed",
-    });
-    return;
-  }
-  if (
-    error._tag === "DiscordRequestCompositionAndCleanupFailed" ||
-    error._tag === "DiscordStoredBlobPreparationAndCleanupFailed" ||
-    error._tag === "DiscordStoredBlobPreparationFailed" ||
-    error._tag === "StoredMessageValidationError"
-  ) {
-    logger.error("request composition failed", {
-      requestId,
-      sessionId,
-      disposition: "drop-integrity-failure",
-      retryable: false,
-      ...formatTaggedErrorForLog(error),
-    });
-    return;
-  }
-  if (error._tag === "DiscordAttachmentPreparationFailed") {
-    logger.warn("request composition failed", {
-      requestId,
-      sessionId,
-      disposition: "drop-transient-gateway-event",
-      retryable: true,
-      ...formatTaggedErrorForLog(error),
-    });
-    return;
-  }
-  switch (error._tag) {
-    case "SurfaceRateLimited":
-    case "SurfaceUnavailable":
-      logger.warn("request composition failed", {
-        requestId,
-        sessionId,
-        disposition: "drop-transient-gateway-event",
-        retryable: true,
-        ...formatTaggedErrorForLog(error),
-      });
-      return;
-    case "SurfaceOperationUnsupported":
-    case "SurfacePlatformMismatch":
-    case "SurfaceSessionMismatch":
-    case "SurfaceInvalidInput":
-    case "SurfaceOperationPartiallyCompleted":
-    case "SurfaceMessageNotFound":
-    case "SurfacePermissionDenied":
-      logger.warn("request composition failed", {
-        requestId,
-        sessionId,
-        disposition: "drop-permanent-gateway-event",
-        retryable: false,
-        ...formatTaggedErrorForLog(error),
-      });
-      return;
-  }
+  const policy = discordRequestCompositionFailurePolicy(error);
+  logCompositionFailureWithPolicy(logger, { requestId, sessionId }, error, policy);
+}
+
+function logCompositionFailureWithPolicy(
+  logger: Logger,
+  request: { readonly requestId: string; readonly sessionId: string },
+  error: RequestCompositionError,
+  { level, disposition, retryable }: DiscordRequestCompositionFailurePolicy,
+): void {
+  logger[level]("request composition failed", {
+    ...request,
+    disposition,
+    retryable,
+    ...formatTaggedErrorForLog(error),
+  });
 }
 
 function logDiscordRequestPublishFailure(
@@ -312,7 +242,10 @@ function logDiscordRequestPublishFailure(
   sessionId: string,
   error: DiscordRequestPublishError,
 ): void {
-  if (error instanceof DiscordRequestDeliveryFailed) {
+  if (
+    error instanceof DiscordRequestDeliveryFailed ||
+    error instanceof DiscordRequestPublishAndCleanupFailed
+  ) {
     logger.error("request delivery failed", {
       requestId,
       sessionId,
@@ -891,20 +824,6 @@ function surfaceMessageFromIngress(input: {
   };
 }
 
-function uniqueParticipantUserIds(input: {
-  values: readonly (string | undefined)[];
-  exclude: string;
-}): string[] {
-  const exclude = input.exclude.trim();
-  return [
-    ...new Set(
-      input.values
-        .map((value) => value?.trim())
-        .filter((value): value is string => !!value && value !== exclude),
-    ),
-  ];
-}
-
 type DebounceBuffer = {
   sessionId: string;
   sessionConfigId: string;
@@ -919,7 +838,6 @@ export type StartDiscordRequestRouterInput = {
   bus: LilacBus;
   blobStore: BlobStore;
   resourceRegistry: ResourceRegistry;
-  attachmentCache?: DiscordAttachmentCacheAccess;
   messageCache?: DiscordMessageCacheAccess;
   requestDelivery: DiscordRequestDeliveryPort;
   subscriptionId: string;
@@ -950,12 +868,8 @@ export async function startDiscordRequestRouter(
   params: StartDiscordRequestRouterInput,
 ): Promise<DiscordRequestRouterStartOutcome> {
   const selfLookup = await adaptRouterSelfLookup(() => params.adapter.getSelf());
-  const selfOrFailure = continueResult(selfLookup, {
-    err: (error) => finishRouterSubscriptionStartFailure(error, []),
-    ok: (self) => self,
-  });
-  if (selfOrFailure instanceof Promise) return selfOrFailure;
-  const self = selfOrFailure;
+  if (selfLookup.isErr()) return finishRouterSubscriptionStartFailure(selfLookup.error, []);
+  const self = selfLookup.value;
   const { adapter, bus, subscriptionId, customCommands } = params;
   if (self.platform !== "discord") signalDiscordRequestRouterPlatformMismatch(self.platform);
 
@@ -994,7 +908,7 @@ export async function startDiscordRequestRouter(
         if (isPanic(e)) throw e;
         const failure = new BusRequestRouterConfigReloadFailed({
           cause: e,
-          message: "Core config reload failed",
+          message: `Core config reload failed: ${e.message}`,
         });
         const logContext = formatBridgeTaggedErrorForLog(failure, {
           path: "core-config.yaml",
@@ -1067,6 +981,16 @@ export async function startDiscordRequestRouter(
     }
     return undefined;
   };
+  const publishDependencies = {
+    adapter,
+    blobStore: params.blobStore,
+    resourceRegistry: params.resourceRegistry,
+    messageCache: params.messageCache,
+    requestDelivery: params.requestDelivery,
+    transcriptStore: params.transcriptStore,
+    logger,
+  };
+
   const buffers = new Map<string, DebounceBuffer>();
   // Bumped when a direct trigger replaces the pending batch, so a flush already waiting on the
   // gate does not publish a second request for the same context.
@@ -1092,13 +1016,13 @@ export async function startDiscordRequestRouter(
       },
       { replyTo: input.ingressMessage.ref, silent: true },
     );
-    const sendError = sent.match({ ok: () => null, err: (error) => error });
-    if (!sendError) return;
-    logger.warn("context report reply failed", {
-      source: "snapshot",
-      sessionId: input.ingressMessage.session.channelId,
-      ...formatTaggedErrorForLog(sendError),
-    });
+    if (sent.isErr()) {
+      logger.warn("context report reply failed", {
+        source: "snapshot",
+        sessionId: input.ingressMessage.session.channelId,
+        ...formatTaggedErrorForLog(sent.error),
+      });
+    }
   }
 
   async function reportContextTextCommand(input: {
@@ -1127,8 +1051,6 @@ export async function startDiscordRequestRouter(
       transcriptStore: params.transcriptStore,
       blobStore: params.blobStore,
       resourceRegistry: params.resourceRegistry,
-      attachmentCache: params.attachmentCache,
-      attachmentCacheTtl: input.cfg.surface.discord.attachmentCache.ttlMs,
       messageCache: params.messageCache,
       ingressMessages: [input.ingressMessage],
       currentRequestId: input.requestId ?? requestId,
@@ -1148,12 +1070,11 @@ export async function startDiscordRequestRouter(
     if (!composition) return;
 
     const cleanup = await deleteRequestBlobHandles(params.blobStore, composition.inputHandles);
-    const cleanupError = cleanup.match({ ok: () => null, err: (error) => error });
-    if (cleanupError) {
+    if (cleanup.isErr()) {
       logger.warn("context snapshot input cleanup failed", {
         sessionId: input.sessionId,
         requestId,
-        ...formatTaggedErrorForLog(cleanupError),
+        ...formatTaggedErrorForLog(cleanup.error),
       });
     }
 
@@ -1413,14 +1334,10 @@ export async function startDiscordRequestRouter(
       lifecycleDeliveryPolicy,
     ),
   );
-  const lifecycleStartFailure = continueResult(lifecycleStarted, {
-    err: (error) => finishRouterSubscriptionStartFailure(error, startedSubscriptions),
-    ok: (subscription) => {
-      startedSubscriptions.push(subscription);
-      return null;
-    },
-  });
-  if (lifecycleStartFailure) return lifecycleStartFailure;
+  if (lifecycleStarted.isErr()) {
+    return finishRouterSubscriptionStartFailure(lifecycleStarted.error, startedSubscriptions);
+  }
+  startedSubscriptions.push(lifecycleStarted.value);
 
   const surfaceStarted = await adaptRouterSubscriptionStart(
     bus.subscribeTopic(
@@ -1487,14 +1404,10 @@ export async function startDiscordRequestRouter(
       surfaceDeliveryPolicy,
     ),
   );
-  const surfaceStartFailure = continueResult(surfaceStarted, {
-    err: (error) => finishRouterSubscriptionStartFailure(error, startedSubscriptions),
-    ok: (subscription) => {
-      startedSubscriptions.push(subscription);
-      return null;
-    },
-  });
-  if (surfaceStartFailure) return surfaceStartFailure;
+  if (surfaceStarted.isErr()) {
+    return finishRouterSubscriptionStartFailure(surfaceStarted.error, startedSubscriptions);
+  }
+  startedSubscriptions.push(surfaceStarted.value);
 
   const adapterStarted = await adaptRouterSubscriptionStart(
     bus.subscribeTopic(
@@ -1685,9 +1598,7 @@ export async function startDiscordRequestRouter(
 
           if (isDiscordContextTextCommand(msg.data.text)) {
             if (active) {
-              const published = await publishSingleMessageToActiveRequest({
-                adapter,
-                bus,
+              const published = await publishSingleMessage({
                 cfg,
                 requestId: active.requestId,
                 sessionId,
@@ -1699,8 +1610,7 @@ export async function startDiscordRequestRouter(
                 sessionMode: mode,
                 modelOverride,
               });
-              const publishError = published.match({ ok: () => null, err: (error) => error });
-              if (publishError) return Result.err(publishError);
+              if (published.isErr()) return Result.err(published.error);
             }
 
             await reportContextTextCommand({
@@ -1761,10 +1671,9 @@ export async function startDiscordRequestRouter(
               };
             })();
 
-            const published = await publishSingleMessagePrompt({
-              adapter,
-              bus,
+            const published = await publishSingleMessage({
               cfg,
+              queue: "prompt",
               requestId,
               sessionId,
               sessionConfigId,
@@ -1841,33 +1750,8 @@ export async function startDiscordRequestRouter(
           }
 
           if (mode === "active") {
-            if (isDm) {
-              return handleActiveDmMode({
-                adapter,
-                bus,
-                cfg,
-                sessionId,
-                msgRef,
-                ingressMessage,
-                userId: msg.data.userId,
-                userText: msg.data.text,
-                mentionsBot: flags.mentionsBot === true,
-                replyToBot: flags.replyToBot === true,
-                replyToMessageId: flags.replyToMessageId,
-                active,
-                sessionMode: mode,
-                sessionConfigId,
-                modelOverride,
-                requestModelOverride,
-                continueCount,
-                botMentionNames,
-              });
-            }
             return handleActiveChannelMode({
-              adapter,
-              bus,
               cfg,
-              buffers,
               sessionId,
               msgRef,
               ingressMessage,
@@ -1880,6 +1764,7 @@ export async function startDiscordRequestRouter(
               botUserId: flags.botUserId,
               parentChannelId,
               guildId: flags.guildId,
+              isDm,
               active,
               sessionMode: mode,
               sessionConfigId,
@@ -1891,10 +1776,7 @@ export async function startDiscordRequestRouter(
           }
 
           return handleMentionMode({
-            adapter,
-            bus,
             cfg,
-            activeBySession,
             sessionId,
             msgRef,
             ingressMessage,
@@ -1924,14 +1806,10 @@ export async function startDiscordRequestRouter(
       adapterDeliveryPolicy,
     ),
   );
-  const adapterStartFailure = continueResult(adapterStarted, {
-    err: (error) => finishRouterSubscriptionStartFailure(error, startedSubscriptions),
-    ok: (subscription) => {
-      startedSubscriptions.unshift(subscription);
-      return null;
-    },
-  });
-  if (adapterStartFailure) return adapterStartFailure;
+  if (adapterStarted.isErr()) {
+    return finishRouterSubscriptionStartFailure(adapterStarted.error, startedSubscriptions);
+  }
+  startedSubscriptions.unshift(adapterStarted.value);
 
   /** Resolves to true when the user was asked to send the message again. */
   async function reportUnansweredMessage(
@@ -1995,8 +1873,7 @@ export async function startDiscordRequestRouter(
         sessionId: input.sessionId,
         sourceRequestId: existing.sourceRequestId,
       });
-      const flushError = flushed.match({ ok: () => null, err: (error) => error });
-      if (flushError) return Result.err(flushError);
+      if (flushed.isErr()) return Result.err(flushed.error);
     }
     enqueuePendingMentionReplyBatchImpl({
       pendingMentionReplyBatchBySession,
@@ -2035,17 +1912,14 @@ export async function startDiscordRequestRouter(
       channelId: input.sessionId,
       messageId: input.originMessageId,
     };
-    const origin = (await adapter.readMsg(originRef)).match({
-      ok: (message) => message,
-      err: () => null,
-    });
+    const origin = (await adapter.readMsg(originRef)).unwrapOr(null);
     if (origin?.session.platform !== "discord") return Result.ok("unavailable");
     const { parentChannelId, guildId } = origin.session;
 
     const transcript = params.transcriptStore?.getLatestTranscriptBySession?.({
       sessionId: input.sessionId,
     });
-    const history = transcript?.match({ ok: (value) => value, err: () => null });
+    const history = transcript?.unwrapOr(null);
     const skip = discordSkippedReply(
       params.transcriptStore,
       input.sessionId,
@@ -2065,7 +1939,7 @@ export async function startDiscordRequestRouter(
           messageId: input.originMessageId,
           projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
         })
-        .match({ ok: (value) => value, err: () => null });
+        .unwrapOr(null);
       wakeHistory.push(
         ...(projection?.canonicalMessages ?? [{ role: "user" as const, content: origin.text }]),
         ...skip.messages,
@@ -2075,7 +1949,7 @@ export async function startDiscordRequestRouter(
       blobStore: params.blobStore,
       messages: [...wakeHistory, { role: "user", content: input.promptText }],
     });
-    const bus = prepared.match({ ok: (value) => value, err: () => null });
+    const bus = prepared.unwrapOr(null);
     if (!bus) return Result.ok("unavailable");
 
     const isDm = guildId === undefined;
@@ -2117,9 +1991,7 @@ export async function startDiscordRequestRouter(
 
     while (batch.items.length > 0) {
       const item = batch.items[0]!;
-      const published = await publishSingleMessageToActiveRequest({
-        adapter,
-        bus,
+      const published = await publishSingleMessage({
         cfg,
         requestId: batch.sourceRequestId,
         sessionId: input.sessionId,
@@ -2132,10 +2004,7 @@ export async function startDiscordRequestRouter(
         modelOverride: batch.modelOverride,
         transformUserText: transformPendingUserText(item),
       });
-      const publishError = published.match({ ok: () => null, err: (error) => error });
-      if (publishError) {
-        return Result.err(publishError);
-      }
+      if (published.isErr()) return Result.err(published.error);
       batch.items.shift();
     }
 
@@ -2163,17 +2032,11 @@ export async function startDiscordRequestRouter(
       ref: last.msgRef,
       ingressMessages: last.ingressMessage ? [last.ingressMessage] : undefined,
     });
-    const { originMessage, originError } = originResult.match<{
-      originMessage: SurfaceMessage | null;
-      originError: RequestCompositionError | null;
-    }>({
-      ok: (message) => ({ originMessage: message, originError: null }),
-      err: (error) => ({ originMessage: null, originError: error }),
-    });
-    if (originError) {
+    if (originResult.isErr()) {
       restoreBatch();
-      return Result.err(requestPublishRoutingError(originError));
+      return Result.err(requestPublishRoutingError(originResult.error));
     }
+    const originMessage = originResult.value;
     const requestId = formatDiscordMessageRequestId({
       channelId: input.sessionId,
       messageId: last.msgRef.messageId,
@@ -2190,8 +2053,6 @@ export async function startDiscordRequestRouter(
       transcriptStore: params.transcriptStore,
       blobStore: params.blobStore,
       resourceRegistry: params.resourceRegistry,
-      attachmentCache: params.attachmentCache,
-      attachmentCacheTtl: cfg.surface.discord.attachmentCache.ttlMs,
       messageCache: params.messageCache,
       ingressMessages: batch.items.flatMap((item) =>
         item.ingressMessage ? [item.ingressMessage] : [],
@@ -2244,8 +2105,6 @@ export async function startDiscordRequestRouter(
         transcriptStore: params.transcriptStore,
         blobStore: params.blobStore,
         resourceRegistry: params.resourceRegistry,
-        attachmentCache: params.attachmentCache,
-        attachmentCacheTtl: cfg.surface.discord.attachmentCache.ttlMs,
         messageCache: params.messageCache,
         ingressMessages: item.ingressMessage ? [item.ingressMessage] : undefined,
         transformUserText: transformPendingUserText(item),
@@ -2377,249 +2236,22 @@ export async function startDiscordRequestRouter(
         triggerType: "reply",
         chainMessageIds: [...chainMessageIds],
         mergedGroups: composition.mergedGroups,
-        participantUserIds: uniqueParticipantUserIds({
-          values: [
-            ...composition.mergedGroups.map((group) => group.authorId),
-            ...batchParticipantUserIds,
-          ],
-          exclude: self.userId,
-        }),
+        participantUserIds: uniqueNonEmptyStrings(
+          [...composition.mergedGroups.map((group) => group.authorId), ...batchParticipantUserIds],
+          { exclude: self.userId },
+        ),
         pendingMentionReplyBatch: {
           sourceRequestId: batch.sourceRequestId,
           size: batch.items.length,
         },
       },
     });
-    const publishError = published.match({ ok: () => null, err: (error) => error });
-    if (publishError) restoreBatch();
+    if (published.isErr()) restoreBatch();
     return published;
   }
 
-  async function handleActiveDmMode(input: {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
-    cfg: CoreConfig;
-    sessionId: string;
-    msgRef: MsgRef;
-    ingressMessage: SurfaceMessage;
-    userId: string;
-    userText: string;
-    mentionsBot: boolean;
-    replyToBot: boolean;
-    replyToMessageId?: string;
-    active: ActiveSessionState | undefined;
-    sessionMode: SessionMode;
-    sessionConfigId: string;
-    modelOverride?: string;
-    requestModelOverride?: string;
-    continueCount?: number;
-    botMentionNames: readonly string[];
-  }) {
-    const {
-      adapter,
-      bus,
-      cfg,
-      sessionId,
-      msgRef,
-      ingressMessage,
-      userText,
-      userId: _userId,
-      mentionsBot,
-      replyToBot,
-      active,
-      sessionMode,
-      sessionConfigId,
-      modelOverride,
-      requestModelOverride,
-      continueCount,
-      botMentionNames,
-    } = input;
-
-    const modelOverrideTransform = requestModelOverride
-      ? (text: string) =>
-          stripLeadingModelOverrideDirective({
-            text,
-            botNames: botMentionNames,
-          })
-      : undefined;
-    const continueDirectiveTransform = stripCurrentContinueDirective({
-      text: userText,
-      botNames: botMentionNames,
-      continueCount,
-    });
-
-    if (active && requestModelOverride) {
-      return publishActiveChannelPrompt({
-        adapter,
-        bus,
-        cfg,
-        requestId: formatDiscordMessageRequestId({
-          channelId: sessionId,
-          messageId: msgRef.messageId,
-        }),
-        sessionId,
-        triggerMsgRef: msgRef,
-        ingressMessages: [ingressMessage],
-        triggerType: resolveTriggerType({ replyToBot, mentionsBot }),
-        sessionMode,
-        sessionConfigId,
-        modelOverride: requestModelOverride,
-        botMentionNames,
-        transformTriggerUserText: combineTextTransforms(
-          modelOverrideTransform,
-          continueDirectiveTransform,
-        ),
-        transformUserTextForMessageId: msgRef.messageId,
-        markActive: false,
-      });
-    }
-
-    if (active) {
-      const isReplyToActiveOutput =
-        replyToBot &&
-        typeof input.replyToMessageId === "string" &&
-        active.activeOutputMessageIds.has(input.replyToMessageId);
-
-      if (isReplyToActiveOutput) {
-        if (mentionsBot) {
-          const steerMode = parseSteerDirectiveMode({
-            text: userText,
-            botNames: botMentionNames,
-          });
-
-          await publishSurfaceOutputReanchor({
-            bus,
-            requestId: active.requestId,
-            sessionId,
-            inheritReplyTo: false,
-            replyTo: msgRef,
-            mode: steerMode,
-          });
-          active.activeOutputMessageIds.clear();
-
-          return publishSingleMessageToActiveRequest({
-            adapter,
-            bus,
-            cfg,
-            requestId: active.requestId,
-            sessionId,
-            queue: steerMode,
-            msgRef,
-            ingressMessage,
-            sessionMode,
-            sessionConfigId,
-            modelOverride,
-            transformUserText: combineTextTransforms(
-              modelOverrideTransform,
-              continueDirectiveTransform,
-              steerMode === "interrupt"
-                ? (text) =>
-                    stripLeadingInterruptDirective({
-                      text,
-                      botNames: botMentionNames,
-                    })
-                : undefined,
-            ),
-          });
-        }
-
-        return publishSingleMessageToActiveRequest({
-          adapter,
-          bus,
-          cfg,
-          requestId: active.requestId,
-          sessionId,
-          queue: "followUp",
-          msgRef,
-          ingressMessage,
-          sessionMode,
-          sessionConfigId,
-          modelOverride,
-          transformUserText: combineTextTransforms(
-            modelOverrideTransform,
-            continueDirectiveTransform,
-          ),
-        });
-      }
-
-      if (replyToBot) {
-        const requestId = formatDiscordMessageRequestId({
-          channelId: sessionId,
-          messageId: msgRef.messageId,
-        });
-
-        return publishActiveChannelPrompt({
-          adapter,
-          bus,
-          cfg,
-          requestId,
-          sessionId,
-          triggerMsgRef: msgRef,
-          ingressMessages: [ingressMessage],
-          triggerType: "reply",
-          sessionMode,
-          sessionConfigId,
-          modelOverride,
-          botMentionNames,
-          transformTriggerUserText: combineTextTransforms(
-            modelOverrideTransform,
-            continueDirectiveTransform,
-          ),
-          transformUserTextForMessageId: msgRef.messageId,
-          markActive: false,
-        });
-      }
-
-      return publishSingleMessageToActiveRequest({
-        adapter,
-        bus,
-        cfg,
-        requestId: active.requestId,
-        sessionId,
-        queue: "followUp",
-        msgRef,
-        ingressMessage,
-        sessionMode,
-        sessionConfigId,
-        modelOverride,
-        transformUserText: continueDirectiveTransform,
-      });
-    }
-
-    const requestId = formatDiscordMessageRequestId({
-      channelId: sessionId,
-      messageId: msgRef.messageId,
-    });
-
-    const triggerType = resolveTriggerType({ replyToBot, mentionsBot });
-
-    return publishActiveChannelPrompt({
-      adapter,
-      bus,
-      cfg,
-      requestId,
-      sessionId,
-      triggerMsgRef: msgRef,
-      ingressMessages: [ingressMessage],
-      triggerType,
-      sessionMode,
-      sessionConfigId,
-      modelOverride,
-      botMentionNames,
-      transformTriggerUserText: combineTextTransforms(
-        modelOverrideTransform,
-        continueDirectiveTransform,
-      ),
-      transformUserTextForMessageId: msgRef.messageId,
-      markActive: true,
-    });
-  }
-
   async function handleActiveChannelMode(input: {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
     cfg: CoreConfig;
-    buffers: Map<string, DebounceBuffer>;
     sessionId: string;
     msgRef: MsgRef;
     ingressMessage: SurfaceMessage;
@@ -2632,6 +2264,7 @@ export async function startDiscordRequestRouter(
     botUserId?: string;
     parentChannelId?: string;
     guildId?: string;
+    isDm: boolean;
     active: ActiveSessionState | undefined;
     sessionMode: SessionMode;
     sessionConfigId: string;
@@ -2641,10 +2274,7 @@ export async function startDiscordRequestRouter(
     botMentionNames: readonly string[];
   }) {
     const {
-      adapter,
-      bus,
       cfg,
-      buffers,
       sessionId,
       msgRef,
       ingressMessage,
@@ -2656,6 +2286,7 @@ export async function startDiscordRequestRouter(
       botUserId,
       parentChannelId,
       guildId,
+      isDm,
       active,
       sessionMode,
       sessionConfigId,
@@ -2682,8 +2313,6 @@ export async function startDiscordRequestRouter(
 
     if (active && requestModelOverride) {
       return publishActiveChannelPrompt({
-        adapter,
-        bus,
         cfg,
         requestId: formatDiscordMessageRequestId({
           channelId: sessionId,
@@ -2715,8 +2344,8 @@ export async function startDiscordRequestRouter(
         replyToMessageId: input.replyToMessageId,
         userText,
         botMentionNames,
-        allowMentionSteer: true,
-        plainMessageBehavior: "buffered_prompt",
+        allowMentionSteer: !isDm,
+        plainMessageBehavior: isDm ? "follow_up" : "buffered_prompt",
       });
 
       switch (routeDecision.kind) {
@@ -2732,9 +2361,7 @@ export async function startDiscordRequestRouter(
           });
           active.activeOutputMessageIds.clear();
 
-          return publishSingleMessageToActiveRequest({
-            adapter,
-            bus,
+          return publishSingleMessage({
             cfg,
             requestId: active.requestId,
             sessionId,
@@ -2760,9 +2387,7 @@ export async function startDiscordRequestRouter(
         }
         case "active_output_follow_up":
         case "plain_follow_up": {
-          return publishSingleMessageToActiveRequest({
-            adapter,
-            bus,
+          return publishSingleMessage({
             cfg,
             requestId: active.requestId,
             sessionId,
@@ -2786,8 +2411,6 @@ export async function startDiscordRequestRouter(
           });
 
           return publishActiveChannelPrompt({
-            adapter,
-            bus,
             cfg,
             requestId,
             sessionId,
@@ -2808,10 +2431,9 @@ export async function startDiscordRequestRouter(
           });
         }
         case "buffered_prompt": {
-          return publishSingleMessagePrompt({
-            adapter,
-            bus,
+          return publishSingleMessage({
             cfg,
+            queue: "prompt",
             requestId: bufferedPromptRequestIdForActiveRequest(active.requestId),
             sessionId,
             sessionConfigId,
@@ -2832,12 +2454,40 @@ export async function startDiscordRequestRouter(
       }
     }
 
-    if (continueCount !== undefined && !mentionsBot && !replyToBot && !hasReplyTarget) {
+    if (isDm || mentionsBot || replyToBot) {
+      // Discard any pending buffer to avoid a second gated request for the same context.
+      supersedeDebounceBuffer(sessionId);
+
+      const requestId = formatDiscordMessageRequestId({
+        channelId: sessionId,
+        messageId: msgRef.messageId,
+      });
+
+      return publishActiveChannelPrompt({
+        cfg,
+        requestId,
+        sessionId,
+        triggerMsgRef: msgRef,
+        ingressMessages: [ingressMessage],
+        triggerType: resolveTriggerType({ replyToBot, mentionsBot }),
+        sessionMode,
+        sessionConfigId,
+        parentChannelId,
+        modelOverride,
+        botMentionNames,
+        transformTriggerUserText: combineTextTransforms(
+          modelOverrideTransform,
+          continueDirectiveTransform,
+        ),
+        transformUserTextForMessageId: msgRef.messageId,
+        markActive: true,
+      });
+    }
+
+    if (continueCount !== undefined && !hasReplyTarget) {
       supersedeDebounceBuffer(sessionId);
 
       return publishActiveChannelPrompt({
-        adapter,
-        bus,
         cfg,
         requestId: randomRequestId(),
         sessionId,
@@ -2858,41 +2508,7 @@ export async function startDiscordRequestRouter(
       });
     }
 
-    if (mentionsBot || replyToBot) {
-      // Discard any pending buffer to avoid a second gated request for the same context.
-      supersedeDebounceBuffer(sessionId);
-
-      const triggerType: "mention" | "reply" = replyToBot ? "reply" : "mention";
-      const requestId = formatDiscordMessageRequestId({
-        channelId: sessionId,
-        messageId: msgRef.messageId,
-      });
-
-      return publishActiveChannelPrompt({
-        adapter,
-        bus,
-        cfg,
-        requestId,
-        sessionId,
-        triggerMsgRef: msgRef,
-        ingressMessages: [ingressMessage],
-        triggerType,
-        sessionMode,
-        sessionConfigId,
-        parentChannelId,
-        modelOverride,
-        botMentionNames,
-        transformTriggerUserText: combineTextTransforms(
-          modelOverrideTransform,
-          continueDirectiveTransform,
-        ),
-        transformUserTextForMessageId: msgRef.messageId,
-        markActive: true,
-      });
-    }
-
     bufferActiveChannelMessage({
-      buffers,
       cfg,
       sessionId,
       sessionConfigId,
@@ -2914,7 +2530,6 @@ export async function startDiscordRequestRouter(
   }
 
   function bufferActiveChannelMessage(input: {
-    buffers: Map<string, DebounceBuffer>;
     cfg: CoreConfig;
     sessionId: string;
     sessionConfigId: string;
@@ -2922,7 +2537,7 @@ export async function startDiscordRequestRouter(
     guildId?: string;
     message: BufferedMessage;
   }) {
-    const { buffers, cfg, sessionId, sessionConfigId, parentChannelId, guildId, message } = input;
+    const { cfg, sessionId, sessionConfigId, parentChannelId, guildId, message } = input;
 
     const existing = buffers.get(sessionId);
     if (!existing) {
@@ -3092,8 +2707,6 @@ export async function startDiscordRequestRouter(
 
     const publishBatch = (): Promise<ResultType<void, BusRequestRouterRoutingError>> =>
       publishActiveChannelPrompt({
-        adapter,
-        bus,
         cfg,
         requestId,
         sessionId,
@@ -3132,14 +2745,14 @@ export async function startDiscordRequestRouter(
       (error) => (error.unansweredRequest?.retryable && !superseded() ? 0 : null),
     );
     if (published.isErr()) {
-      releaseDebounceClaim(sessionId, requestId, previousActive);
+      releaseSessionClaim(sessionId, requestId, previousActive);
       if (!superseded()) {
         await reportUnansweredMessage(published.error, newestBufferedMessage?.msgRef);
       }
     }
   }
 
-  function releaseDebounceClaim(
+  function releaseSessionClaim(
     sessionId: string,
     requestId: string,
     previousActive: ActiveSessionState | undefined,
@@ -3153,10 +2766,7 @@ export async function startDiscordRequestRouter(
   }
 
   async function handleMentionMode(input: {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
     cfg: CoreConfig;
-    activeBySession: Map<string, ActiveSessionState>;
     sessionId: string;
     msgRef: MsgRefFor<"discord">;
     ingressMessage: SurfaceMessage;
@@ -3174,10 +2784,7 @@ export async function startDiscordRequestRouter(
     botMentionNames: readonly string[];
   }): Promise<ResultType<void, BusRequestRouterRoutingError>> {
     const {
-      adapter,
-      bus,
       cfg,
-      activeBySession,
       sessionId,
       msgRef,
       ingressMessage,
@@ -3225,8 +2832,6 @@ export async function startDiscordRequestRouter(
 
     if (active && requestModelOverride) {
       return publishComposedRequest({
-        adapter,
-        bus,
         cfg,
         requestId,
         sessionId,
@@ -3268,9 +2873,7 @@ export async function startDiscordRequestRouter(
         });
         active.activeOutputMessageIds.clear();
 
-        const published = await publishSingleMessageToActiveRequest({
-          adapter,
-          bus,
+        const published = await publishSingleMessage({
           cfg,
           requestId: active.requestId,
           sessionId,
@@ -3293,8 +2896,7 @@ export async function startDiscordRequestRouter(
               : undefined,
           ),
         });
-        const publishError = published.match({ ok: () => null, err: (error) => error });
-        if (publishError) return Result.err(publishError);
+        if (published.isErr()) return Result.err(published.error);
 
         // A failure must not repeat this event, because the steer went through. What stays in the
         // batch starts when the request ends.
@@ -3330,9 +2932,7 @@ export async function startDiscordRequestRouter(
     }
 
     // If a request is running, the runner will queue it.
-    return publishComposedRequest({
-      adapter,
-      bus,
+    const published = await publishComposedRequest({
       cfg,
       requestId,
       sessionId,
@@ -3350,154 +2950,67 @@ export async function startDiscordRequestRouter(
       ),
       transformUserTextForMessageId: msgRef.messageId,
     });
+    if (published.isErr()) releaseSessionClaim(sessionId, requestId, active);
+    return published;
+  }
+
+  function reportPublishFailure(
+    input: { requestId: string; sessionId: string },
+    published: ResultType<void, DiscordRequestPublishError>,
+  ): ResultType<void, BusRequestRouterRoutingError> {
+    if (published.isErr()) {
+      logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, published.error);
+      return Result.err(requestPublishRoutingError(published.error));
+    }
+    return Result.ok(undefined);
   }
 
   async function publishBusRequest(input: PublishBusRequestInput) {
-    const published = await publishBusRequestImpl({
-      logger,
-      blobStore: params.blobStore,
-      requestDelivery: params.requestDelivery,
+    return reportPublishFailure(
       input,
-    });
-    published.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () =>
-        logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, error),
-    })();
-    return published.mapError(requestPublishRoutingError);
+      await publishBusRequestImpl({ ...publishDependencies, input }),
+    );
   }
 
-  type PublishComposedLocalInput = Parameters<typeof publishComposedRequestImpl>[0]["input"] & {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
-    cfg: CoreConfig;
-  };
-
-  async function publishComposedRequest(input: PublishComposedLocalInput) {
-    const { adapter, bus: _bus, cfg, ...requestInput } = input;
-    const published = await publishComposedRequestImpl({
-      adapter,
-      cfg,
-      blobStore: params.blobStore,
-      resourceRegistry: params.resourceRegistry,
-      attachmentCache: params.attachmentCache,
-      messageCache: params.messageCache,
-      requestDelivery: params.requestDelivery,
-      transcriptStore: params.transcriptStore,
-      logger,
-      input: requestInput,
-    });
-    published.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () =>
-        logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, error),
-    })();
-    return published.mapError(requestPublishRoutingError);
+  async function publishComposedRequest(
+    input: Parameters<typeof publishComposedRequestImpl>[0]["input"] & { cfg: CoreConfig },
+  ) {
+    const { cfg, ...requestInput } = input;
+    return reportPublishFailure(
+      input,
+      await publishComposedRequestImpl({ ...publishDependencies, cfg, input: requestInput }),
+    );
   }
 
-  type PublishActiveChannelPromptLocalInput = Parameters<
-    typeof publishActiveChannelPromptImpl
-  >[0]["input"] & {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
-    cfg: CoreConfig;
-    markActive: boolean;
-  };
-
-  async function publishActiveChannelPrompt(input: PublishActiveChannelPromptLocalInput) {
-    const { adapter, bus: _bus, cfg, markActive, ...requestInput } = input;
-    const published = await publishActiveChannelPromptImpl({
-      adapter,
-      cfg,
-      blobStore: params.blobStore,
-      resourceRegistry: params.resourceRegistry,
-      attachmentCache: params.attachmentCache,
-      messageCache: params.messageCache,
-      requestDelivery: params.requestDelivery,
-      transcriptStore: params.transcriptStore,
-      logger,
-      input: requestInput,
-    });
-    const publishError = published.match({ ok: () => null, err: (error) => error });
-    if (publishError) {
-      logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, publishError);
-      return Result.err(requestPublishRoutingError(publishError));
-    }
+  async function publishActiveChannelPrompt(
+    input: Parameters<typeof publishActiveChannelPromptImpl>[0]["input"] & {
+      cfg: CoreConfig;
+      markActive: boolean;
+    },
+  ) {
+    const { cfg, markActive, ...requestInput } = input;
+    const published = reportPublishFailure(
+      input,
+      await publishActiveChannelPromptImpl({ ...publishDependencies, cfg, input: requestInput }),
+    );
+    if (published.isErr()) return published;
     if (markActive) {
       activeBySession.set(input.sessionId, {
         requestId: input.requestId,
         activeOutputMessageIds: new Set(),
       });
     }
-    return Result.ok(undefined);
+    return published;
   }
 
-  type PublishSingleMessageToActiveRequestLocalInput = Parameters<
-    typeof publishSingleMessageToActiveRequestImpl
-  >[0]["input"] & {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
-    cfg: CoreConfig;
-  };
-
-  async function publishSingleMessageToActiveRequest(
-    input: PublishSingleMessageToActiveRequestLocalInput,
+  async function publishSingleMessage(
+    input: Parameters<typeof publishSingleMessageImpl>[0]["input"] & { cfg: CoreConfig },
   ) {
-    const { adapter, bus: _bus, cfg, ...requestInput } = input;
-    const published = await publishSingleMessageToActiveRequestImpl({
-      adapter,
-      cfg,
-      blobStore: params.blobStore,
-      resourceRegistry: params.resourceRegistry,
-      attachmentCache: params.attachmentCache,
-      messageCache: params.messageCache,
-      requestDelivery: params.requestDelivery,
-      transcriptStore: params.transcriptStore,
-      logger,
-      input: requestInput,
-    });
-    published.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () =>
-        logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, error),
-    })();
-    return published.mapError(requestPublishRoutingError);
-  }
-
-  type PublishSingleMessagePromptLocalInput = Parameters<
-    typeof publishSingleMessagePromptImpl
-  >[0]["input"] & {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
-    cfg: CoreConfig;
-  };
-
-  async function publishSingleMessagePrompt(input: PublishSingleMessagePromptLocalInput) {
-    const { adapter, bus: _bus, cfg, ...requestInput } = input;
-    const published = await publishSingleMessagePromptImpl({
-      adapter,
-      cfg,
-      blobStore: params.blobStore,
-      resourceRegistry: params.resourceRegistry,
-      attachmentCache: params.attachmentCache,
-      messageCache: params.messageCache,
-      requestDelivery: params.requestDelivery,
-      transcriptStore: params.transcriptStore,
-      logger,
-      input: requestInput,
-    });
-    published.match<() => void>({
-      ok: () => () => undefined,
-      err: (error) => () =>
-        logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, error),
-    })();
-    return published.mapError(requestPublishRoutingError);
-  }
-
-  async function publishSurfaceOutputReanchor(
-    input: Parameters<typeof publishSurfaceOutputReanchorImpl>[0],
-  ) {
-    await publishSurfaceOutputReanchorImpl(input);
+    const { cfg, ...requestInput } = input;
+    return reportPublishFailure(
+      input,
+      await publishSingleMessageImpl({ ...publishDependencies, cfg, input: requestInput }),
+    );
   }
 
   async function steerRelayIntoActiveRequest(input: {
@@ -3519,9 +3032,7 @@ export async function startDiscordRequestRouter(
       mode: "steer",
     });
     input.active.activeOutputMessageIds.clear();
-    return publishSingleMessageToActiveRequest({
-      adapter,
-      bus,
+    return publishSingleMessage({
       cfg,
       requestId: input.active.requestId,
       sessionId: input.sessionId,

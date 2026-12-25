@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
 import type { SurfaceAttachment } from "@stanley2058/lilac-surface-contracts/types";
-import { DiscordOutputStream } from "../../src/output/discord-output-stream";
 import {
   resultValue,
   createFakeDiscordClient,
@@ -9,20 +8,14 @@ import {
   filesCount,
   allUploadedFileNames,
   makeAttachment,
+  createTestOutput,
 } from "./discord-output-stream-fixture";
 
 describe.concurrent("attachment finalization", () => {
   it("inline mode edits attachments onto the final split message", async () => {
     const { client, operations } = createFakeDiscordClient();
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     await out.push({ type: "text.delta", delta: "a".repeat(9000) });
     await out.push({ type: "attachment.add", attachment: makeAttachment(1) });
@@ -47,15 +40,10 @@ describe.concurrent("attachment finalization", () => {
   });
   const finishWithAttachments = async (tier: number | undefined, sizesMib: readonly number[]) => {
     const { client, operations } = createFakeDiscordClient({ guildPremiumTier: tier });
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
+    const out = createTestOutput(client, {
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
     });
 
     await out.push({ type: "text.delta", delta: "files" });
@@ -110,14 +98,7 @@ describe.concurrent("attachment finalization", () => {
   it("preview mode posts attachments on the final reposted split message", async () => {
     const { client, operations } = createFakeDiscordClient();
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "preview",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client, { outputMode: "preview" });
 
     await out.push({ type: "text.delta", delta: "b".repeat(9000) });
     await out.push({ type: "attachment.add", attachment: makeAttachment(1) });
@@ -139,14 +120,7 @@ describe.concurrent("attachment finalization", () => {
   it("falls back to follow-up attachment messages when final edit fails", async () => {
     const { client, operations } = createFakeDiscordClient({ failEditWithFiles: true });
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     await out.push({ type: "text.delta", delta: "hello" });
     await out.push({ type: "attachment.add", attachment: makeAttachment(1) });
@@ -164,14 +138,7 @@ describe.concurrent("attachment finalization", () => {
   it("keeps first 10 attachments on final message and overflows remainder", async () => {
     const { client, operations } = createFakeDiscordClient();
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     await out.push({ type: "text.delta", delta: "hello" });
     for (let i = 0; i < 11; i++) {
@@ -199,14 +166,7 @@ describe.concurrent("attachment single-event safety", () => {
   it("does not reattach one queued attachment across reanchor and finish", async () => {
     const { client, operations } = createFakeDiscordClient();
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     await out.push({ type: "text.delta", delta: "before reanchor" });
     await out.push({ type: "attachment.add", attachment: makeAttachment(9) });
@@ -221,14 +181,7 @@ describe.concurrent("attachment single-event safety", () => {
   it("attaches one queued attachment exactly once on cancel", async () => {
     const { client, operations } = createFakeDiscordClient();
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     await out.push({ type: "text.delta", delta: "hello" });
     await out.push({ type: "attachment.add", attachment: makeAttachment(10) });
@@ -239,14 +192,7 @@ describe.concurrent("attachment single-event safety", () => {
 
   it.each(["cancel", "reanchor"])("fits the text of a %s into one message", async (reason) => {
     const { client, operations } = createFakeDiscordClient();
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     await out.push({ type: "text.delta", delta: "" });
     await out.push({ type: "text.delta", delta: `${"a".repeat(3_000)} the end` });
@@ -261,14 +207,7 @@ describe.concurrent("attachment single-event safety", () => {
   it("attaches attachment-only cancel output once", async () => {
     const { client, operations, createdMessageIds } = createFakeDiscordClient();
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     await out.push({ type: "attachment.add", attachment: makeAttachment(11) });
     await out.abort("cancel");

@@ -14,11 +14,11 @@ export type EditEmbedMessage = (
   options: Parameters<Message["edit"]>[0],
 ) => Promise<EmbedEditOutcome>;
 
-const STREAMING_INDICATOR = " ⚪";
+export const STREAMING_INDICATOR = " ⚪";
 const EDIT_DELAY_MS = 250;
 // Discord blocks an address that sends too many refused requests.
 const FAILED_TICK_DELAY_MS = 2_000;
-const CLOSING_TAG_BUFFER = 10;
+export const CLOSING_TAG_BUFFER = 10;
 const PROGRESS_HEARTBEAT_MS = 5_000;
 
 const EMBED_COLOR_COMPLETE = Colors.Blue;
@@ -148,7 +148,6 @@ type EmbedPusherParams = {
   getStatsLine?: () => string | null;
   getMaxLength: (isStreaming: boolean) => number;
   streamDone: Promise<void>;
-  useSmartSplitting: boolean;
   editMessage: EditEmbedMessage;
   /** With this, a failure before the stream is done only costs its tick. */
   onFailedTick?: (error: DiscordEmbedSyncFailed) => void;
@@ -158,14 +157,7 @@ type EmbedPusherParams = {
   getFirstMessageEditExtras?: (isStreaming: boolean) => Partial<MessageEditOptions>;
 };
 
-type EmbedPusherResult = ResultType<
-  {
-    lastMsg: Message;
-    responseQueue: string[];
-    discordMessageCreated: string[];
-  },
-  EmbedPusherError
->;
+type EmbedPusherResult = ResultType<{ lastMsg: Message }, EmbedPusherError>;
 
 export type EmbedPusher = {
   run(): Promise<EmbedPusherResult>;
@@ -182,7 +174,6 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
   });
 
   const chunkMessages: Message[] = [];
-  const discordMessageCreated: string[] = [];
 
   const sentDescriptions: string[] = [];
   const sentColors: number[] = [];
@@ -191,7 +182,6 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
   const sentActions: string[] = [];
   const sentStats: string[] = [];
 
-  let responseQueue: string[] = [];
   let lastProgressHeartbeatAt = 0;
 
   const syncToDiscord = async (
@@ -203,7 +193,6 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
     let displayChunks = chunkMarkdownForEmbeds(content, {
       maxChunkLength,
       maxLastChunkLength,
-      useSmartSplitting: params.useSmartSplitting,
       completeLastChunk: true,
     });
 
@@ -225,10 +214,7 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
       displayChunks = [""];
     }
 
-    if (displayChunks.length === 0) {
-      responseQueue = displayChunks;
-      return Result.ok(false);
-    }
+    if (displayChunks.length === 0) return Result.ok(false);
 
     let didUpdate = false;
 
@@ -284,7 +270,6 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
         return created
           .map((msg) => {
             chunkMessages[i] = msg;
-            discordMessageCreated.push(msg.id);
             didUpdate = true;
             if (!repeated) recordSent();
           })
@@ -342,7 +327,6 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
       }
     }
 
-    responseQueue = displayChunks;
     return Result.ok(didUpdate);
   };
 
@@ -396,7 +380,7 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
             new DiscordEmbedPusherInvariant({ message: "startEmbedPusher produced no messages" }),
           );
         }
-        return Result.ok({ lastMsg, responseQueue, discordMessageCreated });
+        return Result.ok({ lastMsg });
       });
     },
     settle: async () => {
@@ -411,12 +395,5 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
         embeds: [buildEmbed({ description, color: EMBED_COLOR_COMPLETE, isStreaming: false })],
       });
     },
-  };
-}
-
-export function getEmbedPusherConstants() {
-  return {
-    STREAMING_INDICATOR,
-    CLOSING_TAG_BUFFER,
   };
 }

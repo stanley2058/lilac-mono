@@ -18,9 +18,11 @@ import {
   composeSingleMessageWithLineage as composeSingleMessageWithLineageResult,
 } from "../../../../../packages/surface-discord/src/request-composition";
 import { validateCorePrimaryLineageAtRunnerIntake } from "../../../src/surface/bridge/bus-agent-runner/lineage";
-import type {
-  SurfaceOperationResult,
-  SurfaceOutputStream,
+import {
+  SurfacePermissionDenied,
+  SurfaceUnavailable,
+  type SurfaceOperationResult,
+  type SurfaceOutputStream,
 } from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   ContentOpts,
@@ -534,6 +536,80 @@ describe("Core primary lineage composition", () => {
     expect(serialized).toContain("first");
     expect(serialized).not.toContain("edited");
     await resourceService.close();
+    store.close();
+  });
+
+  it("reads reactions again after a temporary failure, for the whole merged group", async () => {
+    const { store } = await createStore();
+    const adapter = new MutableAdapter([
+      surfaceMessage({ id: "m1", text: "one", ts: 1 }),
+      surfaceMessage({ id: "m2", text: "two", ts: 2 }),
+    ]);
+    adapter.reactions.set("m1", ["first"]);
+    adapter.reactions.set("m2", ["second"]);
+    const listReactions = spyOn(adapter, "listReactions").mockResolvedValueOnce(
+      Result.err(
+        new SurfaceUnavailable({
+          platform: "discord",
+          operation: "list-reactions",
+          message: "provider unavailable",
+        }),
+      ),
+    );
+    const compose = async () => {
+      const composed = await composeRecentChannelMessages(adapter, {
+        platform: "discord",
+        sessionId: "channel",
+        botUserId: "bot",
+        botName: "lilac",
+        limit: 10,
+        transcriptStore: store,
+      });
+      return {
+        lineage: composed.corePrimaryLineage.state,
+        text: JSON.stringify(composed.messages),
+      };
+    };
+
+    const degraded = await compose();
+    const recovered = await compose();
+    const readsUntilAdmitted = listReactions.mock.calls.length;
+    const admitted = await compose();
+
+    expect(degraded.lineage).toBe("fresh-only");
+    expect(degraded.text).toContain("one");
+    expect(degraded.text).not.toContain("first");
+    expect(recovered.lineage).toBe("complete");
+    expect(recovered.text).toContain("first");
+    expect(recovered.text).toContain("second");
+    expect(admitted).toEqual(recovered);
+    expect(listReactions).toHaveBeenCalledTimes(readsUntilAdmitted);
+    store.close();
+  });
+
+  it("admits a message whose reactions the bot may not read", async () => {
+    const { store } = await createStore();
+    const message = surfaceMessage({ id: "m1", text: "one", ts: 1 });
+    const adapter = new MutableAdapter([message]);
+    spyOn(adapter, "listReactions").mockResolvedValue(
+      Result.err(
+        new SurfacePermissionDenied({
+          platform: "discord",
+          operation: "list-reactions",
+          message: "forbidden",
+        }),
+      ),
+    );
+
+    const composed = await composeSingleMessageWithLineage(adapter, {
+      platform: "discord",
+      botUserId: "bot",
+      botName: "lilac",
+      msgRef: message.ref,
+      transcriptStore: store,
+    });
+
+    expect(composed?.corePrimaryLineage.state).toBe("complete");
     store.close();
   });
 

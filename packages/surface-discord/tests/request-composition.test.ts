@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import {
   composeRecentChannelMessages as composeRecentChannelMessagesResult,
   composeRequestMessages as composeRequestMessagesResult,
-  composeSingleMessage as composeSingleMessageResult,
+  composeSingleMessageWithLineage,
 } from "../src/request-composition";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { Result } from "better-result";
@@ -53,6 +53,13 @@ async function composeRequestMessages(...args: Parameters<typeof composeRequestM
   const composed = await composeRequestMessagesResult(...args);
   if (composed.status === "error") throw composed.error;
   return composed.value;
+}
+
+async function composeSingleMessageResult(
+  ...[adapter, opts]: Parameters<typeof composeSingleMessageWithLineage>
+) {
+  const composed = await composeSingleMessageWithLineage(adapter, opts);
+  return composed.map((value) => value?.messages[0] ?? null);
 }
 
 function transcriptStoreFor(
@@ -288,10 +295,6 @@ function createProjectionCapturingStore(admitted: AdmitCoreSurfaceProjection[]):
     saveRequestTranscript: () => Result.ok(undefined),
     linkSurfaceMessagesToRequest: () => undefined,
     getTranscriptBySurfaceMessage: () => Result.ok(null),
-    putCoreOwnedBlob: () => {
-      throw new Error("unexpected blob ownership write");
-    },
-    deleteCoreOwnedBlobIfUnreferenced: () => null,
     admitCoreSurfaceProjection(input) {
       admitted.push(input);
       return Result.ok({ ...input, createdAt: 0 });
@@ -672,7 +675,6 @@ describe("request-composition attachments", () => {
 
     const composed = await composeMessage(msg, {
       blobStore,
-      attachmentCache: { get: () => null, put: () => undefined, clear: () => null },
       resourceRegistry: createRecordingResourceRegistry().registry,
     });
 
@@ -1838,7 +1840,7 @@ describe("request-composition system message filtering", () => {
     expect(combined).not.toContain("created a thread");
   });
 
-  it("returns null for composeSingleMessage when message is not chat", async () => {
+  it("returns null for a single message when message is not chat", async () => {
     const msg = postedMessage("sys", "created a thread", 0, {
       raw: { discord: { isChat: false } },
     });

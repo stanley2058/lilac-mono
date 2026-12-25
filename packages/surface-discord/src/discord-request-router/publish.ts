@@ -16,7 +16,6 @@ import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contract
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import type { ResourceRegistry } from "@stanley2058/lilac-transcript/resource";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
-import type { DiscordAttachmentCacheAccess } from "@stanley2058/lilac-discord-store/discord-attachment";
 import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import {
   collectCoreRequestInputHandles,
@@ -28,6 +27,7 @@ import {
   composeRequestMessages,
   composeSingleMessageWithLineage,
   type RequestCompositionError,
+  type RequestCompositionResult,
 } from "../request-composition";
 import { buildDiscordUserAliasById, previewText, type SessionMode } from "./common";
 import {
@@ -82,10 +82,27 @@ export type DiscordRequestPublishError =
 type DiscordRequestCompositionDependencies = {
   readonly blobStore: BlobStore;
   readonly resourceRegistry: ResourceRegistry;
-  readonly attachmentCache?: DiscordAttachmentCacheAccess;
   readonly messageCache?: DiscordMessageCacheAccess;
   readonly requestDelivery: DiscordRequestDeliveryPort;
 };
+
+type DiscordRequestPublishParams<Input> = {
+  adapter: SurfaceAdapter;
+  cfg: CoreConfig;
+  transcriptStore?: TranscriptStore;
+  logger: Logger;
+  input: DiscordRequestTarget & Input;
+} & DiscordRequestCompositionDependencies;
+
+type DiscordRequestTarget = Pick<
+  PublishBusRequestInput,
+  | "requestId"
+  | "sessionId"
+  | "sessionConfigId"
+  | "parentChannelId"
+  | "sessionMode"
+  | "modelOverride"
+>;
 
 function isExactMessageRef(message: SurfaceMessage, ref: MsgRef): boolean {
   return (
@@ -113,7 +130,7 @@ function getLastUserPreview(messages: readonly BusMessageV2[]): string | undefin
   return undefined;
 }
 
-function uniqueNonEmptyStrings(
+export function uniqueNonEmptyStrings(
   values: readonly (string | undefined)[],
   options: { exclude?: string } = {},
 ): string[] {
@@ -127,13 +144,15 @@ function uniqueNonEmptyStrings(
   ];
 }
 
-async function failDiscordRequestAfterHandleCleanup(input: {
+async function failDiscordRequestAfterHandleCleanup<
+  E extends RequestCompositionError | DiscordRequestDeliveryFailed,
+>(input: {
   readonly blobStore: Pick<BlobStore, "delete">;
   readonly handles: readonly BlobHandleV1[];
-  readonly primary: RequestCompositionError | DiscordRequestDeliveryFailed;
-}): Promise<ResultType<never, DiscordRequestPublishError>> {
+  readonly primary: E;
+}): Promise<ResultType<never, E | DiscordRequestPublishAndCleanupFailed>> {
   const cleanup = await deleteRequestBlobHandles(input.blobStore, input.handles);
-  return cleanup.match<ResultType<never, DiscordRequestPublishError>>({
+  return cleanup.match<ResultType<never, E | DiscordRequestPublishAndCleanupFailed>>({
     ok: () => Result.err(input.primary),
     err: (cleanupError) =>
       Result.err(
@@ -193,66 +212,87 @@ export async function publishBusRequest(params: {
       request_client: "discord",
     },
   });
-  const continueEnvelope = envelope.match<
-    () => Promise<
-      ResultType<void, DiscordRequestDeliveryFailed | DiscordRequestPublishAndCleanupFailed>
-    >
-  >({
-    err: (cause) => async () => {
-      const primary = new DiscordRequestDeliveryFailed({
-        cause,
+  if (envelope.isErr()) {
+    return failDiscordRequestAfterHandleCleanup({
+      blobStore: params.blobStore,
+      handles: params.input.inputHandles,
+      primary: new DiscordRequestDeliveryFailed({
+        cause: envelope.error,
         message: "Discord request failed its prepared delivery envelope codec",
-      });
-      const cleanup = await deleteRequestBlobHandles(params.blobStore, params.input.inputHandles);
-      return cleanup.match<
-        ResultType<void, DiscordRequestDeliveryFailed | DiscordRequestPublishAndCleanupFailed>
-      >({
-        ok: () => Result.err(primary),
-        err: (cleanupError) =>
-          Result.err(
-            new DiscordRequestPublishAndCleanupFailed({
-              primary,
-              cleanup: cleanupError,
-              message: "Discord request envelope validation and input handle cleanup failed",
-            }),
-          ),
-      });
-    },
-    ok: (preparedEnvelope) => async () =>
-      params.requestDelivery.prepareAndPublish({
-        requestDeliveryId: params.input.requestDeliveryId,
-        requestId: params.input.requestId,
-        envelope: preparedEnvelope,
-        inputHandles: collectCoreRequestInputHandles(preparedEnvelope),
       }),
+    });
+  }
+  return params.requestDelivery.prepareAndPublish({
+    requestDeliveryId: params.input.requestDeliveryId,
+    requestId: params.input.requestId,
+    envelope: envelope.value,
+    inputHandles: collectCoreRequestInputHandles(envelope.value),
   });
-  return continueEnvelope();
+}
+
+async function publishComposition(
+  params: DiscordRequestPublishParams<unknown>,
+  composition: RequestCompositionResult,
+  origin: ResultType<SurfaceMessage | null, RequestCompositionError>,
+  request: Pick<PublishBusRequestInput, "queue" | "triggerType"> & { raw: object },
+): Promise<ResultType<void, DiscordRequestPublishError>> {
+  if (origin.isErr()) {
+    return failDiscordRequestAfterHandleCleanup({
+      blobStore: params.blobStore,
+      handles: composition.inputHandles,
+      primary: origin.error,
+    });
+  }
+  return publishBusRequest({
+    logger: params.logger,
+    blobStore: params.blobStore,
+    requestDelivery: params.requestDelivery,
+    input: {
+      requestDeliveryId: crypto.randomUUID(),
+      requestId: params.input.requestId,
+      sessionId: params.input.sessionId,
+      sessionConfigId: params.input.sessionConfigId,
+      parentChannelId: params.input.parentChannelId,
+      queue: request.queue,
+      triggerType: request.triggerType,
+      sessionMode: params.input.sessionMode,
+      modelOverride: params.input.modelOverride,
+      messages: composition.messages,
+      inputHandles: composition.inputHandles,
+      corePrimaryLineage: composition.corePrimaryLineage,
+      originMessage: origin.value,
+      raw: request.raw,
+    },
+  });
+}
+
+function compositionRaw(
+  composition: RequestCompositionResult,
+  botUserId: string,
+  triggerType: PublishBusRequestInput["triggerType"],
+) {
+  return {
+    triggerType,
+    chainMessageIds: composition.chainMessageIds,
+    mergedGroups: composition.mergedGroups,
+    participantUserIds: uniqueNonEmptyStrings(
+      composition.mergedGroups.map((group) => group.authorId),
+      { exclude: botUserId },
+    ),
+  };
 }
 
 export async function publishComposedRequest(
-  params: {
-    adapter: SurfaceAdapter;
-    cfg: CoreConfig;
-    transcriptStore?: TranscriptStore;
-    logger: Logger;
-    input: {
-      requestId: string;
-      sessionId: string;
-      sessionConfigId: string;
-      parentChannelId?: string;
-      queue: RequestQueueMode;
-      triggerType: "mention" | "reply" | "active";
-      msgRef: MsgRef;
-      ingressMessages?: readonly SurfaceMessage[];
-      sessionMode: SessionMode;
-      modelOverride?: string;
-      currentMessageIds?: readonly string[];
-      transformTriggerUserText?: (text: string) => string;
-      transformUserTextForMessageId?: string;
-    };
-  } & DiscordRequestCompositionDependencies,
+  params: DiscordRequestPublishParams<{
+    queue: RequestQueueMode;
+    triggerType: "mention" | "reply" | "active";
+    msgRef: MsgRef;
+    ingressMessages?: readonly SurfaceMessage[];
+    currentMessageIds?: readonly string[];
+    transformTriggerUserText?: (text: string) => string;
+    transformUserTextForMessageId?: string;
+  }>,
 ): Promise<ResultType<void, DiscordRequestPublishError>> {
-  const requestDeliveryId = crypto.randomUUID();
   const self = await params.adapter.getSelf();
   const discordUserAliasById = buildDiscordUserAliasById(params.cfg);
 
@@ -263,8 +303,6 @@ export async function publishComposedRequest(
     transcriptStore: params.transcriptStore,
     blobStore: params.blobStore,
     resourceRegistry: params.resourceRegistry,
-    attachmentCache: params.attachmentCache,
-    attachmentCacheTtl: params.cfg.surface.discord.attachmentCache.ttlMs,
     messageCache: params.messageCache,
     ingressMessages: params.input.ingressMessages,
     currentRequestId: params.input.requestId,
@@ -278,207 +316,86 @@ export async function publishComposedRequest(
     },
   });
   if (composed.isErr()) return Result.err(composed.error);
-  const composition = composed.value;
   const originMessageResult = await resolveCorrelatedOriginMessage({
     adapter: params.adapter,
     ref: params.input.msgRef,
     ingressMessages: params.input.ingressMessages,
   });
-  const continueOrigin = originMessageResult.match<
-    () => Promise<ResultType<void, DiscordRequestPublishError>>
-  >({
-    err: (error) => async () =>
-      failDiscordRequestAfterHandleCleanup({
-        blobStore: params.blobStore,
-        handles: composition.inputHandles,
-        primary: error,
-      }),
-    ok: (originMessage) => async () =>
-      publishBusRequest({
-        logger: params.logger,
-        blobStore: params.blobStore,
-        requestDelivery: params.requestDelivery,
-        input: {
-          requestDeliveryId,
-          requestId: params.input.requestId,
-          sessionId: params.input.sessionId,
-          sessionConfigId: params.input.sessionConfigId,
-          parentChannelId: params.input.parentChannelId,
-          queue: params.input.queue,
-          triggerType: params.input.triggerType,
-          sessionMode: params.input.sessionMode,
-          modelOverride: params.input.modelOverride,
-          messages: composition.messages,
-          inputHandles: composition.inputHandles,
-          corePrimaryLineage: composition.corePrimaryLineage,
-          originMessage,
-          raw: {
-            triggerType: params.input.triggerType,
-            chainMessageIds: composition.chainMessageIds,
-            mergedGroups: composition.mergedGroups,
-            participantUserIds: uniqueNonEmptyStrings(
-              composition.mergedGroups.map((group) => group.authorId),
-              { exclude: self.userId },
-            ),
-          },
-        },
-      }),
+  return publishComposition(params, composed.value, originMessageResult, {
+    queue: params.input.queue,
+    triggerType: params.input.triggerType,
+    raw: compositionRaw(composed.value, self.userId, params.input.triggerType),
   });
-  return continueOrigin();
 }
 
 export async function publishActiveChannelPrompt(
-  params: {
-    adapter: SurfaceAdapter;
-    cfg: CoreConfig;
-    transcriptStore?: TranscriptStore;
-    logger: Logger;
-    input: {
-      requestId: string;
-      sessionId: string;
-      sessionConfigId: string;
-      parentChannelId?: string;
-      triggerMsgRef: MsgRef | undefined;
-      ingressMessages?: readonly SurfaceMessage[];
-      triggerType: "mention" | "reply" | undefined;
-      sessionMode: SessionMode;
-      modelOverride?: string;
-      currentMessageIds?: readonly string[];
-      botMentionNames?: readonly string[];
-      transformTriggerUserText?: (text: string) => string;
-      transformUserTextForMessageId?: string;
-    };
-  } & DiscordRequestCompositionDependencies,
+  params: DiscordRequestPublishParams<{
+    triggerMsgRef: MsgRef | undefined;
+    ingressMessages?: readonly SurfaceMessage[];
+    triggerType: "mention" | "reply" | undefined;
+    currentMessageIds?: readonly string[];
+    botMentionNames?: readonly string[];
+    transformTriggerUserText?: (text: string) => string;
+    transformUserTextForMessageId?: string;
+  }>,
 ): Promise<ResultType<void, DiscordRequestPublishError>> {
-  const requestDeliveryId = crypto.randomUUID();
+  const { triggerMsgRef, triggerType } = params.input;
+  if (triggerMsgRef && triggerType === "reply") {
+    return publishComposedRequest({
+      ...params,
+      input: { ...params.input, queue: "prompt", triggerType, msgRef: triggerMsgRef },
+    });
+  }
+
   const self = await params.adapter.getSelf();
   const discordUserAliasById = buildDiscordUserAliasById(params.cfg);
 
-  const composed =
-    params.input.triggerMsgRef && params.input.triggerType === "reply"
-      ? await composeRequestMessages(params.adapter, {
-          platform: "discord",
-          botUserId: self.userId,
-          botName: params.cfg.surface.discord.botName,
-          transcriptStore: params.transcriptStore,
-          blobStore: params.blobStore,
-          resourceRegistry: params.resourceRegistry,
-          attachmentCache: params.attachmentCache,
-          attachmentCacheTtl: params.cfg.surface.discord.attachmentCache.ttlMs,
-          messageCache: params.messageCache,
+  const composed = await composeRecentChannelMessages(params.adapter, {
+    platform: "discord",
+    sessionId: params.input.sessionId,
+    botUserId: self.userId,
+    botName: params.cfg.surface.discord.botName,
+    botMentionNames: params.input.botMentionNames,
+    limit: 8,
+    transcriptStore: params.transcriptStore,
+    blobStore: params.blobStore,
+    resourceRegistry: params.resourceRegistry,
+    messageCache: params.messageCache,
+    ingressMessages: params.input.ingressMessages,
+    currentRequestId: params.input.requestId,
+    currentMessageIds:
+      params.input.currentMessageIds ?? (triggerMsgRef ? [triggerMsgRef.messageId] : []),
+    discordUserAliasById,
+    transformUserText: params.input.transformTriggerUserText,
+    transformUserTextForMessageId: params.input.transformUserTextForMessageId,
+    triggerMsgRef,
+    triggerType,
+  });
+  if (composed.isErr()) return Result.err(composed.error);
+  const originMessageResult: ResultType<SurfaceMessage | null, RequestCompositionError> =
+    triggerMsgRef
+      ? await resolveCorrelatedOriginMessage({
+          adapter: params.adapter,
+          ref: triggerMsgRef,
           ingressMessages: params.input.ingressMessages,
-          currentRequestId: params.input.requestId,
-          currentMessageIds:
-            params.input.currentMessageIds ??
-            (params.input.triggerMsgRef ? [params.input.triggerMsgRef.messageId] : []),
-          discordUserAliasById,
-          transformUserText: params.input.transformTriggerUserText,
-          transformUserTextForMessageId: params.input.transformUserTextForMessageId,
-          trigger: {
-            type: "reply",
-            msgRef: params.input.triggerMsgRef,
-          },
         })
-      : await composeRecentChannelMessages(params.adapter, {
-          platform: "discord",
-          sessionId: params.input.sessionId,
-          botUserId: self.userId,
-          botName: params.cfg.surface.discord.botName,
-          botMentionNames: params.input.botMentionNames,
-          limit: 8,
-          transcriptStore: params.transcriptStore,
-          blobStore: params.blobStore,
-          resourceRegistry: params.resourceRegistry,
-          attachmentCache: params.attachmentCache,
-          attachmentCacheTtl: params.cfg.surface.discord.attachmentCache.ttlMs,
-          messageCache: params.messageCache,
-          ingressMessages: params.input.ingressMessages,
-          currentRequestId: params.input.requestId,
-          currentMessageIds:
-            params.input.currentMessageIds ??
-            (params.input.triggerMsgRef ? [params.input.triggerMsgRef.messageId] : []),
-          discordUserAliasById,
-          transformUserText: params.input.transformTriggerUserText,
-          transformUserTextForMessageId: params.input.transformUserTextForMessageId,
-          triggerMsgRef: params.input.triggerMsgRef,
-          triggerType: params.input.triggerType,
-        });
-  if (composed.isErr()) return Result.err(composed.error);
-  const composition = composed.value;
-  const originMessageResult: ResultType<SurfaceMessage | null, RequestCompositionError> = params
-    .input.triggerMsgRef
-    ? await resolveCorrelatedOriginMessage({
-        adapter: params.adapter,
-        ref: params.input.triggerMsgRef,
-        ingressMessages: params.input.ingressMessages,
-      })
-    : Result.ok<SurfaceMessage | null>(null);
-  const continueOrigin = originMessageResult.match<
-    () => Promise<ResultType<void, DiscordRequestPublishError>>
-  >({
-    err: (error) => async () => {
-      return failDiscordRequestAfterHandleCleanup({
-        blobStore: params.blobStore,
-        handles: composition.inputHandles,
-        primary: error,
-      });
-    },
-    ok: (originMessage) => async () => {
-      return publishBusRequest({
-        logger: params.logger,
-        blobStore: params.blobStore,
-        requestDelivery: params.requestDelivery,
-        input: {
-          requestDeliveryId,
-          requestId: params.input.requestId,
-          sessionId: params.input.sessionId,
-          sessionConfigId: params.input.sessionConfigId,
-          parentChannelId: params.input.parentChannelId,
-          queue: "prompt",
-          triggerType: params.input.triggerType ?? "active",
-          sessionMode: params.input.sessionMode,
-          modelOverride: params.input.modelOverride,
-          messages: composition.messages,
-          inputHandles: composition.inputHandles,
-          corePrimaryLineage: composition.corePrimaryLineage,
-          originMessage,
-          raw: {
-            triggerType: params.input.triggerType ?? "active",
-            chainMessageIds: composition.chainMessageIds,
-            mergedGroups: composition.mergedGroups,
-            participantUserIds: uniqueNonEmptyStrings(
-              composition.mergedGroups.map((group) => group.authorId),
-              { exclude: self.userId },
-            ),
-          },
-        },
-      });
-    },
+      : Result.ok<SurfaceMessage | null>(null);
+  return publishComposition(params, composed.value, originMessageResult, {
+    queue: "prompt",
+    triggerType: triggerType ?? "active",
+    raw: compositionRaw(composed.value, self.userId, triggerType ?? "active"),
   });
-  return continueOrigin();
 }
 
-export async function publishSingleMessageToActiveRequest(
-  params: {
-    adapter: SurfaceAdapter;
-    cfg: CoreConfig;
-    transcriptStore?: TranscriptStore;
-    logger: Logger;
-    input: {
-      requestId: string;
-      sessionId: string;
-      sessionConfigId: string;
-      parentChannelId?: string;
-      queue: "followUp" | "steer" | "interrupt";
-      msgRef: MsgRef;
-      ingressMessage?: SurfaceMessage;
-      sessionMode: SessionMode;
-      modelOverride?: string;
-      transformUserText?: (text: string) => string;
-    };
-  } & DiscordRequestCompositionDependencies,
+export async function publishSingleMessage(
+  params: DiscordRequestPublishParams<{
+    queue: RequestQueueMode;
+    msgRef: MsgRef;
+    ingressMessage?: SurfaceMessage;
+    transformUserText?: (text: string) => string;
+    raw?: Record<string, unknown>;
+  }>,
 ): Promise<ResultType<void, DiscordRequestPublishError>> {
-  const requestDeliveryId = crypto.randomUUID();
   const self = await params.adapter.getSelf();
   const discordUserAliasById = buildDiscordUserAliasById(params.cfg);
   const ingressMessage =
@@ -496,8 +413,6 @@ export async function publishSingleMessageToActiveRequest(
     transcriptStore: params.transcriptStore,
     blobStore: params.blobStore,
     resourceRegistry: params.resourceRegistry,
-    attachmentCache: params.attachmentCache,
-    attachmentCacheTtl: params.cfg.surface.discord.attachmentCache.ttlMs,
     messageCache: params.messageCache,
     ingressMessages: ingressMessage ? [ingressMessage] : undefined,
     transformUserText: params.input.transformUserText,
@@ -508,140 +423,20 @@ export async function publishSingleMessageToActiveRequest(
   const surfaceMessageResult = ingressMessage
     ? Result.ok(ingressMessage)
     : await params.adapter.readMsg(params.input.msgRef);
-  const continueMessage = surfaceMessageResult.match<
-    () => Promise<ResultType<void, DiscordRequestPublishError>>
-  >({
-    err: (error) => async () => {
-      return failDiscordRequestAfterHandleCleanup({
-        blobStore: params.blobStore,
-        handles: composition.inputHandles,
-        primary: error,
-      });
-    },
-    ok: (surfaceMessage) => async () => {
-      return publishBusRequest({
-        logger: params.logger,
-        blobStore: params.blobStore,
-        requestDelivery: params.requestDelivery,
-        input: {
-          requestDeliveryId,
-          requestId: params.input.requestId,
-          sessionId: params.input.sessionId,
-          sessionConfigId: params.input.sessionConfigId,
-          parentChannelId: params.input.parentChannelId,
-          queue: params.input.queue,
-          triggerType: "active",
-          sessionMode: params.input.sessionMode,
-          modelOverride: params.input.modelOverride,
-          messages: composition.messages,
-          inputHandles: composition.inputHandles,
-          corePrimaryLineage: composition.corePrimaryLineage,
-          originMessage: surfaceMessage,
-          raw: {
-            triggerType: "active",
-            participantUserIds: uniqueNonEmptyStrings([surfaceMessage?.userId], {
-              exclude: self.userId,
-            }),
-          },
-        },
-      });
+  return publishComposition(params, composition, surfaceMessageResult, {
+    queue: params.input.queue,
+    triggerType: "active",
+    raw: {
+      triggerType: "active",
+      ...(params.input.queue === "prompt"
+        ? { chainMessageIds: [params.input.msgRef.messageId] }
+        : {}),
+      participantUserIds: uniqueNonEmptyStrings([surfaceMessageResult.unwrapOr(null)?.userId], {
+        exclude: self.userId,
+      }),
+      ...params.input.raw,
     },
   });
-  return continueMessage();
-}
-
-export async function publishSingleMessagePrompt(
-  params: {
-    adapter: SurfaceAdapter;
-    cfg: CoreConfig;
-    transcriptStore?: TranscriptStore;
-    logger: Logger;
-    input: {
-      requestId: string;
-      sessionId: string;
-      sessionConfigId: string;
-      parentChannelId?: string;
-      msgRef: MsgRef;
-      ingressMessage?: SurfaceMessage;
-      sessionMode: SessionMode;
-      modelOverride?: string;
-      transformUserText?: (text: string) => string;
-      raw?: Record<string, unknown>;
-    };
-  } & DiscordRequestCompositionDependencies,
-): Promise<ResultType<void, DiscordRequestPublishError>> {
-  const requestDeliveryId = crypto.randomUUID();
-  const self = await params.adapter.getSelf();
-  const discordUserAliasById = buildDiscordUserAliasById(params.cfg);
-  const ingressMessage =
-    params.input.ingressMessage &&
-    isExactMessageRef(params.input.ingressMessage, params.input.msgRef)
-      ? params.input.ingressMessage
-      : undefined;
-
-  const composed = await composeSingleMessageWithLineage(params.adapter, {
-    platform: "discord",
-    botUserId: self.userId,
-    botName: params.cfg.surface.discord.botName,
-    msgRef: params.input.msgRef,
-    discordUserAliasById,
-    transcriptStore: params.transcriptStore,
-    blobStore: params.blobStore,
-    resourceRegistry: params.resourceRegistry,
-    attachmentCache: params.attachmentCache,
-    attachmentCacheTtl: params.cfg.surface.discord.attachmentCache.ttlMs,
-    messageCache: params.messageCache,
-    ingressMessages: ingressMessage ? [ingressMessage] : undefined,
-    transformUserText: params.input.transformUserText,
-  });
-  if (composed.isErr()) return Result.err(composed.error);
-  const composition = composed.value;
-  if (!composition) return Result.ok(undefined);
-  const surfaceMessageResult = ingressMessage
-    ? Result.ok(ingressMessage)
-    : await params.adapter.readMsg(params.input.msgRef);
-  const continueMessage = surfaceMessageResult.match<
-    () => Promise<ResultType<void, DiscordRequestPublishError>>
-  >({
-    err: (error) => async () => {
-      return failDiscordRequestAfterHandleCleanup({
-        blobStore: params.blobStore,
-        handles: composition.inputHandles,
-        primary: error,
-      });
-    },
-    ok: (surfaceMessage) => async () => {
-      return publishBusRequest({
-        logger: params.logger,
-        blobStore: params.blobStore,
-        requestDelivery: params.requestDelivery,
-        input: {
-          requestDeliveryId,
-          requestId: params.input.requestId,
-          sessionId: params.input.sessionId,
-          sessionConfigId: params.input.sessionConfigId,
-          parentChannelId: params.input.parentChannelId,
-          queue: "prompt",
-          triggerType: "active",
-          sessionMode: params.input.sessionMode,
-          modelOverride: params.input.modelOverride,
-          messages: composition.messages,
-          inputHandles: composition.inputHandles,
-          corePrimaryLineage: composition.corePrimaryLineage,
-          originMessage: surfaceMessage,
-          raw: {
-            triggerType: "active",
-            chainMessageIds: [params.input.msgRef.messageId],
-            participantUserIds: uniqueNonEmptyStrings([surfaceMessage?.userId], {
-              exclude: self.userId,
-            }),
-            ...params.input.raw,
-          },
-        },
-      });
-    },
-  });
-  return continueMessage();
 }
 
 export async function publishSurfaceOutputReanchor(input: {

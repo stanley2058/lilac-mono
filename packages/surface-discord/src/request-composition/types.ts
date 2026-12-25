@@ -1,12 +1,8 @@
 import type { BlobHandleV1, BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { BusMessageV2, CorePrimaryLineageV2 } from "@stanley2058/lilac-event-bus";
-import type { RetentionLimit } from "@stanley2058/lilac-utils";
 
 import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
-import type {
-  DiscordAttachmentCacheAccess,
-  DiscordAttachmentMeta,
-} from "@stanley2058/lilac-discord-store/discord-attachment";
+import type { DiscordAttachmentMeta } from "@stanley2058/lilac-discord-store/discord-attachment";
 import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import type { DiscordRelayRaw } from "@stanley2058/lilac-discord-store/discord-relay";
 
@@ -25,8 +21,6 @@ type RequestCompositionDependencies = {
   blobStore?: BlobStore;
   /** Required when a newly observed Discord message contains visible attachments. */
   resourceRegistry?: ResourceRegistry;
-  attachmentCache?: DiscordAttachmentCacheAccess;
-  attachmentCacheTtl?: RetentionLimit;
   messageCache?: DiscordMessageCacheAccess;
   /** Trusted messages already carried by the admitted adapter event. */
   ingressMessages?: readonly SurfaceMessage[];

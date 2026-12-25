@@ -48,27 +48,3 @@ export function splitByDiscordWindowOldestToNewest<T extends DiscordWindowCandid
   groups.push(current);
   return groups;
 }
-
-export type MergeCandidate = {
-  messageId: string;
-  authorId: string;
-  ts: number;
-  content: string;
-  hardBreakBefore?: boolean;
-};
-
-export function mergeByDiscordWindow(candidatesDesc: readonly MergeCandidate[]): {
-  mergedText: string;
-  mergedMessageIds: string[];
-} {
-  if (candidatesDesc.length === 0) return { mergedText: "", mergedMessageIds: [] };
-
-  const ordered = candidatesDesc.slice().reverse();
-  const groups = splitByDiscordWindowOldestToNewest(ordered);
-  const group = groups[groups.length - 1] ?? [];
-
-  const mergedText = group.map((m) => m.content).join("\n\n");
-  const mergedMessageIds = group.map((m) => m.messageId);
-
-  return { mergedText, mergedMessageIds };
-}

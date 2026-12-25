@@ -26,14 +26,11 @@ describe.concurrent("embed pusher content phase", () => {
       getActionsLines: () => [],
       getMaxLength: () => 4096,
       streamDone,
-      useSmartSplitting: false,
       editMessage: async () => ({ kind: "edited" }),
     }).run();
 
     expect(result.status).toBe("ok");
     expect(phases).toEqual([true, false, false]);
-    if (result.status === "error") throw result.error;
-    expect(result.value.responseQueue).toEqual(["terminal"]);
   });
 
   it("performs a terminal read when streamDone resolves during a streaming sync", async () => {
@@ -54,7 +51,6 @@ describe.concurrent("embed pusher content phase", () => {
       getActionsLines: () => [],
       getMaxLength: () => 4096,
       streamDone,
-      useSmartSplitting: false,
       editMessage: async () => {
         resolveDone();
         return { kind: "edited" };
@@ -85,16 +81,14 @@ describe.concurrent("embed pusher content phase", () => {
       getActionsLines: () => [],
       getMaxLength: () => 4096,
       streamDone: streamDone.promise,
-      useSmartSplitting: false,
       editMessage: async () => {
         edits.push(true);
         return { kind: "edited" };
       },
     }).run();
 
-    if (result.status === "error") throw result.error;
+    expect(result.status).toBe("ok");
     expect(edits).toHaveLength(1);
-    expect(result.value.responseQueue).toEqual(["done"]);
   });
 
   it("returns the Discord error when an edit fails", async () => {
@@ -115,7 +109,6 @@ describe.concurrent("embed pusher content phase", () => {
       getActionsLines: () => [],
       getMaxLength: () => 4096,
       streamDone,
-      useSmartSplitting: false,
       editMessage: async (_message, options) => {
         edits.push(options);
         return { kind: "failed", cause: Object.assign(new Error("unavailable"), { status: 503 }) };

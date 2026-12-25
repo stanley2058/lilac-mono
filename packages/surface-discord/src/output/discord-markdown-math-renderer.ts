@@ -1,11 +1,10 @@
-import { Panic, Result } from "better-result";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import type { Nodes, Root } from "mdast";
 
 import { renderLatex } from "../vendor/opentui-math/render";
-import { settleSurfaceFallback } from "@stanley2058/lilac-surface-contracts/adapter";
+import { callSyncOr } from "../discord-external-call";
 
 export type DiscordMarkdownMathFallbackMode = "source" | "passthrough";
 export type DiscordMarkdownMathRenderPhase = "streaming" | "terminal";
@@ -20,7 +19,6 @@ type ParagraphRange = {
   start: number;
   end: number;
   directRoot: boolean;
-  hasHtml: boolean;
 };
 
 type MathCandidate = {
@@ -382,7 +380,6 @@ function collectCandidates(markdown: string): MathCandidate[] | null {
       const paragraph: ParagraphRange = {
         ...range,
         directRoot: current.parentType === "root",
-        hasHtml: false,
       };
       const display = paragraph.directRoot ? parseDisplayCandidate(markdown, paragraph) : null;
       if (display) {
@@ -460,30 +457,18 @@ function fencedCode(content: string, language: "text" | "latex", eol: string): s
 
 function renderCandidate(body: string, kind: MathKind, maxWidth: number): string | null {
   if (body.trim().length === 0) return null;
-  const renderAttempt = settleSurfaceFallback(
-    Result.try({
-      try: () => {
-        const layout = renderLatex(body, {
-          strict: true,
-          compactScripts: true,
-          displayMode: kind === "display",
-          maxSourceLength: 2000,
-          maxExpandedLength: 2000,
-          maxDepth: 32,
-          macros: {},
-        });
-        return { layout, output: layout.toString() };
-      },
-      catch: (cause) =>
-        Panic.is(cause)
-          ? { kind: "panic", panic: cause, fallback: null }
-          : { kind: "fallback", fallback: null },
-    }),
-  );
-  const rendered = renderAttempt.match({
-    err: () => null,
-    ok: (value) => value,
-  });
+  const rendered = callSyncOr(() => {
+    const layout = renderLatex(body, {
+      strict: true,
+      compactScripts: true,
+      displayMode: kind === "display",
+      maxSourceLength: 2000,
+      maxExpandedLength: 2000,
+      maxDepth: 32,
+      macros: {},
+    });
+    return { layout, output: layout.toString() };
+  }, null);
   if (!rendered) return null;
   const { layout, output } = rendered;
   if (
@@ -523,19 +508,7 @@ export function renderDiscordMarkdownMath(
 
   const fallbackMode = options.fallbackMode ?? "source";
   const maxWidth = resolvedMaxWidth(options.maxWidth);
-  const collectionAttempt = settleSurfaceFallback(
-    Result.try({
-      try: () => collectCandidates(markdown),
-      catch: (cause) =>
-        Panic.is(cause)
-          ? { kind: "panic", panic: cause, fallback: null }
-          : { kind: "fallback", fallback: null },
-    }),
-  );
-  const candidates = collectionAttempt.match({
-    err: () => null,
-    ok: (value) => value,
-  });
+  const candidates = callSyncOr(() => collectCandidates(markdown), null);
   if (candidates === null) return markdown;
   const replacements: Replacement[] = [];
 

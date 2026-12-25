@@ -3,7 +3,7 @@ import { buildMarkdownIndex } from "../../src/output/markdown-index";
 import { findLexicalSafeSplitPoint, findRawSplitPoint } from "../../src/output/markdown-splitter";
 
 describe("markdown-splitter", () => {
-  describe("integration: findLexicalSafeSplitPoint + tokenComplete", () => {
+  describe("split points", () => {
     it("findLexicalSafeSplitPoint should prefer whitespace", () => {
       const input = "This is a sentence";
       const splitPos = findLexicalSafeSplitPoint(input, 12, {

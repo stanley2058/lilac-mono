@@ -1,10 +1,7 @@
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import type { EvtAdapterMessageCreatedData } from "@stanley2058/lilac-event-bus";
 import {
   getDiscordUserAliasValue,
   isPanic,
-  isRecord,
-  parseCoreConfigResult,
   resolveRouterSessionConfig,
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
@@ -74,14 +71,6 @@ export function resolveBotMentionNames(input: { cfg: CoreConfig; botUserId?: str
   }
 
   return out;
-}
-
-export function compareMessagePosition(
-  a: { ts: number; messageId: string },
-  b: { ts: number; messageId: string },
-): number {
-  if (a.ts !== b.ts) return a.ts - b.ts;
-  return a.messageId.localeCompare(b.messageId);
 }
 
 export function normalizeGateText(text: string | undefined, max = 280): string | undefined {
@@ -305,23 +294,3 @@ export function getDiscordFlags(raw: unknown): DiscordFlags {
   if (isPanic(cause)) throw cause;
   return {};
 }
-
-export type RouterConfigOverride = Record<string, unknown>;
-
-export function withDefaultToolsConfig(
-  config: RouterConfigOverride,
-): ReturnType<typeof parseCoreConfigResult> {
-  const parsedResult = parseCoreConfigResult(config);
-  const agent = isRecord(config.agent) ? config.agent : {};
-  const systemPrompt = typeof agent.systemPrompt === "string" ? agent.systemPrompt : "";
-
-  return parsedResult.map((parsed) => ({
-    ...parsed,
-    agent: {
-      ...parsed.agent,
-      systemPrompt,
-    },
-  }));
-}
-
-export type RouterAdapterMessage = EvtAdapterMessageCreatedData;

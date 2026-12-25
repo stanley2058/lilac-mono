@@ -28,8 +28,6 @@
     "typescript": "^7.1.2"
   },
   "dependencies": {
-    "@stanley2058/lilac-blob-storage": "workspace:*",
-    "@stanley2058/lilac-event-bus": "workspace:*",
     "@stanley2058/lilac-fs": "workspace:*",
     "@stanley2058/lilac-surface-contracts": "workspace:*",
     "@stanley2058/lilac-transcript": "workspace:*",

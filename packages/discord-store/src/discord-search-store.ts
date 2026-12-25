@@ -1,7 +1,6 @@
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { Result, TaggedError } from "better-result";
 import { Database } from "bun:sqlite";
-import type { BlobRefV1 } from "@stanley2058/lilac-blob-storage";
 import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
 import {
   preserveSurfacePanic,
@@ -14,9 +13,6 @@ import {
   hashIndexedDiscordAttachments,
   toIndexedDiscordAttachments,
   type DiscordIndexedAttachmentMeta,
-  type DiscordAttachmentCacheAccess,
-  type DiscordAttachmentCacheEntry,
-  type DiscordAttachmentCacheKey,
 } from "./discord-attachment";
 import type {
   DiscordMsgRef,
@@ -129,54 +125,7 @@ type RawIndexedAttachmentRow = {
   filename: string | null;
   mime_type: string | null;
   size: number | null;
-  blob_ref_version: number | null;
-  blob_object_id: string | null;
-  blob_sha256: string | null;
-  blob_byte_length: number | null;
-  blob_expires_at: number | null;
-  blob_cached_at: number | null;
 };
-
-function decodeCachedBlobReference(
-  row: RawIndexedAttachmentRow,
-): DiscordAttachmentCacheEntry | null {
-  const fields = [
-    row.blob_ref_version,
-    row.blob_object_id,
-    row.blob_sha256,
-    row.blob_byte_length,
-    row.blob_expires_at,
-    row.blob_cached_at,
-  ];
-  if (fields.every((field) => field === null)) return null;
-  if (typeof row.blob_cached_at !== "number" || !Number.isSafeInteger(row.blob_cached_at))
-    return null;
-  if (row.blob_ref_version !== 1) return null;
-  if (typeof row.blob_object_id !== "string" || !/^b1_[0-9a-f]{32}$/u.test(row.blob_object_id))
-    return null;
-  if (typeof row.blob_sha256 !== "string" || !/^[0-9a-f]{64}$/u.test(row.blob_sha256)) return null;
-  if (
-    typeof row.blob_byte_length !== "number" ||
-    !Number.isSafeInteger(row.blob_byte_length) ||
-    row.blob_byte_length < 0
-  )
-    return null;
-  if (
-    row.blob_expires_at !== null &&
-    (!Number.isSafeInteger(row.blob_expires_at) || row.blob_expires_at < 0)
-  )
-    return null;
-  return {
-    blob: {
-      version: 1,
-      objectId: row.blob_object_id,
-      sha256: row.blob_sha256,
-      byteLength: row.blob_byte_length,
-      ...(row.blob_expires_at === null ? {} : { expiresAt: row.blob_expires_at }),
-    },
-    cachedAt: row.blob_cached_at,
-  };
-}
 
 function asDiscordSearchIndexedMessage(
   row: RawIndexedRow,
@@ -202,12 +151,7 @@ function asDiscordSearchIndexedMessage(
 export class DiscordSearchStore {
   private readonly db: Database;
 
-  constructor(
-    dbPath: string,
-    private readonly options: {
-      onAttachmentCachePruned?: (blob: BlobRefV1) => void;
-    } = {},
-  ) {
+  constructor(dbPath: string) {
     this.db = new Database(dbPath);
     configureSqliteConnection(this.db);
     this.migrate();
@@ -345,7 +289,6 @@ export class DiscordSearchStore {
   upsertMessages(messages: readonly SurfaceMessage[]): number {
     const now = Date.now();
     let wrote = 0;
-    const prunedCacheBlobs = new Map<string, BlobRefV1>();
 
     const tx = this.db.transaction((input: readonly SurfaceMessage[]) => {
       for (const message of input) {
@@ -412,29 +355,6 @@ export class DiscordSearchStore {
           ],
         );
         if (result.changes > 0 && existingAttachmentHash !== attachmentsHash) {
-          const staleAttachmentRows = this.db
-            .query<RawIndexedAttachmentRow, [string, string]>(
-              `
-              SELECT
-                attachment_id,
-                filename,
-                mime_type,
-                size,
-                blob_ref_version,
-                blob_object_id,
-                blob_sha256,
-                blob_byte_length,
-                blob_expires_at,
-                blob_cached_at
-              FROM discord_search_message_attachments
-              WHERE channel_id = ? AND message_id = ?
-              `,
-            )
-            .all(message.session.channelId, message.ref.messageId);
-          for (const row of staleAttachmentRows) {
-            const cached = decodeCachedBlobReference(row);
-            if (cached) prunedCacheBlobs.set(cached.blob.objectId, cached.blob);
-          }
           this.db.run(
             "DELETE FROM discord_search_message_attachments WHERE channel_id = ? AND message_id = ?",
             [message.session.channelId, message.ref.messageId],
@@ -465,9 +385,6 @@ export class DiscordSearchStore {
 
     // SQLite does not wait for a lock when a transaction that has already read starts to write.
     tx.immediate(messages);
-    for (const blob of prunedCacheBlobs.values()) {
-      this.options.onAttachmentCachePruned?.(blob);
-    }
     return wrote;
   }
 
@@ -621,124 +538,19 @@ export class DiscordSearchStore {
           attachment_id,
           filename,
           mime_type,
-          size,
-          blob_ref_version,
-          blob_object_id,
-          blob_sha256,
-          blob_byte_length,
-          blob_expires_at,
-          blob_cached_at
+          size
         FROM discord_search_message_attachments
         WHERE channel_id = ? AND message_id = ?
         ORDER BY ordinal ASC
         `,
       )
       .all(channelId, messageId);
-    return rows.map((row) => {
-      const cache = decodeCachedBlobReference(row);
-      return {
-        ...(row.attachment_id ? { id: row.attachment_id } : {}),
-        ...(row.filename ? { filename: row.filename } : {}),
-        ...(row.mime_type ? { mimeType: row.mime_type } : {}),
-        ...(row.size !== null ? { size: row.size } : {}),
-        ...(cache ? { cache } : {}),
-      };
-    });
-  }
-
-  getAttachmentCache(input: DiscordAttachmentCacheKey): DiscordAttachmentCacheEntry | null {
-    const row = this.db
-      .query<RawIndexedAttachmentRow, [string, string, number, string | null]>(
-        `
-        SELECT
-          attachment_id,
-          filename,
-          mime_type,
-          size,
-          blob_ref_version,
-          blob_object_id,
-          blob_sha256,
-          blob_byte_length,
-          blob_expires_at,
-          blob_cached_at
-        FROM discord_search_message_attachments
-        WHERE channel_id = ?
-          AND message_id = ?
-          AND ordinal = ?
-          AND attachment_id IS ?
-        `,
-      )
-      .get(input.channelId, input.messageId, input.ordinal, input.attachmentId ?? null);
-    return row ? decodeCachedBlobReference(row) : null;
-  }
-
-  putAttachmentCache(input: DiscordAttachmentCacheKey & DiscordAttachmentCacheEntry): void {
-    this.db.run(
-      `
-      UPDATE discord_search_message_attachments
-      SET blob_ref_version = ?,
-          blob_object_id = ?,
-          blob_sha256 = ?,
-          blob_byte_length = ?,
-          blob_expires_at = ?,
-          blob_cached_at = ?
-      WHERE channel_id = ?
-        AND message_id = ?
-        AND ordinal = ?
-        AND attachment_id IS ?
-      `,
-      [
-        input.blob.version,
-        input.blob.objectId,
-        input.blob.sha256,
-        input.blob.byteLength,
-        input.blob.expiresAt ?? null,
-        input.cachedAt,
-        input.channelId,
-        input.messageId,
-        input.ordinal,
-        input.attachmentId ?? null,
-      ],
-    );
-  }
-
-  clearAttachmentCache(
-    input: DiscordAttachmentCacheKey & { readonly expected: BlobRefV1 },
-  ): BlobRefV1 | null {
-    const cached = this.getAttachmentCache(input);
-    if (cached?.blob.objectId !== input.expected.objectId) return null;
-    const cleared = this.db.run(
-      `
-      UPDATE discord_search_message_attachments
-      SET blob_ref_version = NULL,
-          blob_object_id = NULL,
-          blob_sha256 = NULL,
-          blob_byte_length = NULL,
-          blob_expires_at = NULL,
-          blob_cached_at = NULL
-      WHERE channel_id = ?
-        AND message_id = ?
-        AND ordinal = ?
-        AND attachment_id IS ?
-        AND blob_object_id = ?
-      `,
-      [
-        input.channelId,
-        input.messageId,
-        input.ordinal,
-        input.attachmentId ?? null,
-        input.expected.objectId,
-      ],
-    );
-    return cleared.changes > 0 ? cached.blob : null;
-  }
-
-  attachmentCacheAccess(): DiscordAttachmentCacheAccess {
-    return {
-      get: (input) => this.getAttachmentCache(input),
-      put: (input) => this.putAttachmentCache(input),
-      clear: (input) => this.clearAttachmentCache(input),
-    };
+    return rows.map((row) => ({
+      ...(row.attachment_id ? { id: row.attachment_id } : {}),
+      ...(row.filename ? { filename: row.filename } : {}),
+      ...(row.mime_type ? { mimeType: row.mime_type } : {}),
+      ...(row.size !== null ? { size: row.size } : {}),
+    }));
   }
 }
 
@@ -764,10 +576,6 @@ export class DiscordSearchService {
       onMessagesIndexed?: (channelId: string) => void;
     },
   ) {}
-
-  attachmentCacheAccess(): DiscordAttachmentCacheAccess {
-    return this.params.store.attachmentCacheAccess();
-  }
 
   observeToolMessages(session: SessionRef, messages: readonly SurfaceMessage[]): void {
     if (session.platform !== "discord") return;

@@ -3,6 +3,7 @@ import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import type { ModelMessage } from "ai";
 import { Result } from "better-result";
+import { compareSnowflakes } from "./discord-message-position";
 
 import {
   SurfaceInvalidInput,
@@ -68,10 +69,7 @@ function invalidSend(field: string, message: string) {
 
 /** Snowflake ids order messages exactly, even when two share a millisecond timestamp. */
 function bySnowflake(a: SurfaceMessage, b: SurfaceMessage): number {
-  const left = BigInt(a.ref.messageId);
-  const right = BigInt(b.ref.messageId);
-  if (left === right) return 0;
-  return left < right ? -1 : 1;
+  return compareSnowflakes(a.ref.messageId, b.ref.messageId);
 }
 
 function timelineItem(

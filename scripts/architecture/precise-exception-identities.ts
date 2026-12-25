@@ -327,15 +327,9 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["packages/surface-discord/src/discord-request-router/common.ts", "getDiscordFlags", "signal"],
   [
     "packages/discord-store/src/discord-attachment-content.ts",
-    "appendDiscordAttachmentsToUserContent",
-    "signal",
-  ],
-  [
-    "packages/discord-store/src/discord-attachment-content.ts",
     "downloadDiscordAttachment",
     "signal",
   ],
-  ["packages/discord-store/src/discord-attachment-content.ts", "resolveOwnedFileData", "signal"],
   [
     "apps/core/src/surface/bridge/publish-to-bus.ts",
     "bridgeAdapterToBus.subscribe.<callback@1>",

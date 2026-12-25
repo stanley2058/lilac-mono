@@ -1,6 +1,7 @@
 import type { Client } from "discord.js";
 import { type Result as ResultType } from "better-result";
 import type { SurfaceAttachment } from "@stanley2058/lilac-surface-contracts/types";
+import { DiscordOutputStream } from "../../src/output/discord-output-stream";
 
 export function resultValue<T, E>(result: ResultType<T, E>): T {
   if (result.status === "error") throw result.error;
@@ -19,7 +20,8 @@ export function createFakeDiscordClient(opts?: {
   onReply?: (attempt: number) => void;
   replyFailure?: unknown;
   failResumeFetch?: boolean;
-  resumeFetchFailure?: unknown;
+  /** The next message fetches fail with these errors, in order. */
+  messageFetchFailures?: Error[];
   onEdit?: (options: unknown) => void;
   guildPremiumTier?: number;
 }): {
@@ -183,7 +185,8 @@ export function createFakeDiscordClient(opts?: {
     },
     messages: {
       fetch: async (messageId: string) => {
-        if (opts?.resumeFetchFailure) throw opts.resumeFetchFailure;
+        const failure = opts?.messageFetchFailures?.shift();
+        if (failure) throw failure;
         if (opts?.failResumeFetch) throw new Error("resume fetch failed");
         return messages.get(messageId) ?? null;
       },
@@ -204,6 +207,20 @@ export function createFakeDiscordClient(opts?: {
     replyAttemptOptions,
     operations,
   };
+}
+
+export function createTestOutput(
+  client: Client,
+  overrides: Partial<ConstructorParameters<typeof DiscordOutputStream>[0]> = {},
+): DiscordOutputStream {
+  return new DiscordOutputStream({
+    client,
+    sessionRef: { platform: "discord", channelId: "chan" },
+    outputMode: "inline",
+    reasoningDisplayMode: "none",
+    workingIndicators: ["Working"],
+    ...overrides,
+  });
 }
 
 export function hasFiles(options: unknown): boolean {

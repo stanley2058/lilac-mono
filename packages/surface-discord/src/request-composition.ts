@@ -1,7 +1,8 @@
+import { compareMessagePosition, compareSnowflakes } from "./discord-message-position";
+import { mapWithConcurrency } from "./map-with-concurrency";
 import { collectSkipReplyKeys, skipReplyKey, discordSkippedReply } from "./skip-reply";
 import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { mergeProjectedSurfaceMessages } from "@stanley2058/lilac-transcript/surface-projection-messages";
-import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { isDeepStrictEqual } from "node:util";
 
 import { Result, TaggedError, type Result as ResultType } from "better-result";
@@ -16,10 +17,10 @@ import {
   type StoredResourcePartV1,
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
-import type { BlobStore } from "@stanley2058/lilac-blob-storage";
-import type { RetentionLimit } from "@stanley2058/lilac-utils";
+import type { BlobHandleV1, BlobStore } from "@stanley2058/lilac-blob-storage";
 import {
   SurfaceUnavailable,
+  surfaceRetryAfterMs,
   withSurfaceRequestReadScope,
   type SurfaceAdapter,
   type SurfaceOperationError,
@@ -42,8 +43,6 @@ import { normalizeDiscordRaw } from "@stanley2058/lilac-discord-store/discord-ra
 
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
-  type CoreOwnedBlobIntegrityError,
-  type CoreOwnedBlobReference,
   type CoreSurfaceProjection,
   type TranscriptSnapshot,
   type TranscriptStore,
@@ -52,15 +51,6 @@ import {
   hashCanonicalStoredMessagesV2,
   StoredMessageValidationError,
 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
-import {
-  createDiscordAttachmentState,
-  type DiscordAttachmentPreparationFailed,
-  getDiscordAttachmentOwnershipError,
-  getDiscordOwnedBlobReferences,
-  getDiscordRequestBlobHandles,
-  rememberDiscordRequestBlobHandles,
-} from "@stanley2058/lilac-discord-store/discord-attachment-content";
-import type { DiscordAttachmentCacheAccess } from "@stanley2058/lilac-discord-store/discord-attachment";
 import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import {
   prepareStoredMessagesForBus,
@@ -109,8 +99,6 @@ export type {
 } from "./request-composition/types";
 
 export type RequestCompositionPrimaryError =
-  | CoreOwnedBlobIntegrityError
-  | DiscordAttachmentPreparationFailed
   | DiscordStoredBlobPreparationError
   | ResourceRegistrationError
   | StoredMessageValidationError
@@ -137,25 +125,12 @@ type StoredLineageSegmentInputV2 = Omit<CoreLineageSegmentInputV2, "canonicalMes
 };
 
 type ProjectionCapableStore = TranscriptStore &
-  Required<
-    Pick<
-      TranscriptStore,
-      | "admitCoreSurfaceProjection"
-      | "getCoreSurfaceProjection"
-      | "putCoreOwnedBlob"
-      | "deleteCoreOwnedBlobIfUnreferenced"
-    >
-  >;
+  Required<Pick<TranscriptStore, "admitCoreSurfaceProjection" | "getCoreSurfaceProjection">>;
 
 function isProjectionCapableStore(
   store: TranscriptStore | undefined,
 ): store is ProjectionCapableStore {
-  return Boolean(
-    store?.admitCoreSurfaceProjection &&
-    store.getCoreSurfaceProjection &&
-    store.putCoreOwnedBlob &&
-    store.deleteCoreOwnedBlobIfUnreferenced,
-  );
+  return Boolean(store?.admitCoreSurfaceProjection && store.getCoreSurfaceProjection);
 }
 
 function surfaceIdForDiscordSession(sessionId: string): string {
@@ -480,15 +455,7 @@ async function renderSurfaceProjectionCandidate(input: {
   reactions: readonly string[];
   discordUserAliasById?: ReadonlyMap<string, string>;
   resourceRegistry?: ResourceRegistry;
-}): Promise<
-  ResultType<
-    {
-      messages: StoredMessageV1[];
-      ownedBlobs: CoreOwnedBlobReference[];
-    },
-    RequestCompositionError
-  >
-> {
+}): Promise<ResultType<StoredMessageV1[], ResourceRegistrationError>> {
   const normalized = normalizeText(input.message.text, {});
   const registered = await registerDiscordResourceParts({
     attachments: input.message.attachments,
@@ -499,17 +466,14 @@ async function renderSurfaceProjectionCandidate(input: {
   return registered.map((resourceParts) => {
     if (input.isBot) {
       const assistantText = normalizeAssistantContextText(normalized);
-      return {
-        messages: [
-          resourceParts.length === 0
-            ? { role: "assistant" as const, content: assistantText }
-            : {
-                role: "assistant" as const,
-                content: [{ type: "text" as const, text: assistantText }, ...resourceParts],
-              },
-        ],
-        ownedBlobs: [],
-      };
+      return [
+        resourceParts.length === 0
+          ? { role: "assistant" as const, content: assistantText }
+          : {
+              role: "assistant" as const,
+              content: [{ type: "text" as const, text: assistantText }, ...resourceParts],
+            },
+      ];
     }
 
     const header = formatDiscordAttributionHeader({
@@ -524,17 +488,14 @@ async function renderSurfaceProjectionCandidate(input: {
       ...(input.message.relay ? { relay: input.message.relay } : {}),
     });
     const mainText = `${header}\n${escapeSurfaceMetadataTags(normalized)}`.trimEnd();
-    return {
-      messages: [
-        resourceParts.length === 0
-          ? { role: "user" as const, content: mainText }
-          : {
-              role: "user" as const,
-              content: [{ type: "text" as const, text: mainText }, ...resourceParts],
-            },
-      ],
-      ownedBlobs: [],
-    };
+    return [
+      resourceParts.length === 0
+        ? { role: "user" as const, content: mainText }
+        : {
+            role: "user" as const,
+            content: [{ type: "text" as const, text: mainText }, ...resourceParts],
+          },
+    ];
   });
 }
 
@@ -587,7 +548,7 @@ async function registerDiscordResourceParts(input: {
 }
 
 function formatLeftOutNotice(messageIds: readonly string[]): string {
-  const sorted = messageIds.toSorted(compareDiscordSnowflakeLike);
+  const sorted = messageIds.toSorted(compareSnowflakes);
   const which =
     sorted.length === 1
       ? `1 new message was left out of this request: message_id ${sorted[0]}.`
@@ -605,8 +566,6 @@ async function composeSelectedDiscordChain(input: {
   transcriptStore?: TranscriptStore;
   discordUserAliasById?: ReadonlyMap<string, string>;
   blobStore?: BlobStore;
-  attachmentCache?: DiscordAttachmentCacheAccess;
-  attachmentCacheTtl?: RetentionLimit;
   resourceRegistry?: ResourceRegistry;
   resolvedProjections?: ReadonlyMap<string, CoreSurfaceProjection | null>;
   leftOutMessageIds?: readonly string[];
@@ -624,20 +583,7 @@ async function composeSelectedDiscordChain(input: {
   const projectionStore = isProjectionCapableStore(input.transcriptStore)
     ? input.transcriptStore
     : undefined;
-  const attachmentState = createDiscordAttachmentState({
-    blobStore: input.blobStore,
-    attachmentCache: input.attachmentCache,
-    attachmentCacheTtl: input.attachmentCacheTtl,
-    ownStoredBlob: projectionStore
-      ? ({ blob, mediaType, filename }) => {
-          return projectionStore.putCoreOwnedBlob({
-            blob,
-            mediaType,
-            filename,
-          });
-        }
-      : undefined,
-  });
+  const inputHandles: BlobHandleV1[] = [];
   const outcome = await (async () => {
     const projections = new Map<string, CoreSurfaceProjection | null>();
     for (const message of input.chain) {
@@ -691,15 +637,11 @@ async function composeSelectedDiscordChain(input: {
             messageId: message.messageId,
           }) satisfies MsgRef,
       );
-    const reactionsByMessageId = await getReactionsByMessageId({
+    const { reactionsByMessageId, unreadMessageIds } = await readReactions({
       adapter: input.adapter,
       refs: unknownUserRefs,
     });
-    if (reactionsByMessageId.isErr())
-      return { status: "return", value: Result.err(reactionsByMessageId.error) } as const;
-    const reactionValues = reactionsByMessageId.value;
     const projectedByMessageId = new Map<string, readonly StoredMessageV1[]>();
-    const candidateOwnedBlobsByMessageId = new Map<string, readonly CoreOwnedBlobReference[]>();
     let lineageComplete = Boolean(projectionStore);
     const transcriptSnapshotByMessageId = new Map<string, TranscriptSnapshot>();
     const skipsByMessageId = new Map<string, NonNullable<ReturnType<typeof discordSkippedReply>>>();
@@ -749,7 +691,7 @@ async function composeSelectedDiscordChain(input: {
           message: source,
           isBot: source.authorId === input.botUserId,
           sessionId: input.sessionId,
-          reactions: reactionValues.get(messageId) ?? [],
+          reactions: reactionsByMessageId.get(messageId) ?? [],
           discordUserAliasById: input.discordUserAliasById,
           resourceRegistry: input.resourceRegistry,
         });
@@ -759,20 +701,7 @@ async function composeSelectedDiscordChain(input: {
             value: Result.err(candidateResult.error),
           } as const;
         }
-        const candidate = candidateResult.value;
-        const candidateOwnershipError = getDiscordAttachmentOwnershipError(attachmentState);
-        if (candidateOwnershipError) {
-          return {
-            status: "return",
-            value: Result.err(candidateOwnershipError),
-          } as const;
-        }
-        if (!projectionStore) {
-          projectedByMessageId.set(messageId, candidate.messages);
-          continue;
-        }
-        projectedByMessageId.set(messageId, candidate.messages);
-        candidateOwnedBlobsByMessageId.set(messageId, candidate.ownedBlobs);
+        projectedByMessageId.set(messageId, candidateResult.value);
       }
 
       const projectionSegmentIdsByMessageId = new Map<string, readonly string[]>();
@@ -802,6 +731,12 @@ async function composeSelectedDiscordChain(input: {
         if (projections.get(messageId) || !projectionStore) continue;
         const source = messageById.get(messageId)!;
         const segmentMessageIds = projectionSegmentIdsByMessageId.get(messageId) ?? [messageId];
+        // A stored projection never changes, and its digest covers the whole segment. A later
+        // composition stores it once the reactions are known.
+        if (segmentMessageIds.some((id) => unreadMessageIds.has(id))) {
+          lineageComplete = false;
+          continue;
+        }
         const segmentMessages = mergeProjectedSurfaceMessages(
           segmentMessageIds.flatMap((id) => projectedByMessageId.get(id) ?? []),
         );
@@ -820,11 +755,11 @@ async function composeSelectedDiscordChain(input: {
             authorId: source.authorId,
             authorName: source.authorName,
             messageTs: source.ts,
-            reactions: [...(reactionValues.get(messageId) ?? [])],
+            reactions: [...(reactionsByMessageId.get(messageId) ?? [])],
             segmentMessageIds: [...segmentMessageIds],
             segmentDigest,
           },
-          ownedBlobs: candidateOwnedBlobsByMessageId.get(messageId) ?? [],
+          ownedBlobs: [],
         });
         const admittedValue = admitted.match({
           ok: (value) => value,
@@ -1016,8 +951,6 @@ async function composeSelectedDiscordChain(input: {
       }
       corePrimaryLineage = createFreshOnlyLineage(reason, currentCanonicalStart);
     }
-    const ownershipError = getDiscordAttachmentOwnershipError(attachmentState);
-    if (ownershipError) return { status: "return", value: Result.err(ownershipError) } as const;
     const preparedMessages: BusMessageV2[] = [];
     for (const segment of segmentInputs) {
       const prepared = await prepareStoredMessagesForBus({
@@ -1030,14 +963,14 @@ async function composeSelectedDiscordChain(input: {
           value: Result.err(prepared.error),
         } as const;
       }
-      rememberDiscordRequestBlobHandles(attachmentState, prepared.value.inputHandles);
+      inputHandles.push(...prepared.value.inputHandles);
       preparedMessages.push(...prepared.value.messages);
     }
     return {
       status: "return",
       value: Result.ok({
         messages: preparedMessages,
-        inputHandles: [...getDiscordRequestBlobHandles(attachmentState)],
+        inputHandles,
         mergedGroups: merged.map((chunk) => ({
           authorId: chunk.authorId,
           messageIds: [...chunk.messageIds],
@@ -1045,16 +978,7 @@ async function composeSelectedDiscordChain(input: {
         corePrimaryLineage,
       }),
     } as const;
-  })().finally(() => {
-    if (projectionStore) {
-      for (const reference of getDiscordOwnedBlobReferences(attachmentState)) {
-        const deleted = projectionStore.deleteCoreOwnedBlobIfUnreferenced({
-          ownerId: reference.ownerId,
-        });
-        if (deleted && input.blobStore) void input.blobStore.delete(deleted);
-      }
-    }
-  });
+  })();
   const compositionResult: ResultType<
     {
       messages: RequestCompositionResult["messages"];
@@ -1080,10 +1004,7 @@ async function composeSelectedDiscordChain(input: {
     ok: (value) => async () => Result.ok(value),
     err: (error) => async () => {
       if (input.blobStore) {
-        const cleanup = await deleteRequestBlobHandles(
-          input.blobStore,
-          getDiscordRequestBlobHandles(attachmentState),
-        );
+        const cleanup = await deleteRequestBlobHandles(input.blobStore, inputHandles);
         return cleanup.match<ResultType<never, RequestCompositionError>>({
           ok: () => Result.err(error),
           err: (cleanupError) =>
@@ -1267,7 +1188,7 @@ async function listRecentMessagesEndingAt(params: {
     collected
       .slice()
       .sort((a, b) =>
-        compareDiscordMsgPosition(
+        compareMessagePosition(
           { ts: a.ts, messageId: a.ref.messageId },
           { ts: b.ts, messageId: b.ref.messageId },
         ),
@@ -1301,7 +1222,7 @@ async function listRecentMessagesEndingAt(params: {
 
         if (
           !oldestInPage ||
-          compareDiscordMsgPosition(
+          compareMessagePosition(
             { ts: message.ts, messageId: message.ref.messageId },
             { ts: oldestInPage.ts, messageId: oldestInPage.ref.messageId },
           ) < 0
@@ -1342,32 +1263,6 @@ async function listRecentMessagesEndingAt(params: {
   return Result.ok(getSortedCollected());
 }
 
-function compareDiscordSnowflakeLike(a: string, b: string): number {
-  const attempt = Result.try({
-    try: () => {
-      const ai = BigInt(a);
-      const bi = BigInt(b);
-      if (ai < bi) return -1;
-      if (ai > bi) return 1;
-      return 0;
-    },
-    catch: captureError,
-  });
-
-  if (attempt.isErr()) {
-    return a.localeCompare(b);
-  }
-  return attempt.value;
-}
-
-function compareDiscordMsgPosition(
-  a: { ts: number; messageId: string },
-  b: { ts: number; messageId: string },
-): number {
-  if (a.ts !== b.ts) return a.ts - b.ts;
-  return compareDiscordSnowflakeLike(a.messageId, b.messageId);
-}
-
 const ACTIVE_BURST_HISTORY_CAP = 200;
 const ACTIVE_BURST_HISTORY_TARGETS = [16, 48, 112, ACTIVE_BURST_HISTORY_CAP] as const;
 const ACTIVE_MAX_AGE_MS = 3 * 60 * 60 * 1000;
@@ -1396,7 +1291,7 @@ function filterMessagesUpToAnchor(input: {
   return input.list.filter((message) => {
     if (message.ts < anchorTs) return true;
     if (message.ts > anchorTs) return false;
-    return compareDiscordSnowflakeLike(message.ref.messageId, anchorId) <= 0;
+    return compareSnowflakes(message.ref.messageId, anchorId) <= 0;
   });
 }
 
@@ -1586,8 +1481,8 @@ async function findLastDiscordSessionDividerBefore(params: {
           continue;
         }
         const position = { ts: message.ts, messageId: message.ref.messageId };
-        if (params.stopAt && compareDiscordMsgPosition(position, params.stopAt) <= 0) continue;
-        if (!newestDivider || compareDiscordMsgPosition(newestDivider, position) < 0) {
+        if (params.stopAt && compareMessagePosition(position, params.stopAt) <= 0) continue;
+        if (!newestDivider || compareMessagePosition(newestDivider, position) < 0) {
           newestDivider = position;
         }
       }
@@ -1595,7 +1490,7 @@ async function findLastDiscordSessionDividerBefore(params: {
 
       const oldest = page[0]!;
       before = { ts: oldest.ts, messageId: oldest.ref.messageId };
-      if (params.stopAt && compareDiscordMsgPosition(before, params.stopAt) <= 0) {
+      if (params.stopAt && compareMessagePosition(before, params.stopAt) <= 0) {
         return Result.ok(null);
       }
     }
@@ -1625,7 +1520,7 @@ async function findLastDiscordSessionDividerBefore(params: {
     for (const message of pageValues) {
       if (!isDiscordSessionDividerSurfaceMessage(message, params.botUserId)) continue;
       const position = { ts: message.ts, messageId: message.ref.messageId };
-      if (!newestDivider || compareDiscordMsgPosition(newestDivider, position) < 0) {
+      if (!newestDivider || compareMessagePosition(newestDivider, position) < 0) {
         newestDivider = position;
       }
     }
@@ -1640,7 +1535,7 @@ async function findLastDiscordSessionDividerBefore(params: {
     let oldest = pageValues[0]!;
     for (const message of pageValues) {
       if (
-        compareDiscordMsgPosition(
+        compareMessagePosition(
           { ts: message.ts, messageId: message.ref.messageId },
           { ts: oldest.ts, messageId: oldest.ref.messageId },
         ) < 0
@@ -1655,53 +1550,32 @@ async function findLastDiscordSessionDividerBefore(params: {
   return Result.ok(null);
 }
 
-async function mapWithConcurrency<T, R>(input: {
-  items: readonly T[];
-  concurrency: number;
-  run: (item: T, index: number) => Promise<R>;
-}): Promise<R[]> {
-  const { items, run } = input;
-  const concurrency = Math.max(1, Math.floor(input.concurrency));
-
-  const out = Array.from({ length: items.length }) as R[];
-  let nextIndex = 0;
-
-  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (true) {
-      const i = nextIndex;
-      nextIndex += 1;
-      if (i >= items.length) return;
-
-      out[i] = await run(items[i]!, i);
-    }
-  });
-
-  await Promise.all(workers);
-  return out;
-}
-
-async function getReactionsByMessageId(input: {
-  adapter: SurfaceAdapter;
-  refs: readonly MsgRef[];
-  concurrency?: number;
-}): Promise<SurfaceOperationResult<Map<string, readonly string[]>>> {
-  const out = new Map<string, readonly string[]>();
-  if (input.refs.length === 0) return Result.ok(out);
-
+/** `unreadMessageIds` names the messages whose reactions a later read can still return. */
+async function readReactions(input: { adapter: SurfaceAdapter; refs: readonly MsgRef[] }): Promise<{
+  reactionsByMessageId: ReadonlyMap<string, readonly string[]>;
+  unreadMessageIds: ReadonlySet<string>;
+}> {
+  const reactionsByMessageId = new Map<string, readonly string[]>();
+  const unreadMessageIds = new Set<string>();
   const rows = await mapWithConcurrency({
     items: input.refs,
-    concurrency: input.concurrency ?? 8,
+    concurrency: 8,
     run: async (ref) => {
       const reactions = await input.adapter.listReactions(ref);
       return { messageId: ref.messageId, reactions };
     },
   });
 
-  for (const row of rows) {
-    out.set(row.messageId, row.reactions.match({ ok: (value) => value, err: () => [] }));
+  for (const { messageId, reactions } of rows) {
+    reactions.match({
+      ok: (value) => void reactionsByMessageId.set(messageId, value),
+      err: (error) => {
+        if (surfaceRetryAfterMs(error) !== null) unreadMessageIds.add(messageId);
+      },
+    });
   }
 
-  return Result.ok(out);
+  return { reactionsByMessageId, unreadMessageIds };
 }
 
 /** The router serves the messages of all channels in order, so one slow channel must not hold it. */
@@ -1833,8 +1707,6 @@ export async function composeRequestMessages(
     transcriptStore: opts.transcriptStore,
     discordUserAliasById: opts.discordUserAliasById,
     blobStore: opts.blobStore,
-    attachmentCache: opts.attachmentCache,
-    attachmentCacheTtl: opts.attachmentCacheTtl,
     resourceRegistry: opts.resourceRegistry,
     resolvedProjections: layered.projections,
   });
@@ -1929,10 +1801,8 @@ export async function composeRecentChannelMessages(
         const anchoredAfterDivider = divider
           ? anchored.filter(
               (message) =>
-                compareDiscordMsgPosition(
-                  { ts: message.ts, messageId: message.messageId },
-                  divider,
-                ) > 0,
+                compareMessagePosition({ ts: message.ts, messageId: message.messageId }, divider) >
+                0,
             )
           : anchored;
         const anchoredNoDivider = applyDiscordSessionDividerCutoffToReplyChain({
@@ -1976,8 +1846,6 @@ export async function composeRecentChannelMessages(
           discordUserAliasById: opts.discordUserAliasById,
           blobStore: opts.blobStore,
           resourceRegistry: opts.resourceRegistry,
-          attachmentCache: opts.attachmentCache,
-          attachmentCacheTtl: opts.attachmentCacheTtl,
           resolvedProjections: layered.projections,
           leftOutMessageIds: findLeftOutMessageIds(opts.currentMessageIds, transformedAnchored),
         });
@@ -2068,7 +1936,7 @@ export async function composeRecentChannelMessages(
 
     orderedList.sort((a, b) => {
       if (a.ts !== b.ts) return a.ts - b.ts;
-      return compareDiscordSnowflakeLike(a.ref.messageId, b.ref.messageId);
+      return compareSnowflakes(a.ref.messageId, b.ref.messageId);
     });
   }
 
@@ -2166,8 +2034,6 @@ export async function composeRecentChannelMessages(
     transcriptStore: opts.transcriptStore,
     discordUserAliasById: opts.discordUserAliasById,
     blobStore: opts.blobStore,
-    attachmentCache: opts.attachmentCache,
-    attachmentCacheTtl: opts.attachmentCacheTtl,
     resourceRegistry: opts.resourceRegistry,
     resolvedProjections: layered.projections,
     leftOutMessageIds: findLeftOutMessageIds(opts.currentMessageIds, chain),
@@ -2179,14 +2045,6 @@ export async function composeRecentChannelMessages(
     mergedGroups: value.mergedGroups,
     corePrimaryLineage: value.corePrimaryLineage,
   }));
-}
-
-export async function composeSingleMessage(
-  adapter: SurfaceAdapter,
-  opts: ComposeSingleMessageOpts,
-): Promise<ResultType<BusMessageV2 | null, RequestCompositionError>> {
-  const composed = await composeSingleMessageWithLineage(adapter, opts);
-  return composed.map((value) => value?.messages[0] ?? null);
 }
 
 export async function composeSingleMessageWithLineage(
@@ -2255,8 +2113,6 @@ export async function composeSingleMessageWithLineage(
     transcriptStore: opts.transcriptStore,
     discordUserAliasById: opts.discordUserAliasById,
     blobStore: opts.blobStore,
-    attachmentCache: opts.attachmentCache,
-    attachmentCacheTtl: opts.attachmentCacheTtl,
     resourceRegistry: opts.resourceRegistry,
     resolvedProjections: layered.projections,
   });

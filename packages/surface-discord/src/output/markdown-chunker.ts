@@ -5,7 +5,6 @@ import { completeMarkdown } from "./token-complete";
 export interface ChunkMarkdownOptions {
   maxChunkLength: number;
   maxLastChunkLength: number;
-  useSmartSplitting: boolean;
   hardMaxChunkLength?: number;
   completeLastChunk?: boolean;
 }
@@ -270,20 +269,17 @@ function findNextRawChunk(
   raw: string,
   start: number,
   budget: number,
-  useSmartSplitting: boolean,
   index: MarkdownIndex,
 ): RawChunk {
   if (raw.length - start <= budget) return { start, end: raw.length };
 
   const targetEnd = Math.min(raw.length, start + budget);
   const minEnd = Math.min(targetEnd, start + Math.max(1, budget - 100));
-  const end = useSmartSplitting
-    ? findRawSplitPoint(raw, start, targetEnd, minEnd, index, {
-        maxBacktrack: 100,
-        newlineBacktrack: 100,
-        locale: "en-US",
-      })
-    : avoidSurrogateSplit(raw, targetEnd);
+  const end = findRawSplitPoint(raw, start, targetEnd, minEnd, index, {
+    maxBacktrack: 100,
+    newlineBacktrack: 100,
+    locale: "en-US",
+  });
 
   return { start, end: Math.min(raw.length, ensureProgressByCodePoint(raw, start, end)) };
 }
@@ -293,14 +289,13 @@ function buildRawChunks(
   startOffset: number,
   endOffset: number,
   budget: number,
-  useSmartSplitting: boolean,
   index: MarkdownIndex,
 ): RawChunk[] {
   const chunks: RawChunk[] = [];
   let start = startOffset;
 
   while (start < endOffset) {
-    const chunk = findNextRawChunk(raw, start, budget, useSmartSplitting, index);
+    const chunk = findNextRawChunk(raw, start, budget, index);
     const end = Math.min(chunk.end, endOffset);
     chunks.push({ start, end });
     start = end;
@@ -391,7 +386,6 @@ export function chunkMarkdownForEmbeds(
   {
     maxChunkLength,
     maxLastChunkLength,
-    useSmartSplitting,
     hardMaxChunkLength,
     completeLastChunk = false,
   }: ChunkMarkdownOptions,
@@ -406,7 +400,7 @@ export function chunkMarkdownForEmbeds(
   );
   const index = buildMarkdownIndex(content);
 
-  let ranges = buildRawChunks(content, 0, content.length, displayBudget, useSmartSplitting, index);
+  let ranges = buildRawChunks(content, 0, content.length, displayBudget, index);
   const lastRange = ranges.at(-1);
   if (lastRange && lastRange.end - lastRange.start > safeMaxLastChunkLength) {
     const prefix = ranges.slice(0, -1);
@@ -415,7 +409,6 @@ export function chunkMarkdownForEmbeds(
       lastRange.start,
       lastRange.end,
       safeMaxLastChunkLength,
-      useSmartSplitting,
       index,
     );
     ranges = prefix.concat(tailRanges);

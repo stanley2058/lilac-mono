@@ -234,20 +234,6 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "packages/discord-store/src/discord-attachment-content.ts",
-      exportName: "limitDiscordAttachmentStream.transform.err",
-    },
-    category: "result-to-framework",
-    externalApi: {
-      package: "global",
-      exportName: "TransformStreamDefaultController.error",
-    },
-    direction: "signal-host",
-    reason:
-      "Signals a typed Discord attachment limit failure through the TransformStream host contract.",
-  },
-  {
-    identity: {
       module: "packages/surface-discord/src/discord-adapter.ts",
       exportName: "DiscordAdapter.reportDetachedPanic.queueMicrotask.<callback@1>",
     },

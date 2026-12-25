@@ -5,7 +5,7 @@ describe("markdown-index", () => {
   it("should report active fence state inside an open fence", () => {
     const index = buildMarkdownIndex("```js\nconsole.log(1)");
 
-    expect(index.getStateAt(6).fence).toEqual({ markerLength: 3, lang: "js" });
+    expect(index.getStateAt(6).fence).toEqual({ lang: "js" });
   });
 
   it("should treat fence lines as unsafe split zones", () => {
@@ -69,14 +69,14 @@ describe("markdown-index", () => {
   it("should recognize tilde fences", () => {
     const index = buildMarkdownIndex("~~~js\ncode\n~~~");
 
-    expect(index.codeFences[0]).toMatchObject({ marker: "~", lang: "js" });
-    expect(index.getStateAt(6).fence).toEqual({ markerLength: 3, lang: "js" });
+    expect(index.codeFences[0]).toMatchObject({ lang: "js" });
+    expect(index.getStateAt(6).fence).toEqual({ lang: "js" });
   });
 
   it("should allow tildes in tilde fence info strings", () => {
     const index = buildMarkdownIndex("~~~custom~info\ncode\n~~~");
 
-    expect(index.codeFences[0]).toMatchObject({ marker: "~", lang: "custom~info" });
+    expect(index.codeFences[0]).toMatchObject({ lang: "custom~info" });
   });
 
   it("should ignore escaped backticks in inline code state", () => {
@@ -114,7 +114,6 @@ describe("markdown-index", () => {
 
     for (const input of inputs) {
       const index = buildMarkdownIndex(input);
-      expect(index.blockquotes).toEqual([]);
       expect(index.getStateAt(input.indexOf("text")).blockquote).toBeNull();
     }
   });

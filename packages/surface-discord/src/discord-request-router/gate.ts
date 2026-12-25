@@ -175,7 +175,7 @@ export async function shouldForwardByGate(params: {
                 `sessionId=${params.input.sessionId}`,
                 `botName=${params.input.botName}`,
                 `indirectMention=${String(indirectMention)}`,
-                `previousMessage=${params.input.context?.previousMessageText ?? "(none)"}`,
+                `previousMessage=${escapeSurfaceMetadataTags(params.input.context?.previousMessageText ?? "(none)")}`,
                 "",
                 "Batch:",
                 transcript,

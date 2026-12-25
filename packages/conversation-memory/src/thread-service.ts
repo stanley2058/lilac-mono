@@ -1073,7 +1073,11 @@ export async function buildThreadSummaryModelMessages(input: {
       await appendDiscordAttachmentsToUserContent(content, [attachment], attachmentState);
     }
   }
-  return [{ role: "user", content: [introduction, ...limitTranscriptText(content)] }];
+  const messages: ModelMessage[] = [
+    { role: "user", content: [introduction, ...limitTranscriptText(content)] },
+  ];
+  if (input.capability === undefined) return messages;
+  return filterUtilityModelAttachments(messages, input.capability);
 }
 
 function attachmentMetadataText(input: {

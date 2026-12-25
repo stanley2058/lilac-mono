@@ -6,12 +6,12 @@ import {
   resolveSessionConfigId,
   resolveSessionGateEnabled,
   resolveSessionModelOverride,
-  withDefaultToolsConfig,
 } from "../src/discord-request-router/common";
 import {
   parseLeadingContinueDirective,
   stripLeadingContinueDirective,
 } from "@stanley2058/lilac-discord-store/directives";
+import { parseTestRouterConfig } from "./helpers/router-config";
 
 const EMPTY_DISCORD_FLAGS = {};
 
@@ -104,7 +104,7 @@ describe("Discord raw flags", () => {
 
 describe("additional prompt config resolution", () => {
   it("selects the most specific explicit additionalPrompts entry", () => {
-    const parsed = withDefaultToolsConfig({
+    const parsed = parseTestRouterConfig({
       surface: {
         router: {
           sessionModes: {
@@ -169,7 +169,7 @@ describe("additional prompt config resolution", () => {
 
 describe("guild session config resolution", () => {
   it("applies guild mode, gate, and model unless a narrower scope overrides the property", () => {
-    const parsed = withDefaultToolsConfig({
+    const parsed = parseTestRouterConfig({
       surface: {
         router: {
           sessionModes: {

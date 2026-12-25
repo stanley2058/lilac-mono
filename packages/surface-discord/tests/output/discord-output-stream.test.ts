@@ -17,6 +17,7 @@ import {
   filesCount,
   uploadedFileNames,
   makeAttachment,
+  createTestOutput,
 } from "./discord-output-stream-fixture";
 
 describe.concurrent("styled message send", () => {
@@ -30,12 +31,11 @@ describe.concurrent("styled message send", () => {
       sessionRef,
       content: { text: "x".repeat(4500), style: "plain", attachments: [makeAttachment(1)] },
       opts: { replyTo: { platform: "discord", channelId: "chan", messageId: "origin" } },
-      useSmartSplitting: false,
     });
     const last = resultValue(result);
 
     const created = operations.filter((op) => op.kind === "send" || op.kind === "reply");
-    expect(created.map((op) => contentFromOptions(op.options)?.length)).toEqual([2000, 2000, 500]);
+    expect(created.map((op) => contentFromOptions(op.options)?.length)).toEqual([1990, 1990, 520]);
     expect(created.some((op) => hasEmbeds(op.options))).toBe(false);
     expect(created[0]?.options).toMatchObject({ reply: { messageReference: "origin" } });
     expect(created[1]?.parentId).toBe(created[0]?.messageId);
@@ -53,7 +53,6 @@ describe.concurrent("styled message send", () => {
         client,
         sessionRef,
         content: { text: "hello" },
-        useSmartSplitting: false,
       }),
     );
 
@@ -72,7 +71,6 @@ describe.concurrent("styled message send", () => {
         sessionRef,
         content: { text: "x".repeat(5000), attachments: [makeAttachment(1)] },
         opts: { replyTo: { platform: "discord", channelId: "chan", messageId: "origin" } },
-        useSmartSplitting: false,
       }),
     );
 
@@ -89,15 +87,10 @@ describe.concurrent("styled message send", () => {
 describe.concurrent("preview final output style", () => {
   it("reposts phased final segments as a plain reply chain", async () => {
     const { client, operations, deletedMessageIds } = createFakeDiscordClient();
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
+    const out = createTestOutput(client, {
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
     });
 
     await out.push({ type: "text.delta", delta: "Commentary.\n\nFinal answer." });
@@ -130,15 +123,10 @@ describe.concurrent("preview final output style", () => {
 
   it("renders each final segment in the terminal phase", async () => {
     const { client, operations } = createFakeDiscordClient();
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
+    const out = createTestOutput(client, {
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
       markdownMathRender: { fallbackMode: "passthrough" },
     });
 
@@ -160,15 +148,10 @@ describe.concurrent("preview final output style", () => {
   it("posts preview final output as content and stats as metadata when configured", async () => {
     const { client, operations, deletedMessageIds } = createFakeDiscordClient();
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
+    const out = createTestOutput(client, {
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
     });
 
     await out.push({ type: "text.delta", delta: "preview text" });
@@ -195,15 +178,10 @@ describe.concurrent("preview final output style", () => {
   it("attaches stats metadata only to the final plain preview chunk", async () => {
     const { client, operations } = createFakeDiscordClient();
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
+    const out = createTestOutput(client, {
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
     });
 
     await out.push({ type: "text.delta", delta: "x".repeat(4500) });
@@ -221,9 +199,9 @@ describe.concurrent("preview final output style", () => {
     if (!lastPlainFinal) {
       throw new Error("expected third plain final chunk");
     }
-    expect(contentFromOptions(plainFinalOps[0]?.options)?.length).toBe(2000);
-    expect(contentFromOptions(plainFinalOps[1]?.options)?.length).toBe(2000);
-    expect(contentFromOptions(lastPlainFinal.options)?.length).toBe(500);
+    expect(contentFromOptions(plainFinalOps[0]?.options)?.length).toBe(1990);
+    expect(contentFromOptions(plainFinalOps[1]?.options)?.length).toBe(1990);
+    expect(contentFromOptions(lastPlainFinal.options)?.length).toBe(520);
     expect(hasEmbeds(plainFinalOps[0]?.options)).toBe(false);
     expect(hasEmbeds(plainFinalOps[1]?.options)).toBe(false);
     expect(embedFieldValuesFromOptions(lastPlainFinal.options)).toEqual(["*nerd stats*"]);
@@ -234,15 +212,10 @@ describe.concurrent("preview final output style", () => {
   it("splits plain preview final output into a normal reply chain", async () => {
     const { client, operations } = createFakeDiscordClient();
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
+    const out = createTestOutput(client, {
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
     });
 
     await out.push({ type: "text.delta", delta: "x".repeat(4500) });
@@ -260,9 +233,9 @@ describe.concurrent("preview final output style", () => {
     if (!lastPlainFinal) {
       throw new Error("expected third plain final chunk");
     }
-    expect(contentFromOptions(plainFinalOps[0]?.options)?.length).toBe(2000);
-    expect(contentFromOptions(plainFinalOps[1]?.options)?.length).toBe(2000);
-    expect(contentFromOptions(lastPlainFinal.options)?.length).toBe(500);
+    expect(contentFromOptions(plainFinalOps[0]?.options)?.length).toBe(1990);
+    expect(contentFromOptions(plainFinalOps[1]?.options)?.length).toBe(1990);
+    expect(contentFromOptions(lastPlainFinal.options)?.length).toBe(520);
     expect(plainFinalOps[1]?.parentId).toBe(plainFinalOps[0]?.messageId);
     expect(plainFinalOps[2]?.parentId).toBe(plainFinalOps[1]?.messageId);
     expect(res.last.messageId).toBe(lastPlainFinal.messageId);
@@ -272,19 +245,14 @@ describe.concurrent("preview final output style", () => {
     const { client, operations, deletedMessageIds } = createFakeDiscordClient();
     const commentary = "Commentary stays in the preview.";
     const finalAnswer = "F".repeat(4500);
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
+    const out = createTestOutput(client, {
       opts: {
         replyTo: { platform: "discord", channelId: "chan", messageId: "source" },
       },
-      useSmartSplitting: false,
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "flat",
       outputNotification: true,
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
     });
 
     await out.push({ type: "text.delta", delta: commentary, phase: "commentary" });
@@ -311,7 +279,7 @@ describe.concurrent("preview final output style", () => {
     );
     expect(finalOps.map((operation) => operation.kind)).toEqual(["send", "send", "send"]);
     expect(finalOps.map((operation) => contentFromOptions(operation.options)?.length)).toEqual([
-      2000, 2000, 500,
+      1990, 1990, 520,
     ]);
     expect(
       (finalOps[0]?.options as { reply?: { messageReference?: string } } | undefined)?.reply,
@@ -348,14 +316,7 @@ describe.concurrent("reasoning display helpers", () => {
     detailText: string,
   ): { title: string; detail: string | null } {
     const { client } = createFakeDiscordClient();
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "inline",
-      reasoningDisplayMode: mode,
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client, { reasoningDisplayMode: mode });
     Reflect.set(out as object, "hasReasoningStatus", true);
     Reflect.set(out as object, "reasoningDetailText", detailText);
 
@@ -420,14 +381,7 @@ describe.concurrent("working indicator picker", () => {
 
   it("cycles without immediate repeats for unique indicators", () => {
     const { client } = createFakeDiscordClient();
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Planning", "Reading", "Tooling"],
-    });
+    const out = createTestOutput(client, { workingIndicators: ["Planning", "Reading", "Tooling"] });
 
     const pick = getPicker(out);
     let previous: string | undefined;
@@ -443,14 +397,7 @@ describe.concurrent("working indicator picker", () => {
 
   it("reuses shuffled queue order across full cycles", () => {
     const { client } = createFakeDiscordClient();
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Planning", "Reading", "Tooling"],
-    });
+    const out = createTestOutput(client, { workingIndicators: ["Planning", "Reading", "Tooling"] });
 
     const pick = getPicker(out);
     const cycleOne: string[] = [];
