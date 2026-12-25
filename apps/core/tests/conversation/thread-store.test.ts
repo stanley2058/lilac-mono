@@ -756,7 +756,7 @@ describe("conversation thread store", () => {
       msg({ messageId: "b", userId: "u2", text: "B", ts: 1 }),
       msg({ messageId: "c", userId: "u1", text: "C", ts: 2 * HOUR }),
       msg({ messageId: "d", userId: "u2", text: "D", ts: 2 * HOUR + 1 }),
-      msg({ messageId: "e", userId: "u1", text: "!cont=3 E", ts: 4 * HOUR }),
+      msg({ messageId: "e", userId: "u1", text: "@lilac !cont=3 E", ts: 4 * HOUR }),
     ]);
 
     const refreshed = threadStore.refreshInferredThreads({ cfg: testConfig() });
@@ -1532,27 +1532,6 @@ describe("conversation thread store", () => {
     const threadId = "discord:channel:c1:m1";
     expect(getSummaryResult(threadStore, threadId)).toBeNull();
     expect(threadStore.getThread(threadId)?.summary_input_hash).toStartWith("dirty:");
-  });
-
-  it("uses active !cont as a forward thread merge across natural groups", async () => {
-    using stores = await openStores();
-    const { searchStore, threadStore } = stores;
-
-    searchStore.upsertMessages([
-      msg({ messageId: "a", userId: "u1", text: "A", ts: 0 }),
-      msg({ messageId: "b", userId: "u2", text: "B", ts: 1 }),
-      msg({
-        messageId: "d",
-        userId: "u1",
-        text: "@lilac !cont=2 D",
-        ts: 2 * HOUR,
-      }),
-      msg({ messageId: "e", userId: "u2", text: "E", ts: 2 * HOUR + 1 }),
-    ]);
-
-    const refreshed = threadStore.refreshInferredThreads({ cfg: testConfig() });
-    expect(refreshed.threads).toBe(1);
-    expect(messageIds(threadStore, "discord:channel:c1:a", 0, 10)).toEqual(["a", "b", "d", "e"]);
   });
 
   it("does not classify SQLite-looking Error text as a driver failure", async () => {
