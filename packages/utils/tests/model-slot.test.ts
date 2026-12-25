@@ -32,7 +32,7 @@ function baseConfig(): CoreConfig {
   };
 }
 
-describe("resolveModelSlot", () => {
+describe("resolveModelSlotResult", () => {
   it("resolves models.def alias with deep-merged providerOptions", () => {
     const cfg = baseConfig();
 
