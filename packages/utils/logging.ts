@@ -2,10 +2,8 @@ import { Buffer } from "node:buffer";
 
 import {
   Logger,
-  type ITimer,
   type LogLevel,
   type LoggerOptions,
-  type TimerOptions,
   type WriteStream,
 } from "@stanley2058/simple-module-logger";
 import { Panic, Result } from "better-result";
@@ -674,77 +672,6 @@ function emitTelemetryObservation(
   });
 }
 
-function createMirroredTimer(
-  localTimer: ITimer,
-  mirrorTimer: ITimer | undefined,
-  fatalMirrorTimer: ITimer | undefined,
-  getModule: () => string | undefined,
-): ITimer {
-  return {
-    log(level, message, ...args) {
-      emitTelemetryObservation(level, getModule(), message, args);
-      if (level === "fatal") {
-        fatalMirrorTimer?.logError(message, ...args);
-        localTimer.log(level, message, ...args);
-        return;
-      }
-
-      localTimer.log(level, message, ...args);
-      mirrorTimer?.log(level, message, ...args);
-    },
-    logDebug(message, ...args) {
-      emitTelemetryObservation("debug", getModule(), message, args);
-      localTimer.logDebug(message, ...args);
-      mirrorTimer?.logDebug(message, ...args);
-    },
-    logInfo(message, ...args) {
-      emitTelemetryObservation("info", getModule(), message, args);
-      localTimer.logInfo(message, ...args);
-      mirrorTimer?.logInfo(message, ...args);
-    },
-    logWarn(message, ...args) {
-      emitTelemetryObservation("warn", getModule(), message, args);
-      localTimer.logWarn(message, ...args);
-      mirrorTimer?.logWarn(message, ...args);
-    },
-    logError(message, ...args) {
-      emitTelemetryObservation("error", getModule(), message, args);
-      localTimer.logError(message, ...args);
-      mirrorTimer?.logError(message, ...args);
-    },
-    logFatal(message, ...args) {
-      emitTelemetryObservation("fatal", getModule(), message, args);
-      fatalMirrorTimer?.logError(message, ...args);
-      localTimer.logFatal(message, ...args);
-    },
-    debug(message, ...args) {
-      emitTelemetryObservation("debug", getModule(), message, args);
-      localTimer.debug(message, ...args);
-      mirrorTimer?.debug(message, ...args);
-    },
-    info(message, ...args) {
-      emitTelemetryObservation("info", getModule(), message, args);
-      localTimer.info(message, ...args);
-      mirrorTimer?.info(message, ...args);
-    },
-    warn(message, ...args) {
-      emitTelemetryObservation("warn", getModule(), message, args);
-      localTimer.warn(message, ...args);
-      mirrorTimer?.warn(message, ...args);
-    },
-    error(message, ...args) {
-      emitTelemetryObservation("error", getModule(), message, args);
-      localTimer.error(message, ...args);
-      mirrorTimer?.error(message, ...args);
-    },
-    fatal(message, ...args) {
-      emitTelemetryObservation("fatal", getModule(), message, args);
-      fatalMirrorTimer?.error(message, ...args);
-      localTimer.fatal(message, ...args);
-    },
-  };
-}
-
 class MirroredLogger extends Logger {
   private moduleName: string | undefined;
 
@@ -772,66 +699,6 @@ class MirroredLogger extends Logger {
     this.mirrorLogger?.log(level, message, ...args);
   }
 
-  override logDebug(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("debug", this.moduleName, message, args);
-    this.localLogger.logDebug(message, ...args);
-    this.mirrorLogger?.logDebug(message, ...args);
-  }
-
-  override logInfo(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("info", this.moduleName, message, args);
-    this.localLogger.logInfo(message, ...args);
-    this.mirrorLogger?.logInfo(message, ...args);
-  }
-
-  override logWarn(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("warn", this.moduleName, message, args);
-    this.localLogger.logWarn(message, ...args);
-    this.mirrorLogger?.logWarn(message, ...args);
-  }
-
-  override logError(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("error", this.moduleName, message, args);
-    this.localLogger.logError(message, ...args);
-    this.mirrorLogger?.logError(message, ...args);
-  }
-
-  override logFatal(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("fatal", this.moduleName, message, args);
-    this.fatalMirrorLogger?.logError(message, ...args);
-    this.localLogger.logFatal(message, ...args);
-  }
-
-  override debug(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("debug", this.moduleName, message, args);
-    this.localLogger.debug(message, ...args);
-    this.mirrorLogger?.debug(message, ...args);
-  }
-
-  override info(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("info", this.moduleName, message, args);
-    this.localLogger.info(message, ...args);
-    this.mirrorLogger?.info(message, ...args);
-  }
-
-  override warn(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("warn", this.moduleName, message, args);
-    this.localLogger.warn(message, ...args);
-    this.mirrorLogger?.warn(message, ...args);
-  }
-
-  override error(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("error", this.moduleName, message, args);
-    this.localLogger.error(message, ...args);
-    this.mirrorLogger?.error(message, ...args);
-  }
-
-  override fatal(message: unknown, ...args: unknown[]): void {
-    emitTelemetryObservation("fatal", this.moduleName, message, args);
-    this.fatalMirrorLogger?.error(message, ...args);
-    this.localLogger.fatal(message, ...args);
-  }
-
   override setLogLevel(level: LogLevel): void {
     this.localLogger.setLogLevel(level);
     this.mirrorLogger?.setLogLevel(level);
@@ -842,15 +709,6 @@ class MirroredLogger extends Logger {
     this.localLogger.setModule(module);
     this.mirrorLogger?.setModule(module);
     this.fatalMirrorLogger?.setModule(module);
-  }
-
-  override timer(options?: TimerOptions): ITimer {
-    return createMirroredTimer(
-      this.localLogger.timer(options),
-      this.mirrorLogger?.timer(options),
-      this.fatalMirrorLogger?.timer(options),
-      () => this.moduleName,
-    );
   }
 }
 

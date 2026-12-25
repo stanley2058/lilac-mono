@@ -2575,22 +2575,10 @@ const INTEGRATED_OPAQUE_UNKNOWN = new Map<string, readonly ReasonedSymbolExcepti
         reason:
           "Snapshots and bounds redacted transport debug values without interpreting application domain data.",
       },
-      ...[
-        "MirroredLogger.log",
-        "MirroredLogger.logDebug",
-        "MirroredLogger.logInfo",
-        "MirroredLogger.logWarn",
-        "MirroredLogger.logError",
-        "MirroredLogger.logFatal",
-        "MirroredLogger.debug",
-        "MirroredLogger.info",
-        "MirroredLogger.warn",
-        "MirroredLogger.error",
-        "MirroredLogger.fatal",
-      ].map((exportName) => ({
-        identity: { module: "logging.ts", exportName },
+      {
+        identity: { module: "logging.ts", exportName: "MirroredLogger.log" },
         reason: "Carries logger message arguments opaquely to the registered structured sink.",
-      })),
+      },
     ],
   ],
 ]);
