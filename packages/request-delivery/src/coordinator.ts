@@ -36,6 +36,20 @@ import {
   type RequestOutputLifecycleRegistrar,
 } from "./types";
 
+type RequestToPublish<TEnvelope> = {
+  readonly requestDeliveryId: string;
+  readonly requestId: string;
+  readonly envelope: TEnvelope;
+  readonly inputHandles: readonly BlobHandleV1[];
+};
+
+type PublicationRecoveryOptions = {
+  readonly limit?: number;
+  readonly claimWait?: PublicationClaimWait;
+  readonly unpublishedOnly?: boolean;
+  readonly signal?: AbortSignal;
+};
+
 export type PreparedPublicationRecoverySummary = {
   readonly published: number;
   readonly alreadyPublished: number;
@@ -135,13 +149,23 @@ export class RequestDeliveryCoordinator<
     this.#inputBlobRetained = options.inputBlobRetained;
   }
 
-  async prepareAndPublish(
-    input: {
-      readonly requestDeliveryId: string;
-      readonly requestId: string;
-      readonly envelope: TEnvelope;
-      readonly inputHandles: readonly BlobHandleV1[];
-    },
+  prepareAndPublish(
+    input: RequestToPublish<TEnvelope>,
+    publisher: RequestDeliveryPublisher<TEnvelope>,
+  ): Promise<ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>> {
+    return this.#keepingEndedRecords(() => this.#prepareAndPublish(input, publisher));
+  }
+
+  /** `publish` must read its records only after this call. */
+  #keepingEndedRecords<T>(publish: () => Promise<T>): Promise<T> {
+    this.#runningPublications += 1;
+    return publish().finally(() => {
+      this.#runningPublications -= 1;
+    });
+  }
+
+  async #prepareAndPublish(
+    input: RequestToPublish<TEnvelope>,
     publisher: RequestDeliveryPublisher<TEnvelope>,
   ): Promise<ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>> {
     const prepared = this.#store.prepare({ ...input, createdAt: this.#now() });
@@ -254,17 +278,7 @@ export class RequestDeliveryCoordinator<
       });
   }
 
-  #publishPrepared(
-    record: RequestDeliveryRecord<TEnvelope, TWork>,
-    publisher: RequestDeliveryPublisher<TEnvelope>,
-  ): Promise<ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>> {
-    this.#runningPublications += 1;
-    return this.#claimAndPublish(record, publisher).finally(() => {
-      this.#runningPublications -= 1;
-    });
-  }
-
-  async #claimAndPublish(
+  async #publishPrepared(
     sourceRecord: RequestDeliveryRecord<TEnvelope, TWork>,
     publisher: RequestDeliveryPublisher<TEnvelope>,
   ): Promise<ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>> {
@@ -612,14 +626,16 @@ export class RequestDeliveryCoordinator<
     })();
   }
 
-  async recoverPreparedPublications(
+  recoverPreparedPublications(
     publisher: RequestDeliveryPublisher<TEnvelope>,
-    input?: {
-      readonly limit?: number;
-      readonly claimWait?: PublicationClaimWait;
-      readonly unpublishedOnly?: boolean;
-      readonly signal?: AbortSignal;
-    },
+    input?: PublicationRecoveryOptions,
+  ): Promise<ResultType<PreparedPublicationRecoverySummary, RequestDeliveryStoreError>> {
+    return this.#keepingEndedRecords(() => this.#recoverPreparedPublications(publisher, input));
+  }
+
+  async #recoverPreparedPublications(
+    publisher: RequestDeliveryPublisher<TEnvelope>,
+    input?: PublicationRecoveryOptions,
   ): Promise<ResultType<PreparedPublicationRecoverySummary, RequestDeliveryStoreError>> {
     let published = 0;
     let alreadyPublished = 0;

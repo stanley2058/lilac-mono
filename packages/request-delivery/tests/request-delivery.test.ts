@@ -1517,6 +1517,12 @@ describe("durable request delivery", () => {
       });
     }
     expect(value(await delivery.maintain()).tombstonesDeleted).toBe(1);
+    const [, overlapping] = await Promise.all([
+      delivery.prepareAndPublish(request, publisher).then(() => delivery.maintain()),
+      delivery.prepareAndPublish(request, publisher),
+    ]);
+    expect(value(overlapping).status).toBe("already-published");
+    expect(value(await delivery.maintain()).tombstonesDeleted).toBe(1);
     // The second entry can arrive after that.
     expect(value(await delivery.handleDelivery(requestDeliveryId))).toEqual({
       disposition: "commit",
