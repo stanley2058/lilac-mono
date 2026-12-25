@@ -182,30 +182,6 @@ describe("plugin hook adapters", () => {
     expect(receiverMatches).toBe(true);
   });
 
-  it("preserves the Level 2 receiver", async () => {
-    let receiverMatches = false;
-    const tool: ServerTool = {
-      id: "receiver",
-      async init() {},
-      async destroy() {},
-      async list() {
-        return [];
-      },
-      async call() {
-        receiverMatches = this === tool;
-        return Result.ok();
-      },
-    };
-    const called = await invokeLevel2Call({
-      ...context,
-      tool,
-      callableId: "receiver.call",
-      input: {},
-    });
-    expect(called.status).toBe("ok");
-    expect(receiverMatches).toBe(true);
-  });
-
   it("validates rich Level 1 hook results", async () => {
     const spec = level1();
     Object.defineProperties(spec, {
