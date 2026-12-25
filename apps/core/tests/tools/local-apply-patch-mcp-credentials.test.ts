@@ -174,7 +174,7 @@ describe("local patch MCP credential guards", () => {
         expect(result, input.label).toMatchObject({ status: "failed" });
         if (!result || typeof result !== "object") throw new Error("expected patch result");
         expect(Reflect.get(result, "output"), input.label).toContain(
-          input.label === "cyclic symlink alias" ? "Too many symbolic links" : "Access denied",
+          input.label === "cyclic symlink alias" ? "too many symbolic links" : "Access denied",
         );
       }
 
