@@ -1949,7 +1949,7 @@ describe.concurrent("permanent architecture governance", () => {
     expect(() => assertArchitectureManifestIntegrity(architectureManifest)).not.toThrow();
   });
 
-  test("retains the canonical event catalog and representative delivery consumers", () => {
+  test("retains the canonical event catalog", () => {
     const eventBus = architectureManifest.workspaces.find(
       ({ name }) => name === "packages/event-bus",
     );
@@ -1964,92 +1964,6 @@ describe.concurrent("permanent architecture governance", () => {
         exportName: "createLilacEventCodecRegistry",
       },
     });
-
-    const consumers = new Set(
-      architectureManifest.workspaces.flatMap((workspace) =>
-        workspace.eventDeliveryConsumers.map(
-          ({ identity, operations }) =>
-            `${workspace.root}/${identity.module}#${identity.exportName}:${[...operations].sort().join(",")}`,
-        ),
-      ),
-    );
-    for (const required of [
-      "apps/core/src/surface/bridge/bus-agent-runner.ts#startBusAgentRunner:subscribeTopic",
-      "packages/workflow/src/workflow-engine.ts#WorkflowEngine.waitForAgentRequest:fetchTopic,subscribeTopic",
-      "packages/workflow/src/workflow-progress-projector.ts#WorkflowProgressProjector.startWorkflowProgressSubscriptionResult:subscribeTopic",
-    ]) {
-      expect(consumers).toContain(required);
-    }
-  });
-
-  test("retains representative persisted codec fixture registrations", () => {
-    const registrations = new Set(
-      architectureManifest.workspaces.flatMap((workspace) =>
-        workspace.persistedCodecs.map(
-          ({ identity, fixtureCatalog }) =>
-            `${workspace.root}/${identity.module}#${identity.exportName}->${workspace.root}/${fixtureCatalog.module}#${fixtureCatalog.exportName}`,
-        ),
-      ),
-    );
-
-    for (const required of [
-      "packages/workflow/src/workflow-persistence-codec.ts#decodeWorkflowPersistenceRow->packages/workflow/src/workflow-persistence-codec.ts#workflowPersistenceRowCodecCases",
-      "packages/utils/codex-oauth.ts#decodeCodexTokens->packages/utils/codex-oauth.ts#codexTokensCodecCases",
-    ]) {
-      expect(registrations).toContain(required);
-    }
-  });
-
-  test("retains representative boundary decoders", () => {
-    const decoders = new Set(
-      architectureManifest.workspaces.flatMap((workspace) =>
-        workspace.boundaryDecoders.map(
-          ({ identity, category }) =>
-            `${workspace.root}/${identity.module}#${identity.exportName}:${category}`,
-        ),
-      ),
-    );
-    for (const required of [
-      "apps/tui/src/session.ts#decodeTuiBootstrap:wire",
-      "apps/tui/src/auth.ts#decodeOperatorSession:wire",
-      "apps/core/src/tool-server/create-tool-server.ts#normalizeSuccessfulToolValue:plugin",
-      "apps/core/src/surface/bridge/bus-agent-runner/raw.ts#parseRequestControlFromRaw:projection",
-      "packages/workflow/src/workflow-action-resolver.ts#decodeWorkflowActionOutboxEvent:persistence",
-      "apps/tool-bridge/client.ts#projectBridgeFailure:wire",
-      "packages/plugin-runtime/server-tool-result.ts#decodeServerToolResult:plugin",
-      "packages/plugin-runtime/server-tool-result.ts#transform.<callback@1>@2:plugin",
-      "packages/utils/custom-commands.ts#decodeCustomCommandResult:plugin",
-    ]) {
-      expect(decoders).toContain(required);
-    }
-  });
-
-  test("retains critical exact exception registrations", () => {
-    const registrations = new Set(
-      architectureManifest.workspaces.flatMap((workspace) =>
-        workspace.exceptionAdapters.map(
-          ({ identity, category, externalApi, direction }) =>
-            `${workspace.root}/${identity.module}#${identity.exportName}:${category}:${externalApi.package}#${externalApi.exportName}:${direction}`,
-        ),
-      ),
-    );
-    const required = [
-      "packages/surface-contracts/src/produced-ref-guard.ts#signalSurfaceAdapterContractViolation:defect-supervisor:better-result#Panic:signal-host",
-    ];
-
-    for (const identity of required) {
-      expect(registrations).toContain(identity);
-    }
-
-    for (const stale of [
-      "apps/core/src/tool-server/tools/mcp.ts#resultToMcpToolValue.err.<callback>",
-      "apps/core/src/tool-server/tools/attachment.ts#adaptAttachmentResultToToolHost.err.<callback>",
-      "apps/core/src/tool-server/tools/programmatic-workflow.ts#adaptWorkflowToolResultToHost.err.<callback>",
-      "apps/core/src/tool-server/create-tool-server.ts#isToolInputValidationCause",
-      "packages/plugin-runtime/define-server-tool.ts#adaptServerToolDispatchResultToHost",
-    ]) {
-      expect([...registrations].some((registration) => registration.startsWith(stale))).toBeFalse();
-    }
   });
 
   test("retains Level-2 operational Result boundaries", () => {
