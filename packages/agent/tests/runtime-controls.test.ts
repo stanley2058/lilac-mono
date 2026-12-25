@@ -3,7 +3,7 @@ import { describe, expect, it, jest } from "bun:test";
 import { createLogger } from "@stanley2058/lilac-utils/logging";
 
 import {
-  computeTransientRetryDelayMs,
+  computeRetryBackoffDelayMs,
   createAgentRunIdleWatchdog,
   createIdleTimer,
   createRetryBackoffBudget,
@@ -118,12 +118,12 @@ describe("transient model retry", () => {
   });
 
   it("computes capped exponential backoff", () => {
-    expect(
-      computeTransientRetryDelayMs({ attempt: 1, baseDelayMs: 2_000, maxDelayMs: 30_000 }),
-    ).toBe(2_000);
-    expect(
-      computeTransientRetryDelayMs({ attempt: 5, baseDelayMs: 2_000, maxDelayMs: 30_000 }),
-    ).toBe(30_000);
+    expect(computeRetryBackoffDelayMs({ attempt: 1, baseDelayMs: 2_000, maxDelayMs: 30_000 })).toBe(
+      2_000,
+    );
+    expect(computeRetryBackoffDelayMs({ attempt: 5, baseDelayMs: 2_000, maxDelayMs: 30_000 })).toBe(
+      30_000,
+    );
   });
 
   it("enforces the retry limit and can reset it", async () => {
