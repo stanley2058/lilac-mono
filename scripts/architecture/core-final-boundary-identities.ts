@@ -447,8 +447,10 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
     "apps/core/src/surface/bridge/bus-agent-runner.ts",
     "startBusAgentRunner.drainSessionQueue.captureBusAgentRunnerOperation.<callback@2>.turnErrorHandler",
   ],
-  ["apps/core/src/agent/core-named-continuation.ts", "createCoreNamedClaudeRuntime.diagnostic"],
-  ["apps/core/src/agent/core-primary-continuation.ts", "createCorePrimaryClaudeRuntime.diagnostic"],
+  [
+    "apps/core/src/agent/claude-continuation-runtime.ts",
+    "createClaudeContinuationRuntime.diagnostic",
+  ],
   ["packages/surface-discord/src/discord-request-router/publish.ts", "publishSingleMessagePrompt"],
   [
     "packages/surface-discord/src/request-composition.ts",

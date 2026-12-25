@@ -5421,7 +5421,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "d6e40a58fc140ddbef409c367393d3725558c3eacc77d3a86d7b5e14af701786";
+  "af5398b22ccb448032cad958d358e24f68369ebd47c91768a24b3fa59cd5dc44";
 
 export const architectureManifest = {
   version: 1,
