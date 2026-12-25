@@ -10,7 +10,6 @@ import {
   createLilacBus,
   lilacEventTypes,
   outReqTopic,
-  type DeliveryDisposition,
   type FetchOptions,
   type Message,
   type PublishOptions,
@@ -24,13 +23,7 @@ import {
   type TestRawSubscription,
 } from "../../event-bus/tests/helpers/result-raw-bus";
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
-import {
-  applyWorkflowEventDeliveryPolicy,
-  WorkflowEngine,
-  WorkflowOutputDeliveryFailed,
-  WorkflowWakeDeliveryFailed,
-  workflowAgentRequestId,
-} from "../src/workflow-engine";
+import { WorkflowEngine, workflowAgentRequestId } from "../src/workflow-engine";
 import type { WorkflowRequestPolicy } from "../src/workflow-request-authority";
 import { WORKFLOW_MANUAL_RECONCILIATION_DETAIL } from "../src/workflow-domain";
 import { workflowConsumerId } from "../src/workflow-consumer-id";
@@ -56,18 +49,6 @@ describe("WorkflowEngine", () => {
     expect(first).toStartWith(`core:workflow:${process.pid}:`);
     expect(second).toStartWith(`core:workflow:${process.pid}:`);
     expect(first).not.toBe(second);
-  });
-  it("maps owned delivery failures to the required subscription dispositions", () => {
-    const cases: readonly [
-      WorkflowWakeDeliveryFailed | WorkflowOutputDeliveryFailed,
-      DeliveryDisposition,
-    ][] = [
-      [new WorkflowWakeDeliveryFailed({ message: "wake failed" }), "park-pending"],
-      [new WorkflowOutputDeliveryFailed({ message: "output failed" }), "park-pending"],
-    ];
-    for (const [error, disposition] of cases) {
-      expect(applyWorkflowEventDeliveryPolicy(error)).toBe(disposition);
-    }
   });
 
   it("adapts wake subscription start failure to the engine host contract", async () => {

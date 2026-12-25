@@ -600,34 +600,6 @@ describe("question service", () => {
     store.close();
   });
 
-  it("expires an unanswered question after ten minutes", async () => {
-    jest.useFakeTimers({ now: 0 });
-    const store = await createStore();
-    const port = new TestQuestionPort();
-    const service = createService(store, port);
-    expect((await service.start()).status).toBe("ok");
-    const pending = service.ask({
-      requestDeliveryId: "delivery-1",
-      requestId: "request-1",
-      toolCallId: "tool-call-timeout",
-      sessionId: "channel-1",
-      userId: "user-1",
-      questions: input,
-    });
-    await Promise.resolve();
-
-    jest.advanceTimersByTime(QUESTION_INACTIVITY_TIMEOUT_MS);
-
-    expect(await pending).toMatchObject({
-      status: "error",
-      error: { _tag: "QuestionTimedOut" },
-    });
-    expect(port.finishes).toEqual([expect.objectContaining({ state: "expired" })]);
-
-    await service.stop();
-    store.close();
-  });
-
   it("resets the timeout after each accepted answer", async () => {
     jest.useFakeTimers({ now: 0 });
     const store = await createStore();

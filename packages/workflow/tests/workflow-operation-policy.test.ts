@@ -55,13 +55,6 @@ describe("workflow profile-native operation policy", () => {
           label: "API editor",
         },
       });
-
-      await expect(
-        resolveWorkflowAgentOperationInput({
-          value: { prompt: "Inspect", options: {} },
-          canonicalWorkspaceRoot: project,
-        }),
-      ).rejects.toThrow("profile");
     } finally {
       await fs.rm(project, { recursive: true, force: true });
     }

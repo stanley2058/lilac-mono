@@ -1268,16 +1268,6 @@ describe("WorkflowEngine", () => {
             message.data.queue === "interrupt",
         ),
       );
-      expect(
-        raw.messages.some(
-          (message) =>
-            message.type === "cmd.request.message" &&
-            typeof message.data === "object" &&
-            message.data !== null &&
-            "queue" in message.data &&
-            message.data.queue === "interrupt",
-        ),
-      ).toBe(true);
     } finally {
       await engine.stop();
       await bus.close();
