@@ -269,7 +269,7 @@ describe("WebNativeCache", () => {
       catalog: { kind: "unchanged", revision: "catalog" },
       selectedThread: { kind: "window", checkpoint: patch().checkpoint, slots: [] },
     });
-    const saved = await first.readBootstrap(scope);
+    const saved = await first.readLatestBootstrap();
     expect(saved?.bootstrap.catalog.kind).toBe("catalog");
     expect(saved?.bootstrap.selectedThread).toBeUndefined();
   });

@@ -12,8 +12,6 @@ import {
   externalReadOptions,
   profileOptions,
   subagentsOptions,
-  subagentTranscriptOptions,
-  subagentHistoryOptions,
   composerDraftOptions,
   draftedThreadsOptions,
   removeComposerDrafts,
@@ -399,7 +397,7 @@ test("cached query options use the replacement RPC and recover when created offl
       external: { list: request, read: request },
       runs: { queue: request },
       profile: { get: request },
-      subagents: { list: request, read: request },
+      subagents: { list: request },
     };
   };
   const client = clientWith(() => current);
@@ -414,8 +412,6 @@ test("cached query options use the replacement RPC and recover when created offl
   const queue = queueOptions(client, "thread");
   const profile = profileOptions(client);
   const agents = subagentsOptions(client, "thread");
-  const transcript = subagentTranscriptOptions(client, queries, "thread", "agent");
-  const history = subagentHistoryOptions(client, "thread", "agent", 20);
   const readAll = () =>
     Promise.allSettled([
       queries.fetchQuery(participants),
@@ -428,8 +424,6 @@ test("cached query options use the replacement RPC and recover when created offl
       queries.fetchQuery(queue),
       queries.fetchQuery(profile),
       queries.fetchInfiniteQuery(agents),
-      queries.fetchQuery(transcript),
-      queries.fetchInfiniteQuery(history),
     ]);
   for (const name of [undefined, "first connection", undefined, "replacement connection"]) {
     current = name ? connection(name) : undefined;
@@ -442,45 +436,8 @@ test("cached query options use the replacement RPC and recover when created offl
           name ?? "Connection unavailable. Please retry when connected.",
         );
     }
-    expect(calls - previousCalls).toBe(name ? 12 : 0);
+    expect(calls - previousCalls).toBe(name ? 10 : 0);
   }
-  queries.clear();
-});
-
-test("subagent polling retains successful data on disconnect and refreshes through the replacement RPC", async () => {
-  const { agentWorkStages, demoSubagents, demoSubagentTranscript } =
-    await import("../src/agent-work-fixtures");
-  const slot = agentWorkStages.find((stage) => stage.id === "subagents-working")!.frames[0]!;
-  const agent = demoSubagents(slot)[0]!;
-  const messages = demoSubagentTranscript(agent);
-  const signals: AbortSignal[] = [];
-  const connection = (title: string): QueryRPC => ({
-    subagents: {
-      read: async (_, options) => {
-        if (options?.signal) signals.push(options.signal);
-        return {
-          agent: { ...agent, title },
-          messages,
-          offset: 0,
-          total: messages.length,
-          unavailable: false,
-        };
-      },
-    },
-  });
-  let current: QueryRPC | undefined = connection("First connection");
-  const client = clientWith(() => current);
-  const queries = cache();
-  const options = subagentTranscriptOptions(client, queries, "thread", agent.id);
-  await queries.fetchQuery(options);
-  await queries.invalidateQueries({ queryKey: options.queryKey });
-  current = undefined;
-  await expect(queries.fetchQuery(options)).rejects.toThrow("Connection unavailable");
-  expect(queries.getQueryData(options.queryKey)?.messages).toEqual(messages);
-  current = connection("Replacement connection");
-  expect((await queries.fetchQuery(options)).agent.title).toBe("Replacement connection");
-  expect(signals).toHaveLength(2);
-  expect(signals.every((signal) => signal instanceof AbortSignal)).toBe(true);
   queries.clear();
 });
 

@@ -4,7 +4,7 @@ import type { BootstrapInput, BootstrapReply } from "@stanley2058/lilac-client-p
 import { ORPCError } from "@orpc/client";
 import { Result } from "better-result";
 import { z } from "zod";
-import { createWebNativeCache, type WebNativeCache } from "./cache";
+import { WebNativeCache } from "./cache";
 import {
   logoutHttp,
   openNativeSocket,
@@ -43,7 +43,7 @@ type SocketBootstrap = (
   signal: AbortSignal,
 ) => Promise<BootstrapReply>;
 
-export const webCache = createWebNativeCache();
+export const webCache = new WebNativeCache();
 
 function socketOpened(socket: WebSocket, signal: AbortSignal): Promise<boolean> {
   if (socket.readyState === WebSocket.OPEN) return Promise.resolve(true);

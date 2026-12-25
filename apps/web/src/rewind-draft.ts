@@ -97,10 +97,3 @@ export async function prepareRewindDraft(options: {
     };
   };
 }
-
-export async function rewindDraft(
-  options: Parameters<typeof prepareRewindDraft>[0] & RewindCallbacks,
-) {
-  const prepared = await prepareRewindDraft(options);
-  return prepared?.(options);
-}

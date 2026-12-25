@@ -6,7 +6,6 @@ import {
   fieldInfo,
   fieldNode,
   keyProblem,
-  splitDescription,
 } from "./field-model";
 import { configSchema } from "./schemas";
 
@@ -35,14 +34,6 @@ describe("schema help text", () => {
   ])("removes the default from %p", (text, cleaned, fallback) => {
     expect(cleanDescription(text)).toBe(cleaned);
     expect(describedDefault(text)).toBe(fallback);
-  });
-
-  it("splits after the first sentence", () => {
-    expect(splitDescription("Portable effort. `provider-default` leaves it.")).toEqual({
-      lead: "Portable effort.",
-      rest: "`provider-default` leaves it.",
-    });
-    expect(splitDescription("One sentence only.")).toEqual({ lead: "One sentence only." });
   });
 });
 

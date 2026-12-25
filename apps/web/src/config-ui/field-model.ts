@@ -196,10 +196,3 @@ export function humanizeKey(key: string): string {
     .toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
-
-export function splitDescription(text: string): { lead: string; rest?: string } {
-  const match = /^([\s\S]*?[.!?])\s+(?=[A-Z`])/u.exec(text);
-  if (!match?.[1]) return { lead: text };
-  const rest = text.slice(match[0].length).trim();
-  return rest ? { lead: match[1], rest } : { lead: match[1] };
-}

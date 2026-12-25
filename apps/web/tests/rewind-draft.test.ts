@@ -1,6 +1,6 @@
 import { createDraftStore } from "../src/draft-store";
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { rewindDraft, prepareRewindDraft } from "../src/rewind-draft";
+import { prepareRewindDraft } from "../src/rewind-draft";
 import { resolveComposerAttachments } from "../src/components/composer-editor";
 import { draftAttachments } from "../src/attachment-reference";
 import { resolveAttachmentIds } from "../src/uploads";
@@ -33,6 +33,14 @@ const rewindReply = (text: string) => ({
     cursor: "cursor",
   },
 });
+async function rewindDraft(
+  options: Parameters<typeof prepareRewindDraft>[0] &
+    Parameters<NonNullable<Awaited<ReturnType<typeof prepareRewindDraft>>>>[0],
+) {
+  const prepared = await prepareRewindDraft(options);
+  return prepared?.(options);
+}
+
 function fixture() {
   const attachments: LocalAttachment[] = [];
   const calls: string[] = [];

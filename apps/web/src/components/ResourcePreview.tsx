@@ -191,10 +191,6 @@ export type TextPreviewState =
   | { status: "error"; message: string }
   | { status: "ready"; text: string; truncated: boolean };
 
-export function isMarkdownAttachment(name: string): boolean {
-  return /\.(?:md|markdown|mdx)$/iu.test(name);
-}
-
 function PreviewDownload({ name, href }: { name: string; href: string }) {
   return (
     <Button

@@ -6,7 +6,6 @@ import type {
   BootstrapReply,
   DisplayCatalog,
   NativeThread,
-  NativeRpcOutputs,
 } from "@stanley2058/lilac-client-protocol";
 
 export type AppProps = {
@@ -73,4 +72,3 @@ export type ChatCommon = Pick<AppProps, "client" | "scope" | "resourceUrl" | "up
   catalog?: DisplayCatalog;
   onError: (message: string) => void;
 };
-export type QueueEntry = NativeRpcOutputs["runs"]["queue"]["items"][number];

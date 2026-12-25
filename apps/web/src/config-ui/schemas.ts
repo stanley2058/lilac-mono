@@ -14,7 +14,6 @@ export const FORM_CORE_CONFIG_VERSION = 3;
 export type LoadedConfigSchema = {
   readonly schema: ConfigSchema;
   readonly root: ConfigSchemaNode;
-  readonly text: string;
 };
 
 function load(text: string, version?: number): LoadedConfigSchema {
@@ -23,7 +22,7 @@ function load(text: string, version?: number): LoadedConfigSchema {
     ok: (value) => value,
     err: (): ConfigSchema => ({ root: {}, definitions: {} }),
   });
-  return { schema, root: versionSchemaNode(schema, version), text };
+  return { schema, root: versionSchemaNode(schema, version) };
 }
 
 const loaded: Record<ConfigKind, LoadedConfigSchema | undefined> = {
@@ -37,8 +36,4 @@ export function configSchema(kind: ConfigKind): LoadedConfigSchema {
   const next = kind === "core" ? load(coreText, FORM_CORE_CONFIG_VERSION) : load(mcpText);
   loaded[kind] = next;
   return next;
-}
-
-export function rawConfigSchema(kind: ConfigKind): string {
-  return kind === "core" ? coreText : mcpText;
 }

@@ -782,22 +782,6 @@ export class WebNativeCache implements NativeCache {
       await assertCommitted(done);
     });
   }
-  async readBootstrap(scope: CacheScope): Promise<CachedBootstrap | undefined> {
-    const epoch = this.epoch;
-    const key = cacheScopeKey(scope);
-    const existing = this.snapshots.get(key);
-    if (existing) return existing;
-    const value = await this.attempt(async (db) => {
-      const tx = db.transaction("snapshots", "readonly");
-      const done = completed(tx);
-      const result = decodeBootstrap(await idbRequest(tx.objectStore("snapshots").get(key)));
-      await assertCommitted(done);
-      return result;
-    });
-    if (epoch !== this.epoch) return undefined;
-    if (value) this.snapshots.set(key, value);
-    return value;
-  }
   async readLatestBootstrap(): Promise<CachedBootstrap | undefined> {
     const epoch = this.epoch;
     const values = await this.attempt(async (db) => {
@@ -1069,8 +1053,4 @@ export class WebNativeCache implements NativeCache {
     this.database = undefined;
     this.connection = undefined;
   }
-}
-
-export function createWebNativeCache(options: WebCacheOptions = {}): WebNativeCache {
-  return new WebNativeCache(options);
 }
