@@ -1,3 +1,4 @@
+import { OperationAndCleanupFailed } from "./error-capture";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { homedir } from "node:os";
@@ -54,16 +55,7 @@ const MAX_NAME_LENGTH = 64;
 const MAX_DESCRIPTION_LENGTH = 1024;
 
 export class SkillFilesystemError extends TaggedError("SkillFilesystemError")<{
-  readonly operation: "access" | "open-directory" | "open-file" | "read-file" | "close-file";
-  readonly path: string;
   readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-export class SkillReadAndCleanupFailed extends TaggedError("SkillReadAndCleanupFailed")<{
-  readonly path: string;
-  readonly readError: SkillFilesystemError;
-  readonly cleanupError: SkillFilesystemError;
   readonly message: string;
 }> {}
 
@@ -76,14 +68,12 @@ async function pathExists(p: string): Promise<boolean> {
 export async function readTextPrefixResult(
   filePath: string,
   maxBytes: number,
-): Promise<ResultType<string, SkillFilesystemError | SkillReadAndCleanupFailed>> {
+): Promise<ResultType<string, SkillFilesystemError | OperationAndCleanupFailed>> {
   const opened = await settlePromiseResult(() => fs.open(filePath, "r"));
   if (opened.kind === "panic") throw opened.panic;
   if (opened.kind === "failure") {
     return Result.err(
       new SkillFilesystemError({
-        operation: "open-file",
-        path: filePath,
         cause: opened.restoreCause(),
         message: `Failed to open skill file '${filePath}'`,
       }),
@@ -104,8 +94,6 @@ export async function readTextPrefixResult(
   const readError =
     read.kind === "failure"
       ? new SkillFilesystemError({
-          operation: "read-file",
-          path: filePath,
           cause: read.restoreCause(),
           message: `Failed to read skill file '${filePath}'`,
         })
@@ -113,8 +101,6 @@ export async function readTextPrefixResult(
   const cleanupError =
     cleanup.kind === "failure"
       ? new SkillFilesystemError({
-          operation: "close-file",
-          path: filePath,
           cause: cleanup.restoreCause(),
           message: `Failed to close skill file '${filePath}'`,
         })
@@ -122,10 +108,7 @@ export async function readTextPrefixResult(
 
   if (readError && cleanupError) {
     return Result.err(
-      new SkillReadAndCleanupFailed({
-        path: filePath,
-        readError,
-        cleanupError,
+      new OperationAndCleanupFailed({
         message: `Failed to read and close skill file '${filePath}'`,
       }),
     );

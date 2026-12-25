@@ -7,7 +7,6 @@ import { analyzeScript } from "./ast-walker";
 import { dangerousReasonInText } from "./dangerous-text";
 
 class BashCommandParseFailed extends TaggedError("BashCommandParseFailed")<{
-  readonly command: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -25,7 +24,6 @@ function parseBashCommand(command: string): ResultType<ScriptNode, BashCommandPa
   if (Panic.is(outcome.cause)) throw outcome.cause;
   return Result.err(
     new BashCommandParseFailed({
-      command,
       cause: outcome.cause,
       message: "Bash command could not be parsed",
     }),

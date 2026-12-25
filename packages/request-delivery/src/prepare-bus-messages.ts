@@ -1,13 +1,10 @@
-import {
-  deleteRequestBlobHandles,
-  type DiscordRequestBlobCleanupFailed,
-} from "./request-blob-handles";
+import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
+import { deleteRequestBlobHandles } from "./request-blob-handles";
 import {
   BlobObjectAbsent,
   BlobObjectExpired,
   materializeBlobRead,
   type BlobHandleV1,
-  type BlobRefV1,
   type BlobStore,
 } from "@stanley2058/lilac-blob-storage";
 import type {
@@ -21,22 +18,13 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 export class DiscordStoredBlobPreparationFailed extends TaggedError(
   "DiscordStoredBlobPreparationFailed",
 )<{
-  readonly objectId: string;
   readonly stage: "open" | "read" | "upload";
-  readonly message: string;
-}> {}
-
-export class DiscordStoredBlobPreparationAndCleanupFailed extends TaggedError(
-  "DiscordStoredBlobPreparationAndCleanupFailed",
-)<{
-  readonly primary: DiscordStoredBlobPreparationFailed;
-  readonly cleanup: DiscordRequestBlobCleanupFailed;
   readonly message: string;
 }> {}
 
 export type DiscordStoredBlobPreparationError =
   | DiscordStoredBlobPreparationFailed
-  | DiscordStoredBlobPreparationAndCleanupFailed;
+  | OperationAndCleanupFailed;
 
 type MessageForRole<TMessage, TRole> = Extract<TMessage, { role: TRole }>;
 type MessageContent<TMessage> = TMessage extends { content: infer TContent } ? TContent : never;
@@ -67,11 +55,10 @@ type BusToolContentPart = Extract<
 >["value"][number];
 
 function preparationFailure(
-  blob: BlobRefV1,
   stage: DiscordStoredBlobPreparationFailed["stage"],
   message: string,
 ): DiscordStoredBlobPreparationFailed {
-  return new DiscordStoredBlobPreparationFailed({ objectId: blob.objectId, stage, message });
+  return new DiscordStoredBlobPreparationFailed({ stage, message });
 }
 
 async function copyStoredBlob(input: {
@@ -82,9 +69,7 @@ async function copyStoredBlob(input: {
   ResultType<BusFilePartV2 | { type: "text"; text: string }, DiscordStoredBlobPreparationFailed>
 > {
   if (!input.blobStore) {
-    return Result.err(
-      preparationFailure(input.part.blob, "open", "Discord request blob storage is unavailable"),
-    );
+    return Result.err(preparationFailure("open", "Discord request blob storage is unavailable"));
   }
   const blobStore = input.blobStore;
   return Result.gen(async function* () {
@@ -98,7 +83,7 @@ async function copyStoredBlob(input: {
                 ? Result.ok(null)
                 : Result.err(error),
             )
-            .mapError((error) => preparationFailure(input.part.blob, "open", error.message)),
+            .mapError((error) => preparationFailure("open", error.message)),
         ),
     );
     if (read === null)
@@ -108,9 +93,7 @@ async function copyStoredBlob(input: {
       });
     const bytes = yield* Result.await(
       materializeBlobRead(read).then((materialized) =>
-        materialized.mapError((error) =>
-          preparationFailure(input.part.blob, "read", error.message),
-        ),
+        materialized.mapError((error) => preparationFailure("read", error.message)),
       ),
     );
     const upload = yield* Result.await(
@@ -122,7 +105,7 @@ async function copyStoredBlob(input: {
           expectedByteLength: input.part.blob.byteLength,
         })
         .then((started) =>
-          started.mapError((error) => preparationFailure(input.part.blob, "upload", error.message)),
+          started.mapError((error) => preparationFailure("upload", error.message)),
         ),
     );
     input.handles.push(upload.handle);
@@ -333,11 +316,9 @@ export async function prepareStoredMessagesForBus(input: {
         const cleanup = await deleteRequestBlobHandles(blobStore, handles);
         return cleanup.match<ResultType<PreparedMessages, DiscordStoredBlobPreparationError>>({
           ok: () => Result.err(error),
-          err: (cleanupError) =>
+          err: () =>
             Result.err(
-              new DiscordStoredBlobPreparationAndCleanupFailed({
-                primary: error,
-                cleanup: cleanupError,
+              new OperationAndCleanupFailed({
                 message: "Discord stored blob preparation and input handle cleanup failed",
               }),
             ),

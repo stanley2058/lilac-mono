@@ -31,7 +31,6 @@ export type WorkflowValueArtifactCodecInput = {
   readonly encoded: string;
   readonly expectedHash: string;
   readonly maxValueBytes: number;
-  readonly artifactId: string;
 };
 
 type WorkflowArtifactCorruptionIssue =
@@ -41,43 +40,12 @@ type WorkflowArtifactCorruptionIssue =
   | "non-canonical-json"
   | "value-too-large";
 
-export class WorkflowArtifactUnsupportedVersion extends TaggedError(
-  "WorkflowArtifactUnsupportedVersion",
-)<{
-  readonly artifactId: string;
-  readonly version: number;
+export class WorkflowArtifactInvalid extends TaggedError("WorkflowArtifactInvalid")<{
   readonly message: string;
 }> {}
 
-export class WorkflowArtifactMalformedJson extends TaggedError("WorkflowArtifactMalformedJson")<{
-  readonly artifactId: string;
-  readonly message: string;
-}> {}
-
-export class WorkflowArtifactCorruptFields extends TaggedError("WorkflowArtifactCorruptFields")<{
-  readonly artifactId: string;
-  readonly issue: WorkflowArtifactCorruptionIssue;
-  readonly message: string;
-}> {}
-
-export class WorkflowArtifactHashMismatch extends TaggedError("WorkflowArtifactHashMismatch")<{
-  readonly artifactId: string;
-  readonly message: string;
-}> {}
-
-export type WorkflowArtifactCodecError =
-  | WorkflowArtifactUnsupportedVersion
-  | WorkflowArtifactMalformedJson
-  | WorkflowArtifactCorruptFields
-  | WorkflowArtifactHashMismatch;
-
-function corrupt(
-  artifactId: string,
-  issue: WorkflowArtifactCorruptionIssue,
-): WorkflowArtifactCorruptFields {
-  return new WorkflowArtifactCorruptFields({
-    artifactId,
-    issue,
+function corrupt(issue: WorkflowArtifactCorruptionIssue): WorkflowArtifactInvalid {
+  return new WorkflowArtifactInvalid({
     message: `Workflow value artifact has ${issue.replaceAll("-", " ")}`,
   });
 }
@@ -122,12 +90,11 @@ export function workflowValueArtifactFileByteLimit(maxValueBytes: number): numbe
 
 export function decodeWorkflowValueArtifact(
   input: WorkflowValueArtifactCodecInput,
-): ResultType<DecodedPersistedValue<JsonValue>, WorkflowArtifactCodecError> {
+): ResultType<DecodedPersistedValue<JsonValue>, WorkflowArtifactInvalid> {
   const parsedResult = Result.try({
     try: (): unknown => JSON.parse(input.encoded),
     catch: () =>
-      new WorkflowArtifactMalformedJson({
-        artifactId: input.artifactId,
+      new WorkflowArtifactInvalid({
         message: "Workflow value artifact contains malformed JSON",
       }),
   });
@@ -135,14 +102,14 @@ export function decodeWorkflowValueArtifact(
   const parsed = parsedResult.value;
 
   const json = jsonValueSchema.safeParse(parsed);
-  if (!json.success) return Result.err(corrupt(input.artifactId, "invalid-json-value"));
+  if (!json.success) return Result.err(corrupt("invalid-json-value"));
   if (canonicalJson(json.data) !== input.encoded) {
-    return Result.err(corrupt(input.artifactId, "non-canonical-json"));
+    return Result.err(corrupt("non-canonical-json"));
   }
 
   if (sha256(input.encoded) === input.expectedHash) {
     if (Buffer.byteLength(input.encoded, "utf8") > input.maxValueBytes) {
-      return Result.err(corrupt(input.artifactId, "value-too-large"));
+      return Result.err(corrupt("value-too-large"));
     }
     return Result.ok({ value: json.data, provenance: "migrated" });
   }
@@ -150,34 +117,30 @@ export function decodeWorkflowValueArtifact(
   const header = artifactEnvelopeHeaderSchema.safeParse(parsed);
   if (!header.success) {
     return Result.err(
-      new WorkflowArtifactHashMismatch({
-        artifactId: input.artifactId,
+      new WorkflowArtifactInvalid({
         message: "Workflow value artifact payload hash does not match its ID",
       }),
     );
   }
   const version = artifactEnvelopeVersionSchema.safeParse(parsed);
-  if (!version.success) return Result.err(corrupt(input.artifactId, "invalid-version"));
+  if (!version.success) return Result.err(corrupt("invalid-version"));
   if (version.data.version !== WORKFLOW_VALUE_ARTIFACT_FORMAT_VERSION) {
     return Result.err(
-      new WorkflowArtifactUnsupportedVersion({
-        artifactId: input.artifactId,
-        version: version.data.version,
+      new WorkflowArtifactInvalid({
         message: `Workflow value artifact version ${version.data.version} is unsupported`,
       }),
     );
   }
   const current = currentArtifactEnvelopeSchema.safeParse(parsed);
-  if (!current.success) return Result.err(corrupt(input.artifactId, "invalid-wrapper-fields"));
+  if (!current.success) return Result.err(corrupt("invalid-wrapper-fields"));
 
   const payload = canonicalJson(current.data.value);
   if (Buffer.byteLength(payload, "utf8") > input.maxValueBytes) {
-    return Result.err(corrupt(input.artifactId, "value-too-large"));
+    return Result.err(corrupt("value-too-large"));
   }
   if (sha256(payload) !== input.expectedHash) {
     return Result.err(
-      new WorkflowArtifactHashMismatch({
-        artifactId: input.artifactId,
+      new WorkflowArtifactInvalid({
         message: "Workflow value artifact payload hash does not match its ID",
       }),
     );
@@ -191,7 +154,6 @@ export function decodeWorkflowValueArtifact(
 const fixtureValue: JsonValue = { nested: ["fixture", 1, true] };
 const fixturePayload = canonicalJson(fixtureValue);
 const fixtureHash = sha256(fixturePayload);
-const fixtureArtifactId = `workflow-value:${fixtureHash}`;
 const fixtureCurrent = encodeWorkflowValueArtifact(fixtureValue).encoded;
 const fixtureMissingEncoding = canonicalJson({
   format: WORKFLOW_VALUE_ARTIFACT_FORMAT,
@@ -205,7 +167,6 @@ export const workflowValueArtifactCodecCases = {
       encoded: fixtureCurrent,
       expectedHash: fixtureHash,
       maxValueBytes: 1024,
-      artifactId: fixtureArtifactId,
     },
     outcome: "ok",
     provenance: "current",
@@ -215,7 +176,6 @@ export const workflowValueArtifactCodecCases = {
       encoded: fixturePayload,
       expectedHash: fixtureHash,
       maxValueBytes: 1024,
-      artifactId: fixtureArtifactId,
     },
     outcome: "ok",
     provenance: "migrated",
@@ -225,7 +185,6 @@ export const workflowValueArtifactCodecCases = {
       encoded: fixtureMissingEncoding,
       expectedHash: fixtureHash,
       maxValueBytes: 1024,
-      artifactId: fixtureArtifactId,
     },
     outcome: "ok",
     provenance: "missing-defaulted",
@@ -240,7 +199,6 @@ export const workflowValueArtifactCodecCases = {
       }),
       expectedHash: fixtureHash,
       maxValueBytes: 1024,
-      artifactId: fixtureArtifactId,
     },
     outcome: "error",
   },
@@ -249,7 +207,6 @@ export const workflowValueArtifactCodecCases = {
       encoded: "{",
       expectedHash: fixtureHash,
       maxValueBytes: 1024,
-      artifactId: fixtureArtifactId,
     },
     outcome: "error",
   },
@@ -263,7 +220,6 @@ export const workflowValueArtifactCodecCases = {
       }),
       expectedHash: fixtureHash,
       maxValueBytes: 1024,
-      artifactId: fixtureArtifactId,
     },
     outcome: "error",
   },

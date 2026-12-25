@@ -116,7 +116,6 @@ export class OpenAIServerCompactionOutputInvalid extends TaggedError(
 )<{
   readonly reason: "output-count" | "generated-artifact";
   readonly outputCount: number;
-  readonly issues?: readonly string[];
   readonly message: string;
 }> {}
 
@@ -370,7 +369,6 @@ export async function compactWithOpenAIResponsesResult(
       new OpenAIServerCompactionOutputInvalid({
         reason: "generated-artifact",
         outputCount: compactionParts.length,
-        issues: decodedMetadata.error.issues.map((issue) => issue.message),
         message: "OpenAI server compaction generated invalid artifact metadata",
       }),
     );

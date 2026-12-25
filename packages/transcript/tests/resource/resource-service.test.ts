@@ -472,8 +472,6 @@ describe("CoreResourceService", () => {
           completion: Promise.resolve(
             Result.err(
               new BlobIntegrityFailure({
-                objectId: ref.objectId,
-                reason: "digest mismatch",
                 message: "terminal verification failed",
               }),
             ),
@@ -532,7 +530,6 @@ describe("CoreResourceService", () => {
           completion: Promise.resolve(
             Result.err(
               new BlobReadSourceFailure({
-                objectId: ref.objectId,
                 message: "source stream failed",
               }),
             ),
@@ -574,8 +571,6 @@ describe("CoreResourceService", () => {
           completion: Promise.resolve(
             Result.err(
               new BlobIntegrityFailure({
-                objectId: ref.objectId,
-                reason: "digest mismatch",
                 message: "terminal verification failed",
               }),
             ),
@@ -627,8 +622,6 @@ describe("CoreResourceService", () => {
           completion: Promise.resolve(
             Result.err(
               new BlobIntegrityFailure({
-                objectId: ref.objectId,
-                reason: "digest mismatch",
                 message: "terminal verification failed",
               }),
             ),
@@ -636,13 +629,11 @@ describe("CoreResourceService", () => {
         }),
       );
     });
-    resources.setDeleteOverride((target) =>
+    resources.setDeleteOverride(() =>
       Promise.resolve(
         Result.err(
           new BlobDeleteFailed({
-            objectId: target.objectId,
             failure: new BlobAdapterFailure({
-              adapter: "memory",
               kind: "io",
               operation: "delete",
               message: "test delete failed",
@@ -697,8 +688,6 @@ describe("CoreResourceService", () => {
           completion: Promise.resolve(
             Result.err(
               new BlobIntegrityFailure({
-                objectId: ref.objectId,
-                reason: "digest mismatch",
                 message: "terminal verification failed",
               }),
             ),
@@ -765,8 +754,6 @@ describe("CoreResourceService", () => {
           completion: Promise.resolve(
             Result.err(
               new BlobIntegrityFailure({
-                objectId: ref.objectId,
-                reason: "length mismatch",
                 message: "terminal verification failed",
               }),
             ),

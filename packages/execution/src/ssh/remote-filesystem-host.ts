@@ -27,7 +27,6 @@ const FUZZY_BUDGET_MS = 10_000;
 const WALK_MAX_ENTRIES = 200_000;
 
 export class RemoteHostUnavailableError extends TaggedError("RemoteHostUnavailableError")<{
-  readonly host: string;
   readonly message: string;
 }> {}
 
@@ -113,8 +112,8 @@ type CallContext = {
   readonly signal?: AbortSignal;
 };
 
-function failure(operation: string, code: string, message: string): FileSystemOperationFailed {
-  return new FileSystemOperationFailed({ operation, code, message });
+function failure(code: string, message: string): FileSystemOperationFailed {
+  return new FileSystemOperationFailed({ code, message });
 }
 
 async function call<T>(
@@ -123,10 +122,10 @@ async function call<T>(
   request: Readonly<Record<string, unknown>>,
   schema: z.ZodType<T>,
 ): Promise<ResultType<T, FileSystemOperationFailed>> {
-  if (context.signal?.aborted) return Result.err(failure(operation, "ECANCELED", "aborted"));
+  if (context.signal?.aborted) return Result.err(failure("ECANCELED", "aborted"));
   const remainingMs = context.deadline - Date.now();
   if (remainingMs <= 0) {
-    return Result.err(failure(operation, "ETIMEDOUT", `remote ${operation} timed out`));
+    return Result.err(failure("ETIMEDOUT", `remote ${operation} timed out`));
   }
   const outcome = await sshCallRunner({
     host: context.host,
@@ -136,27 +135,26 @@ async function call<T>(
     maxOutputChars: MAX_RESPONSE_CHARS,
   });
   if (outcome.kind === "rejected") {
-    return Result.err(failure(operation, "ENOHOST", outcome.message));
+    return Result.err(failure("ENOHOST", outcome.message));
   }
   if (outcome.kind === "unsupported") {
-    return Result.err(failure(operation, "ENOTSUP", `remote host unsupported: ${outcome.reason}`));
+    return Result.err(failure("ENOTSUP", `remote host unsupported: ${outcome.reason}`));
   }
   const result = outcome.result;
-  if (result.aborted) return Result.err(failure(operation, "ECANCELED", "aborted"));
+  if (result.aborted) return Result.err(failure("ECANCELED", "aborted"));
   if (result.timedOut) {
-    return Result.err(failure(operation, "ETIMEDOUT", `remote ${operation} timed out`));
+    return Result.err(failure("ETIMEDOUT", `remote ${operation} timed out`));
   }
   if (result.capped.stdout) {
-    return Result.err(failure(operation, "E2BIG", `remote ${operation} response too large`));
+    return Result.err(failure("E2BIG", `remote ${operation} response too large`));
   }
   if (result.transportError) {
-    return Result.err(failure(operation, "EREMOTE", result.transportError.message));
+    return Result.err(failure("EREMOTE", result.transportError.message));
   }
   if (result.exitCode !== 0) {
     const detail = result.stderr.trim();
     return Result.err(
       failure(
-        operation,
         "EREMOTE",
         `remote runner exited with code ${result.exitCode}${detail ? `: ${detail}` : ""}`,
       ),
@@ -172,7 +170,7 @@ export function decodeRemoteRunnerEnvelope<T>(
 ): ResultType<T, FileSystemOperationFailed> {
   const parsed = Result.try({
     try: (): unknown => JSON.parse(text),
-    catch: () => failure(operation, "EREMOTE", `remote ${operation} returned malformed JSON`),
+    catch: () => failure("EREMOTE", `remote ${operation} returned malformed JSON`),
   });
   const outcome = parsed.match<
     | { readonly kind: "json"; readonly value: unknown }
@@ -184,15 +182,15 @@ export function decodeRemoteRunnerEnvelope<T>(
   if (outcome.kind === "failure") return Result.err(outcome.error);
   const envelope = envelopeSchema.safeParse(outcome.value);
   if (!envelope.success) {
-    return Result.err(failure(operation, "EREMOTE", `remote ${operation} returned a bad envelope`));
+    return Result.err(failure("EREMOTE", `remote ${operation} returned a bad envelope`));
   }
   if (!envelope.data.ok) {
-    return Result.err(failure(operation, envelope.data.error.code, envelope.data.error.message));
+    return Result.err(failure(envelope.data.error.code, envelope.data.error.message));
   }
   const decoded = schema.safeParse(envelope.data.value);
   return decoded.success
     ? Result.ok(decoded.data)
-    : Result.err(failure(operation, "EREMOTE", `remote ${operation} returned a bad payload`));
+    : Result.err(failure("EREMOTE", `remote ${operation} returned a bad payload`));
 }
 
 async function loadEnv(
@@ -269,9 +267,7 @@ function remoteSearchBackend(context: CallContext): SearchBackend {
       return grepped.match<ResultType<RipgrepResult, RipgrepError>>({
         ok: (value) => Result.ok({ ...value, effectiveBackend: "native" }),
         err: (error) =>
-          Result.err(
-            new RipgrepExecutionFailed({ code: null, signal: null, message: error.message }),
-          ),
+          Result.err(new RipgrepExecutionFailed({ code: null, message: error.message })),
       });
     },
   };
@@ -363,8 +359,7 @@ export async function createRemoteFileSystemHost(params: {
   };
   const loaded = await loadEnv(context, params.denyPaths);
   return loaded.match<ResultType<FileSystemHost, RemoteHostUnavailableError>>({
-    err: (error) =>
-      Result.err(new RemoteHostUnavailableError({ host: params.host, message: error.message })),
+    err: (error) => Result.err(new RemoteHostUnavailableError({ message: error.message })),
     ok: (env) => Result.ok(remoteHost(context, env)),
   });
 }

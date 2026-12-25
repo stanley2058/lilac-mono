@@ -183,10 +183,8 @@ export class ResourceImagePreviews {
     read: VerifiedResourceRead,
     record: ResourceRecordV1,
   ): Promise<ResultType<PreviewContent, ResourceAccessError>> {
-    const uri = read.descriptor.uri;
     const unavailable = () =>
       new ResourceCacheUnavailable({
-        uri,
         retryable: true,
         message: "Image preview cache is unavailable",
       });
@@ -239,19 +237,14 @@ export class ResourceImagePreviews {
 }
 
 function previewFailure(read: VerifiedResourceRead): ResultType<never, ResourceAccessError> {
-  const uri = read.descriptor.uri;
   if (read.blob.byteLength <= RESOURCE_IMAGE_INLINE_MAX_BYTES)
     return Result.err(
       new ResourceUnsupportedClassification({
-        uri,
-        expected: "image",
-        detectedMediaType: read.classification.mediaType,
         message: "Image could not be converted to a supported format",
       }),
     );
   return Result.err(
     new ResourceTooLarge({
-      uri,
       limit: RESOURCE_IMAGE_INLINE_MAX_BYTES,
       limitKind: "operation",
       message: "Image could not be converted to a preview",

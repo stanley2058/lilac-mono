@@ -441,7 +441,6 @@ describe("JobService", () => {
       spyOn(store, "markRunning").mockImplementationOnce(() =>
         Result.err(
           new JobStoreFailed({
-            operation: "mark-running",
             code: "SQLITE_FULL",
             message: "disk full",
           }),

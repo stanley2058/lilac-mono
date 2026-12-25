@@ -1,3 +1,4 @@
+import type { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import type { BlobHandleV1, BlobRefV1, BlobResolveError } from "@stanley2058/lilac-blob-storage";
 import { TaggedError, type Result } from "better-result";
 
@@ -104,39 +105,31 @@ export interface RequestDeliveryValueCodec<T> {
 }
 
 export class RequestDeliverySqliteFailure extends TaggedError("RequestDeliverySqliteFailure")<{
-  readonly operation: string;
   readonly code: string;
   readonly message: string;
 }> {}
 
 export class RequestDeliveryCodecFailure extends TaggedError("RequestDeliveryCodecFailure")<{
-  readonly field: string;
   readonly message: string;
 }> {}
 
 export class RequestDeliveryConflict extends TaggedError("RequestDeliveryConflict")<{
-  readonly requestDeliveryId: string;
   readonly message: string;
 }> {}
 
 export class RequestDeliveryNotFound extends TaggedError("RequestDeliveryNotFound")<{
-  readonly requestDeliveryId: string;
   readonly message: string;
 }> {}
 
 export class RequestDeliveryInvalidTransition extends TaggedError(
   "RequestDeliveryInvalidTransition",
 )<{
-  readonly requestDeliveryId: string;
-  readonly from: string;
-  readonly to: string;
   readonly message: string;
 }> {}
 
 export class RequestDeliveryResolutionFailed extends TaggedError(
   "RequestDeliveryResolutionFailed",
 )<{
-  readonly requestDeliveryId: string;
   readonly objectId: string;
   readonly resolutionError: BlobResolveError;
   readonly message: string;
@@ -145,24 +138,12 @@ export class RequestDeliveryResolutionFailed extends TaggedError(
 export class RequestDeliveryAdmissionRejected extends TaggedError(
   "RequestDeliveryAdmissionRejected",
 )<{
-  readonly requestDeliveryId: string;
   readonly disposition: "park" | "terminal";
   readonly code: string;
   readonly message: string;
 }> {}
 
 export class RequestDeliveryDeleteFailed extends TaggedError("RequestDeliveryDeleteFailed")<{
-  readonly requestDeliveryId: string;
-  readonly objectId: string;
-  readonly message: string;
-}> {}
-
-export class RequestDeliveryPreparationCleanupFailed extends TaggedError(
-  "RequestDeliveryPreparationCleanupFailed",
-)<{
-  readonly requestDeliveryId: string;
-  readonly prepareError: RequestDeliveryStoreError;
-  readonly cleanupFailures: readonly RequestDeliveryDeleteFailed[];
   readonly message: string;
 }> {}
 
@@ -172,7 +153,7 @@ export type RequestDeliveryStoreError =
   | RequestDeliveryConflict
   | RequestDeliveryNotFound
   | RequestDeliveryInvalidTransition
-  | RequestDeliveryPreparationCleanupFailed;
+  | OperationAndCleanupFailed;
 
 export type RequestDeliveryPrepareResult<TEnvelope> = {
   readonly status: "created" | "existing";
@@ -229,7 +210,6 @@ export type RequestPublicationAbandonOutcome = "abandoned" | "absent" | "fenced"
 export class RequestDeliveryPublicationFenceRejected extends TaggedError(
   "RequestDeliveryPublicationFenceRejected",
 )<{
-  readonly requestDeliveryId: string;
   readonly stage: "claim" | "confirmation";
   readonly outcome: string;
   readonly message: string;

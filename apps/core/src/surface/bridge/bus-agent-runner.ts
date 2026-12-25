@@ -365,7 +365,6 @@ import { projectAssistantTextHistory } from "@stanley2058/lilac-transcript/assis
 export class CoreStableNamedContinuationInvalid extends TaggedError(
   "CoreStableNamedContinuationInvalid",
 )<{
-  readonly reason: "primary-run" | "session-mismatch";
   readonly message: string;
 }> {}
 
@@ -382,7 +381,6 @@ export function resolveCoreStableNamedContinuation(input: {
   if (input.runProfile === "primary") {
     return Result.err(
       new CoreStableNamedContinuationInvalid({
-        reason: "primary-run",
         message: "Stable named continuation cannot authorize a primary run",
       }),
     );
@@ -390,7 +388,6 @@ export function resolveCoreStableNamedContinuation(input: {
   if (identity.sessionId !== input.sessionId) {
     return Result.err(
       new CoreStableNamedContinuationInvalid({
-        reason: "session-mismatch",
         message: "Stable named continuation identity does not match the child session",
       }),
     );
@@ -802,15 +799,12 @@ function toolCallIdsFromMessages(messages: readonly ModelMessage[]): Set<string>
 }
 
 export class AgentRunModelSelectionInvalid extends TaggedError("AgentRunModelSelectionInvalid")<{
-  readonly reason: "alias-not-selectable" | "alias-required";
-  readonly modelOverride: string;
   readonly message: string;
 }> {}
 
 export class SubagentPermissionProfileNotConfigured extends TaggedError(
   "SubagentPermissionProfileNotConfigured",
 )<{
-  readonly profile: string;
   readonly message: string;
 }> {}
 
@@ -860,7 +854,6 @@ export function resolveAgentRunModelResult(params: {
   ) {
     return Result.err(
       new SubagentPermissionProfileNotConfigured({
-        profile: params.runProfile,
         message: `Subagent permission profile '${params.runProfile}' is not configured`,
       }),
     );
@@ -874,8 +867,6 @@ export function resolveAgentRunModelResult(params: {
   )
     return Result.err(
       new AgentRunModelSelectionInvalid({
-        reason: "alias-required",
-        modelOverride: params.requestModelOverride,
         message: "Selected model is unavailable in the configured catalog",
       }),
     );
@@ -888,8 +879,6 @@ export function resolveAgentRunModelResult(params: {
     if (!selectedPreset || params.requestModelOverride.includes("/")) {
       return Result.err(
         new AgentRunModelSelectionInvalid({
-          reason: "alias-required",
-          modelOverride: params.requestModelOverride,
           message: `Subagent model override must be a models.def alias (got '${params.requestModelOverride}')`,
         }),
       );
@@ -897,8 +886,6 @@ export function resolveAgentRunModelResult(params: {
     if (selectedPreset.agentCanSelect !== true) {
       return Result.err(
         new AgentRunModelSelectionInvalid({
-          reason: "alias-not-selectable",
-          modelOverride: params.requestModelOverride,
           message: `Subagent model alias '${params.requestModelOverride}' is not available for agent selection`,
         }),
       );
@@ -1012,7 +999,6 @@ export function resolveAgentRunModelFallbacks(params: {
 }
 
 export class WorkflowDispatchPolicyMismatch extends TaggedError("WorkflowDispatchPolicyMismatch")<{
-  readonly field: "profile" | "reasoning";
   readonly message: string;
 }> {}
 
@@ -1023,7 +1009,6 @@ export function assertWorkflowDispatchPolicy(
   if (workflowPolicy.profile !== subagentMeta.profile) {
     return Result.err(
       new WorkflowDispatchPolicyMismatch({
-        field: "profile",
         message: "Workflow request profile envelope does not match the runner profile",
       }),
     );
@@ -1031,7 +1016,6 @@ export function assertWorkflowDispatchPolicy(
   if ((workflowPolicy.reasoning ?? null) !== (subagentMeta.reasoning ?? null)) {
     return Result.err(
       new WorkflowDispatchPolicyMismatch({
-        field: "reasoning",
         message: "Workflow request reasoning does not match the approved operation policy",
       }),
     );
@@ -1622,7 +1606,6 @@ export async function startBusAgentRunner(params: {
     ) {
       return Result.err(
         new BusAgentRunnerQueueAttemptRouteInvalid({
-          eventId: msg.id,
           message: "Redelivered queue control route conflicts with persisted delivery ownership",
         }),
       );
@@ -1633,7 +1616,6 @@ export async function startBusAgentRunner(params: {
       if (!sessionId) missing.push("session_id");
       return Result.err(
         new BusAgentRunnerRequestHeadersInvalid({
-          missing,
           message: "cmd.request.message missing required request/session headers",
         }),
       );
@@ -1993,7 +1975,6 @@ export async function startBusAgentRunner(params: {
               if (terminalized.isErr()) {
                 intakeError = new BusAgentRunnerOperationFailed({
                   cause: terminalized.error,
-                  operation: "request delivery projection terminalization",
                   failureKind: "other",
                   displayMessage: terminalized.error.message,
                   message: "Applied request delivery could not be terminalized",
@@ -2467,7 +2448,6 @@ export async function startBusAgentRunner(params: {
                       ownerId: alias.ownerId,
                     });
                     intakeError = new BusAgentRunnerOperationFailed({
-                      operation: "durable incompatible-model queue projection",
                       cause: replaceError,
                       failureKind: "other",
                       displayMessage: replaceError.message,

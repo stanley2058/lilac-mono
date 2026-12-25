@@ -417,12 +417,10 @@ export type ConversationThreadMetadataOutput = {
 };
 
 export class ConversationThreadNotFound extends TaggedError("ConversationThreadNotFound")<{
-  readonly threadId: string;
   readonly message: string;
 }> {}
 
 export class ConversationThreadAccessDenied extends TaggedError("ConversationThreadAccessDenied")<{
-  readonly threadId: string;
   readonly message: string;
 }> {}
 
@@ -440,18 +438,12 @@ export type ConversationThreadMetadataError =
   | ConversationThreadInvalidInput;
 
 export class ConversationThreadInvalidInput extends TaggedError("ConversationThreadInvalidInput")<{
-  readonly field: "query" | "text" | "threadIds";
   readonly message: string;
 }> {}
 
 export class ConversationThreadOperationFailed extends TaggedError(
   "ConversationThreadOperationFailed",
 )<{
-  readonly operation:
-    | "capture-query-aboutness"
-    | "persist-summary-failure"
-    | "search-embedding"
-    | "summarize-thread";
   readonly message: string;
 }> {}
 
@@ -460,12 +452,8 @@ export type ConversationThreadGenerationError =
   | ConversationThreadSummaryParseError
   | ModelResolutionFailed;
 
-function conversationThreadOperationFailed(
-  operation: ConversationThreadOperationFailed["operation"],
-  message: string,
-): ConversationThreadOperationFailed {
+function conversationThreadOperationFailed(message: string): ConversationThreadOperationFailed {
   return new ConversationThreadOperationFailed({
-    operation,
     message,
   });
 }
@@ -843,11 +831,7 @@ export function createConversationThreadAutoInjectUsageAccumulator(input: {
 
 export class ConversationThreadSummaryParseError extends TaggedError(
   "ConversationThreadSummaryParseError",
-)<{ readonly message: string; readonly rawOutput?: string }> {
-  constructor(message: string, rawOutput?: string) {
-    super({ message, ...(rawOutput === undefined ? {} : { rawOutput }) });
-  }
-}
+)<{ readonly message: string }> {}
 
 function signalConversationThreadDefect(cause: unknown): never {
   if (cause instanceof Error) return adaptToolResultToHost(Result.err(cause));
@@ -858,46 +842,42 @@ function signalConversationThreadDefect(cause: unknown): never {
 
 function classifyConversationThreadGenerationFailure(
   cause: unknown,
-  operation: ConversationThreadOperationFailed["operation"],
   message: string,
 ): ConversationThreadGenerationError | undefined {
   if (ConversationThreadOperationFailed.is(cause)) return cause;
   if (ConversationThreadSummaryParseError.is(cause)) return cause;
   if (ModelResolutionFailed.is(cause)) return cause;
-  if (AISDKError.isInstance(cause)) return conversationThreadOperationFailed(operation, message);
+  if (AISDKError.isInstance(cause)) return conversationThreadOperationFailed(message);
   if (cause instanceof Error && describeThreadStoreFailure(cause)) {
-    return conversationThreadOperationFailed(operation, message);
+    return conversationThreadOperationFailed(message);
   }
   return undefined;
 }
 
 async function captureConversationThreadGeneration<T>(
   run: () => Promise<T>,
-  operation: ConversationThreadOperationFailed["operation"],
   message: string,
 ): Promise<ResultType<T, ConversationThreadGenerationError>> {
   const [settled] = await Promise.allSettled([run()]);
   if (settled.status === "fulfilled") return Result.ok(settled.value);
-  const failure = classifyConversationThreadGenerationFailure(settled.reason, operation, message);
+  const failure = classifyConversationThreadGenerationFailure(settled.reason, message);
   return failure ? Result.err(failure) : signalConversationThreadDefect(settled.reason);
 }
 
 /** The AI SDK passes network errors through unchanged, so a provider call can fail with any error. */
 async function captureConversationThreadProviderCall<T>(
   run: () => Promise<T>,
-  operation: ConversationThreadOperationFailed["operation"],
   message: string,
 ): Promise<ResultType<T, ConversationThreadGenerationError>> {
   const [settled] = await Promise.allSettled([run()]);
   if (settled.status === "fulfilled") return Result.ok(settled.value);
   if (Panic.is(settled.reason)) return signalConversationThreadDefect(settled.reason);
-  const failure = classifyConversationThreadGenerationFailure(settled.reason, operation, message);
-  return Result.err(failure ?? conversationThreadOperationFailed(operation, message));
+  const failure = classifyConversationThreadGenerationFailure(settled.reason, message);
+  return Result.err(failure ?? conversationThreadOperationFailed(message));
 }
 
 function captureConversationThreadSqliteOperation(
   run: () => void,
-  operation: ConversationThreadOperationFailed["operation"],
   message: string,
 ): ResultType<void, ConversationThreadOperationFailed> {
   const captured = Result.try({
@@ -910,7 +890,7 @@ function captureConversationThreadSqliteOperation(
       ({ cause: error }) =>
       () => {
         if (error instanceof Error && classifyBunSqliteError(error) !== undefined) {
-          return Result.err(conversationThreadOperationFailed(operation, message));
+          return Result.err(conversationThreadOperationFailed(message));
         }
         return signalConversationThreadDefect(error);
       },
@@ -1487,10 +1467,6 @@ function computeAboutnessCoverage(
   };
 }
 
-function truncateErrorDetail(input: string): string {
-  return input.length > 2000 ? `${input.slice(0, 2000)}...` : input;
-}
-
 function extractJsonObject(text: string): string {
   const trimmed = text.trim();
   if (trimmed.startsWith("{") && trimmed.endsWith("}")) return trimmed;
@@ -1520,9 +1496,7 @@ function parseConversationThreadJson(
     ok: (value) => () => Result.ok(value),
     err: (error) => () => {
       if (!(error instanceof SyntaxError)) return signalConversationThreadDefect(error);
-      return Result.err(
-        new ConversationThreadSummaryParseError(message, truncateErrorDetail(text)),
-      );
+      return Result.err(new ConversationThreadSummaryParseError({ message }));
     },
   })();
 }
@@ -1536,10 +1510,9 @@ function parseSummaryJson(
     return decoded.success
       ? Result.ok(decoded.data.entries)
       : Result.err(
-          new ConversationThreadSummaryParseError(
-            `summary JSON parse failed: ${decoded.error.message}`,
-            truncateErrorDetail(text),
-          ),
+          new ConversationThreadSummaryParseError({
+            message: `summary JSON parse failed: ${decoded.error.message}`,
+          }),
         );
   });
 }
@@ -1556,10 +1529,9 @@ function parseQueryAboutnessJson(
     return decoded.success
       ? Result.ok(normalizeQueryAboutness(decoded.data))
       : Result.err(
-          new ConversationThreadSummaryParseError(
-            `query aboutness JSON parse failed: ${decoded.error.message}`,
-            truncateErrorDetail(text),
-          ),
+          new ConversationThreadSummaryParseError({
+            message: `query aboutness JSON parse failed: ${decoded.error.message}`,
+          }),
         );
   });
 }
@@ -1576,10 +1548,9 @@ function parseAutoInjectQueryPlanJson(
     return decoded.success
       ? Result.ok(normalizeAutoInjectQueryPlan(decoded.data))
       : Result.err(
-          new ConversationThreadSummaryParseError(
-            `auto-inject query plan JSON parse failed: ${decoded.error.message}`,
-            truncateErrorDetail(text),
-          ),
+          new ConversationThreadSummaryParseError({
+            message: `auto-inject query plan JSON parse failed: ${decoded.error.message}`,
+          }),
         );
   });
 }
@@ -1807,30 +1778,25 @@ export async function defaultSummarizer(input: {
 
     const text = await captureConversationThreadProviderCall(
       async () => await result.text,
-      "summarize-thread",
       "Summary generation failed",
     );
     return text.andThen(parseSummaryJson);
   }
 
-  const output = await captureConversationThreadProviderCall(
-    async () => {
-      const generated = await generateText({
-        model: resolved.model,
-        abortSignal: input.abortSignal,
-        output: Output.object({ schema: threadSummarySchema }),
-        instructions,
-        messages,
-        maxOutputTokens: 4096,
-        reasoning: resolved.reasoning,
-        providerOptions: resolved.providerOptions,
-        onLanguageModelCallEnd,
-      });
-      return generated.output;
-    },
-    "summarize-thread",
-    "Summary generation failed",
-  );
+  const output = await captureConversationThreadProviderCall(async () => {
+    const generated = await generateText({
+      model: resolved.model,
+      abortSignal: input.abortSignal,
+      output: Output.object({ schema: threadSummarySchema }),
+      instructions,
+      messages,
+      maxOutputTokens: 4096,
+      reasoning: resolved.reasoning,
+      providerOptions: resolved.providerOptions,
+      onLanguageModelCallEnd,
+    });
+    return generated.output;
+  }, "Summary generation failed");
   return output.map((value) => value.entries);
 }
 
@@ -1872,29 +1838,24 @@ async function defaultQueryAboutnessSummarizer(input: {
     });
     const text = await captureConversationThreadProviderCall(
       async () => await result.text,
-      "capture-query-aboutness",
       "Query aboutness generation failed",
     );
     return text.andThen(parseQueryAboutnessJson);
   }
 
-  const output = await captureConversationThreadProviderCall(
-    async () => {
-      const generated = await generateText({
-        model: resolved.model,
-        output: Output.object({ schema: queryAboutnessSchema }),
-        instructions,
-        messages,
-        maxOutputTokens: 2048,
-        reasoning: resolved.reasoning,
-        providerOptions: resolved.providerOptions,
-        onLanguageModelCallEnd,
-      });
-      return generated.output;
-    },
-    "capture-query-aboutness",
-    "Query aboutness generation failed",
-  );
+  const output = await captureConversationThreadProviderCall(async () => {
+    const generated = await generateText({
+      model: resolved.model,
+      output: Output.object({ schema: queryAboutnessSchema }),
+      instructions,
+      messages,
+      maxOutputTokens: 2048,
+      reasoning: resolved.reasoning,
+      providerOptions: resolved.providerOptions,
+      onLanguageModelCallEnd,
+    });
+    return generated.output;
+  }, "Query aboutness generation failed");
   return output.map(normalizeQueryAboutness);
 }
 
@@ -1948,29 +1909,24 @@ async function defaultAutoInjectQueryPlanner(input: {
     });
     const text = await captureConversationThreadProviderCall(
       async () => await result.text,
-      "summarize-thread",
       "Query planning failed",
     );
     return text.andThen(parseAutoInjectQueryPlanJson);
   }
 
-  const output = await captureConversationThreadProviderCall(
-    async () => {
-      const generated = await generateText({
-        model: resolved.model,
-        output: Output.object({ schema: autoInjectQueryPlanSchema }),
-        instructions,
-        messages,
-        maxOutputTokens: 2048,
-        reasoning: resolved.reasoning,
-        providerOptions: resolved.providerOptions,
-        onLanguageModelCallEnd,
-      });
-      return generated.output;
-    },
-    "summarize-thread",
-    "Query planning failed",
-  );
+  const output = await captureConversationThreadProviderCall(async () => {
+    const generated = await generateText({
+      model: resolved.model,
+      output: Output.object({ schema: autoInjectQueryPlanSchema }),
+      instructions,
+      messages,
+      maxOutputTokens: 2048,
+      reasoning: resolved.reasoning,
+      providerOptions: resolved.providerOptions,
+      onLanguageModelCallEnd,
+    });
+    return generated.output;
+  }, "Query planning failed");
   return output.map(normalizeAutoInjectQueryPlan);
 }
 
@@ -2166,7 +2122,6 @@ export class ConversationThreadService {
     if (queries.length === 0) {
       return Result.err(
         new ConversationThreadInvalidInput({
-          field: "query",
           message: "conversation thread search query is required",
         }),
       );
@@ -2262,7 +2217,6 @@ export class ConversationThreadService {
     if (!text && !hasMultipartContent) {
       return Result.err(
         new ConversationThreadInvalidInput({
-          field: "text",
           message: "auto-inject query planning text is required",
         }),
       );
@@ -2272,7 +2226,6 @@ export class ConversationThreadService {
     const planned = planner
       ? await captureConversationThreadGeneration(
           () => planner({ cfg, text, content: input.content }),
-          "summarize-thread",
           "Query planning failed",
         )
       : await defaultAutoInjectQueryPlanner({
@@ -2309,7 +2262,6 @@ export class ConversationThreadService {
       if (!value) {
         return Result.err(
           new ConversationThreadNotFound({
-            threadId: input.threadId,
             message: `conversation thread not found: ${input.threadId}`,
           }),
         );
@@ -2324,7 +2276,6 @@ export class ConversationThreadService {
       ) {
         return Result.err(
           new ConversationThreadAccessDenied({
-            threadId: input.threadId,
             message: `Not allowed: conversation thread '${input.threadId}'`,
           }),
         );
@@ -2374,7 +2325,6 @@ export class ConversationThreadService {
     if (threadIds.length === 0) {
       return Result.err(
         new ConversationThreadInvalidInput({
-          field: "threadIds",
           message: "conversation thread metadata requires threadIds",
         }),
       );
@@ -2399,7 +2349,6 @@ export class ConversationThreadService {
       ) {
         return Result.err(
           new ConversationThreadAccessDenied({
-            threadId,
             message: `Not allowed: conversation thread '${threadId}'`,
           }),
         );
@@ -2557,19 +2506,15 @@ export class ConversationThreadService {
       const recordFailure = (message: string): void => {
         result.failed += 1;
         result.failures.push({ threadId: thread.thread_id, error: message });
-        const failureState = captureConversationThreadSqliteOperation(
-          () => {
-            const failureAt = input.now ?? Date.now();
-            this.params.store.markMaintenanceFailure({
-              threadId: thread.thread_id,
-              summaryInputHash: thread.summary_input_hash,
-              attemptedAt,
-              retryAfter: failureAt + SUMMARY_FAILURE_RETRY_MS,
-            });
-          },
-          "persist-summary-failure",
-          "Summary failure backoff persistence failed",
-        );
+        const failureState = captureConversationThreadSqliteOperation(() => {
+          const failureAt = input.now ?? Date.now();
+          this.params.store.markMaintenanceFailure({
+            threadId: thread.thread_id,
+            summaryInputHash: thread.summary_input_hash,
+            attemptedAt,
+            retryAfter: failureAt + SUMMARY_FAILURE_RETRY_MS,
+          });
+        }, "Summary failure backoff persistence failed");
         failureState.match({
           ok: () => undefined,
           err: (error) =>
@@ -2580,153 +2525,149 @@ export class ConversationThreadService {
             }),
         });
       };
-      const processed = await captureConversationThreadGeneration(
-        async () => {
-          const attemptRecorded = this.params.store.markMaintenanceAttempt({
-            threadId: thread.thread_id,
-            summaryInputHash: thread.summary_input_hash,
-            attemptedAt,
-          });
-          if (!attemptRecorded) {
-            this.logger.debug("thread summarization skipped after concurrent update", {
-              jobId,
-              threadId: thread.thread_id,
-            });
-            return;
-          }
-          this.logger.debug("thread summarization thread started", {
+      const processed = await captureConversationThreadGeneration(async () => {
+        const attemptRecorded = this.params.store.markMaintenanceAttempt({
+          threadId: thread.thread_id,
+          summaryInputHash: thread.summary_input_hash,
+          attemptedAt,
+        });
+        if (!attemptRecorded) {
+          this.logger.debug("thread summarization skipped after concurrent update", {
             jobId,
             threadId: thread.thread_id,
-            kind: thread.kind,
-            updatedAt: thread.updated_at,
-            lastSummarizedAt: thread.last_summarized_at,
-            summaryVersion: thread.summary_version,
-            embeddingVersion: thread.embedding_version,
-            reasons: item.reasons,
           });
-          const summaryRead = readSummaryMessages(this.params.store, thread.thread_id);
-          if (summaryRead.totalMessages === 0) {
-            this.logger.debug("thread summarization deleting empty thread", {
-              jobId,
-              threadId: thread.thread_id,
-            });
-            this.params.store.deleteThread(thread.thread_id);
-            return;
-          }
-          const summaryIsStale = item.summaryIsStale;
-          const previousEntries = this.params.store.listSummaryEntries(thread.thread_id);
-          if (previousEntries.isErr()) {
-            recordFailure(previousEntries.error.message);
-            return;
-          }
-          const previousEntryValues = previousEntries.value;
-          if (summaryRead.omittedMessages > 0) {
-            this.logger.debug("thread summarization transcript truncated", {
-              jobId,
-              threadId: thread.thread_id,
-              totalMessages: summaryRead.totalMessages,
-              includedMessages: summaryRead.messages.length,
-              omittedMessages: summaryRead.omittedMessages,
-            });
-          }
-          const summaryWriteResult = summaryIsStale
-            ? await (async (): Promise<
-                ResultType<
-                  ConversationThreadSummaryWriteResult | null,
-                  ConversationThreadGenerationError | ConversationThreadSqliteDriverFailure
-                >
-              > => {
-                const hydrated = await this.hydrateMessagesForSummarization(summaryRead.messages);
-                if (hydrated.isErr()) return Result.err(hydrated.error);
-                const hydratedMessages = hydrated.value;
-                const summaryMessages =
-                  thread.kind === "native_thread"
-                    ? hydratedMessages
-                    : this.normalizeMessagesForSummarization(hydratedMessages, cfg);
-                this.logger.debug("thread summary generation started", {
-                  jobId,
-                  threadId: thread.thread_id,
-                  totalMessages: summaryRead.totalMessages,
-                  includedMessages: summaryRead.messages.length,
-                });
-                const summary = await this.summarizeWithParseRetries({
-                  jobId,
-                  threadId: thread.thread_id,
-                  summarize,
-                  cfg,
-                  promptContext,
-                  previousEntries: previousEntryValues,
-                  messages: summaryMessages,
-                  omittedMessages: summaryRead.omittedMessages,
-                });
-                return summary.andThen((value) =>
-                  this.params.store.upsertSummary(
-                    thread.thread_id,
-                    thread.summary_input_hash ?? "",
-                    resolveGeneratedEntries(
-                      value ?? buildFallbackSummary(summaryMessages),
-                      summaryMessages,
-                    ),
-                    promptContext?.hash ?? null,
-                    { ifCurrent: true },
-                  ),
-                );
-              })()
-            : Result.ok({
-                facets: this.params.store.listFacets(thread.thread_id),
-                embeddingInputHash:
-                  this.params.store.computeEmbeddingInputHash(thread.thread_id) ?? "",
+          return;
+        }
+        this.logger.debug("thread summarization thread started", {
+          jobId,
+          threadId: thread.thread_id,
+          kind: thread.kind,
+          updatedAt: thread.updated_at,
+          lastSummarizedAt: thread.last_summarized_at,
+          summaryVersion: thread.summary_version,
+          embeddingVersion: thread.embedding_version,
+          reasons: item.reasons,
+        });
+        const summaryRead = readSummaryMessages(this.params.store, thread.thread_id);
+        if (summaryRead.totalMessages === 0) {
+          this.logger.debug("thread summarization deleting empty thread", {
+            jobId,
+            threadId: thread.thread_id,
+          });
+          this.params.store.deleteThread(thread.thread_id);
+          return;
+        }
+        const summaryIsStale = item.summaryIsStale;
+        const previousEntries = this.params.store.listSummaryEntries(thread.thread_id);
+        if (previousEntries.isErr()) {
+          recordFailure(previousEntries.error.message);
+          return;
+        }
+        const previousEntryValues = previousEntries.value;
+        if (summaryRead.omittedMessages > 0) {
+          this.logger.debug("thread summarization transcript truncated", {
+            jobId,
+            threadId: thread.thread_id,
+            totalMessages: summaryRead.totalMessages,
+            includedMessages: summaryRead.messages.length,
+            omittedMessages: summaryRead.omittedMessages,
+          });
+        }
+        const summaryWriteResult = summaryIsStale
+          ? await (async (): Promise<
+              ResultType<
+                ConversationThreadSummaryWriteResult | null,
+                ConversationThreadGenerationError | ConversationThreadSqliteDriverFailure
+              >
+            > => {
+              const hydrated = await this.hydrateMessagesForSummarization(summaryRead.messages);
+              if (hydrated.isErr()) return Result.err(hydrated.error);
+              const hydratedMessages = hydrated.value;
+              const summaryMessages =
+                thread.kind === "native_thread"
+                  ? hydratedMessages
+                  : this.normalizeMessagesForSummarization(hydratedMessages, cfg);
+              this.logger.debug("thread summary generation started", {
+                jobId,
+                threadId: thread.thread_id,
+                totalMessages: summaryRead.totalMessages,
+                includedMessages: summaryRead.messages.length,
               });
-          if (summaryWriteResult.isErr()) {
-            recordFailure(summaryWriteResult.error.message);
-            return;
-          }
-          const writtenSummary = summaryWriteResult.value;
-          if (!writtenSummary) {
-            this.logger.debug("thread summary generation discarded after concurrent update", {
-              jobId,
-              threadId: thread.thread_id,
+              const summary = await this.summarizeWithParseRetries({
+                jobId,
+                threadId: thread.thread_id,
+                summarize,
+                cfg,
+                promptContext,
+                previousEntries: previousEntryValues,
+                messages: summaryMessages,
+                omittedMessages: summaryRead.omittedMessages,
+              });
+              return summary.andThen((value) =>
+                this.params.store.upsertSummary(
+                  thread.thread_id,
+                  thread.summary_input_hash ?? "",
+                  resolveGeneratedEntries(
+                    value ?? buildFallbackSummary(summaryMessages),
+                    summaryMessages,
+                  ),
+                  promptContext?.hash ?? null,
+                  { ifCurrent: true },
+                ),
+              );
+            })()
+          : Result.ok({
+              facets: this.params.store.listFacets(thread.thread_id),
+              embeddingInputHash:
+                this.params.store.computeEmbeddingInputHash(thread.thread_id) ?? "",
             });
-            return;
-          }
-          if (summaryIsStale) {
-            this.logger.debug("thread summary generation completed", {
-              jobId,
-              threadId: thread.thread_id,
-            });
-          }
+        if (summaryWriteResult.isErr()) {
+          recordFailure(summaryWriteResult.error.message);
+          return;
+        }
+        const writtenSummary = summaryWriteResult.value;
+        if (!writtenSummary) {
+          this.logger.debug("thread summary generation discarded after concurrent update", {
+            jobId,
+            threadId: thread.thread_id,
+          });
+          return;
+        }
+        if (summaryIsStale) {
+          this.logger.debug("thread summary generation completed", {
+            jobId,
+            threadId: thread.thread_id,
+          });
+        }
 
-          const embedded = await this.tryEmbedThread({
-            jobId,
-            threadId: thread.thread_id,
-            embeddingAdapter,
-            embeddingInputHash: writtenSummary.embeddingInputHash,
-            facets: writtenSummary.facets,
-          });
-          const embeddingFailed = embedded.match({
-            ok: () => false,
-            err: (error) => {
-              recordFailure(error.message);
-              return true;
-            },
-          });
-          if (embeddingFailed) return;
-          this.params.store.clearMaintenanceFailure({
-            threadId: thread.thread_id,
-            summaryInputHash: thread.summary_input_hash,
-            attemptedAt,
-          });
-          if (summaryIsStale) result.summarized += 1;
-          this.logger.debug("thread summarization thread completed", {
-            jobId,
-            threadId: thread.thread_id,
-            durationMs: Date.now() - threadStartedAt,
-            summarized: summaryIsStale,
-          });
-        },
-        "summarize-thread",
-        "Thread summarization failed",
-      );
+        const embedded = await this.tryEmbedThread({
+          jobId,
+          threadId: thread.thread_id,
+          embeddingAdapter,
+          embeddingInputHash: writtenSummary.embeddingInputHash,
+          facets: writtenSummary.facets,
+        });
+        const embeddingFailed = embedded.match({
+          ok: () => false,
+          err: (error) => {
+            recordFailure(error.message);
+            return true;
+          },
+        });
+        if (embeddingFailed) return;
+        this.params.store.clearMaintenanceFailure({
+          threadId: thread.thread_id,
+          summaryInputHash: thread.summary_input_hash,
+          attemptedAt,
+        });
+        if (summaryIsStale) result.summarized += 1;
+        this.logger.debug("thread summarization thread completed", {
+          jobId,
+          threadId: thread.thread_id,
+          durationMs: Date.now() - threadStartedAt,
+          summarized: summaryIsStale,
+        });
+      }, "Thread summarization failed");
       processed.match({
         ok: () => undefined,
         err: (e) => {
@@ -2739,10 +2680,7 @@ export class ConversationThreadService {
             jobId,
             threadId: thread.thread_id,
             ...formatTaggedErrorForLog(
-              conversationThreadOperationFailed(
-                "summarize-thread",
-                e instanceof Error ? e.message : String(e),
-              ),
+              conversationThreadOperationFailed(e instanceof Error ? e.message : String(e)),
             ),
           });
           recordFailure(failureMessage);
@@ -2765,10 +2703,7 @@ export class ConversationThreadService {
               summarized: result.summarized,
               failed: result.failed,
               ...formatTaggedErrorForLog(
-                conversationThreadOperationFailed(
-                  "summarize-thread",
-                  e instanceof Error ? e.message : String(e),
-                ),
+                conversationThreadOperationFailed(e instanceof Error ? e.message : String(e)),
               ),
             });
             return;
@@ -2834,7 +2769,6 @@ export class ConversationThreadService {
       const summary = summarize
         ? await captureConversationThreadGeneration(
             () => summarize(generationInput),
-            "summarize-thread",
             "Summary generation failed",
           )
         : (await defaultSummarizer(generationInput)).map(
@@ -2851,9 +2785,7 @@ export class ConversationThreadService {
           if (!(error instanceof ConversationThreadSummaryParseError)) {
             if (ConversationThreadOperationFailed.is(error)) return Result.err(error);
             if (ModelResolutionFailed.is(error)) return Result.err(error);
-            return Result.err(
-              conversationThreadOperationFailed("summarize-thread", "Summary generation failed"),
-            );
+            return Result.err(conversationThreadOperationFailed("Summary generation failed"));
           }
           lastError = error;
           this.logger.warn("thread summary parse failed", {
@@ -2870,7 +2802,8 @@ export class ConversationThreadService {
     }
 
     return Result.err(
-      lastError ?? new ConversationThreadSummaryParseError("summary JSON parse failed"),
+      lastError ??
+        new ConversationThreadSummaryParseError({ message: "summary JSON parse failed" }),
     );
   }
 
@@ -2911,10 +2844,7 @@ export class ConversationThreadService {
     }
     if (!this.params.attachmentHydrator) {
       return Result.err(
-        conversationThreadOperationFailed(
-          "summarize-thread",
-          "Thread attachment hydration is unavailable",
-        ),
+        conversationThreadOperationFailed("Thread attachment hydration is unavailable"),
       );
     }
     const hydrated = await this.params.attachmentHydrator({ refs });
@@ -2937,7 +2867,6 @@ export class ConversationThreadService {
         if (!item) {
           return Result.err(
             conversationThreadOperationFailed(
-              "summarize-thread",
               `Thread attachment hydration omitted message ${message.messageId}`,
             ),
           );
@@ -2949,7 +2878,6 @@ export class ConversationThreadService {
         if (expectedHash !== actualHash) {
           return Result.err(
             conversationThreadOperationFailed(
-              "summarize-thread",
               `Thread attachments changed while summarizing message ${message.messageId}`,
             ),
           );
@@ -3000,7 +2928,6 @@ export class ConversationThreadService {
             facet: facet.facet,
             onUsage: usage.record,
           }),
-        "search-embedding",
         "Thread embedding failed",
       );
       const embeddingResult = embedded.mapError((error) => {
@@ -3020,7 +2947,6 @@ export class ConversationThreadService {
       dimensions ??= embedding.length;
       if (embedding.length !== dimensions) {
         const error = conversationThreadOperationFailed(
-          "search-embedding",
           `thread embedding dimension mismatch: expected ${dimensions}, got ${embedding.length}`,
         );
         usage.log({
@@ -3057,7 +2983,6 @@ export class ConversationThreadService {
           dimensions,
           embeddings,
         }),
-      "persist-summary-failure",
       "Thread embedding persistence failed",
     );
     const persistedResult = persisted.mapError((error) => {
@@ -3105,7 +3030,6 @@ export class ConversationThreadService {
     const captured = summarizeQueryAboutness
       ? await captureConversationThreadGeneration(
           () => summarizeQueryAboutness({ cfg: input.cfg, queries: input.queries }),
-          "capture-query-aboutness",
           "Query aboutness generation failed",
         )
       : await defaultQueryAboutnessSummarizer({ cfg: input.cfg, queries: input.queries });
@@ -3114,9 +3038,7 @@ export class ConversationThreadService {
       err: (error) => {
         const message = error instanceof Error ? error.message : String(error);
         this.logger.warn("thread query aboutness capture failed; using fallback coverage", {
-          ...formatTaggedErrorForLog(
-            conversationThreadOperationFailed("capture-query-aboutness", message),
-          ),
+          ...formatTaggedErrorForLog(conversationThreadOperationFailed(message)),
         });
         return {
           aboutness: buildFallbackQueryAboutness(input.queries),
@@ -3199,7 +3121,6 @@ export class ConversationThreadService {
         ? captureConversationThreadProviderCall(
             () =>
               adapter.embed({ text: input.query, facet: "query", onUsage: input.onEmbeddingUsage }),
-            "search-embedding",
             "Search embedding failed",
           )
         : Promise.resolve(null),
@@ -3220,7 +3141,6 @@ export class ConversationThreadService {
           this.logger.warn("thread semantic search failed; using lexical fallback", {
             ...formatTaggedErrorForLog(
               conversationThreadOperationFailed(
-                "search-embedding",
                 error instanceof Error ? error.message : String(error),
               ),
             ),

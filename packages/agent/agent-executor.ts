@@ -392,7 +392,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (this.state.streamMessage || this.state.pendingToolCalls.size > 0) {
       return Result.err(
         new AgentStateTransitionFailed({
-          operation: "replace-messages",
           message:
             "Cannot replace messages during a turn. Wait for the current model/tool step to finish.",
         }),
@@ -423,7 +422,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (this.state.streamMessage || this.state.pendingToolCalls.size > 0) {
       return Result.err(
         new AgentStateTransitionFailed({
-          operation: "append-messages",
           message:
             "Cannot append messages during a turn. Wait for the current model/tool step to finish.",
         }),
@@ -570,7 +568,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (this.pendingInterrupt) {
       return Result.err(
         new AgentStateTransitionFailed({
-          operation: "interrupt",
           message: "Interrupt already pending",
         }),
       );
@@ -578,7 +575,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (this.awaitedSteeringInterrupt) {
       return Result.err(
         new AgentStateTransitionFailed({
-          operation: "interrupt",
           message: "Queued steering interrupt already pending",
         }),
       );
@@ -603,7 +599,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (this.idleRecoveryRequest) {
       return signalAgentStateHost(
         new AgentStateTransitionFailed({
-          operation: "request-idle-recovery",
           message: "Idle recovery already pending",
         }),
       );
@@ -665,19 +660,18 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
         operation === "prompt"
           ? "Agent is already processing. Use steer() or followUp(), or waitForIdle()."
           : "Agent is already processing. Wait for completion before continuing.";
-      return Result.err(new AgentStateTransitionFailed({ operation, message }));
+      return Result.err(new AgentStateTransitionFailed({ message }));
     }
     if (operation === "continue") {
       const last = this.state.messages.at(-1);
       if (!last) {
         return Result.err(
-          new AgentStateTransitionFailed({ operation, message: "No messages to continue from" }),
+          new AgentStateTransitionFailed({ message: "No messages to continue from" }),
         );
       }
       if (last.role === "assistant") {
         return Result.err(
           new AgentStateTransitionFailed({
-            operation,
             message: "Cannot continue from assistant message",
           }),
         );
@@ -1070,7 +1064,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     ) {
       signalAgentStateHost(
         new AgentStateTransitionFailed({
-          operation: "prepare model call",
           message: `prepareModelCall selected invalid canonical suffix index ${suffixStart}`,
         }),
       );
@@ -1085,7 +1078,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (preparedLastMessage?.role === "assistant" && !hasInlineToolResult(preparedLastMessage)) {
       signalAgentStateHost(
         new AgentStateTransitionFailed({
-          operation: "prepare model view",
           message: `Prepared model view ends with an assistant message (suffixStart=${suffixStart}, canonicalMessageCount=${canonicalMessages.length})`,
         }),
       );
@@ -1110,7 +1102,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (lastMessage?.role === "assistant" && !hasInlineToolResult(lastMessage)) {
       signalAgentStateHost(
         new AgentStateTransitionFailed({
-          operation: "prepare outbound context",
           message:
             "Request preparation produced an invalid outbound context: last message is assistant.",
         }),
@@ -1660,7 +1651,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       if (snapshot.role === "system") return snapshot;
       return signalAgentStateHost(
         new AgentStateTransitionFailed({
-          operation: "snapshot execution state",
           message: "System snapshot has a different role",
         }),
       );
@@ -2123,7 +2113,6 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (this.steeringQueue.length > 0) {
       return signalAgentStateHost(
         new AgentStateTransitionFailed({
-          operation: "replacement input delivery",
           message: "Uncommitted steering could not be prepared for the next execution",
         }),
       );

@@ -90,9 +90,7 @@ describe("blob-backed tool result artifact store", () => {
     const remove = spyOn(blobs, "delete").mockResolvedValue(
       Result.err(
         new BlobDeleteFailed({
-          objectId: "test",
           failure: new BlobAdapterFailure({
-            adapter: "memory",
             kind: "io",
             operation: "delete",
             message: "delete failed",
@@ -122,9 +120,7 @@ describe("blob-backed tool result artifact store", () => {
     const remove = spyOn(blobs, "delete").mockResolvedValue(
       Result.err(
         new BlobDeleteFailed({
-          objectId: "test",
           failure: new BlobAdapterFailure({
-            adapter: "memory",
             kind: "io",
             operation: "delete",
             message: "delete failed",
@@ -359,9 +355,7 @@ describe("blob-backed tool result artifact store", () => {
           ),
           completion: read.completion.then((completed) =>
             failure === "completion"
-              ? Result.err(
-                  new BlobReadCancelled({ objectId: ref.objectId, message: "test failure" }),
-                )
+              ? Result.err(new BlobReadCancelled({ message: "test failure" }))
               : completed,
           ),
         })),
@@ -446,7 +440,6 @@ describe("blob-backed tool result artifact store", () => {
                 terminal.resolve(
                   Result.err(
                     new BlobReadCancelled({
-                      objectId: ref.objectId,
                       message: "test read cancelled",
                     }),
                   ),
@@ -578,7 +571,6 @@ describe("blob-backed tool result artifact store", () => {
               return Promise.resolve(
                 Result.err(
                   new BlobReadCancelled({
-                    objectId: ref.objectId,
                     message: "test read cancelled",
                   }),
                 ),

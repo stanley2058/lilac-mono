@@ -38,17 +38,13 @@ export async function canonicalizeLocalPathAsFarAsExists(
   let followedSymlinks = 0;
 
   while (true) {
-    const canonical = resultOutcome(
-      await captureFilesystemOperation("canonicalize path", () => fs.realpath(current)),
-    );
+    const canonical = resultOutcome(await captureFilesystemOperation(() => fs.realpath(current)));
     if (canonical.ok) return Result.ok(resolve(canonical.value, ...missingSegments));
     if (canonical.error.code !== "ENOENT" && canonical.error.code !== "ENOTDIR") {
       return Result.err(canonical.error);
     }
 
-    const stats = resultOutcome(
-      await captureFilesystemOperation("inspect canonical path segment", () => fs.lstat(current)),
-    );
+    const stats = resultOutcome(await captureFilesystemOperation(() => fs.lstat(current)));
     if (!stats.ok && stats.error.code !== "ENOENT" && stats.error.code !== "ENOTDIR") {
       return Result.err(stats.error);
     }
@@ -57,15 +53,12 @@ export async function canonicalizeLocalPathAsFarAsExists(
       if (followedSymlinks > MAX_FOLLOWED_SYMLINKS) {
         return Result.err(
           new FileSystemOperationFailed({
-            operation: "canonicalize path",
             code: "ELOOP",
             message: `ELOOP: too many symbolic links encountered, realpath '${inputPath}'`,
           }),
         );
       }
-      const target = resultOutcome(
-        await captureFilesystemOperation("read canonical path symlink", () => fs.readlink(current)),
-      );
+      const target = resultOutcome(await captureFilesystemOperation(() => fs.readlink(current)));
       if (!target.ok) return Result.err(target.error);
       current = isAbsolute(target.value)
         ? resolve(target.value)
@@ -86,19 +79,13 @@ function sha256(input: string | Uint8Array): string {
   return createHash("sha256").update(input).digest("hex");
 }
 
-async function readUtf8File(
-  operation: string,
-  path: string,
-): Promise<ResultType<string, FileSystemOperationFailed>> {
-  const bytes = await withRegularFile(operation, path, constants.O_RDONLY, (handle) =>
-    handle.readFile(),
-  );
+async function readUtf8File(path: string): Promise<ResultType<string, FileSystemOperationFailed>> {
+  const bytes = await withRegularFile(path, constants.O_RDONLY, (handle) => handle.readFile());
   return bytes.andThen((value) =>
     isUtf8(value)
       ? Result.ok(value.toString("utf8"))
       : Result.err(
           new FileSystemOperationFailed({
-            operation,
             code: "EILSEQ",
             message: `EILSEQ: not valid UTF-8 text, read '${path}'. Use bash to edit this file.`,
           }),
@@ -112,9 +99,7 @@ export const nodeFileSystemHost: FileSystemHost = {
   },
 
   canonicalizeDenyPath(resolvedPath) {
-    const canonical = captureFilesystemOperationSync("canonicalize deny path", () =>
-      realpathSync(resolvedPath),
-    );
+    const canonical = captureFilesystemOperationSync(() => realpathSync(resolvedPath));
     return canonical.match({
       ok: (canonicalPath) =>
         canonicalPath === resolvedPath ? [resolvedPath] : [resolvedPath, canonicalPath],
@@ -123,7 +108,7 @@ export const nodeFileSystemHost: FileSystemHost = {
   },
 
   realpath(path) {
-    return captureFilesystemOperation("resolve path", () => fs.realpath(path));
+    return captureFilesystemOperation(() => fs.realpath(path));
   },
 
   canonicalizeAsFarAsExists(path) {
@@ -131,7 +116,7 @@ export const nodeFileSystemHost: FileSystemHost = {
   },
 
   async stat(path) {
-    const stats = await captureFilesystemOperation("stat path", () => fs.stat(path));
+    const stats = await captureFilesystemOperation(() => fs.stat(path));
     return stats.map((value): HostStats => ({ type: fileTypeFromStats(value), size: value.size }));
   },
 
@@ -140,39 +125,32 @@ export const nodeFileSystemHost: FileSystemHost = {
   },
 
   readBytePrefix(canonicalPath, limit) {
-    return withRegularFile(
-      "read byte prefix",
-      canonicalPath,
-      constants.O_RDONLY,
-      async (handle) => {
-        const stats = await handle.stat();
-        const buffer = Buffer.alloc(Math.min(limit, stats.size));
-        let size = 0;
-        while (size < buffer.length) {
-          const read = await handle.read(buffer, size, buffer.length - size, size);
-          if (read.bytesRead === 0) break;
-          size += read.bytesRead;
-        }
-        return { bytes: buffer.subarray(0, size), totalBytes: stats.size };
-      },
-    );
+    return withRegularFile(canonicalPath, constants.O_RDONLY, async (handle) => {
+      const stats = await handle.stat();
+      const buffer = Buffer.alloc(Math.min(limit, stats.size));
+      let size = 0;
+      while (size < buffer.length) {
+        const read = await handle.read(buffer, size, buffer.length - size, size);
+        if (read.bytesRead === 0) break;
+        size += read.bytesRead;
+      }
+      return { bytes: buffer.subarray(0, size), totalBytes: stats.size };
+    });
   },
 
   readBytes(canonicalPath) {
-    return withRegularFile("read byte file", canonicalPath, constants.O_RDONLY, (handle) =>
-      handle.readFile(),
-    );
+    return withRegularFile(canonicalPath, constants.O_RDONLY, (handle) => handle.readFile());
   },
 
   readText(path) {
-    return readUtf8File("read text file", path);
+    return readUtf8File(path);
   },
 
   async hashTextFiles(paths) {
     const hashes = new Map<string, string>();
     for (const path of paths) {
       if (hashes.has(path)) continue;
-      const read = resultOutcome(await readUtf8File("read hashline grep result", path));
+      const read = resultOutcome(await readUtf8File(path));
       if (!read.ok) return Result.err(read.error);
       hashes.set(path, sha256(read.value));
     }
@@ -182,19 +160,15 @@ export const nodeFileSystemHost: FileSystemHost = {
   async writeText(path, content, options) {
     if (options.createParents) {
       const created = resultOutcome(
-        await captureFilesystemOperation("create parent directories", () =>
-          fs.mkdir(dirname(path), { recursive: true }),
-        ),
+        await captureFilesystemOperation(() => fs.mkdir(dirname(path), { recursive: true })),
       );
       if (!created.ok) return Result.err(created.error);
     }
-    return withRegularFile("write file", path, OVERWRITE_FLAGS, (handle) =>
-      handle.writeFile(content),
-    );
+    return withRegularFile(path, OVERWRITE_FLAGS, (handle) => handle.writeFile(content));
   },
 
   unlink(path) {
-    return captureFilesystemOperation("delete file", () => fs.unlink(path));
+    return captureFilesystemOperation(() => fs.unlink(path));
   },
 
   search: nodeRgBackend,

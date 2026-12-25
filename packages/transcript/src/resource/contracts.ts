@@ -129,7 +129,6 @@ export function parseResourceUri(input: string): ResultType<ResourceId, Resource
     ? Result.ok(match[1])
     : Result.err(
         new ResourceInvalidUri({
-          uri: input,
           message: "Resource URI must use the exact resource://r1_<128-bit-id> format",
         }),
       );

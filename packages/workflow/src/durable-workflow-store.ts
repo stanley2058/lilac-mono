@@ -93,7 +93,6 @@ const materializationAttemptRowSchema = z.object({
 export class DurableWorkflowSqliteDriverFailure extends TaggedError(
   "DurableWorkflowSqliteDriverFailure",
 )<{
-  readonly operation: string;
   readonly code: string;
   readonly message: string;
 }> {}
@@ -107,13 +106,11 @@ export class DurableWorkflowInvariantViolation extends TaggedError(
 export type DurableWorkflowReadError = PersistedDataError | DurableWorkflowSqliteDriverFailure;
 
 function classifyWorkflowSqliteDriverFailure(
-  operation: string,
   cause: Error,
 ): DurableWorkflowSqliteDriverFailure | undefined {
   const sqliteError = classifyBunSqliteError(cause);
   if (sqliteError === undefined) return undefined;
   return new DurableWorkflowSqliteDriverFailure({
-    operation,
     code: sqliteError.code,
     message: "Durable workflow SQLite operation failed",
   });
@@ -142,7 +139,6 @@ function subagentDescendantBindings(parentSessionId: string, throughWorkflows = 
 }
 
 function captureWorkflowRead<T>(
-  operation: string,
   read: () => ResultType<T, PersistedDataError>,
 ): ResultType<T, DurableWorkflowReadError> {
   const captured = Result.try({
@@ -153,7 +149,7 @@ function captureWorkflowRead<T>(
     const cause = preserveToolPanic(
       projectCapturedRuntimeError(captured.error, "Opaque durable workflow read failure"),
     );
-    const failure = classifyWorkflowSqliteDriverFailure(operation, cause);
+    const failure = classifyWorkflowSqliteDriverFailure(cause);
     if (failure === undefined) return adaptToolResultToHost(Result.err(cause));
     return Result.err(failure);
   }
@@ -168,29 +164,23 @@ function adaptWorkflowTransactionResultToStoreHost<T, TError extends Error>(
 
 function runWorkflowResultTransactionForStoreHost<T, TError extends Error>(
   db: Database,
-  operation: string,
   callback: () => ResultType<T, TError>,
 ): T {
-  return adaptWorkflowTransactionResultToStoreHost(runWorkflowTransaction(db, operation, callback));
+  return adaptWorkflowTransactionResultToStoreHost(runWorkflowTransaction(db, callback));
 }
 
 function runWorkflowTransaction<T, TError extends Error>(
   db: Database,
-  operation: string,
   callback: () => ResultType<T, TError>,
 ): ResultType<T, TError | DurableWorkflowSqliteDriverFailure> {
   return runBunSqliteTransaction(db, callback, (cause) =>
-    classifyWorkflowSqliteDriverFailure(operation, cause),
+    classifyWorkflowSqliteDriverFailure(cause),
   );
 }
 
-function runWorkflowTransactionForStoreHost<T>(
-  db: Database,
-  operation: string,
-  callback: () => T,
-): T {
+function runWorkflowTransactionForStoreHost<T>(db: Database, callback: () => T): T {
   return adaptWorkflowTransactionResultToStoreHost(
-    runWorkflowTransaction(db, operation, () => Result.ok(callback())),
+    runWorkflowTransaction(db, () => Result.ok(callback())),
   );
 }
 
@@ -273,7 +263,6 @@ export class WorkflowInvocationInvalid extends TaggedError("WorkflowInvocationIn
 }> {}
 
 export class WorkflowInvocationConflict extends TaggedError("WorkflowInvocationConflict")<{
-  readonly recordId: string;
   readonly message: string;
 }> {}
 
@@ -296,7 +285,6 @@ export type ApplyWorkflowSurfaceActionResult =
 export class WorkflowSurfaceActionAtomicityConflict extends TaggedError(
   "WorkflowSurfaceActionAtomicityConflict",
 )<{
-  readonly actionId: string;
   readonly stage: "consume" | "load-updated-run" | "insert-run-event" | "insert-progress-event";
   readonly message: string;
 }> {}
@@ -361,7 +349,7 @@ export class DurableWorkflowStore {
    * that has ended. Without this, the new process waits until each claim looks abandoned.
    */
   releaseClaimsOfEndedProcess(): void {
-    runWorkflowTransactionForStoreHost(this.db, "release-claims-of-ended-process", () => {
+    runWorkflowTransactionForStoreHost(this.db, () => {
       this.db.run(`UPDATE workflow_runs SET claimed_at = 0 WHERE state = 'running'`);
       this.db.run(`UPDATE workflow_waits SET claimed_at = 0 WHERE state = 'claimed'`);
       this.db.run(
@@ -429,7 +417,7 @@ export class DurableWorkflowStore {
   getWorkflowArtifact(
     artifactId: string,
   ): ResultType<WorkflowArtifactReference | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("get-workflow-artifact", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows(
         "SELECT artifact_id, blob_ref_json, created_at FROM workflow_artifacts WHERE artifact_id = ?",
       ).get(artifactId);
@@ -469,7 +457,7 @@ export class DurableWorkflowStore {
     WorkflowArtifactReference,
     DurableWorkflowReadError | DurableWorkflowInvariantViolation
   > {
-    return runWorkflowTransaction(this.db, "register-workflow-artifact", () => {
+    return runWorkflowTransaction(this.db, () => {
       this.db
         .query(
           `INSERT INTO workflow_artifacts (artifact_id, blob_ref_json, created_at)
@@ -492,7 +480,7 @@ export class DurableWorkflowStore {
   private getWorkflowArtifactPublication(
     objectId: string,
   ): ResultType<WorkflowArtifactReference | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("get-workflow-artifact-publication", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows(
         `SELECT artifact_id, blob_ref_json, created_at
          FROM workflow_artifact_publications WHERE object_id = ?`,
@@ -505,7 +493,7 @@ export class DurableWorkflowStore {
     reference: WorkflowArtifactReference,
     createdAt: number,
   ): ResultType<void, DurableWorkflowReadError | DurableWorkflowInvariantViolation> {
-    return runWorkflowTransaction(this.db, "begin-workflow-artifact-publication", () => {
+    return runWorkflowTransaction(this.db, () => {
       this.db.run(
         `INSERT INTO workflow_artifact_publications (object_id, artifact_id, blob_ref_json, created_at)
          VALUES (?, ?, ?, ?) ON CONFLICT(object_id) DO NOTHING`,
@@ -535,7 +523,7 @@ export class DurableWorkflowStore {
   listWorkflowArtifactPublications(
     limit = 100,
   ): ResultType<WorkflowArtifactReference[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-workflow-artifact-publications", () => {
+    return captureWorkflowRead(() => {
       const rows = this.persistedRows(
         `SELECT artifact_id, blob_ref_json, created_at FROM workflow_artifact_publications
          ORDER BY created_at, object_id LIMIT ?`,
@@ -551,7 +539,7 @@ export class DurableWorkflowStore {
     WorkflowArtifactReference,
     DurableWorkflowReadError | DurableWorkflowInvariantViolation
   > {
-    return runWorkflowTransaction(this.db, "complete-workflow-artifact-publication", () => {
+    return runWorkflowTransaction(this.db, () => {
       const publication = this.getWorkflowArtifactPublication(reference.blobRef.objectId).match<
         | { readonly kind: "publication"; readonly reference: WorkflowArtifactReference | null }
         | { readonly kind: "error"; readonly error: DurableWorkflowReadError }
@@ -605,7 +593,6 @@ export class DurableWorkflowStore {
   ): ResultType<void, DurableWorkflowReadError | DurableWorkflowInvariantViolation> {
     return runWorkflowTransaction(
       this.db,
-      "remove-workflow-artifact-publication",
       (): ResultType<void, DurableWorkflowReadError | DurableWorkflowInvariantViolation> => {
         const publication = this.getWorkflowArtifactPublication(reference.blobRef.objectId).match<
           | { readonly kind: "publication"; readonly reference: WorkflowArtifactReference | null }
@@ -669,7 +656,7 @@ export class DurableWorkflowStore {
   }
 
   getRevision(revisionId: string): ResultType<WorkflowRevision | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("get-revision", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows("SELECT * FROM workflow_revisions WHERE revision_id = ?").get(
         revisionId,
       );
@@ -680,7 +667,7 @@ export class DurableWorkflowStore {
   findRevisionByIdentity(
     identityInput: WorkflowRevisionIdentity,
   ): ResultType<WorkflowRevision | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("find-revision-by-identity", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows(
         `SELECT * FROM workflow_revisions WHERE
           canonical_project_id = ? AND canonical_workspace_root = ? AND scope = ? AND
@@ -737,7 +724,7 @@ export class DurableWorkflowStore {
   }
 
   getRun(runId: string): ResultType<WorkflowRun | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("get-run", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows("SELECT * FROM workflow_runs WHERE run_id = ?").get(runId);
       return row === null ? Result.ok(null) : this.decodeRow(row, decodeWorkflowRunRow);
     });
@@ -748,7 +735,7 @@ export class DurableWorkflowStore {
     canonicalProjectId?: string;
     limit?: number;
   }): ResultType<WorkflowRun[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-runs", () => {
+    return captureWorkflowRead(() => {
       const clauses: string[] = [];
       const bindings: string[] = [];
       if (options?.state) {
@@ -778,7 +765,7 @@ export class DurableWorkflowStore {
     nameQuery?: string;
     limit: number;
   }): ResultType<WorkflowRun[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-top-level-runs", () => {
+    return captureWorkflowRead(() => {
       const clauses = [
         `json_extract(completion_target_json, '$.kind') <> 'live_parent'`,
         `state IN (${options.states.map(() => "?").join(",")})`,
@@ -808,7 +795,7 @@ export class DurableWorkflowStore {
     staleBefore: number;
     limit?: number;
   }): ResultType<WorkflowRun[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-runs-with-expired-claims", () => {
+    return captureWorkflowRead(() => {
       const rows = this.persistedRows(
         `SELECT * FROM workflow_runs
          WHERE state = 'running' AND claimed_at IS NOT NULL AND claimed_at <= ?
@@ -832,7 +819,7 @@ export class DurableWorkflowStore {
     readonly limit?: number;
     readonly after?: { readonly updatedAt: number; readonly runId: string };
   }): ResultType<WorkflowRun[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-runs-needing-projection-reconciliation", () => {
+    return captureWorkflowRead(() => {
       const cursorClause = options?.after
         ? `AND (
              workflow_runs.updated_at > ?
@@ -915,7 +902,6 @@ export class DurableWorkflowStore {
           if (storedRevisionRow === null) {
             return Result.err(
               new WorkflowInvocationConflict({
-                recordId: revision.revisionId,
                 message: "Workflow revision was not persisted",
               }),
             );
@@ -926,7 +912,6 @@ export class DurableWorkflowStore {
           if (storedRevision.revisionId !== revision.revisionId) {
             return Result.err(
               new WorkflowInvocationConflict({
-                recordId: revision.revisionId,
                 message: "Workflow revision identity already belongs to another revision",
               }),
             );
@@ -935,7 +920,6 @@ export class DurableWorkflowStore {
           if (!this.createRun(run)) {
             return Result.err(
               new WorkflowInvocationConflict({
-                recordId: run.runId,
                 message: "Workflow run already exists",
               }),
             );
@@ -972,7 +956,6 @@ export class DurableWorkflowStore {
         if (receipt.fingerprint_sha256 !== idempotency.fingerprintSha256) {
           return Result.err(
             new WorkflowInvocationConflict({
-              recordId: idempotency.key,
               message: "Workflow idempotency key was reused with different invocation input",
             }),
           );
@@ -983,7 +966,6 @@ export class DurableWorkflowStore {
         if (existingRunRow === null) {
           return Result.err(
             new WorkflowInvocationConflict({
-              recordId: idempotency.key,
               message: "Workflow invocation receipt references missing durable records",
             }),
           );
@@ -997,7 +979,6 @@ export class DurableWorkflowStore {
         if (existingRevisionRow === null) {
           return Result.err(
             new WorkflowInvocationConflict({
-              recordId: idempotency.key,
               message: "Workflow invocation receipt references missing durable records",
             }),
           );
@@ -1011,7 +992,7 @@ export class DurableWorkflowStore {
           revisionCreated: false,
         });
       },
-      (cause) => classifyWorkflowSqliteDriverFailure("create-invocation", cause),
+      classifyWorkflowSqliteDriverFailure,
     );
   }
 
@@ -1025,7 +1006,7 @@ export class DurableWorkflowStore {
     offset = 0,
     options: RunListPage & { readonly throughWorkflows?: boolean } = {},
   ): ResultType<WorkflowRun[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-subagent-runs", () => {
+    return captureWorkflowRead(() => {
       const page = runPageClauses("r", options);
       const rows = this.persistedRows(
         `${SUBAGENT_DESCENDANTS_SQL} SELECT r.* FROM workflow_runs r JOIN descendants d ON d.run_id=r.run_id
@@ -1048,7 +1029,7 @@ export class DurableWorkflowStore {
     parentSessionId: string,
     runIds: readonly string[],
   ): ResultType<Map<string, SubagentFollowUp>, DurableWorkflowReadError> {
-    return captureWorkflowRead("list-subagent-follow-ups", () => {
+    return captureWorkflowRead(() => {
       if (runIds.length === 0) return Result.ok(new Map());
       const rows = this.db
         .query<
@@ -1084,7 +1065,7 @@ export class DurableWorkflowStore {
       limit: number;
     } & RunListPage,
   ): ResultType<WorkflowRun[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-runs-by-origin-user", () => {
+    return captureWorkflowRead(() => {
       if (input.userIds.length === 0) return Result.ok([]);
       const page = runPageClauses("r", input);
       const kind =
@@ -1114,7 +1095,7 @@ export class DurableWorkflowStore {
     parentRequestId: string,
     limit = 1_000,
   ): ResultType<WorkflowRun[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-active-live-parent-runs", () => {
+    return captureWorkflowRead(() => {
       const rows = this.persistedRows(
         `SELECT workflow_runs.* FROM workflow_runs
          JOIN workflow_completion_deliveries
@@ -1163,7 +1144,7 @@ export class DurableWorkflowStore {
     limit = 1_000,
     includeSynchronous = false,
   ): ResultType<WorkflowRun[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-pending-live-parent-completions", () => {
+    return captureWorkflowRead(() => {
       const rows = this.persistedRows(
         `SELECT workflow_runs.* FROM workflow_runs
          JOIN workflow_completion_deliveries
@@ -1200,7 +1181,7 @@ export class DurableWorkflowStore {
     return runWorkflowResultTransactionForStoreHost<
       OrphanedLiveParentRun[],
       DurableWorkflowReadError | DurableWorkflowInvariantViolation
-    >(this.db, "reconcile-orphaned-live-parent-runs", () => {
+    >(this.db, () => {
       const pendingRows = this.persistedRows(
         `SELECT workflow_runs.* FROM workflow_runs
            JOIN workflow_completion_deliveries
@@ -1342,28 +1323,24 @@ export class DurableWorkflowStore {
     error: string;
     now: number;
   }): number | null {
-    return runWorkflowTransactionForStoreHost(
-      this.db,
-      "record-live-parent-materialization-failure",
-      () => {
-        const updated = this.db
-          .query(
-            `UPDATE workflow_completion_deliveries
+    return runWorkflowTransactionForStoreHost(this.db, () => {
+      const updated = this.db
+        .query(
+          `UPDATE workflow_completion_deliveries
            SET materialization_attempt_count = materialization_attempt_count + 1,
                materialization_error = ?, updated_at = ?
            WHERE run_id = ? AND state = 'pending'`,
-          )
-          .run(input.error.slice(0, 2_000), input.now, input.runId);
-        if (updated.changes !== 1) return null;
-        const raw = this.db
-          .query(
-            `SELECT materialization_attempt_count
+        )
+        .run(input.error.slice(0, 2_000), input.now, input.runId);
+      if (updated.changes !== 1) return null;
+      const raw = this.db
+        .query(
+          `SELECT materialization_attempt_count
            FROM workflow_completion_deliveries WHERE run_id = ?`,
-          )
-          .get(input.runId);
-        return materializationAttemptRowSchema.parse(raw).materialization_attempt_count;
-      },
-    );
+        )
+        .get(input.runId);
+      return materializationAttemptRowSchema.parse(raw).materialization_attempt_count;
+    });
   }
 
   clearLiveParentCompletionMaterializationFailure(runId: string, now: number): boolean {
@@ -1399,7 +1376,7 @@ export class DurableWorkflowStore {
       this.ensureWorkflowArtifactReference(input.resultArtifact, input.now);
     }
     if (input.from === "paused" && input.to === "queued") {
-      return runWorkflowTransactionForStoreHost(this.db, "resume-run", () => {
+      return runWorkflowTransactionForStoreHost(this.db, () => {
         const paused = adaptToolResultToHost(this.getRun(input.runId));
         if (!paused || paused.state !== "paused") return false;
         if (!this.preparePausedOperationsForResume(input.runId, input.now)) return false;
@@ -1457,7 +1434,7 @@ export class DurableWorkflowStore {
     result: WorkflowRun["result"];
     resultArtifact: WorkflowArtifactReference | null;
   }): boolean {
-    return runWorkflowTransactionForStoreHost(this.db, "terminalize-run", () => {
+    return runWorkflowTransactionForStoreHost(this.db, () => {
       if (input.resultArtifact) {
         this.ensureWorkflowArtifactReference(input.resultArtifact, input.now);
       }
@@ -1512,7 +1489,7 @@ export class DurableWorkflowStore {
   }
 
   cancelRunAndChildren(input: { runId: string; now: number; detail: string }): WorkflowRun | null {
-    return runWorkflowTransactionForStoreHost(this.db, "cancel-run-and-children", () =>
+    return runWorkflowTransactionForStoreHost(this.db, () =>
       this.cancelRunAndChildrenInTransaction(input),
     );
   }
@@ -1522,7 +1499,7 @@ export class DurableWorkflowStore {
     now: number;
     detail: string;
   }): OrphanedLiveParentRun[] {
-    return runWorkflowTransactionForStoreHost(this.db, "cancel-live-parent-runs", () => {
+    return runWorkflowTransactionForStoreHost(this.db, () => {
       const rows = this.persistedRows(
         `SELECT workflow_runs.* FROM workflow_runs
            JOIN workflow_completion_deliveries
@@ -1591,7 +1568,7 @@ export class DurableWorkflowStore {
   }
 
   pauseRunAndChildren(input: { runId: string; now: number; detail: string }): WorkflowRun | null {
-    return runWorkflowTransactionForStoreHost(this.db, "pause-run-and-children", () => {
+    return runWorkflowTransactionForStoreHost(this.db, () => {
       const run = adaptToolResultToHost(this.getRun(input.runId));
       if (!run || !["queued", "running", "blocked"].includes(run.state)) return run;
       this.prepareOperationsForPause(input.runId, input.now, input.detail);
@@ -1728,7 +1705,7 @@ export class DurableWorkflowStore {
     runOwnerId: string;
     now: number;
   }): boolean {
-    return runWorkflowTransactionForStoreHost(this.db, "block-ambiguous-paused-operation", () => {
+    return runWorkflowTransactionForStoreHost(this.db, () => {
       const changed = this.db
         .query(
           `UPDATE workflow_operations SET state = 'blocked', error = ?,
@@ -1773,7 +1750,7 @@ export class DurableWorkflowStore {
     runOwnerId: string;
     now: number;
   }): boolean {
-    return runWorkflowTransactionForStoreHost(this.db, "block-ambiguous-terminal-operation", () => {
+    return runWorkflowTransactionForStoreHost(this.db, () => {
       const changed = this.db
         .query(
           `UPDATE workflow_operations SET state = 'blocked', error = ?,
@@ -1912,7 +1889,7 @@ export class DurableWorkflowStore {
     wait: WorkflowWait,
     ownerId: string,
   ): boolean {
-    return runWorkflowTransactionForStoreHost(this.db, "journal-operation-and-wait", () => {
+    return runWorkflowTransactionForStoreHost(this.db, () => {
       const existing = adaptToolResultToHost(
         this.getOperation(operation.runId, operation.operationId),
       );
@@ -1964,7 +1941,7 @@ export class DurableWorkflowStore {
     runId: string,
     operationId: string,
   ): ResultType<WorkflowOperation | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("get-operation", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows(
         "SELECT * FROM workflow_operations WHERE run_id = ? AND operation_id = ?",
       ).get(runId, operationId);
@@ -1975,7 +1952,7 @@ export class DurableWorkflowStore {
   getOperationByRequestId(
     requestId: string,
   ): ResultType<WorkflowOperation | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("get-operation-by-request-id", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows("SELECT * FROM workflow_operations WHERE request_id = ?").get(
         requestId,
       );
@@ -2041,7 +2018,7 @@ export class DurableWorkflowStore {
     ) {
       return null;
     }
-    return runWorkflowTransactionForStoreHost(this.db, "authorize-agent-dispatch", () => {
+    return runWorkflowTransactionForStoreHost(this.db, () => {
       const terminalReceipt = this.db
         .query(
           `SELECT 1 FROM workflow_request_terminal_receipts
@@ -2132,12 +2109,9 @@ export class DurableWorkflowStore {
     sessionId: string;
     platform: string;
   }): AuthorizedWorkflowRequest | null {
-    return runWorkflowTransactionForStoreHost(
-      this.db,
-      "authorize-workflow-request",
-      (): AuthorizedWorkflowRequest | null => {
-        const raw = this.persistedRows(
-          `SELECT * FROM workflow_request_dispatches
+    return runWorkflowTransactionForStoreHost(this.db, (): AuthorizedWorkflowRequest | null => {
+      const raw = this.persistedRows(
+        `SELECT * FROM workflow_request_dispatches
           WHERE request_id = ? AND session_id = ? AND platform = ?
              AND active = 1
             AND NOT EXISTS (
@@ -2148,35 +2122,34 @@ export class DurableWorkflowStore {
                 AND receipt.dispatch_epoch = workflow_request_dispatches.dispatch_epoch
               )
             )`,
-        ).get(input.requestId, input.sessionId, input.platform);
-        if (!raw) return null;
-        const row = adaptToolResultToHost(this.decodeRow(raw, decodeWorkflowRequestDispatchRow));
-        const run = adaptToolResultToHost(this.getRun(row.runId));
-        if (!run) return null;
-        const policy = row.policy;
-        const operation = adaptToolResultToHost(this.getOperation(row.runId, row.operationId));
-        if (
-          !operation ||
-          run.state !== "running" ||
-          operation.requestId !== input.requestId ||
-          !["dispatched", "running"].includes(operation.state) ||
-          row.dispatchEpoch !== policy.dispatchEpoch ||
-          !this.matchesWorkflowRequestPolicyIdentity({
-            policy,
-            run,
-            operation,
-          })
-        ) {
-          return null;
-        }
-        return {
-          requestId: row.requestId,
-          sessionId: row.sessionId,
-          platform: row.platform,
+      ).get(input.requestId, input.sessionId, input.platform);
+      if (!raw) return null;
+      const row = adaptToolResultToHost(this.decodeRow(raw, decodeWorkflowRequestDispatchRow));
+      const run = adaptToolResultToHost(this.getRun(row.runId));
+      if (!run) return null;
+      const policy = row.policy;
+      const operation = adaptToolResultToHost(this.getOperation(row.runId, row.operationId));
+      if (
+        !operation ||
+        run.state !== "running" ||
+        operation.requestId !== input.requestId ||
+        !["dispatched", "running"].includes(operation.state) ||
+        row.dispatchEpoch !== policy.dispatchEpoch ||
+        !this.matchesWorkflowRequestPolicyIdentity({
           policy,
-        };
-      },
-    );
+          run,
+          operation,
+        })
+      ) {
+        return null;
+      }
+      return {
+        requestId: row.requestId,
+        sessionId: row.sessionId,
+        platform: row.platform,
+        policy,
+      };
+    });
   }
 
   recordWorkflowRequestTerminal(input: {
@@ -2198,7 +2171,7 @@ export class DurableWorkflowStore {
     const changed = runWorkflowResultTransactionForStoreHost<
       boolean,
       DurableWorkflowInvariantViolation
-    >(this.db, "record-workflow-request-terminal", () => {
+    >(this.db, () => {
       if (input.resultArtifact) {
         this.ensureWorkflowArtifactReference(input.resultArtifact, input.now);
       }
@@ -2269,7 +2242,7 @@ export class DurableWorkflowStore {
   getWorkflowRequestTerminalReceipt(
     requestId: string,
   ): ResultType<WorkflowRequestTerminalReceipt | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("get-workflow-request-terminal-receipt", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows(
         "SELECT * FROM workflow_request_terminal_receipts WHERE request_id = ?",
       ).get(requestId);
@@ -2282,7 +2255,7 @@ export class DurableWorkflowStore {
   getWorkflowRequestDispatchPolicy(
     requestId: string,
   ): ResultType<WorkflowRequestPolicy | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("get-workflow-request-dispatch-policy", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows(
         "SELECT * FROM workflow_request_dispatches WHERE request_id = ?",
       ).get(requestId);
@@ -2299,7 +2272,7 @@ export class DurableWorkflowStore {
     return runWorkflowResultTransactionForStoreHost<
       WorkflowRequestDispatchHandoff,
       DurableWorkflowReadError | DurableWorkflowInvariantViolation
-    >(this.db, "get-workflow-request-dispatch-handoff", () => {
+    >(this.db, () => {
       const staleBefore = input.now - (input.staleAfterMs ?? 60_000);
       const receipt = this.persistedRows(
         "SELECT * FROM workflow_request_terminal_receipts WHERE request_id = ?",
@@ -2466,7 +2439,7 @@ export class DurableWorkflowStore {
     runId: string,
     options?: { state?: WorkflowOperationState; limit?: number; offset?: number },
   ): ResultType<WorkflowOperation[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-operations", () => {
+    return captureWorkflowRead(() => {
       const offset = Math.max(0, Math.trunc(options?.offset ?? 0));
       const rows = options?.state
         ? this.persistedRows(
@@ -2495,7 +2468,7 @@ export class DurableWorkflowStore {
     runId: string,
     limit = 5,
   ): ResultType<WorkflowOperation[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-recent-meaningful-operations", () => {
+    return captureWorkflowRead(() => {
       const rows = this.persistedRows(
         `SELECT * FROM workflow_operations
          WHERE run_id = ? AND kind IN ('agent', 'wait')
@@ -2603,23 +2576,19 @@ export class DurableWorkflowStore {
     usage?: WorkflowOperation["usage"];
     runOwnerId: string;
   }): boolean {
-    return runWorkflowTransactionForStoreHost(
-      this.db,
-      "terminalize-operation-and-expire-request",
-      () => {
-        const current = adaptToolResultToHost(this.getOperation(input.runId, input.operationId));
-        if (!current || current.state !== input.from) return false;
-        const changed = this.transitionOperation(input);
-        if (!changed) return false;
-        this.db
-          .query(
-            `UPDATE workflow_request_dispatches SET active = 0, updated_at = ?
+    return runWorkflowTransactionForStoreHost(this.db, () => {
+      const current = adaptToolResultToHost(this.getOperation(input.runId, input.operationId));
+      if (!current || current.state !== input.from) return false;
+      const changed = this.transitionOperation(input);
+      if (!changed) return false;
+      this.db
+        .query(
+          `UPDATE workflow_request_dispatches SET active = 0, updated_at = ?
            WHERE request_id = ? AND run_id = ? AND operation_id = ? AND active = 1`,
-          )
-          .run(input.now, input.requestId, input.runId, input.operationId);
-        return true;
-      },
-    );
+        )
+        .run(input.now, input.requestId, input.runId, input.operationId);
+      return true;
+    });
   }
 
   createWait(waitInput: WorkflowWait, runOwnerId: string): boolean {
@@ -2664,7 +2633,7 @@ export class DurableWorkflowStore {
     runId: string,
     operationId: string,
   ): ResultType<WorkflowWait | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("get-wait", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows(
         "SELECT * FROM workflow_waits WHERE run_id = ? AND operation_id = ?",
       ).get(runId, operationId);
@@ -2678,7 +2647,7 @@ export class DurableWorkflowStore {
     matchKind: WorkflowWait["match"]["kind"];
     limit: number;
   }): ResultType<WorkflowWait[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-waits", () => {
+    return captureWorkflowRead(() => {
       const rows = this.persistedRows(
         `SELECT * FROM workflow_waits WHERE run_id = ? AND state = ? AND match_kind = ?
          ORDER BY updated_at LIMIT ?`,
@@ -2691,7 +2660,7 @@ export class DurableWorkflowStore {
     matchKind: WorkflowWait["match"]["kind"],
     matchKey: string,
   ): ResultType<WorkflowWait[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-active-waits-by-match-key", () => {
+    return captureWorkflowRead(() => {
       const rows = this.persistedRows(
         `SELECT workflow_waits.* FROM workflow_waits
          JOIN workflow_runs ON workflow_runs.run_id = workflow_waits.run_id
@@ -2705,7 +2674,7 @@ export class DurableWorkflowStore {
   }
 
   listDueWaits(now: number): ResultType<WorkflowWait[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-due-waits", () => {
+    return captureWorkflowRead(() => {
       const rows = this.persistedRows(
         `SELECT * FROM (SELECT workflow_waits.* FROM workflow_waits
          JOIN workflow_runs ON workflow_runs.run_id = workflow_waits.run_id
@@ -2758,7 +2727,7 @@ export class DurableWorkflowStore {
     cursor: string;
     now: number;
   }): boolean {
-    return runWorkflowTransactionForStoreHost(this.db, "advance-wait-resolver-checkpoint", () => {
+    return runWorkflowTransactionForStoreHost(this.db, () => {
       const lease = this.db
         .query<{ owner_id: string }, []>(
           "SELECT owner_id FROM workflow_wait_resolver_lease WHERE singleton = 1",
@@ -2812,7 +2781,7 @@ export class DurableWorkflowStore {
     now: number;
     retryBefore: number;
   }): { barrierId: string; processed: boolean; shouldPublish: boolean } | null {
-    return runWorkflowTransactionForStoreHost(this.db, "prepare-wait-expiry-barrier", () => {
+    return runWorkflowTransactionForStoreHost(this.db, () => {
       const row = this.db
         .query<
           {
@@ -2933,7 +2902,7 @@ export class DurableWorkflowStore {
     result: WorkflowWait["result"];
     now: number;
   }): WorkflowWait | null {
-    const resolved = runWorkflowTransactionForStoreHost(this.db, "resolve-reply-wait", () => {
+    const resolved = runWorkflowTransactionForStoreHost(this.db, () => {
       const wait = adaptToolResultToHost(this.getWait(input.runId, input.operationId));
       const run = adaptToolResultToHost(this.getRun(input.runId));
       if (
@@ -3045,7 +3014,7 @@ export class DurableWorkflowStore {
     messageId: string;
     now: number;
   }): { runId: string; operationId: string } | null {
-    return runWorkflowTransactionForStoreHost(this.db, "get-adapter-event-suppression", () => {
+    return runWorkflowTransactionForStoreHost(this.db, () => {
       this.db.run("DELETE FROM workflow_adapter_event_suppressions WHERE expires_at <= ?", [
         input.now,
       ]);
@@ -3102,7 +3071,7 @@ export class DurableWorkflowStore {
     return runWorkflowResultTransactionForStoreHost<
       { trigger: WorkflowTrigger; created: boolean },
       DurableWorkflowReadError | DurableWorkflowInvariantViolation
-    >(this.db, "create-trigger-invocation", () => {
+    >(this.db, () => {
       const receipt = this.db
         .query<{ trigger_id: string; fingerprint_sha256: string }, [string]>(
           `SELECT trigger_id, fingerprint_sha256 FROM workflow_trigger_invocation_receipts
@@ -3154,7 +3123,7 @@ export class DurableWorkflowStore {
   }
 
   getTrigger(triggerId: string): ResultType<WorkflowTrigger | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("get-trigger", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows("SELECT * FROM workflow_triggers WHERE trigger_id = ?").get(
         triggerId,
       );
@@ -3165,7 +3134,7 @@ export class DurableWorkflowStore {
   getTriggerByLastRunId(
     runId: string,
   ): ResultType<WorkflowTrigger | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("get-trigger-by-last-run-id", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows(
         "SELECT * FROM workflow_triggers WHERE last_run_id = ? ORDER BY updated_at DESC LIMIT 1",
       ).get(runId);
@@ -3180,7 +3149,7 @@ export class DurableWorkflowStore {
     canonicalProjectId?: string;
     limit?: number;
   }): ResultType<WorkflowTrigger[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-triggers", () => {
+    return captureWorkflowRead(() => {
       const clauses: string[] = [];
       const bindings: Array<string | number> = [];
       if (options?.state) {
@@ -3284,7 +3253,7 @@ export class DurableWorkflowStore {
       | { status: "skipped"; reason: "overlap" | "capacity"; trigger: WorkflowTrigger }
       | null,
       DurableWorkflowReadError | DurableWorkflowInvariantViolation
-    >(this.db, "fire-claimed-trigger", () => {
+    >(this.db, () => {
       type FireClaimedTriggerResult =
         | { status: "fired"; trigger: WorkflowTrigger; run: WorkflowRun }
         | { status: "skipped"; reason: "overlap" | "capacity"; trigger: WorkflowTrigger }
@@ -3465,14 +3434,10 @@ export class DurableWorkflowStore {
   }
 
   commitSurfaceBindingWithActionRevocation(binding: WorkflowSurfaceBinding, now: number): void {
-    runWorkflowTransactionForStoreHost(
-      this.db,
-      "commit-surface-binding-with-action-revocation",
-      () => {
-        this.upsertSurfaceBinding(binding);
-        this.expireActiveSurfaceActions(binding.runId, now);
-      },
-    );
+    runWorkflowTransactionForStoreHost(this.db, () => {
+      this.upsertSurfaceBinding(binding);
+      this.expireActiveSurfaceActions(binding.runId, now);
+    });
   }
 
   commitSurfaceProjection(input: {
@@ -3480,7 +3445,7 @@ export class DurableWorkflowStore {
     actionIds: readonly string[];
   }): void {
     const binding = input.binding;
-    runWorkflowTransactionForStoreHost(this.db, "commit-surface-projection", () => {
+    runWorkflowTransactionForStoreHost(this.db, () => {
       this.upsertSurfaceBinding(binding);
       if (binding.messageRef) this.bindSurfaceActions(input.actionIds, binding.messageRef);
     });
@@ -3489,7 +3454,7 @@ export class DurableWorkflowStore {
   getSurfaceBinding(
     runId: string,
   ): ResultType<WorkflowSurfaceBinding | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("get-surface-binding", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows(
         "SELECT * FROM workflow_surface_bindings WHERE run_id = ?",
       ).get(runId);
@@ -3501,7 +3466,7 @@ export class DurableWorkflowStore {
     dueBefore?: number;
     limit?: number;
   }): ResultType<WorkflowSurfaceBinding[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-surface-bindings", () => {
+    return captureWorkflowRead(() => {
       const due =
         options?.dueBefore === undefined
           ? { where: "", bindings: [] }
@@ -3548,7 +3513,7 @@ export class DurableWorkflowStore {
   getSurfaceActionByTokenSha256(
     tokenSha256: string,
   ): ResultType<WorkflowSurfaceAction | null, DurableWorkflowReadError> {
-    return captureWorkflowRead("get-surface-action-by-token", () => {
+    return captureWorkflowRead(() => {
       const row = this.persistedRows(
         "SELECT * FROM workflow_surface_actions WHERE token_sha256 = ?",
       ).get(tokenSha256);
@@ -3561,7 +3526,7 @@ export class DurableWorkflowStore {
     messageRef: NonNullable<WorkflowSurfaceAction["expectedMessageRef"]>,
   ): void {
     if (actionIds.length === 0) return;
-    runWorkflowTransactionForStoreHost(this.db, "bind-surface-actions", () => {
+    runWorkflowTransactionForStoreHost(this.db, () => {
       for (const actionId of actionIds) {
         this.db.run(
           `UPDATE workflow_surface_actions SET expected_message_ref_json = ?
@@ -3729,7 +3694,6 @@ export class DurableWorkflowStore {
         if (consumed.changes !== 1) {
           return Result.err(
             new WorkflowSurfaceActionAtomicityConflict({
-              actionId: action.actionId,
               stage: "consume",
               message: "Workflow surface action consumption conflicted after its state change",
             }),
@@ -3741,7 +3705,6 @@ export class DurableWorkflowStore {
         if (updatedRunRow === null) {
           return Result.err(
             new WorkflowSurfaceActionAtomicityConflict({
-              actionId: action.actionId,
               stage: "load-updated-run",
               message: "Workflow run disappeared after its surface action state change",
             }),
@@ -3770,7 +3733,6 @@ export class DurableWorkflowStore {
         if (!runEventInserted) {
           return Result.err(
             new WorkflowSurfaceActionAtomicityConflict({
-              actionId: action.actionId,
               stage: "insert-run-event",
               message: "Workflow run-change outbox identity already exists",
             }),
@@ -3792,7 +3754,6 @@ export class DurableWorkflowStore {
         if (!progressEventInserted) {
           return Result.err(
             new WorkflowSurfaceActionAtomicityConflict({
-              actionId: action.actionId,
               stage: "insert-progress-event",
               message: "Workflow progress outbox identity already exists",
             }),
@@ -3804,7 +3765,7 @@ export class DurableWorkflowStore {
           runIds: [run.runId],
         });
       },
-      (cause) => classifyWorkflowSqliteDriverFailure("apply-surface-action", cause),
+      classifyWorkflowSqliteDriverFailure,
     );
   }
 
@@ -3840,7 +3801,7 @@ export class DurableWorkflowStore {
     now: number,
     limit = 100,
   ): ResultType<WorkflowActionOutboxEntry[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-pending-action-outbox-events", () => {
+    return captureWorkflowRead(() => {
       const rows = this.persistedRows(
         `SELECT * FROM workflow_action_outbox
          WHERE published_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
@@ -3874,7 +3835,7 @@ export class DurableWorkflowStore {
   listPendingActionOutboxProjections(
     limit = 100,
   ): ResultType<WorkflowActionOutboxEntry[], DurableWorkflowReadError> {
-    return captureWorkflowRead("list-pending-action-outbox-projections", () => {
+    return captureWorkflowRead(() => {
       const rows = this.persistedRows(
         `SELECT * FROM workflow_action_outbox
          WHERE event_type = 'evt.workflow.progress.requested' AND projected_at IS NULL

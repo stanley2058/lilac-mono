@@ -76,7 +76,6 @@ export function createDurableCoreRequestBus(input: {
             new EventPublishTransportFailed({
               cause,
               eventType: type,
-              topic: "cmd.request",
               message: "Durable cmd.request preparation or publication failed",
             }),
           ),
@@ -90,7 +89,6 @@ export function createDurableCoreRequestBus(input: {
               new EventPublishTransportFailed({
                 cause: outcome.publicationError,
                 eventType: type,
-                topic: "cmd.request",
                 message:
                   outcome.status === "ambiguous"
                     ? "Durable cmd.request publication outcome is ambiguous"

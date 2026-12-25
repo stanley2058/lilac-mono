@@ -156,7 +156,6 @@ export function canonicalizeCoreLineageAtomV2(value: CoreLineageAtomV2): string 
 }
 
 export class CoreLineageDigestInputInvalid extends TaggedError("CoreLineageDigestInputInvalid")<{
-  readonly field: "previousDigest" | "atomIndex";
   readonly message: string;
 }> {}
 
@@ -187,7 +186,6 @@ export function extendCoreLineagePrefixDigestV2(
   if (!SHA256_HEX_PATTERN.test(previousDigest)) {
     return Result.err(
       new CoreLineageDigestInputInvalid({
-        field: "previousDigest",
         message: "previousDigest must be a lowercase SHA-256 digest",
       }),
     );
@@ -195,7 +193,6 @@ export function extendCoreLineagePrefixDigestV2(
   if (!Number.isSafeInteger(atomIndex) || atomIndex < 1) {
     return Result.err(
       new CoreLineageDigestInputInvalid({
-        field: "atomIndex",
         message: "atomIndex must be a positive safe integer",
       }),
     );

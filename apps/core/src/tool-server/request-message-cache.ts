@@ -27,19 +27,16 @@ export function projectCachedRequestMessageLineage(
 export class RequestMessageCacheRequestIdMissing extends TaggedError(
   "RequestMessageCacheRequestIdMissing",
 )<{
-  readonly messageType: string;
   readonly message: string;
 }> {}
 
 export class RequestIdentitySourceMissing extends TaggedError("RequestIdentitySourceMissing")<{
-  readonly requestId: string;
   readonly message: string;
 }> {}
 
 export class RequestIdentityAliasTargetOccupied extends TaggedError(
   "RequestIdentityAliasTargetOccupied",
 )<{
-  readonly requestId: string;
   readonly message: string;
 }> {}
 
@@ -180,7 +177,6 @@ export function createRequestMessageCache(
     if (!requestId) {
       return Result.err(
         new RequestMessageCacheRequestIdMissing({
-          messageType: msg.type,
           message: "cmd.request.message missing headers.request_id",
         }),
       );
@@ -195,7 +191,6 @@ export function createRequestMessageCache(
     ) {
       return Result.err(
         new AuthenticatedRequestIdentityConflict({
-          messageType: msg.type,
           message: "trusted request projection conflicts with the decoded request route",
         }),
       );
@@ -237,7 +232,7 @@ export function createRequestMessageCache(
         existing.projection.requestClient === trustedProjection.requestClient &&
         existing.projection.sessionId === trustedProjection.sessionId;
       if (trustedDelegatedUpgrade) return updateExisting(trustedProjection);
-      const latched = latchAuthenticatedRequest(existing.projection, projection, msg.type);
+      const latched = latchAuthenticatedRequest(existing.projection, projection);
       if (latched.isErr()) return Result.err(latched.error);
       const nextProjection = latched.value;
       return updateExisting(nextProjection);
@@ -272,7 +267,6 @@ export function createRequestMessageCache(
       if (!entry) {
         return Result.err(
           new RequestIdentitySourceMissing({
-            requestId,
             message: "request cache owner source is not active",
           }),
         );
@@ -286,7 +280,6 @@ export function createRequestMessageCache(
       if (!source) {
         return Result.err(
           new RequestIdentitySourceMissing({
-            requestId: input.sourceRequestId,
             message: "request cache alias source is not active",
           }),
         );
@@ -304,7 +297,6 @@ export function createRequestMessageCache(
       if (entries.has(input.aliasRequestId)) {
         return Result.err(
           new RequestIdentityAliasTargetOccupied({
-            requestId: input.aliasRequestId,
             message: "request cache alias target is already occupied",
           }),
         );
@@ -371,7 +363,6 @@ export function createRequestMessageCache(
       if (!isAuthenticatedRequestProjectionSemanticallyValid(projection)) {
         return Result.err(
           new AuthenticatedRequestProjectionInvalid({
-            messageType: "request-cache-alias",
             message: "request cache alias projection is semantically invalid",
           }),
         );

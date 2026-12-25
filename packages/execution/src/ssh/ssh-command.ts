@@ -17,20 +17,15 @@ const logger = createLogger({ module: "ssh-command" });
 let sshControlDirectory: Promise<string> | undefined;
 
 export class SshProcessSignalError extends TaggedError("SshProcessSignalError")<{
-  readonly target: "group" | "process";
-  readonly pid: number;
-  readonly signal: "SIGTERM" | "SIGKILL";
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
 export class SshProcessCleanupError extends TaggedError("SshProcessCleanupError")<{
-  readonly failures: readonly SshProcessSignalError[];
   readonly message: string;
 }> {}
 
 export class SshCommandError extends TaggedError("SshCommandError")<{
-  readonly operation: "spawn" | "read_output" | "wait_exit";
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -97,9 +92,6 @@ function signalSshProcess(
     fallback: `Opaque SSH ${target} signal failure`,
     mapError: (cause) =>
       new SshProcessSignalError({
-        target,
-        pid,
-        signal,
         cause,
         message: `Failed to signal SSH ${target}`,
       }),
@@ -118,7 +110,6 @@ export function killProcessGroupBestEffort(
   if (failures.length === 0) return Result.ok();
   return Result.err(
     new SshProcessCleanupError({
-      failures,
       message: `Failed to fully signal SSH process group with ${signal}`,
     }),
   );
@@ -148,8 +139,7 @@ function spawnSshCommand(
         env: buildSshChildEnv(),
       }),
     fallback: "Opaque SSH spawn failure",
-    mapError: (cause) =>
-      new SshCommandError({ operation: "spawn", cause, message: "Failed to start ssh" }),
+    mapError: (cause) => new SshCommandError({ cause, message: "Failed to start ssh" }),
   });
 }
 
@@ -159,7 +149,6 @@ function cancelOutputReader(reader: ReadableStreamDefaultReader<Uint8Array>): vo
     fallback: "Opaque SSH output cancellation failure",
     mapError: (cause) =>
       new SshCommandError({
-        operation: "read_output",
         cause,
         message: "Failed to cancel ssh output",
       }),
@@ -201,7 +190,6 @@ function readCommandOutput(
     fallback: "Opaque SSH output read failure",
     mapError: (cause) =>
       new SshCommandError({
-        operation: "read_output",
         cause,
         message: "Failed to read ssh output",
       }),
@@ -214,8 +202,7 @@ export function waitForCommandExit(
   return captureToolPromise({
     run: () => exit,
     fallback: "Opaque SSH exit wait failure",
-    mapError: (cause) =>
-      new SshCommandError({ operation: "wait_exit", cause, message: "Failed to wait for ssh" }),
+    mapError: (cause) => new SshCommandError({ cause, message: "Failed to wait for ssh" }),
   });
 }
 

@@ -314,7 +314,6 @@ describe("durable request delivery", () => {
           expect(active.has(id)).toBe(true);
           return Result.err(
             new RequestDeliveryAdmissionRejected({
-              requestDeliveryId: id,
               disposition: "park",
               code: "test-park",
               message: "Admission unavailable",
@@ -348,7 +347,6 @@ describe("durable request delivery", () => {
     const load = spyOn(store, "load").mockReturnValue(
       Result.err(
         new RequestDeliverySqliteFailure({
-          operation: "load",
           code: "SQLITE_BUSY",
           message: "Database busy",
         }),
@@ -963,8 +961,6 @@ describe("durable request delivery", () => {
           completion: Promise.resolve(
             Result.err(
               new BlobIntegrityFailure({
-                objectId: reference.objectId,
-                reason: "sha256-mismatch",
                 message: "Controlled corrupt request blob",
               }),
             ),
@@ -1011,12 +1007,10 @@ describe("durable request delivery", () => {
     });
     let observedTimeout = 0;
     const blobPort: Pick<BlobStore, "resolve" | "open" | "delete"> = {
-      async resolve(target, options) {
+      async resolve(_target, options) {
         observedTimeout = options.timeoutMs;
         return Result.err(
           new BlobResolveTimeout({
-            objectId: target.objectId,
-            timeoutMs: options.timeoutMs,
             message: "controlled timeout",
           }),
         );
@@ -1083,7 +1077,6 @@ describe("durable request delivery", () => {
         resolve: async () =>
           Result.err(
             new BlobUploadFailed({
-              objectId: handle.objectId,
               reason: "expected_byte_length",
               message: "controlled upload failure",
             }),

@@ -86,17 +86,13 @@ function isPathWithin(candidatePath: string, parentDir: string): boolean {
 }
 
 async function pathExists(candidatePath: string): Promise<boolean> {
-  const checked = await captureFilesystemOperation("inspect instruction path", () =>
-    stat(candidatePath),
-  );
+  const checked = await captureFilesystemOperation(() => stat(candidatePath));
   return checked.match({ ok: () => true, err: () => false });
 }
 
 async function canonicalPath(candidatePath: string): Promise<string> {
   const absolute = path.resolve(expandTilde(candidatePath));
-  const canonicalized = await captureFilesystemOperation("canonicalize instruction path", () =>
-    realpath(absolute),
-  );
+  const canonicalized = await captureFilesystemOperation(() => realpath(absolute));
   return canonicalized.match({ ok: (value) => value, err: () => absolute });
 }
 
@@ -122,9 +118,7 @@ async function findGitRoot(startDirectory: string): Promise<string | null> {
 }
 
 async function readInstructionFile(filePath: string): Promise<string | null> {
-  const read = await captureFilesystemOperation("read instruction file", () =>
-    readFile(filePath, "utf8"),
-  );
+  const read = await captureFilesystemOperation(() => readFile(filePath, "utf8"));
   return read.match({
     err: () => null,
     ok: (value) => {

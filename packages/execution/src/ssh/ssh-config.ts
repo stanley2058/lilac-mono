@@ -36,13 +36,10 @@ export class SshConfigReadError extends TaggedError("SshConfigReadError")<{
 }> {}
 
 export class SshHostsMissingError extends TaggedError("SshHostsMissingError")<{
-  readonly configPath: string;
   readonly message: string;
 }> {}
 
 export class SshHostUnknownError extends TaggedError("SshHostUnknownError")<{
-  readonly configPath: string;
-  readonly host: string;
   readonly message: string;
 }> {}
 
@@ -146,7 +143,6 @@ export async function requireConfiguredSshHostResult(
     if (value.hosts.length === 0) {
       return Result.err(
         new SshHostsMissingError({
-          configPath: value.configPath,
           message: `No SSH hosts are configured. Add host aliases to ${value.configPath} (and ensure known_hosts + keys are configured), then retry.`,
         }),
       );
@@ -155,8 +151,6 @@ export async function requireConfiguredSshHostResult(
     if (!value.hosts.includes(host)) {
       return Result.err(
         new SshHostUnknownError({
-          configPath: value.configPath,
-          host,
           message: `Unknown SSH host alias '${host}'. Add a Host entry to ${value.configPath} or use ssh.hosts to see configured aliases.`,
         }),
       );

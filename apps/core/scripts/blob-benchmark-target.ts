@@ -39,17 +39,14 @@ export type LoadedBlobBenchmarkTarget = {
 };
 
 export class BlobBenchmarkConfigReadFailed extends TaggedError("BlobBenchmarkConfigReadFailed")<{
-  readonly configPath: string;
   readonly message: string;
 }> {}
 
 export class BlobBenchmarkConfigInvalid extends TaggedError("BlobBenchmarkConfigInvalid")<{
-  readonly configPath: string;
   readonly message: string;
 }> {}
 
 export class BlobBenchmarkCredentialMissing extends TaggedError("BlobBenchmarkCredentialMissing")<{
-  readonly environmentVariable: string;
   readonly message: string;
 }> {}
 
@@ -63,8 +60,8 @@ type CapturedConfigReadFailure =
   | { readonly kind: "ordinary" };
 type ConfigReadFailureSettlement = () => CapturedConfigReadFailure;
 
-function configInvalid(configPath: string, message: string): BlobBenchmarkConfigInvalid {
-  return new BlobBenchmarkConfigInvalid({ configPath, message });
+function configInvalid(message: string): BlobBenchmarkConfigInvalid {
+  return new BlobBenchmarkConfigInvalid({ message });
 }
 
 function captureConfigReadFailure(cause: unknown): ConfigReadFailureSettlement {
@@ -89,7 +86,6 @@ function requiredEnvironmentValue(
   if (value !== undefined && value.length > 0) return Result.ok(value);
   return Result.err(
     new BlobBenchmarkCredentialMissing({
-      environmentVariable: name,
       message: `Blob storage credential environment variable ${name} is not set`,
     }),
   );
@@ -142,7 +138,6 @@ export async function loadBlobBenchmarkTargetConfig(input: {
       if (failure.kind === "panic") preserveToolPanic(failure.panic);
       return Result.err(
         new BlobBenchmarkConfigReadFailed({
-          configPath: input.configPath,
           message: `Failed to read Core config from ${input.configPath}`,
         }),
       );
@@ -153,7 +148,7 @@ export async function loadBlobBenchmarkTargetConfig(input: {
     .andThen((text) =>
       decodeCoreConfigYaml(text)
         .andThen(decodeCoreConfig)
-        .mapError((error) => configInvalid(input.configPath, error.message)),
+        .mapError((error) => configInvalid(error.message)),
     )
     .andThen((coreConfig) =>
       resolveBlobBenchmarkTarget(coreConfig, input.dataDir).map((target) => ({

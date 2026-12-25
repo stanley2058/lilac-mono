@@ -395,10 +395,8 @@ describe("authenticated request projection", () => {
     );
     if (!restricted || !verified) throw new Error("Expected projections");
 
-    expect(latchAuthenticatedRequest(restricted, verified, "cmd.request.message").status).toBe(
-      "error",
-    );
-    const retained = latchAuthenticatedRequest(verified, restricted, "cmd.request.message");
+    expect(latchAuthenticatedRequest(restricted, verified).status).toBe("error");
+    const retained = latchAuthenticatedRequest(verified, restricted);
     expect(retained.status).toBe("ok");
     if (retained.status === "error") throw retained.error;
     expect(retained.value).toBe(verified);

@@ -37,8 +37,6 @@ import type { JobStoreError, ReserveJobInput, SqliteJobStore } from "./job-store
 const logger = createLogger({ module: "background-jobs" });
 
 export class JobCapacityExceeded extends TaggedError("JobCapacityExceeded")<{
-  readonly scope: "session" | "global";
-  readonly limit: number;
   readonly message: string;
 }> {}
 
@@ -426,8 +424,6 @@ export class JobService {
       const scope = reserved.kind === "session-capacity" ? "session" : "global";
       return Result.err(
         new JobCapacityExceeded({
-          scope,
-          limit: reserved.limit,
           message: `The ${scope} limit of ${reserved.limit} running jobs is reached. Stop a job or wait for one to finish.`,
         }),
       );

@@ -34,7 +34,6 @@ export class ResourceOriginAdapterRegistry {
     return Promise.resolve(
       Result.err(
         new ResourceOriginUnavailable({
-          uri: `resource://${input.record.resourceId}`,
           retryable: false,
           message: "No origin adapter is registered for this resource",
         }),

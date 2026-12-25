@@ -128,7 +128,6 @@ describe("Claude lifecycle logging", () => {
     const failure = new EventPublishTransportFailed({
       cause,
       eventType: "evt.request.lifecycle.changed",
-      topic: "evt.request",
       message: `publish failed token=${secret}`,
     });
     const chunks: string[] = [];
@@ -1431,7 +1430,6 @@ describe("selectPersistedTranscriptMessages", () => {
 describe("bus agent runner delivery policy", () => {
   it("dead-letters missing required request headers", () => {
     const error = new BusAgentRunnerRequestHeadersInvalid({
-      missing: ["session_id"],
       message: "missing session id",
     });
 
@@ -1440,7 +1438,6 @@ describe("bus agent runner delivery policy", () => {
 
   it("dead-letters a redelivered queue attempt with a conflicting route", () => {
     const error = new BusAgentRunnerQueueAttemptRouteInvalid({
-      eventId: "pel-route-mismatch",
       message: "route mismatch",
     });
     expect(busAgentRunnerDeliveryDisposition(error)).toBe("dead-letter");

@@ -1922,9 +1922,7 @@ describe("SqliteTranscriptStore", () => {
             delete: async () =>
               Result.err(
                 new BlobDeleteFailed({
-                  objectId: blob.objectId,
                   failure: new BlobAdapterFailure({
-                    adapter: "memory",
                     kind: "io",
                     operation: "delete",
                     message: "physical deletion failed after fencing",

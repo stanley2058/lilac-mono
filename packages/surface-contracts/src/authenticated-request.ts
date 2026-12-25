@@ -72,14 +72,12 @@ export type AuthenticatedRequestProjectionFor<P extends RegisteredSurfacePlatfor
 export class AuthenticatedRequestProjectionInvalid extends TaggedError(
   "AuthenticatedRequestProjectionInvalid",
 )<{
-  readonly messageType: string;
   readonly message: string;
 }> {}
 
 export class AuthenticatedRequestIdentityConflict extends TaggedError(
   "AuthenticatedRequestIdentityConflict",
 )<{
-  readonly messageType: string;
   readonly message: string;
 }> {}
 
@@ -162,10 +160,9 @@ type RequestRoute =
     };
 
 function invalidProjection(
-  messageType: string,
   message: string,
 ): ResultType<never, AuthenticatedRequestProjectionInvalid> {
-  return Result.err(new AuthenticatedRequestProjectionInvalid({ messageType, message }));
+  return Result.err(new AuthenticatedRequestProjectionInvalid({ message }));
 }
 
 function metadataPresence(kind: AuthenticationMetadataKind): AuthenticationMetadataPresence {
@@ -220,16 +217,12 @@ function validateSurfaceClaims(
   platform: RegisteredSurfacePlatform,
   sessionId: string,
   raw: RequestRaw,
-  messageType: string,
 ): ResultType<void, AuthenticatedRequestProjectionInvalid> {
   const actor = raw.authenticatedActor;
   const origin = raw.authenticatedOrigin;
   const channelId = getBuiltinSurfaceProtocol(platform).refs.createSessionRef(sessionId).channelId;
   if (actor && actor.platform !== platform) {
-    return invalidProjection(
-      messageType,
-      "authenticated actor platform does not match request headers",
-    );
+    return invalidProjection("authenticated actor platform does not match request headers");
   }
   if (
     origin &&
@@ -237,13 +230,10 @@ function validateSurfaceClaims(
       origin.messageRef.platform !== platform ||
       origin.messageRef.channelId !== channelId)
   ) {
-    return invalidProjection(
-      messageType,
-      "authenticated origin does not match request headers and session",
-    );
+    return invalidProjection("authenticated origin does not match request headers and session");
   }
   if (actor && origin && actor.userId !== origin.userId) {
-    return invalidProjection(messageType, "authenticated actor and origin user IDs conflict");
+    return invalidProjection("authenticated actor and origin user IDs conflict");
   }
   return Result.ok(undefined);
 }
@@ -267,7 +257,7 @@ function projectRegisteredRequest<P extends RegisteredSurfacePlatform>(
   raw: RequestRaw,
   messageType: string,
 ): ResultType<AuthenticatedRequestProjection, AuthenticatedRequestProjectionInvalid> {
-  const claims = validateSurfaceClaims(protocol.platform, route.sessionId, raw, messageType);
+  const claims = validateSurfaceClaims(protocol.platform, route.sessionId, raw);
   if (claims.isErr()) return Result.err(claims.error);
   const actor = raw.authenticatedActor;
   const origin = raw.authenticatedOrigin;
@@ -287,16 +277,10 @@ function projectRegisteredRequest<P extends RegisteredSurfacePlatform>(
   } satisfies CorrelatedSurfaceRequestMetadata<P>;
   const sessionRef = protocol.refs.createSessionRef(route.sessionId);
   if (raw.github && !protocol.requestProjection?.acceptsGithubMetadata) {
-    return invalidProjection(
-      messageType,
-      "GitHub trigger metadata does not match the request platform",
-    );
+    return invalidProjection("GitHub trigger metadata does not match the request platform");
   }
   if (raw.native && !protocol.requestProjection?.acceptsNativeMetadata) {
-    return invalidProjection(
-      messageType,
-      "Native request metadata does not match the request platform",
-    );
+    return invalidProjection("Native request metadata does not match the request platform");
   }
   const projectedProtocolMetadata: ResultType<
     SurfaceProtocolRequestMetadata | undefined,
@@ -307,7 +291,7 @@ function projectRegisteredRequest<P extends RegisteredSurfacePlatform>(
       sessionRef,
       common,
       messageType,
-      invalidProjection: (message) => invalidProjection(messageType, message),
+      invalidProjection: (message) => invalidProjection(message),
     }) ?? Result.ok(undefined);
   if (projectedProtocolMetadata.isErr()) return Result.err(projectedProtocolMetadata.error);
   const protocolMetadata = projectedProtocolMetadata.value;
@@ -518,13 +502,11 @@ export function isPersistedRecoveryAuthenticatedRequestProjectionSemanticallyVal
 
 function requireSemanticallyValidProjection(
   projected: ResultType<AuthenticatedRequestProjection, AuthenticatedRequestProjectionInvalid>,
-  messageType: string,
 ): ResultType<AuthenticatedRequestProjection, AuthenticatedRequestProjectionInvalid> {
   return projected.andThen((projection) =>
     isAuthenticatedRequestProjectionSemanticallyValid(projection)
       ? Result.ok(projection)
       : invalidProjection(
-          messageType,
           "cmd.request.message authentication projection is semantically inconsistent",
         ),
   );
@@ -544,29 +526,21 @@ export function projectAuthenticatedRequest(
   if (route.kind === "uncorrelated") {
     if (!metadataClaimed) return Result.ok(undefined);
     return invalidProjection(
-      message.type,
       "cmd.request.message authentication metadata requires correlated surface headers",
     );
   }
   if (route.kind === "unregistered") {
     if (metadataClaimed) {
       return invalidProjection(
-        message.type,
         "surface authentication metadata requires a registered request platform",
       );
     }
-    return requireSemanticallyValidProjection(
-      Result.ok(projectUnregisteredRequest(route)),
-      message.type,
-    );
+    return requireSemanticallyValidProjection(Result.ok(projectUnregisteredRequest(route)));
   }
 
   const decoded = requestRawSchema.safeParse(raw);
   if (!decoded.success && metadataClaimed) {
-    return invalidProjection(
-      message.type,
-      "cmd.request.message contains invalid authentication metadata",
-    );
+    return invalidProjection("cmd.request.message contains invalid authentication metadata");
   }
   const metadata = decoded.success ? decoded.data : {};
   if (
@@ -574,22 +548,17 @@ export function projectAuthenticatedRequest(
     (metadata.native.requestId !== route.requestId ||
       metadata.native.requestDeliveryId !== message.data.requestDeliveryId)
   ) {
-    return invalidProjection(
-      message.type,
-      "Native delivery identity does not match request headers and data",
-    );
+    return invalidProjection("Native delivery identity does not match request headers and data");
   }
 
   const protocol = getBuiltinSurfaceProtocol(route.requestClient);
   if (!protocol) {
     return invalidProjection(
-      message.type,
       "surface authentication metadata requires a registered request platform",
     );
   }
   return requireSemanticallyValidProjection(
     projectRegisteredRequest(route, protocol, metadata, message.type),
-    message.type,
   );
 }
 
@@ -661,13 +630,11 @@ function latchConflictReason(
 export function latchAuthenticatedRequest(
   previous: AuthenticatedRequestProjection | undefined,
   next: AuthenticatedRequestProjection,
-  messageType: string,
 ): ResultType<AuthenticatedRequestProjection, AuthenticatedRequestIdentityConflict> {
   if (!previous) return Result.ok(next);
   if (latchConflictReason(previous, next)) {
     return Result.err(
       new AuthenticatedRequestIdentityConflict({
-        messageType,
         message: "request follow-up conflicts with its first accepted authentication state",
       }),
     );

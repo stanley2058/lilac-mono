@@ -78,7 +78,6 @@ const TOOL_SERVER_BACKEND_URL = process.env.TOOL_SERVER_BACKEND_URL || "http://l
 const logger = createLogger({ module: "restricted-bash" });
 
 class RestrictedBashOperationError extends TaggedError("RestrictedBashOperationError")<{
-  readonly operation: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -103,7 +102,6 @@ async function captureRestrictedBashOperation<T>(params: {
       const cause = preserveToolPanic(error);
       return Result.err(
         new RestrictedBashOperationError({
-          operation: params.operation,
           cause,
           message: opaqueErrorMessage(cause, `Restricted Bash failed while ${params.operation}`),
         }),
@@ -125,7 +123,6 @@ function captureRestrictedBashSync<T>(params: {
       const cause = preserveToolPanic(error);
       return Result.err(
         new RestrictedBashOperationError({
-          operation: params.operation,
           cause,
           message: opaqueErrorMessage(cause, `Restricted Bash failed while ${params.operation}`),
         }),
@@ -134,11 +131,10 @@ function captureRestrictedBashSync<T>(params: {
   })();
 }
 
-function signalRestrictedBashFailure(operation: string, message: string): never {
+function signalRestrictedBashFailure(message: string): never {
   return adaptToolResultToHost(
     Result.err(
       new RestrictedBashOperationError({
-        operation,
         cause: new Error(message),
         message,
       }),
@@ -232,41 +228,39 @@ class RestrictedReadFs implements IFileSystem {
 
   private async assertReadable(pathName: string): Promise<void> {
     if (this.denyOutsideMount && normalizeVirtualPath(pathName) !== "/") {
-      signalRestrictedBashFailure("authorize_read", accessDenied(pathName).message);
+      signalRestrictedBashFailure(accessDenied(pathName).message);
     }
     await this.assertHostTarget(pathName, "read");
   }
 
   private async assertWritable(pathName: string): Promise<void> {
     if (this.denyOutsideMount || normalizeVirtualPath(pathName) === "/") {
-      signalRestrictedBashFailure("authorize_write", accessDenied(pathName).message);
+      signalRestrictedBashFailure(accessDenied(pathName).message);
     }
     await this.assertHostTarget(pathName, "write");
   }
 
   private async assertHostTarget(pathName: string, access: "read" | "write"): Promise<void> {
     if (!this.hostRoot) return;
-    const authorizeOperation = `authorize_${access}`;
     const virtual = normalizeVirtualPath(pathName);
     const relative = virtual.startsWith(`${WORKSPACE_MOUNT}/`)
       ? virtual.slice(WORKSPACE_MOUNT.length + 1)
       : virtual.slice(1);
     const candidate = path.resolve(this.hostRoot, relative);
     if (candidate !== this.hostRoot && !candidate.startsWith(`${this.hostRoot}${path.sep}`)) {
-      signalRestrictedBashFailure(authorizeOperation, accessDenied(pathName).message);
+      signalRestrictedBashFailure(accessDenied(pathName).message);
     }
     const inspected = await captureRestrictedHostPromise(() => fs.lstat(candidate));
     if (inspected.isErr()) {
       const cause = preserveToolPanic(inspected.error);
       if (restrictedHostErrorCode(cause) === "ENOENT") return;
       signalRestrictedBashFailure(
-        `inspect_${access}_target`,
         opaqueErrorMessage(cause, `Failed to inspect restricted ${access} target`),
       );
     }
     const stat = inspected.value;
     if (stat.isFile() && stat.nlink > 1) {
-      signalRestrictedBashFailure(authorizeOperation, accessDenied(pathName).message);
+      signalRestrictedBashFailure(accessDenied(pathName).message);
     }
   }
 
@@ -313,7 +307,7 @@ class RestrictedReadFs implements IFileSystem {
       const cause = preserveToolPanic(readError);
       const message = opaqueErrorMessage(cause, "Restricted path is unavailable");
       if (message.startsWith("Access denied in restricted mode:")) return false;
-      signalRestrictedBashFailure("authorize_exists", message);
+      signalRestrictedBashFailure(message);
     }
     return await this.inner.exists(pathName);
   }
@@ -373,16 +367,13 @@ class RestrictedReadFs implements IFileSystem {
 
   async symlink(target: string, linkPath: string) {
     await this.assertWritable(linkPath);
-    signalRestrictedBashFailure("create_symlink", accessDenied(`${linkPath} -> ${target}`).message);
+    signalRestrictedBashFailure(accessDenied(`${linkPath} -> ${target}`).message);
   }
 
   async link(existingPath: string, newPath: string) {
     await this.assertReadable(existingPath);
     await this.assertWritable(newPath);
-    signalRestrictedBashFailure(
-      "create_hard_link",
-      accessDenied(`${newPath} -> ${existingPath}`).message,
-    );
+    signalRestrictedBashFailure(accessDenied(`${newPath} -> ${existingPath}`).message);
   }
 
   async readlink(pathName: string) {
@@ -1030,7 +1021,7 @@ function resolveRestrictedCwd(input: {
   if (!input.cwd) return WORKSPACE_MOUNT;
   const parsed = parseSshCwdTarget(input.cwd);
   if (parsed.kind === "ssh") {
-    signalRestrictedBashFailure("resolve_cwd", "Restricted bash does not allow SSH cwd targets");
+    signalRestrictedBashFailure("Restricted bash does not allow SSH cwd targets");
   }
 
   const expanded = path.resolve(expandTilde(parsed.cwd ?? input.cwd));
@@ -1056,7 +1047,6 @@ function resolveRestrictedCwd(input: {
     return input.cwd;
 
   signalRestrictedBashFailure(
-    "resolve_cwd",
     "Restricted bash cwd is outside the approved workspace and session temp roots",
   );
 }
@@ -1079,7 +1069,6 @@ async function createRestrictedBash(params: {
       (await fs.realpath(params.workspaceRoot)) !== params.workspaceRoot
     ) {
       signalRestrictedBashFailure(
-        "create_runtime",
         "Restricted writable workspace must be a canonical real directory",
       );
     }

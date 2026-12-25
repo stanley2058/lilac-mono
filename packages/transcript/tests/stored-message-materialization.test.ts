@@ -1111,10 +1111,8 @@ describe("stored message materialization", () => {
   it("turns expected resource open failures into marker guidance", async () => {
     const blobStore = resultValue(await createMemoryBlobStore());
     const openError = new ResourceTooLarge({
-      uri: "resource://r1_00000000000000000000000000000001",
       limit: RESOURCE_MODEL_INLINE_MAX_BYTES,
       limitKind: "operation",
-      reportedBytes: RESOURCE_MODEL_INLINE_MAX_BYTES + 1,
       message: "Resource exceeds the inline limit",
     });
 

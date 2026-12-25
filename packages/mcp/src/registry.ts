@@ -109,18 +109,15 @@ type CandidateResult =
     };
 
 export class McpRegistryReloadError extends TaggedError("McpRegistryReloadError")<{
-  readonly configPath: string;
   readonly cause: McpConfigError;
   readonly message: string;
 }> {}
 
 export class McpRegistryOptionsInvalid extends TaggedError("McpRegistryOptionsInvalid")<{
-  readonly field: "initDeadlineMs";
   readonly message: string;
 }> {}
 
 export class McpRegistryStateError extends TaggedError("McpRegistryStateError")<{
-  readonly state: "not-initialized" | "stopped";
   readonly message: string;
 }> {}
 
@@ -133,7 +130,6 @@ export function createMcpRegistryResult(
   if (!Number.isFinite(deadline)) {
     return Result.err(
       new McpRegistryOptionsInvalid({
-        field: "initDeadlineMs",
         message: "MCP initialization deadline must be finite",
       }),
     );
@@ -141,7 +137,6 @@ export function createMcpRegistryResult(
   if (deadline <= 0) {
     return Result.err(
       new McpRegistryOptionsInvalid({
-        field: "initDeadlineMs",
         message: "MCP initialization deadline must be greater than zero",
       }),
     );
@@ -175,11 +170,6 @@ class McpRegistryCloseDeadlineError extends Error {
 }
 
 class McpRegistryDiscoveryInvalid extends TaggedError("McpRegistryDiscoveryInvalid")<{
-  readonly reason:
-    | "duplicate-tool"
-    | "invalid-server-info"
-    | "missing-conversion"
-    | "repeated-cursor";
   readonly message: string;
 }> {}
 
@@ -190,7 +180,6 @@ function decodeMcpServerInfo(
   if (!parsed.success) {
     return Result.err(
       new McpRegistryDiscoveryInvalid({
-        reason: "invalid-server-info",
         message: `Invalid MCP serverInfo: ${z.prettifyError(parsed.error)}`,
       }),
     );
@@ -216,12 +205,10 @@ class McpRegistryTerminalFailure extends TaggedError("McpRegistryTerminalFailure
 type McpRegistryDiscoveryError = McpRegistryDiscoveryInvalid | McpRegistryTerminalFailure;
 
 export class McpAuthenticationRequiredError extends TaggedError("McpAuthenticationRequiredError")<{
-  readonly serverId: string;
   readonly message: string;
 }> {
   constructor(serverId: string) {
     super({
-      serverId,
       message: `MCP server ${JSON.stringify(serverId)} requires authentication`,
     });
   }
@@ -440,7 +427,6 @@ export class McpRegistry implements McpRegistryApi {
           this.configStatus = configStatus;
           return Result.err(
             new McpRegistryReloadError({
-              configPath: this.configPath,
               cause: error,
               message: configStatus.error,
             }),
@@ -835,7 +821,6 @@ export class McpRegistry implements McpRegistryApi {
     if (this.stopped) {
       return Result.err(
         new McpRegistryStateError({
-          state: "stopped",
           message: "MCP registry has been shut down",
         }),
       );
@@ -843,7 +828,6 @@ export class McpRegistry implements McpRegistryApi {
     if (!this.initialized) {
       return Result.err(
         new McpRegistryStateError({
-          state: "not-initialized",
           message: "MCP registry has not been initialized",
         }),
       );
@@ -1342,7 +1326,6 @@ export class McpRegistry implements McpRegistryApi {
       if (seenCursors.has(nextCursor)) {
         return Result.err(
           new McpRegistryDiscoveryInvalid({
-            reason: "repeated-cursor",
             message: "MCP tools/list returned a repeated cursor",
           }),
         );
@@ -1371,7 +1354,6 @@ export class McpRegistry implements McpRegistryApi {
         if (names.has(toolDefinition.name)) {
           return Result.err(
             new McpRegistryDiscoveryInvalid({
-              reason: "duplicate-tool",
               message: `MCP tools/list returned duplicate tool name ${JSON.stringify(toolDefinition.name)}`,
             }),
           );
@@ -1386,7 +1368,6 @@ export class McpRegistry implements McpRegistryApi {
         if (!sdkTool) {
           return Result.err(
             new McpRegistryDiscoveryInvalid({
-              reason: "missing-conversion",
               message: `MCP tool conversion omitted ${JSON.stringify(toolDefinition.name)}`,
             }),
           );

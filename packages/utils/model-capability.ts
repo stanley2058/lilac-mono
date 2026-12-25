@@ -76,14 +76,12 @@ export type ParsedModelSpecifier = {
 };
 
 export class ModelSpecifierInvalid extends TaggedError("ModelSpecifierInvalid")<{
-  readonly spec: string;
   readonly message: string;
 }> {}
 
 export class ModelCapabilityResolutionFailed extends TaggedError(
   "ModelCapabilityResolutionFailed",
 )<{
-  readonly spec: string;
   readonly message: string;
 }> {}
 
@@ -96,7 +94,6 @@ export function parseModelSpecifierResult(
   if (slashIndex <= 0 || slashIndex === spec.length - 1) {
     return Result.err(
       new ModelSpecifierInvalid({
-        spec,
         message: `Invalid model specifier '${spec}'. Expected format provider/modelstring.`,
       }),
     );
@@ -317,7 +314,6 @@ export class ModelCapability {
     if (mergedInput === undefined || mergedOutput === undefined) {
       return Result.err(
         new ModelCapabilityResolutionFailed({
-          spec: params.spec,
           message: `Invalid capability override '${params.spec}': cost patch requires cost.input and cost.output (directly, from upstream, or via inherit).`,
         }),
       );
@@ -353,7 +349,6 @@ export class ModelCapability {
     if (input === undefined || output === undefined) {
       return Result.err(
         new ModelCapabilityResolutionFailed({
-          spec: params.spec,
           message: `Invalid capability override '${params.spec}': context_over_200k patch requires input and output (directly, from upstream, or via inherit).`,
         }),
       );
@@ -381,7 +376,6 @@ export class ModelCapability {
     if (!mergedInput) {
       return Result.err(
         new ModelCapabilityResolutionFailed({
-          spec: params.spec,
           message: `Invalid capability override '${params.spec}': modalities.input is required when overriding modalities without inherit/base modalities.`,
         }),
       );
@@ -406,7 +400,6 @@ export class ModelCapability {
     ) {
       return Result.err(
         new ModelCapabilityResolutionFailed({
-          spec,
           message: `Model capability lookup intentionally disabled for provider '${parsedSpec.provider}' (spec '${spec}').`,
         }),
       );
@@ -429,7 +422,6 @@ export class ModelCapability {
         const available = catalog.providerIds().slice(0, 10);
         return Result.err(
           new ModelCapabilityResolutionFailed({
-            spec,
             message: `Unknown provider '${provider}' for spec '${spec}'. Add an override, or ensure models.dev contains it. Available providers (sample): ${available.join(", ")}`,
           }),
         );
@@ -438,7 +430,6 @@ export class ModelCapability {
       const available = catalog.modelIds(provider).slice(0, 10);
       return Result.err(
         new ModelCapabilityResolutionFailed({
-          spec,
           message: `Unknown model '${parsedSpec.model}' for provider '${provider}' (spec '${spec}'). Add an override, or ensure models.dev contains it. Available models (sample): ${available.join(", ")}`,
         }),
       );
@@ -483,7 +474,6 @@ export class ModelCapability {
       const chain = [...stack, spec].join(" -> ");
       return Result.err(
         new ModelCapabilityResolutionFailed({
-          spec,
           message: `Model capability override cycle detected: ${chain}`,
         }),
       );
@@ -507,7 +497,6 @@ export class ModelCapability {
     if (mergedContext === undefined) {
       return Result.err(
         new ModelCapabilityResolutionFailed({
-          spec,
           message: `Invalid capability override '${spec}': limit.context is required (directly, from upstream, or via inherit).`,
         }),
       );

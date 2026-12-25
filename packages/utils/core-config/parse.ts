@@ -20,7 +20,6 @@ import type {
 } from "./types";
 
 export class CoreConfigVersionInvalid extends TaggedError("CoreConfigVersionInvalid")<{
-  readonly version: string;
   readonly message: string;
 }> {}
 
@@ -46,7 +45,6 @@ export function readCoreConfigVersionResult(
       : "<non-scalar>";
   return Result.err(
     new CoreConfigVersionInvalid({
-      version: versionDescription,
       message: `Unsupported core config version: ${versionDescription} (supported: ${SUPPORTED_CORE_CONFIG_VERSIONS.join(", ")})`,
     }),
   );

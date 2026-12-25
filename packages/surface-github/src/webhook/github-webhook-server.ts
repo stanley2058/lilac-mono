@@ -127,7 +127,6 @@ type ProjectedGithubWebhookEvent =
     };
 
 export class GithubWebhookOperationError extends TaggedError("GithubWebhookOperationError")<{
-  readonly operation: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -196,7 +195,6 @@ async function captureGithubWebhookOperation<T>(
     if (Panic.is(cause)) throw cause;
     return Result.err(
       new GithubWebhookOperationError({
-        operation,
         cause,
         message: EventPublishContractInvalid.is(cause)
           ? `GitHub webhook ${operation} failed (${cause._tag}: ${cause.message})`

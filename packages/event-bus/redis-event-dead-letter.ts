@@ -58,7 +58,6 @@ export class RedisEventDeadLetterConfigInvalid extends TaggedError(
   "RedisEventDeadLetterConfigInvalid",
 )<{
   readonly option: "recordTtlSeconds" | "indexMaxLen" | "encryptionKey";
-  readonly value: number;
   readonly message: string;
 }> {}
 
@@ -78,16 +77,12 @@ export class RedisEventDeadLetterCiphertextInvalid extends TaggedError(
 export class RedisEventDeadLetterContextMismatch extends TaggedError(
   "RedisEventDeadLetterContextMismatch",
 )<{
-  readonly expectedKind: RedisEventDeadLetterCiphertextKind;
-  readonly actualKind: RedisEventDeadLetterCiphertextKind;
-  readonly expectedIdentity: RedisEventDeadLetterStorageIdentity;
   readonly message: string;
 }> {}
 
 export class RedisEventDeadLetterAuthenticationFailed extends TaggedError(
   "RedisEventDeadLetterAuthenticationFailed",
 )<{
-  readonly expectedIdentity: RedisEventDeadLetterStorageIdentity;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -115,7 +110,6 @@ export function validateRedisEventDeadLetterConfig(options: {
       return Result.err(
         new RedisEventDeadLetterConfigInvalid({
           option,
-          value,
           message: `${option} must be a positive safe integer`,
         }),
       );
@@ -125,7 +119,6 @@ export function validateRedisEventDeadLetterConfig(options: {
     return Result.err(
       new RedisEventDeadLetterConfigInvalid({
         option: "encryptionKey",
-        value: options.encryptionKey.byteLength,
         message: `encryptionKey must contain exactly ${ENCRYPTION_KEY_BYTES} bytes`,
       }),
     );
@@ -292,9 +285,6 @@ export function decryptRedisEventDeadLetterRecoveryValue(options: {
   if (envelope.kind !== options.kind) {
     return Result.err(
       new RedisEventDeadLetterContextMismatch({
-        expectedKind: options.kind,
-        actualKind: envelope.kind,
-        expectedIdentity: options.expectedIdentity,
         message: "Dead-letter ciphertext kind does not match the recovery operation",
       }),
     );
@@ -324,7 +314,6 @@ export function decryptRedisEventDeadLetterRecoveryValue(options: {
   if (decrypted.kind === "panic") return signalEventBusPanic(decrypted.panic);
   return Result.err(
     new RedisEventDeadLetterAuthenticationFailed({
-      expectedIdentity: options.expectedIdentity,
       cause: decrypted.restoreCause(),
       message: "Dead-letter ciphertext authentication failed for the expected storage identity",
     }),
@@ -772,9 +761,6 @@ export function decryptRedisEventDeadLetterRecord(options: {
   if (record.value.deadLetterId !== options.expectedIdentity.deadLetterId) {
     return Result.err(
       new RedisEventDeadLetterContextMismatch({
-        expectedKind: "record",
-        actualKind: "record",
-        expectedIdentity: options.expectedIdentity,
         message: "Decrypted dead-letter record does not match the expected dead-letter identity",
       }),
     );

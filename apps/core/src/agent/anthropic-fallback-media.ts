@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import {
   ANTHROPIC_FALLBACK_CACHE_TTL_MS,
   decodeAnthropicFallbackCacheRecord,
-  type AnthropicFallbackCacheDecodeError,
+  type AnthropicFallbackCacheInvalid,
   type AnthropicFallbackCacheRecord,
 } from "./anthropic-fallback-cache-codec";
 
@@ -353,7 +353,7 @@ async function readAnthropicFallbackCache(params: {
 
 export async function readAnthropicFallbackCacheIndex(params: {
   metaPath: string;
-}): Promise<ResultType<AnthropicFallbackCacheRecord | null, AnthropicFallbackCacheDecodeError>> {
+}): Promise<ResultType<AnthropicFallbackCacheRecord | null, AnthropicFallbackCacheInvalid>> {
   const readMeta = (
     await Result.tryPromise({ try: () => fs.readFile(params.metaPath, "utf8"), catch: () => null })
   ).match({ ok: (rawMeta) => rawMeta, err: () => null });

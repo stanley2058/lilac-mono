@@ -578,23 +578,11 @@ export class BashOutputStreamError extends TaggedError("BashOutputStreamError")<
   readonly message: string;
 }> {}
 
-export class BashOutputStreamAndCleanupError extends TaggedError(
-  "BashOutputStreamAndCleanupError",
-)<{
-  readonly primary: BashOutputStreamError;
-  readonly cleanup: BashOutputCleanupError;
-  readonly message: string;
-}> {}
-
 export class BashOutputCleanupError extends TaggedError("BashOutputCleanupError")<{
-  readonly failures: readonly BashOutputStreamError[];
   readonly message: string;
 }> {}
 
-export type BashOutputReadError =
-  | BashOutputStreamError
-  | BashOutputCleanupError
-  | BashOutputStreamAndCleanupError;
+export type BashOutputReadError = BashOutputStreamError | BashOutputCleanupError;
 type BashOutputSource = BodyInit | number | undefined;
 
 interface BashOverflowSink {
@@ -671,10 +659,11 @@ async function captureBashOutputPromise<T>(params: {
 function combineBashOutputAndCleanup(
   primary: BashOutputStreamError,
   cleanup: BashOutputCleanupError,
-): BashOutputStreamAndCleanupError {
-  return new BashOutputStreamAndCleanupError({
-    primary,
-    cleanup,
+): BashOutputStreamError {
+  return new BashOutputStreamError({
+    operation: primary.operation,
+    detail: primary.detail,
+    cause: primary,
     message: `${primary.message}; cleanup also failed: ${cleanup.message}`,
   });
 }
@@ -968,7 +957,6 @@ export async function readSanitizedStreamTextCappedResult(
     const cleanupError =
       cleanupFailures.length > 0
         ? new BashOutputCleanupError({
-            failures: cleanupFailures,
             message: "Bash output temporary spill cleanup failed",
           })
         : undefined;

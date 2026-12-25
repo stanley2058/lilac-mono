@@ -140,15 +140,12 @@ function hasDurableGithubTriggerProof(projection: AuthenticatedRequestProjection
 
 function invalidRequestMessageTarget(input: {
   readonly reason: SurfaceReplyTargetInvalid["reason"];
-  readonly sessionId: string;
   readonly message: string;
 }) {
   return {
     kind: "invalid" as const,
     error: new SurfaceReplyTargetInvalid({
       reason: input.reason,
-      expectedPlatform: "github",
-      expectedSessionId: input.sessionId,
       message: input.message,
     }),
   };
@@ -162,8 +159,6 @@ function decodeGithubMessageRef(input: {
     return Result.err(
       new SurfaceRefInvalid({
         reason: "platform-mismatch",
-        expectedPlatform: "github",
-        expectedSessionId: input.expectedSessionId,
         message: `Expected a GitHub reply target, received '${input.ref.platform}'`,
       }),
     );
@@ -172,8 +167,6 @@ function decodeGithubMessageRef(input: {
     return Result.err(
       new SurfaceRefInvalid({
         reason: "session-mismatch",
-        expectedPlatform: "github",
-        expectedSessionId: input.expectedSessionId,
         message: `GitHub reply target belongs to session '${input.ref.channelId}'`,
       }),
     );
@@ -217,7 +210,6 @@ export const githubSurfaceProtocol = {
         if (parsed.sessionId !== sessionRef.channelId) {
           return invalidRequestMessageTarget({
             reason: "session-mismatch",
-            sessionId: sessionRef.channelId,
             message: `GitHub request belongs to session '${parsed.sessionId}'`,
           });
         }
@@ -233,7 +225,6 @@ export const githubSurfaceProtocol = {
       if (requestId.startsWith("github:")) {
         return invalidRequestMessageTarget({
           reason: "malformed",
-          sessionId: sessionRef.channelId,
           message: `Malformed GitHub request ID '${requestId}'`,
         });
       }

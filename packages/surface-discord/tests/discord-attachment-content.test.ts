@@ -410,7 +410,6 @@ describe("Discord request attachment blob composition", () => {
     const readableRef = blobRef(1);
     const absentRef = blobRef(2);
     const cleanupFailure = new BlobInvalidReference({
-      issues: ["forced cleanup failure"],
       message: "forced cleanup failure",
     });
     const blobs = createBlobStore({
@@ -435,11 +434,7 @@ describe("Discord request attachment blob composition", () => {
 
     expect(prepared.status).toBe("error");
     if (prepared.status === "error") {
-      expect(prepared.error._tag).toBe("DiscordStoredBlobPreparationAndCleanupFailed");
-      if (prepared.error._tag === "DiscordStoredBlobPreparationAndCleanupFailed") {
-        expect(prepared.error.primary._tag).toBe("DiscordStoredBlobPreparationFailed");
-        expect(prepared.error.cleanup.failures).toEqual([cleanupFailure]);
-      }
+      expect(prepared.error._tag).toBe("OperationAndCleanupFailed");
     }
     expect(blobs.deleted).toEqual([blobs.uploads[0]!]);
   });

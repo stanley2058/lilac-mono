@@ -33,7 +33,6 @@ import { controlledStream, failure, success } from "./helpers/results";
 
 function adapterFailure(operation: string): BlobAdapterFailure {
   return new BlobAdapterFailure({
-    adapter: "memory",
     kind: "io",
     operation,
     message: `controlled ${operation} failure`,

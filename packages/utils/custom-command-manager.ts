@@ -21,8 +21,6 @@ type CustomCommandModule = {
 };
 
 export class CustomCommandExecutionFailed extends TaggedError("CustomCommandExecutionFailed")<{
-  readonly commandName: string;
-  readonly entrypointPath: string;
   readonly cause?: unknown;
   readonly message: string;
 }> {}
@@ -86,7 +84,6 @@ async function importCustomCommandModule(params: {
 
 async function settleCustomCommand(params: {
   commandName: string;
-  entrypointPath: string;
   run: () => unknown;
 }): Promise<ResultType<CustomCommandResult, CustomCommandExecutionFailed>> {
   const captured = await Result.tryPromise({
@@ -99,8 +96,6 @@ async function settleCustomCommand(params: {
     const cause = opaqueErrorCause(caught, "Opaque custom-command rejection");
     return Result.err(
       new CustomCommandExecutionFailed({
-        commandName: params.commandName,
-        entrypointPath: params.entrypointPath,
         cause,
         message: `Command '${params.commandName}' rejected while executing: ${opaqueErrorMessage(cause, "Opaque custom-command rejection")}`,
       }),
@@ -109,8 +104,6 @@ async function settleCustomCommand(params: {
   if (captured.value !== null) return Result.ok(captured.value);
   return Result.err(
     new CustomCommandExecutionFailed({
-      commandName: params.commandName,
-      entrypointPath: params.entrypointPath,
       message: `Command '${params.commandName}' returned an invalid tool result payload.`,
     }),
   );
@@ -366,7 +359,6 @@ export class CustomCommandManager {
     const commandModule = imported.value;
     return await settleCustomCommand({
       commandName,
-      entrypointPath,
       run: () => commandModule.execute(params.args, params.context),
     });
   }

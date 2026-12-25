@@ -776,7 +776,6 @@ it.each([
         if (writeFailure && checkpoint.anthropicThinkingRepaired)
           return Result.err(
             new AgentRunJournalSqliteFailure({
-              operation: "write",
               code: "SQLITE_IOERR",
               message: "checkpoint write failed",
             }),

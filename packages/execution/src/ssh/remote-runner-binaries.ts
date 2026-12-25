@@ -17,8 +17,6 @@ export type RemoteRunnerBinary = {
 };
 
 export class RemoteRunnerBinaryMissingError extends TaggedError("RemoteRunnerBinaryMissingError")<{
-  readonly target: RemoteRunnerTarget;
-  readonly filePath: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -65,8 +63,6 @@ async function readBinary(
     err: (error) => () =>
       Result.err(
         new RemoteRunnerBinaryMissingError({
-          target,
-          filePath,
           cause: preserveToolPanic(error),
           message: `The ${target} remote runner is not built (${filePath}); run bun run build:remote-runner`,
         }),

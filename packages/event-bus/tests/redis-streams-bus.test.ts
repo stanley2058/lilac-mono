@@ -2158,13 +2158,11 @@ describe("RedisStreamsBus", () => {
     let observed = 0;
     const bus = createLilacBus(createRedisStreamsBus({ redis, keyPrefix }), {
       postCommitObserver: {
-        observe: async (_message, context) => {
+        observe: async (_message) => {
           observed += 1;
           return Result.err(
             new EventPostCommitObservationFailed({
               cause: new Error("bookkeeping unavailable"),
-              topic: "cmd.request",
-              cursor: context.cursor,
               message: "Core request commit observation failed",
             }),
           );

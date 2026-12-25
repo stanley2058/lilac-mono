@@ -1,3 +1,4 @@
+import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import {
   createLogger,
   env,
@@ -28,7 +29,6 @@ import {
 import { sshExecBash } from "./ssh/ssh-exec";
 import {
   BashOutputCleanupError,
-  BashOutputStreamAndCleanupError,
   BashOutputStreamError,
   createBashOutputSanitizer,
   readSanitizedStreamTextCapped,
@@ -174,28 +174,12 @@ export type BashToolOutput = {
 };
 
 class BashAdapterError extends TaggedError("BashAdapterError")<{
-  readonly operation: string;
   readonly cause: unknown;
   readonly errno?: BashSpawnErrno;
   readonly message: string;
 }> {}
 
 export class BashSpillCleanupError extends TaggedError("BashSpillCleanupError")<{
-  readonly failures: readonly BashAdapterError[];
-  readonly message: string;
-}> {}
-
-export class BashOperationAndCleanupError extends TaggedError("BashOperationAndCleanupError")<{
-  readonly primary: BashAdapterError;
-  readonly cleanup: BashSpillCleanupError;
-  readonly message: string;
-}> {}
-
-export class BashReportedExecutionAndCleanupError extends TaggedError(
-  "BashReportedExecutionAndCleanupError",
-)<{
-  readonly primary: BashExecutionError;
-  readonly cleanup: BashSpillCleanupError;
   readonly message: string;
 }> {}
 
@@ -223,7 +207,6 @@ function mapCapturedBashExecutionFailure(
       break;
   }
   return new BashAdapterError({
-    operation: "execute",
     cause: caught,
     errno,
     message: "Bash execution failed",
@@ -265,7 +248,6 @@ async function cleanupBashSpills(
       }
       failures.push(
         new BashAdapterError({
-          operation: "remove_temporary_spill",
           cause: attempt.reason,
           message: "Failed to remove temporary Bash output spill",
         }),
@@ -278,7 +260,6 @@ async function cleanupBashSpills(
     ? Result.ok()
     : Result.err(
         new BashSpillCleanupError({
-          failures,
           message: "Bash temporary output cleanup failed",
         }),
       );
@@ -290,11 +271,7 @@ function appendCleanupNotice(stderr: string): string {
 }
 
 function formatBashStreamFailureForLog(reason: unknown): BashLogFields {
-  if (
-    BashOutputStreamError.is(reason) ||
-    BashOutputCleanupError.is(reason) ||
-    BashOutputStreamAndCleanupError.is(reason)
-  ) {
+  if (BashOutputStreamError.is(reason) || BashOutputCleanupError.is(reason)) {
     return { failureTag: reason._tag, failureMessage: reason.message };
   }
   return { failureMessage: "Bash stream operation failed" };
@@ -309,9 +286,7 @@ function surfaceBashCleanupFailure(
     return output;
   }
   if (output.executionError) {
-    const combined = new BashReportedExecutionAndCleanupError({
-      primary: output.executionError,
-      cleanup,
+    const combined = new OperationAndCleanupFailed({
       message: "Bash execution failed and temporary output cleanup also failed",
     });
     logger.error("bash execution and cleanup failed", formatTaggedErrorForLog(combined));
@@ -596,7 +571,7 @@ async function overflowStreamBytes(captured: string, overflowPath?: string): Pro
 async function readOverflowTail(
   overflowPath: string,
   contentBudget: number,
-): Promise<ResultType<Buffer, BashAdapterError | BashOperationAndCleanupError>> {
+): Promise<ResultType<Buffer, BashAdapterError | OperationAndCleanupFailed>> {
   const opened = (
     await Result.tryPromise({
       try: () => fs.open(overflowPath, "r"),
@@ -609,7 +584,6 @@ async function readOverflowTail(
   if (openError) {
     return Result.err(
       new BashAdapterError({
-        operation: "open_overflow",
         cause: preserveToolPanic(openError),
         message: "Failed to open Bash overflow output",
       }),
@@ -637,33 +611,22 @@ async function readOverflowTail(
     const readCause = read.error;
     if (isPanic(readCause)) preserveToolPanic(readCause);
     if (closeCause && isPanic(closeCause)) preserveToolPanic(closeCause);
-    const readError = new BashAdapterError({
-      operation: "read_overflow",
-      cause: readCause,
-      message: "Failed to read Bash overflow output",
-    });
-    if (!closeCause) return Result.err(readError);
-    const closeError = new BashAdapterError({
-      operation: "close_overflow",
-      cause: closeCause,
-      message: "Failed to close Bash overflow output",
-    });
-    return Result.err(
-      new BashOperationAndCleanupError({
-        primary: readError,
-        cleanup: new BashSpillCleanupError({
-          failures: [closeError],
-          message: "Failed to close Bash overflow output after its read failed",
+    if (!closeCause) {
+      return Result.err(
+        new BashAdapterError({
+          cause: readCause,
+          message: "Failed to read Bash overflow output",
         }),
-        message: "Failed to read and close Bash overflow output",
-      }),
+      );
+    }
+    return Result.err(
+      new OperationAndCleanupFailed({ message: "Failed to read and close Bash overflow output" }),
     );
   }
   if (closeCause && isPanic(closeCause)) preserveToolPanic(closeCause);
   if (closeCause) {
     return Result.err(
       new BashAdapterError({
-        operation: "close_overflow",
         cause: closeCause,
         message: "Failed to close Bash overflow output",
       }),
@@ -872,7 +835,6 @@ async function persistTruncatedOutput(params: {
       toolName: "bash",
       ...formatTaggedErrorForLog(
         new BashAdapterError({
-          operation: "persist_artifact",
           cause,
           message: "Failed to persist Bash output artifact",
         }),
@@ -1786,9 +1748,7 @@ export async function executeBash(
     if (cleanupFailure) {
       const executionMessage =
         executionError.type === "exception" ? executionError.message : "Bash execution failed";
-      const combined = new BashOperationAndCleanupError({
-        primary: executionFailure,
-        cleanup: cleanupFailure,
+      const combined = new OperationAndCleanupFailed({
         message: "Bash execution failed and temporary output cleanup also failed",
       });
       logger.error("bash spawn and cleanup failed", {

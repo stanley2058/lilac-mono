@@ -33,13 +33,11 @@ export type RedisLease = {
 };
 
 export class RedisConnectionPoolClosed extends TaggedError("RedisConnectionPoolClosed")<{
-  readonly label: string;
   readonly message: string;
 }> {}
 
 export class RedisConnectionCreateFailed extends TaggedError("RedisConnectionCreateFailed")<{
   readonly cause: unknown;
-  readonly label: string;
   readonly message: string;
 }> {}
 
@@ -199,7 +197,6 @@ export class RedisConnectionPool {
     return Result.err(
       new RedisConnectionCreateFailed({
         cause: outcome.restoreCause(),
-        label: this.label,
         message: `RedisConnectionPool(${this.label}) could not create a connection`,
       }),
     );
@@ -224,7 +221,6 @@ export class RedisConnectionPool {
       created.disconnect();
       return Result.err(
         new RedisConnectionPoolClosed({
-          label: this.label,
           message: `RedisConnectionPool(${this.label}) is closed`,
         }),
       );
@@ -260,7 +256,6 @@ export class RedisConnectionPool {
     if (this.closed) {
       return Result.err(
         new RedisConnectionPoolClosed({
-          label: this.label,
           message: `RedisConnectionPool(${this.label}) is closed`,
         }),
       );
@@ -311,7 +306,6 @@ export class RedisConnectionPool {
 
     return Result.err(
       new RedisConnectionCreateFailed({
-        label: this.label,
         cause: new Error("Redis subscription connection pool exhausted"),
         message: "Redis subscription connection pool exhausted",
       }),

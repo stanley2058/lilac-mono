@@ -1,3 +1,4 @@
+import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import {
   collectSkipReplyKeys,
   completedSkipReply,
@@ -174,7 +175,7 @@ export function discordRequestCompositionFailurePolicy(
   }
   if (
     error._tag === "DiscordRequestCompositionAndCleanupFailed" ||
-    error._tag === "DiscordStoredBlobPreparationAndCleanupFailed" ||
+    error._tag === "OperationAndCleanupFailed" ||
     error._tag === "DiscordStoredBlobPreparationFailed" ||
     error._tag === "StoredMessageValidationError"
   ) {
@@ -257,7 +258,6 @@ function requestPublishRoutingError(
   error: DiscordRequestPublishError,
 ): BusRequestRouterRoutingError {
   return new BusRequestRouterRoutingError({
-    topic: "evt.adapter",
     cause: error,
     unansweredRequest: { retryable: discordRequestPublishFailureIsTemporary(error) },
     message: "Bus request router failed while handling evt.adapter",
@@ -278,13 +278,10 @@ type ActiveSessionState = {
 export class BusRequestRouterMissingHeadersError extends TaggedError(
   "BusRequestRouterMissingHeadersError",
 )<{
-  readonly topic: "evt.request" | "evt.surface";
-  readonly messageType: string;
   readonly message: string;
 }> {}
 
 export class BusRequestRouterRoutingError extends TaggedError("BusRequestRouterRoutingError")<{
-  readonly topic: "evt.request" | "evt.adapter";
   readonly cause: unknown;
   /** Set when a user waits for the request that could not be published. */
   readonly unansweredRequest?: { readonly retryable: boolean };
@@ -294,14 +291,12 @@ export class BusRequestRouterRoutingError extends TaggedError("BusRequestRouterR
 export class BusRequestRouterLifecycleCorrelationInvalid extends TaggedError(
   "BusRequestRouterLifecycleCorrelationInvalid",
 )<{
-  readonly requestId: string;
   readonly message: string;
 }> {}
 
 export class BusRequestRouterActiveBatchGateFailed extends TaggedError(
   "BusRequestRouterActiveBatchGateFailed",
 )<{
-  readonly sessionId: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -309,7 +304,6 @@ export class BusRequestRouterActiveBatchGateFailed extends TaggedError(
 export class BusRequestRouterDebounceFlushFailed extends TaggedError(
   "BusRequestRouterDebounceFlushFailed",
 )<{
-  readonly sessionId: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -408,17 +402,9 @@ export type ResidualDiscordRequestRouterStopOutcome =
       readonly residualRouter: ResidualDiscordRequestRouter;
     };
 
-export class DiscordRequestRouterStartupAndCleanupFailed extends TaggedError(
-  "DiscordRequestRouterStartupAndCleanupFailed",
-)<{
-  readonly startup: DiscordRequestRouterStartupFailure;
-  readonly cleanup: readonly DiscordRequestRouterCleanupFailure[];
-  readonly message: string;
-}> {}
-
 type DiscordRequestRouterStartError =
   | DiscordRequestRouterStartupFailure
-  | DiscordRequestRouterStartupAndCleanupFailed;
+  | OperationAndCleanupFailed;
 
 export type DiscordRequestRouterStartOutcome =
   | {
@@ -489,7 +475,6 @@ async function captureRouterRouting(
     if (isPanic(cause)) throw cause;
     return Result.err(
       new BusRequestRouterRoutingError({
-        topic,
         cause,
         message: `Bus request router failed while handling ${topic}`,
       }),
@@ -499,7 +484,6 @@ async function captureRouterRouting(
 }
 
 async function captureRouterActiveBatchGate(
-  sessionId: string,
   operation: () => Promise<RouterGateDecision>,
 ): Promise<ResultType<RouterGateDecision, BusRequestRouterActiveBatchGateFailed>> {
   const attempt = await Result.tryPromise({
@@ -514,7 +498,6 @@ async function captureRouterActiveBatchGate(
     if (isPanic(cause)) throw cause;
     return Result.err(
       new BusRequestRouterActiveBatchGateFailed({
-        sessionId,
         cause,
         message: "Active-batch router gate failed",
       }),
@@ -524,7 +507,6 @@ async function captureRouterActiveBatchGate(
 }
 
 async function captureRouterDebounceFlush(input: {
-  readonly sessionId: string;
   readonly operation: () => Promise<void>;
   readonly reportFatalPanic: (panic: Panic) => void;
 }): Promise<ResultType<void, BusRequestRouterDebounceFlushFailed>> {
@@ -544,7 +526,6 @@ async function captureRouterDebounceFlush(input: {
     }
     return Result.err(
       new BusRequestRouterDebounceFlushFailed({
-        sessionId: input.sessionId,
         cause,
         message: "Bus request router debounce flush failed",
       }),
@@ -737,9 +718,7 @@ async function finishRouterSubscriptionStartFailure(
   return {
     kind: "result",
     result: Result.err(
-      new DiscordRequestRouterStartupAndCleanupFailed({
-        startup,
-        cleanup: rollback.failures,
+      new OperationAndCleanupFailed({
         message: `${startup.message}; startup rollback also failed`,
       }),
     ),
@@ -1220,7 +1199,6 @@ export async function startDiscordRequestRouter(
       const cause = attempt.error.cause;
       if (isPanic(cause)) throw cause;
       const failure = new BusRequestRouterActiveBatchGateFailed({
-        sessionId: input.sessionId,
         cause,
         message: "Direct-reply router gate failed",
       });
@@ -1266,8 +1244,6 @@ export async function startDiscordRequestRouter(
           });
           return Result.err(
             new BusRequestRouterMissingHeadersError({
-              topic: "evt.request",
-              messageType: msg.type,
               message:
                 "evt.request.lifecycle.changed missing required headers.request_id/session_id/request_client",
             }),
@@ -1279,7 +1255,6 @@ export async function startDiscordRequestRouter(
           if (activeSessionId !== undefined) {
             return Result.err(
               new BusRequestRouterLifecycleCorrelationInvalid({
-                requestId,
                 message: "Request lifecycle platform conflicts with Discord router ownership",
               }),
             );
@@ -1289,7 +1264,6 @@ export async function startDiscordRequestRouter(
         if (activeSessionId !== undefined && activeSessionId !== sessionId) {
           return Result.err(
             new BusRequestRouterLifecycleCorrelationInvalid({
-              requestId,
               message: "Request lifecycle session conflicts with Discord router ownership",
             }),
           );
@@ -1364,8 +1338,6 @@ export async function startDiscordRequestRouter(
           });
           return Result.err(
             new BusRequestRouterMissingHeadersError({
-              topic: "evt.surface",
-              messageType: msg.type,
               message:
                 "evt.surface.output.message.created missing required headers.request_id/session_id",
             }),
@@ -2075,7 +2047,6 @@ export async function startDiscordRequestRouter(
       restoreBatch();
       return Result.err(
         new BusRequestRouterRoutingError({
-          topic: "evt.request",
           cause: null,
           message: "Deferred Discord request composition returned no result",
         }),
@@ -2114,10 +2085,8 @@ export async function startDiscordRequestRouter(
         ]);
         const finalError = cleanup.match<RequestCompositionError>({
           ok: () => extraError,
-          err: (cleanupError) =>
+          err: () =>
             new DiscordRequestCompositionAndCleanupFailed({
-              primary: extraError,
-              cleanup: cleanupError,
               message: "Deferred Discord request composition and input handle cleanup failed",
             }),
         });
@@ -2565,7 +2534,6 @@ export async function startDiscordRequestRouter(
 
   async function runDebounceTimer(sessionId: string): Promise<void> {
     const flushed = await captureRouterDebounceFlush({
-      sessionId,
       operation: () => flushDebounce(sessionId),
       reportFatalPanic: debounceDefect.reject,
     });
@@ -2601,7 +2569,7 @@ export async function startDiscordRequestRouter(
 
     let decision: RouterGateDecision = { forward: true, reason: "disabled" };
     if (gateEnabled) {
-      const evaluated = await captureRouterActiveBatchGate(sessionId, () =>
+      const evaluated = await captureRouterActiveBatchGate(() =>
         evaluateRouterGate({
           sessionId,
           botName: cfg.surface.discord.botName,

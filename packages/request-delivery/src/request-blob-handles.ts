@@ -5,7 +5,6 @@ export class DiscordRequestBlobCleanupFailed extends TaggedError(
   "DiscordRequestBlobCleanupFailed",
 )<{
   readonly failures: readonly BlobDeleteError[];
-  readonly objectIds: readonly string[];
   readonly message: string;
 }> {}
 
@@ -27,7 +26,6 @@ export async function deleteRequestBlobHandles(
     : Result.err(
         new DiscordRequestBlobCleanupFailed({
           failures,
-          objectIds: [...distinctHandles.keys()],
           message: "Discord request input handle cleanup failed",
         }),
       );

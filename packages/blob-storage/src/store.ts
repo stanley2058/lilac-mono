@@ -187,8 +187,6 @@ function decodeReservation(
     if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
     return Result.err(
       new BlobIntegrityFailure({
-        objectId,
-        reason: "Reservation metadata is not valid JSON",
         message: `Blob reservation ${objectId} is corrupt`,
       }),
     );
@@ -197,8 +195,6 @@ function decodeReservation(
   if (!reservation.success || reservation.data.objectId !== objectId) {
     return Result.err(
       new BlobIntegrityFailure({
-        objectId,
-        reason: "Reservation metadata does not match its object identity",
         message: `Blob reservation ${objectId} is corrupt`,
       }),
     );
@@ -229,16 +225,6 @@ function terminalReservation(
       ? { pendingWrites: true }
       : {}),
   };
-}
-
-function referenceIssues(value: BlobRefV1 | BlobHandleV1): readonly string[] {
-  const decoded = blobRefV1Schema.safeParse(value);
-  return decoded.success ? [] : decoded.error.issues.map((issue) => issue.message);
-}
-
-function handleIssues(value: BlobRefV1 | BlobHandleV1): readonly string[] {
-  const decoded = blobHandleV1Schema.safeParse(value);
-  return decoded.success ? [] : decoded.error.issues.map((issue) => issue.message);
 }
 
 function uploadFailureReason(error: BlobWriteError): BlobUploadFailed["reason"] | undefined {
@@ -281,7 +267,6 @@ export class SupervisedBlobStore implements BlobStore {
       return Promise.resolve(
         Result.err(
           new BlobInvalidInput({
-            field: "stagingExpiresAt",
             message: "Staging deadline must be a safe integer in the future",
           }),
         ),
@@ -323,7 +308,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (input.expectedSha256 !== undefined && !/^[0-9a-f]{64}$/u.test(input.expectedSha256)) {
       return Result.err(
         new BlobInvalidInput({
-          field: "expectedSha256",
           message: "Expected SHA-256 must be lowercase hexadecimal",
         }),
       );
@@ -334,7 +318,6 @@ export class SupervisedBlobStore implements BlobStore {
     ) {
       return Result.err(
         new BlobInvalidInput({
-          field: "expectedByteLength",
           message: "Expected byte length must be a non-negative safe integer",
         }),
       );
@@ -342,7 +325,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (!(input.source instanceof Uint8Array) && !(input.source instanceof ReadableStream)) {
       return Result.err(
         new BlobInvalidInput({
-          field: "source",
           message: "Blob source must be bytes or a readable byte stream",
         }),
       );
@@ -386,8 +368,6 @@ export class SupervisedBlobStore implements BlobStore {
       });
       return Result.err(
         new BlobUploadReservationFailed({
-          objectId,
-          failure: created.error,
           message: `Could not reserve blob upload ${objectId}`,
         }),
       );
@@ -405,10 +385,9 @@ export class SupervisedBlobStore implements BlobStore {
   }
 
   adopt(handle: BlobHandleV1): Promise<ResultType<BlobRefV1, BlobResolveError>> {
-    const issues = handleIssues(handle);
-    if (issues.length > 0) {
+    if (!blobHandleV1Schema.safeParse(handle).success) {
       return Promise.resolve(
-        Result.err(new BlobInvalidReference({ issues, message: "Blob handle is invalid" })),
+        Result.err(new BlobInvalidReference({ message: "Blob handle is invalid" })),
       );
     }
     return Result.gen(async function* (this: SupervisedBlobStore) {
@@ -418,7 +397,6 @@ export class SupervisedBlobStore implements BlobStore {
         if (reservation === null || reservation.state === "deleted") {
           return Result.err(
             new BlobObjectAbsent({
-              objectId: handle.objectId,
               message: `Blob ${handle.objectId} is absent or its staging deadline passed`,
             }),
           );
@@ -426,7 +404,6 @@ export class SupervisedBlobStore implements BlobStore {
         if (reservation.state === "failed") {
           return Result.err(
             new BlobUploadFailed({
-              objectId: handle.objectId,
               reason: reservation.reason,
               message: `Blob upload ${handle.objectId} failed`,
             }),
@@ -435,7 +412,6 @@ export class SupervisedBlobStore implements BlobStore {
         if (reservation.state === "interrupted") {
           return Result.err(
             new BlobUploadInterrupted({
-              objectId: handle.objectId,
               message: `Blob upload ${handle.objectId} was interrupted`,
             }),
           );
@@ -455,7 +431,6 @@ export class SupervisedBlobStore implements BlobStore {
           if (!applied) continue;
           return Result.err(
             new BlobObjectAbsent({
-              objectId: handle.objectId,
               message: `Blob ${handle.objectId} expired before adoption`,
             }),
           );
@@ -473,8 +448,6 @@ export class SupervisedBlobStore implements BlobStore {
       }
       return Result.err(
         new BlobResolveTimeout({
-          objectId: handle.objectId,
-          timeoutMs: 0,
           message: `Blob upload ${handle.objectId} is not ready for adoption`,
         }),
       );
@@ -485,14 +458,12 @@ export class SupervisedBlobStore implements BlobStore {
     handle: BlobHandleV1,
     options: { readonly timeoutMs: number },
   ): Promise<ResultType<BlobRefV1, BlobResolveError>> {
-    const issues = handleIssues(handle);
-    if (issues.length > 0) {
-      return Result.err(new BlobInvalidReference({ issues, message: "Blob handle is invalid" }));
+    if (!blobHandleV1Schema.safeParse(handle).success) {
+      return Result.err(new BlobInvalidReference({ message: "Blob handle is invalid" }));
     }
     if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 0) {
       return Result.err(
         new BlobInvalidInput({
-          field: "timeoutMs",
           message: "Resolve timeout must be a non-negative safe integer",
         }),
       );
@@ -513,8 +484,6 @@ export class SupervisedBlobStore implements BlobStore {
       if (localSettlement.kind === "deadline") {
         return Result.err(
           new BlobResolveTimeout({
-            objectId: handle.objectId,
-            timeoutMs: options.timeoutMs,
             message: `Timed out resolving blob upload ${handle.objectId}`,
           }),
         );
@@ -525,7 +494,6 @@ export class SupervisedBlobStore implements BlobStore {
           if (localUpload.phase === "deleted") {
             return Result.err(
               new BlobObjectAbsent({
-                objectId: handle.objectId,
                 message: `Blob ${handle.objectId} is absent`,
               }),
             );
@@ -534,7 +502,6 @@ export class SupervisedBlobStore implements BlobStore {
             error instanceof BlobUploadFailed || error instanceof BlobUploadInterrupted
               ? error
               : new BlobUploadFailed({
-                  objectId: handle.objectId,
                   reason: "write",
                   message: `Blob upload ${handle.objectId} failed`,
                 }),
@@ -550,7 +517,6 @@ export class SupervisedBlobStore implements BlobStore {
       if (reservation === null || reservation.state === "deleted") {
         return Result.err(
           new BlobObjectAbsent({
-            objectId: handle.objectId,
             message: `Blob ${handle.objectId} is absent`,
           }),
         );
@@ -559,7 +525,6 @@ export class SupervisedBlobStore implements BlobStore {
       if (reservation.state === "interrupted") {
         return Result.err(
           new BlobUploadInterrupted({
-            objectId: handle.objectId,
             message: `Blob upload ${handle.objectId} was interrupted during shutdown`,
           }),
         );
@@ -567,7 +532,6 @@ export class SupervisedBlobStore implements BlobStore {
       if (reservation.state === "failed") {
         return Result.err(
           new BlobUploadFailed({
-            objectId: handle.objectId,
             reason: reservation.reason,
             message: `Blob upload ${handle.objectId} failed`,
           }),
@@ -577,8 +541,6 @@ export class SupervisedBlobStore implements BlobStore {
       if (remaining <= 0) {
         return Result.err(
           new BlobResolveTimeout({
-            objectId: handle.objectId,
-            timeoutMs: options.timeoutMs,
             message: `Timed out resolving blob upload ${handle.objectId}`,
           }),
         );
@@ -593,7 +555,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (!decoded.success) {
       return Result.err(
         new BlobInvalidReference({
-          issues: referenceIssues(ref),
           message: "Blob reference is invalid",
         }),
       );
@@ -601,8 +562,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (decoded.data.expiresAt !== undefined && decoded.data.expiresAt <= Date.now()) {
       return Result.err(
         new BlobObjectExpired({
-          objectId: decoded.data.objectId,
-          expiresAt: decoded.data.expiresAt,
           message: `Blob ${decoded.data.objectId} has expired`,
         }),
       );
@@ -616,7 +575,6 @@ export class SupervisedBlobStore implements BlobStore {
         if (reservation === null || reservation.state !== "ready") {
           return Result.err(
             new BlobObjectAbsent({
-              objectId: decoded.data.objectId,
               message: `Blob ${decoded.data.objectId} is absent`,
             }),
           );
@@ -624,8 +582,6 @@ export class SupervisedBlobStore implements BlobStore {
         if (JSON.stringify(reservation.ref) !== JSON.stringify(decoded.data)) {
           return Result.err(
             new BlobIntegrityFailure({
-              objectId: decoded.data.objectId,
-              reason: "Reference does not match committed metadata",
               message: `Blob ${decoded.data.objectId} metadata is corrupt`,
             }),
           );
@@ -637,7 +593,6 @@ export class SupervisedBlobStore implements BlobStore {
         if (isAbsent)
           return Result.err(
             new BlobObjectAbsent({
-              objectId: decoded.data.objectId,
               message: `Blob ${decoded.data.objectId} is absent`,
             }),
           );
@@ -646,8 +601,6 @@ export class SupervisedBlobStore implements BlobStore {
             ? Result.ok(undefined)
             : Result.err(
                 new BlobIntegrityFailure({
-                  objectId: decoded.data.objectId,
-                  reason: "Committed technical metadata is missing or inconsistent",
                   message: `Blob ${decoded.data.objectId} metadata is corrupt`,
                 }),
               ),
@@ -660,14 +613,11 @@ export class SupervisedBlobStore implements BlobStore {
             if (current === null || current.state === "deleted")
               return Result.err(
                 new BlobObjectAbsent({
-                  objectId: decoded.data.objectId,
                   message: `Blob ${decoded.data.objectId} is absent`,
                 }),
               );
             return Result.err(
               new BlobIntegrityFailure({
-                objectId: decoded.data.objectId,
-                reason: "Committed content is missing",
                 message: `Blob ${decoded.data.objectId} content is corrupt`,
               }),
             );
@@ -688,7 +638,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (!decodedRef.success && !decodedHandle.success) {
       return Result.err(
         new BlobInvalidReference({
-          issues: [...referenceIssues(target), ...handleIssues(target)],
           message: "Blob delete target is invalid",
         }),
       );
@@ -697,7 +646,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (objectId === undefined) {
       return Result.err(
         new BlobInvalidReference({
-          issues: [],
           message: "Blob delete target is invalid",
         }),
       );
@@ -720,8 +668,6 @@ export class SupervisedBlobStore implements BlobStore {
           ) {
             return Result.err(
               new BlobIntegrityFailure({
-                objectId,
-                reason: "Delete reference does not match committed metadata",
                 message: `Blob ${objectId} metadata is corrupt`,
               }),
             );
@@ -734,7 +680,6 @@ export class SupervisedBlobStore implements BlobStore {
                 active.completion.resolve(
                   Result.err(
                     new BlobUploadFailed({
-                      objectId: reservation.objectId,
                       reason: "fenced",
                       message: `Blob upload ${reservation.objectId} was deleted`,
                     }),
@@ -749,7 +694,6 @@ export class SupervisedBlobStore implements BlobStore {
                 active.completion.resolve(
                   Result.err(
                     new BlobUploadFailed({
-                      objectId: reservation.objectId,
                       reason: "write",
                       message: `Blob upload ${reservation.objectId} deletion fence failed`,
                     }),
@@ -760,7 +704,6 @@ export class SupervisedBlobStore implements BlobStore {
                 ? Result.err(failure)
                 : Result.err(
                     new BlobDeleteFailed({
-                      objectId: reservation.objectId,
                       failure,
                       message: `Could not fence blob ${reservation.objectId} for deletion`,
                     }),
@@ -800,8 +743,6 @@ export class SupervisedBlobStore implements BlobStore {
     }
     return Result.err(
       new BlobIntegrityFailure({
-        objectId: initial.objectId,
-        reason: "Reservation kept changing while writing deletion fence",
         message: `Blob reservation ${initial.objectId} changed during deletion`,
       }),
     );
@@ -839,7 +780,6 @@ export class SupervisedBlobStore implements BlobStore {
       err: (failure) =>
         Result.err(
           new BlobDeleteFailed({
-            objectId: reservation.objectId,
             failure,
             message: `Blob ${reservation.objectId} was fenced but physical deletion failed`,
           }),
@@ -858,7 +798,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (!Number.isSafeInteger(now) || now < 0) {
       return Result.err(
         new BlobInvalidInput({
-          field: "now",
           message: "Maintenance time must be a non-negative safe integer",
         }),
       );
@@ -866,7 +805,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 10_000) {
       return Result.err(
         new BlobInvalidInput({
-          field: "limit",
           message: "Maintenance limit must be between 1 and 10000",
         }),
       );
@@ -875,30 +813,28 @@ export class SupervisedBlobStore implements BlobStore {
       const listed = yield* Result.await(
         this.#backend.listExpiredReservationIds(now, limit).then((result) =>
           result.mapError(
-            (failure) =>
+            () =>
               new BlobMaintenanceFailed({
-                failure,
                 message: "Blob maintenance could not list reservations",
               }),
           ),
         ),
       );
       let deleted = 0;
-      let firstFailure: BlobAdapterFailure | BlobIntegrityFailure | null = null;
+      let cleanupFailed = false;
       for (const objectId of listed.ids) {
         const maintained = await this.#withObjectLock(objectId, () =>
           this.#maintainReservation(objectId, now),
         );
         if (maintained.isErr()) {
-          firstFailure ??= maintained.error;
+          cleanupFailed = true;
           continue;
         }
         if (maintained.value) deleted += 1;
       }
-      if (firstFailure !== null)
+      if (cleanupFailed)
         return Result.err(
           new BlobMaintenanceFailed({
-            failure: firstFailure,
             message: "Blob maintenance could not clean up an expired reservation",
           }),
         );
@@ -945,7 +881,6 @@ export class SupervisedBlobStore implements BlobStore {
         active.completion.resolve(
           Result.err(
             new BlobUploadFailed({
-              objectId,
               reason: "fenced",
               message: `Blob upload ${objectId} expired before publication`,
             }),
@@ -959,8 +894,6 @@ export class SupervisedBlobStore implements BlobStore {
             if (error instanceof BlobDeleteFailed) return error.failure;
             if (error instanceof BlobIntegrityFailure) return error;
             return new BlobIntegrityFailure({
-              objectId,
-              reason: error.message,
               message: `Blob maintenance could not delete ${objectId}`,
             });
           }),
@@ -978,7 +911,6 @@ export class SupervisedBlobStore implements BlobStore {
       return Promise.resolve(
         Result.err(
           new BlobInvalidInput({
-            field: "deadlineAtMs",
             message: "Close deadline must be a non-negative safe integer",
           }),
         ),
@@ -1156,7 +1088,6 @@ export class SupervisedBlobStore implements BlobStore {
       if (active.abortController.signal.aborted) {
         return Result.err(
           new BlobUploadInterrupted({
-            objectId: active.reservation.objectId,
             message: `Blob upload ${active.reservation.objectId} was interrupted`,
           }),
         );
@@ -1166,7 +1097,6 @@ export class SupervisedBlobStore implements BlobStore {
       return (await sink.write(chunk)).mapError(
         () =>
           new BlobUploadFailed({
-            objectId: active.reservation.objectId,
             reason: "write",
             message: `Blob upload ${active.reservation.objectId} failed while writing content`,
           }),
@@ -1188,9 +1118,7 @@ export class SupervisedBlobStore implements BlobStore {
           ? Result.err(consumed.error)
           : Result.err(
               new BlobOperationAndCleanupFailed({
-                operation: "consume upload source",
                 primary: consumed.error,
-                cleanup: cleanupFailure,
                 message: `Blob upload ${active.reservation.objectId} was interrupted and its temporary content could not be cleaned up`,
               }),
             );
@@ -1203,9 +1131,7 @@ export class SupervisedBlobStore implements BlobStore {
         ? recorded
         : Result.err(
             new BlobOperationAndCleanupFailed({
-              operation: "consume upload source",
               primary: consumed.error,
-              cleanup: cleanupFailure,
               message: `Blob upload ${active.reservation.objectId} failed and its temporary content could not be cleaned up`,
             }),
           );
@@ -1228,9 +1154,7 @@ export class SupervisedBlobStore implements BlobStore {
         ? recorded
         : Result.err(
             new BlobOperationAndCleanupFailed({
-              operation: "finish upload content",
               primary: finished.error,
-              cleanup: cleanupFailure,
               message: `Blob upload ${active.reservation.objectId} failed to finish and clean up temporary content`,
             }),
           );
@@ -1265,11 +1189,9 @@ export class SupervisedBlobStore implements BlobStore {
         return Result.err(
           active.phase === "interrupted"
             ? new BlobUploadInterrupted({
-                objectId: active.reservation.objectId,
                 message: `Blob upload ${active.reservation.objectId} was interrupted`,
               })
             : new BlobUploadFailed({
-                objectId: active.reservation.objectId,
                 reason: "fenced",
                 message: `Blob upload ${active.reservation.objectId} lost its reservation fence`,
               }),
@@ -1314,9 +1236,7 @@ export class SupervisedBlobStore implements BlobStore {
           ? recorded
           : Result.err(
               new BlobOperationAndCleanupFailed({
-                operation: "commit upload content",
                 primary: committed.error,
-                cleanup: cleanupFailure,
                 message: `Blob upload ${active.reservation.objectId} failed to commit and clean up content`,
               }),
             );
@@ -1328,11 +1248,9 @@ export class SupervisedBlobStore implements BlobStore {
         return Result.err(
           afterCommitPhase === "interrupted"
             ? new BlobUploadInterrupted({
-                objectId: active.reservation.objectId,
                 message: `Blob upload ${active.reservation.objectId} was interrupted`,
               })
             : new BlobUploadFailed({
-                objectId: active.reservation.objectId,
                 reason: "fenced",
                 message: `Blob upload ${active.reservation.objectId} lost its reservation fence`,
               }),
@@ -1382,7 +1300,6 @@ export class SupervisedBlobStore implements BlobStore {
       const recorded = publishState.ok
         ? Result.err(
             new BlobUploadFailed({
-              objectId: active.reservation.objectId,
               reason: "fenced",
               message: `Blob upload ${active.reservation.objectId} lost its reservation fence`,
             }),
@@ -1392,15 +1309,12 @@ export class SupervisedBlobStore implements BlobStore {
         ? recorded
         : Result.err(
             new BlobOperationAndCleanupFailed({
-              operation: "publish upload reference",
               primary: publishState.ok
                 ? new BlobUploadFailed({
-                    objectId: active.reservation.objectId,
                     reason: "fenced",
                     message: `Blob upload ${active.reservation.objectId} lost its reservation fence`,
                   })
                 : publishState.failure,
-              cleanup: cleanupFailure,
               message: `Blob upload ${active.reservation.objectId} failed to publish and clean up content`,
             }),
           );
@@ -1423,7 +1337,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (active.phase === "interrupted") {
       return Result.err(
         new BlobUploadInterrupted({
-          objectId: active.reservation.objectId,
           message: `Blob upload ${active.reservation.objectId} was interrupted`,
         }),
       );
@@ -1431,7 +1344,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (active.phase === "deleted") {
       return Result.err(
         new BlobUploadFailed({
-          objectId: active.reservation.objectId,
           reason: "fenced",
           message: `Blob upload ${active.reservation.objectId} was deleted`,
         }),
@@ -1441,7 +1353,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (observed.isErr()) {
       return Result.err(
         new BlobUploadFailed({
-          objectId: active.reservation.objectId,
           reason: "write",
           message: `Blob upload ${active.reservation.objectId} failed and its terminal state could not be inspected`,
         }),
@@ -1455,7 +1366,6 @@ export class SupervisedBlobStore implements BlobStore {
     ) {
       return Result.err(
         new BlobUploadFailed({
-          objectId: active.reservation.objectId,
           reason: "fenced",
           message: `Blob upload ${active.reservation.objectId} lost its reservation fence`,
         }),
@@ -1480,7 +1390,6 @@ export class SupervisedBlobStore implements BlobStore {
     });
     return Result.err(
       new BlobUploadFailed({
-        objectId: active.reservation.objectId,
         reason: persistenceFailed ? "write" : reason,
         message: persistenceFailed
           ? `Blob upload ${active.reservation.objectId} failed and its terminal state could not be persisted`
@@ -1506,14 +1415,12 @@ export class SupervisedBlobStore implements BlobStore {
       active.completion.resolve(
         Result.err(
           new BlobUploadInterrupted({
-            objectId: active.reservation.objectId,
             message: `Blob upload ${active.reservation.objectId} was interrupted during shutdown`,
           }),
         ),
       );
       return Result.err(
         new BlobCloseFailed({
-          failure: observed.error,
           message: `Could not inspect blob upload ${active.reservation.objectId} during shutdown`,
         }),
       );
@@ -1523,7 +1430,6 @@ export class SupervisedBlobStore implements BlobStore {
       active.completion.resolve(
         Result.err(
           new BlobUploadInterrupted({
-            objectId: active.reservation.objectId,
             message: `Blob upload ${active.reservation.objectId} was interrupted during shutdown`,
           }),
         ),
@@ -1533,11 +1439,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (reservation.generation !== active.reservation.generation) {
       return Result.err(
         new BlobCloseFailed({
-          failure: new BlobIntegrityFailure({
-            objectId: active.reservation.objectId,
-            reason: "Reservation generation changed during shutdown",
-            message: `Blob reservation ${active.reservation.objectId} is corrupt`,
-          }),
           message: `Could not safely fence blob upload ${active.reservation.objectId} during shutdown`,
         }),
       );
@@ -1546,7 +1447,6 @@ export class SupervisedBlobStore implements BlobStore {
       active.completion.resolve(
         Result.err(
           new BlobUploadFailed({
-            objectId: reservation.objectId,
             reason: reservation.reason,
             message: `Blob upload ${reservation.objectId} failed`,
           }),
@@ -1559,11 +1459,9 @@ export class SupervisedBlobStore implements BlobStore {
         Result.err(
           reservation.state === "interrupted"
             ? new BlobUploadInterrupted({
-                objectId: reservation.objectId,
                 message: `Blob upload ${reservation.objectId} was interrupted during shutdown`,
               })
             : new BlobUploadFailed({
-                objectId: reservation.objectId,
                 reason: "fenced",
                 message: `Blob upload ${reservation.objectId} was deleted`,
               }),
@@ -1581,14 +1479,12 @@ export class SupervisedBlobStore implements BlobStore {
       active.completion.resolve(
         Result.err(
           new BlobUploadInterrupted({
-            objectId: reservation.objectId,
             message: `Blob upload ${reservation.objectId} was interrupted during shutdown`,
           }),
         ),
       );
       return Result.err(
         new BlobCloseFailed({
-          failure: fenced.error,
           message: `Could not fence blob upload ${reservation.objectId} during shutdown`,
         }),
       );
@@ -1597,7 +1493,6 @@ export class SupervisedBlobStore implements BlobStore {
     active.completion.resolve(
       Result.err(
         new BlobUploadInterrupted({
-          objectId: reservation.objectId,
           message: `Blob upload ${reservation.objectId} was interrupted during shutdown`,
         }),
       ),
@@ -1630,8 +1525,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (raced.kind === "deadline") {
       return Result.err(
         new BlobCloseDeadlineExceeded({
-          deadlineAtMs,
-          pendingFences: fences.length,
           message: "Blob store could not durably fence every upload before its close deadline",
         }),
       );
@@ -1706,7 +1599,6 @@ async function consumeUploadStream(
   while (failure === undefined) {
     if (active.abortController.signal.aborted) {
       failure = new BlobUploadInterrupted({
-        objectId: active.reservation.objectId,
         message: `Blob upload ${active.reservation.objectId} was interrupted`,
       });
       break;
@@ -1719,7 +1611,6 @@ async function consumeUploadStream(
       const cause = captured.error;
       if (cause.kind === "panic") signalRetainedBlobPanic(cause.panic);
       failure = new BlobUploadFailed({
-        objectId: active.reservation.objectId,
         reason: "source",
         message: `Blob upload ${active.reservation.objectId} source failed`,
       });
@@ -1771,7 +1662,6 @@ export function createVerifiedRead(ref: BlobRefV1, source: ReadableStream<Uint8A
           return;
         }
         const failure = new BlobReadSourceFailure({
-          objectId: ref.objectId,
           message: `Blob ${ref.objectId} source failed during reading`,
         });
         settle(Result.err(failure));
@@ -1784,11 +1674,6 @@ export function createVerifiedRead(ref: BlobRefV1, source: ReadableStream<Uint8A
           settle(
             Result.err(
               new BlobIntegrityFailure({
-                objectId: ref.objectId,
-                reason:
-                  byteLength !== ref.byteLength
-                    ? `Expected ${ref.byteLength} bytes but read ${byteLength}`
-                    : `Expected SHA-256 ${ref.sha256} but read ${sha256}`,
                 message: `Blob ${ref.objectId} failed terminal integrity verification`,
               }),
             ),
@@ -1826,7 +1711,6 @@ export function createVerifiedRead(ref: BlobRefV1, source: ReadableStream<Uint8A
     },
     async cancel() {
       const failure = new BlobReadCancelled({
-        objectId: ref.objectId,
         message: `Blob ${ref.objectId} read was cancelled before verification`,
       });
       settle(Result.err(failure));

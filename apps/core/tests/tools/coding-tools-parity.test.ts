@@ -319,7 +319,6 @@ describe("Core coding-tools parity", () => {
           return await nodeFileSystemHost.writeText(file, content, options);
         return Result.err(
           new FileSystemOperationFailed({
-            operation: "write file",
             code: "ENOSPC",
             message: "ENOSPC: no space left on device, write",
           }),

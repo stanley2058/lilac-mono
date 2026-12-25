@@ -18,7 +18,6 @@ export type CronScheduleInput = {
 };
 
 export class WorkflowCronInvalid extends TaggedError("WorkflowCronInvalid")<{
-  readonly expression: string;
   readonly message: string;
 }> {}
 
@@ -28,7 +27,6 @@ function ensureFiveFieldCron(expr: string): ResultType<string, WorkflowCronInval
   if (parts.length !== 5) {
     return Result.err(
       new WorkflowCronInvalid({
-        expression: expr,
         message: `Invalid cron expression '${expr}'. Expected 5 fields (minute precision).`,
       }),
     );
@@ -66,7 +64,6 @@ export function computeNextCronAtMsResult(
         const cause = preserveToolPanic(parsed.error);
         return Result.err(
           new WorkflowCronInvalid({
-            expression: input.expr,
             message: opaqueErrorMessage(cause, "Invalid workflow cron expression"),
           }),
         );

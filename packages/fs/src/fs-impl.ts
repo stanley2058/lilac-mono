@@ -446,7 +446,6 @@ export class FileSystem {
     if (dangerouslyAllow || !this.isDeniedPath(resolvedPath)) return Result.ok(undefined);
     return Result.err(
       new FileSystemOperationFailed({
-        operation: op,
         code: "EACCES",
         message: `Access denied: '${resolvedPath}' is blocked for ${op}`,
       }),
@@ -1107,7 +1106,6 @@ export class FileSystem {
       return this.globFailure(
         mode,
         new FileSystemOperationFailed({
-          operation: "glob",
           code: "ABORT_ERR",
           message: "The operation was aborted",
         }),

@@ -65,7 +65,6 @@ export type SearchBackend = {
 };
 
 export class SearchBackendUnavailable extends TaggedError("SearchBackendUnavailable")<{
-  readonly backend: FsBackend;
   readonly message: string;
 }> {}
 
@@ -91,7 +90,6 @@ async function captureFffOperation<T>(
         : {
             kind: "error" as const,
             error: new SearchBackendUnavailable({
-              backend: "fff",
               message: cause instanceof Error ? cause.message : "FFF search backend is unavailable",
             }),
           },
@@ -121,7 +119,6 @@ function captureFffSyncOperation<T>(effect: () => T): ResultType<T, SearchBacken
   if (Panic.is(outcome.cause)) throw outcome.cause;
   return Result.err(
     new SearchBackendUnavailable({
-      backend: "fff",
       message:
         outcome.cause instanceof Error
           ? outcome.cause.message
@@ -181,11 +178,11 @@ async function resolveFffStoragePaths(
   const rootDir = join(cacheDir, "roots", rootStorageKey(basePath));
   const frecencyDbPath = join(rootDir, "frecency");
   const historyDbPath = join(rootDir, "history");
-  const frecencyCreated = await captureFilesystemOperation("create FFF frecency directory", () =>
+  const frecencyCreated = await captureFilesystemOperation(() =>
     fs.mkdir(frecencyDbPath, { recursive: true }),
   );
   if (!resultOutcome(frecencyCreated).ok) return {};
-  const historyCreated = await captureFilesystemOperation("create FFF history directory", () =>
+  const historyCreated = await captureFilesystemOperation(() =>
     fs.mkdir(historyDbPath, { recursive: true }),
   );
   return resultOutcome(historyCreated).ok ? { frecencyDbPath, historyDbPath } : {};
@@ -259,7 +256,7 @@ async function getFffFinder(basePath: string, cacheDir?: string): Promise<FileFi
 }
 
 async function isDirectory(path: string): Promise<boolean> {
-  const stat = await captureFilesystemOperation("stat FFF search root", () => fs.stat(path));
+  const stat = await captureFilesystemOperation(() => fs.stat(path));
   return stat.match({ ok: (value) => value.isDirectory(), err: () => false });
 }
 
@@ -272,18 +269,14 @@ export async function prewarmFffFinders(params: {
   const seen = new Set<string>();
   const canonicalDenyPaths: string[] = [];
   for (const denyPath of params.denyPaths) {
-    const canonical = await captureFilesystemOperation("resolve FFF deny path", () =>
-      fs.realpath(denyPath),
-    );
+    const canonical = await captureFilesystemOperation(() => fs.realpath(denyPath));
     canonicalDenyPaths.push(canonical.match({ ok: (value) => value, err: () => denyPath }));
   }
 
   for (const basePath of params.basePaths) {
     if (seen.has(basePath)) continue;
     seen.add(basePath);
-    const canonical = await captureFilesystemOperation("resolve FFF search root", () =>
-      fs.realpath(basePath),
-    );
+    const canonical = await captureFilesystemOperation(() => fs.realpath(basePath));
     const canonicalBasePath = canonical.match({ ok: (value) => value, err: () => basePath });
 
     if (!(await isDirectory(canonicalBasePath))) {
@@ -378,9 +371,7 @@ export async function fzfFileSearch(params: {
     if (!directory) break;
     if (!params.dangerouslyAllow && isDeniedPath(directory, params.denyPaths)) continue;
 
-    const directoryStats = await captureFilesystemOperation("inspect fzf search directory", () =>
-      fs.lstat(directory),
-    );
+    const directoryStats = await captureFilesystemOperation(() => fs.lstat(directory));
     const stats = directoryStats.match<Stats | null | false>({
       ok: (value) => value,
       err: (error) => (isSkippableTraversalError(error) ? null : false),
@@ -388,9 +379,7 @@ export async function fzfFileSearch(params: {
     if (stats === false) return null;
     if (stats === null || !stats.isDirectory()) continue;
 
-    const opened = await captureFilesystemOperation("open fzf search directory", () =>
-      fs.opendir(directory),
-    );
+    const opened = await captureFilesystemOperation(() => fs.opendir(directory));
     const dir = opened.match<Dir | null | false>({
       ok: (value) => value,
       err: (error) => (isSkippableTraversalError(error) ? null : false),
@@ -398,10 +387,7 @@ export async function fzfFileSearch(params: {
     if (dir === false) return null;
     if (dir === null) continue;
 
-    const canonicalDirectory = await captureFilesystemOperation(
-      "resolve opened fzf search directory",
-      () => fs.realpath(directory),
-    );
+    const canonicalDirectory = await captureFilesystemOperation(() => fs.realpath(directory));
     const canonicalPath = canonicalDirectory.match<string | null | false>({
       ok: (value) => value,
       err: (error) => (isSkippableTraversalError(error) ? null : false),
@@ -412,13 +398,13 @@ export async function fzfFileSearch(params: {
       canonicalPath !== directory ||
       (!params.dangerouslyAllow && isDeniedPath(canonicalPath, params.denyPaths))
     ) {
-      await captureFilesystemOperation("close skipped fzf search directory", () => dir.close());
+      await captureFilesystemOperation(() => dir.close());
       if (canonicalPath === false) return null;
       continue;
     }
 
     const childDirectories: string[] = [];
-    const iterated = await captureFilesystemOperation("iterate fzf search directory", async () => {
+    const iterated = await captureFilesystemOperation(async () => {
       for await (const dirent of dir) {
         if (files.length >= MAX_FZF_FILES || Date.now() >= scanDeadline) {
           scanTruncated = true;
@@ -450,9 +436,7 @@ export async function fzfFileSearch(params: {
     maxResults: params.maxResults,
     scanTruncated,
     sizeOf: async (path) => {
-      const stats = await captureFilesystemOperation("inspect fzf search result", () =>
-        fs.lstat(join(params.cwd, path)),
-      );
+      const stats = await captureFilesystemOperation(() => fs.lstat(join(params.cwd, path)));
       return stats.match<number | null | false>({
         ok: (value) => (value.isFile() ? value.size : null),
         err: (error) => (isSkippableTraversalError(error) ? null : false),
@@ -716,11 +700,7 @@ async function fdGlob(options: {
       matchesGlobContract(literalRoot, [pattern]) &&
       !isExcludedByGlobContract(literalRoot, excludes)
     ) {
-      const stats = resultOutcome(
-        await captureFilesystemOperation("inspect fd glob search root", () =>
-          fs.lstat(absoluteRoot),
-        ),
-      );
+      const stats = resultOutcome(await captureFilesystemOperation(() => fs.lstat(absoluteRoot)));
       if (!stats.ok && !isSkippableTraversalError(stats.error)) return null;
       if (stats.ok && stats.value.isSymbolicLink()) return null;
       if (stats.ok) {

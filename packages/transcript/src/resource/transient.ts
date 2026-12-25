@@ -90,22 +90,14 @@ function settleFileFailure(cause: Error | Panic): Error {
   return cause;
 }
 
-function transientResourceOpenFailure(
-  uri: string,
-  destination: string,
-  cause: Error | Panic,
-): ResourceAccessError {
+function transientResourceOpenFailure(cause: Error | Panic): ResourceAccessError {
   const error = settleFileFailure(cause);
   if (errorCode(error) === "EEXIST") {
     return new ResourceAlreadyExists({
-      uri,
-      path: destination,
       message: "Resource destination already exists",
     });
   }
   return new ResourceWriteFailed({
-    uri,
-    path: destination,
     message: "Resource destination could not be created",
   });
 }
@@ -117,39 +109,33 @@ function settleFileFailures(failures: readonly (Error | Panic | null)[]): void {
   }
 }
 
-function artifactFailure(uri: string, error: ToolResultArtifactError): ResourceAccessError {
+function artifactFailure(error: ToolResultArtifactError): ResourceAccessError {
   if (error instanceof ToolResultArtifactReadTooLarge) {
     return new ResourceTooLarge({
-      uri,
       limit: error.maxBytes,
       limitKind: "operation",
-      reportedBytes: error.actualBytes,
       message: `Resource exceeds the ${error.maxBytes}-byte limit`,
     });
   }
   if (error instanceof ToolResultArtifactReadCancelled) {
     return new ResourceCancelled({
-      uri,
       message: "Transient resource materialization was cancelled",
     });
   }
   if (error instanceof ToolResultArtifactUnavailable) {
     return error.reason === "invalid-uri"
-      ? new ResourceInvalidUri({ uri, message: "Transient resource URI is invalid" })
-      : new ResourceNotFound({ uri, message: "Transient resource is unavailable" });
+      ? new ResourceInvalidUri({ message: "Transient resource URI is invalid" })
+      : new ResourceNotFound({ message: "Transient resource is unavailable" });
   }
   if (
     error instanceof ToolResultArtifactContentMismatch ||
     error instanceof ToolResultArtifactDecryptAuthenticationFailed
   ) {
     return new ResourceIntegrityFailure({
-      uri,
-      reason: "tool_result_integrity_failed",
       message: "Transient resource content failed verification",
     });
   }
   return new ResourceCacheUnavailable({
-    uri,
     retryable: true,
     message: "Transient resource storage is unavailable",
   });
@@ -165,7 +151,6 @@ async function cleanupOwnedFile(path: string): Promise<Error | null> {
 }
 
 async function transientResourceWriteFailure(input: {
-  readonly uri: string;
   readonly destination: string;
   readonly writeFailure: Error | Panic | null;
   readonly closeFailure: Error | Panic | null;
@@ -175,13 +160,10 @@ async function transientResourceWriteFailure(input: {
   settleFileFailures([await cleanupOwnedFile(input.destination)]);
   if (input.cancelled) {
     return new ResourceCancelled({
-      uri: input.uri,
       message: "Transient resource materialization was cancelled",
     });
   }
   return new ResourceWriteFailed({
-    uri: input.uri,
-    path: input.destination,
     message: "Resource destination could not be written",
   });
 }
@@ -195,14 +177,11 @@ async function readTransientResourceContent(input: {
 }): Promise<ResultType<TransientResourceContent, ResourceAccessError>> {
   const artifactId = coreToolResultArtifactIdFromUri(input.uri);
   if (artifactId === null) {
-    return Result.err(
-      new ResourceInvalidUri({ uri: input.uri, message: "Transient resource URI is invalid" }),
-    );
+    return Result.err(new ResourceInvalidUri({ message: "Transient resource URI is invalid" }));
   }
   if (input.signal?.aborted) {
     return Result.err(
       new ResourceCancelled({
-        uri: input.uri,
         message: "Transient resource read was cancelled",
       }),
     );
@@ -210,7 +189,6 @@ async function readTransientResourceContent(input: {
   if (!Number.isSafeInteger(input.maxBytes) || input.maxBytes <= 0) {
     return Result.err(
       new ResourceTooLarge({
-        uri: input.uri,
         limit: 0,
         limitKind: "operation",
         message: "Resource operation byte limit must be a positive safe integer",
@@ -222,14 +200,12 @@ async function readTransientResourceContent(input: {
     maxBytes: input.maxBytes,
     ...(input.signal ? { signal: input.signal } : {}),
   });
-  if (read.isErr()) return Result.err(artifactFailure(input.uri, read.error));
+  if (read.isErr()) return Result.err(artifactFailure(read.error));
   if (read.value.bytes > input.maxBytes) {
     return Result.err(
       new ResourceTooLarge({
-        uri: input.uri,
         limit: input.maxBytes,
         limitKind: "operation",
-        reportedBytes: read.value.bytes,
         message: `Resource exceeds the ${input.maxBytes}-byte limit`,
       }),
     );
@@ -237,7 +213,6 @@ async function readTransientResourceContent(input: {
   if (input.signal?.aborted) {
     return Result.err(
       new ResourceCancelled({
-        uri: input.uri,
         message: "Transient resource read was cancelled",
       }),
     );
@@ -267,7 +242,7 @@ async function materializeTransientResource(input: {
     catch: captureFileFailure,
   });
   if (opened.isErr()) {
-    return Result.err(transientResourceOpenFailure(input.uri, destination, opened.error.cause));
+    return Result.err(transientResourceOpenFailure(opened.error.cause));
   }
 
   const written = await Result.tryPromise({
@@ -287,7 +262,6 @@ async function materializeTransientResource(input: {
   if (writeFailure !== null || closeFailure !== null || input.signal?.aborted) {
     return Result.err(
       await transientResourceWriteFailure({
-        uri: input.uri,
         destination,
         writeFailure,
         closeFailure,

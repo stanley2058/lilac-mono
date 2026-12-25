@@ -53,7 +53,6 @@ export class RipgrepLineMalformed extends TaggedError("RipgrepLineMalformed")<{
 
 export class RipgrepExecutionFailed extends TaggedError("RipgrepExecutionFailed")<{
   readonly code: number | null;
-  readonly signal: NodeJS.Signals | null;
   readonly message: string;
 }> {}
 
@@ -176,7 +175,6 @@ export async function ripgrep(
     return Result.err(
       new RipgrepExecutionFailed({
         code: null,
-        signal: null,
         message:
           spawnOutcome.cause instanceof Error
             ? spawnOutcome.cause.message
@@ -225,7 +223,6 @@ export async function ripgrep(
         outputFailed = true;
         stdinFailure = new RipgrepExecutionFailed({
           code: null,
-          signal: null,
           message: error.message,
         });
         child.kill("SIGTERM");
@@ -304,7 +301,6 @@ export async function ripgrep(
         Result.err(
           new RipgrepExecutionFailed({
             code: null,
-            signal: null,
             message: err.message,
           }),
         ),
@@ -349,7 +345,6 @@ export async function ripgrep(
         Result.err(
           new RipgrepExecutionFailed({
             code,
-            signal,
             message: `rg exited with code ${code}: ${stderrBuf}`,
           }),
         ),

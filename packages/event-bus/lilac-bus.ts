@@ -460,7 +460,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
           new EventPublishTransportFailed({
             cause: publishOutcome.restoreCause(),
             eventType: type,
-            topic,
             message: "Event publish failed",
           }),
         );
@@ -475,7 +474,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
       if (acquire === undefined) {
         return Result.err(
           new EventRequestPublicationClaimUnsupported({
-            operation: "acquire",
             message: "The configured raw bus does not support request publication claims",
           }),
         );
@@ -486,8 +484,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
       return Result.err(
         new EventRequestPublicationClaimFailed({
           cause: outcome.restoreCause(),
-          operation: "acquire",
-          requestDeliveryId,
           message: "Request publication claim acquisition failed",
         }),
       );
@@ -534,7 +530,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
       if (publishClaimed === undefined) {
         return Result.err(
           new EventRequestPublicationClaimUnsupported({
-            operation: "publish",
             message: "The configured raw bus does not support claimed request publication",
           }),
         );
@@ -552,7 +547,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
           new EventPublishTransportFailed({
             cause: outcome.restoreCause(),
             eventType: type,
-            topic,
             message: "Claimed request publication failed",
           }),
         );
@@ -560,7 +554,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
       if (outcome.value.status === "fenced") {
         return Result.err(
           new EventRequestPublicationClaimFenced({
-            requestDeliveryId: claim.requestDeliveryId,
             message: "The request publication claim is no longer live",
           }),
         );
@@ -584,8 +577,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
       return Result.err(
         new EventRequestPublicationConfirmationFailed({
           cause: outcome.restoreCause(),
-          requestDeliveryId: claim.requestDeliveryId,
-          expectedStreamId,
           message: "Request publication confirmation failed",
         }),
       );
@@ -596,7 +587,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
       if (abandon === undefined) {
         return Result.err(
           new EventRequestPublicationClaimUnsupported({
-            operation: "abandon",
             message:
               "The configured raw bus does not support abandoning request publication claims",
           }),
@@ -608,8 +598,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
       return Result.err(
         new EventRequestPublicationClaimFailed({
           cause: outcome.restoreCause(),
-          operation: "abandon",
-          requestDeliveryId: claim.requestDeliveryId,
           message: "Request publication claim abandon failed",
         }),
       );
@@ -628,7 +616,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
         return Result.err(
           new EventDeliveryStartFailed({
             cause: undefined,
-            topic,
             message: "The configured raw bus does not implement subscribe",
           }),
         );
@@ -753,8 +740,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
           new EventFetchContractInvalid({
             topic,
             cursor: entry.cursor,
-            contractError,
-            evidence: entry.evidence,
             message: "Fetched event failed its contract",
           }),
         );
@@ -766,8 +751,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
       if (!raw.watermark) {
         return Result.err(
           new EventTopicOperationUnsupported({
-            operation: "watermark",
-            topic,
             message: "The configured event bus does not expose durable topic watermarks",
           }),
         );
@@ -778,8 +761,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
       return Result.err(
         new EventTopicOperationFailed({
           cause: outcome.restoreCause(),
-          operation: "watermark",
-          topic,
           message: "Event topic watermark read failed",
         }),
       );
@@ -789,8 +770,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
       if (!raw.trimBeforeCheckpoint) {
         return Result.err(
           new EventTopicOperationUnsupported({
-            operation: "trim",
-            topic,
             message: "The configured event bus does not expose checkpoint trimming",
           }),
         );
@@ -803,8 +782,6 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
       return Result.err(
         new EventTopicOperationFailed({
           cause: outcome.restoreCause(),
-          operation: "trim",
-          topic,
           message: "Event topic checkpoint trim failed",
         }),
       );

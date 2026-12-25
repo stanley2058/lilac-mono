@@ -462,7 +462,6 @@ describe("blob-backed agent run checkpoints", () => {
         writeCheckpoint: () =>
           Result.err(
             new AgentRunJournalConflict({
-              runId: owner.requestDeliveryId,
               message: "controlled checkpoint conflict",
             }),
           ),
@@ -500,7 +499,6 @@ describe("blob-backed agent run checkpoints", () => {
         writeCheckpoint: () =>
           Result.err(
             new AgentRunJournalConflict({
-              runId: owner.requestDeliveryId,
               message: "controlled checkpoint conflict",
             }),
           ),

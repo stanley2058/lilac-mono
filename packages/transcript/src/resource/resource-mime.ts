@@ -30,7 +30,6 @@ export type ResourceMimeClassifierOptions = {
 };
 
 export class ResourceUtf8ValidationError extends TaggedError("ResourceUtf8ValidationError")<{
-  readonly reason: "invalid_utf8" | "already_finished";
   readonly message: string;
 }> {}
 
@@ -190,9 +189,8 @@ function classificationFromSignature(mediaType: string): ResourceClassification 
   return { kind: "binary", mediaType };
 }
 
-function invalidUtf8(reason: ResourceUtf8ValidationError["reason"]): ResourceUtf8ValidationError {
+function invalidUtf8(reason: "invalid_utf8" | "already_finished"): ResourceUtf8ValidationError {
   return new ResourceUtf8ValidationError({
-    reason,
     message:
       reason === "invalid_utf8"
         ? "Resource text is not valid UTF-8"

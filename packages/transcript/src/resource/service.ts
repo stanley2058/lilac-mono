@@ -200,19 +200,17 @@ function resourceUri(record: ResourceRecordV1): ResourceUri {
   return formatResourceUri(record.resourceId);
 }
 
-function storeAccessFailure(uri: string, operation: string): ResourceCacheUnavailable {
+function storeAccessFailure(operation: string): ResourceCacheUnavailable {
   return new ResourceCacheUnavailable({
-    uri,
     retryable: true,
     message: `Resource ${operation} is unavailable`,
   });
 }
 
-function validateMaxBytes(uri: string, maxBytes: number): ResultType<number, ResourceTooLarge> {
+function validateMaxBytes(maxBytes: number): ResultType<number, ResourceTooLarge> {
   if (Number.isSafeInteger(maxBytes) && maxBytes > 0) return Result.ok(maxBytes);
   return Result.err(
     new ResourceTooLarge({
-      uri,
       limit: 0,
       limitKind: "operation",
       message: "Resource operation byte limit must be a positive safe integer",
@@ -221,7 +219,6 @@ function validateMaxBytes(uri: string, maxBytes: number): ResultType<number, Res
 }
 
 function reportedSizeFailure(input: {
-  readonly uri: string;
   readonly reportedBytes: number | undefined;
   readonly maxBytes: number;
   readonly resourceMaxBytes: number;
@@ -230,10 +227,8 @@ function reportedSizeFailure(input: {
   const limit = Math.min(input.maxBytes, input.resourceMaxBytes);
   if (input.reportedBytes <= limit) return null;
   return new ResourceTooLarge({
-    uri: input.uri,
     limit,
     limitKind: input.maxBytes < input.resourceMaxBytes ? "operation" : "resource",
-    reportedBytes: input.reportedBytes,
     message: `Resource exceeds the ${limit}-byte limit`,
   });
 }
@@ -264,16 +259,13 @@ function captureResourceFileOpenFailure(cause: unknown): ResourceFileOpenFailure
   return { ...captureResourceFailure(cause), kind };
 }
 
-function mapBlobReadTerminalError(uri: string, error: BlobReadTerminalError): ResourceAccessError {
+function mapBlobReadTerminalError(error: BlobReadTerminalError): ResourceAccessError {
   if (error instanceof BlobReadCancelled) {
     return new ResourceCancelled({
-      uri,
       message: "Resource read was cancelled",
     });
   }
   return new ResourceIntegrityFailure({
-    uri,
-    reason: "terminal_verification_failed",
     message: "Resource bytes failed terminal verification",
   });
 }
@@ -374,7 +366,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     }
     return Result.err(
       new ResourceIdCollisionExhausted({
-        attempts: RESOURCE_ID_COLLISION_ATTEMPTS,
         message: "Could not allocate a unique resource identifier",
       }),
     );
@@ -389,12 +380,11 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
         record === null
           ? Result.err(
               new ResourceNotFound({
-                uri,
                 message: "Resource is not retained",
               }),
             )
           : Result.ok(resourceDescriptorFromRecord(record)),
-      err: () => Result.err(storeAccessFailure(uri, "lookup")),
+      err: () => Result.err(storeAccessFailure("lookup")),
     });
   }
 
@@ -404,20 +394,19 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
   ): Promise<ResultType<VerifiedResourceRead, ResourceAccessError>> {
     const parsed = parseResourceUri(uri);
     if (parsed.isErr()) return Result.err(parsed.error);
-    const maxBytesResult = validateMaxBytes(uri, options.maxBytes);
+    const maxBytesResult = validateMaxBytes(options.maxBytes);
     if (maxBytesResult.isErr()) return Result.err(maxBytesResult.error);
     if (options.signal?.aborted)
       return Result.err(
         new ResourceCancelled({
-          uri,
           message: "Resource operation was cancelled",
         }),
       );
 
     const loaded = this.#store.getRetained(parsed.value);
-    if (loaded.isErr()) return Result.err(storeAccessFailure(uri, "lookup"));
+    if (loaded.isErr()) return Result.err(storeAccessFailure("lookup"));
     if (loaded.value === null)
-      return Result.err(new ResourceNotFound({ uri, message: "Resource is not retained" }));
+      return Result.err(new ResourceNotFound({ message: "Resource is not retained" }));
     const record = loaded.value;
 
     const opened = await this.#openRecord(record, maxBytesResult.value, options.signal);
@@ -432,7 +421,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     );
     if (image.isErr()) return Result.err(image.error);
     const tooLarge = reportedSizeFailure({
-      uri,
       reportedBytes: image.value.blob.byteLength,
       maxBytes: options.maxBytes,
       resourceMaxBytes: this.#limits.maxBytes,
@@ -455,16 +443,16 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     const read = opened.value;
     const parsed = parseResourceUri(uri);
     if (parsed.isErr())
-      return Result.err(new ResourceInvalidUri({ uri, message: "Resource URI is invalid" }));
+      return Result.err(new ResourceInvalidUri({ message: "Resource URI is invalid" }));
     const retained = this.#store.getRetained(parsed.value);
     if (retained.isErr()) {
       await cancelVerifiedResourceRead(read);
-      return Result.err(storeAccessFailure(uri, "lookup"));
+      return Result.err(storeAccessFailure("lookup"));
     }
     const record = retained.value;
     if (record === null) {
       await cancelVerifiedResourceRead(read);
-      return Result.err(new ResourceNotFound({ uri, message: "Resource is not retained" }));
+      return Result.err(new ResourceNotFound({ message: "Resource is not retained" }));
     }
     const filename = safeMaterializedFilename(record);
     const path = join(options.targetDirectory, filename);
@@ -480,22 +468,17 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
       return openedFile.error.kind === "already_exists"
         ? Result.err(
             new ResourceAlreadyExists({
-              uri,
-              path,
               message: "Materialization destination already exists",
             }),
           )
         : Result.err(
             new ResourceWriteFailed({
-              uri,
-              path,
               message: "Could not create materialization destination",
             }),
           );
     }
 
     const written = await this.#writeMaterializedFile({
-      uri,
       path,
       read,
       file: openedFile.value,
@@ -628,9 +611,7 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
   ): Promise<ResultType<OpenedRecord, ResourceAccessError>> {
     const { cache, ...uncachedRecord } = record;
     if (cache === undefined) return this.#fillAndOpenRecord(record, maxBytes, signal);
-    const uri = resourceUri(record);
     const cacheSizeFailure = reportedSizeFailure({
-      uri,
       reportedBytes: cache.blob.byteLength,
       maxBytes,
       resourceMaxBytes: this.#limits.maxBytes,
@@ -650,18 +631,17 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     cache: ResourceCacheV1,
     error: BlobReadError,
   ): Promise<ResourceAccessError | null> {
-    const uri = resourceUri(record);
     const canRefill =
       error instanceof BlobObjectAbsent ||
       error instanceof BlobObjectExpired ||
       error instanceof BlobIntegrityFailure;
-    if (!canRefill) return storeAccessFailure(uri, "cache");
+    if (!canRefill) return storeAccessFailure("cache");
     if (!(error instanceof BlobObjectAbsent)) {
       const removed = await this.#blobStore.delete(cache.blob);
-      if (removed.isErr()) return storeAccessFailure(uri, "stale cache cleanup");
+      if (removed.isErr()) return storeAccessFailure("stale cache cleanup");
     }
     const cleared = this.#store.clearCache({ resourceId: record.resourceId, expected: cache });
-    if (cleared.isErr()) return storeAccessFailure(uri, "cache repair");
+    if (cleared.isErr()) return storeAccessFailure("cache repair");
     return null;
   }
 
@@ -675,7 +655,7 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     const cache = filled.value;
     const opened = await this.#blobStore.open(cache.blob);
     if (opened.isErr()) {
-      return Result.err(storeAccessFailure(resourceUri(record), "cache open"));
+      return Result.err(storeAccessFailure("cache open"));
     }
     return Result.ok({ record: { ...record, cache }, read: opened.value, cachedReference: cache });
   }
@@ -689,7 +669,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
       if (signal?.aborted) {
         return Result.err(
           new ResourceCancelled({
-            uri: resourceUri(record),
             message: "Resource operation was cancelled",
           }),
         );
@@ -729,9 +708,7 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     maxBytes: number,
     signal: AbortSignal | undefined,
   ): Promise<ResultType<ResourceCacheV1, ResourceAccessError>> {
-    const uri = resourceUri(active.record);
     const observedSizeFailure = reportedSizeFailure({
-      uri,
       reportedBytes: active.observedBytes,
       maxBytes,
       resourceMaxBytes: this.#limits.maxBytes,
@@ -740,7 +717,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
       return Promise.resolve(
         Result.err(
           new ResourceTooLarge({
-            uri: observedSizeFailure.uri,
             limit: observedSizeFailure.limit,
             limitKind: observedSizeFailure.limitKind,
             observedBytes: active.observedBytes,
@@ -750,7 +726,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
       );
     }
     const responseSizeFailure = reportedSizeFailure({
-      uri,
       reportedBytes: active.responseByteLength,
       maxBytes,
       resourceMaxBytes: this.#limits.maxBytes,
@@ -759,7 +734,7 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     const key = Symbol(active.record.resourceId);
     const controls = Promise.withResolvers<ResultType<ResourceCacheV1, ResourceAccessError>>();
     const cancel =
-      signal === undefined ? undefined : () => this.#cancelFillParticipant(active, key, uri);
+      signal === undefined ? undefined : () => this.#cancelFillParticipant(active, key);
     const participant: ResourceFillParticipant = {
       maxBytes,
       controls,
@@ -768,7 +743,7 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     };
     active.participants.set(key, participant);
     if (cancel !== undefined) signal?.addEventListener("abort", cancel, { once: true });
-    if (signal?.aborted) this.#cancelFillParticipant(active, key, uri);
+    if (signal?.aborted) this.#cancelFillParticipant(active, key);
     return controls.promise;
   }
 
@@ -787,13 +762,12 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     signal.removeEventListener("abort", cancel);
   }
 
-  #cancelFillParticipant(active: ActiveResourceFill, key: symbol, uri: ResourceUri): void {
+  #cancelFillParticipant(active: ActiveResourceFill, key: symbol): void {
     this.#settleFillParticipant(
       active,
       key,
       Result.err(
         new ResourceCancelled({
-          uri,
           message: "Resource operation was cancelled",
         }),
       ),
@@ -829,7 +803,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     let lastFailure: ResourceTooLarge | null = null;
     for (const [key, participant] of active.participants) {
       const failure = reportedSizeFailure({
-        uri: resourceUri(active.record),
         reportedBytes: bytes,
         maxBytes: participant.maxBytes,
         resourceMaxBytes: this.#limits.maxBytes,
@@ -839,7 +812,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
         kind === "response"
           ? failure
           : new ResourceTooLarge({
-              uri: failure.uri,
               limit: failure.limit,
               limitKind: failure.limitKind,
               observedBytes: bytes,
@@ -885,7 +857,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     if (this.#closed)
       return Result.err(
         new ResourceCacheUnavailable({
-          uri,
           retryable: true,
           message: "Resource service is closed",
         }),
@@ -905,10 +876,9 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     if (active.participants.size === 0) {
       const removed = await this.#blobStore.delete(blob);
       const removalFailed = removed.match({ ok: () => false, err: () => true });
-      if (removalFailed) return Result.err(storeAccessFailure(uri, "abandoned cache cleanup"));
+      if (removalFailed) return Result.err(storeAccessFailure("abandoned cache cleanup"));
       return Result.err(
         new ResourceCancelled({
-          uri,
           message: "Resource cache fill has no active callers",
         }),
       );
@@ -922,21 +892,20 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
       const removed = await this.#blobStore.delete(blob);
       const removalFailed = removed.match({ ok: () => false, err: () => true });
       if (removalFailed) {
-        return Result.err(storeAccessFailure(uri, "duplicate cache cleanup"));
+        return Result.err(storeAccessFailure("duplicate cache cleanup"));
       }
-      return Result.err(storeAccessFailure(uri, "cache publication"));
+      return Result.err(storeAccessFailure("cache publication"));
     }
     if (attached.value.kind === "attached") return Result.ok(next);
     const removed = await this.#blobStore.delete(blob);
     const removalFailed = removed.match({ ok: () => false, err: () => true });
     if (removalFailed) {
-      return Result.err(storeAccessFailure(uri, "duplicate cache cleanup"));
+      return Result.err(storeAccessFailure("duplicate cache cleanup"));
     }
     const winning = attached.value.record?.cache;
     return winning === undefined
       ? Result.err(
           new ResourceNotFound({
-            uri,
             message: "Resource is no longer retained",
           }),
         )
@@ -951,7 +920,7 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     for (let attempt = 0; attempt < RESOURCE_ORIGIN_DOWNLOAD_ATTEMPTS; attempt += 1) {
       active.observedBytes = 0;
       delete active.responseByteLength;
-      const decision = await this.#downloadOriginAttempt(active, url, uri, attempt > 0);
+      const decision = await this.#downloadOriginAttempt(active, url, attempt > 0);
       if (decision.kind !== "retry") return decision;
       if (this.#shouldRetryOriginDownload(active, attempt, uri, decision.phase)) continue;
       return { kind: "error", error: decision.terminalError };
@@ -959,7 +928,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     return {
       kind: "error",
       error: new ResourceOriginUnavailable({
-        uri,
         retryable: true,
         message: "Resource origin download failed",
       }),
@@ -981,7 +949,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
   async #downloadOriginAttempt(
     active: ActiveResourceFill,
     url: URL,
-    uri: ResourceUri,
     freshConnection: boolean,
   ): Promise<ResourceOriginDownloadAttemptDecision> {
     const signal = AbortSignal.any([
@@ -999,11 +966,11 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
       catch: captureResourceFailure,
     });
     if (fetched.isErr()) {
-      return this.#originFetchFailureDecision(fetched.error, uri);
+      return this.#originFetchFailureDecision(fetched.error);
     }
     const response = fetched.value;
     if (!response.ok || response.body === null) {
-      return this.#rejectUnreadableOriginResponse(response, uri);
+      return this.#rejectUnreadableOriginResponse(response);
     }
     const responseSizeFailure = await this.#applyOriginResponseSize(active, response);
     if (responseSizeFailure !== null) return { kind: "error", error: responseSizeFailure };
@@ -1032,37 +999,34 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
       stagingExpiresAt: Date.now() + RESOURCE_UPLOAD_STAGING_MS,
     });
     if (started.isErr()) {
-      return this.#rejectOriginUploadStart(limitedSource, uri);
+      return this.#rejectOriginUploadStart(limitedSource);
     }
     const completed = await started.value.completion;
     if (completed.isErr()) {
       if (streamFailure !== null) return { kind: "error", error: streamFailure };
-      const terminalError = storeAccessFailure(uri, "cache upload");
+      const terminalError = storeAccessFailure("cache upload");
       if (completed.error instanceof BlobUploadFailed && completed.error.reason === "source") {
         return { kind: "retry", phase: "stream", terminalError };
       }
       return { kind: "error", error: terminalError };
     }
     const blob = completed.value;
-    if (blob.byteLength !== active.observedBytes)
-      return this.#rejectMismatchedOriginBlob(blob, uri);
+    if (blob.byteLength !== active.observedBytes) return this.#rejectMismatchedOriginBlob(blob);
     const adopted = await this.#blobStore.adopt(started.value.handle);
     return adopted.match<ResourceOriginDownloadAttemptDecision>({
       ok: () => ({ kind: "blob", blob }),
-      err: () => ({ kind: "error", error: storeAccessFailure(uri, "cache upload") }),
+      err: () => ({ kind: "error", error: storeAccessFailure("cache upload") }),
     });
   }
 
   #originFetchFailureDecision(
     failure: ResourceCapturedFailure,
-    uri: ResourceUri,
   ): ResourceOriginDownloadAttemptDecision {
     if (Panic.is(failure.cause)) return { kind: "panic", panic: failure.cause };
     return {
       kind: "retry",
       phase: "fetch",
       terminalError: new ResourceOriginUnavailable({
-        uri,
         retryable: true,
         message: "Resource origin download failed",
       }),
@@ -1071,13 +1035,11 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
 
   async #rejectUnreadableOriginResponse(
     response: Response,
-    uri: ResourceUri,
   ): Promise<ResourceOriginDownloadDecision> {
     await response.body?.cancel();
     return {
       kind: "error",
       error: new ResourceOriginUnavailable({
-        uri,
         retryable: response.status === 408 || response.status === 429 || response.status >= 500,
         message: "Resource origin did not return readable bytes",
       }),
@@ -1103,26 +1065,20 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
 
   async #rejectOriginUploadStart(
     source: ReadableStream<Uint8Array>,
-    uri: ResourceUri,
   ): Promise<ResourceOriginDownloadDecision> {
     await source.cancel();
-    return { kind: "error", error: storeAccessFailure(uri, "cache upload") };
+    return { kind: "error", error: storeAccessFailure("cache upload") };
   }
 
-  async #rejectMismatchedOriginBlob(
-    blob: BlobRefV1,
-    uri: ResourceUri,
-  ): Promise<ResourceOriginDownloadDecision> {
+  async #rejectMismatchedOriginBlob(blob: BlobRefV1): Promise<ResourceOriginDownloadDecision> {
     const removed = await this.#blobStore.delete(blob);
     const removalFailed = removed.match({ ok: () => false, err: () => true });
     if (removalFailed) {
-      return { kind: "error", error: storeAccessFailure(uri, "invalid cache cleanup") };
+      return { kind: "error", error: storeAccessFailure("invalid cache cleanup") };
     }
     return {
       kind: "error",
       error: new ResourceIntegrityFailure({
-        uri,
-        reason: "Uploaded byte length does not match streamed bytes",
         message: "Resource cache verification failed",
       }),
     };
@@ -1132,7 +1088,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     opened: OpenedRecord,
     options: ResourceOpenOptions,
   ): Promise<ResultType<VerifiedResourceRead, ResourceAccessError>> {
-    const uri = resourceUri(opened.record);
     const prefixResult = await readPrefix(opened.read.stream, this.#limits.sniffBytes);
     if (prefixResult.isErr()) {
       if (Panic.is(prefixResult.error.cause)) {
@@ -1147,12 +1102,10 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
         ok: () =>
           Result.err(
             new ResourceIntegrityFailure({
-              uri,
-              reason: "stream_failed",
               message: "Resource stream failed during classification",
             }),
           ),
-        err: (error) => Result.err(mapBlobReadTerminalError(uri, error)),
+        err: (error) => Result.err(mapBlobReadTerminalError(error)),
       });
     }
     const prefix = concatenateChunks(prefixResult.value.chunks);
@@ -1165,11 +1118,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
       await opened.read.completion;
       return Result.err(
         new ResourceUnsupportedClassification({
-          uri,
-          expected: options.expected ?? "any",
-          ...(classification.mediaType === undefined
-            ? {}
-            : { detectedMediaType: classification.mediaType }),
           message: `Resource is ${classification.kind}, not ${options.expected ?? "the expected type"}`,
         }),
       );
@@ -1188,19 +1136,17 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
           err: () => true,
         });
         if (removalFailed) {
-          return Result.err(storeAccessFailure(uri, "stale cache cleanup"));
+          return Result.err(storeAccessFailure("stale cache cleanup"));
         }
         const cleared = this.#store.clearCache({
           resourceId: opened.record.resourceId,
           expected: opened.record.cache,
         });
         const clearFailed = cleared.match({ ok: () => false, err: () => true });
-        if (clearFailed) return Result.err(storeAccessFailure(uri, "stale cache repair"));
+        if (clearFailed) return Result.err(storeAccessFailure("stale cache repair"));
       }
       return Result.err(
         new ResourceIntegrityFailure({
-          uri,
-          reason: "Detected media type changed",
           message: "Resource classification no longer matches its retained record",
         }),
       );
@@ -1223,7 +1169,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     validateUtf8: boolean,
     signal: AbortSignal | undefined,
   ): VerifiedResourceRead {
-    const uri = resourceUri(opened.record);
     const validationControls = Promise.withResolvers<ResultType<void, ResourceAccessError>>();
     const validator =
       validateUtf8 && classification.kind === "text" ? createUtf8ResourceValidator() : undefined;
@@ -1242,7 +1187,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
       pull: async (controller) => {
         if (signal?.aborted) {
           const error = new ResourceCancelled({
-            uri,
             message: "Resource operation was cancelled",
           });
           settle(Result.err(error));
@@ -1271,9 +1215,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
           const validation = validator?.finish() ?? Result.ok(undefined);
           if (validation.isErr()) {
             const error = new ResourceUnsupportedClassification({
-              uri,
-              expected: "text",
-              detectedMediaType: classification.mediaType,
               message: "Resource text is not valid UTF-8",
             });
             settle(Result.err(error));
@@ -1288,9 +1229,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
         const invalid = observed.match({ ok: () => false, err: () => true });
         if (invalid) {
           const error = new ResourceUnsupportedClassification({
-            uri,
-            expected: "text",
-            detectedMediaType: classification.mediaType,
             message: "Resource text is not valid UTF-8",
           });
           settle(Result.err(error));
@@ -1304,7 +1242,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
         settle(
           Result.err(
             new ResourceCancelled({
-              uri,
               message: "Resource read was cancelled",
             }),
           ),
@@ -1359,7 +1296,7 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
           });
         }
       }
-      return Result.err(mapBlobReadTerminalError(uri, blobCompletion.error));
+      return Result.err(mapBlobReadTerminalError(blobCompletion.error));
     }
     const detectedMediaType = classificationMediaType(classification);
     if (
@@ -1372,7 +1309,7 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
         next: detectedMediaType,
       });
       const failed = recorded.match({ ok: () => false, err: () => true });
-      if (failed) return Result.err(storeAccessFailure(uri, "classification persistence"));
+      if (failed) return Result.err(storeAccessFailure("classification persistence"));
     }
     return Result.ok(blobCompletion.value);
   }
@@ -1381,16 +1318,15 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     record: ResourceRecordV1,
     expected: ResourceCacheV1,
   ): Promise<ResultType<void, ResourceAccessError>> {
-    const uri = resourceUri(record);
     const removed = await this.#blobStore.delete(expected.blob);
     const removalFailed = removed.match({ ok: () => false, err: () => true });
-    if (removalFailed) return Result.err(storeAccessFailure(uri, "stale cache cleanup"));
+    if (removalFailed) return Result.err(storeAccessFailure("stale cache cleanup"));
     const cleared = this.#store.clearCache({
       resourceId: record.resourceId,
       expected,
     });
     if (cleared.isErr()) {
-      return Result.err(storeAccessFailure(uri, "stale cache repair"));
+      return Result.err(storeAccessFailure("stale cache repair"));
     }
     if (!cleared.value) return Result.ok(undefined);
     const { cache: _cache, ...uncachedRecord } = record;
@@ -1400,7 +1336,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
   }
 
   async #writeMaterializedFile(input: {
-    readonly uri: string;
     readonly path: string;
     readonly read: VerifiedResourceRead;
     readonly file: Awaited<ReturnType<typeof fs.open>>;
@@ -1412,7 +1347,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     while (!done && writeFailure === null) {
       if (input.signal?.aborted) {
         writeFailure = new ResourceCancelled({
-          uri: input.uri,
           message: "Resource materialization was cancelled",
         });
         await reader.cancel();
@@ -1427,8 +1361,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
           return adaptToolResultToHost(Result.err(readChunk.error.cause));
         }
         writeFailure = new ResourceWriteFailed({
-          uri: input.uri,
-          path: input.path,
           message: "Resource stream failed during materialization",
         });
         break;
@@ -1449,8 +1381,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
             return adaptToolResultToHost(Result.err(wrote.error.cause));
           }
           writeFailure = new ResourceWriteFailed({
-            uri: input.uri,
-            path: input.path,
             message: "Could not write materialized resource",
           });
           break;
@@ -1479,8 +1409,6 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
       completionError ??
       (closeFailed
         ? new ResourceWriteFailed({
-            uri: input.uri,
-            path: input.path,
             message: "Could not close materialized resource",
           })
         : null);
@@ -1584,8 +1512,6 @@ export async function consumeVerifiedResourceRead(
   if (streamFailed) {
     return Result.err(
       new ResourceIntegrityFailure({
-        uri: read.descriptor.uri,
-        reason: "stream_failed",
         message: "Resource stream failed",
       }),
     );

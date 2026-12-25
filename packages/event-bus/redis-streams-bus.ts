@@ -914,8 +914,6 @@ async function ensureGroup(options: {
       return Result.err(
         new RedisConsumerGroupEnsureFailed({
           cause: new Error("Redis XGROUP CREATE returned an invalid response"),
-          streamKey: options.streamKey,
-          group: options.group,
           message: "Redis consumer-group initialization failed",
         }),
       );
@@ -945,8 +943,6 @@ async function ensureGroup(options: {
   return Result.err(
     new RedisConsumerGroupEnsureFailed({
       cause: created.restoreCause(),
-      streamKey: options.streamKey,
-      group: options.group,
       message: "Redis consumer-group initialization failed",
     }),
   );
@@ -954,8 +950,6 @@ async function ensureGroup(options: {
 
 class RedisConsumerGroupEnsureFailed extends TaggedError("RedisConsumerGroupEnsureFailed")<{
   readonly cause: unknown;
-  readonly streamKey: string;
-  readonly group: string;
   readonly message: string;
 }> {}
 
@@ -1467,7 +1461,6 @@ export class RedisStreamsBus implements RawBus {
       return Result.err(
         new EventDeliveryStartFailed({
           cause: new Error("Expiring output streams support tail subscriptions only"),
-          topic,
           message: "Durable Redis delivery is not supported for output streams",
         }),
       );
@@ -1480,7 +1473,6 @@ export class RedisStreamsBus implements RawBus {
       err: (error) =>
         new EventDeliveryStartFailed({
           cause: error,
-          topic,
           message: "Failed to acquire a Redis delivery connection",
         }),
     });
@@ -1591,7 +1583,6 @@ export class RedisStreamsBus implements RawBus {
           err: (error) =>
             new EventDeliveryStartFailed({
               cause: error,
-              topic,
               message: "Failed to initialize Redis delivery",
             }),
         });
@@ -1613,7 +1604,6 @@ export class RedisStreamsBus implements RawBus {
           return Result.err(
             new EventDeliveryStartFailed({
               cause: new Error(`Ephemeral consumer group already exists: ${group}`),
-              topic,
               message: "Failed to initialize Redis delivery",
             }),
           );
@@ -1671,7 +1661,6 @@ export class RedisStreamsBus implements RawBus {
       return Result.err(
         new EventDeliveryStartFailed({
           cause: initialized.restoreCause(),
-          topic,
           message: "Failed to initialize Redis delivery",
         }),
       );
@@ -1743,8 +1732,6 @@ export class RedisStreamsBus implements RawBus {
             status: "stop",
             error: new EventDeliveryStopped({
               reason: "tail-cannot-park",
-              topic,
-              cursor: id,
               message: "Tail delivery stopped because park-pending is not durable in tail mode",
             }),
           };
@@ -1753,8 +1740,6 @@ export class RedisStreamsBus implements RawBus {
             status: "stop",
             error: new EventDeliveryStopped({
               reason: "tail-cannot-park",
-              topic,
-              cursor: id,
               message: "Tail delivery stopped because retry is not supported in tail mode",
             }),
           };
@@ -1763,8 +1748,6 @@ export class RedisStreamsBus implements RawBus {
             status: "stop",
             error: new EventDeliveryStopped({
               reason: "requested",
-              topic,
-              cursor: id,
               message: "Event delivery policy requested stop",
             }),
           };
@@ -1810,8 +1793,6 @@ export class RedisStreamsBus implements RawBus {
                 status: "stop",
                 error: new EventDeliveryStopped({
                   reason: "dead-letter-failed",
-                  topic,
-                  cursor: id,
                   message: "Tail delivery stopped after dead-letter acceptance failed",
                 }),
               };
@@ -1821,12 +1802,10 @@ export class RedisStreamsBus implements RawBus {
       }
     };
 
-    const readFailure = (cause: unknown, cursor?: Cursor): EventDeliveryTransportFailed =>
+    const readFailure = (cause: unknown): EventDeliveryTransportFailed =>
       new EventDeliveryTransportFailed({
         cause,
         operation: "read",
-        topic,
-        cursor,
         message: "Redis delivery read failed",
       });
 
@@ -1864,14 +1843,14 @@ export class RedisStreamsBus implements RawBus {
             return Result.ok(undefined);
           }
           releaseUnhealthy = true;
-          return Result.err(readFailure(read.restoreCause(), cursor));
+          return Result.err(readFailure(read.restoreCause()));
         }
         const response: unknown = read.value;
 
         const decodedResponse = decodeRedisReadResponse(response, topic, streamKey, this.logger);
         if (decodedResponse.status === "error") {
           releaseUnhealthy = true;
-          return Result.err(readFailure(new Error(decodedResponse.message), cursor));
+          return Result.err(readFailure(new Error(decodedResponse.message)));
         }
         for (const entry of decodedResponse.value) {
           const handled = await handleTailEntry(entry);
@@ -1914,7 +1893,6 @@ export class RedisStreamsBus implements RawBus {
       const captureTransport = async <T>(
         operation: () => Promise<T>,
         operationName: "read" | "ack",
-        cursor: Cursor | undefined,
         message: string,
       ): Promise<CapturedTransport<T>> => {
         const outcome = await settlePromiseResult(operation);
@@ -1923,8 +1901,6 @@ export class RedisStreamsBus implements RawBus {
         const error = new EventDeliveryTransportFailed({
           cause: outcome.restoreCause(),
           operation: operationName,
-          topic,
-          cursor,
           message,
         });
         // Stop disconnects the managed client to unblock commands. Only that closure is normal shutdown.
@@ -2012,8 +1988,6 @@ export class RedisStreamsBus implements RawBus {
           error: new EventDeliveryTransportFailed({
             cause: loss.failure.restoreCause(),
             operation: "read",
-            topic,
-            cursor: id,
             message: "Redis delivery heartbeat failed",
           }),
         };
@@ -2039,7 +2013,6 @@ export class RedisStreamsBus implements RawBus {
             return decoded.value;
           },
           "read",
-          id,
           "Redis delivery source recovery failed",
         );
 
@@ -2092,8 +2065,6 @@ export class RedisStreamsBus implements RawBus {
             error: new EventDeliveryTransportFailed({
               cause: completed.restoreCause(),
               operation: "ack",
-              topic,
-              cursor: entry.id,
               message: "Redis managed dead-letter preparation failed",
             }),
           };
@@ -2119,8 +2090,6 @@ export class RedisStreamsBus implements RawBus {
             error: new EventDeliveryTransportFailed({
               cause: finalized.restoreCause(),
               operation: "ack",
-              topic,
-              cursor: entry.id,
               message: "Redis managed dead-letter finalization failed",
             }),
           };
@@ -2136,7 +2105,6 @@ export class RedisStreamsBus implements RawBus {
         const preparing = await captureTransport(
           () => managed.beginTerminal(entry.id, ownership, reason),
           "ack",
-          entry.id,
           "Redis managed terminal preparation transition failed",
         );
         if (preparing.status === "error") {
@@ -2192,7 +2160,6 @@ export class RedisStreamsBus implements RawBus {
             const committed = await captureTransport(
               () => managed.commit(entry.id, lease),
               "ack",
-              entry.id,
               "Redis managed delivery commit failed",
             );
             if (committed.status === "error") {
@@ -2208,8 +2175,6 @@ export class RedisStreamsBus implements RawBus {
                 status: "post-commit-error",
                 error: new EventPostCommitObservationFailed({
                   cause: observed.restoreCause(),
-                  topic,
-                  cursor: entry.id,
                   message: "Post-commit observation failed",
                 }),
               };
@@ -2224,7 +2189,6 @@ export class RedisStreamsBus implements RawBus {
             const retried = await captureTransport(
               () => managed.scheduleRetry(entry.id, lease, action.failure),
               "ack",
-              entry.id,
               "Redis managed delivery retry scheduling failed",
             );
             if (retried.status === "error") {
@@ -2245,7 +2209,6 @@ export class RedisStreamsBus implements RawBus {
             const parked = await captureTransport(
               () => managed.park(entry.id, lease),
               "ack",
-              entry.id,
               "Redis managed delivery parking failed",
             );
             if (parked.status === "error") {
@@ -2264,8 +2227,6 @@ export class RedisStreamsBus implements RawBus {
               status: "stop",
               error: new EventDeliveryStopped({
                 reason: "requested",
-                topic,
-                cursor: entry.id,
                 message: "Event delivery policy requested stop",
               }),
             };
@@ -2280,7 +2241,6 @@ export class RedisStreamsBus implements RawBus {
         const begun = await captureTransport(
           () => managed.beginInvocation(entry.id, claim),
           "read",
-          entry.id,
           "Redis managed invocation transition failed",
         );
         if (begun.status === "error") return { status: "transport-error", error: begun.error };
@@ -2327,7 +2287,6 @@ export class RedisStreamsBus implements RawBus {
         const recovered = await captureTransport(
           () => managed.claimRecoverable(),
           "read",
-          undefined,
           "Redis managed delivery recovery failed",
         );
         if (recovered.status === "error") return Result.err(recovered.error);
@@ -2347,7 +2306,6 @@ export class RedisStreamsBus implements RawBus {
             const finalized = await captureTransport(
               () => managed.finalizeTerminal(recoveryId, recoveryLease),
               "ack",
-              recoveryId,
               "Redis managed terminal recovery failed",
             );
             if (finalized.status === "error") return Result.err(finalized.error);
@@ -2434,7 +2392,6 @@ export class RedisStreamsBus implements RawBus {
           const begun = await captureTransport(
             () => managed.beginFresh(entry.id),
             "read",
-            entry.id,
             "Redis managed fresh delivery initialization failed",
           );
           if (begun.status === "error") return Result.err(begun.error);
@@ -2484,7 +2441,6 @@ export class RedisStreamsBus implements RawBus {
             new EventDeliveryTransportFailed({
               cause: released.restoreCause(),
               operation: "cleanup",
-              topic,
               message: "Redis delivery lease cleanup failed",
             }),
           );
@@ -2608,7 +2564,6 @@ export class RedisStreamsBus implements RawBus {
             result: Result.err(
               new EventDeliveryStopFailed({
                 cause: groupCleanup.restoreCause(),
-                topic,
                 message: "Redis delivery cleanup failed",
               }),
             ),
@@ -2624,7 +2579,6 @@ export class RedisStreamsBus implements RawBus {
             result: Result.err(
               new EventDeliveryStopFailed({
                 cause: released.restoreCause(),
-                topic,
                 message: "Redis delivery lease cleanup failed",
               }),
             ),
@@ -2640,7 +2594,6 @@ export class RedisStreamsBus implements RawBus {
         return Result.err(
           new EventDeliveryStopFailed({
             cause: stopped.restoreCause(),
-            topic,
             message: "Redis delivery stop failed",
           }),
         );
@@ -2652,7 +2605,6 @@ export class RedisStreamsBus implements RawBus {
         return Result.err(
           new EventDeliveryStopFailed({
             cause: stopped.value.failure.restoreCause(),
-            topic,
             message: "Redis delivery stopped after a delivery defect",
           }),
         );

@@ -437,9 +437,6 @@ export type TranscriptStoreReadError =
 
 export class CoreClaudeBindingCorrupt extends TaggedError("CoreClaudeBindingCorrupt")<{
   readonly bindingKind: "named" | "primary";
-  readonly providerId: string;
-  readonly requestClient: AdapterPlatform;
-  readonly lilacSessionId: string;
   readonly message: string;
 }> {}
 
@@ -448,15 +445,8 @@ export type CoreClaudeBindingReadError =
   | TranscriptStoreSqliteDriverFailure;
 
 export class TranscriptRetainedByLineage extends TaggedError("TranscriptRetainedByLineage")<{
-  readonly requestId: string;
   readonly message: string;
 }> {}
-
-type TranscriptTransactionOperation =
-  | "save-request-transcript"
-  | "admit-core-surface-projection"
-  | "publish-core-named-claude-success"
-  | "publish-core-primary-claude-success";
 
 type TranscriptTransactionConflictReason =
   | "attempt-not-found"
@@ -471,7 +461,6 @@ type TranscriptTransactionConflictReason =
   | "transcript-not-found";
 
 export class TranscriptTransactionConflict extends TaggedError("TranscriptTransactionConflict")<{
-  readonly operation: TranscriptTransactionOperation;
   readonly reason: TranscriptTransactionConflictReason;
   readonly message: string;
 }> {}
@@ -540,11 +529,10 @@ function coreClaudeAttemptMutationErrorTag(error: CoreClaudeAttemptMutationError
 }
 
 function transactionConflict(
-  operation: TranscriptTransactionOperation,
   reason: TranscriptTransactionConflictReason,
   message: string,
 ): TranscriptTransactionConflict {
-  return new TranscriptTransactionConflict({ operation, reason, message });
+  return new TranscriptTransactionConflict({ reason, message });
 }
 
 function toTranscriptPersistenceDiagnostic(
@@ -664,7 +652,6 @@ export function computeCorePrimaryClaudeTerminalHead(input: {
   ) {
     return Result.err(
       transactionConflict(
-        "publish-core-primary-claude-success",
         "lineage-invalid",
         "Core primary terminal head requires a valid complete manifest and response",
       ),
@@ -1032,14 +1019,15 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   ) {
     this.db = new Database(dbPath);
     configureSqliteConnection(this.db);
-    this.namedClaudeAttempts = new CoreClaudeAttemptLifecycle(this.db, "named", (reason, message) =>
-      transactionConflict("publish-core-named-claude-success", reason, message),
+    this.namedClaudeAttempts = new CoreClaudeAttemptLifecycle(
+      this.db,
+      "named",
+      transactionConflict,
     );
     this.primaryClaudeAttempts = new CoreClaudeAttemptLifecycle(
       this.db,
       "primary",
-      (reason, message) =>
-        transactionConflict("publish-core-primary-claude-success", reason, message),
+      transactionConflict,
     );
     const retention = options.retention ?? {
       maxAgeMs: { kind: "bounded", value: DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS },
@@ -1336,7 +1324,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         if (retainedByLineage) {
           return Result.err(
             new TranscriptRetainedByLineage({
-              requestId: input.requestId,
               message: "Request transcript is retained by a Core primary lineage manifest",
             }),
           );
@@ -2297,7 +2284,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (!stored) {
             return Result.err(
               transactionConflict(
-                "admit-core-surface-projection",
                 "projection-not-retained",
                 "Core surface projection was not retained",
               ),
@@ -2312,11 +2298,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       const raced = yield* this.getCoreSurfaceProjection(key);
       if (raced) return Result.ok(raced);
       return Result.err(
-        transactionConflict(
-          "admit-core-surface-projection",
-          "projection-not-retained",
-          "Core surface projection was not retained",
-        ),
+        transactionConflict("projection-not-retained", "Core surface projection was not retained"),
       );
     }, this);
   }
@@ -2567,7 +2549,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         if (!isDeepStrictEqual(decoded.value, input.manifest)) {
           return Result.err(
             transactionConflict(
-              "save-request-transcript",
               "lineage-immutable",
               `Core primary lineage manifest '${input.requestId}' is immutable`,
             ),
@@ -2593,7 +2574,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       if (invalidReason) {
         return Result.err(
           transactionConflict(
-            "save-request-transcript",
             "lineage-invalid",
             `Core primary lineage manifest '${input.requestId}' is invalid: ${invalidReason}`,
           ),
@@ -2673,7 +2653,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     if (!owner) {
       return Result.err(
         transactionConflict(
-          "save-request-transcript",
           "transcript-not-found",
           `Request transcript '${prepared.requestId}' was not found`,
         ),
@@ -2690,7 +2669,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       if (!existing) {
         return Result.err(
           transactionConflict(
-            "save-request-transcript",
             "lineage-immutable",
             `Core primary lineage manifest '${prepared.requestId}' is immutable`,
           ),
@@ -2714,7 +2692,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       }
       return Result.err(
         transactionConflict(
-          "save-request-transcript",
           "lineage-immutable",
           `Core primary lineage manifest '${prepared.requestId}' is immutable`,
         ),
@@ -2988,7 +2965,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       if (lineage.state !== "complete") {
         return Result.err(
           transactionConflict(
-            "save-request-transcript",
             "lineage-invalid",
             "Only valid complete Core primary lineage manifests can be persisted",
           ),
@@ -2998,7 +2974,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     });
     return decoded.mapError(() =>
       transactionConflict(
-        "save-request-transcript",
         "lineage-invalid",
         "Only valid complete Core primary lineage manifests can be persisted",
       ),
@@ -3560,9 +3535,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     const corrupt = () =>
       new CoreClaudeBindingCorrupt({
         bindingKind: "named",
-        providerId: input.providerId,
-        requestClient: input.requestClient,
-        lilacSessionId: input.lilacSessionId,
         message: "Core named Claude binding is corrupt",
       });
     return decodeCoreNamedClaudeBinding(row)
@@ -3703,7 +3675,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (input.terminalRequestId !== input.requestId) {
             return Result.err(
               transactionConflict(
-                "publish-core-named-claude-success",
                 "terminal-request-mismatch",
                 "Core named Claude terminal request does not match its attempt",
               ),
@@ -3720,7 +3691,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (!current) {
             return Result.err(
               transactionConflict(
-                "publish-core-named-claude-success",
                 "attempt-not-found",
                 `Core named Claude attempt '${input.requestId}' was not found`,
               ),
@@ -3730,7 +3700,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
             if (!isVerifiedSucceededTranscript) {
               return Result.err(
                 transactionConflict(
-                  "publish-core-named-claude-success",
                   "publication-verification-failed",
                   "Core named Claude terminal transcript failed canonical verification",
                 ),
@@ -3741,7 +3710,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (current.state !== "active") {
             return Result.err(
               transactionConflict(
-                "publish-core-named-claude-success",
                 "attempt-terminal",
                 `Core named Claude attempt is already terminal as '${current.state}'`,
               ),
@@ -3750,7 +3718,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (!isVerifiedRecoveryTranscript || !transcript) {
             return Result.err(
               transactionConflict(
-                "publish-core-named-claude-success",
                 "publication-verification-failed",
                 "Core named Claude recovery transcript failed publication verification",
               ),
@@ -3774,7 +3741,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (published.changes !== 1) {
             return Result.err(
               transactionConflict(
-                "publish-core-named-claude-success",
                 "publication-fence-lost",
                 "Core named Claude transcript publication lost its unmarked fence",
               ),
@@ -3809,7 +3775,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (succeeded.changes !== 1) {
             return Result.err(
               transactionConflict(
-                "publish-core-named-claude-success",
                 "publication-fence-lost",
                 "Core named Claude success publication lost its active attempt fence",
               ),
@@ -3820,7 +3785,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (!attempt) {
             return Result.err(
               transactionConflict(
-                "publish-core-named-claude-success",
                 "attempt-not-retained",
                 "Published Core named Claude attempt was not retained",
               ),
@@ -3888,9 +3852,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       if (TranscriptStoreSqliteDriverFailure.is(error)) return error;
       return new CoreClaudeBindingCorrupt({
         bindingKind: "primary",
-        providerId: input.providerId,
-        requestClient: input.requestClient,
-        lilacSessionId: input.lilacSessionId,
         message: "Core primary Claude binding is corrupt or unverifiable",
       });
     });
@@ -4058,7 +4019,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (input.terminalRequestId !== input.requestId) {
             return Result.err(
               transactionConflict(
-                "publish-core-primary-claude-success",
                 "terminal-request-mismatch",
                 "Core primary Claude terminal request does not match its attempt",
               ),
@@ -4075,7 +4035,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (!current) {
             return Result.err(
               transactionConflict(
-                "publish-core-primary-claude-success",
                 "attempt-not-found",
                 `Core primary Claude attempt '${input.requestId}' was not found`,
               ),
@@ -4085,7 +4044,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
             if (!isVerifiedSucceededTerminal) {
               return Result.err(
                 transactionConflict(
-                  "publish-core-primary-claude-success",
                   "publication-verification-failed",
                   "Core primary Claude terminal transcript failed canonical verification",
                 ),
@@ -4096,7 +4054,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (current.state !== "active") {
             return Result.err(
               transactionConflict(
-                "publish-core-primary-claude-success",
                 "attempt-terminal",
                 `Core primary Claude attempt is already terminal as '${current.state}'`,
               ),
@@ -4105,7 +4062,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (!isVerifiedRecoveryTerminal || !transcript || !lineage || transcriptDigest === null) {
             return Result.err(
               transactionConflict(
-                "publish-core-primary-claude-success",
                 "publication-verification-failed",
                 "Core primary Claude recovery transcript failed publication verification",
               ),
@@ -4133,7 +4089,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (published.changes !== 1) {
             return Result.err(
               transactionConflict(
-                "publish-core-primary-claude-success",
                 "publication-fence-lost",
                 "Core primary Claude transcript publication lost its unmarked fence",
               ),
@@ -4170,7 +4125,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (succeeded.changes !== 1) {
             return Result.err(
               transactionConflict(
-                "publish-core-primary-claude-success",
                 "publication-fence-lost",
                 "Core primary Claude success publication lost its active attempt fence",
               ),
@@ -4181,7 +4135,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           if (!attempt) {
             return Result.err(
               transactionConflict(
-                "publish-core-primary-claude-success",
                 "attempt-not-retained",
                 "Published Core primary Claude attempt was not retained",
               ),
@@ -4461,7 +4414,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         if (!transcript) {
           return Result.err(
             transactionConflict(
-              "publish-core-named-claude-success",
               "publication-verification-failed",
               "Core named Claude terminal transcript failed canonical verification",
             ),
@@ -4477,7 +4429,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           ) {
             return Result.err(
               transactionConflict(
-                "publish-core-named-claude-success",
                 "publication-verification-failed",
                 "Core named Claude terminal transcript failed canonical verification",
               ),
@@ -4824,7 +4775,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       ) {
         return Result.err(
           transactionConflict(
-            "publish-core-primary-claude-success",
             "publication-verification-failed",
             "Core primary Claude terminal transcript failed canonical verification",
           ),
@@ -4847,7 +4797,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       ) {
         return Result.err(
           transactionConflict(
-            "publish-core-primary-claude-success",
             "publication-verification-failed",
             "Core primary Claude terminal lineage failed canonical verification",
           ),

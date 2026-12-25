@@ -104,8 +104,6 @@ async function executeApplyPatchResult(params: {
         if (deniedPath) {
           return Result.err(
             new ApplyPatchAccessDenied({
-              resolvedPath: deniedPath,
-              operation: "apply_patch",
               message: `Access denied: '${deniedPath}' is blocked for patch when cwd=${cwdTarget.cwd}`,
             }),
           );

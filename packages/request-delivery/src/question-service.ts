@@ -100,7 +100,7 @@ function issuePrompt(call: QuestionCall): IssuedPrompt {
 }
 
 function presentationFailure(
-  operation: QuestionPresentationFailed["operation"],
+  operation: "present" | "update",
   cause: SurfaceOperationError,
 ): QuestionPresentationFailed {
   return new QuestionPresentationFailed({

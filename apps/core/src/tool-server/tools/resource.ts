@@ -140,7 +140,6 @@ async function materializeSelectedResource(input: {
   if (!input.transientAccess) {
     return Result.err(
       new ResourceNotFound({
-        uri: input.uri,
         message: "Transient resource is unavailable without a session scope",
       }),
     );

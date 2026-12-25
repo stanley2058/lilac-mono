@@ -29,7 +29,6 @@ test("a single output publication failure reaches runtime supervision and preser
       return Result.err(
         new EventPublishTransportFailed({
           eventType: type,
-          topic: type,
           cause: new Error("Synthetic outage"),
           message: "Synthetic outage",
         }),

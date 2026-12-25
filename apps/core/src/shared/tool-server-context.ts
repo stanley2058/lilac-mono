@@ -12,7 +12,6 @@ export type RequiredToolServerHeaders = {
 };
 
 export class ToolServerContextInvalidError extends TaggedError("ToolServerContextInvalidError")<{
-  readonly label: string;
   readonly message: string;
 }> {}
 
@@ -27,7 +26,6 @@ export function decodeToolServerHeaders(
   if (!requestId || !sessionId || !requestClient) {
     return Result.err(
       new ToolServerContextInvalidError({
-        label,
         message: `${label} tool requires request context (requestId/sessionId/requestClient)`,
       }),
     );
@@ -36,7 +34,6 @@ export function decodeToolServerHeaders(
   if (!isAdapterPlatform(requestClient)) {
     return Result.err(
       new ToolServerContextInvalidError({
-        label,
         message: `Invalid requestClient '${requestClient}'`,
       }),
     );

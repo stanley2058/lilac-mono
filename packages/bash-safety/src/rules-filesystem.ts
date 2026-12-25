@@ -36,7 +36,6 @@ const LN_OPTIONS_WITH_VALUE = new Set(["-S", "--suffix"]);
 const TRUNCATE_OPTIONS_WITH_VALUE = new Set(["-r", "--reference", "-s", "--size"]);
 
 class GitMetadataReadFailed extends TaggedError("GitMetadataReadFailed")<{
-  readonly markerPath: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -54,7 +53,6 @@ function readGitMetadataFile(markerPath: string): ResultType<string, GitMetadata
   if (Panic.is(outcome.cause)) throw outcome.cause;
   return Result.err(
     new GitMetadataReadFailed({
-      markerPath,
       cause: outcome.cause,
       message: "Git metadata marker could not be read",
     }),

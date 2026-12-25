@@ -48,15 +48,12 @@ function hasDurableDiscordMessageProof(projection: AuthenticatedRequestProjectio
 
 function invalidRequestMessageTarget(input: {
   readonly reason: SurfaceReplyTargetInvalid["reason"];
-  readonly sessionId: string;
   readonly message: string;
 }) {
   return {
     kind: "invalid" as const,
     error: new SurfaceReplyTargetInvalid({
       reason: input.reason,
-      expectedPlatform: "discord",
-      expectedSessionId: input.sessionId,
       message: input.message,
     }),
   };
@@ -70,8 +67,6 @@ function decodeDiscordMessageRef(input: {
     return Result.err(
       new SurfaceRefInvalid({
         reason: "platform-mismatch",
-        expectedPlatform: "discord",
-        expectedSessionId: input.expectedSessionId,
         message: `Expected a Discord reply target, received '${input.ref.platform}'`,
       }),
     );
@@ -80,8 +75,6 @@ function decodeDiscordMessageRef(input: {
     return Result.err(
       new SurfaceRefInvalid({
         reason: "session-mismatch",
-        expectedPlatform: "discord",
-        expectedSessionId: input.expectedSessionId,
         message: `Discord reply target belongs to session '${input.ref.channelId}'`,
       }),
     );
@@ -118,7 +111,6 @@ export const discordSurfaceProtocol = {
         if (parsed.channelId !== sessionRef.channelId) {
           return invalidRequestMessageTarget({
             reason: "session-mismatch",
-            sessionId: sessionRef.channelId,
             message: `Discord request belongs to session '${parsed.channelId}'`,
           });
         }
@@ -135,7 +127,6 @@ export const discordSurfaceProtocol = {
       if (requestId.startsWith("discord:")) {
         return invalidRequestMessageTarget({
           reason: "malformed",
-          sessionId: sessionRef.channelId,
           message: `Malformed Discord request ID '${requestId}'`,
         });
       }

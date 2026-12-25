@@ -11,15 +11,11 @@ import type { MsgRefFor, RegisteredSurfacePlatform, SessionRefFor } from "./type
 
 export class SurfaceReplyTargetInvalid extends TaggedError("SurfaceReplyTargetInvalid")<{
   readonly reason: "malformed" | "platform-mismatch" | "session-mismatch";
-  readonly expectedPlatform: RegisteredSurfacePlatform;
-  readonly expectedSessionId: string;
   readonly message: string;
 }> {}
 
 export class SurfaceRefInvalid extends TaggedError("SurfaceRefInvalid")<{
   readonly reason: "platform-mismatch" | "session-mismatch";
-  readonly expectedPlatform: RegisteredSurfacePlatform;
-  readonly expectedSessionId: string;
   readonly message: string;
 }> {}
 

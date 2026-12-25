@@ -340,7 +340,6 @@ export function resolveDiscoveryDbPath(): string {
 }
 
 export class DiscordTokenMissing extends TaggedError("DiscordTokenMissing")<{
-  readonly environmentVariable: string;
   readonly message: string;
 }> {}
 
@@ -352,7 +351,6 @@ export function resolveDiscordTokenResult(
   if (!value) {
     return Result.err(
       new DiscordTokenMissing({
-        environmentVariable: key,
         message: `Discord token missing: env var ${key} is not set (set it or change surface.discord.tokenEnv in core-config.yaml)`,
       }),
     );

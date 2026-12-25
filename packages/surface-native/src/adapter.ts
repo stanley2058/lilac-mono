@@ -407,8 +407,6 @@ export class NativeSurfaceAdapter implements SurfaceAdapter {
           new SurfaceSessionMismatch({
             operation: "send-message",
             refRole: "replyTo",
-            expectedSessionId: ref.channelId,
-            receivedSessionId: reply.channelId,
             message: "Reply target belongs to another thread",
           }),
         );
@@ -834,8 +832,6 @@ export class NativeSurfaceAdapter implements SurfaceAdapter {
             new SurfaceSessionMismatch({
               operation: "mark-read",
               refRole: "upToMsgRef",
-              expectedSessionId: ref.channelId,
-              receivedSessionId: upTo.channelId,
               message: "Read position belongs to another thread",
             }),
           );

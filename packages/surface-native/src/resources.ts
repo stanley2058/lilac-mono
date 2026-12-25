@@ -508,7 +508,7 @@ export class NativeResourceService {
   scopedAccess(actorId: string): ResourceAccess {
     const verify = (uri: string) =>
       this.authorize(actorId, uri).mapError(
-        () => new ResourceNotFound({ uri, message: "Resource is unavailable to this thread" }),
+        () => new ResourceNotFound({ message: "Resource is unavailable to this thread" }),
       );
     return {
       describe: (uri) => {

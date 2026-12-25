@@ -334,7 +334,6 @@ export type AgentOptions<TOOLS extends ToolSet> = {
 };
 
 export class AgentStateTransitionFailed extends TaggedError("AgentStateTransitionFailed")<{
-  readonly operation: string;
   readonly message: string;
 }> {}
 
@@ -372,7 +371,6 @@ export function cloneQueuedMessage(
   if (outcome.ok) return outcome.value;
   return signalAgentStateHost(
     new AgentStateTransitionFailed({
-      operation: `${operation} steering message`,
       message: `Cannot ${operation} steering message: messages must be safely cloneable (${outcome.error.message})`,
     }),
   );

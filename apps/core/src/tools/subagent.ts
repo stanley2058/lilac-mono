@@ -225,14 +225,13 @@ const requestContextSchema = z.object({
 });
 
 class SubagentDelegationError extends TaggedError("SubagentDelegationError")<{
-  readonly operation: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
-function signalSubagentFailure(operation: string, message: string): never {
+function signalSubagentFailure(message: string): never {
   return adaptToolResultToHost(
-    Result.err(new SubagentDelegationError({ operation, cause: new Error(message), message })),
+    Result.err(new SubagentDelegationError({ cause: new Error(message), message })),
   );
 }
 
@@ -251,7 +250,6 @@ async function captureSubagentOperation<T>(params: {
       const cause = preserveToolPanic(error);
       return Result.err(
         new SubagentDelegationError({
-          operation: params.operation,
           cause,
           message: opaqueErrorMessage(cause, `Subagent ${params.operation} failed`),
         }),
@@ -281,7 +279,6 @@ function decodeRequestContext(
   }
   return Result.err(
     new SubagentDelegationError({
-      operation: "decode_context",
       cause: decoded.error,
       message: "subagent_delegate requires request context",
     }),
@@ -372,16 +369,15 @@ export function subagentTools(params: {
           input,
           params.modelPresets ?? {},
         );
-        if (selectionIssue) signalSubagentFailure("validate_input", selectionIssue);
+        if (selectionIssue) signalSubagentFailure(selectionIssue);
         if (input.permissions !== undefined && !delegableProfileNames.has(input.permissions)) {
           signalSubagentFailure(
-            "authorize_delegation",
             `Permission profile '${input.permissions}' is not within this run's authority`,
           );
         }
         const decodedInput = inputSchema.safeParse(input);
         if (!decodedInput.success) {
-          signalSubagentFailure("decode_input", decodedInput.error.message);
+          signalSubagentFailure(decodedInput.error.message);
         }
         const parsed = decodedInput.data;
         const decodedContext = decodeRequestContext(context);
@@ -392,14 +388,12 @@ export function subagentTools(params: {
 
         if (!delegableProfileNames.has(profile)) {
           signalSubagentFailure(
-            "authorize_delegation",
             `Permission profile '${profile}' is not within this run's authority`,
           );
         }
 
         if (depth >= params.maxDepth) {
           signalSubagentFailure(
-            "authorize_delegation",
             "subagent_delegate is disabled in subagent runs (depth limit reached)",
           );
         }
@@ -439,10 +433,7 @@ export function subagentTools(params: {
 
         const onDelegate = params.onDelegate;
         if (!onDelegate) {
-          signalSubagentFailure(
-            "start_delegation",
-            "subagent delegation is unavailable in this runtime",
-          );
+          signalSubagentFailure("subagent delegation is unavailable in this runtime");
         }
 
         const started = await captureSubagentOperation({

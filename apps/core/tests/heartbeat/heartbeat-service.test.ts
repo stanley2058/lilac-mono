@@ -236,7 +236,6 @@ describe("heartbeat service", () => {
     expect(
       applyHeartbeatLifecycleDeliveryPolicy(
         new HeartbeatLifecycleEventInvalid({
-          missingHeaders: ["request_id", "session_id"],
           message: "required identifiers missing",
         }),
       ),

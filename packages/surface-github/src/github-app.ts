@@ -19,7 +19,6 @@ const githubAppSecretSchema = z.object({
 export type GithubAppSecret = z.infer<typeof githubAppSecretSchema>;
 
 export class GithubAppSecretReadError extends TaggedError("GithubAppSecretReadError")<{
-  readonly secretPath: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -54,7 +53,6 @@ export function decodeGithubAppSecret(
   if (decoded.success) return Result.ok(decoded.data);
   return Result.err(
     new GithubAppSecretReadError({
-      secretPath,
       cause: decoded.error,
       message: `Invalid GitHub App secret at ${secretPath}`,
     }),
@@ -101,7 +99,6 @@ export async function readGithubAppSecretResult(
     },
     (cause) =>
       new GithubAppSecretReadError({
-        secretPath: jsonPath,
         cause,
         message: `Invalid GitHub App secret at ${jsonPath}`,
       }),
@@ -160,7 +157,6 @@ export async function clearGithubAppSecret(dataDir: string): Promise<void> {
 }
 
 export class GithubAppPrivateKeyReadError extends TaggedError("GithubAppPrivateKeyReadError")<{
-  readonly privateKeyPath: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -172,7 +168,6 @@ export async function readGithubAppPrivateKeyPemResult(
     () => Bun.file(secret.privateKeyPath).text(),
     (cause) =>
       new GithubAppPrivateKeyReadError({
-        privateKeyPath: secret.privateKeyPath,
         cause,
         message: `Failed to read GitHub App private key: ${secret.privateKeyPath}`,
       }),
@@ -181,7 +176,6 @@ export async function readGithubAppPrivateKeyPemResult(
     if (!raw.trim()) {
       return Result.err(
         new GithubAppPrivateKeyReadError({
-          privateKeyPath: secret.privateKeyPath,
           cause: new Error("GitHub App private key is empty"),
           message: `GitHub App private key is empty: ${secret.privateKeyPath}`,
         }),
