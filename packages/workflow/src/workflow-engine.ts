@@ -1,6 +1,9 @@
 import { decodeWorkflowCallInput, type DecodedWorkflowCallInput } from "./workflow-call-input";
 import { Semaphore } from "./workflow-semaphore";
-import { normalizeRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
+import {
+  deriveRequestDeliveryId,
+  normalizeRequestDeliveryId,
+} from "@stanley2058/lilac-event-bus/request-delivery-id";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import path from "node:path";
 
@@ -1574,6 +1577,7 @@ export class WorkflowEngine {
       } else {
         const agentCwd = input.options.cwd;
         const liveOwner = reconcile && handoff.status === "live";
+        const requestSent = reconcile && handoff.status === "sent";
         const selectionInput = {
           profile,
           ...(model ? { model } : {}),
@@ -1613,6 +1617,7 @@ export class WorkflowEngine {
         let concreteSelection: ResolvedAgentSelection;
         switch (handoff.status) {
           case "live":
+          case "sent":
             concreteSelection = {
               model: handoff.policy.resolvedModelRequest.spec,
               reasoning: handoff.policy.resolvedModelRequest.reasoning ?? null,
@@ -1633,7 +1638,8 @@ export class WorkflowEngine {
             concreteSelection = currentConcreteSelection;
             break;
         }
-        const dispatchEpoch = liveOwner
+        const keepsDispatch = liveOwner || requestSent;
+        const dispatchEpoch = keepsDispatch
           ? handoff.dispatchEpoch
           : (this.input.createDispatchEpoch?.() ?? crypto.randomUUID());
         const newlyResolvedPolicy = {
@@ -1665,6 +1671,7 @@ export class WorkflowEngine {
         let policy: WorkflowRequestPolicy;
         switch (handoff.status) {
           case "live":
+          case "sent":
             policy = { ...handoff.policy, dispatchEpoch };
             break;
           case "stale":
@@ -1679,7 +1686,7 @@ export class WorkflowEngine {
             break;
         }
         if (
-          handoff.status === "live" &&
+          (handoff.status === "live" || handoff.status === "sent") &&
           canonicalJson(workflowRequestPolicyIdentityProjection(policy)) !==
             canonicalJson(workflowRequestPolicyIdentityProjection(handoff.policy))
         ) {
@@ -1690,7 +1697,7 @@ export class WorkflowEngine {
           );
         }
         let racedReceipt: WorkflowRequestTerminalReceipt | null = null;
-        if (!liveOwner) {
+        if (!keepsDispatch) {
           const dispatched = this.input.store.authorizeAgentDispatch({
             requestId: reqId,
             runId: run.runId,
@@ -1743,6 +1750,7 @@ export class WorkflowEngine {
             dispatchEpoch,
             sessionId,
             publishRequest: !liveOwner,
+            requestSent,
           };
           result = yield* Result.await(
             captureWorkflowExternal(() =>
@@ -2028,6 +2036,7 @@ export class WorkflowEngine {
     dispatchEpoch: string;
     sessionId: string;
     publishRequest: boolean;
+    requestSent: boolean;
   }): Promise<AgentRequestResult> {
     let output = "";
     let usage: WorkflowUsage | null = null;
@@ -2489,13 +2498,15 @@ export class WorkflowEngine {
               dispatchEpoch: input.dispatchEpoch,
               runOwnerId: this.workerId,
             });
-            const publicationClaimed = this.input.store.claimWorkflowRequestPromptPublication({
-              requestId: input.requestId,
-              runId: input.run.runId,
-              operationId: input.operation.operationId,
-              runOwnerId: this.workerId,
-              now: this.now(),
-            });
+            const publicationClaimed =
+              input.requestSent ||
+              this.input.store.claimWorkflowRequestPromptPublication({
+                requestId: input.requestId,
+                runId: input.run.runId,
+                operationId: input.operation.operationId,
+                runOwnerId: this.workerId,
+                now: this.now(),
+              });
             if (!publicationClaimed) {
               const fetchedReceipt = fetchWorkflowTerminalReceipt(
                 this.input.store,
@@ -2518,7 +2529,12 @@ export class WorkflowEngine {
                 await this.input.bus.publish(
                   lilacEventTypes.CmdRequestMessage,
                   {
-                    requestDeliveryId: crypto.randomUUID(),
+                    // Sent again after a crash, the request must stay the same delivery.
+                    requestDeliveryId: deriveRequestDeliveryId(
+                      "workflow-prompt",
+                      input.requestId,
+                      input.dispatchEpoch,
+                    ),
                     queue: "prompt",
                     messages: [{ role: "user", content: input.prompt }],
                     ...(input.model ? { modelOverride: input.model } : {}),

@@ -1181,6 +1181,55 @@ describe("WorkflowEngine", () => {
       rmSync(dbPath, { force: true });
     }
   });
+  it("sends the same request again after a restart, and a new one after a pause", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-resend-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const raw = new CapturingRawBus();
+    const bus = createLilacBus(raw);
+    createApprovedRun(store);
+    const start = async (): Promise<WorkflowEngine> => {
+      const engine = new WorkflowEngine({
+        bus,
+        store,
+        blobStore,
+        dataDir: dirname(dbPath),
+        subscriptionId: "resend",
+        pollMs: 5,
+        loadSnapshot: async () => agentWorkflowSource(),
+        compileSource: compileTestWorkflow,
+      });
+      await engine.start();
+      return engine;
+    };
+    const prompts = () =>
+      raw.messages.flatMap(({ type, data, headers }) => {
+        const message = data as { queue?: string; requestDeliveryId: string };
+        if (type !== lilacEventTypes.CmdRequestMessage || message.queue !== "prompt") return [];
+        const epoch = headers?.["workflow_dispatch_epoch"];
+        return [{ deliveryId: message.requestDeliveryId, epoch, request: headers?.["request_id"] }];
+      });
+    let engine = await start();
+    try {
+      await waitFor(() => prompts().length === 1);
+      await engine.stop();
+      store.releaseClaimsOfEndedProcess();
+      engine = await start();
+      await waitFor(() => prompts().length === 2);
+      expect(prompts()[1]).toEqual(prompts()[0]!);
+
+      store.pauseRunAndChildren({ runId: "run-1", now: Date.now(), detail: "test pause" });
+      store.transitionRun({ runId: "run-1", from: "paused", to: "queued", now: Date.now() });
+      await waitFor(() => prompts().length === 3);
+      expect(prompts()[2]?.request).toBe(prompts()[0]?.request);
+      expect(prompts()[2]?.epoch).not.toBe(prompts()[0]?.epoch);
+      expect(prompts()[2]?.deliveryId).not.toBe(prompts()[0]?.deliveryId);
+    } finally {
+      await engine.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
   it("durably pauses, requeues active operations, resumes, and cascades cancellation", async () => {
     const dbPath = join(tmpdir(), `workflow-engine-controls-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));

@@ -323,6 +323,8 @@ export type WorkflowRequestTerminalReceipt = DecodedWorkflowRequestTerminalRecei
 export type WorkflowRequestDispatchHandoff =
   | { status: "receipt"; receipt: WorkflowRequestTerminalReceipt }
   | { status: "live"; dispatchEpoch: string; policy: WorkflowRequestPolicy }
+  /** The prompt was sent, or may have been, and no runner has the request yet. */
+  | { status: "sent"; dispatchEpoch: string; policy: WorkflowRequestPolicy }
   | { status: "stale"; dispatchEpoch: string; policy: WorkflowRequestPolicy }
   | { status: "fresh" };
 
@@ -1946,6 +1948,12 @@ export class DurableWorkflowStore {
           )`,
       [now, runId],
     );
+    // The pause cancelled what no runner had claimed, so the prompt must be sent again.
+    this.db.run(
+      `UPDATE workflow_request_dispatches SET prompt_published_at = NULL, updated_at = ?
+       WHERE run_id = ? AND active = 1 AND owner_id IS NULL`,
+      [now, runId],
+    );
     return true;
   }
 
@@ -2606,13 +2614,14 @@ export class DurableWorkflowStore {
             }),
           );
         }
+        const live =
+          dispatch.ownerId !== null &&
+          dispatch.ownerHeartbeatAt !== null &&
+          dispatch.ownerHeartbeatAt > staleBefore;
+        const waiting =
+          dispatch.ownerId === null && dispatch.promptPublishedAt !== null ? "sent" : "stale";
         return Result.ok<WorkflowRequestDispatchHandoff>({
-          status:
-            dispatch.ownerId !== null &&
-            dispatch.ownerHeartbeatAt !== null &&
-            dispatch.ownerHeartbeatAt > staleBefore
-              ? "live"
-              : "stale",
+          status: live ? "live" : waiting,
           dispatchEpoch: dispatch.dispatchEpoch,
           policy,
         });
