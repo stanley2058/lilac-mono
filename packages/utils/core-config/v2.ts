@@ -129,7 +129,7 @@ const pluginsSchemaV2 = z
         "Plugin-specific values keyed by plugin ID. Each plugin owns its settings and validation; arbitrary values are accepted here.",
       ),
   })
-  .default({ disabled: [], config: {} });
+  .prefault({});
 
 const reasoningDisplaySchema = z.enum(["none", "simple", "detailed"]).default("detailed");
 
@@ -420,10 +420,7 @@ const modelCapabilitySchemaV2 = z
         "Capability overrides keyed by provider/model. Deep-merge selected fields onto upstream metadata, or use inherit to select another base. Arrays replace base arrays. Without a base, provide a standalone definition with limit.context.",
       ),
   })
-  .default({
-    forceUnknownProviders: ["openai-compatible"],
-    overrides: {},
-  });
+  .prefault({});
 
 const subagentsSchemaV2 = z.object({
   enabled: z.boolean().default(true).describe("Enable delegated child agents. Defaults to true."),
@@ -462,11 +459,7 @@ const subagentsSchemaV2 = z.object({
           "Legacy self role, mapped to the full permission profile. Per-profile model fields are ignored by the current runtime.",
         ),
     })
-    .default({
-      explore: EXPLORE_PROFILE_DEFAULT,
-      general: GENERAL_PROFILE_DEFAULT,
-      self: SELF_PROFILE_DEFAULT,
-    })
+    .prefault({})
     .describe(
       "Legacy role profiles mapped to permission profiles: explore becomes restricted, self becomes full, and general keeps its name. Per-profile model fields are ignored by the current runtime. Version 3 configures permissions directly.",
     ),
@@ -502,12 +495,7 @@ const discordMarkdownTableRenderSchema = z
         'When a table cannot fit maxWidth, `list` renders wrapped row/key-value text in a code block; `passthrough` preserves the original Markdown table.\n\nDefault: `"list"`.',
       ),
   })
-  .default({
-    enabled: true,
-    style: "unicode",
-    maxWidth: 50,
-    fallbackMode: "list",
-  });
+  .prefault({});
 
 const discordMarkdownMathRenderSchema = z
   .object({
@@ -531,11 +519,7 @@ const discordMarkdownMathRenderSchema = z
         'When math cannot render within maxWidth, `source` displays the math source as code; `passthrough` preserves the original content.\n\nDefault: `"source"`.',
       ),
   })
-  .default({
-    enabled: false,
-    maxWidth: 50,
-    fallbackMode: "source",
-  });
+  .prefault({});
 
 const positiveDurationMsSchema = z.preprocess(preprocessDurationMs, z.number().int().positive());
 const retentionDurationSchema = z.union([z.literal("unlimited"), positiveDurationMsSchema], {
@@ -564,7 +548,7 @@ const discordAttachmentCacheSchema = z
         "Compatibility field, ignored. Discord attachments are stored as managed resources without a cache lifetime. Accepts positive milliseconds, a duration such as `7d`, or `unlimited`.",
       ),
   })
-  .default({ ttl: DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS });
+  .prefault({});
 
 const transcriptRetentionSchema = z
   .object({
@@ -579,10 +563,7 @@ const transcriptRetentionSchema = z
         "Maximum retained completed requests. Default: 10000. Requests that a native thread or a newer request still uses are exempt from this limit and do not count. Accepts a positive integer or `unlimited`; the age limit still applies independently.",
       ),
   })
-  .default({
-    maxAge: DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS,
-    maxRequests: DEFAULT_TRANSCRIPT_RETENTION_MAX_REQUESTS,
-  });
+  .prefault({});
 
 const discordSurfaceSchema = z
   .object({
@@ -677,29 +658,7 @@ const discordSurfaceSchema = z
       "Discord Markdown math rendering and fallback behavior.",
     ),
   })
-  .default({
-    tokenEnv: "DISCORD_TOKEN",
-    allowedChannelIds: [],
-    allowedGuildIds: [],
-    botName: "lilac",
-    outputMode: "preview",
-    outputPreviewModeFinalStyle: "plain",
-    outputPreviewModeFinalText: "flat",
-    outputPreviewDelay: DEFAULT_DISCORD_OUTPUT_PREVIEW_DELAY_SECONDS,
-    outputNotification: true,
-    attachmentCache: { ttl: DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS },
-    markdownTableRender: {
-      enabled: true,
-      style: "unicode",
-      maxWidth: 50,
-      fallbackMode: "list",
-    },
-    markdownMathRender: {
-      enabled: false,
-      maxWidth: 50,
-      fallbackMode: "source",
-    },
-  });
+  .prefault({});
 
 const byteSizeSchema = z.preprocess(preprocessByteSize, z.number().int().positive());
 const durationMsSchema = z.preprocess(preprocessDurationMs, z.number().int().positive());
@@ -709,9 +668,7 @@ const webConfigSchemaV2 = z
     migrateWebConfigValue,
     z.object({
       extract: webExtractConfigValueSchema
-        .default({
-          providers: ["tavily"],
-        })
+        .prefault({})
         .describe(
           "Provider-backed web extraction settings. Configure the ordered provider list under providers.",
         ),
@@ -721,9 +678,7 @@ const webConfigSchemaV2 = z
             "Fetch strategy: `auto`, direct `fetch`, `browser`, `extract`, or `provider-only`. Default: auto. Provider modes use the configured extraction providers.",
           ),
         })
-        .default({
-          mode: "auto",
-        })
+        .prefault({})
         .describe("Web page retrieval strategy."),
       firecrawl: z
         .object({
@@ -747,14 +702,7 @@ const webConfigSchemaV2 = z
         ),
     }),
   )
-  .default({
-    extract: {
-      providers: ["tavily"],
-    },
-    fetch: {
-      mode: "auto",
-    },
-  });
+  .prefault({});
 
 const toolsSchema = z
   .object({
@@ -776,9 +724,7 @@ const toolsSchema = z
             'Model reference in `provider/model` format or an alias from `models.def`. For example, `openai/gpt-4o`.\n\nDefault: `"google/gemini-3.5-flash"`.',
           ),
       })
-      .default({
-        model: "google/gemini-3.5-flash",
-      })
+      .prefault({})
       .describe(
         "Compatibility settings, ignored because content.inspect is retired. Rejected in configuration version 3.",
       ),
@@ -789,9 +735,7 @@ const toolsSchema = z
           .default(true)
           .describe("Use hashline-based file editing. Defaults to true."),
       })
-      .default({
-        hashline: true,
-      })
+      .prefault({})
       .describe("File-editing tool behavior."),
     output: z
       .object({
@@ -811,11 +755,7 @@ const toolsSchema = z
             "Per-session retained tool-artifact byte budget. Default: 50MiB. Accepts a positive byte count or a unit string such as `40KiB`. Units: B, KB, MB, GB, KiB, MiB, GiB.",
           ),
       })
-      .default({
-        maxPreviewBytes: 40 * 1024,
-        artifactTtl: 7 * 24 * 60 * 60 * 1000,
-        artifactMaxBytesPerSession: 50 * 1024 * 1024,
-      })
+      .prefault({})
       .describe("Bounded tool previews and retained overflow artifacts."),
     historicalResultPruning: z
       .object({
@@ -840,11 +780,7 @@ const toolsSchema = z
             "Minimum prunable tool-result tokens before pruning is worthwhile. Defaults to 20000; accepts zero.",
           ),
       })
-      .default({
-        enabled: false,
-        protectTokens: 40_000,
-        minimumTokens: 20_000,
-      })
+      .prefault({})
       .describe(
         "Prune older tool results from model context while protecting recent results. Disabled by default.",
       ),
@@ -860,7 +796,7 @@ const toolsSchema = z
             "Compatibility field, ignored. The batch tool is retired; models issue ordinary tool calls directly.",
           ),
       })
-      .default({ maxCalls: 8 })
+      .prefault({})
       .describe("Compatibility section, ignored since the batch tool was retired."),
     media: z
       .object({
@@ -875,44 +811,10 @@ const toolsSchema = z
             "Maximum total inline media bytes. Default: 20MiB. Accepts a positive byte count or a unit string such as `40KiB`. Units: B, KB, MB, GB, KiB, MiB, GiB.",
           ),
       })
-      .default({
-        maxInlineBytesPerPart: 10 * 1024 * 1024,
-        maxInlineBytesTotal: 20 * 1024 * 1024,
-      })
+      .prefault({})
       .describe("Inline media byte budgets for model input."),
   })
-  .default({
-    fsBackend: "fff",
-    web: {
-      extract: {
-        providers: ["tavily"],
-      },
-      fetch: {
-        mode: "auto",
-      },
-    },
-    inspect: {
-      model: "google/gemini-3.5-flash",
-    },
-    editFile: {
-      hashline: true,
-    },
-    output: {
-      maxPreviewBytes: 40 * 1024,
-      artifactTtl: 7 * 24 * 60 * 60 * 1000,
-      artifactMaxBytesPerSession: 50 * 1024 * 1024,
-    },
-    historicalResultPruning: {
-      enabled: false,
-      protectTokens: 40_000,
-      minimumTokens: 20_000,
-    },
-    batch: { maxCalls: 8 },
-    media: {
-      maxInlineBytesPerPart: 10 * 1024 * 1024,
-      maxInlineBytesTotal: 20 * 1024 * 1024,
-    },
-  });
+  .prefault({});
 
 const decisionProbabilityOverridesSchemaV2 = z.object({
   recallMinProbability: z
@@ -1040,13 +942,7 @@ const conversationSchemaV2 = z
                 "Include MEMORY.md, USER.md, and optional ENTITIES.md as background-only disambiguation context. Defaults to false.",
               ),
           })
-          .default({
-            enabled: false,
-            model: "fast",
-            concurrency: 1,
-            batchSize: 32,
-            includePromptContext: false,
-          })
+          .prefault({})
           .describe("Background thread-summary generation. Disabled by default."),
         embedding: z
           .object({
@@ -1075,7 +971,7 @@ const conversationSchemaV2 = z
                 "Optional query encoder. Must share the document embedding model's vector space and dimensions. Omit to use the document model.",
               ),
           })
-          .default({ enabled: false, model: "openai/text-embedding-3-small" })
+          .prefault({})
           .describe(
             "Semantic thread-embedding generation. Summaries and lexical search remain usable without it.",
           ),
@@ -1185,16 +1081,7 @@ const conversationSchemaV2 = z
                 "Restrict Discord-origin recall of Discord threads to participants visible in the composed request/reply chain. Native candidates and native-origin cross-surface recall remain global. Defaults to false.",
               ),
           })
-          .default({
-            enabled: false,
-            minTextUnits: 10,
-            followUpMinTextUnits: 10,
-            limit: 3,
-            minScore: 0.1,
-            expansionMinConfidence: 0.65,
-            mode: "hybrid",
-            filterCurrentParticipants: false,
-          })
+          .prefault({})
           .describe(
             "Automatic injection of related thread title metadata before answers. Disabled by default.",
           ),
@@ -1230,54 +1117,12 @@ const conversationSchemaV2 = z
               }),
         },
       }))
-      .default({
-        summarization: {
-          enabled: false,
-          model: "fast",
-          concurrency: 1,
-          batchSize: 32,
-          includePromptContext: false,
-        },
-        embedding: { enabled: false, model: "openai/text-embedding-3-small" },
-        autoInject: {
-          enabled: false,
-          minTextUnits: 10,
-          followUpMinTextUnits: 10,
-          limit: 3,
-          minScore: 0.1,
-          expansionMinConfidence: 0.65,
-          mode: "hybrid",
-          filterCurrentParticipants: false,
-        },
-        autoInjectMode: "llm",
-      })
+      .prefault({})
       .describe(
         "Thread memory: summaries, semantic embeddings, and related-thread metadata injection.",
       ),
   })
-  .default({
-    thread: {
-      summarization: {
-        enabled: false,
-        model: "fast",
-        concurrency: 1,
-        batchSize: 32,
-        includePromptContext: false,
-      },
-      embedding: { enabled: false, model: "openai/text-embedding-3-small" },
-      autoInject: {
-        enabled: false,
-        minTextUnits: 10,
-        followUpMinTextUnits: 10,
-        limit: 3,
-        minScore: 0.1,
-        expansionMinConfidence: 0.65,
-        mode: "hybrid",
-        filterCurrentParticipants: false,
-      },
-      autoInjectMode: "llm",
-    },
-  });
+  .prefault({});
 
 const workflowsSchemaV2 = z
   .object({
@@ -1290,7 +1135,7 @@ const workflowsSchemaV2 = z
         "Global admission cap across queued, running, blocked, and paused workflow runs. Defaults to 64; must be a positive integer.",
       ),
   })
-  .default({ maxActiveRuns: 64 });
+  .prefault({});
 
 const modelsSchemaV2 = z
   .object({
@@ -1363,9 +1208,7 @@ const modelsSchemaV2 = z
           "Ordered fallback models, each a model reference/alias or `{model, reasoning, options}`. A model-slot chain takes precedence over the selected alias chain. Automatic fallback stays within the head model's provider family and is disabled for a `claude-code` head.",
         ),
       })
-      .default({
-        model: "openrouter/openai/gpt-4o",
-      })
+      .prefault({})
       .describe(
         "Primary request model and optional reasoning, options, and fallback overrides. Defaults to openrouter/openai/gpt-4o.",
       ),
@@ -1394,9 +1237,7 @@ const modelsSchemaV2 = z
           "Ordered fallback models, each a model reference/alias or `{model, reasoning, options}`. A model-slot chain takes precedence over the selected alias chain. Automatic fallback stays within the head model's provider family and is disabled for a `claude-code` head.",
         ),
       })
-      .default({
-        model: "openrouter/openai/gpt-4o-mini",
-      })
+      .prefault({})
       .describe(
         "Lightweight model used by features such as the router gate. Defaults to openrouter/openai/gpt-4o-mini.",
       ),
@@ -1423,15 +1264,7 @@ const modelsSchemaV2 = z
       }
     }
   })
-  .default({
-    def: {},
-    main: { model: "openrouter/openai/gpt-4o" },
-    fast: { model: "openrouter/openai/gpt-4o-mini" },
-    capability: {
-      forceUnknownProviders: ["openai-compatible"],
-      overrides: {},
-    },
-  });
+  .prefault({});
 
 const nativeHttpUrlSchema = z.url().refine((value) => {
   if (!URL.canParse(value)) return true;
@@ -1626,44 +1459,11 @@ export const agentSchemaFieldsV2 = {
     "Independent age and count limits for completed request transcripts. Each can be unlimited.",
   ),
   subagents: subagentsSchemaV2
-    .default({
-      enabled: true,
-      maxDepth: 2,
-      profiles: {
-        explore: EXPLORE_PROFILE_DEFAULT,
-        general: GENERAL_PROFILE_DEFAULT,
-        self: SELF_PROFILE_DEFAULT,
-      },
-    })
+    .prefault({})
     .describe(
       "Delegated child-agent execution and permissions. Child idle timeout derives from agent.idleTimeoutMs.",
     ),
 };
-
-export const AGENT_DEFAULT_V2 = {
-  statsForNerds: false,
-  reasoningDisplay: "detailed",
-  idleTimeoutMs: 15 * 60 * 1000,
-  retry: {
-    enabled: true,
-    maxRetries: 3,
-    baseDelayMs: 2_000,
-    maxDelayMs: 30_000,
-  },
-  transcriptRetention: {
-    maxAge: DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS,
-    maxRequests: DEFAULT_TRANSCRIPT_RETENTION_MAX_REQUESTS,
-  },
-  subagents: {
-    enabled: true,
-    maxDepth: 2,
-    profiles: {
-      explore: EXPLORE_PROFILE_DEFAULT,
-      general: GENERAL_PROFILE_DEFAULT,
-      self: SELF_PROFILE_DEFAULT,
-    },
-  },
-} satisfies z.output<z.ZodObject<typeof agentSchemaFieldsV2>>;
 
 export const coreConfigInputSchemaV2 = z.object({
   configVersion: configVersionSchema.describe(
@@ -1712,52 +1512,12 @@ export const coreConfigInputSchemaV2 = z.object({
         "Autonomous heartbeat lane. Disabled by default; configure its model through `surface.router.sessionModes.__heartbeat__.model`.",
       ),
     })
-    .default({
-      workingIndicators: cloneDefaultWorkingIndicators(),
-      native: defaultNativeSurfaceConfig(),
-      router: {
-        defaultMode: "mention",
-        sessionModes: {},
-        activeDebounceMs: 3000,
-        activeGate: { enabled: false, timeoutMs: 2500 },
-      },
-      discord: {
-        tokenEnv: "DISCORD_TOKEN",
-        allowedChannelIds: [],
-        allowedGuildIds: [],
-        botName: "lilac",
-        outputMode: "preview",
-        outputPreviewModeFinalStyle: "plain",
-        outputPreviewModeFinalText: "flat",
-        outputPreviewDelay: DEFAULT_DISCORD_OUTPUT_PREVIEW_DELAY_SECONDS,
-        outputNotification: true,
-        attachmentCache: { ttl: DEFAULT_DISCORD_ATTACHMENT_CACHE_TTL_MS },
-        markdownTableRender: {
-          enabled: true,
-          style: "unicode",
-          maxWidth: 50,
-          fallbackMode: "list",
-        },
-        markdownMathRender: {
-          enabled: false,
-          maxWidth: 50,
-          fallbackMode: "source",
-        },
-      },
-      heartbeat: {
-        enabled: false,
-        cron: "*/30 * * * *",
-        quietAfterActivityMs: 5 * 60 * 1000,
-        retryBusyMs: 60 * 1000,
-        defaultOutputSession: undefined,
-        softQuietHours: undefined,
-      },
-    })
+    .prefault({})
     .describe("Communication surfaces, request routing, and autonomous heartbeat settings."),
 
   agent: z
     .object(agentSchemaFieldsV2)
-    .default(AGENT_DEFAULT_V2)
+    .prefault({})
     .describe("Agent execution, retry, transcript retention, display, and delegation settings."),
 
   models: modelsSchemaV2.describe(

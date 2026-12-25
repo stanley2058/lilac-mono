@@ -6,7 +6,6 @@ import { isPermissionProfileName } from "../subagent-profile";
 import { jsonValueSchema, telemetryConfigSchema } from "./v1";
 import { configUi } from "./ui-meta";
 import {
-  AGENT_DEFAULT_V2,
   agentSchemaFieldsV2,
   coreConfigInputSchemaV2,
   coreConfigV2ShapeToUniversal,
@@ -164,10 +163,7 @@ const subagentsSchemaV3 = z.object({
       "Free-form guidance appended to the parent-visible subagent_delegate tool description. Use for model selection, escalation, cost, or workflow preferences.",
     ),
   permissions: permissionProfilesSchemaV3
-    .default({
-      full: FULL_PERMISSIONS_DEFAULT,
-      restricted: RESTRICTED_PERMISSIONS_DEFAULT,
-    })
+    .prefault({})
     .describe(
       "Named permission profiles shared by direct and workflow launches. Omitted permissions on a direct delegation select full when the caller can grant it, otherwise the caller's own profile; v1/v2 default to restricted. Built-ins full and restricted always exist. Custom lowercase slug names (maximum 32 characters, excluding primary) inherit restricted defaults. A child may only select authority within its own. Models are selected separately per delegation.",
     ),
@@ -179,17 +175,7 @@ const subagentsSchemaV3 = z.object({
     .optional(),
 });
 
-const SUBAGENTS_DEFAULT_V3 = {
-  enabled: true,
-  maxDepth: 2,
-  permissions: {
-    full: FULL_PERMISSIONS_DEFAULT,
-    restricted: RESTRICTED_PERMISSIONS_DEFAULT,
-  },
-} satisfies z.output<typeof subagentsSchemaV3>;
-
 const { subagents: _v2Subagents, ...agentFieldsWithoutSubagents } = agentSchemaFieldsV2;
-const { subagents: _v2SubagentsDefault, ...agentDefaultWithoutSubagents } = AGENT_DEFAULT_V2;
 
 const baseModels = coreConfigInputSchemaV2.shape.models.unwrap();
 const modelOptionsSchemaV3 = z
@@ -377,15 +363,7 @@ const modelsSchemaV3 = z
       'Ordered glob defaults applied before alias and per-run options. `*` includes slashes. Later matching rules can override earlier settings. Example: `{match: "codex/gpt-6-*", options: {serviceTier: priority}}`.',
     ),
   })
-  .default({
-    def: {},
-    main: { model: "openrouter/openai/gpt-4o" },
-    fast: { model: "openrouter/openai/gpt-4o-mini" },
-    capability: { forceUnknownProviders: ["openai-compatible"], overrides: {} },
-    catalog: { providers: {} },
-    providers: { openaiCompatible: {} },
-    rules: [],
-  });
+  .prefault({});
 
 function removedV3Field(field: string, guidance: string) {
   return z.never({ error: `${field} was removed in configVersion 3; ${guidance}` }).optional();
@@ -595,12 +573,12 @@ export const coreConfigInputSchemaV3 = coreConfigInputSchemaV2.extend({
     .object({
       ...agentFieldsWithoutSubagents,
       subagents: subagentsSchemaV3
-        .default(SUBAGENTS_DEFAULT_V3)
+        .prefault({})
         .describe(
           "Delegated child-agent execution and permissions. Child idle timeout derives from agent.idleTimeoutMs.",
         ),
     })
-    .default({ ...agentDefaultWithoutSubagents, subagents: SUBAGENTS_DEFAULT_V3 })
+    .prefault({})
     .describe("Agent execution, retry, transcript retention, display, and delegation settings."),
 });
 

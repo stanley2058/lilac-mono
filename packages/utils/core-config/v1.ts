@@ -168,11 +168,7 @@ export const subagentsSchema = z
             "Legacy self role, mapped to the full permission profile. Per-profile model fields are ignored by the current runtime.",
           ),
       })
-      .default({
-        explore: { modelSlot: "main" },
-        general: { modelSlot: "main" },
-        self: { modelSlot: "main" },
-      })
+      .prefault({})
       .describe(
         "Legacy role profiles mapped to permission profiles: explore becomes restricted, self becomes full, and general keeps its name. Per-profile model fields are ignored by the current runtime. Version 3 configures permissions directly.",
       ),
@@ -261,17 +257,12 @@ export const routerSchema = z
           .default(2500)
           .describe("Gate timeout in milliseconds. Defaults to 2500; must be positive."),
       })
-      .default({ enabled: false, timeoutMs: 2500 })
+      .prefault({})
       .describe(
         "Optional lightweight model gate before forwarding active-mode messages, to avoid replying to every message.",
       ),
   })
-  .default({
-    defaultMode: "mention",
-    sessionModes: {},
-    activeDebounceMs: 3000,
-    activeGate: { enabled: false, timeoutMs: 2500 },
-  });
+  .prefault({});
 
 export const discordMarkdownTableRenderSchema = z
   .object({
@@ -303,12 +294,7 @@ export const discordMarkdownTableRenderSchema = z
         'When a table cannot fit maxWidth, `list` renders wrapped row/key-value text in a code block; `passthrough` preserves the original Markdown table.\n\nDefault: `"list"`.',
       ),
   })
-  .default({
-    enabled: false,
-    style: "unicode",
-    maxWidth: 80,
-    fallbackMode: "list",
-  });
+  .prefault({});
 
 const discordExperimentalSchema = z
   .object({
@@ -316,14 +302,7 @@ const discordExperimentalSchema = z
       "Discord Markdown table rendering and overflow behavior.",
     ),
   })
-  .default({
-    markdownTableRender: {
-      enabled: false,
-      style: "unicode",
-      maxWidth: 80,
-      fallbackMode: "list",
-    },
-  });
+  .prefault({});
 
 const discordSurfaceSchema = z
   .object({
@@ -399,23 +378,7 @@ const discordSurfaceSchema = z
       "Legacy Discord experimental output settings.",
     ),
   })
-  .default({
-    tokenEnv: "DISCORD_TOKEN",
-    allowedChannelIds: [],
-    allowedGuildIds: [],
-    botName: "lilac",
-    outputMode: "inline",
-    previewFinalOutputStyle: "embed",
-    workingIndicators: cloneDefaultWorkingIndicators(),
-    experimental: {
-      markdownTableRender: {
-        enabled: false,
-        style: "unicode",
-        maxWidth: 80,
-        fallbackMode: "list",
-      },
-    },
-  });
+  .prefault({ botName: "lilac" });
 
 export const webExtractProviderSchema = z.enum(["tavily", "exa", "firecrawl"]);
 export const webFetchModeSchema = z
@@ -469,9 +432,7 @@ export const webExtractConfigSchema = z
     migrateWebConfigValue,
     z.object({
       extract: webExtractConfigValueSchema
-        .default({
-          providers: ["tavily"],
-        })
+        .prefault({})
         .describe(
           "Provider-backed web extraction settings. Configure the ordered provider list under providers.",
         ),
@@ -481,20 +442,11 @@ export const webExtractConfigSchema = z
             "Fetch strategy: `auto`, direct `fetch`, `browser`, `extract`, or `provider-only`. Default: auto. Provider modes use the configured extraction providers.",
           ),
         })
-        .default({
-          mode: "auto",
-        })
+        .prefault({})
         .describe("Web page retrieval strategy."),
     }),
   )
-  .default({
-    extract: {
-      providers: ["tavily"],
-    },
-    fetch: {
-      mode: "auto",
-    },
-  });
+  .prefault({});
 
 export const modelCapabilityModalitySchema = z.enum(["text", "image", "audio", "video", "pdf"]);
 
@@ -653,10 +605,7 @@ export const modelCapabilitySchema = z
         "Manual capability overrides keyed by provider/model. Useful when catalog metadata is missing or stale. Inherit another model and patch selected fields, or provide a manual definition with limit.context.",
       ),
   })
-  .default({
-    forceUnknownProviders: ["openai-compatible"],
-    overrides: {},
-  });
+  .prefault({});
 
 const toolsSchema = z
   .object({
@@ -672,18 +621,7 @@ const toolsSchema = z
       .default(false)
       .describe("Enable legacy hashline-based file editing.\n\nDefault: `false`."),
   })
-  .default({
-    fsBackend: "node-rg",
-    web: {
-      extract: {
-        providers: ["tavily"],
-      },
-      fetch: {
-        mode: "auto",
-      },
-    },
-    experimental_hashline_edit: false,
-  });
+  .prefault({});
 
 export const pluginsSchema = z
   .object({
@@ -700,10 +638,7 @@ export const pluginsSchema = z
         "Plugin-specific values keyed by plugin ID. Each plugin owns its settings and validation; arbitrary values are accepted here.",
       ),
   })
-  .default({
-    disabled: [],
-    config: {},
-  });
+  .prefault({});
 
 const hhmmSchema = z
   .string()
@@ -782,14 +717,7 @@ export const heartbeatSchema = z
     defaultOutputSession: value.defaultOutputSession,
     softQuietHours: value.softQuietHours,
   }))
-  .default({
-    enabled: false,
-    cron: "*/30 * * * *",
-    quietAfterActivityMs: 5 * 60 * 1000,
-    retryBusyMs: 60 * 1000,
-    defaultOutputSession: undefined,
-    softQuietHours: undefined,
-  });
+  .prefault({});
 const configVersionSchema = z.literal(V1_CORE_CONFIG_VERSION).default(V1_CORE_CONFIG_VERSION);
 
 export const agentRetrySchema = z
@@ -821,12 +749,7 @@ export const agentRetrySchema = z
       .default(30_000)
       .describe("Maximum retry backoff in milliseconds. Defaults to 30000; accepts zero."),
   })
-  .default({
-    enabled: true,
-    maxRetries: 3,
-    baseDelayMs: 2_000,
-    maxDelayMs: 30_000,
-  });
+  .prefault({});
 
 const DEFAULT_AGENT_RETRY = {
   enabled: false,
@@ -850,7 +773,7 @@ export const telemetryConfigSchema = z
         "Opt in to sending anonymous per-run model, surface, latency, and token usage metrics with no prompt or response content. Defaults to false.",
       ),
   })
-  .default({ errors: false, usage: false })
+  .prefault({})
   .describe(
     "Opt-in anonymous telemetry settings. Both options default to false. Set LILAC_TELEMETRY_DISABLED=1 or DO_NOT_TRACK=1 to disable telemetry globally.",
   );
@@ -879,39 +802,7 @@ export const coreConfigInputSchemaV1 = z.object({
         "Autonomous heartbeat lane. Disabled by default; configure its model through `surface.router.sessionModes.__heartbeat__.model`.",
       ),
     })
-    .default({
-      router: {
-        defaultMode: "mention",
-        sessionModes: {},
-        activeDebounceMs: 3000,
-        activeGate: { enabled: false, timeoutMs: 2500 },
-      },
-      discord: {
-        tokenEnv: "DISCORD_TOKEN",
-        allowedChannelIds: [],
-        allowedGuildIds: [],
-        botName: "lilac",
-        outputMode: "inline",
-        previewFinalOutputStyle: "embed",
-        workingIndicators: cloneDefaultWorkingIndicators(),
-        experimental: {
-          markdownTableRender: {
-            enabled: false,
-            style: "unicode",
-            maxWidth: 80,
-            fallbackMode: "list",
-          },
-        },
-      },
-      heartbeat: {
-        enabled: false,
-        cron: "*/30 * * * *",
-        quietAfterActivityMs: 5 * 60 * 1000,
-        retryBusyMs: 60 * 1000,
-        defaultOutputSession: undefined,
-        softQuietHours: undefined,
-      },
-    })
+    .prefault({})
     .describe("Communication surfaces, request routing, and autonomous heartbeat settings."),
 
   agent: z
@@ -923,36 +814,12 @@ export const coreConfigInputSchemaV1 = z.object({
         "Discord streaming reasoning display. `none` hides it; `simple` shows the working title and elapsed timer; `detailed` also shows blockquoted reasoning, clamped to 500 characters.",
       ),
       subagents: subagentsSchema
-        .default({
-          enabled: true,
-          maxDepth: 2,
-          defaultTimeoutMs: 3 * 60 * 1000,
-          maxTimeoutMs: 8 * 60 * 1000,
-          profiles: {
-            explore: { modelSlot: "main" },
-            general: { modelSlot: "main" },
-            self: { modelSlot: "main" },
-          },
-        })
+        .prefault({})
         .describe(
           "Delegated child-agent execution and permission-profile mapping. V1 uses a fixed 15-minute primary idle timeout and a 10-minute child idle timeout.",
         ),
     })
-    .default({
-      statsForNerds: false,
-      reasoningDisplay: "simple",
-      subagents: {
-        enabled: true,
-        maxDepth: 2,
-        defaultTimeoutMs: 3 * 60 * 1000,
-        maxTimeoutMs: 8 * 60 * 1000,
-        profiles: {
-          explore: { modelSlot: "main" },
-          general: { modelSlot: "main" },
-          self: { modelSlot: "main" },
-        },
-      },
-    })
+    .prefault({})
     .describe("Agent execution, retry, transcript retention, display, and delegation settings."),
 
   models: z
@@ -995,9 +862,7 @@ export const coreConfigInputSchemaV1 = z.object({
               "Provider-specific options merged onto inherited model settings. Accepts shorthand such as `{temperature: 0.2}` or nested provider namespaces such as `{openai: {parallelToolCalls: false}}`. OpenAI-compatible options use `openaiCompatible`.\n\nLilac options include `response_commentary` for direct OpenAI/Codex channel guidance, `openai_server_compaction` to opt into server compaction, and `anthropic_prompt_cache` to control Claude prompt caching. Core agent calls to the first-party Anthropic API default to automatic 5-minute caching. Set `anthropic_prompt_cache` to `auto` or `true` to select the route default, `false` to opt out of Lilac's cache injection, or `legacy` to use explicit system/latest-user breakpoints. If you previously set `true` for explicit breakpoints, change it to `legacy`. An explicit `anthropic.cacheControl` provider option configures request-level caching directly. Cache writes can increase cost and interact poorly with tool-result pruning.",
             ),
         })
-        .default({
-          model: "openrouter/openai/gpt-4o",
-        })
+        .prefault({})
         .describe(
           "Primary request model and optional reasoning, options, and fallback overrides. Defaults to openrouter/openai/gpt-4o.",
         ),
@@ -1017,9 +882,7 @@ export const coreConfigInputSchemaV1 = z.object({
               "Provider-specific options merged onto inherited model settings. Accepts shorthand such as `{temperature: 0.2}` or nested provider namespaces such as `{openai: {parallelToolCalls: false}}`. OpenAI-compatible options use `openaiCompatible`.\n\nLilac options include `response_commentary` for direct OpenAI/Codex channel guidance, `openai_server_compaction` to opt into server compaction, and `anthropic_prompt_cache` to control Claude prompt caching. Core agent calls to the first-party Anthropic API default to automatic 5-minute caching. Set `anthropic_prompt_cache` to `auto` or `true` to select the route default, `false` to opt out of Lilac's cache injection, or `legacy` to use explicit system/latest-user breakpoints. If you previously set `true` for explicit breakpoints, change it to `legacy`. An explicit `anthropic.cacheControl` provider option configures request-level caching directly. Cache writes can increase cost and interact poorly with tool-result pruning.",
             ),
         })
-        .default({
-          model: "openrouter/openai/gpt-4o-mini",
-        })
+        .prefault({})
         .describe(
           "Lightweight model used by features such as the router gate. Defaults to openrouter/openai/gpt-4o-mini.",
         ),
@@ -1028,15 +891,7 @@ export const coreConfigInputSchemaV1 = z.object({
         "Manual model metadata and provider exclusions used when resolving model capabilities.",
       ),
     })
-    .default({
-      def: {},
-      main: { model: "openrouter/openai/gpt-4o" },
-      fast: { model: "openrouter/openai/gpt-4o-mini" },
-      capability: {
-        forceUnknownProviders: ["openai-compatible"],
-        overrides: {},
-      },
-    })
+    .prefault({})
     .describe(
       "Model slots, reusable aliases, capability overrides, catalog visibility, and ordered option rules. Local Claude subscription models use `claude-code/<model>`; see docs/claude-code.md for authentication, persistent storage, and continuation limits.",
     ),
