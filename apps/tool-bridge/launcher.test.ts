@@ -435,7 +435,7 @@ describe("resident tools worker", () => {
         args: ["test.echo", "--stdin"],
         backendUrl,
         workerDir,
-        stdin: '{"value":"quote\\\" and newline\\n"}',
+        stdin: '{"value":"quote\\" and newline\\n"}',
       });
       const failure = await runLauncher({
         args: ["test.failure"],

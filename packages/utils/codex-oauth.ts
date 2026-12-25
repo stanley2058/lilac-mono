@@ -329,7 +329,7 @@ export async function saveRotatedCodexTokens(
   expected: CodexOAuthTokens,
   next: CodexOAuthTokens,
 ): Promise<CodexWriteResult<CodexOAuthTokens | null>> {
-  using lock = await lockCodexTokenStore();
+  using _lock = await lockCodexTokenStore();
   const latest = await readCodexTokens();
   if (latest?.refresh !== expected.refresh || latest.access !== expected.access)
     return Result.ok(latest);
@@ -341,7 +341,7 @@ export async function writeCodexTokensResult(
   tokens: CodexOAuthTokens,
   storagePath: string = STORAGE_PATH,
 ): Promise<CodexWriteResult> {
-  using lock = await lockCodexTokenStore();
+  using _lock = await lockCodexTokenStore();
   return await writeValidatedCodexTokens(tokens, storagePath);
 }
 
@@ -380,7 +380,7 @@ export async function clearCodexTokensResult(
     | CodexTokensWriteAndCleanupFailed
   >
 > {
-  using lock = await lockCodexTokenStore();
+  using _lock = await lockCodexTokenStore();
   const file = Bun.file(storagePath);
   const inspectOutcome = await settlePromiseResult(() => file.exists());
   if (inspectOutcome.kind === "panic") throw inspectOutcome.panic;

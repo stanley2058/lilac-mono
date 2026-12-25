@@ -56,7 +56,8 @@
         "@typescript-eslint/no-explicit-any": "off",
         "no-nested-ternary": "off",
         "max-depth": "off",
-        "max-nested-callbacks": "off"
+        "max-nested-callbacks": "off",
+        "require-yield": "off"
       }
     },
     {

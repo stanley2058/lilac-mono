@@ -47,6 +47,11 @@ describe("heartbeat through the production Redis bus", () => {
         },
       })
     ).unwrap();
+    const stopService = async () => {
+      const stopped = await service.stopOutcome();
+      if (stopped.kind === "panic") throw stopped.panic;
+      stopped.result.unwrap();
+    };
     const lifecycle = async (
       requestId: string,
       sessionId: string,
@@ -95,9 +100,7 @@ describe("heartbeat through the production Redis bus", () => {
       expect(received[1]!.requestDeliveryId).not.toBe(received[0]!.requestDeliveryId);
       expect(await requests()).toHaveLength(2);
     } finally {
-      const stopped = await service.stopOutcome();
-      if (stopped.kind === "panic") throw stopped.panic;
-      stopped.result.unwrap();
+      await stopService();
       (await subscription.stop()).unwrap();
       await fixture.close();
     }

@@ -4,7 +4,6 @@ import type {
   BootstrapInput,
   BootstrapReply,
   CatalogEvent,
-  Hydration,
   NativeInput,
   NativeInputReceipt,
   NativeThread,

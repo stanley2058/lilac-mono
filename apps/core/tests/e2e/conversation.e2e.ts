@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, open } from "node:fs/promises";
 import path from "node:path";
-import { startE2E, type E2E, type NativeSession, type RenderedTurn } from "./harness";
+import { startE2E, type E2E, type NativeSession } from "./harness";
 
 let e2e: E2E;
 let session: NativeSession;

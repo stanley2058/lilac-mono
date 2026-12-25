@@ -228,9 +228,7 @@ export function readNativeConversationAttachments(
       .all(channelId, ...messageIds);
     for (const messageId of messageIds) {
       const values = yield* decodeNativeAttachmentProjection(
-        rows
-          .filter((row) => row.messageId === messageId)
-          .map(({ messageId: _, ...value }) => value),
+        rows.filter((row) => row.messageId === messageId),
       );
       attachments.set(messageId, values);
     }

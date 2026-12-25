@@ -3041,12 +3041,10 @@ export async function createCoreRuntime(
 
     runtimeFullyStarted = false;
 
-    if (cleanup.failures.length > 0) {
-      for (const failure of cleanup.failures) {
-        logger.error(
-          `Core runtime cleanup failed [${failure.label}]${failure.panic ? " (panic)" : ""}: ${failure.error}`,
-        );
-      }
+    for (const failure of cleanup.failures) {
+      logger.error(
+        `Core runtime cleanup failed [${failure.label}]${failure.panic ? " (panic)" : ""}: ${failure.error}`,
+      );
     }
 
     cleanup.finish();
