@@ -6998,7 +6998,6 @@ export async function startBusAgentRunner(params: {
               async () => {
                 const finalMessagesForPersistence = runStats.finalMessages ?? agent.state.messages;
                 const checkpointMeta = resolveCompactionCheckpointMeta({
-                  runSucceeded: true,
                   isPrimary: runProfile === "primary",
                   isCancelled,
                   shouldSkipSurfaceReply,
@@ -8862,14 +8861,12 @@ export function selectPersistedTranscriptMessages(input: {
 }
 
 export function resolveCompactionCheckpointMeta(input: {
-  runSucceeded: boolean;
   isPrimary: boolean;
   isCancelled: boolean;
   shouldSkipSurfaceReply: boolean;
   completedCompactionCount: number;
 }) {
   if (
-    !input.runSucceeded ||
     !input.isPrimary ||
     input.isCancelled ||
     input.shouldSkipSurfaceReply ||

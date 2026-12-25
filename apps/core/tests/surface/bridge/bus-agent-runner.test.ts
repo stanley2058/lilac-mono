@@ -1536,7 +1536,6 @@ describe("selectPersistedTranscriptMessages", () => {
     for (const completedCompactionCount of [1, 3]) {
       expect(
         resolveCompactionCheckpointMeta({
-          runSucceeded: true,
           isPrimary: true,
           isCancelled: false,
           shouldSkipSurfaceReply: false,
@@ -1546,15 +1545,13 @@ describe("selectPersistedTranscriptMessages", () => {
     }
   });
 
-  it("does not mark failed, cancelled, skipped, uncompacted, or non-primary runs", () => {
+  it("does not mark cancelled, skipped, uncompacted, or non-primary runs", () => {
     const base = {
-      runSucceeded: true,
       isPrimary: true,
       isCancelled: false,
       shouldSkipSurfaceReply: false,
       completedCompactionCount: 1,
     };
-    expect(resolveCompactionCheckpointMeta({ ...base, runSucceeded: false })).toBeUndefined();
     expect(resolveCompactionCheckpointMeta({ ...base, isCancelled: true })).toBeUndefined();
     expect(
       resolveCompactionCheckpointMeta({

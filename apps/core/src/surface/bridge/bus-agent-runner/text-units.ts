@@ -3,10 +3,6 @@ import type { ModelMessage, UserContent } from "ai";
 
 import { stripSurfaceMetadataLines } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 
-export function latestUserText(messages: readonly ModelMessage[]): string {
-  return latestUserInput(messages).text;
-}
-
 export type LatestUserInput = {
   text: string;
   authoredText: string;
