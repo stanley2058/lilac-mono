@@ -78,10 +78,13 @@ function useExternalActions(
 export function ExternalMenuItems({
   threadId,
   thread,
+  open,
   Item = DropdownMenuItem,
 }: {
   threadId: string;
   thread?: { sourceUrl?: string; surface: "discord" | "github" };
+  /** Only the open conversation is loaded, so only it can refresh. */
+  open: boolean;
   Item?: typeof DropdownMenuItem;
 }) {
   const actions = useExternalActions(threadId, thread);
@@ -100,7 +103,7 @@ export function ExternalMenuItems({
         <Link2 />
         Copy conversation link
       </Item>
-      <Item disabled={actions.refreshing} onClick={actions.refresh}>
+      <Item disabled={!open || actions.refreshing} onClick={actions.refresh}>
         <RefreshCw />
         Refresh
       </Item>
