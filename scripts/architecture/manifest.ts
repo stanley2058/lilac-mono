@@ -4890,7 +4890,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             "authenticate",
             "reauthenticate",
             "logout",
-            "lookupUsers",
             "lookupUser",
             "updateDisplayName",
             "updateAvatar",
