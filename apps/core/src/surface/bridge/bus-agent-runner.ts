@@ -958,6 +958,7 @@ const TERMINAL_CLEANUP_SHUTDOWN_WAIT_MS = 4_000;
 const SHUTDOWN_ABORT_GRACE_MS = 500;
 const COMPACTED_TOOL_CALL_SESSION_LIMIT = 1_000;
 const LIVE_PARENT_RECONCILE_MS = 1_000;
+const NATIVE_STORE_RETRY_MS = 250;
 const SUBAGENT_RESULT_MATERIALIZATION_ATTEMPTS = 3;
 export const WORKFLOW_REQUEST_CLAIM_HEARTBEAT_MS = 10_000;
 
@@ -1832,16 +1833,16 @@ export async function startBusAgentRunner(params: {
         sessionId,
         raw: preserveAgentRunnerRaw(msg),
       });
-      const rejection = validated.match({ ok: () => null, err: (error) => error });
-      if (NativeStoreFailure.is(rejection) && rejection.code === "sqlite") {
+      if (validated.isErr()) {
+        if (!isNativeStoreReadFailure(validated.error))
+          return rejectNativeDelivery(msg.data.requestDeliveryId, validated.error);
         return Result.err(
           new BusAgentRunnerIntakeFailed({
-            cause: rejection,
+            cause: validated.error,
             message: "Native request validation could not read its store",
           }),
         );
       }
-      if (rejection) return rejectNativeDelivery(msg.data.requestDeliveryId, rejection);
     }
 
     const requestDelivery = params.requestDelivery;
@@ -3305,22 +3306,22 @@ export async function startBusAgentRunner(params: {
       await failUnmaterializableEntry(next, cause);
       startSessionQueueDrain(sessionId, state);
     };
+    const keepForNextStart = (): void => {
+      state.queue.unshift(next);
+      releaseDequeuedSession();
+    };
+    const endInvalidNativeEntry = async (cause: Error): Promise<void> => {
+      if (isNativeStoreReadFailure(cause))
+        return draining ? keepForNextStart() : failDequeuedEntry(cause);
+      const rejected = await rejectNativeDelivery(next.requestDeliveryId ?? "", cause);
+      releaseDequeuedSession();
+      if (rejected.isErr()) return signalBusAgentRunnerHostFailure(rejected.error);
+      if (next.identityOwner) requestMessageCache.releaseOwner(next.identityOwner);
+      startSessionQueueDrain(sessionId, state);
+    };
     if (next.requestClient === "native") {
-      const validated = validateNativeRequest({
-        requestId: next.requestId,
-        requestDeliveryId: next.requestDeliveryId ?? "",
-        sessionId,
-        raw: next.raw,
-      });
-      if (validated.isErr()) {
-        const rejected = await rejectNativeDelivery(next.requestDeliveryId ?? "", validated.error);
-        releaseDequeuedSession();
-        const failure = rejected.match({ ok: () => null, err: (error) => error });
-        if (failure) return signalBusAgentRunnerHostFailure(failure);
-        if (next.identityOwner) requestMessageCache.releaseOwner(next.identityOwner);
-        startSessionQueueDrain(sessionId, state);
-        return;
-      }
+      const validated = await validateDequeuedNativeRequest(next);
+      if (validated.isErr()) return endInvalidNativeEntry(validated.error);
       next.restoredSafetyMode = validated.value.safetyMode;
       next.nativeHistoryProviderState = validated.value.historyProviderState;
       next.nativeResolvedModelRequest = validated.value.resolvedModelRequest;
@@ -3372,12 +3373,14 @@ export async function startBusAgentRunner(params: {
       if (materialized.isErr()) return failDequeuedEntry(materialized.error);
       next.messages = materialized.value;
     }
+    if (next.requestClient === "native") {
+      const validated = await validateDequeuedNativeRequest(next);
+      if (validated.isErr()) return endInvalidNativeEntry(validated.error);
+    }
     if (draining) {
       // beginDrain's abort pass cannot reach a run that has no activeRun yet; keep the work
       // queued and accepted so the next start recovers it instead of starting the model now.
-      state.queue.unshift(next);
-      releaseDequeuedSession();
-      return;
+      return keepForNextStart();
     }
     if (next.recovery) {
       const mergedControls = mergeQueuedControlsForRecovery(
@@ -3414,25 +3417,6 @@ export async function startBusAgentRunner(params: {
       }));
       for (const discarded of mergedControls.discarded) {
         if (discarded.identityOwner) requestMessageCache.releaseOwner(discarded.identityOwner);
-      }
-    }
-
-    if (next.requestClient === "native") {
-      const validated = validateNativeRequest({
-        requestId: next.requestId,
-        requestDeliveryId: next.requestDeliveryId ?? "",
-        sessionId,
-        raw: next.raw,
-      });
-      const rejection = validated.match({ ok: () => null, err: (error) => error });
-      if (rejection) {
-        const rejected = await rejectNativeDelivery(next.requestDeliveryId ?? "", rejection);
-        releaseDequeuedSession();
-        const failure = rejected.match({ ok: () => null, err: (error) => error });
-        if (failure) return signalBusAgentRunnerHostFailure(failure);
-        if (next.identityOwner) requestMessageCache.releaseOwner(next.identityOwner);
-        startSessionQueueDrain(sessionId, state);
-        return;
       }
     }
 
@@ -8248,6 +8232,26 @@ export async function startBusAgentRunner(params: {
     return params.nativeExecution.validate(request);
   }
 
+  async function validateDequeuedNativeRequest(
+    entry: Enqueued,
+  ): Promise<ReturnType<typeof validateNativeRequest>> {
+    for (let attempt = 1; ; attempt += 1) {
+      const validated = validateNativeRequest({
+        requestId: entry.requestId,
+        requestDeliveryId: entry.requestDeliveryId ?? "",
+        sessionId: entry.sessionId,
+        raw: entry.raw,
+      });
+      if (validated.isErr()) {
+        const retry = isNativeStoreReadFailure(validated.error) && !draining;
+        if (!retry || attempt === EVENT_DEAD_LETTER_MAX_ATTEMPTS) return validated;
+        await Bun.sleep(NATIVE_STORE_RETRY_MS);
+        continue;
+      }
+      return validated;
+    }
+  }
+
   async function rejectNativeDelivery(
     requestDeliveryId: string,
     cause: Error,
@@ -8753,8 +8757,10 @@ export async function startBusAgentRunner(params: {
         sessionId: work.sessionId,
         raw: preserveAgentRunnerRaw({ data: work.data }),
       });
-      const rejection = validated.match({ ok: () => null, err: (error) => error });
-      if (rejection) return rejectNativeDelivery(work.requestDeliveryId, rejection);
+      if (validated.isErr()) {
+        if (isNativeStoreReadFailure(validated.error)) return Result.err(validated.error);
+        return rejectNativeDelivery(work.requestDeliveryId, validated.error);
+      }
     }
     if (recoveryHead?.state === "terminal") return Result.ok(undefined);
     if (holdsRequestDelivery(record.requestDeliveryId)) return Result.ok(undefined);
@@ -8938,6 +8944,10 @@ export async function startBusAgentRunner(params: {
       shutdownAbortRequestIds.clear();
     },
   };
+}
+
+function isNativeStoreReadFailure(error: Error): boolean {
+  return NativeStoreFailure.is(error) && error.code === "sqlite";
 }
 
 async function publishLifecycle(params: {

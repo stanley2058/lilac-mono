@@ -13,6 +13,7 @@ import {
   unconsumedControlDisposition,
 } from "../../../src/surface/bridge/bus-agent-runner";
 import { RequestDeliverySqliteFailure } from "@stanley2058/lilac-request-delivery";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { ResourceNotFound } from "@stanley2058/lilac-transcript/resource/errors";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
@@ -667,6 +668,75 @@ describe("session queue admission", () => {
       releaseFirst.resolve(undefined);
       releaseEnding.resolve(undefined);
     }
+  });
+
+  async function startNativeStoreRunner(readFails: (validation: number) => boolean) {
+    const terminalized: TerminalizedDelivery[] = [];
+    const settled: string[] = [];
+    const modelCalls: string[] = [];
+    let validations = 0;
+    const sessionId = "native:store-read";
+    const delivery = acceptedRunnerDelivery({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId: "native:store-read:input",
+      sessionId,
+      requestClient: "native",
+      queue: "prompt",
+      messages: [{ role: "user", content: "accepted native work" }],
+    });
+    const harness = await startScriptedRunner({
+      startPaused: true,
+      requestDelivery: recordingDelivery(terminalized),
+      nativeExecution: {
+        validate: () => {
+          validations += 1;
+          return readFails(validations)
+            ? Result.err(nativeFailure("sqlite", "database is locked"))
+            : Result.ok({ safetyMode: "restricted" });
+        },
+        settled: async (_, outcome) => {
+          settled.push(outcome);
+          return Result.ok(undefined);
+        },
+      },
+      doStream: async () => {
+        modelCalls.push("native");
+        return level1TextStep("answer");
+      },
+    });
+    return Object.assign(harness, { delivery, sessionId, terminalized, settled, modelCalls });
+  }
+
+  it.each([2, 3])("runs accepted native work when store read %i fails once", async (failed) => {
+    await using harness = await startNativeStoreRunner((validation) => validation === failed);
+    const lifecycle = await harness.observe(harness.delivery.requestId);
+    transcriptResultValue(await harness.runner.resumeAcceptedDelivery(harness.delivery));
+    harness.runner.activate();
+    await expect(lifecycle.terminal).resolves.toBe("resolved");
+    await harness.runner.waitForIdle();
+
+    expect(harness.modelCalls).toEqual(["native"]);
+    expect(harness.terminalized.map(({ kind }) => kind)).toEqual(["completed"]);
+  });
+
+  it("fails accepted native work whose store stays unreadable", async () => {
+    await using harness = await startNativeStoreRunner((validation) => validation > 1);
+    transcriptResultValue(await harness.runner.resumeAcceptedDelivery(harness.delivery));
+    harness.runner.activate();
+    await harness.runner.waitForIdle();
+
+    expect(harness.modelCalls).toEqual([]);
+    expect(harness.terminalized.map(({ kind }) => kind)).toEqual(["failed"]);
+    expect(harness.settled).toEqual(["failed"]);
+    expect(harness.runner.isSessionBusy(harness.sessionId)).toBe(false);
+  });
+
+  it("leaves native work accepted when its store cannot be read at recovery", async () => {
+    await using harness = await startNativeStoreRunner(() => true);
+    const resumed = await harness.runner.resumeAcceptedDelivery(harness.delivery);
+
+    expect(resumed.isErr()).toBe(true);
+    expect(harness.terminalized).toEqual([]);
   });
 
   it("waits for a finalizing native run when another drain starts during its cleanup", async () => {
