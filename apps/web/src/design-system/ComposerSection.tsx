@@ -3,10 +3,10 @@ import { ModelSelectorDemo } from "../components/ModelSelectorDemo";
 import { FloatingChatMenu } from "../components/FloatingChatMenu";
 import { ConversationBadge } from "../components/ConversationReference";
 import { useStore } from "zustand";
-import { createPanelStore, defaultPanelTabs } from "../panel-store";
+import { createPanelStore, defaultPanelTabs, defaultRightPanel } from "../panel-store";
 import { FileDownload, RightPanelTabs } from "../components/FileViewer";
 import { FileSource } from "../components/FileSource";
-import { SubagentPanelView } from "../components/SubagentPanel";
+import { RightPanelToggle, SubagentPanelView } from "../components/SubagentPanel";
 import { useDeferredValue, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import logo from "../assets/logo.svg";
@@ -325,6 +325,7 @@ export function FileTabsDemo() {
     return store;
   });
   const tabs = useStore(store, (state) => state.tabs.get("demo") ?? defaultPanelTabs);
+  const open = useStore(store, (state) => (state.threads.get("demo") ?? defaultRightPanel).open);
   const actions = store.getState();
   const activeTab = tabs.items.find((tab) => tab.id === tabs.activeId);
   const activePath = activeTab?.type === "file" ? activeTab.target.path : undefined;
@@ -343,40 +344,44 @@ export function FileTabsDemo() {
     />
   );
   return (
-    <div style={{ height: 420 }}>
-      <RightPanelTabs
-        tabs={tabs}
-        onFocus={(id) => actions.focusTab("demo", id)}
-        onClose={(id) => actions.closeTab("demo", id)}
-        onAgents={() => actions.openAgents("demo")}
-        onFiles={() => actions.openFiles("demo")}
-        expandedSidebar={(tab) =>
-          tab.type === "files" ? null : tree(activePath?.replace(/^\/workspace\//, ""))
-        }
-        renderTab={(tab) => {
-          if (tab.type === "thread") return <ConversationBadge target={tab.target} />;
-          if (tab.type === "files") return tree();
-          if (tab.type === "agent") return null;
-          if (tab.type === "agents")
-            return <SubagentPanelView embedded items={[]} onSelect={noop} />;
-          const text = demoFileText(tab.target.name);
-          return (
-            <FileSource
-              name={tab.target.name}
-              heading={
-                <span>{tab.target.type === "path" ? tab.target.path : tab.target.name}</span>
-              }
-              actions={
-                <FileDownload
-                  name={tab.target.name}
-                  href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`}
-                />
-              }
-              text={{ status: "ready", text, truncated: false }}
-            />
-          );
-        }}
-      />
+    <div className="relative" style={{ height: 420 }}>
+      <RightPanelToggle open={open} onToggle={() => actions.toggle("demo")} />
+      <div className="h-full" hidden={!open}>
+        <RightPanelTabs
+          tabs={tabs}
+          visible={open}
+          onFocus={(id) => actions.focusTab("demo", id)}
+          onClose={(id) => actions.closeTab("demo", id)}
+          onAgents={() => actions.openAgents("demo")}
+          onFiles={() => actions.openFiles("demo")}
+          expandedSidebar={(tab) =>
+            tab.type === "files" ? null : tree(activePath?.replace(/^\/workspace\//, ""))
+          }
+          renderTab={(tab) => {
+            if (tab.type === "thread") return <ConversationBadge target={tab.target} />;
+            if (tab.type === "files") return tree();
+            if (tab.type === "agent") return null;
+            if (tab.type === "agents")
+              return <SubagentPanelView embedded items={[]} onSelect={noop} />;
+            const text = demoFileText(tab.target.name);
+            return (
+              <FileSource
+                name={tab.target.name}
+                heading={
+                  <span>{tab.target.type === "path" ? tab.target.path : tab.target.name}</span>
+                }
+                actions={
+                  <FileDownload
+                    name={tab.target.name}
+                    href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`}
+                  />
+                }
+                text={{ status: "ready", text, truncated: false }}
+              />
+            );
+          }}
+        />
+      </div>
     </div>
   );
 }

@@ -204,16 +204,19 @@ test("moving a draft keeps tabs already open in the saved conversation", () => {
   expect(store.getState().tabs.get("saved")).toEqual(tabs);
 });
 
-test("closing tabs selects a neighbor and Agents can be reopened after the last tab closes", () => {
+test("closing tabs selects a neighbor, and closing the last tab closes the panel", () => {
   const store = createPanelStore();
   const actions = store.getState();
   actions.openFile("thread", { type: "path", path: "/a", name: "a" });
   actions.openFile("thread", { type: "path", path: "/b", name: "b" });
   actions.closeTab("thread", "path:/b");
   expect(store.getState().tabs.get("thread")?.activeId).toBe("path:/a");
+  expect(store.getState().threads.get("thread")?.open).toBe(true);
   actions.closeTab("thread", "path:/a");
   expect(store.getState().tabs.get("thread")?.items).toEqual([]);
+  expect(store.getState().threads.get("thread")?.open).toBe(false);
   actions.openAgents("thread");
+  expect(store.getState().threads.get("thread")?.open).toBe(true);
   expect(store.getState().tabs.get("thread")).toEqual({
     items: [{ id: "agents", type: "agents" }],
     activeId: "agents",

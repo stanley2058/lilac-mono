@@ -491,7 +491,7 @@ export function RightPanelTabs({
                   </VisitedTabContent>
                 </TabsContent>
               ))}
-              {!tabs.items.length ? (
+              {visible && !tabs.items.length ? (
                 <div className="flex h-full flex-col items-center justify-center gap-3 p-4">
                   <h2 className="text-sm font-medium">Open a tab</h2>
                   <div className="flex flex-col gap-1">
