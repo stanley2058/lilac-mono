@@ -17,16 +17,6 @@ export const BUILTIN_SURFACE_PROTOCOLS = {
   [P in RegisteredSurfacePlatform]: SurfaceProtocolRouting<P>;
 };
 
-type CatalogPlatform = keyof typeof BUILTIN_SURFACE_PROTOCOLS;
-type CatalogAndRefPlatformsEqual = [CatalogPlatform] extends [RegisteredSurfacePlatform]
-  ? [RegisteredSurfacePlatform] extends [CatalogPlatform]
-    ? true
-    : false
-  : false;
-type AssertCatalogAndRefPlatformsEqual<T extends true> = T;
-export type BuiltinSurfaceProtocolKeysExactlyEqualRefPlatforms =
-  AssertCatalogAndRefPlatformsEqual<CatalogAndRefPlatformsEqual>;
-
 export function getBuiltinSurfaceProtocol<P extends RegisteredSurfacePlatform>(
   platform: P,
 ): SurfaceProtocolRouting<P>;

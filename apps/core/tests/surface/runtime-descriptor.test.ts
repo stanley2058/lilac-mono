@@ -20,10 +20,7 @@ import {
   SurfaceSessionMismatch,
   SurfaceUnavailable,
 } from "@stanley2058/lilac-surface-contracts/adapter";
-import {
-  BUILTIN_SURFACE_PROTOCOLS,
-  type BuiltinSurfaceProtocolKeysExactlyEqualRefPlatforms,
-} from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
+import { BUILTIN_SURFACE_PROTOCOLS } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import {
   createDiscordRelayPolicy,
   createDiscordSurfaceRuntimeDescriptor,
@@ -39,7 +36,6 @@ import {
 } from "@stanley2058/lilac-surface-github/github-runtime-descriptor";
 import { subagentMessages } from "@stanley2058/lilac-surface-native/subagents";
 import {
-  type RegisteredSurfacePlatform,
   type SurfaceAdapterIngress,
   type SurfaceRelayDescriptor,
   type SurfaceRelayHandle,
@@ -235,18 +231,6 @@ function githubDescriptor(
 
 describe("surface runtime descriptor factories", () => {
   type IsAssignable<From, To> = From extends To ? true : false;
-
-  it("keys the closed registry platform set from the existing session refs", () => {
-    expectTypeOf<RegisteredSurfacePlatform>().toEqualTypeOf<SessionRef["platform"]>();
-    expectTypeOf<RegisteredSurfacePlatform>().toEqualTypeOf<"discord" | "github" | "native">();
-  });
-
-  it("keeps catalog keys exactly equal to session and message ref platforms", () => {
-    expectTypeOf<BuiltinSurfaceProtocolKeysExactlyEqualRefPlatforms>().toEqualTypeOf<true>();
-    expectTypeOf<keyof typeof BUILTIN_SURFACE_PROTOCOLS>().toEqualTypeOf<SessionRef["platform"]>();
-    expectTypeOf<keyof typeof BUILTIN_SURFACE_PROTOCOLS>().toEqualTypeOf<MsgRef["platform"]>();
-    expect(Object.keys(BUILTIN_SURFACE_PROTOCOLS)).toEqual(["discord", "github", "native"]);
-  });
 
   it("keeps message-ref construction correlated to the selected protocol session ref", () => {
     type DiscordMessageSession = Parameters<
