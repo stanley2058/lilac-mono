@@ -365,84 +365,6 @@ import {
 } from "./bus-agent-runner/controls";
 import { subagentFollowUpRegistration } from "@stanley2058/lilac-workflow/subagent-follow-up";
 import { projectAssistantTextHistory } from "@stanley2058/lilac-transcript/assistant-text-history";
-export { mergeToSingleUserMessage } from "./bus-agent-runner/controls";
-export {
-  type AgentRunnerRetainedRequestDelivery,
-  shouldCancelIdleOnlyGlobalRequest,
-  shouldCancelRunPolicyRequest,
-  unconsumedControlDisposition,
-} from "./bus-agent-runner/session-queue";
-export {
-  appendGeneratedContextLineage,
-  corePrimaryLineageHasCompactionCheckpoint,
-  degradeCorePrimaryLineageForMutation,
-  mapCorePrimaryCompactionCurrentCanonicalStart,
-  resolveCorePrimaryTranscriptProviderState,
-  validateCorePrimaryLineageAtRunnerIntake,
-} from "./bus-agent-runner/lineage";
-export {
-  AUTO_INJECTED_THREAD_BRIEF_DISPLAY_LENGTH,
-  type AutoInjectedThreadSearchPayload,
-  buildAutoInjectedThreadSearchMessages,
-  maybeBuildAutoInjectedThreadSearchMessages,
-} from "./bus-agent-runner/auto-inject-thread-search";
-export {
-  applyToolOutputCompactionView,
-  maybeMarkOldToolOutputsCompacted,
-  scrubLargeBinaryForModelView,
-} from "./bus-agent-runner/tool-output-policy";
-export {
-  BusAgentRunnerAuthenticationProjectionInvalid,
-  type BusAgentRunnerDeliveryError,
-  BusAgentRunnerIntakeFailed,
-  BusAgentRunnerOperationFailed,
-  BusAgentRunnerQueueAttemptRouteInvalid,
-  BusAgentRunnerRecoveryStopped,
-  BusAgentRunnerRequestHeadersInvalid,
-  type BusAgentRunnerTerminalCleanup,
-  type BusAgentRunnerTerminalCleanupBatch,
-  type BusAgentRunnerTerminalCleanupOperation,
-  busAgentRunnerDeliveryDisposition,
-  captureBusAgentRunnerOperation,
-  projectBusAgentRunnerError,
-  rethrowBusAgentRunnerCleanupDefect,
-  rethrowBusAgentRunnerPanic,
-  signalBusAgentRunnerHostFailure,
-  startBusAgentRunnerTerminalCleanup,
-} from "./bus-agent-runner/errors";
-export {
-  type AssistantTextPartBoundaryState,
-  consumeAssistantTextDelta,
-  consumeReasoningChunkEvent,
-  createReasoningChunkState,
-  createAssistantTextPartBoundaryState,
-  markAssistantTextPartEnded,
-  markAssistantTextPartStarted,
-  removeSilentAssistantTurnMessages,
-  resetReasoningChunks,
-} from "./bus-agent-runner/agent-event-projector";
-
-export { formatUnknownErrorForDisplay } from "./bus-agent-runner/error-display";
-export {
-  shouldEnableAnthropicPromptCache,
-  toOpenAIPromptCacheKey,
-  withReasoningDisplayDefaultForAnthropicModels,
-  withReasoningSummaryDefaultForOpenAIModels,
-} from "../../agent/provider-options";
-export {
-  measureMeaningfulTextUnits,
-  shouldRunAutoInjectedThreadSearch,
-} from "./bus-agent-runner/text-units";
-export {
-  appendAdditionalSessionMemoBlock,
-  appendConfiguredAliasPromptBlock,
-  buildGeneratedMessageOverlay,
-  buildHeartbeatOverlayForRequest,
-  buildRestrictedSessionOverlay,
-  buildSurfaceMetadataOverlay,
-  maybeAppendResponseCommentaryPrompt,
-  resolveSessionAdditionalPrompts,
-} from "./bus-agent-runner/prompt-overlays";
 
 export class CoreStableNamedContinuationInvalid extends TaggedError(
   "CoreStableNamedContinuationInvalid",
@@ -479,13 +401,6 @@ export function resolveCoreStableNamedContinuation(input: {
   }
   return Result.ok(identity);
 }
-
-export { shouldUsePersistentCoreClaudeRuntime } from "../../agent/claude-composition";
-
-export {
-  resolveModelViewMediaTarget,
-  resolveStoredResourceProviderTarget,
-} from "../../agent/agent-composition";
 
 export function toIdleRetryDecision(
   backoff: ResultType<RetryBackoffAttempt | null, RetryBackoffAborted | RetryBackoffDelayFailed>,
@@ -570,8 +485,6 @@ function adaptModelResolutionToBusRunnerHost<T>(result: ResultType<T, ModelResol
     },
   })();
 }
-
-export { resolveCoreClaudeCompactionSummaryModel } from "../../agent/claude-composition";
 
 function buildResumePrompt(partialText: string): ModelMessage {
   const base =
@@ -1190,8 +1103,6 @@ export function resolveAgentRunModelFallbacks(params: {
   return adaptModelResolutionToBusRunnerHost(resolveAgentRunModelFallbacksResult(params));
 }
 
-export { selectNextNativeModelFallback } from "../../agent/agent-composition";
-
 export class WorkflowDispatchPolicyMismatch extends TaggedError("WorkflowDispatchPolicyMismatch")<{
   readonly field: "profile" | "reasoning";
   readonly message: string;
@@ -1254,10 +1165,6 @@ export async function refreshSelectedLevel1Tools(params: {
   params.target.setActiveTools(activeToolNames);
   return toolset;
 }
-
-export { applyCompleteLevel1Tools } from "../../agent/claude-composition";
-
-export { completeLevel1ToolMapping } from "../../agent/claude-composition";
 
 export function isActiveRuntimeModelCompatible(input: {
   readonly activeSpec: string;
@@ -1351,8 +1258,6 @@ export type AgentRunnerActiveWork = {
     ageMs: number;
   }[];
 };
-
-export { formatClaudeLifecycleLogFields } from "../../agent/claude-composition";
 
 export function formatBusAgentRunnerDrainFailureForLog(
   error: unknown,

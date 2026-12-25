@@ -246,42 +246,6 @@ import {
   DiscordContextReportFailed,
   type DiscordContextReportProvider,
 } from "@stanley2058/lilac-surface-discord/discord-context-command";
-export {
-  type CoreRuntimeCleanupFailure,
-  type CoreRuntimeCleanupSupervisor,
-  createCoreRuntimeCleanupSupervisor,
-} from "./core-runtime-cleanup";
-export {
-  type CoreResidualDiscordRequestRouterDoneOutcome,
-  CoreResidualDiscordRequestRouterDoneRejected,
-  CoreResidualDiscordRequestRouterDoneTimedOut,
-  CoreResidualDiscordRequestRouterStopRejected,
-  retainCoreResidualDiscordRequestRouter,
-  settleCoreResidualDiscordRequestRouterDone,
-  stopCoreResidualDiscordRequestRouter,
-  superviseCoreResidualDiscordRequestRouterDone,
-  superviseCoreRouterDone,
-} from "./residual-discord-router";
-export {
-  CoreEventBusCleanupFailed,
-  CoreEventBusSetupAndCleanupFailed,
-  CoreEventBusSetupFailed,
-  type CoreEventBusSetupOutcome,
-  adaptCoreEventBusCleanupResultToHost,
-  captureCoreEventBusCleanup,
-  createCoreEventBusDeliveryOptions,
-  createCoreEventBusFatalReporter,
-  createCoreEventBusLogger,
-  setupCoreEventBusResources,
-} from "./core-event-bus";
-export {
-  type AgentRunAcceptedRecoveryDecision,
-  type AgentRunCheckpointBlobRecoveryDecision,
-  joinAgentRunRecoveryHeads,
-  recoverAgentRunCheckpointBlobReferences,
-  removeFullyReconciledAgentRunTerminalHeads,
-  selectAgentRunAcceptedRecovery,
-} from "./agent-run-recovery";
 
 export function resolveRequestCapabilityIdentity(input: {
   readonly requestClient: string;

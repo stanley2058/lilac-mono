@@ -9,7 +9,7 @@ import {
   markAssistantTextPartStarted,
   removeSilentAssistantTurnMessages,
   resetReasoningChunks,
-} from "../../../src/surface/bridge/bus-agent-runner";
+} from "../../../src/surface/bridge/bus-agent-runner/agent-event-projector";
 import { clampReasoningDetail } from "../../../src/surface/bridge/relay-output-reducer";
 import { withBlankLineBetweenTextParts } from "@stanley2058/lilac-transcript/assistant-text-history";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";

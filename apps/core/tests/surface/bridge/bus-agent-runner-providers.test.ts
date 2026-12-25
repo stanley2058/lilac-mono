@@ -5,20 +5,20 @@ import { RESPONSE_COMMENTARY_INSTRUCTIONS } from "@stanley2058/lilac-utils";
 import { buildTranscriptShapeSnapshot } from "@stanley2058/lilac-utils/transcript-shape";
 import { TelemetryClient } from "@stanley2058/lilac-utils/telemetry";
 import { isRetryableTransientModelError } from "@stanley2058/lilac-agent";
+import { formatUnknownErrorForDisplay } from "../../../src/surface/bridge/bus-agent-runner/error-display";
+import { maybeAppendResponseCommentaryPrompt } from "../../../src/surface/bridge/bus-agent-runner/prompt-overlays";
 import {
-  formatUnknownErrorForDisplay,
-  maybeAppendResponseCommentaryPrompt,
   shouldEnableAnthropicPromptCache,
   toOpenAIPromptCacheKey,
   withReasoningDisplayDefaultForAnthropicModels,
   withReasoningSummaryDefaultForOpenAIModels,
-} from "../../../src/surface/bridge/bus-agent-runner";
+  withThoughtSummaryDefaultForGeminiModels,
+} from "../../../src/agent/provider-options";
 import {
   buildExperimentalDownloadForAnthropicFallback,
   shouldForceUrlDownloadForAnthropicFallback,
   withStableAnthropicUpstreamOrder,
 } from "../../../src/agent/anthropic-fallback-media";
-import { withThoughtSummaryDefaultForGeminiModels } from "../../../src/agent/provider-options";
 import {
   scriptedModelConfig,
   startScriptedRunner,

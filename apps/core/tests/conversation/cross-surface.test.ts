@@ -21,7 +21,7 @@ import {
   type ConversationThreadAttachmentHydrator,
 } from "@stanley2058/lilac-conversation-memory/thread-service";
 import { ConversationThread } from "../../src/tool-server/tools/conversation-thread";
-import { maybeBuildAutoInjectedThreadSearchMessages } from "../../src/surface/bridge/bus-agent-runner";
+import { maybeBuildAutoInjectedThreadSearchMessages } from "../../src/surface/bridge/bus-agent-runner/auto-inject-thread-search";
 import { migratedNativeDb } from "../../../../packages/native-store/tests/helpers/migrated-native-dbs";
 import { migratedSearchDb } from "../../../../packages/conversation-memory/tests/helpers/migrated-search-db";
 

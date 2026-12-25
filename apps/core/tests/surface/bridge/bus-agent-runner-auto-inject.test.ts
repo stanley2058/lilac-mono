@@ -18,13 +18,17 @@ import {
 } from "@stanley2058/lilac-conversation-memory/thread-auto-inject-decision";
 import {
   AUTO_INJECTED_THREAD_BRIEF_DISPLAY_LENGTH,
-  appendGeneratedContextLineage,
-  degradeCorePrimaryLineageForMutation,
   buildAutoInjectedThreadSearchMessages,
   maybeBuildAutoInjectedThreadSearchMessages,
+} from "../../../src/surface/bridge/bus-agent-runner/auto-inject-thread-search";
+import {
+  appendGeneratedContextLineage,
+  degradeCorePrimaryLineageForMutation,
+} from "../../../src/surface/bridge/bus-agent-runner/lineage";
+import {
   measureMeaningfulTextUnits,
   shouldRunAutoInjectedThreadSearch,
-} from "../../../src/surface/bridge/bus-agent-runner";
+} from "../../../src/surface/bridge/bus-agent-runner/text-units";
 import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";

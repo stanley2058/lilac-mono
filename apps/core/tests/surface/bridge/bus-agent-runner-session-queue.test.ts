@@ -5,13 +5,13 @@ import { MockLanguageModelV4 } from "ai/test";
 import { Panic, Result } from "better-result";
 import { type BlobStore } from "@stanley2058/lilac-blob-storage";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
+import { mergeToSingleUserMessage } from "../../../src/surface/bridge/bus-agent-runner/controls";
 import {
-  mergeToSingleUserMessage,
   shouldCancelRunPolicyRequest,
   shouldCancelIdleOnlyGlobalRequest,
-  type BusAgentRunnerRequestDelivery,
   unconsumedControlDisposition,
-} from "../../../src/surface/bridge/bus-agent-runner";
+} from "../../../src/surface/bridge/bus-agent-runner/session-queue";
+import { type BusAgentRunnerRequestDelivery } from "../../../src/surface/bridge/bus-agent-runner";
 import { RequestDeliverySqliteFailure } from "@stanley2058/lilac-request-delivery";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";

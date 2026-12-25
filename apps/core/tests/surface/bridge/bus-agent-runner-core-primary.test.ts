@@ -26,9 +26,9 @@ import {
 import { migratedTranscriptDb } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import {
   degradeCorePrimaryLineageForMutation,
-  resolveCoreClaudeCompactionSummaryModel,
   mapCorePrimaryCompactionCurrentCanonicalStart,
-} from "../../../src/surface/bridge/bus-agent-runner";
+} from "../../../src/surface/bridge/bus-agent-runner/lineage";
+import { resolveCoreClaudeCompactionSummaryModel } from "../../../src/agent/claude-composition";
 import { resolveCorePrimaryLoadedCatalogIds } from "../../../src/surface/bridge/bus-agent-runner/lineage-tool-authority";
 import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";

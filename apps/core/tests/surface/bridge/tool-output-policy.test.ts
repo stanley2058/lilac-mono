@@ -5,7 +5,7 @@ import {
   applyToolOutputCompactionView,
   maybeMarkOldToolOutputsCompacted,
   scrubLargeBinaryForModelView,
-} from "../../../src/surface/bridge/bus-agent-runner";
+} from "../../../src/surface/bridge/bus-agent-runner/tool-output-policy";
 
 function toolResult(toolCallId: string, toolName: string, value: string): ModelMessage {
   return {
