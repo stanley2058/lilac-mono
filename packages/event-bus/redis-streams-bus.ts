@@ -356,11 +356,6 @@ function redisIdForOffset(offset: Offset): string {
   }
 }
 
-function redisIdForOptionalOffset(offset: Offset | undefined): string {
-  if (offset === undefined) return "$";
-  return redisIdForOffset(offset);
-}
-
 type RedisReadEntry = {
   readonly id: string;
   readonly message: RawMessageDecodeOutcome;
@@ -1661,6 +1656,7 @@ export class RedisStreamsBus implements RawBus {
     let managedDelivery: RedisManagedDelivery | null = null;
     let managedRedisClient: Redis | null = null;
     let createdGroup = false;
+    let tailStart = "0-0";
     const subscriptionOwner = `${this.ownerId}:${randomConsumerId()}`;
     const subscriptionOwnerKey = `${streamKey}:subscription-owner:${subscriptionOwner}`;
     const subscriptionRegistryKey = `${streamKey}:subscription-owners:v1`;
@@ -1741,6 +1737,14 @@ export class RedisStreamsBus implements RawBus {
     const blockMs = Math.min(Math.max(1, opts.batch?.maxWaitMs ?? DEFAULT_BLOCK_MS), 1_000);
 
     const initializeDelivery = async (): Promise<ResultType<void, EventDeliveryStartFailed>> => {
+      if (opts.mode === "tail") {
+        const offset = opts.offset ?? { type: "now" };
+        // With "$", each read would start over at the end and skip what came since the last one.
+        tailStart =
+          offset.type === "now"
+            ? ((await this.watermark(topic)) ?? "0-0")
+            : redisIdForOffset(offset);
+      }
       if (opts.mode === "work" || opts.mode === "fanout") {
         consumerId = opts.consumerId ?? randomConsumerId();
         group = managedRedisPhysicalGroup(
@@ -2078,7 +2082,7 @@ export class RedisStreamsBus implements RawBus {
           message: "Tail delivery loop started for a durable subscription",
         });
       }
-      let cursor = redisIdForOptionalOffset(opts.offset);
+      let cursor = tailStart;
       while (!abortController.signal.aborted) {
         const read = await captureCommand(() =>
           subRedis.xread(
