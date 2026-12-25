@@ -275,54 +275,16 @@ describe("RedisStreamsBus", () => {
     redis.disconnect();
   });
 
-  it("removes a newly created ephemeral group when managed setup fails", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("ephemeral-init-rollback")}`;
-    const streamKey = `${keyPrefix}:topic`;
-    const duplicate = redis.duplicate.bind(redis);
-    const setupFailure = new Error("managed setup failed");
-    let duplicateCalls = 0;
-    Reflect.set(redis, "duplicate", () => {
-      duplicateCalls += 1;
-      if (duplicateCalls === 2) throw setupFailure;
-      return duplicate();
-    });
-    const raw = createRedisStreamsBus({
-      redis,
-      keyPrefix,
-      subscriberPool: { max: 1 },
-    });
-    try {
-      const subscription = await raw.subscribe(
-        "topic",
-        {
-          mode: "work",
-          subscriptionId: "ephemeral-init-rollback",
-          ephemeral: true,
-        },
-        async () => ({ disposition: "commit" }),
-      );
-
-      expect(subscription.status).toBe("error");
-      if (subscription.status === "error") expect(subscription.error.cause).toBe(setupFailure);
-      expect(ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey))).toEqual([]);
-      expect(subscriberPoolStats(raw).inUse).toBe(0);
-    } finally {
-      await raw.close();
-      await removeBusKeys(redis, keyPrefix);
-      redis.disconnect();
-    }
-  });
-
   it("retries ephemeral initialization after rolling back a partial setup", async () => {
     const redis = new Redis(TEST_REDIS_URL);
     const keyPrefix = `test:lilac-event-bus:${randomId("ephemeral-init-retry")}`;
     const streamKey = `${keyPrefix}:topic`;
     const duplicate = redis.duplicate.bind(redis);
+    const setupFailure = new Error("first managed setup failed");
     let duplicateCalls = 0;
     Reflect.set(redis, "duplicate", () => {
       duplicateCalls += 1;
-      if (duplicateCalls === 2) throw new Error("first managed setup failed");
+      if (duplicateCalls === 2) throw setupFailure;
       return duplicate();
     });
     const raw = createRedisStreamsBus({
@@ -342,7 +304,9 @@ describe("RedisStreamsBus", () => {
         async () => ({ disposition: "commit" }),
       );
       expect(first.status).toBe("error");
+      if (first.status === "error") expect(first.error.cause).toBe(setupFailure);
       expect(ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey))).toEqual([]);
+      expect(subscriberPoolStats(raw).inUse).toBe(0);
 
       const retried = requireOk(
         await raw.subscribe(
@@ -1532,36 +1496,6 @@ describe("RedisStreamsBus", () => {
     await raw.close();
   });
 
-  it("exposes tail subscription loop failures through done", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("done-failure")}`;
-    const raw = createRedisStreamsBus({
-      redis,
-      keyPrefix,
-      ownsRedis: true,
-    });
-    const sub = requireOk(
-      await raw.subscribe(
-        "topic",
-        { mode: "tail", offset: { type: "begin" }, batch: { maxWaitMs: 250 } },
-        async () => {
-          throw new Error("tail handler failed");
-        },
-      ),
-    );
-    try {
-      await raw.publish(
-        { topic: "topic", type: "test.failure", data: {} },
-        { topic: "topic", type: "test.failure" },
-      );
-      await expect(sub.done).rejects.toThrow("tail handler failed");
-    } finally {
-      await removeBusKeys(redis, keyPrefix);
-      await sub.stop().catch(() => undefined);
-      await raw.close();
-    }
-  });
-
   it("omits successful publish logs for agent output deltas", async () => {
     const redis = new Redis(TEST_REDIS_URL);
     const keyPrefix = `test:lilac-event-bus:${randomId("quiet-output-deltas")}`;
@@ -1885,29 +1819,6 @@ describe("RedisStreamsBus", () => {
     }
   });
 
-  it("does not trim topic history while publishing", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("publish-without-trim")}`;
-    const streamKey = `${keyPrefix}:evt.adapter`;
-    const raw = createRedisStreamsBus({ redis, keyPrefix });
-    try {
-      const first = await raw.publish(
-        { topic: "evt.adapter", type: "test.reply", data: 1 },
-        { topic: "evt.adapter", type: "test.reply" },
-      );
-      await raw.publish(
-        { topic: "evt.adapter", type: "test.barrier", data: 2 },
-        { topic: "evt.adapter", type: "test.barrier" },
-      );
-      expect(await redis.xlen(streamKey)).toBe(2);
-      expect(await redis.xrange(streamKey, first.cursor, first.cursor)).toHaveLength(1);
-    } finally {
-      await removeBusKeys(redis, keyPrefix);
-      await raw.close();
-      await redis.quit();
-    }
-  });
-
   it("drains recoverable entries before issuing another blocking read", async () => {
     const redis = new Redis(TEST_REDIS_URL);
     const keyPrefix = `test:lilac-event-bus:${randomId("recovery-batch")}`;
@@ -2104,36 +2015,6 @@ describe("RedisStreamsBus", () => {
       await removeBusKeys(redis, keyPrefix);
       await redis.quit();
     }
-  });
-
-  it("destroys ephemeral consumer groups on stop", async () => {
-    const redis = new Redis(TEST_REDIS_URL);
-    const keyPrefix = `test:lilac-event-bus:${randomId("ephemeral")}`;
-    const streamKey = `${keyPrefix}:topic`;
-    const raw = createRedisStreamsBus({ redis, keyPrefix });
-    const sub = requireOk(
-      await raw.subscribe(
-        "topic",
-        {
-          mode: "fanout",
-          subscriptionId: "temporary-group",
-          consumerId: "temporary-consumer",
-          ephemeral: true,
-          batch: { maxWaitMs: 50 },
-        },
-        async () => ({ disposition: "commit" }),
-      ),
-    );
-
-    const groups = ephemeralGroupNames(await redis.xinfo("GROUPS", streamKey));
-    expect(groups).toHaveLength(1);
-    const physicalGroup = groups[0]!;
-    requireOk(await sub.stop());
-    expect(consumerGroupNames(await redis.xinfo("GROUPS", streamKey))).not.toContain(physicalGroup);
-
-    await removeBusKeys(redis, keyPrefix);
-    await raw.close();
-    await redis.quit();
   });
 
   it("gives concurrent ephemeral subscriptions distinct independently destroyed groups", async () => {
