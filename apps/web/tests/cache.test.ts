@@ -12,6 +12,7 @@ import {
 import { NativeClient, type CachePatch, type CacheScope } from "@stanley2058/lilac-client";
 import type { BootstrapReply } from "@stanley2058/lilac-client-protocol";
 import { mergeCachePatches, WebNativeCache } from "../src/cache";
+import { questionDraftKey } from "../src/question-reply";
 
 const scope: CacheScope = {
   installationId: "install",
@@ -448,6 +449,19 @@ test("deleting a draft leaves other drafts intact in a read already in progress"
   expect((await kept).text).toBe("kept");
   expect((await deleted).text).toBe("");
   expect((await listed).map(({ threadId }) => threadId)).toEqual(["draft:kept"]);
+});
+
+test("removing a conversation deletes its stored question drafts and no others", async () => {
+  const factory = new IDBFactory();
+  const removed = questionDraftKey("thread", "question", 0);
+  const kept = ["thread2", questionDraftKey("thread2", "question", 0)];
+  const writer = cache(factory);
+  for (const key of [removed, ...kept])
+    await writer.saveDraft(scope, key, { text: "Unsent", skillIds: [] });
+  await cache(factory).remove(scope, "thread");
+  expect(await cache(factory).listDraftedThreads(scope)).toEqual(new Set(kept));
+  await writer.remove(scope, "thread");
+  expect((await writer.readDraft(scope, removed)).text).toBe("");
 });
 
 test("a draft list read in progress omits a conversation removed meanwhile", async () => {

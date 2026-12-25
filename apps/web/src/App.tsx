@@ -43,6 +43,7 @@ import {
 } from "@tanstack/react-query";
 import {
   refreshModelCatalog,
+  removeComposerDrafts,
   updateComposerDraft,
   profileOptions,
   searchOptions,
@@ -573,6 +574,7 @@ function Workspace(props: AppProps) {
               setPendingInputs(pending.current);
             }
             if (activeRef.current && selectedRef.current === event.threadId) createThread();
+            removeComposerDrafts(queries, event.threadId);
             return;
           case "catalog":
             setCatalog(client.catalogs.get(props.scope));

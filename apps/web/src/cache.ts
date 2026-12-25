@@ -1,5 +1,6 @@
 import { Result } from "better-result";
 import { z } from "zod";
+import { questionDraftPrefix } from "./question-reply";
 import type { UploadReference } from "./types";
 import {
   cacheProjectionKey,
@@ -211,6 +212,10 @@ function threadKey(scope: CacheScope, threadId: string): string {
 }
 function projectionThreadKey(scope: CacheScope, threadId: string): string {
   return JSON.stringify([cacheProjectionKey(scope), threadId]);
+}
+/** The start of the stored keys of a conversation's question drafts: a thread key without its end. */
+function questionDraftKeyPrefix(scope: CacheScope, threadId: string): string {
+  return threadKey(scope, questionDraftPrefix(threadId)).slice(0, -2);
 }
 function slotKey(key: string, slotId: string): string {
   return JSON.stringify([key, slotId]);
@@ -646,7 +651,10 @@ export class WebNativeCache implements NativeCache {
   async remove(scope: CacheScope, threadId: string): Promise<void> {
     this.epoch++;
     const key = threadKey(scope, threadId);
+    const questionPrefix = questionDraftKeyPrefix(scope, threadId);
     this.forgetDraft(key);
+    for (const id of [...this.drafts.keys(), ...this.pendingDrafts.keys()])
+      if (id.startsWith(questionPrefix)) this.forgetDraft(id);
     await this.memory.remove(scope, threadId);
     const scopeKey = cacheProjectionKey(scope);
     this.cancelQueuedWrites(
@@ -676,7 +684,9 @@ export class WebNativeCache implements NativeCache {
           threads.delete(row.key);
           await deleteIndex(tx.objectStore("slots"), "thread", row.key);
         }
-        tx.objectStore("drafts").delete(key);
+        const drafts = tx.objectStore("drafts");
+        drafts.delete(key);
+        drafts.delete(IDBKeyRange.bound(questionPrefix, `${questionPrefix}\uffff`));
         await assertCommitted(done);
       });
     let removed = await removeRows();
@@ -684,7 +694,9 @@ export class WebNativeCache implements NativeCache {
       await this.dropCopies();
       removed = await removeRows();
     }
+    // A read that began before the deletion can have put a draft back.
     this.drafts.delete(key);
+    for (const id of this.drafts.keys()) if (id.startsWith(questionPrefix)) this.drafts.delete(id);
     if ("failed" in removed && this.factory)
       signalWebCacheFailure(
         new Error(

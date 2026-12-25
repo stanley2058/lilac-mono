@@ -15,6 +15,8 @@ import {
   subagentTranscriptOptions,
   subagentHistoryOptions,
   composerDraftOptions,
+  draftedThreadsOptions,
+  removeComposerDrafts,
   updateComposerDraft,
   loadComposerDraft,
   searchOptions,
@@ -23,6 +25,8 @@ import {
   refreshQueue,
 } from "../src/queries";
 
+import { WebNativeCache } from "../src/cache";
+import { questionDraftKey } from "../src/question-reply";
 import { sidebarOptions, settledCountOptions, refreshSidebar } from "../src/sidebar-queries";
 
 type Rpc = NonNullable<NativeClient["rpc"]>;
@@ -289,6 +293,35 @@ test("empty drafts stay cached when revisiting a thread", async () => {
   await queries.ensureQueryData(options);
   expect(reads).toBe(1);
   expect(queries.getQueryData(options.queryKey)?.text).toBe("");
+  queries.clear();
+});
+
+test("the drafts of a removed conversation do not come back with the conversation", async () => {
+  const queries = cache();
+  const scope: CacheScope = {
+    installationId: "fixture",
+    principalId: "owner",
+    protocolVersion: 1,
+    projectionVersion: 1,
+  };
+  const storage = new WebNativeCache({ indexedDB: null });
+  const removed = ["shared", questionDraftKey("shared", "question", 0)];
+  const kept = ["other", questionDraftKey("other", "question", 0)];
+  const drafted = draftedThreadsOptions(scope, storage);
+  const readText = async (key: string) =>
+    (await queries.ensureQueryData(composerDraftOptions(scope, key, storage))).text;
+  for (const key of [...removed, ...kept]) {
+    await storage.saveDraft(scope, key, { text: "Unsent", skillIds: [] });
+    expect(await readText(key)).toBe("Unsent");
+  }
+  await queries.ensureQueryData(drafted);
+
+  await storage.remove(scope, "shared");
+  removeComposerDrafts(queries, "shared");
+
+  for (const key of removed) expect(await readText(key)).toBe("");
+  for (const key of kept) expect(await readText(key)).toBe("Unsent");
+  expect(queries.getQueryData(drafted.queryKey)).toEqual(new Set(kept));
   queries.clear();
 });
 

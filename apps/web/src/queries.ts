@@ -2,6 +2,7 @@ import { ORPCError } from "@orpc/client";
 import { Result } from "better-result";
 import { useCallback, useSyncExternalStore } from "react";
 import {
+  hashKey,
   onlineManager,
   infiniteQueryOptions,
   queryOptions,
@@ -12,6 +13,7 @@ import type { NativeClient } from "@stanley2058/lilac-client";
 import type { DisplayPart, DisplayStreamTarget } from "@stanley2058/lilac-client-protocol";
 
 import { cacheScopeKey, type CacheScope } from "@stanley2058/lilac-client";
+import { questionDraftPrefix } from "./question-reply";
 import type { AppProps } from "./types";
 import type { Draft } from "./components/Chat";
 
@@ -55,6 +57,21 @@ export function updateComposerDraft(queries: QueryClient, threadId: string, draf
   // A late IndexedDB read must not replace text written after hydration started.
   void queries.cancelQueries({ queryKey, exact: true });
   queries.setQueryData(queryKey, draft);
+}
+
+/** Forgets the drafts of a conversation that left this device, so that they cannot come back with it. */
+export function removeComposerDrafts(queries: QueryClient, threadId: string) {
+  const prefix = questionDraftPrefix(threadId);
+  const removed = (id: string) => id === threadId || id.startsWith(prefix);
+  queries.removeQueries({ queryKey: ["composer-draft", threadId], exact: true });
+  // Without its closing characters, the hash of the prefix starts the hash of every question draft.
+  const hashPrefix = hashKey(["composer-draft", prefix]).slice(0, -2);
+  queries.removeQueries({ predicate: (query) => query.queryHash.startsWith(hashPrefix) });
+  queries.setQueriesData<Set<string>>({ queryKey: ["drafted-threads"] }, (drafted) =>
+    drafted && [...drafted].some(removed)
+      ? new Set([...drafted].filter((id) => !removed(id)))
+      : drafted,
+  );
 }
 
 /** Edits made while the saved copy loads cancel the read, so the cache holds them instead. */
