@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createLilacBus, type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
-import { jsonSchema, tool, type ModelMessage } from "ai";
+import { jsonSchema, tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Panic, Result } from "better-result";
 import { type BlobStore } from "@stanley2058/lilac-blob-storage";
@@ -10,16 +10,17 @@ import {
   shouldCancelRunPolicyRequest,
   shouldCancelIdleOnlyGlobalRequest,
   unconsumedControlDisposition,
+  type SessionQueue,
 } from "../../../src/surface/bridge/bus-agent-runner/session-queue";
 import { type BusAgentRunnerRequestDelivery } from "../../../src/surface/bridge/bus-agent-runner";
 import { RequestDeliverySqliteFailure } from "@stanley2058/lilac-request-delivery";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
-import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { ResourceNotFound } from "@stanley2058/lilac-transcript/resource/errors";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
 import {
   panicCommand,
   temporaryDirectory,
+  idleJobs,
   scriptedAgent,
   startScriptedRunner,
   throwPanic,
@@ -191,9 +192,7 @@ describe("session queue admission", () => {
     const releaseSetup = deferred<void>();
     let modelCalls = 0;
     let pendingJobEvents = true;
-    const jobs = {
-      noteUserInput: () => undefined,
-      subscribe: () => () => undefined,
+    const jobs = idleJobs({
       hasPendingEvents: () => pendingJobEvents,
       pendingEvents: async () => {
         pendingJobEvents = false;
@@ -201,11 +200,7 @@ describe("session queue admission", () => {
         await releaseSetup.promise;
         return [];
       },
-      acknowledgeEvents: () => undefined,
-      hasActiveAwait: () => false,
-      stopAwaitJobs: async () => undefined,
-      onRunSettled: async () => undefined,
-    } as unknown as JobService;
+    });
     await using harness = await startScriptedRunner({
       jobs,
       doStream: async () => {
@@ -744,19 +739,14 @@ describe("session queue admission", () => {
     const releaseSettle = deferred<void>();
     const secondStarted = deferred<void>();
     let settles = 0;
-    const jobs = {
-      noteUserInput: () => undefined,
-      subscribe: () => () => undefined,
-      hasPendingEvents: () => false,
-      hasActiveAwait: () => false,
-      stopAwaitJobs: async () => undefined,
+    const jobs = idleJobs({
       onRunSettled: async () => {
         settles += 1;
         if (settles > 1) return;
         settleEntered.resolve(undefined);
         await releaseSettle.promise;
       },
-    } as unknown as NonNullable<Parameters<typeof startBusAgentRunner>[0]["jobs"]>;
+    });
     await using harness = await startScriptedRunner({
       jobs,
       startPaused: true,
@@ -851,85 +841,57 @@ describe("session queue admission", () => {
     }
   });
 
-  it("stops within the caller's deadline while the subscription stop hangs", async () => {
+  async function startRunnerWithSubscriptionStop(
+    stop: () => Promise<never>,
+    reportFatalPanic?: Parameters<typeof startBusAgentRunner>[0]["reportFatalPanic"],
+  ) {
     const baseBus = createLilacBus(createInMemoryRawBus());
-    const stopRequested = deferred<void>();
-    const bus: typeof baseBus = {
-      ...baseBus,
-      subscribeTopic: async (topic, opts, handler, deliveryPolicy) => {
-        const started = await baseBus.subscribeTopic(topic, opts, handler, deliveryPolicy);
-        return started.map((subscription) => ({
-          done: subscription.done,
-          stop: () => {
-            stopRequested.resolve(undefined);
-            return new Promise<never>(() => undefined);
-          },
-        }));
+    return startBusAgentRunner({
+      bus: {
+        ...baseBus,
+        subscribeTopic: async (topic, opts, handler, deliveryPolicy) => {
+          const started = await baseBus.subscribeTopic(topic, opts, handler, deliveryPolicy);
+          return started.map(({ done }) => ({ done, stop }));
+        },
       },
-    };
-    const pluginManager = corePrimaryTestPluginManager();
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "stop-subscription-deadline",
-      reportFatalPanic: throwPanic,
+      subscriptionId: "stop-subscription",
+      reportFatalPanic: reportFatalPanic ?? throwPanic,
       config: scriptedModelConfig(),
-      pluginManager,
-      issueControlCapability: () => ({ capability: "stop-subscription-deadline", principal: null }),
+      pluginManager: corePrimaryTestPluginManager(),
       createAgent: () => {
         throw new Error("no request is published");
       },
     });
-    try {
-      const startedAt = performance.now();
-      await runner.stop({ deadlineAtMs: Date.now() + 50 });
-      await stopRequested.promise;
-      expect(performance.now() - startedAt).toBeLessThan(2_000);
-    } finally {
-      await pluginManager.destroy();
-      await baseBus.close();
-    }
+  }
+
+  it("stops within the caller's deadline while the subscription stop hangs", async () => {
+    const stopRequested = deferred<void>();
+    const runner = await startRunnerWithSubscriptionStop(() => {
+      stopRequested.resolve(undefined);
+      return new Promise<never>(() => undefined);
+    });
+    const startedAt = performance.now();
+    await runner.stop({ deadlineAtMs: Date.now() + 50 });
+    await stopRequested.promise;
+    expect(performance.now() - startedAt).toBeLessThan(2_000);
   });
   it("reports a subscription stop panic that lands after the deadline", async () => {
-    const baseBus = createLilacBus(createInMemoryRawBus());
     const failStop = deferred<void>();
     const panic = new Panic({ message: "subscription stop invariant failed" });
-    const bus: typeof baseBus = {
-      ...baseBus,
-      subscribeTopic: async (topic, opts, handler, deliveryPolicy) => {
-        const started = await baseBus.subscribeTopic(topic, opts, handler, deliveryPolicy);
-        return started.map((subscription) => ({
-          done: subscription.done,
-          stop: async () => {
-            await failStop.promise;
-            throw panic;
-          },
-        }));
-      },
-    };
     const reported = deferred<unknown>();
-    const pluginManager = corePrimaryTestPluginManager();
-    const runner = await startBusAgentRunner({
-      bus,
-      subscriptionId: "stop-subscription-late-panic",
-      reportFatalPanic: (fatal) => reported.resolve(fatal),
-      config: scriptedModelConfig(),
-      pluginManager,
-      issueControlCapability: () => ({
-        capability: "stop-subscription-late-panic",
-        principal: null,
-      }),
-      createAgent: () => {
-        throw new Error("no request is published");
+    const runner = await startRunnerWithSubscriptionStop(
+      async () => {
+        await failStop.promise;
+        throw panic;
       },
-    });
+      (fatal) => reported.resolve(fatal),
+    );
     try {
       await runner.stop({ deadlineAtMs: Date.now() + 20 });
       failStop.resolve(undefined);
       await expect(reported.promise).resolves.toBe(panic);
     } finally {
       failStop.resolve(undefined);
-      await pluginManager.destroy();
-      await baseBus.close();
     }
   });
   it("evicts session state once its runs finish", async () => {
@@ -1516,78 +1478,37 @@ describe("unconsumedControlDisposition", () => {
   });
 });
 
+function queueState(running: boolean, activeRequestId: string | null): SessionQueue {
+  return {
+    running,
+    agent: null,
+    queue: [],
+    activeRequestId,
+    activeRun: null,
+    compactedToolCallIds: new Set(),
+  };
+}
+
 describe("shouldCancelIdleOnlyGlobalRequest", () => {
   it("cancels when another non-heartbeat session is running", () => {
-    type IdleOnlyGlobalState =
-      Parameters<typeof shouldCancelIdleOnlyGlobalRequest>[0]["states"] extends ReadonlyMap<
-        string,
-        infer T
-      >
-        ? T
-        : never;
-
-    const states = new Map<string, IdleOnlyGlobalState>([
-      [
-        "discord-session",
-        {
-          running: true,
-          agent: null,
-          queue: [],
-          activeRequestId: "req:1",
-          activeRun: null,
-          compactedToolCallIds: new Set<string>(),
-        },
-      ],
-      [
-        "__heartbeat__",
-        {
-          running: false,
-          agent: null,
-          queue: [],
-          activeRequestId: null,
-          activeRun: null,
-          compactedToolCallIds: new Set<string>(),
-        },
-      ],
-    ]);
-
     expect(
       shouldCancelIdleOnlyGlobalRequest({
         runPolicy: "idle_only_global",
         sessionId: "__heartbeat__",
-        states,
+        states: new Map([
+          ["discord-session", queueState(true, "req:1")],
+          ["__heartbeat__", queueState(false, null)],
+        ]),
       }),
     ).toBe(true);
   });
 
   it("cancels when the heartbeat session is already running", () => {
-    type IdleOnlyGlobalState =
-      Parameters<typeof shouldCancelIdleOnlyGlobalRequest>[0]["states"] extends ReadonlyMap<
-        string,
-        infer T
-      >
-        ? T
-        : never;
-
-    const states = new Map<string, IdleOnlyGlobalState>([
-      [
-        "__heartbeat__",
-        {
-          running: true,
-          agent: null,
-          queue: [],
-          activeRequestId: "heartbeat:1",
-          activeRun: null,
-          compactedToolCallIds: new Set<string>(),
-        },
-      ],
-    ]);
-
     expect(
       shouldCancelIdleOnlyGlobalRequest({
         runPolicy: "idle_only_global",
         sessionId: "__heartbeat__",
-        states,
+        states: new Map([["__heartbeat__", queueState(true, "heartbeat:1")]]),
       }),
     ).toBe(true);
   });
@@ -1595,33 +1516,11 @@ describe("shouldCancelIdleOnlyGlobalRequest", () => {
 
 describe("shouldCancelRunPolicyRequest", () => {
   it("cancels idle_only_session when the session is already running", () => {
-    type RunnerState =
-      Parameters<typeof shouldCancelRunPolicyRequest>[0]["states"] extends ReadonlyMap<
-        string,
-        infer T
-      >
-        ? T
-        : never;
-
-    const states = new Map<string, RunnerState>([
-      [
-        "chan",
-        {
-          running: true,
-          agent: null,
-          queue: [],
-          activeRequestId: "req:1",
-          activeRun: null,
-          compactedToolCallIds: new Set<string>(),
-        },
-      ],
-    ]);
-
     expect(
       shouldCancelRunPolicyRequest({
         runPolicy: "idle_only_session",
         sessionId: "chan",
-        states,
+        states: new Map([["chan", queueState(true, "req:1")]]),
       }),
     ).toBe(true);
   });
@@ -1629,96 +1528,48 @@ describe("shouldCancelRunPolicyRequest", () => {
 
 describe("mergeToSingleUserMessage", () => {
   it("keeps all user text when merging plain-text messages", () => {
-    const out = mergeToSingleUserMessage([
-      { role: "user", content: "B one" },
-      { role: "assistant", content: "ignored" },
-      { role: "user", content: "C two" },
-      { role: "user", content: "D steer" },
-    ] satisfies ModelMessage[]);
-
-    expect(out.role).toBe("user");
-    expect(out.content).toBe("B one\n\nC two\n\nD steer");
+    expect(
+      mergeToSingleUserMessage([
+        { role: "user", content: "B one" },
+        { role: "assistant", content: "ignored" },
+        { role: "user", content: "C two" },
+        { role: "user", content: "D steer" },
+      ]),
+    ).toEqual({ role: "user", content: "B one\n\nC two\n\nD steer" });
   });
 
   it("preserves later metadata lines at merged block boundaries", () => {
-    const out = mergeToSingleUserMessage([
-      {
-        role: "user",
-        content: '<LILAC_META:v1>{"platform":"discord","message_id":"m1"}</LILAC_META:v1>\nfirst',
-      },
-      {
-        role: "user",
-        content: '<LILAC_META:v1>{"platform":"discord","message_id":"m2"}</LILAC_META:v1>\nsecond',
-      },
-    ] satisfies ModelMessage[]);
-
-    expect(out.role).toBe("user");
-    expect(typeof out.content).toBe("string");
-    expect(out.content).toContain("m1");
-    expect(out.content).toContain(
-      '\n\n<LILAC_META:v1>{"platform":"discord","message_id":"m2"}</LILAC_META:v1>\nsecond',
-    );
+    const first = '<LILAC_META:v1>{"platform":"discord","message_id":"m1"}</LILAC_META:v1>\nfirst';
+    const second =
+      '<LILAC_META:v1>{"platform":"discord","message_id":"m2"}</LILAC_META:v1>\nsecond';
+    expect(
+      mergeToSingleUserMessage([
+        { role: "user", content: first },
+        { role: "user", content: second },
+      ]),
+    ).toEqual({ role: "user", content: `${first}\n\n${second}` });
   });
 
-  it("preserves buffered multipart content and steering text in one merged user message", () => {
-    const out = mergeToSingleUserMessage([
-      {
-        role: "user",
-        content: [
-          { type: "text", text: "B with image" },
-          {
-            type: "file",
-            data: new Uint8Array([1, 2, 3]),
-            mediaType: "image/png",
-          },
-        ],
-      },
-      { role: "user", content: "D steer" },
-    ] satisfies ModelMessage[]);
-
-    expect(out.role).toBe("user");
-    expect(Array.isArray(out.content)).toBe(true);
+  it("merges multipart and plain-text content in message order", () => {
+    const text = { type: "text", text: "with image" } as const;
+    const file = {
+      type: "file",
+      data: new Uint8Array([1, 2, 3]),
+      mediaType: "image/png",
+    } as const;
+    const plain = { type: "text", text: "plain" } as const;
+    const separator = { type: "text", text: "\n\n" } as const;
     expect(
-      Array.isArray(out.content) &&
-        out.content.some((part) => part.type === "text" && part.text.includes("B with image")),
-    ).toBe(true);
+      mergeToSingleUserMessage([
+        { role: "user", content: [text, file] },
+        { role: "user", content: "plain" },
+      ]),
+    ).toEqual({ role: "user", content: [text, file, separator, plain] });
     expect(
-      Array.isArray(out.content) &&
-        out.content.some((part) => part.type === "text" && part.text.includes("D steer")),
-    ).toBe(true);
-    expect(Array.isArray(out.content) && out.content.some((part) => part.type === "file")).toBe(
-      true,
-    );
-  });
-
-  it("preserves steering multipart content and buffered text in one merged user message", () => {
-    const out = mergeToSingleUserMessage([
-      { role: "user", content: "B one" },
-      {
-        role: "user",
-        content: [
-          { type: "text", text: "D interrupt with image" },
-          {
-            type: "file",
-            data: new Uint8Array([7, 8]),
-            mediaType: "image/jpeg",
-          },
-        ],
-      },
-    ] satisfies ModelMessage[]);
-
-    expect(out.role).toBe("user");
-    expect(Array.isArray(out.content)).toBe(true);
-    expect(
-      Array.isArray(out.content) &&
-        out.content.some((part) => part.type === "text" && part.text.includes("B one")),
-    ).toBe(true);
-    expect(
-      Array.isArray(out.content) &&
-        out.content.some((part) => part.type === "text" && part.text.includes("D interrupt")),
-    ).toBe(true);
-    expect(Array.isArray(out.content) && out.content.some((part) => part.type === "file")).toBe(
-      true,
-    );
+      mergeToSingleUserMessage([
+        { role: "user", content: "plain" },
+        { role: "user", content: [text, file] },
+      ]),
+    ).toEqual({ role: "user", content: [plain, separator, text, file] });
   });
 });

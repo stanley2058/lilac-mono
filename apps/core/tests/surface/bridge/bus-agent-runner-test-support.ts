@@ -36,6 +36,7 @@ import {
   type AcceptedRequestDelivery,
   type CoreAcceptedRequestWork,
 } from "@stanley2058/lilac-request-delivery";
+import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { normalizeDiscordRaw } from "@stanley2058/lilac-discord-store/discord-raw-normalizer";
 import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type {
@@ -452,6 +453,21 @@ export function untilAborted(signal: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve) => {
     signal?.addEventListener("abort", () => resolve(), { once: true });
   });
+}
+
+/** A job service without jobs or events, except for what `overrides` sets. */
+export function idleJobs(overrides: { [K in keyof JobService]?: unknown } = {}): JobService {
+  return {
+    noteUserInput: () => undefined,
+    subscribe: () => () => undefined,
+    hasPendingEvents: () => false,
+    pendingEvents: async () => [],
+    acknowledgeEvents: () => undefined,
+    hasActiveAwait: () => false,
+    stopAwaitJobs: async () => undefined,
+    onRunSettled: async () => undefined,
+    ...overrides,
+  } as unknown as JobService;
 }
 
 export const originCapability: NonNullable<RunnerParams["issueControlCapability"]> = (input) => ({

@@ -70,6 +70,7 @@ import {
   level1ToolCallStep,
   level1OfferedToolNames,
   createInMemoryRawBus,
+  idleJobs,
   originCapability,
   originRaw,
   deferred,
@@ -2538,18 +2539,13 @@ describe("restart after a finished answer", () => {
 
   it("saves the whole reply when a job ended during the restart", async () => {
     let pending = true;
-    const jobs = {
-      subscribe: () => () => undefined,
-      noteUserInput: () => undefined,
+    const jobs = idleJobs({
       hasPendingEvents: () => pending,
       pendingEvents: async () => [{ job: { jobId: "job-1", status: "exited", exitCode: 0 } }],
       acknowledgeEvents: (jobIds: readonly string[]) => {
         if (jobIds.length > 0) pending = false;
       },
-      hasActiveAwait: () => false,
-      stopAwaitJobs: async () => undefined,
-      onRunSettled: async () => undefined,
-    } as unknown as NonNullable<RunnerParams["jobs"]>;
+    });
     const resumed = await resume({
       requestId: "github:restarted:job",
       checkpoint: finishedCheckpoint(
