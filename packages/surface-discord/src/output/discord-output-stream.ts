@@ -1467,18 +1467,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     });
     const pusher = this.embedPusher;
     this.running = (async () => {
-      const res = adaptDiscordOutputResultToHost(await pusher.run());
-
-      const seen = new Set(this.created.map((m) => m.messageId));
-      for (const messageId of res.discordMessageCreated) {
-        if (seen.has(messageId)) continue;
-        const ref = asDiscordMsgRef(discordSessionRef.channelId, messageId);
-        this.created.push(ref);
-        this.trackTransientPreviewRef(ref);
-        seen.add(messageId);
-      }
-
-      this.lastMsg = res.lastMsg;
+      this.lastMsg = adaptDiscordOutputResultToHost(await pusher.run()).lastMsg;
     })();
     const runningSettlement = Promise.allSettled([this.running]);
     void runningSettlement.then(([settled]) => {

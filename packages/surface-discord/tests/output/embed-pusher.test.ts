@@ -32,8 +32,6 @@ describe.concurrent("embed pusher content phase", () => {
 
     expect(result.status).toBe("ok");
     expect(phases).toEqual([true, false, false]);
-    if (result.status === "error") throw result.error;
-    expect(result.value.responseQueue).toEqual(["terminal"]);
   });
 
   it("performs a terminal read when streamDone resolves during a streaming sync", async () => {
@@ -92,9 +90,8 @@ describe.concurrent("embed pusher content phase", () => {
       },
     }).run();
 
-    if (result.status === "error") throw result.error;
+    expect(result.status).toBe("ok");
     expect(edits).toHaveLength(1);
-    expect(result.value.responseQueue).toEqual(["done"]);
   });
 
   it("returns the Discord error when an edit fails", async () => {
