@@ -81,18 +81,10 @@ export async function analyzeWorkspaces(
   analyses: readonly WorkspaceAnalysis[],
   options: AnalysisOptions = {},
 ): Promise<readonly WorkspaceOutcome[]> {
-  const analyzer = Bun.spawn({
-    cmd: [ANALYZER_BINARY],
-    stdin: encodeRequest(repositoryRoot, analyses, options),
-    stdout: "pipe",
-    stderr: "inherit",
-  });
-  const [output, exitCode] = await Promise.all([
-    new Response(analyzer.stdout).text(),
-    analyzer.exited,
-  ]);
-  if (exitCode !== 0) throw analyzerStopped(analyzer);
-  return decodeResponse(output, analyses.length).outcomes;
+  const analyzer = startAnalyzer(encodeRequest(repositoryRoot, analyses, options));
+  const { outcomes } = await readResponse(analyzer, analyses.length);
+  if ((await analyzer.exited) !== 0) throw analyzerStopped(analyzer);
+  return outcomes;
 }
 
 /** Judges the workspaces and scans for the syntax rules. */
