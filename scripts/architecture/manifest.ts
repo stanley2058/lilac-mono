@@ -826,7 +826,6 @@ const STRUCTURED_LOGGERS = [
 
 /** These modules log a TaggedError without its redacting formatter. Fix them; do not add others. */
 const UNREDACTED_LOG_MODULES = [
-  "packages/event-bus/redis-streams-bus.ts",
   "packages/tool-results/src/blob-tool-result-artifact-store.ts",
   "packages/tool-results/src/tool-result-output-normalizer.ts",
 ].map(locateModule);
