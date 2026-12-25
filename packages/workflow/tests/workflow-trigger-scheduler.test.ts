@@ -16,12 +16,12 @@ import {
 } from "@stanley2058/lilac-event-bus";
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
 import { computeNextCronAtMsResult } from "../src/cron";
-import { canonicalJsonSha256 } from "../src/workflow-definition";
 import type { WorkflowProgressCardService } from "../src/workflow-progress-projector";
 import { formatWorkflowErrorForLog } from "../src/workflow-error-log";
 import { WorkflowTriggerScheduler } from "../src/workflow-trigger-scheduler";
 
 import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
+import { run } from "./helpers/workflow-records";
 import { createRevision, trigger } from "./helpers/workflow-trigger";
 
 class SchedulerLogFailure extends TaggedError("SchedulerLogFailure")<{
@@ -231,26 +231,7 @@ describe("workflow trigger scheduler", () => {
     const bus = createLilacBus(raw);
     try {
       createRevision(store);
-      store.createRun({
-        runId: "ordinary-active-run",
-        revisionId: "revision-1",
-        state: "queued",
-        inputSchemaSnapshot: { type: "object", additionalProperties: false },
-        args: {},
-        argsSha256: canonicalJsonSha256({}),
-        origin: trigger().origin,
-        completionTarget: { kind: "detached" },
-        progressTarget: null,
-        terminalDetail: null,
-        result: null,
-        resultArtifact: null,
-        claimedBy: null,
-        claimedAt: null,
-        createdAt: 1,
-        startedAt: null,
-        updatedAt: 1,
-        terminalAt: null,
-      });
+      store.createRun(run("ordinary-active-run"));
       store.createTrigger(trigger());
       const scheduler = new WorkflowTriggerScheduler({
         bus,

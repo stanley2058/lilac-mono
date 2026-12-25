@@ -23,6 +23,7 @@ import { WORKFLOW_MANUAL_RECONCILIATION_DETAIL } from "../src/workflow-domain";
 import { WorkflowWaitResolver } from "../src/workflow-wait-resolver";
 import { readWorkflowValueArtifact } from "../src/workflow-artifact-store";
 import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
+import { operation } from "./helpers/workflow-records";
 import {
   blobStore,
   HandoffInterceptStore,
@@ -958,24 +959,13 @@ describe("WorkflowEngine", () => {
     expect(claimed?.state).toBe("running");
     store.createOperation(
       {
-        runId: "run-1",
-        operationId: firstOperationId(source),
+        ...operation("run-1", firstOperationId(source)),
         callSiteId: compileTestWorkflow(source).callSites[0]!.callSiteId,
-        parentOperationId: null,
-        phase: null,
-        label: null,
-        kind: "agent",
         input: persistedAgentInput("inspect"),
         inputSha256: canonicalJsonSha256(persistedAgentInput("inspect")),
         state: "succeeded",
-        attempt: 0,
         requestId: "wfr:completed",
         output: "cached",
-        resultArtifact: null,
-        error: null,
-        usage: null,
-        claimedBy: null,
-        claimedAt: null,
         createdAt: 3,
         startedAt: 3,
         updatedAt: 3,

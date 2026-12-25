@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
-import { normalizeWorkflowResourcePolicy } from "./workflow-store-test-helpers";
 import { canonicalJsonSha256 } from "../src/workflow-definition";
 import {
   type WorkflowOperation,
@@ -18,46 +17,21 @@ import {
   renderWorkflowProgressView,
   type WorkflowProgressView,
 } from "../src/workflow-progress-view";
-import {
-  workflowArtifactReferenceForTest,
-  workflowValueArtifactReferenceForTest,
-} from "./workflow-test-blob-store";
+import { workflowValueArtifactReferenceForTest } from "./workflow-test-blob-store";
 import { migratedWorkflowDb } from "./helpers/migrated-workflow-db";
+import * as records from "./helpers/workflow-records";
 import { pendingWait, replyMatch } from "./helpers/workflow-wait";
-
-const SOURCE_HASH = "a".repeat(64);
-const SCHEMA_HASH = "b".repeat(64);
-const RESOURCE_HASH = "c".repeat(64);
 
 function revision(): WorkflowRevision {
   return {
-    revisionId: "revision-internal",
+    ...records.revision("revision-internal"),
     canonicalProjectId: "project-internal",
     canonicalWorkspaceRoot: "/internal/workspace",
-    scope: "project",
     normalizedPath: "workflows/audit-routes.js",
-    sourceSha256: SOURCE_HASH,
-    inputSchemaSha256: SCHEMA_HASH,
-    resourcePolicySha256: RESOURCE_HASH,
-    runtimeVersion: "lilac-workflow-js-v4",
     name: "audit-routes",
-    snapshotArtifact: workflowArtifactReferenceForTest(`workflow-source:${SOURCE_HASH}`),
     metadata: {
       name: "audit-routes",
       description: "Audit routes for missing authentication coverage.",
-    },
-    inputSchema: { type: "object", additionalProperties: false },
-    resources: normalizeWorkflowResourcePolicy({
-      agents: { maxConcurrent: 2, maxTotal: 8 },
-      maxNestingDepth: 4,
-      operationIdleTimeoutMs: 10_000,
-      waits: ["reply", "sleep"],
-    }),
-    limits: {
-      maxSourceBytes: 100_000,
-      maxInputBytes: 10_000,
-      maxOperationOutputBytes: 10_000,
-      maxResultBytes: 100_000,
     },
     createdAt: 1_000,
   };
@@ -65,12 +39,10 @@ function revision(): WorkflowRevision {
 
 function run(): WorkflowRun {
   return {
-    runId: "run-internal",
-    revisionId: "revision-internal",
+    ...records.run("run-internal", "revision-internal"),
     state: "running",
-    inputSchemaSnapshot: { type: "object", additionalProperties: false },
     args: { target: "src" },
-    argsSha256: "d".repeat(64),
+    argsSha256: canonicalJsonSha256({ target: "src" }),
     origin: {
       requestId: "request-internal",
       sessionId: "channel-internal",
@@ -80,15 +52,11 @@ function run(): WorkflowRun {
     },
     completionTarget: { kind: "durable_surface" },
     progressTarget: { platform: "discord", channelId: "channel-internal", replyToMessageId: null },
-    terminalDetail: null,
-    result: null,
-    resultArtifact: null,
     claimedBy: "engine",
     claimedAt: 2_000,
     createdAt: 1_000,
     startedAt: 2_000,
     updatedAt: 3_000,
-    terminalAt: null,
   };
 }
 
@@ -156,24 +124,11 @@ function operation(input: {
   createdAt: number;
 }): WorkflowOperation {
   return {
-    runId: "run-internal",
-    operationId: input.id,
-    callSiteId: `site-${input.id}`,
-    parentOperationId: null,
+    ...records.operation("run-internal", input.id),
     phase: input.phase ?? null,
     label: input.label ?? null,
     kind: input.kind,
-    input: {},
-    inputSha256: canonicalJsonSha256({}),
     state: input.state,
-    attempt: 0,
-    requestId: null,
-    output: null,
-    resultArtifact: null,
-    error: null,
-    usage: null,
-    claimedBy: null,
-    claimedAt: null,
     createdAt: input.createdAt,
     startedAt: input.createdAt,
     updatedAt: input.createdAt,
@@ -202,9 +157,9 @@ describe("workflow progress view", () => {
       "project-internal",
       "/internal/workspace",
       "workflows/audit-routes.js",
-      SOURCE_HASH,
-      SCHEMA_HASH,
-      RESOURCE_HASH,
+      revision().sourceSha256,
+      revision().inputSchemaSha256,
+      revision().resourcePolicySha256,
       "Resources and durability",
       "Hashes",
       "Source access",

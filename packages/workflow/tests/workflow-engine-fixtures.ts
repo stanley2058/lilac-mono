@@ -12,15 +12,12 @@ import {
   type TestRawMessageHandler,
 } from "../../event-bus/tests/helpers/result-raw-bus";
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
-import {
-  createWorkflowTestBlobStore,
-  workflowArtifactReferenceForTest,
-} from "./workflow-test-blob-store";
+import { revision, run } from "./helpers/workflow-records";
+import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
 import { canonicalJsonSha256, sha256 } from "../src/workflow-definition";
 import { type WorkflowCompletionTarget } from "../src/workflow-domain";
 import { compileWorkflowSourceResult } from "../src/workflow-source-compiler";
 
-export const HASH_A = "a".repeat(64);
 export const blobStore = await createWorkflowTestBlobStore();
 export class HandoffInterceptStore extends DurableWorkflowStore {
   beforeHandoff: (() => void) | null = null;
@@ -228,37 +225,26 @@ export function createTrustedRun(
     operationIdleTimeoutMs,
     waits: ["reply", "sleep"],
   });
+  const base = revision();
   const limits = {
-    maxSourceBytes: 100000,
-    maxInputBytes: 10000,
+    ...base.limits,
     maxOperationOutputBytes: outputLimits.operation,
     maxResultBytes: outputLimits.result,
   };
-  const revision = {
-    revisionId: "revision-1",
-    canonicalProjectId: "project-1",
-    canonicalWorkspaceRoot,
-    scope: "project" as const,
-    normalizedPath: "audit.js",
-    name: "audit",
-    snapshotArtifact: workflowArtifactReferenceForTest(`workflow-source:${HASH_A}`),
-    sourceSha256: HASH_A,
-    inputSchemaSha256: canonicalJsonSha256(inputSchema),
-    resourcePolicySha256: canonicalJsonSha256({ resources, limits }),
-    metadata: { name: "audit", description: "Audit" },
-    inputSchema,
-    resources,
-    limits,
-    runtimeVersion: "lilac-workflow-js-v4",
-    createdAt: 1,
-  };
-  const invocation = store.createInvocation({
-    revision,
+  return store.createInvocation({
+    revision: {
+      ...base,
+      canonicalWorkspaceRoot,
+      inputSchemaSha256: canonicalJsonSha256(inputSchema),
+      resourcePolicySha256: canonicalJsonSha256({ resources, limits }),
+      inputSchema,
+      resources,
+      limits,
+      createdAt: 1,
+    },
     run: {
-      runId,
-      revisionId: revision.revisionId,
-      state: "queued",
-      inputSchemaSnapshot: revision.inputSchema,
+      ...run(runId, base.revisionId),
+      inputSchemaSnapshot: inputSchema,
       args,
       argsSha256: canonicalJsonSha256(args),
       origin: {
@@ -269,19 +255,10 @@ export function createTrustedRun(
         projectCwd: canonicalWorkspaceRoot,
       },
       completionTarget,
-      progressTarget: null,
-      terminalDetail: null,
-      result: null,
-      resultArtifact: null,
-      claimedBy: null,
-      claimedAt: null,
       createdAt: 1,
-      startedAt: null,
       updatedAt: 1,
-      terminalAt: null,
     },
   });
-  return invocation;
 }
 export const createApprovedRun = createTrustedRun;
 export async function waitFor(predicate: () => boolean): Promise<void> {
