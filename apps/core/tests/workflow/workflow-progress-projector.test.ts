@@ -160,7 +160,6 @@ class ProjectionAdapter extends SurfaceAdapterTestBase {
   edits = 0;
   reads = 0;
   failNextSend = false;
-  failNextRead = false;
   failNextEditNotFound = false;
   partialNextSend = false;
   sendFailure: SurfaceOperationError | null = null;
@@ -241,16 +240,6 @@ class ProjectionAdapter extends SurfaceAdapterTestBase {
   }
   async readMsg(ref: MsgRef) {
     this.reads += 1;
-    if (this.failNextRead) {
-      this.failNextRead = false;
-      return Result.err(
-        new SurfaceUnavailable({
-          platform: this.platform,
-          operation: "read-message",
-          message: "transient lookup failure",
-        }),
-      );
-    }
     return Result.ok(this.messages.get(ref.messageId) ?? null);
   }
   async listMsg(_session: SessionRef, _opts?: LimitOpts) {
