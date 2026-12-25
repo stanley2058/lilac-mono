@@ -210,6 +210,8 @@ export class BusToAdapterEffectFailed extends TaggedError("BusToAdapterEffectFai
   readonly surfaceErrorTag: SurfaceOperationError["_tag"] | null;
   readonly created: MsgRef | null;
   readonly cause: unknown;
+  /** Set for a plain throw only, so provider text from a surface error stays out of the logs. */
+  readonly causeErrorMessage?: string;
   readonly message: string;
 }> {}
 
@@ -258,6 +260,7 @@ export async function captureBusToAdapterEffect<T>(
         surfaceErrorTag: null,
         created: null,
         cause,
+        causeErrorMessage: cause.message,
         message: `Bus-to-adapter effect failed: ${operation}`,
       }),
     );
@@ -380,7 +383,10 @@ async function runBusToAdapterBestEffort(input: {
       if (!input.logger || !input.logLevel || !input.logMessage) return;
       input.logger[input.logLevel](
         input.logMessage,
-        formatBridgeTaggedErrorForLog(error, input.context),
+        formatBridgeTaggedErrorForLog(error, {
+          ...input.context,
+          causeErrorMessage: error.causeErrorMessage,
+        }),
       );
     },
   });
@@ -699,7 +705,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         err: (error) => {
           logger.error(
             "reanchor failed",
-            formatBridgeTaggedErrorForLog(error, { requestId, sessionId }),
+            formatBridgeTaggedErrorForLog(error, {
+              requestId,
+              sessionId,
+              causeErrorMessage: error.causeErrorMessage,
+            }),
           );
           return Result.err(
             new CmdSurfaceReanchorFailed({
@@ -1452,7 +1462,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       if (clearError) {
         logger.warn(
           "failed to clear ingress acknowledgement",
-          formatBridgeTaggedErrorForLog(clearError, { requestId, sessionId }),
+          formatBridgeTaggedErrorForLog(clearError, {
+            requestId,
+            sessionId,
+            causeErrorMessage: clearError.causeErrorMessage,
+          }),
         );
         return;
       }
@@ -1669,7 +1683,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   if (discarded.isErr()) {
                     logger.error(
                       "failed to discard relay preview",
-                      formatBridgeTaggedErrorForLog(discarded.error, { requestId, sessionId }),
+                      formatBridgeTaggedErrorForLog(discarded.error, {
+                        requestId,
+                        sessionId,
+                        causeErrorMessage: discarded.error.causeErrorMessage,
+                      }),
                     );
                     processingError = new OutReqPushFailed({
                       cause: discarded.error,
@@ -1998,11 +2016,14 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       );
       const capturedError = captured.match({ ok: () => null, err: (error) => error });
       if (capturedError) {
-        logger.warn("surface typing indicator unavailable", {
-          requestId,
-          sessionId,
-          ...formatTaggedErrorForLog(capturedError),
-        });
+        logger.warn(
+          "surface typing indicator unavailable",
+          formatBridgeTaggedErrorForLog(capturedError, {
+            requestId,
+            sessionId,
+            causeErrorMessage: capturedError.causeErrorMessage,
+          }),
+        );
         return;
       }
       selectResultValue(captured).match({

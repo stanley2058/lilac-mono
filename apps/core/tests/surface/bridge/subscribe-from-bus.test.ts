@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { Panic, Result } from "better-result";
+import { Logger } from "@stanley2058/simple-module-logger";
 
 import { TemporaryTranscriptStore } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import {
@@ -574,6 +575,29 @@ describe("surface operation relay adaptation", () => {
 });
 
 describe("bridgeBusToAdapter", () => {
+  it("logs why the finished answer could not be linked to its transcript", async () => {
+    let finished = false;
+    const { transcriptStore } = recordingTranscriptStore({
+      linkSurfaceMessagesToRequest: () => {
+        if (finished) throw new Error("database is locked token=hidden");
+      },
+    });
+    const { bridge, publishReply, publishDelta, publishFinal } = await startRelay(
+      "discord:chan:msg_link_failure",
+      { transcriptStore },
+    );
+    using logged = spyOn(Logger.prototype, "error").mockImplementation(() => {});
+    await publishReply();
+    await publishDelta("answer");
+    finished = true;
+    await publishFinal("answer");
+    await bridge.stop();
+
+    const output = JSON.stringify(logged.mock.calls);
+    expect(output).toContain("failed to link transcript to surface messages");
+    expect(output).toContain("database is locked token=<redacted>");
+  });
+
   it("keeps an idle relay alive with invisible agent activity", async () => {
     const requestId = "discord:chan:msg_activity";
     const scheduled: Array<{ active: boolean; callback: () => void }> = [];
