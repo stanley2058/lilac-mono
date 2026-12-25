@@ -181,24 +181,18 @@ export class LocalBlobBackend implements BlobBackend {
       "create upload reservation",
     );
     if (expiresAt === undefined) return reserved;
-    const reservationFailure = reserved.match<BlobAdapterFailure | null>({
-      ok: () => null,
-      err: (failure) => failure,
-    });
-    if (reservationFailure !== null) return Result.err(reservationFailure);
+    if (reserved.isErr()) return Result.err(reserved.error);
     const indexed = await this.#writeTextVerified(
       expiryIndexKey(expiresAt, objectId),
       "",
       "create expiry index",
     );
-    const indexFailure = indexed.match<BlobAdapterFailure | null>({
-      ok: () => null,
-      err: (failure) => failure,
-    });
-    if (indexFailure === null) return Result.ok(undefined);
-    await this.deleteKeys([reservationKey(objectId)]);
-    await this.deleteKeys([expiryIndexKey(expiresAt, objectId)]);
-    return Result.err(indexFailure);
+    if (indexed.isErr()) {
+      await this.deleteKeys([reservationKey(objectId)]);
+      await this.deleteKeys([expiryIndexKey(expiresAt, objectId)]);
+      return Result.err(indexed.error);
+    }
+    return Result.ok(undefined);
   }
 
   async readReservation(objectId: string): Promise<ResultType<string | null, BlobAdapterFailure>> {
@@ -210,18 +204,11 @@ export class LocalBlobBackend implements BlobBackend {
       reservationKey(objectId),
     ]) {
       const read = await this.#readOptional(key, "read upload reservation");
-      const outcome = read.match<
-        | { readonly kind: "value"; readonly value: string | null }
-        | { readonly kind: "failure"; readonly failure: BlobAdapterFailure }
-      >({
-        ok: (value) => ({ kind: "value", value }),
-        err: (failure) => ({ kind: "failure", failure }),
-      });
-      if (outcome.kind === "failure") return Result.err(outcome.failure);
+      if (read.isErr()) return Result.err(read.error);
       if (key === reservationKey(objectId)) {
-        return Result.ok(outcome.value === null ? null : (effective ?? outcome.value));
+        return Result.ok(read.value === null ? null : (effective ?? read.value));
       }
-      effective ??= outcome.value;
+      effective ??= read.value;
     }
     return Result.ok(null);
   }
@@ -232,36 +219,22 @@ export class LocalBlobBackend implements BlobBackend {
     serialized: string,
   ): Promise<ResultType<boolean, BlobAdapterFailure>> {
     const observed = await this.readReservation(objectId);
-    const state = observed.match<
-      | { readonly kind: "value"; readonly value: string | null }
-      | { readonly kind: "failure"; readonly failure: BlobAdapterFailure }
-    >({
-      ok: (value) => ({ kind: "value", value }),
-      err: (failure) => ({ kind: "failure", failure }),
-    });
-    if (state.kind === "failure") return Result.err(state.failure);
-    if (state.value !== expectedSerialized) return Result.ok(false);
+    if (observed.isErr()) return Result.err(observed.error);
+    if (observed.value !== expectedSerialized) return Result.ok(false);
     const key = reservationUpdateKey(objectId, expectedSerialized);
     const published = await this.#writeTextExclusive(
       key,
       serialized,
       "compare and swap upload reservation",
     );
-    const publishState = published.match<
-      | { readonly kind: "published"; readonly published: boolean }
-      | { readonly kind: "failure"; readonly failure: BlobAdapterFailure }
-    >({
-      ok: (value) => ({ kind: "published", published: value }),
-      err: (failure) => ({ kind: "failure", failure }),
-    });
-    if (publishState.kind === "failure") {
+    if (published.isErr()) {
       const effective = await this.readReservation(objectId);
       return effective.match<ResultType<boolean, BlobAdapterFailure>>({
-        ok: (value) => (value === serialized ? Result.ok(true) : Result.err(publishState.failure)),
-        err: () => Result.err(publishState.failure),
+        ok: (value) => (value === serialized ? Result.ok(true) : Result.err(published.error)),
+        err: () => Result.err(published.error),
       });
     }
-    if (!publishState.published) return Result.ok(false);
+    if (!published.value) return Result.ok(false);
     const effective = await this.readReservation(objectId);
     const deleted = effective.match({ ok: (value) => value === null, err: () => false });
     if (deleted) return (await this.deleteKeys([key])).map(() => false);
@@ -485,19 +458,14 @@ export class LocalBlobBackend implements BlobBackend {
       operation,
       run: async () => this.#durableWrite(key, value),
     });
-    const state = written.match<
-      | { readonly complete: true }
-      | { readonly complete: false; readonly failure: BlobAdapterFailure }
-    >({
-      ok: () => ({ complete: true }),
-      err: (failure) => ({ complete: false, failure }),
-    });
-    if (state.complete) return Result.ok(undefined);
-    const inspected = await this.#readOptional(key, `inspect ambiguous ${operation}`);
-    return inspected.match<ResultType<void, BlobAdapterFailure>>({
-      ok: (stored) => (stored === value ? Result.ok(undefined) : Result.err(state.failure)),
-      err: () => Result.err(state.failure),
-    });
+    if (written.isErr()) {
+      const inspected = await this.#readOptional(key, `inspect ambiguous ${operation}`);
+      return inspected.match<ResultType<void, BlobAdapterFailure>>({
+        ok: (stored) => (stored === value ? Result.ok(undefined) : Result.err(written.error)),
+        err: () => Result.err(written.error),
+      });
+    }
+    return Result.ok(undefined);
   }
 
   async #writeTextExclusive(
@@ -515,19 +483,15 @@ export class LocalBlobBackend implements BlobBackend {
         await this.#writeSyncedTemporary(temporary, value);
       },
     });
-    const prepareFailure = prepared.match<BlobAdapterFailure | null>({
-      ok: () => null,
-      err: (failure) => failure,
-    });
     const removeTemporary = () =>
       captureAdapterOperation({
         adapter: this.kind,
         operation: `clean up ${operation}`,
         run: async () => fs.rm(this.#safePath(temporary), { force: true }),
       });
-    if (prepareFailure !== null) {
+    if (prepared.isErr()) {
       await removeTemporary();
-      return Result.err(prepareFailure);
+      return Result.err(prepared.error);
     }
 
     const linked = await Result.tryPromise<void, ClassifiedLocalFileCause>({
@@ -539,26 +503,21 @@ export class LocalBlobBackend implements BlobBackend {
       catch: classifyLocalFileCause,
     });
     const removed = await removeTemporary();
-    const cleanupFailure = removed.match<BlobAdapterFailure | null>({
-      ok: () => null,
-      err: (failure) => failure,
-    });
-    if (cleanupFailure !== null) return Result.err(cleanupFailure);
-    return linked.match<() => ResultType<boolean, BlobAdapterFailure>>({
-      ok: () => () => Result.ok(true),
-      err: (failure) => () => {
-        if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
-        if (failure.kind === "exists") return Result.ok(false);
-        return Result.err(
-          new BlobAdapterFailure({
-            adapter: this.kind,
-            kind: "io",
-            operation,
-            message: `local blob storage failed to ${operation}`,
-          }),
-        );
-      },
-    })();
+    if (removed.isErr()) return Result.err(removed.error);
+    if (linked.isErr()) {
+      const failure = linked.error;
+      if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
+      if (failure.kind === "exists") return Result.ok(false);
+      return Result.err(
+        new BlobAdapterFailure({
+          adapter: this.kind,
+          kind: "io",
+          operation,
+          message: `local blob storage failed to ${operation}`,
+        }),
+      );
+    }
+    return Result.ok(true);
   }
 
   async #readOptionalBytes(
@@ -580,21 +539,20 @@ export class LocalBlobBackend implements BlobBackend {
       },
       catch: classifyLocalFileCause,
     });
-    return captured.match<() => ResultType<Uint8Array | null, BlobAdapterFailure>>({
-      ok: (value) => () => Result.ok(value),
-      err: (failure) => () => {
-        if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
-        if (failure.kind === "missing") return Result.ok(null);
-        return Result.err(
-          new BlobAdapterFailure({
-            adapter: this.kind,
-            kind: "io",
-            operation,
-            message: `local blob storage failed to ${operation}`,
-          }),
-        );
-      },
-    })();
+    if (captured.isErr()) {
+      const failure = captured.error;
+      if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
+      if (failure.kind === "missing") return Result.ok(null);
+      return Result.err(
+        new BlobAdapterFailure({
+          adapter: this.kind,
+          kind: "io",
+          operation,
+          message: `local blob storage failed to ${operation}`,
+        }),
+      );
+    }
+    return Result.ok(captured.value);
   }
 
   async #inspectOptionalFile(
