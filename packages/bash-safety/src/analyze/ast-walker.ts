@@ -18,8 +18,7 @@ import {
   analyzeProtectedPathTokens,
   analyzeSegment,
   analyzeSensitiveTokens,
-  COMMAND_EXECUTION_WRAPPERS,
-  unwrapStaticExecutionWrapper,
+  unwrapExecutionWrapper,
 } from "./segment";
 
 type SimpleCommandNode = Extract<CommandNode, { type: "SimpleCommand" }>;
@@ -583,13 +582,13 @@ function analyzeNestedScript(
 }
 
 function analyzeShellStdin(
-  wrappedTokens: readonly string[] | null,
+  commandTokens: readonly string[],
   stdin: StdinText,
   context: WalkContext,
   effectiveCwd: string | null | undefined,
 ): AnalyzeResult | null {
-  if (!wrappedTokens || stdin === null) return null;
-  const staticTokens = wrappedTokens.map(stripExpansionMarkers);
+  if (stdin === null) return null;
+  const staticTokens = commandTokens.map(stripExpansionMarkers);
   const shell = normalizeCommandToken(staticTokens[0] ?? "");
   if (!SHELL_WRAPPERS.has(shell)) return null;
 
@@ -653,16 +652,13 @@ function parseFdTarget(target: string): number | null {
   return /^\d+$/u.test(normalized) ? Number.parseInt(normalized, 10) : null;
 }
 
-function unwrapExecutionWrappers(tokens: readonly string[]): string[] | null {
-  let result = [...tokens];
-  while (
-    COMMAND_EXECUTION_WRAPPERS.has(normalizeCommandToken(stripExpansionMarkers(result[0] ?? "")))
-  ) {
-    const unwrapped = unwrapStaticExecutionWrapper(result);
-    if (!unwrapped) return null;
-    result = unwrapped;
+function unwrapExecutionWrappers(tokens: readonly string[]): readonly string[] {
+  let command = tokens;
+  for (;;) {
+    const unwrapped = unwrapExecutionWrapper(command);
+    if (!unwrapped) return command;
+    command = unwrapped;
   }
-  return result;
 }
 
 function analyzeConditionalExpression(
