@@ -291,10 +291,6 @@ export function withReasoningDisplayDefaultForAnthropicModels(params: {
   }
 
   const thinkingType = existingThinking["type"];
-  if (thinkingType === "disabled") {
-    return params.providerOptions;
-  }
-
   if (thinkingType !== "adaptive" && thinkingType !== "enabled") {
     return params.providerOptions;
   }

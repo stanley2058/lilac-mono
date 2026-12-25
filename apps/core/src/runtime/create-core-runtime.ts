@@ -1207,7 +1207,6 @@ export async function createCoreRuntime(
   const githubAdapter = new GithubAdapter();
   const discordEventSource = createDescriptorBoundSurfaceEventSource("discord", adapter);
   let discordSearchService: DiscordSearchService | null = null;
-  let conversationThreadService: ConversationThreadService | null = null;
   let conversationThreadMaterializer: ConversationThreadMaterializer | null = null;
 
   let started = false;
@@ -2198,7 +2197,6 @@ export async function createCoreRuntime(
             entityMapper: conversationThreadEntityMapper,
             attachmentHydrator: hydrateThreadAttachments,
           });
-          conversationThreadService = threadService;
           const captureSummarizationRuntimeOperation = async <T>(
             operation: ConversationThreadSummarizationRuntimeOperation,
             effect: () => Promise<T>,
@@ -2234,7 +2232,7 @@ export async function createCoreRuntime(
             surfaceDbPath: discordSurfaceDbPath,
             adapter: surfaceAdapter,
           });
-          conversationThreadSummarizationRunner = {
+          const summarizationRunner: ConversationThreadSummarizationRunner = {
             async runSummarization(input) {
               if (conversationThreadSummarizationStopping) {
                 return Result.err(
@@ -2291,6 +2289,7 @@ export async function createCoreRuntime(
               });
             },
           };
+          conversationThreadSummarizationRunner = summarizationRunner;
           stopDiscordSearchIndexer = await startDiscordSearchIndexer({
             eventSource: discordEventSource,
             search: discordSearchService,
@@ -2508,32 +2507,20 @@ export async function createCoreRuntime(
             });
           }
 
-          const conversationThreadToolService: ConversationThreadToolService | undefined =
-            conversationThreadService
-              ? (() => {
-                  const service = conversationThreadService;
-                  const summarizationRunner = conversationThreadSummarizationRunner;
-                  const toolService = createConversationThreadToolService(service);
-                  return {
-                    ...toolService,
-                    async runSummarization(input) {
-                      const result = await resolveConversationThreadSummarizationToolOperation(
-                        summarizationRunner
-                          ? summarizationRunner.runSummarization(input)
-                          : captureSummarizationRuntimeOperation("in-process", () =>
-                              service.runSummarization(input),
-                            ),
-                      );
-                      return result.match({
-                        ok: (value) => () => value,
-                        err: (error) => () => {
-                          throw new Error(error.message);
-                        },
-                      })();
-                    },
-                  };
-                })()
-              : undefined;
+          const conversationThreadToolService: ConversationThreadToolService = {
+            ...createConversationThreadToolService(threadService),
+            async runSummarization(input) {
+              const result = await resolveConversationThreadSummarizationToolOperation(
+                summarizationRunner.runSummarization(input),
+              );
+              return result.match({
+                ok: (value) => () => value,
+                err: (error) => () => {
+                  throw new Error(error.message);
+                },
+              })();
+            },
+          };
 
           nativeConversationPlanner = conversationThreadToolService;
 
@@ -3173,15 +3160,12 @@ export async function createCoreRuntime(
         })
       : null;
 
-    if (gracefulDrainRequired && gracefulAgentRunner && gracefulSurfaceRegistry) {
-      const agentRunner = gracefulAgentRunner;
-      const registry = gracefulSurfaceRegistry;
-
+    if (gracefulDrainRequired) {
       await stopIngressAndDrainSurfaces({
-        registry,
+        registry: gracefulSurfaceRegistry,
         stopAdapterIngress: async () => {
           await stopSurfaceAdapterIngress({
-            registry,
+            registry: gracefulSurfaceRegistry,
             handles: surfaceAdapterIngressHandles,
             runCleanup: safe,
             graceful: true,
@@ -3220,7 +3204,7 @@ export async function createCoreRuntime(
         },
         stopRequestIngress: async () => {
           await stopSurfaceRequestIngress({
-            registry,
+            registry: gracefulSurfaceRegistry,
             handles: surfaceRequestIngressHandles,
             runCleanup: safe,
             graceful: true,
@@ -3272,7 +3256,7 @@ export async function createCoreRuntime(
           configuredDrainDeadlineMs: GRACEFUL_DRAIN_DEADLINE_MS,
         }),
         runCleanup: safe,
-        agentRunner,
+        agentRunner: gracefulAgentRunner,
         relays: surfaceRelayHandles,
       });
     }
@@ -3463,7 +3447,6 @@ export async function createCoreRuntime(
         conversationThreadSearchPool = null;
         conversationThreadStore?.close();
         conversationThreadStore = null;
-        conversationThreadService = null;
       });
       await safe("nativeInstallation.close", async () => {
         nativeInstallation?.database.close();

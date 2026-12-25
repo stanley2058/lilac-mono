@@ -179,16 +179,7 @@ export async function startHeartbeatServiceResult(params: {
   } else {
     const loaded = await reloadHeartbeatCoreConfig();
     if (loaded.isErr()) return Result.err(loaded.error);
-    const loadedConfig = loaded.value;
-    if (!loadedConfig) {
-      return Result.err(
-        new HeartbeatConfigReloadError({
-          cause: null,
-          message: "Core config reload returned no configuration",
-        }),
-      );
-    }
-    cfg = loadedConfig;
+    cfg = loaded.value;
   }
   let coreConfigReloadHadError = false;
   let lastCoreConfigReloadError: string | null = null;
@@ -476,16 +467,7 @@ export async function startHeartbeatServiceResult(params: {
 
   const lifecycleStarted = await startHeartbeatLifecycleResult();
   if (lifecycleStarted.isErr()) return Result.err(lifecycleStarted.error);
-  const lifecycleSub: HeartbeatLifecycleSubscription | null = lifecycleStarted.value;
-  if (!lifecycleSub) {
-    return Result.err(
-      new HeartbeatConfigReloadError({
-        cause: null,
-        message: "Heartbeat lifecycle startup returned no subscription",
-      }),
-    );
-  }
-  const activeLifecycleSub = lifecycleSub;
+  const activeLifecycleSub = lifecycleStarted.value;
   void activeLifecycleSub.done.then((done) => {
     if (stopped) return;
     done.match({

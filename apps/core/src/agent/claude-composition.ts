@@ -340,7 +340,7 @@ export async function canonicalClaudeExecutionCwd(
     if (isPanic(resolved.error.cause)) throw resolved.error.cause;
     return path.resolve(executionCwd);
   }
-  return resolved.match({ ok: (value) => value, err: () => path.resolve(executionCwd) });
+  return resolved.value;
 }
 
 function reportClaudeLifecycle(

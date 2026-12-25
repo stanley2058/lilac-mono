@@ -749,7 +749,6 @@ export function createCorePrimaryClaudeRuntime(input: {
             return false;
           }
           const finalized = finalizedResult.value;
-          if (!finalized) return false;
           if (isCancellationRequested()) {
             recordAttemptOutcome("cancelled");
             return false;
@@ -765,10 +764,6 @@ export function createCorePrimaryClaudeRuntime(input: {
               reason: "native-finalization-unpromotable",
               issues: finalized.issues.map((issue) => issue.code).join(","),
             });
-            return false;
-          }
-          if (isCancellationRequested()) {
-            recordAttemptOutcome("cancelled");
             return false;
           }
           let publicationRecovered = false;

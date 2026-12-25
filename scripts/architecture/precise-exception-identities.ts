@@ -414,7 +414,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["apps/core/src/tool-server/create-tool-server.ts", "adaptResultToHost.err.<callback>", "signal"],
   [
     "apps/core/src/runtime/create-core-runtime.ts",
-    "createCoreRuntime.start.try.<callback>.runSummarization.err.<callback>",
+    "createCoreRuntime.start.try.runSummarization.err.<callback>",
     "signal",
   ],
   [
