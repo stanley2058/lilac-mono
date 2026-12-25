@@ -14,13 +14,53 @@ const TEST_CONFIG = parseCoreConfigV3ToUniversal({
   agent: { subagents: { permissions: { offline: { network: false } } } },
 });
 
+type SubagentToolOptions = Parameters<typeof subagentTools>[0];
+
+function build(options: Partial<SubagentToolOptions> = {}) {
+  return subagentTools({
+    runProfile: "primary",
+    config: TEST_CONFIG,
+    idleTimeoutMs: 2_000,
+    maxDepth: 1,
+    ...options,
+  });
+}
+
+function resolvedRun(runId = "run:test", finalText = "") {
+  return {
+    runId,
+    completion: Promise.resolve({ status: "resolved" as const, finalText }),
+    cancel: async () => {},
+  };
+}
+
+async function call(
+  tools: ReturnType<typeof subagentTools>,
+  input: Record<string, unknown>,
+  context: Record<string, unknown> = {},
+) {
+  return resolveExecuteResult(
+    tools.subagent_delegate.execute!(
+      { task: "Map auth flow", mode: "deferred", ...input } as never,
+      {
+        toolCallId: "tool-delegate",
+        messages: [],
+        context: {
+          requestId: "r:parent",
+          sessionId: "s:parent",
+          requestClient: "discord",
+          subagentDepth: 0,
+          ...context,
+        },
+      },
+    ),
+  );
+}
+
 describe("subagent_delegate tool", () => {
   it("documents selectable model aliases and appends delegation guidance", () => {
-    const tools = subagentTools({
-      runProfile: "primary",
+    const tools = build({
       config: { ...TEST_CONFIG, configVersion: 2 },
-      idleTimeoutMs: 2_000,
-      maxDepth: 1,
       delegatePromptOverlay: "Escalate critical reviews to a stronger model.",
       modelPresets: {
         scout: {
@@ -115,11 +155,8 @@ describe("subagent_delegate tool", () => {
   });
 
   it("omits the model field when no aliases are selectable", async () => {
-    const tools = subagentTools({
-      runProfile: "primary",
+    const tools = build({
       config: { ...TEST_CONFIG, configVersion: 2 },
-      idleTimeoutMs: 2_000,
-      maxDepth: 1,
       modelPresets: {
         defaultAlias: {
           model: "openai/gpt-5.5-mini",
@@ -137,50 +174,12 @@ describe("subagent_delegate tool", () => {
 
     expect(schema.properties?.model).toBeUndefined();
     expect(schema.properties?.reasoning).toBeUndefined();
-    await expect(
-      resolveExecuteResult(
-        tools.subagent_delegate.execute!(
-          {
-            permissions: "restricted",
-            task: "Try a hidden model",
-            mode: "deferred",
-            model: "manual",
-          },
-          {
-            toolCallId: "tool-no-selectable-models",
-            messages: [],
-            context: {
-              requestId: "r:no-selectable-models",
-              sessionId: "s:no-selectable-models",
-              requestClient: "discord",
-              subagentDepth: 0,
-            },
-          },
-        ),
-      ),
-    ).rejects.toThrow("not available for agent selection");
-    await expect(
-      resolveExecuteResult(
-        tools.subagent_delegate.execute!(
-          {
-            permissions: "restricted",
-            task: "Try a reasoning override",
-            mode: "deferred",
-            reasoning: "high",
-          },
-          {
-            toolCallId: "tool-no-reasoning-override",
-            messages: [],
-            context: {
-              requestId: "r:no-reasoning-override",
-              sessionId: "s:no-reasoning-override",
-              requestClient: "discord",
-              subagentDepth: 0,
-            },
-          },
-        ),
-      ),
-    ).rejects.toThrow("Reasoning override requires an agent-selectable model alias");
+    await expect(call(tools, { permissions: "restricted", model: "manual" })).rejects.toThrow(
+      "not available for agent selection",
+    );
+    await expect(call(tools, { permissions: "restricted", reasoning: "high" })).rejects.toThrow(
+      "Reasoning override requires an agent-selectable model alias",
+    );
   });
 
   it("passes selected model and reasoning to deferred registration", async () => {
@@ -190,11 +189,8 @@ describe("subagent_delegate tool", () => {
           reasoningOverride?: string;
         }
       | undefined;
-    const tools = subagentTools({
-      runProfile: "primary",
+    const tools = build({
       config: { ...TEST_CONFIG, configVersion: 2 },
-      idleTimeoutMs: 2_000,
-      maxDepth: 1,
       modelPresets: {
         scout: {
           model: "openrouter/google/gemini-2.5-flash",
@@ -207,94 +203,33 @@ describe("subagent_delegate tool", () => {
       },
       onDelegate: async (registration) => {
         selected = registration;
-        return {
-          runId: "run:model-override",
-          completion: Promise.resolve({ status: "resolved", finalText: "" }),
-          cancel: async () => {},
-        };
+        return resolvedRun("run:model-override");
       },
     });
 
-    await resolveExecuteResult(
-      tools.subagent_delegate.execute!(
-        {
-          permissions: "restricted",
-          task: "Map auth flow",
-          mode: "deferred",
-          model: "scout",
-          reasoning: "high",
-        },
-        {
-          toolCallId: "tool-model-override",
-          messages: [],
-          context: {
-            requestId: "r:model-override",
-            sessionId: "s:model-override",
-            requestClient: "discord",
-            subagentDepth: 0,
-          },
-        },
-      ),
-    );
+    await call(tools, { permissions: "restricted", model: "scout", reasoning: "high" });
 
     expect(selected?.modelOverride).toBe("scout");
     expect(selected?.reasoningOverride).toBe("high");
 
-    await expect(
-      resolveExecuteResult(
-        tools.subagent_delegate.execute!(
-          { permissions: "restricted", task: "Try manual", mode: "deferred", model: "manual" },
-          {
-            toolCallId: "tool-manual-model",
-            messages: [],
-            context: {
-              requestId: "r:manual-model",
-              sessionId: "s:manual-model",
-              requestClient: "discord",
-              subagentDepth: 0,
-            },
-          },
-        ),
-      ),
-    ).rejects.toThrow();
+    await expect(call(tools, { permissions: "restricted", model: "manual" })).rejects.toThrow();
   });
 
   it("validates provider options against the selected model's provider", async () => {
     const selected: Array<{ providerOptionsOverride?: unknown }> = [];
-    const tools = subagentTools({
-      runProfile: "primary",
+    const tools = build({
       config: { ...TEST_CONFIG, configVersion: 2 },
-      idleTimeoutMs: 2_000,
-      maxDepth: 1,
       modelPresets: {
         scout: { model: "openrouter/google/gemini-2.5-flash", agentCanSelect: true },
         deep: { model: "openai/gpt-5.5", agentCanSelect: true },
       },
       onDelegate: async (registration) => {
         selected.push(registration);
-        return {
-          runId: "run:options",
-          completion: Promise.resolve({ status: "resolved", finalText: "" }),
-          cancel: async () => {},
-        };
+        return resolvedRun("run:options");
       },
     });
     const delegate = (input: Record<string, unknown>) =>
-      resolveExecuteResult(
-        tools.subagent_delegate.execute!(
-          { permissions: "restricted", task: "Map auth flow", mode: "deferred", ...input },
-          {
-            toolCallId: "tool-options",
-            messages: [],
-            context: {
-              requestId: "r:options",
-              sessionId: "s:options",
-              requestClient: "discord",
-              subagentDepth: 0,
-            },
-          },
-        ),
-      );
+      call(tools, { permissions: "restricted", ...input });
 
     await delegate({ model: "deep", options: { serviceTier: "priority" } });
     expect(selected[0]?.providerOptionsOverride).toEqual({ serviceTier: "priority" });
@@ -315,11 +250,7 @@ describe("subagent_delegate tool", () => {
       stableNamedContinuation: boolean;
     }> = [];
 
-    const tools = subagentTools({
-      runProfile: "primary",
-      config: TEST_CONFIG,
-      idleTimeoutMs: 2_000,
-      maxDepth: 1,
+    const tools = build({
       onDelegate: async (registration) => {
         launches.push({
           sessionName: registration.sessionName,
@@ -327,32 +258,14 @@ describe("subagent_delegate tool", () => {
           childSessionId: registration.childSessionId,
           stableNamedContinuation: registration.stableNamedContinuation,
         });
-        return {
-          runId: "run:legacy-session-id",
-          completion: Promise.resolve({ status: "resolved", finalText: "" }),
-          cancel: async () => {},
-        };
+        return resolvedRun("run:legacy-session-id");
       },
     });
 
-    const inputWithLegacySessionId = {
-      permissions: "restricted",
-      task: "Map auth flow",
-      mode: "deferred" as const,
-      sessionId: "sub:dummy",
-    };
-
-    const res = await resolveExecuteResult(
-      tools.subagent_delegate.execute!(inputWithLegacySessionId, {
-        toolCallId: "tool-legacy-session-id",
-        messages: [],
-        context: {
-          requestId: "r:legacy-session-id",
-          sessionId: "s:legacy-session-id",
-          requestClient: "discord",
-          subagentDepth: 0,
-        },
-      }),
+    const res = await call(
+      tools,
+      { permissions: "restricted", sessionId: "sub:dummy" },
+      { requestId: "r:legacy-session-id", sessionId: "s:legacy-session-id" },
     );
 
     expect(res.status).toBe("accepted");
@@ -369,11 +282,8 @@ describe("subagent_delegate tool", () => {
 
   it("times out after the configured period without child activity", async () => {
     const detail = "idle timed out after 30ms without child activity";
-    const tools = subagentTools({
-      runProfile: "primary",
-      config: TEST_CONFIG,
+    const tools = build({
       idleTimeoutMs: 30,
-      maxDepth: 1,
       onDelegate: async () => ({
         runId: "run:sync-timeout",
         completion: Promise.resolve({ status: "timeout", finalText: "", detail }),
@@ -381,21 +291,7 @@ describe("subagent_delegate tool", () => {
       }),
     });
 
-    const res = await resolveExecuteResult(
-      tools.subagent_delegate.execute!(
-        { permissions: "restricted", task: "Wait forever", mode: "sync" },
-        {
-          toolCallId: "tool-idle-timeout",
-          messages: [],
-          context: {
-            requestId: "r:idle-timeout",
-            sessionId: "s:idle-timeout",
-            requestClient: "discord",
-            subagentDepth: 0,
-          },
-        },
-      ),
-    );
+    const res = await call(tools, { permissions: "restricted", mode: "sync" });
 
     expect(res).toMatchObject({
       ok: false,
@@ -407,21 +303,10 @@ describe("subagent_delegate tool", () => {
   });
 
   it("supports full and restricted permission profiles", async () => {
-    const tools = subagentTools({
-      runProfile: "primary",
-      config: TEST_CONFIG,
-      idleTimeoutMs: 2_000,
-      maxDepth: 1,
+    const tools = build({
       onDelegate: async (registration) => {
         seenProfiles.push(registration.profile);
-        return {
-          runId: `run:${registration.profile}`,
-          completion: Promise.resolve({
-            status: "resolved",
-            finalText: `done:${registration.profile}`,
-          }),
-          cancel: async () => {},
-        };
+        return resolvedRun(`run:${registration.profile}`, `done:${registration.profile}`);
       },
     });
 
@@ -430,25 +315,7 @@ describe("subagent_delegate tool", () => {
     const profiles = ["full", "restricted"] as const;
 
     for (const profile of profiles) {
-      const res = await resolveExecuteResult(
-        tools.subagent_delegate.execute!(
-          {
-            permissions: profile,
-            task: "Do delegated work",
-            mode: "sync",
-          },
-          {
-            toolCallId: `tool-${profile}`,
-            messages: [],
-            context: {
-              requestId: `r:${profile}`,
-              sessionId: `s:${profile}`,
-              requestClient: "discord",
-              subagentDepth: 0,
-            },
-          },
-        ),
-      );
+      const res = await call(tools, { permissions: profile, mode: "sync" });
 
       expect(res.mode).toBe("sync");
       if (res.mode !== "sync") throw new Error("expected sync subagent result");
@@ -470,16 +337,8 @@ describe("subagent_delegate tool", () => {
   it.each(["slack", "future-surface"])(
     "rejects unsupported initiator platform %s",
     async (platform) => {
-      const tools = subagentTools({
-        runProfile: "primary",
-        config: TEST_CONFIG,
-        idleTimeoutMs: 2_000,
-        maxDepth: 1,
-        onDelegate: async () => ({
-          runId: "run:unsupported-origin",
-          completion: Promise.resolve({ status: "resolved", finalText: "done" }),
-          cancel: async () => {},
-        }),
+      const tools = build({
+        onDelegate: async () => resolvedRun("run:unsupported-origin", "done"),
       });
 
       await expect(
@@ -505,39 +364,17 @@ describe("subagent_delegate tool", () => {
 
   it("starts a new child session on every delegation, ignoring a supplied sessionName", async () => {
     const launches: string[] = [];
-    const tools = subagentTools({
-      runProfile: "primary",
-      config: TEST_CONFIG,
-      idleTimeoutMs: 2_000,
-      maxDepth: 1,
+    const tools = build({
       onDelegate: async (registration) => {
         launches.push(registration.childSessionId);
-        return {
-          runId: `run:fresh-${launches.length}`,
-          completion: Promise.resolve({ status: "resolved", finalText: "done" }),
-          cancel: async () => {},
-        };
+        return resolvedRun(`run:fresh-${launches.length}`, "done");
       },
     });
-    const call = (task: string, extra: Record<string, unknown> = {}) =>
-      resolveExecuteResult(
-        tools.subagent_delegate.execute!(
-          { permissions: "restricted", task, mode: "deferred", ...extra } as never,
-          {
-            toolCallId: `tool-${task}`,
-            messages: [],
-            context: {
-              requestId: `r:${task}`,
-              sessionId: "s:fresh",
-              requestClient: "discord",
-              subagentDepth: 0,
-            },
-          },
-        ),
-      );
+    const delegate = (task: string, extra: Record<string, unknown> = {}) =>
+      call(tools, { permissions: "restricted", task, ...extra }, { sessionId: "s:fresh" });
 
-    const first = await call("first");
-    const second = await call("second", { sessionName: first.sessionName });
+    const first = await delegate("first");
+    const second = await delegate("second", { sessionName: first.sessionName });
 
     expect(second.sessionName).not.toBe(first.sessionName);
     expect(launches).toEqual([
@@ -547,37 +384,18 @@ describe("subagent_delegate tool", () => {
   });
 
   it("rejects delegation when depth limit is reached", async () => {
-    const tools = subagentTools({
-      runProfile: "primary",
-      config: TEST_CONFIG,
-      idleTimeoutMs: 2_000,
-      maxDepth: 1,
-    });
+    const tools = build({ maxDepth: 1 });
 
-    await expect(
-      tools.subagent_delegate.execute!(
-        { permissions: "restricted", task: "Map auth flow", mode: "deferred" },
-        {
-          toolCallId: "tool-2",
-          messages: [],
-          context: {
-            requestId: "r:2",
-            sessionId: "s:2",
-            requestClient: "discord",
-            subagentDepth: 1,
-          },
-        },
-      ),
-    ).rejects.toThrow(/depth limit reached/i);
+    await expect(call(tools, { permissions: "restricted" }, { subagentDepth: 1 })).rejects.toThrow(
+      /depth limit reached/i,
+    );
   });
 
   it("lists only profiles within the delegating run's authority", () => {
     const schemaFor = (runProfile: string) => {
-      const delegate = subagentTools({
-        idleTimeoutMs: 2_000,
+      const delegate = build({
         maxDepth: 2,
         runProfile,
-        config: TEST_CONFIG,
       }).subagent_delegate as unknown as { inputSchema: unknown };
       return asSchema(delegate.inputSchema as never).jsonSchema as unknown as {
         properties?: { permissions?: { enum?: string[]; description?: string } };
@@ -599,49 +417,24 @@ describe("subagent_delegate tool", () => {
 
   it("rejects permission profiles outside the delegating run's authority", async () => {
     const registrations: string[] = [];
-    const tools = subagentTools({
-      idleTimeoutMs: 2_000,
+    const tools = build({
       maxDepth: 2,
       runProfile: "restricted",
-      config: TEST_CONFIG,
       onDelegate: async (registration) => {
         registrations.push(registration.profile);
-        return {
-          runId: `run:${registration.profile}`,
-          completion: Promise.resolve({ status: "resolved", finalText: "ok" }),
-          cancel: async () => {},
-        };
+        return resolvedRun(`run:${registration.profile}`, "ok");
       },
     });
-    const context = {
-      requestId: "r:narrow",
-      sessionId: "s:narrow",
-      requestClient: "discord",
-      subagentDepth: 1,
-      subagentProfile: "restricted",
-    };
+    const context = { subagentDepth: 1, subagentProfile: "restricted" };
 
-    await expect(
-      tools.subagent_delegate.execute!(
-        { permissions: "full", task: "Fix lint", mode: "deferred" },
-        { toolCallId: "tool-widen", messages: [], context },
-      ),
-    ).rejects.toThrow(/not within this run's authority/i);
-
-    const offline = await resolveExecuteResult(
-      tools.subagent_delegate.execute!(
-        { permissions: "offline", task: "Read docs", mode: "deferred" },
-        { toolCallId: "tool-narrow", messages: [], context },
-      ),
+    await expect(call(tools, { permissions: "full" }, context)).rejects.toThrow(
+      /not within this run's authority/i,
     );
+
+    const offline = await call(tools, { permissions: "offline" }, context);
     expect(offline).toMatchObject({ status: "accepted", permissions: "offline" });
 
-    const inherited = await resolveExecuteResult(
-      tools.subagent_delegate.execute!(
-        { task: "Map auth flow", mode: "deferred" },
-        { toolCallId: "tool-inherit", messages: [], context },
-      ),
-    );
+    const inherited = await call(tools, {}, context);
     expect(inherited).toMatchObject({ status: "accepted", permissions: "restricted" });
     expect(registrations).toEqual(["offline", "restricted"]);
   });
@@ -651,129 +444,60 @@ describe("subagent_delegate tool", () => {
     const registrations: string[] = [];
     const onDelegate = async (registration: { profile: string }) => {
       registrations.push(registration.profile);
-      return {
-        runId: `run:${registrations.length}`,
-        completion: Promise.resolve({ status: "resolved" as const, finalText: "ok" }),
-        cancel: async () => {},
-      };
+      return resolvedRun(`run:${registrations.length}`, "ok");
     };
     for (const [runProfile, depth] of [
       ["primary", 0],
       ["self", 1],
     ] as const) {
-      const tools = subagentTools({
-        idleTimeoutMs: 2_000,
+      const tools = build({
         maxDepth: 2,
         runProfile,
         config: legacyConfig,
         onDelegate,
       });
-      await resolveExecuteResult(
-        tools.subagent_delegate.execute!(
-          { task: "Map auth flow", mode: "deferred" },
-          {
-            toolCallId: `tool-legacy-${runProfile}`,
-            messages: [],
-            context: {
-              requestId: `r:legacy-${runProfile}`,
-              sessionId: `s:legacy-${runProfile}`,
-              requestClient: "discord",
-              subagentDepth: depth,
-              ...(runProfile === "primary" ? {} : { subagentProfile: runProfile }),
-            },
-          },
-        ),
+      await call(
+        tools,
+        {},
+        {
+          subagentDepth: depth,
+          ...(runProfile === "primary" ? {} : { subagentProfile: runProfile }),
+        },
       );
     }
     expect(registrations).toEqual(["restricted", "restricted"]);
   });
 
   it("defaults primary delegation to full and resolves legacy parent names", async () => {
-    const onDelegate = async () => ({
-      runId: "run:default",
-      completion: Promise.resolve({ status: "resolved" as const, finalText: "ok" }),
-      cancel: async () => {},
-    });
-    const context = {
-      requestId: "r:default",
-      sessionId: "s:default",
-      requestClient: "discord",
-      subagentDepth: 0,
-    };
-    const primary = subagentTools({
-      idleTimeoutMs: 2_000,
+    const onDelegate = async () => resolvedRun("run:default", "ok");
+    const primary = build({
       maxDepth: 2,
-      runProfile: "primary",
-      config: TEST_CONFIG,
       onDelegate,
     });
-    expect(
-      await resolveExecuteResult(
-        primary.subagent_delegate.execute!(
-          { task: "Do work", mode: "deferred" },
-          { toolCallId: "tool-default", messages: [], context },
-        ),
-      ),
-    ).toMatchObject({ permissions: "full" });
+    expect(await call(primary, {})).toMatchObject({ permissions: "full" });
 
-    const legacySelf = subagentTools({
-      idleTimeoutMs: 2_000,
+    const legacySelf = build({
       maxDepth: 2,
       runProfile: "self",
-      config: TEST_CONFIG,
       onDelegate,
     });
-    expect(
-      await resolveExecuteResult(
-        legacySelf.subagent_delegate.execute!(
-          { task: "Do work", mode: "deferred" },
-          {
-            toolCallId: "tool-legacy",
-            messages: [],
-            context: { ...context, subagentDepth: 1, subagentProfile: "self" },
-          },
-        ),
-      ),
-    ).toMatchObject({ permissions: "full" });
+    expect(await call(legacySelf, {}, { subagentDepth: 1, subagentProfile: "self" })).toMatchObject(
+      { permissions: "full" },
+    );
   });
 
   it("ignores legacy caller timeouts and uses the configured idle timeout", async () => {
     let capturedIdleTimeoutMs: number | undefined;
 
-    const tools = subagentTools({
-      runProfile: "primary",
-      config: TEST_CONFIG,
+    const tools = build({
       idleTimeoutMs: 2_000,
-      maxDepth: 1,
       onDelegate: async (registration) => {
         capturedIdleTimeoutMs = registration.idleTimeoutMs;
-        return {
-          runId: "run:legacy-timeout",
-          completion: Promise.resolve({ status: "resolved", finalText: "" }),
-          cancel: async () => {},
-        };
+        return resolvedRun("run:legacy-timeout");
       },
     });
 
-    const inputWithLegacyTimeout = {
-      permissions: "restricted",
-      task: "Map auth flow",
-      mode: "deferred" as const,
-      timeoutMs: 999_999,
-    };
-
-    const res = await resolveExecuteResult(
-      tools.subagent_delegate.execute!(inputWithLegacyTimeout, {
-        toolCallId: "tool-3",
-        messages: [],
-        context: {
-          requestId: "r:3",
-          sessionId: "s:3",
-          requestClient: "discord",
-          subagentDepth: 0,
-        },
-      }),
-    );
+    const res = await call(tools, { permissions: "restricted", timeoutMs: 999_999 });
 
     expect(capturedIdleTimeoutMs).toBe(2_000);
     expect(res.status).toBe("accepted");
@@ -789,40 +513,21 @@ it("v3 delegates configured aliases without agentCanSelect and preserves the tas
     },
   });
   let selected: { modelOverride?: string; title?: string } | undefined;
-  const tools = subagentTools({
+  const tools = build({
     config,
-    runProfile: "primary",
-    idleTimeoutMs: 2000,
-    maxDepth: 1,
     onDelegate: async (registration) => {
       selected = registration;
-      return {
-        runId: "catalog-delegation",
-        completion: Promise.resolve({ status: "resolved", finalText: "" }),
-        cancel: async () => {},
-      };
+      return resolvedRun("catalog-delegation");
     },
   });
-  await resolveExecuteResult(
-    tools.subagent_delegate.execute!(
-      {
-        permissions: "restricted",
-        task: "Inspect compatibility",
-        title: "Check compatibility",
-        model: "manual",
-        mode: "deferred",
-      },
-      {
-        toolCallId: "catalog-delegation",
-        messages: [],
-        context: {
-          requestId: "catalog-parent",
-          sessionId: "catalog-session",
-          requestClient: "native",
-          subagentDepth: 0,
-        },
-      },
-    ),
+  await call(
+    tools,
+    {
+      permissions: "restricted",
+      title: "Check compatibility",
+      model: "manual",
+    },
+    { requestClient: "native" },
   );
   expect(selected?.modelOverride).toBe("manual");
   expect(selected?.title).toBe("Check compatibility");
