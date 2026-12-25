@@ -20,6 +20,7 @@ import {
   type EventPublishTransportFailed,
   type EventFetchContractInvalid,
   type EventFetchTransportFailed,
+  type FetchOptions,
   type EventTopicOperationFailed,
   type EventTopicOperationUnsupported,
   lilacEventTypes,
@@ -80,6 +81,7 @@ import {
 } from "./workflow-request-authority";
 import { type ResolvedWorkflowAgentInput } from "./workflow-operation-policy";
 import { formatWorkflowErrorForLog } from "./workflow-error-log";
+import { isWorkflowBusUnavailable, type WorkflowBusFailure } from "./workflow-bus-failure";
 import { workflowConsumerId } from "./workflow-consumer-id";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
 
@@ -218,7 +220,7 @@ class WorkflowTerminalReceiptReconciliationFailed extends TaggedError(
 class WorkflowIdleCancellationPublishFailed extends TaggedError(
   "WorkflowIdleCancellationPublishFailed",
 )<{
-  readonly cause: unknown;
+  readonly cause: EventPublishContractInvalid | EventPublishTransportFailed;
   readonly message: string;
 }> {}
 
@@ -359,7 +361,9 @@ export async function captureWorkflowIdleCancellationPublication(
   const published = await bus.publish(
     lilacEventTypes.CmdRequestMessage,
     {
-      requestDeliveryId: crypto.randomUUID(),
+      requestDeliveryId: input.dispatchEpoch
+        ? deriveRequestDeliveryId("workflow-idle-cancel", input.requestId, input.dispatchEpoch)
+        : crypto.randomUUID(),
       queue: "interrupt",
       messages: [],
       raw: { cancel: true, cancelQueued: true },
@@ -392,25 +396,22 @@ async function stopWorkflowEventSubscription(
   const stopped = await subscription.stop();
   stopped.match({
     ok: () => undefined,
-    err: (error) => failures.push(`${label} stop failed: ${error.message}`),
+    err: (error) => {
+      if (!isWorkflowBusUnavailable(error)) failures.push(`${label} stop failed: ${error.message}`);
+    },
   });
   const done = await subscription.done;
   done.match({
     ok: () => undefined,
-    err: (error) => failures.push(eventDeliveryDoneDetail(label, error)),
+    err: (error) => {
+      if (!isWorkflowBusUnavailable(error)) failures.push(eventDeliveryDoneDetail(label, error));
+    },
   });
   return failures;
 }
 
 function failedAgentRequest(detail: string): AgentRequestResult {
   return { state: "failed", output: "", detail, usage: null };
-}
-
-type BusFailure = EventPublishContractInvalid | EventPublishTransportFailed;
-
-/** Whether the same operation can still succeed later. */
-function isUnavailable(error: BusFailure): boolean {
-  return error._tag === "EventPublishTransportFailed" && error.pending === true;
 }
 
 function isTerminalOperation(state: WorkflowOperationState): boolean {
@@ -465,6 +466,7 @@ export class WorkflowEngine {
       pollMs?: number;
       runClaimHeartbeatMs?: number;
       receiptPollMs?: number;
+      unavailableRetryMs?: number;
       loadSnapshot?: (revision: WorkflowRevision) => Promise<string>;
       compileSource?: (source: string, sourceSha256: string) => string;
       beforePromptPublication?: (input: {
@@ -698,18 +700,22 @@ export class WorkflowEngine {
   }
 
   /** Returns the last failure only when it is final, the engine stops, or `ended` holds. */
-  private async repeatWhileUnavailable<T, E extends BusFailure>(
+  private async repeatWhileUnavailable<T, E extends WorkflowBusFailure>(
     operation: () => Promise<ResultType<T, E>>,
     ended: () => boolean = () => false,
   ): Promise<ResultType<T, E>> {
     for (;;) {
       const attempted = await operation();
-      const unavailable = attempted.match({ ok: () => false, err: isUnavailable });
+      const unavailable = attempted.match({ ok: () => false, err: isWorkflowBusUnavailable });
       if (!unavailable || this.stopping || ended()) return attempted;
       await this.waitToRepeat();
       if (this.stopping || ended()) return attempted;
     }
   }
+
+  /** Announces what the store already holds. */
+  private readonly publish: LilacBus["publish"] = (type, data, options) =>
+    this.repeatWhileUnavailable(() => this.input.bus.publish(type, data, options));
 
   private waitToRepeat(): Promise<void> {
     const { signal } = this.shutdown;
@@ -719,8 +725,9 @@ export class WorkflowEngine {
         signal.removeEventListener("abort", finish);
         resolve();
       };
-      const timer = setTimeout(finish, UNAVAILABLE_RETRY_MS);
+      const timer = setTimeout(finish, this.input.unavailableRetryMs ?? UNAVAILABLE_RETRY_MS);
       signal.addEventListener("abort", finish, { once: true });
+      if (signal.aborted) finish();
     });
   }
 
@@ -2215,6 +2222,11 @@ export class WorkflowEngine {
       }
       return await new Promise<AgentRequestResult>(() => {});
     };
+    const awaitIdleCancellation = (): void => {
+      if (settled || idleCancellationTimer) return;
+      idleCancellationTimer = setTimeout(expireIdleCancellation, IDLE_CANCEL_QUIESCENCE_WAIT_MS);
+      idleCancellationTimer.unref?.();
+    };
     const publishIdleCancellation = async (): Promise<void> => {
       while (!settled && idleTimedOut && !this.stopping && !input.signal.aborted) {
         const published = await captureWorkflowIdleCancellationPublication(this.input.bus, {
@@ -2222,8 +2234,13 @@ export class WorkflowEngine {
           sessionId: input.sessionId,
           dispatchEpoch: input.dispatchEpoch,
         });
-        const publicationFailed = published.match({ ok: () => false, err: () => true });
-        if (!publicationFailed) return;
+        const failure = published.match({ ok: () => null, err: ({ cause }) => cause });
+        if (failure && isWorkflowBusUnavailable(failure)) {
+          await this.waitToRepeat();
+          continue;
+        }
+        awaitIdleCancellation();
+        if (!failure) return;
         await Bun.sleep(100);
       }
     };
@@ -2264,8 +2281,6 @@ export class WorkflowEngine {
       // The earlier child may have ended a moment ago, so this one still gets a full period.
       if (!started && (queuedWhenArmed || isQueuedInSession())) return armIdle();
       idleTimedOut = true;
-      idleCancellationTimer = setTimeout(expireIdleCancellation, IDLE_CANCEL_QUIESCENCE_WAIT_MS);
-      idleCancellationTimer.unref?.();
       idleCancellationStart.resolve();
     };
     const armIdle = (): void => {
@@ -2404,23 +2419,32 @@ export class WorkflowEngine {
       if (outcome.status === "return") return outcome.value;
       return Result.ok(undefined);
     };
-    const outSubscription = await this.input.bus.subscribeTopic(
-      outReqTopic(input.requestId),
-      { mode: "tail", offset: { type: "begin" }, batch: { maxWaitMs: 100 } },
-      async (message): Promise<ResultType<void, WorkflowOutputDeliveryFailed>> => {
-        if (this.stopping) {
-          return Result.err(
-            new WorkflowOutputDeliveryFailed({
-              message: "Workflow engine is stopping before request output can be handled",
-            }),
-          );
-        }
-        await handleOutputMessage(message);
-        return Result.ok(undefined);
-      },
-      applyWorkflowEventDeliveryPolicy,
-    );
-    const outSubscriptionOutcome = outSubscription.match<
+    let closed = false;
+    const ended = (): boolean => settled || closed || input.signal.aborted;
+    const subscribeOutput = (): Promise<
+      ResultType<WorkflowEventSubscription, EventDeliveryStartFailed>
+    > =>
+      this.repeatWhileUnavailable(
+        () =>
+          this.input.bus.subscribeTopic(
+            outReqTopic(input.requestId),
+            { mode: "tail", offset: { type: "begin" }, batch: { maxWaitMs: 100 } },
+            async (message): Promise<ResultType<void, WorkflowOutputDeliveryFailed>> => {
+              if (this.stopping) {
+                return Result.err(
+                  new WorkflowOutputDeliveryFailed({
+                    message: "Workflow engine is stopping before request output can be handled",
+                  }),
+                );
+              }
+              await handleOutputMessage(message);
+              return Result.ok(undefined);
+            },
+            applyWorkflowEventDeliveryPolicy,
+          ),
+        ended,
+      );
+    const outSubscriptionOutcome = (await subscribeOutput()).match<
       | { readonly kind: "ok"; readonly subscription: WorkflowEventSubscription }
       | { readonly kind: "error"; readonly error: EventDeliveryStartFailed }
     >({
@@ -2432,7 +2456,41 @@ export class WorkflowEngine {
         `Workflow output subscription failed: ${outSubscriptionOutcome.error.message}`,
       );
     }
-    const outSub = outSubscriptionOutcome.subscription;
+    let outSub = outSubscriptionOutcome.subscription;
+    /** Settles only when the output can no longer be followed. */
+    const followOutput = async (): Promise<AgentRequestResult> => {
+      const unsettled = new Promise<AgentRequestResult>(() => {});
+      for (;;) {
+        const done = await outSub.done;
+        const failure = done.match({ ok: () => null, err: (error) => error });
+        if (ended() || this.stopping) return await unsettled;
+        if (!failure) {
+          return failedAgentRequest("Workflow output delivery ended before request completion");
+        }
+        if (!isWorkflowBusUnavailable(failure)) {
+          return failedAgentRequest(eventDeliveryDoneDetail("Workflow output", failure));
+        }
+        // The engine could not hear the agent, so it does not count as idle.
+        if (!idleTimedOut) armIdle();
+        await this.waitToRepeat();
+        if (ended() || this.stopping) return await unsettled;
+        const restarted = await subscribeOutput();
+        const startFailure = restarted.match({
+          ok: (subscription) => {
+            outSub = subscription;
+            return null;
+          },
+          err: (error) => error,
+        });
+        if (ended() || this.stopping) {
+          if (!startFailure) await stopWorkflowEventSubscription("workflow output", outSub);
+          return await unsettled;
+        }
+        if (startFailure) {
+          return failedAgentRequest(`Workflow output subscription failed: ${startFailure.message}`);
+        }
+      }
+    };
     // The reader of all agents must not wait for the work of this one.
     let lifecycleHandled = Promise.resolve();
     const onLifecycleEvent = (event: RequestEvent): void => {
@@ -2476,6 +2534,7 @@ export class WorkflowEngine {
             wakeReceiptPoll?.();
           });
           armIdle();
+          const outputLost = followOutput();
           await pollReceipt();
           // A live owner can have published its start before the engine listened for it.
           if (
@@ -2491,10 +2550,18 @@ export class WorkflowEngine {
           if (input.reconcile || input.publishRequest) {
             let outputCursor: string | undefined;
             do {
-              const fetched = await this.input.bus.fetchTopic(outReqTopic(input.requestId), {
-                offset: outputCursor ? { type: "cursor", cursor: outputCursor } : { type: "begin" },
-                limit: 1_000,
-              });
+              const offset: FetchOptions["offset"] = outputCursor
+                ? { type: "cursor", cursor: outputCursor }
+                : { type: "begin" };
+              const fetched = await this.repeatWhileUnavailable(
+                () =>
+                  this.input.bus.fetchTopic(outReqTopic(input.requestId), {
+                    offset,
+                    limit: 1_000,
+                  }),
+                ended,
+              );
+              if (ended()) break;
               const fetchOutcome = fetched.match<
                 | {
                     readonly kind: "ok";
@@ -2530,7 +2597,6 @@ export class WorkflowEngine {
               }
             } while (!settled);
           }
-          const ended = (): boolean => settled || input.signal.aborted;
           if (input.publishRequest && !ended()) {
             await this.input.beforePromptPublication?.({
               requestId: input.requestId,
@@ -2620,14 +2686,7 @@ export class WorkflowEngine {
             abortCancellation,
             receiptPollingDefect,
             idleCancellationDefect,
-            outSub.done.then((done) =>
-              done.match({
-                ok: () =>
-                  failedAgentRequest("Workflow output delivery ended before request completion"),
-                err: (error) =>
-                  failedAgentRequest(eventDeliveryDoneDetail("Workflow output", error)),
-              }),
-            ),
+            outputLost,
           ]);
 
           return { status: "continue" } as const;
@@ -2636,6 +2695,7 @@ export class WorkflowEngine {
       });
       const cleanupAttempt = await Result.tryPromise({
         try: async () => {
+          closed = true;
           receiptUnsubscribe?.();
           receiptUnsubscribe = null;
           if (receiptTimer) clearTimeout(receiptTimer);
@@ -2846,7 +2906,7 @@ export class WorkflowEngine {
       yield* Result.await(
         captureWorkflowExternal(() => this.publishRun(updated, finalState, "running")),
       );
-      const ready = await this.input.bus.publish(lilacEventTypes.EvtWorkflowResultReady, {
+      const ready = await this.publish(lilacEventTypes.EvtWorkflowResultReady, {
         runId: updated.runId,
         revisionId: updated.revisionId,
         state: finalState,
@@ -2868,7 +2928,7 @@ export class WorkflowEngine {
     previousState?: WorkflowRun["state"],
   ): Promise<void> {
     adaptEventPublishResultToHost(
-      await this.input.bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
+      await this.publish(lilacEventTypes.EvtWorkflowRunChanged, {
         runId: run.runId,
         revisionId: run.revisionId,
         state,
@@ -2885,7 +2945,7 @@ export class WorkflowEngine {
     previousState?: WorkflowOperationState,
   ): Promise<void> {
     adaptEventPublishResultToHost(
-      await this.input.bus.publish(lilacEventTypes.EvtWorkflowOperationChanged, {
+      await this.publish(lilacEventTypes.EvtWorkflowOperationChanged, {
         runId: operation.runId,
         revisionId: revision.revisionId,
         operationId: operation.operationId,
@@ -2898,7 +2958,7 @@ export class WorkflowEngine {
       }),
     );
     adaptEventPublishResultToHost(
-      await this.input.bus.publish(lilacEventTypes.EvtWorkflowProgressRequested, {
+      await this.publish(lilacEventTypes.EvtWorkflowProgressRequested, {
         runId: operation.runId,
         revisionId: revision.revisionId,
         reason: "operation_changed",
@@ -2929,7 +2989,7 @@ export class WorkflowEngine {
   ): Promise<void> {
     const aggregate = this.input.store.aggregateUsage(run.runId);
     adaptEventPublishResultToHost(
-      await this.input.bus.publish(lilacEventTypes.EvtWorkflowUsageChanged, {
+      await this.publish(lilacEventTypes.EvtWorkflowUsageChanged, {
         runId: run.runId,
         revisionId: revision.revisionId,
         operationId: operationIdValue,

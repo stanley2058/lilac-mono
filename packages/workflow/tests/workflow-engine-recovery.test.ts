@@ -30,6 +30,7 @@ import {
   HeartbeatTrackingWorkflowStore,
   CapturingRawBus,
   LiveCapturingRawBus,
+  OutageRawBus,
   DeferredInterruptFailureRawBus,
   createApprovedRun,
   waitFor,
@@ -1328,6 +1329,93 @@ describe("WorkflowEngine", () => {
         ),
       ).toBe(true);
     } finally {
+      await engine.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
+  it("waits for Redis at each step of a run and then continues", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-outage-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const raw = new OutageRawBus();
+    const bus = createLilacBus(raw);
+    const operationIdleTimeoutMs = 1_000;
+    const engine = new WorkflowEngine({
+      bus,
+      store,
+      blobStore,
+      dataDir: dirname(dbPath),
+      subscriptionId: "outage",
+      pollMs: 5,
+      unavailableRetryMs: 5,
+      loadSnapshot: async () => agentWorkflowSource(),
+      compileSource: compileTestWorkflow,
+      // Redis goes away again after the engine has claimed the publication of the prompt.
+      beforePromptPublication: async () => raw.goAway(),
+    });
+    const failed = (type: string) => raw.failedPublications.filter((name) => name === type).length;
+    const duringOutage = async (reached: () => boolean): Promise<void> => {
+      await waitFor(reached);
+      expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("running");
+      raw.comeBack();
+    };
+    try {
+      await engine.start();
+      raw.goAway();
+      createApprovedRun(
+        store,
+        "run-1",
+        {},
+        undefined,
+        { kind: "detached" },
+        false,
+        process.cwd(),
+        false,
+        operationIdleTimeoutMs,
+      );
+      await duringOutage(() => failed(lilacEventTypes.EvtWorkflowOperationChanged) > 1);
+
+      const outageStartedAt = Date.now();
+      await duringOutage(
+        () =>
+          failed(lilacEventTypes.CmdRequestMessage) > 1 &&
+          Date.now() - outageStartedAt > 1.5 * operationIdleTimeoutMs,
+      );
+      await waitFor(() =>
+        raw.messages.some(({ type }) => type === lilacEventTypes.CmdRequestMessage),
+      );
+      const operation = workflowStoreValue(store.listOperations("run-1"))[0]!;
+      const requestId = operation.requestId!;
+      const dispatchEpoch = store.getActiveWorkflowRequestDispatchEpoch(requestId)!;
+      const runner = { requestId, dispatchEpoch, ownerId: "runner" };
+      expect(store.claimWorkflowRequest({ ...runner, now: Date.now() })).toBe(true);
+
+      raw.goAway();
+      expect(
+        store.recordWorkflowRequestTerminal({
+          ...runner,
+          runId: "run-1",
+          operationId: operation.operationId,
+          state: "resolved",
+          output: "answer",
+          now: Date.now(),
+        }),
+      ).toBe(true);
+      const failedBefore = raw.failedPublications.length;
+      await duringOutage(() => raw.failedPublications.length > failedBefore + 1);
+      await waitFor(() => workflowStoreValue(store.getRun("run-1"))?.state === "succeeded");
+      expect(workflowStoreValue(store.getRun("run-1"))?.result).toBe("answer");
+      await waitFor(() =>
+        raw.messages.some(({ type }) => type === lilacEventTypes.EvtWorkflowResultReady),
+      );
+      expect(raw.outputSubscriptions).toBeGreaterThan(1);
+      const commands = raw.messages.filter(
+        ({ type }) => type === lilacEventTypes.CmdRequestMessage,
+      );
+      expect(commands).toHaveLength(1);
+    } finally {
+      raw.comeBack();
       await engine.stop();
       await bus.close();
       store.close();
