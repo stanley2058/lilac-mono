@@ -13,14 +13,14 @@ import type {
   MaterializedClaudeCodeRun,
 } from "@stanley2058/lilac-claude-code-bridge";
 import {
-  buildCoreLineageManifestV2 as buildCoreLineageManifestResultV2,
-  createCorePrimaryLineageFreshOnlyV2 as createCorePrimaryLineageFreshOnlyResultV2,
+  buildCoreLineageManifestV2,
+  createCorePrimaryLineageFreshOnlyV2,
   type CoreLineageManifestV2,
   type CorePrimaryLineageV2,
 } from "@stanley2058/lilac-event-bus";
 
 import {
-  createCorePrimaryClaudeRuntime as createCorePrimaryClaudeRuntimeResult,
+  createCorePrimaryClaudeRuntime,
   prepareCorePrimaryHistoryView,
   selectCorePrimaryClaudePrefix,
   shouldReplayCorePrimaryHistory,
@@ -28,7 +28,6 @@ import {
 import { migratedTranscriptDb } from "../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
-  type CoreClaudeBindingReadError,
   SqliteTranscriptStore,
   TranscriptStoreSqliteDriverFailure,
   type CorePrimaryClaudeSessionBinding,
@@ -38,57 +37,9 @@ import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/tra
 
 const directories: string[] = [];
 
-function createCorePrimaryClaudeRuntime(
-  input: Parameters<typeof createCorePrimaryClaudeRuntimeResult>[0],
-) {
-  const created = createCorePrimaryClaudeRuntimeResult(input);
-  if (created.status === "error") throw created.error;
-  return created.value;
-}
-
 function resultValue<T, E>(result: ResultType<T, E>): T {
   if (result.status === "error") throw result.error;
   return result.value;
-}
-
-function bindingValue<T>(result: ResultType<T, CoreClaudeBindingReadError>): T {
-  if (result.status === "ok") return result.value;
-  switch (result.error._tag) {
-    case "CoreClaudeBindingCorrupt":
-    case "TranscriptStoreSqliteDriverFailure":
-      throw result.error;
-  }
-}
-
-function getPrimaryBinding(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getCorePrimaryClaudeSessionBinding"]>[0],
-) {
-  return bindingValue(store.getCorePrimaryClaudeSessionBinding(input));
-}
-
-function buildCoreLineageManifestV2(...args: Parameters<typeof buildCoreLineageManifestResultV2>) {
-  return resultValue(buildCoreLineageManifestResultV2(...args));
-}
-
-function createCorePrimaryLineageFreshOnlyV2(
-  ...args: Parameters<typeof createCorePrimaryLineageFreshOnlyResultV2>
-) {
-  return resultValue(createCorePrimaryLineageFreshOnlyResultV2(...args));
-}
-
-function getRequestTranscript(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getRequestTranscript"]>[0],
-) {
-  return resultValue(store.getRequestTranscript(input));
-}
-
-function getCoreRequestAtomMetadata(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getCoreRequestAtomMetadata"]>[0],
-) {
-  return resultValue(store.getCoreRequestAtomMetadata(input));
 }
 
 afterEach(async () => {
@@ -239,7 +190,9 @@ describe("Core primary Claude continuation", () => {
     const sessionId = "durable-recovery-channel";
     const requestId = "durable-recovery";
     const messages = [{ role: "user", content: "recover" }] satisfies ModelMessage[];
-    const lineage = buildCoreLineageManifestV2([syntheticSegment("durable-recovery", messages)]);
+    const lineage = buildCoreLineageManifestV2([
+      syntheticSegment("durable-recovery", messages),
+    ]).unwrap();
     const firstStore = await createStore(dbPath);
     const firstRuntime = createCorePrimaryClaudeRuntime({
       store: firstStore,
@@ -252,7 +205,7 @@ describe("Core primary Claude continuation", () => {
       executionCwd: "/workspace",
       getLineage: () => lineage,
       materialize: async (start) => fakeMaterializedRun(start),
-    });
+    }).unwrap();
     await firstRuntime.prepareModelCall(prepareContext(messages));
     expect(
       firstStore.getCorePrimaryClaudeSessionAttempt({
@@ -279,7 +232,7 @@ describe("Core primary Claude continuation", () => {
       getLineage: () => lineage,
       materialize: async (start) => fakeMaterializedRun(start),
       onDiagnostic: (event, detail) => diagnostics.push({ event, detail }),
-    });
+    }).unwrap();
     await recoveredRuntime.prepareModelCall(prepareContext(messages));
 
     expect(
@@ -317,9 +270,12 @@ describe("Core primary Claude continuation", () => {
       syntheticSegment("one", first),
       syntheticSegment("two", second),
       syntheticSegment("three", current),
-    ]);
+    ]).unwrap();
     const binding = bindingFor(
-      buildCoreLineageManifestV2([syntheticSegment("one", first), syntheticSegment("two", second)]),
+      buildCoreLineageManifestV2([
+        syntheticSegment("one", first),
+        syntheticSegment("two", second),
+      ]).unwrap(),
     );
     const exactBinding = {
       ...binding,
@@ -375,7 +331,7 @@ describe("Core primary Claude continuation", () => {
     ).toEqual({ mode: "fresh", reason: "canonical-alignment-mismatch" });
     expect(
       selectCorePrimaryClaudePrefix({
-        lineage: createCorePrimaryLineageFreshOnlyV2("malformed-manifest"),
+        lineage: createCorePrimaryLineageFreshOnlyV2("malformed-manifest").unwrap(),
         canonicalMessages: current,
         binding: exactBinding,
         executionScopeHash: "scope",
@@ -421,12 +377,12 @@ describe("Core primary Claude continuation", () => {
     const manifest = buildCoreLineageManifestV2([
       syntheticSegment("resource", historicalProvider, historicalStored),
       syntheticSegment("current", current),
-    ]);
+    ]).unwrap();
     const binding = {
       ...bindingFor(
         buildCoreLineageManifestV2([
           syntheticSegment("resource", historicalProvider, historicalStored),
-        ]),
+        ]).unwrap(),
       ),
       atomCount: manifest.segments[0]!.cumulativeAtomCount,
       prefixDigest: manifest.segments[0]!.cumulativePrefixDigest,
@@ -480,13 +436,13 @@ describe("Core primary Claude continuation", () => {
         ],
         canonicalMessages: merged,
       },
-    ]);
+    ]).unwrap();
     const binding = bindingFor(base);
     const changed = buildCoreLineageManifestV2([
       syntheticSegment("other", [{ role: "user", content: "other" }]),
       syntheticSegment("current", current),
       syntheticSegment("later", [{ role: "user", content: "later" }]),
-    ]);
+    ]).unwrap();
     expect(
       selectCorePrimaryClaudePrefix({
         lineage: changed,
@@ -568,7 +524,7 @@ describe("Core primary Claude continuation", () => {
         syntheticSegment("current-two", secondCurrent),
       ],
       { currentSegmentIndex: 1 },
-    );
+    ).unwrap();
     expect(
       shouldReplayCorePrimaryHistory({
         lineage,
@@ -595,7 +551,7 @@ describe("Core primary Claude continuation", () => {
         syntheticSegment("current-return-two", secondCurrent),
       ],
       { currentSegmentIndex: 1 },
-    );
+    ).unwrap();
     expect(
       shouldReplayCorePrimaryHistory({
         lineage: returningToAi,
@@ -666,7 +622,7 @@ describe("Core primary Claude continuation", () => {
     const lineage = createCorePrimaryLineageFreshOnlyV2(
       "deferred-result-insertion",
       messages.length,
-    );
+    ).unwrap();
 
     const prepared = prepareCorePrimaryHistoryView({
       canonicalMessages: messages,
@@ -729,7 +685,7 @@ describe("Core primary Claude continuation", () => {
       },
       { role: "user", content: "focus on the failures" },
     ] satisfies ModelMessage[];
-    const lineage = createCorePrimaryLineageFreshOnlyV2("steering-transform", end);
+    const lineage = createCorePrimaryLineageFreshOnlyV2("steering-transform", end).unwrap();
 
     const prepared = prepareCorePrimaryHistoryView({
       canonicalMessages: messages,
@@ -750,7 +706,9 @@ describe("Core primary Claude continuation", () => {
     const diagnostics: Array<{ event: string; detail: Readonly<Record<string, unknown>> }> = [];
     const sessionId = "channel";
     const firstInput = [{ role: "user", content: "first" }] satisfies ModelMessage[];
-    const firstManifest = buildCoreLineageManifestV2([syntheticSegment("first", firstInput)]);
+    const firstManifest = buildCoreLineageManifestV2([
+      syntheticSegment("first", firstInput),
+    ]).unwrap();
     let firstLineage = firstManifest;
     const firstRuntime = createCorePrimaryClaudeRuntime({
       store,
@@ -767,7 +725,7 @@ describe("Core primary Claude continuation", () => {
         return fakeMaterializedRun(start);
       },
       onDiagnostic: (event, detail) => diagnostics.push({ event, detail }),
-    });
+    }).unwrap();
     expect((await firstRuntime.prepareModelCall(prepareContext(firstInput))).payload).toEqual({
       mode: "full",
     });
@@ -785,7 +743,7 @@ describe("Core primary Claude continuation", () => {
         corePrimaryLineage: firstManifest,
       }),
     );
-    const firstTranscript = getRequestTranscript(store, { requestId: "request-1" });
+    const firstTranscript = store.getRequestTranscript({ requestId: "request-1" }).unwrap();
     if (!firstTranscript) throw new Error("first transcript missing");
     expect(
       await firstRuntime.finalize({
@@ -796,15 +754,19 @@ describe("Core primary Claude continuation", () => {
       }),
     ).toBe(true);
     expect(store.listSurfaceMessagesForRequest({ requestId: "request-1" })).toEqual([]);
-    const clean = getPrimaryBinding(store, {
-      providerId: "claude-code",
-      requestClient: "discord",
-      lilacSessionId: sessionId,
-    });
+    const clean = store
+      .getCorePrimaryClaudeSessionBinding({
+        providerId: "claude-code",
+        requestClient: "discord",
+        lilacSessionId: sessionId,
+      })
+      .unwrap();
     if (!clean) throw new Error("clean binding missing");
 
     const earlyInput = [{ role: "user", content: "early" }] satisfies ModelMessage[];
-    const earlyLineage = buildCoreLineageManifestV2([syntheticSegment("early", earlyInput)]);
+    const earlyLineage = buildCoreLineageManifestV2([
+      syntheticSegment("early", earlyInput),
+    ]).unwrap();
     expect(
       selectCorePrimaryClaudePrefix({
         lineage: earlyLineage,
@@ -825,15 +787,17 @@ describe("Core primary Claude continuation", () => {
       executionCwd: "/workspace",
       getLineage: () => earlyLineage,
       materialize: async (start) => fakeMaterializedRun(start, "opus"),
-    });
+    }).unwrap();
     await cancelledRuntime.prepareModelCall(prepareContext(earlyInput));
     cancelledRuntime.markTerminalFailure(true);
     expect(
-      getPrimaryBinding(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: sessionId,
-      }),
+      store
+        .getCorePrimaryClaudeSessionBinding({
+          providerId: "claude-code",
+          requestClient: "discord",
+          lilacSessionId: sessionId,
+        })
+        .unwrap(),
     ).toEqual(clean);
     await cancelledRuntime.retireAtRunEnd();
 
@@ -856,7 +820,7 @@ describe("Core primary Claude continuation", () => {
       created: [{ platform: "discord", channelId: sessionId, messageId: "output-1" }],
       last: { platform: "discord", channelId: sessionId, messageId: "output-1" },
     });
-    const metadata = getCoreRequestAtomMetadata(store, { requestId: "request-1" });
+    const metadata = store.getCoreRequestAtomMetadata({ requestId: "request-1" }).unwrap();
     if (!metadata) throw new Error("request metadata missing");
     const secondCurrent = [{ role: "user", content: "second" }] satisfies ModelMessage[];
     const secondManifest = buildCoreLineageManifestV2([
@@ -876,7 +840,7 @@ describe("Core primary Claude continuation", () => {
         canonicalMessages: outputMessages,
       },
       syntheticSegment("second", secondCurrent),
-    ]);
+    ]).unwrap();
     const returnedFromApi: CorePrimaryLineageV2 = {
       ...secondManifest,
       segments: secondManifest.segments.map((segment) => ({
@@ -911,7 +875,7 @@ describe("Core primary Claude continuation", () => {
         return fakeMaterializedRun(start, "opus");
       },
       onDiagnostic: (event, detail) => diagnostics.push({ event, detail }),
-    });
+    }).unwrap();
     expect((await secondRuntime.prepareModelCall(prepareContext(secondInput))).payload).toEqual({
       mode: "suffix",
       startIndex: 2,
@@ -970,7 +934,7 @@ describe("Core primary Claude continuation", () => {
     const messages = [{ role: "user", content: "candidate" }] satisfies ModelMessage[];
     let lineage: CorePrimaryLineageV2 = buildCoreLineageManifestV2([
       syntheticSegment("candidate", messages),
-    ]);
+    ]).unwrap();
     const runtime = createCorePrimaryClaudeRuntime({
       store,
       sessionId: "channel",
@@ -982,9 +946,9 @@ describe("Core primary Claude continuation", () => {
       executionCwd: "/workspace",
       getLineage: () => lineage,
       materialize: async (start) => fakeMaterializedRun(start),
-    });
+    }).unwrap();
     await runtime.prepareModelCall(prepareContext(messages));
-    lineage = createCorePrimaryLineageFreshOnlyV2("compaction-checkpoint-transform");
+    lineage = createCorePrimaryLineageFreshOnlyV2("compaction-checkpoint-transform").unwrap();
     await runtime.retireForCanonicalReplacement();
     expect(
       store.getCorePrimaryClaudeSessionAttempt({
@@ -998,11 +962,13 @@ describe("Core primary Claude continuation", () => {
     await runtime.prepareModelCall(prepareContext(messages));
     runtime.markTerminalFailure(true);
     expect(
-      getPrimaryBinding(store, {
-        providerId: "claude-code",
-        requestClient: "discord",
-        lilacSessionId: "channel",
-      }),
+      store
+        .getCorePrimaryClaudeSessionBinding({
+          providerId: "claude-code",
+          requestClient: "discord",
+          lilacSessionId: "channel",
+        })
+        .unwrap(),
     ).toBeNull();
     expect(
       store.getCorePrimaryClaudeSessionAttempt({
@@ -1024,7 +990,7 @@ describe("Core primary Claude continuation", () => {
     const inputMessages = [{ role: "user", content: "publish first" }] satisfies ModelMessage[];
     const manifest = buildCoreLineageManifestV2([
       syntheticSegment("promotion-error", inputMessages),
-    ]);
+    ]).unwrap();
     const runtime = createCorePrimaryClaudeRuntime({
       store,
       sessionId,
@@ -1037,7 +1003,7 @@ describe("Core primary Claude continuation", () => {
       getLineage: () => manifest,
       materialize: async (start) => fakeMaterializedRun(start),
       onDiagnostic: (event, detail) => diagnostics.push({ event, detail }),
-    });
+    }).unwrap();
     await runtime.prepareModelCall(prepareContext(inputMessages));
     const responseMessages = [{ role: "assistant", content: "published" }] satisfies ModelMessage[];
     const canonicalMessages = [...inputMessages, ...responseMessages];
@@ -1051,7 +1017,7 @@ describe("Core primary Claude continuation", () => {
         corePrimaryLineage: manifest,
       }),
     );
-    const terminal = getRequestTranscript(store, { requestId: "promotion-error" });
+    const terminal = store.getRequestTranscript({ requestId: "promotion-error" }).unwrap();
     if (!terminal) throw new Error("terminal transcript missing");
     store.promoteCorePrimaryClaudeSessionBinding = () =>
       Result.err(

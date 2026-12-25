@@ -9,7 +9,7 @@ import path from "node:path";
 
 import { Panic, Result, type Result as ResultType } from "better-result";
 import {
-  buildCoreLineageManifestV2 as buildCoreLineageManifestResultV2,
+  buildCoreLineageManifestV2,
   computeCoreLineagePrefixDigestV2,
   type BusMessageV2,
   type CoreLineageAtomV2,
@@ -28,7 +28,7 @@ import type { ResourceId } from "../src/resource/contracts";
 import { migratedTranscriptDb } from "./helpers/migrated-transcript-db";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
-  computeCorePrimaryClaudeTerminalHead as computeCorePrimaryClaudeTerminalHeadResult,
+  computeCorePrimaryClaudeTerminalHead,
   CoreOwnedBlobIntegrityError,
   type CoreStoredLineageManifestV2,
   type CoreClaudeAttemptMutationError,
@@ -37,7 +37,7 @@ import {
   TranscriptStoreSqliteDriverFailure,
 } from "../src/transcript-store";
 import {
-  hashCanonicalStoredMessagesV2 as hashCanonicalStoredMessagesResultV2,
+  hashCanonicalStoredMessagesV2,
   normalizeStoredMessagesV1,
 } from "../src/transcript-persistence-codec";
 
@@ -51,151 +51,6 @@ function resultError<T, E>(result: ResultType<T, E>): E {
   return result.error;
 }
 
-function hashCanonicalStoredMessagesV2(messages: readonly StoredMessageV1[]) {
-  return resultValue(hashCanonicalStoredMessagesResultV2(messages));
-}
-
-function computeCorePrimaryClaudeTerminalHead(
-  input: Parameters<typeof computeCorePrimaryClaudeTerminalHeadResult>[0],
-) {
-  return resultValue(computeCorePrimaryClaudeTerminalHeadResult(input));
-}
-
-function attemptMutationValue<T>(result: ResultType<T, CoreClaudeAttemptMutationError>): T {
-  if (result.status === "ok") return result.value;
-  switch (result.error._tag) {
-    case "CoreClaudeBindingCorrupt":
-    case "TranscriptTransactionConflict":
-    case "TranscriptStoreSqliteDriverFailure":
-      throw result.error;
-  }
-}
-
-function bindingValue<T>(result: ResultType<T, CoreClaudeBindingReadError>): T {
-  if (result.status === "ok") return result.value;
-  switch (result.error._tag) {
-    case "CoreClaudeBindingCorrupt":
-    case "TranscriptStoreSqliteDriverFailure":
-      throw result.error;
-  }
-}
-
-function getNamedBinding(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getCoreNamedClaudeSessionBinding"]>[0],
-) {
-  return bindingValue(store.getCoreNamedClaudeSessionBinding(input));
-}
-
-function getPrimaryBinding(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getCorePrimaryClaudeSessionBinding"]>[0],
-) {
-  return bindingValue(store.getCorePrimaryClaudeSessionBinding(input));
-}
-
-function promoteNamedBinding(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["promoteCoreNamedClaudeSessionBinding"]>[0],
-) {
-  return attemptMutationValue(store.promoteCoreNamedClaudeSessionBinding(input));
-}
-
-function promotePrimaryBinding(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["promoteCorePrimaryClaudeSessionBinding"]>[0],
-) {
-  return attemptMutationValue(store.promoteCorePrimaryClaudeSessionBinding(input));
-}
-
-function reserveNamedAttempt(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["reserveCoreNamedClaudeSessionAttempt"]>[0],
-) {
-  return attemptMutationValue(store.reserveCoreNamedClaudeSessionAttempt(input));
-}
-
-function recordNamedAttemptOutcome(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["recordCoreNamedClaudeSessionAttemptOutcome"]>[0],
-) {
-  return attemptMutationValue(store.recordCoreNamedClaudeSessionAttemptOutcome(input));
-}
-
-function reservePrimaryAttempt(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["reserveCorePrimaryClaudeSessionAttempt"]>[0],
-) {
-  return attemptMutationValue(store.reserveCorePrimaryClaudeSessionAttempt(input));
-}
-
-function recordPrimaryAttemptOutcome(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["recordCorePrimaryClaudeSessionAttemptOutcome"]>[0],
-) {
-  return attemptMutationValue(store.recordCorePrimaryClaudeSessionAttemptOutcome(input));
-}
-
-function buildCoreLineageManifestV2(...args: Parameters<typeof buildCoreLineageManifestResultV2>) {
-  return resultValue(buildCoreLineageManifestResultV2(...args));
-}
-
-function getRequestTranscript(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getRequestTranscript"]>[0],
-) {
-  return resultValue(store.getRequestTranscript(input));
-}
-
-function getTranscriptBySurfaceMessage(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getTranscriptBySurfaceMessage"]>[0],
-) {
-  return resultValue(store.getTranscriptBySurfaceMessage(input));
-}
-
-function getLatestTranscriptBySession(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getLatestTranscriptBySession"]>[0],
-) {
-  return resultValue(store.getLatestTranscriptBySession(input));
-}
-
-function getLatestCompleteNamedTranscript(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getLatestCompleteNamedTranscript"]>[0],
-) {
-  return resultValue(store.getLatestCompleteNamedTranscript(input));
-}
-
-function getCoreSurfaceProjection(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getCoreSurfaceProjection"]>[0],
-) {
-  return resultValue(store.getCoreSurfaceProjection(input));
-}
-
-function admitCoreSurfaceProjection(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["admitCoreSurfaceProjection"]>[0],
-) {
-  return resultValue(store.admitCoreSurfaceProjection(input));
-}
-
-function getCoreRequestAtomMetadata(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getCoreRequestAtomMetadata"]>[0],
-) {
-  return resultValue(store.getCoreRequestAtomMetadata(input));
-}
-
-function putCoreOwnedBlob(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["putCoreOwnedBlob"]>[0],
-) {
-  return resultValue(store.putCoreOwnedBlob(input));
-}
-
 function durableBlob(value: string, objectId: string) {
   const bytes = new TextEncoder().encode(value);
   return {
@@ -204,34 +59,6 @@ function durableBlob(value: string, objectId: string) {
     sha256: createHash("sha256").update(bytes).digest("hex"),
     byteLength: bytes.byteLength,
   };
-}
-
-function getCorePrimaryLineageManifest(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getCorePrimaryLineageManifest"]>[0],
-) {
-  return resultValue(store.getCorePrimaryLineageManifest(input));
-}
-
-function unlinkSurfaceMessage(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["unlinkSurfaceMessage"]>[0],
-) {
-  return resultValue(store.unlinkSurfaceMessage(input));
-}
-
-function deleteUnlinkedCheckpointCandidate(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["deleteUnlinkedCheckpointCandidate"]>[0],
-) {
-  return resultValue(store.deleteUnlinkedCheckpointCandidate(input));
-}
-
-function validateCorePrimaryLineageReferences(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["validateCorePrimaryLineageReferences"]>[0],
-) {
-  return resultValue(store.validateCorePrimaryLineageReferences(input));
 }
 
 function manifestFor(
@@ -266,7 +93,7 @@ function syntheticManifestSegment(
       {
         kind: "synthetic" as const,
         source,
-        messageDigest: hashCanonicalStoredMessagesV2(messages).hash,
+        messageDigest: hashCanonicalStoredMessagesV2(messages).unwrap().hash,
       },
     ],
     canonicalMessages: messages,
@@ -463,7 +290,7 @@ function namedPublication(
   return {
     ...claudeAttempt(lilacSessionId, requestId),
     terminalRequestId: requestId,
-    terminalCanonicalHeadHash: hashCanonicalStoredMessagesV2(terminal).hash,
+    terminalCanonicalHeadHash: hashCanonicalStoredMessagesV2(terminal).unwrap().hash,
     terminalCanonicalMessageCount: terminal.length,
     providerState: claudeProviderState,
     ...sonnetNativeSession,
@@ -476,16 +303,16 @@ function preparePrimaryPublication(
   input: {
     sessionId: string;
     requestId: string;
-    manifest: ReturnType<typeof buildCoreLineageManifestV2>;
+    manifest: CoreLineageManifestV2;
     messages: readonly StoredMessageV1[];
     source?: { sourceSessionId: string | null; expectedBindingRevision: number | null };
   },
 ) {
   const { sessionId, requestId, manifest, messages, source } = input;
   const reservation = { ...claudeReservation(sessionId, requestId), ...source };
-  reservePrimaryAttempt(store, reservation);
+  store.reserveCorePrimaryClaudeSessionAttempt(reservation).unwrap();
   saveTranscript(store, requestId, sessionId, messages, { corePrimaryLineage: manifest });
-  const transcript = getRequestTranscript(store, { requestId });
+  const transcript = store.getRequestTranscript({ requestId }).unwrap();
   if (!transcript?.transcriptDigest) throw new Error(`terminal transcript missing: ${requestId}`);
   const head = computeCorePrimaryClaudeTerminalHead({
     manifest,
@@ -493,7 +320,7 @@ function preparePrimaryPublication(
     transcriptDigest: transcript.transcriptDigest,
     responseMessageCount: messages.length,
     providerState: claudeProviderState,
-  });
+  }).unwrap();
   const publication = {
     ...claudeAttempt(sessionId, requestId),
     terminalRequestId: requestId,
@@ -511,7 +338,7 @@ function seedPrimaryBinding(store: SqliteTranscriptStore, requestId: string, ses
   const inputMessages = [
     { role: "user", content: `input:${requestId}` },
   ] satisfies StoredMessageV1[];
-  const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(inputMessages)]);
+  const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(inputMessages)]).unwrap();
   const responseMessages = assistantReply(`response:${requestId}`);
   const { publication } = preparePrimaryPublication(store, {
     sessionId,
@@ -520,8 +347,10 @@ function seedPrimaryBinding(store: SqliteTranscriptStore, requestId: string, ses
     messages: responseMessages,
   });
   store.publishCorePrimaryClaudeSuccess(publication);
-  expect(promotePrimaryBinding(store, claudeAttempt(sessionId, requestId))).toBe(true);
-  const binding = getPrimaryBinding(store, claudeOwner(sessionId));
+  expect(
+    store.promoteCorePrimaryClaudeSessionBinding(claudeAttempt(sessionId, requestId)).unwrap(),
+  ).toBe(true);
+  const binding = store.getCorePrimaryClaudeSessionBinding(claudeOwner(sessionId)).unwrap();
   if (!binding) throw new Error("seed primary binding missing");
   return { binding, canonicalMessages: [...inputMessages, ...responseMessages], manifest };
 }
@@ -535,7 +364,7 @@ function prepareNamedBindingPromotion(
     { role: "user", content: `input:${requestId}` },
     { role: "assistant", content: `response:${requestId}` },
   ] satisfies StoredMessageV1[];
-  reserveNamedAttempt(store, claudeReservation(sessionId, requestId));
+  store.reserveCoreNamedClaudeSessionAttempt(claudeReservation(sessionId, requestId)).unwrap();
   resultValue(saveTranscript(store, requestId, sessionId, messages, { requestClient: "unknown" }));
   resultValue(
     store.publishCoreNamedClaudeSuccess(namedPublication(sessionId, requestId, messages)),
@@ -549,7 +378,7 @@ function checkpointSegment(requestId: string, messages: readonly StoredMessageV1
       {
         kind: "checkpoint" as const,
         requestId,
-        transcriptDigest: hashCanonicalStoredMessagesV2(messages).hash,
+        transcriptDigest: hashCanonicalStoredMessagesV2(messages).unwrap().hash,
       },
     ],
     canonicalMessages: messages,
@@ -558,7 +387,11 @@ function checkpointSegment(requestId: string, messages: readonly StoredMessageV1
 
 function seedNamedBinding(store: SqliteTranscriptStore, requestId: string, sessionId: string) {
   expect(
-    promoteNamedBinding(store, prepareNamedBindingPromotion(store, requestId, sessionId)),
+    store
+      .promoteCoreNamedClaudeSessionBinding(
+        prepareNamedBindingPromotion(store, requestId, sessionId),
+      )
+      .unwrap(),
   ).toBe(true);
 }
 
@@ -688,7 +521,7 @@ describe("SqliteTranscriptStore", () => {
     saveTranscript(store, "r1", "chan", messages, { finalText: "done", modelLabel: "test-model" });
     linkDiscordOutputs(store, "r1", "chan", "bot-1");
 
-    const snapshot = getTranscriptBySurfaceMessage(store, discordRef("chan", "bot-1"));
+    const snapshot = store.getTranscriptBySurfaceMessage(discordRef("chan", "bot-1")).unwrap();
     expect(snapshot?.requestId).toBe("r1");
     expect(snapshot?.messages).toEqual(expected);
   });
@@ -728,9 +561,9 @@ describe("SqliteTranscriptStore", () => {
 
     const normalized = normalizeStoredMessagesV1(messages);
     if (!normalized) throw new Error("expected valid normalized stored messages");
-    expect(getRequestTranscript(store, { requestId: "undefined-tool-fields" })?.messages).toEqual(
-      normalized,
-    );
+    expect(
+      store.getRequestTranscript({ requestId: "undefined-tool-fields" }).unwrap()?.messages,
+    ).toEqual(normalized);
   });
 
   it("keeps the first surface-to-request writer and treats same-request relinks as idempotent", async () => {
@@ -744,7 +577,7 @@ describe("SqliteTranscriptStore", () => {
     linkDiscordOutputs(store, "first", "chan", "output");
     linkDiscordOutputs(store, "second", "chan", "output");
 
-    expect(getTranscriptBySurfaceMessage(store, ref)?.requestId).toBe("first");
+    expect(store.getTranscriptBySurfaceMessage(ref).unwrap()?.requestId).toBe("first");
   });
 
   it("lists discovery records for one surface channel", async () => {
@@ -793,7 +626,7 @@ describe("SqliteTranscriptStore", () => {
       modelLabel: "test-model",
     });
 
-    const latest = getLatestTranscriptBySession(store, { sessionId: "sub:s:1:r1" });
+    const latest = store.getLatestTranscriptBySession({ sessionId: "sub:s:1:r1" }).unwrap();
     expect(latest).not.toBeNull();
     expect(latest?.requestId).toBe("r2");
     expect(latest?.finalText).toBe("second");
@@ -951,7 +784,9 @@ describe("SqliteTranscriptStore", () => {
       contextMeta: compactionMeta,
     });
     linkDiscordOutputs(store, "checkpoint", "chan", "m1");
-    expect(getTranscriptBySurfaceMessage(store, output)?.contextMeta).toEqual(compactionMeta);
+    expect(store.getTranscriptBySurfaceMessage(output).unwrap()?.contextMeta).toEqual(
+      compactionMeta,
+    );
 
     temp.runRaw("UPDATE request_transcripts SET context_meta_json = ? WHERE request_id = ?", [
       '{"type":"compaction","formatVersion":999}',
@@ -1049,7 +884,9 @@ describe("SqliteTranscriptStore", () => {
     const manifestMessages = [
       { role: "user", content: "lineage input" },
     ] satisfies StoredMessageV1[];
-    const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(manifestMessages)]);
+    const manifest = buildCoreLineageManifestV2([
+      syntheticManifestSegment(manifestMessages),
+    ]).unwrap();
     saveTranscript(store, "lineage-owner", "chan", assistantReply("before lineage"), {
       finalText: "before lineage",
       corePrimaryLineage: manifest,
@@ -1126,7 +963,7 @@ describe("SqliteTranscriptStore", () => {
     const messages = [{ role: "user", content: "lineage input" }] satisfies StoredMessageV1[];
 
     const saved = saveTranscript(store, "lineage-driver-failure", "chan", messages, {
-      corePrimaryLineage: buildCoreLineageManifestV2([syntheticManifestSegment(messages)]),
+      corePrimaryLineage: buildCoreLineageManifestV2([syntheticManifestSegment(messages)]).unwrap(),
     });
 
     expect(resultError(saved)).toBeInstanceOf(TranscriptStoreSqliteDriverFailure);
@@ -1149,7 +986,7 @@ describe("SqliteTranscriptStore", () => {
     ]);
 
     resultValue(saveTranscript(store, "overwrite", "session", assistantReply("second")));
-    expect(getRequestTranscript(store, { requestId: "overwrite" })?.messages).toEqual(
+    expect(store.getRequestTranscript({ requestId: "overwrite" }).unwrap()?.messages).toEqual(
       assistantReply("second"),
     );
   });
@@ -1256,7 +1093,7 @@ describe("SqliteTranscriptStore", () => {
     });
     saveTranscript(store, "first", "chan", [{ role: "user", content: "first" }]);
     linkDiscordOutputs(store, "first", "chan", "deleted", "live");
-    unlinkSurfaceMessage(store, discordRef("chan", "deleted"));
+    store.unlinkSurfaceMessage(discordRef("chan", "deleted")).unwrap();
     temp.runRaw("UPDATE request_transcripts SET updated_ts = 0 WHERE request_id = ?", ["first"]);
     saveTranscript(store, "second", "chan", [{ role: "user", content: "second" }]);
 
@@ -1295,7 +1132,7 @@ describe("SqliteTranscriptStore", () => {
     });
     saveTranscript(store, "old", "chan", [{ role: "user", content: "old" }]);
     linkDiscordOutputs(store, "old", "chan", "deleted", "live");
-    unlinkSurfaceMessage(store, discordRef("chan", "deleted"));
+    store.unlinkSurfaceMessage(discordRef("chan", "deleted")).unwrap();
     const raw = temp.openRaw();
     raw.run("UPDATE request_transcripts SET updated_ts = 0 WHERE request_id = ?", ["old"]);
 
@@ -1319,21 +1156,21 @@ describe("SqliteTranscriptStore", () => {
     });
     linkDiscordOutputs(store, "checkpoint", "chan", "m1", "m2");
 
-    expect(unlinkSurfaceMessage(store, discordRef("chan", "m1"))).toEqual({
+    expect(store.unlinkSurfaceMessage(discordRef("chan", "m1")).unwrap()).toEqual({
       requestId: "checkpoint",
       checkpointDeleted: false,
     });
-    expect(getTranscriptBySurfaceMessage(store, discordRef("chan", "m2"))?.requestId).toBe(
+    expect(store.getTranscriptBySurfaceMessage(discordRef("chan", "m2")).unwrap()?.requestId).toBe(
       "checkpoint",
     );
-    expect(unlinkSurfaceMessage(store, discordRef("chan", "m2"))).toEqual({
+    expect(store.unlinkSurfaceMessage(discordRef("chan", "m2")).unwrap()).toEqual({
       requestId: "checkpoint",
       checkpointDeleted: true,
     });
-    expect(unlinkSurfaceMessage(store, discordRef("chan", "m2"))).toEqual({
+    expect(store.unlinkSurfaceMessage(discordRef("chan", "m2")).unwrap()).toEqual({
       checkpointDeleted: false,
     });
-    expect(getLatestTranscriptBySession(store, { sessionId: "chan" })).toBeNull();
+    expect(store.getLatestTranscriptBySession({ sessionId: "chan" }).unwrap()).toBeNull();
   });
 
   it("does not delete ordinary transcripts when their final mapping is unlinked", async () => {
@@ -1342,11 +1179,13 @@ describe("SqliteTranscriptStore", () => {
     saveTranscript(store, "ordinary", "chan", assistantReply("ordinary"));
     linkDiscordOutputs(store, "ordinary", "chan", "m1");
 
-    expect(unlinkSurfaceMessage(store, discordRef("chan", "m1"))).toEqual({
+    expect(store.unlinkSurfaceMessage(discordRef("chan", "m1")).unwrap()).toEqual({
       requestId: "ordinary",
       checkpointDeleted: false,
     });
-    expect(getLatestTranscriptBySession(store, { sessionId: "chan" })?.requestId).toBe("ordinary");
+    expect(store.getLatestTranscriptBySession({ sessionId: "chan" }).unwrap()?.requestId).toBe(
+      "ordinary",
+    );
   });
 
   it("retains deleted aliases for history without advertising them as live output", async () => {
@@ -1358,15 +1197,15 @@ describe("SqliteTranscriptStore", () => {
       saveTranscript(store, "request", "chan", assistantReply("answer"), { finalText: "answer" }),
     );
     linkDiscordOutputs(store, "request", "chan", "preview", "final", "retracted");
-    unlinkSurfaceMessage(store, preview);
-    unlinkSurfaceMessage(store, discordRef("chan", "retracted"));
+    store.unlinkSurfaceMessage(preview).unwrap();
+    store.unlinkSurfaceMessage(discordRef("chan", "retracted")).unwrap();
     linkDiscordOutputs(store, "request", "chan", "preview");
-    expect(getTranscriptBySurfaceMessage(store, preview)?.requestId).toBe("request");
+    expect(store.getTranscriptBySurfaceMessage(preview).unwrap()?.requestId).toBe("request");
     expect(store.listSurfaceMessagesForRequest({ requestId: "request" })).toEqual([final]);
     expect(store.listRecentAgentWrites().map((row) => row.messageId)).toEqual(["final"]);
     expect(store.listDiscoveryRecords()[0]?.surfaceRefs).toEqual([final]);
-    unlinkSurfaceMessage(store, final);
-    expect(getTranscriptBySurfaceMessage(store, final)?.requestId).toBe("request");
+    store.unlinkSurfaceMessage(final).unwrap();
+    expect(store.getTranscriptBySurfaceMessage(final).unwrap()?.requestId).toBe("request");
     expect(store.listSurfaceMessagesForRequest({ requestId: "request" })).toEqual([]);
     expect(store.listRecentAgentWrites()).toEqual([]);
     expect(store.listDiscoveryRecords()[0]?.surfaceRefs).toEqual([]);
@@ -1384,11 +1223,11 @@ describe("SqliteTranscriptStore", () => {
 
     const migrated = temp.openStore();
     expect(migrated.listSurfaceMessagesForRequest({ requestId: "request" })).toEqual([ref]);
-    unlinkSurfaceMessage(migrated, ref);
+    migrated.unlinkSurfaceMessage(ref).unwrap();
     migrated.close();
     const reopened = temp.openStore();
     expect(reopened.listSurfaceMessagesForRequest({ requestId: "request" })).toEqual([]);
-    expect(getTranscriptBySurfaceMessage(reopened, ref)?.requestId).toBe("request");
+    expect(reopened.getTranscriptBySurfaceMessage(ref).unwrap()?.requestId).toBe("request");
   });
 
   it("expires deleted orphan aliases using the configured transcript age limit", async () => {
@@ -1402,7 +1241,8 @@ describe("SqliteTranscriptStore", () => {
     save("retained");
     for (const requestId of ["expired-orphan", "recent-orphan", "live-orphan", "retained"]) {
       linkDiscordOutputs(store, requestId, "chan", requestId);
-      if (requestId !== "live-orphan") unlinkSurfaceMessage(store, discordRef("chan", requestId));
+      if (requestId !== "live-orphan")
+        store.unlinkSurfaceMessage(discordRef("chan", requestId)).unwrap();
     }
     const raw = temp.openRaw();
     raw.run(
@@ -1432,9 +1272,11 @@ describe("SqliteTranscriptStore", () => {
     }
     linkDiscordOutputs(store, "linked", "chan", "m1");
 
-    expect(deleteUnlinkedCheckpointCandidate(store, { requestId: "unlinked" })).toBe(true);
-    expect(deleteUnlinkedCheckpointCandidate(store, { requestId: "linked" })).toBe(false);
-    expect(getLatestTranscriptBySession(store, { sessionId: "chan" })?.requestId).toBe("linked");
+    expect(store.deleteUnlinkedCheckpointCandidate({ requestId: "unlinked" }).unwrap()).toBe(true);
+    expect(store.deleteUnlinkedCheckpointCandidate({ requestId: "linked" }).unwrap()).toBe(false);
+    expect(store.getLatestTranscriptBySession({ sessionId: "chan" }).unwrap()?.requestId).toBe(
+      "linked",
+    );
   });
 
   it("persists a canonical loaded-tool snapshot with its terminal request", async () => {
@@ -1449,13 +1291,12 @@ describe("SqliteTranscriptStore", () => {
     first.close();
 
     const second = temp.openStore();
-    expect(getRequestTranscript(second, { requestId: "loaded-prefix" })?.loadedCatalogIds).toEqual([
-      "mcp_alpha",
-      "mcp_zeta",
-    ]);
-    expect(getRequestTranscript(second, { requestId: "empty-prefix" })?.loadedCatalogIds).toEqual(
-      [],
-    );
+    expect(
+      second.getRequestTranscript({ requestId: "loaded-prefix" }).unwrap()?.loadedCatalogIds,
+    ).toEqual(["mcp_alpha", "mcp_zeta"]);
+    expect(
+      second.getRequestTranscript({ requestId: "empty-prefix" }).unwrap()?.loadedCatalogIds,
+    ).toEqual([]);
   });
 
   it("removes legacy session-wide tool authority during migration", async () => {
@@ -1498,7 +1339,7 @@ describe("SqliteTranscriptStore", () => {
     ]);
 
     const store = temp.openStore();
-    const legacy = getRequestTranscript(store, { requestId: "legacy" });
+    const legacy = store.getRequestTranscript({ requestId: "legacy" }).unwrap();
     expect(legacy?.providerState).toBeNull();
     expect(legacy?.contextMeta).toBeUndefined();
     store.close();
@@ -1536,11 +1377,13 @@ describe("SqliteTranscriptStore", () => {
       stableNamedRequestClient: "discord",
     });
     const firstCandidate = crypto.randomUUID();
-    reserveNamedAttempt(store, {
-      ...claudeReservation(sessionId, "candidate-1"),
-      executionScopeHash: "scope-a",
-      candidateSessionId: firstCandidate,
-    });
+    store
+      .reserveCoreNamedClaudeSessionAttempt({
+        ...claudeReservation(sessionId, "candidate-1"),
+        executionScopeHash: "scope-a",
+        candidateSessionId: firstCandidate,
+      })
+      .unwrap();
     const firstTerminal = [
       ...sourceMessages,
       { role: "assistant", content: "first answer" },
@@ -1550,18 +1393,22 @@ describe("SqliteTranscriptStore", () => {
       ...namedPublication(sessionId, "candidate-1", firstTerminal),
       lastReasoning: "low",
     });
-    expect(promoteNamedBinding(store, claudeAttempt(sessionId, "candidate-1"))).toBe(true);
-    const base = getNamedBinding(store, claudeOwner(sessionId));
+    expect(
+      store.promoteCoreNamedClaudeSessionBinding(claudeAttempt(sessionId, "candidate-1")).unwrap(),
+    ).toBe(true);
+    const base = store.getCoreNamedClaudeSessionBinding(claudeOwner(sessionId)).unwrap();
     expect(base?.claudeSessionId).toBe(firstCandidate);
     expect(base?.revision).toBe(1);
 
     const reserveCompeting = (requestId: string) =>
-      reserveNamedAttempt(store, {
-        ...claudeReservation(sessionId, requestId),
-        executionScopeHash: "scope-a",
-        sourceSessionId: firstCandidate,
-        expectedBindingRevision: 1,
-      });
+      store
+        .reserveCoreNamedClaudeSessionAttempt({
+          ...claudeReservation(sessionId, requestId),
+          executionScopeHash: "scope-a",
+          sourceSessionId: firstCandidate,
+          expectedBindingRevision: 1,
+        })
+        .unwrap();
     reserveCompeting("candidate-2");
     reserveCompeting("candidate-stale");
     for (const requestId of ["candidate-2", "candidate-stale"]) {
@@ -1576,8 +1423,14 @@ describe("SqliteTranscriptStore", () => {
         ...opusNativeSession,
       });
     }
-    expect(promoteNamedBinding(store, claudeAttempt(sessionId, "candidate-2"))).toBe(true);
-    expect(promoteNamedBinding(store, claudeAttempt(sessionId, "candidate-stale"))).toBe(false);
+    expect(
+      store.promoteCoreNamedClaudeSessionBinding(claudeAttempt(sessionId, "candidate-2")).unwrap(),
+    ).toBe(true);
+    expect(
+      store
+        .promoteCoreNamedClaudeSessionBinding(claudeAttempt(sessionId, "candidate-stale"))
+        .unwrap(),
+    ).toBe(false);
     expect(
       store.getCoreNamedClaudeSessionAttempt(claudeAttempt(sessionId, "candidate-stale"))?.state,
     ).toBe("failed");
@@ -1638,27 +1491,35 @@ describe("SqliteTranscriptStore", () => {
       { role: "assistant", content: "ready" },
     ] satisfies StoredMessageV1[];
     saveTranscript(first, "succeeded-pending", sessionId, terminal, { requestClient: "unknown" });
-    reserveNamedAttempt(first, claudeReservation(sessionId, "succeeded-pending"));
+    first
+      .reserveCoreNamedClaudeSessionAttempt(claudeReservation(sessionId, "succeeded-pending"))
+      .unwrap();
     first.publishCoreNamedClaudeSuccess(namedPublication(sessionId, "succeeded-pending", terminal));
-    reserveNamedAttempt(first, claudeReservation("sub:parent:named:crashed", "crash-left"));
+    first
+      .reserveCoreNamedClaudeSessionAttempt(
+        claudeReservation("sub:parent:named:crashed", "crash-left"),
+      )
+      .unwrap();
     saveTranscript(first, "crash-left", "sub:parent:named:crashed", terminal, {
       requestClient: "unknown",
     });
     first.close();
 
     const recovered = temp.openStore();
-    expect(getNamedBinding(recovered, claudeOwner(sessionId))?.terminalRequestId).toBe(
-      "succeeded-pending",
-    );
+    expect(
+      recovered.getCoreNamedClaudeSessionBinding(claudeOwner(sessionId)).unwrap()
+        ?.terminalRequestId,
+    ).toBe("succeeded-pending");
     expect(
       recovered.getCoreNamedClaudeSessionAttempt(
         claudeAttempt("sub:parent:named:crashed", "crash-left"),
       )?.state,
     ).toBe("uncertain");
-    const recoveredAttempt = reserveNamedAttempt(
-      recovered,
-      claudeReservation("sub:parent:named:crashed", "crash-left"),
-    );
+    const recoveredAttempt = recovered
+      .reserveCoreNamedClaudeSessionAttempt(
+        claudeReservation("sub:parent:named:crashed", "crash-left"),
+      )
+      .unwrap();
     expect(recoveredAttempt.attemptIndex).toBe(2);
     expect(recoveredAttempt.state).toBe("active");
     expect(
@@ -1667,12 +1528,14 @@ describe("SqliteTranscriptStore", () => {
       )?.state,
     ).toBe("uncertain");
     expect(
-      getLatestCompleteNamedTranscript(recovered, {
-        requestClient: "discord",
-        sessionId: "sub:parent:named:crashed",
-      }),
+      recovered
+        .getLatestCompleteNamedTranscript({
+          requestClient: "discord",
+          sessionId: "sub:parent:named:crashed",
+        })
+        .unwrap(),
     ).toBeNull();
-    const crashTranscript = getRequestTranscript(recovered, { requestId: "crash-left" });
+    const crashTranscript = recovered.getRequestTranscript({ requestId: "crash-left" }).unwrap();
     expect(crashTranscript?.providerState).toBeNull();
     expect(crashTranscript?.stableNamedRequestClient).toBeUndefined();
 
@@ -1680,14 +1543,16 @@ describe("SqliteTranscriptStore", () => {
     raw.run("PRAGMA foreign_keys = ON");
     raw.run("DELETE FROM request_transcripts WHERE request_id = ?", ["succeeded-pending"]);
     raw.close();
-    expect(getNamedBinding(recovered, claudeOwner(sessionId))).toBeNull();
+    expect(recovered.getCoreNamedClaudeSessionBinding(claudeOwner(sessionId)).unwrap()).toBeNull();
   });
 
   it("cannot promote when the canonical terminal transcript was not durably saved", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();
     const sessionId = "sub:parent:named:save-failure";
-    reserveNamedAttempt(store, claudeReservation(sessionId, "missing-terminal"));
+    store
+      .reserveCoreNamedClaudeSessionAttempt(claudeReservation(sessionId, "missing-terminal"))
+      .unwrap();
     expect(
       resultError(
         store.publishCoreNamedClaudeSuccess({
@@ -1697,24 +1562,34 @@ describe("SqliteTranscriptStore", () => {
         }),
       ).message,
     ).toContain("failed publication verification");
-    recordNamedAttemptOutcome(store, {
-      ...claudeAttempt(sessionId, "missing-terminal"),
-      state: "failed",
-    });
-    expect(getNamedBinding(store, claudeOwner(sessionId))).toBeNull();
+    store
+      .recordCoreNamedClaudeSessionAttemptOutcome({
+        ...claudeAttempt(sessionId, "missing-terminal"),
+        state: "failed",
+      })
+      .unwrap();
+    expect(store.getCoreNamedClaudeSessionBinding(claudeOwner(sessionId)).unwrap()).toBeNull();
   });
 
   it("bounds terminal attempt metadata per exact named owner", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();
     const sessionId = "sub:parent:named:bounded";
-    reserveNamedAttempt(store, claudeReservation(sessionId, "bounded-active"));
+    store
+      .reserveCoreNamedClaudeSessionAttempt(claudeReservation(sessionId, "bounded-active"))
+      .unwrap();
     for (let attemptIndex = 0; attemptIndex < 40; attemptIndex += 1) {
-      reserveNamedAttempt(store, claudeReservation(sessionId, "bounded-request", attemptIndex));
-      recordNamedAttemptOutcome(store, {
-        ...claudeAttempt(sessionId, "bounded-request", attemptIndex),
-        state: "failed",
-      });
+      store
+        .reserveCoreNamedClaudeSessionAttempt(
+          claudeReservation(sessionId, "bounded-request", attemptIndex),
+        )
+        .unwrap();
+      store
+        .recordCoreNamedClaudeSessionAttemptOutcome({
+          ...claudeAttempt(sessionId, "bounded-request", attemptIndex),
+          state: "failed",
+        })
+        .unwrap();
     }
     store.close();
 
@@ -1746,7 +1621,7 @@ describe("SqliteTranscriptStore", () => {
       { role: "user", content: "publish" },
       { role: "assistant", content: "candidate" },
     ] satisfies StoredMessageV1[];
-    reserveNamedAttempt(store, claudeReservation(sessionId, requestId));
+    store.reserveCoreNamedClaudeSessionAttempt(claudeReservation(sessionId, requestId)).unwrap();
     saveTranscript(store, requestId, sessionId, terminal, { requestClient: "unknown" });
     const publicationInput = namedPublication(sessionId, requestId, terminal);
     temp.runRaw(`CREATE TRIGGER reject_core_named_success
@@ -1759,7 +1634,7 @@ describe("SqliteTranscriptStore", () => {
       _tag: "TranscriptStoreSqliteDriverFailure",
       code: "SQLITE_CONSTRAINT_TRIGGER",
     });
-    const unpublished = getRequestTranscript(store, { requestId });
+    const unpublished = store.getRequestTranscript({ requestId }).unwrap();
     expect(unpublished?.providerState).toBeNull();
     expect(unpublished?.stableNamedRequestClient).toBeUndefined();
     expect(store.getCoreNamedClaudeSessionAttempt(claudeAttempt(sessionId, requestId))?.state).toBe(
@@ -1779,7 +1654,7 @@ describe("SqliteTranscriptStore", () => {
     expect(resultError(store.publishCoreNamedClaudeSuccess(publicationInput)).message).toContain(
       "lost its active attempt fence",
     );
-    expect(getRequestTranscript(store, { requestId })?.providerState).toBeNull();
+    expect(store.getRequestTranscript({ requestId }).unwrap()?.providerState).toBeNull();
     expect(store.getCoreNamedClaudeSessionAttempt(claudeAttempt(sessionId, requestId))?.state).toBe(
       "active",
     );
@@ -1811,17 +1686,23 @@ describe("SqliteTranscriptStore", () => {
     );
 
     expect(
-      getLatestCompleteNamedTranscript(store, { requestClient: "discord", sessionId })?.requestId,
+      store.getLatestCompleteNamedTranscript({ requestClient: "discord", sessionId }).unwrap()
+        ?.requestId,
     ).toBe("discord-marked");
     expect(
-      getLatestCompleteNamedTranscript(store, { requestClient: "github", sessionId })?.requestId,
+      store.getLatestCompleteNamedTranscript({ requestClient: "github", sessionId }).unwrap()
+        ?.requestId,
     ).toBe("github-marked");
-    expect(getLatestCompleteNamedTranscript(store, { requestClient: "web", sessionId })).toBeNull();
     expect(
-      getLatestCompleteNamedTranscript(store, {
-        requestClient: "discord",
-        sessionId: "sub:parent:named:unmarked-only",
-      }),
+      store.getLatestCompleteNamedTranscript({ requestClient: "web", sessionId }).unwrap(),
+    ).toBeNull();
+    expect(
+      store
+        .getLatestCompleteNamedTranscript({
+          requestClient: "discord",
+          sessionId: "sub:parent:named:unmarked-only",
+        })
+        .unwrap(),
     ).toBeNull();
   });
 
@@ -1898,32 +1779,38 @@ describe("SqliteTranscriptStore", () => {
   it("keeps the first admitted surface projection and its owned blob immutable", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();
-    const blob = putCoreOwnedBlob(store, {
-      blob: durableBlob("owned attachment", "owned-attachment"),
-      mediaType: "text/plain",
-      filename: "attachment.txt",
-    });
+    const blob = store
+      .putCoreOwnedBlob({
+        blob: durableBlob("owned attachment", "owned-attachment"),
+        mediaType: "text/plain",
+        filename: "attachment.txt",
+      })
+      .unwrap();
     const key = discordProjectionKey("guild:channel", "channel", "message-1");
-    const first = admitCoreSurfaceProjection(store, {
-      ...key,
-      canonicalMessages: [{ role: "user", content: "first text" }],
-      sourceFacts: {
-        author: { id: "author-1", name: "First Author" },
-        reactions: ["one"],
-        attachmentUrl: "https://first.invalid/attachment",
-      },
-      ownedBlobs: [blob],
-    });
-    const readmitted = admitCoreSurfaceProjection(store, {
-      ...key,
-      canonicalMessages: [{ role: "user", content: "edited text" }],
-      sourceFacts: {
-        author: { id: "author-2", name: "Edited Author" },
-        reactions: ["changed"],
-        attachmentUrl: "https://edited.invalid/attachment",
-      },
-      ownedBlobs: [],
-    });
+    const first = store
+      .admitCoreSurfaceProjection({
+        ...key,
+        canonicalMessages: [{ role: "user", content: "first text" }],
+        sourceFacts: {
+          author: { id: "author-1", name: "First Author" },
+          reactions: ["one"],
+          attachmentUrl: "https://first.invalid/attachment",
+        },
+        ownedBlobs: [blob],
+      })
+      .unwrap();
+    const readmitted = store
+      .admitCoreSurfaceProjection({
+        ...key,
+        canonicalMessages: [{ role: "user", content: "edited text" }],
+        sourceFacts: {
+          author: { id: "author-2", name: "Edited Author" },
+          reactions: ["changed"],
+          attachmentUrl: "https://edited.invalid/attachment",
+        },
+        ownedBlobs: [],
+      })
+      .unwrap();
 
     expect(readmitted).toEqual(first);
     expect(readmitted.canonicalMessages).toEqual([{ role: "user", content: "first text" }]);
@@ -1937,7 +1824,7 @@ describe("SqliteTranscriptStore", () => {
     ]);
     store.close();
 
-    expect(getCoreSurfaceProjection(temp.openStore(), key)).toEqual(first);
+    expect(temp.openStore().getCoreSurfaceProjection(key).unwrap()).toEqual(first);
   });
 
   it("rolls back projection admission when the inserted projection is not retained", async () => {
@@ -1980,27 +1867,33 @@ describe("SqliteTranscriptStore", () => {
   it("reports immutable orphan projections and prunes only an explicitly selected unowned blob", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();
-    const retainedBlob = putCoreOwnedBlob(store, {
-      blob: durableBlob("retained", "retained"),
-      mediaType: "text/plain",
-      filename: "retained.txt",
-    });
-    const orphanBlob = putCoreOwnedBlob(store, {
-      blob: durableBlob("orphan", "orphan"),
-      mediaType: "text/plain",
-      filename: "orphan.txt",
-    });
+    const retainedBlob = store
+      .putCoreOwnedBlob({
+        blob: durableBlob("retained", "retained"),
+        mediaType: "text/plain",
+        filename: "retained.txt",
+      })
+      .unwrap();
+    const orphanBlob = store
+      .putCoreOwnedBlob({
+        blob: durableBlob("orphan", "orphan"),
+        mediaType: "text/plain",
+        filename: "orphan.txt",
+      })
+      .unwrap();
     const projectionKey = discordProjectionKey("discord:retention", "retention", "first-seen");
-    admitCoreSurfaceProjection(store, {
-      ...projectionKey,
-      canonicalMessages: [{ role: "user", content: "first seen" }],
-      sourceFacts: {},
-      ownedBlobs: [retainedBlob],
-    });
+    store
+      .admitCoreSurfaceProjection({
+        ...projectionKey,
+        canonicalMessages: [{ role: "user", content: "first seen" }],
+        sourceFacts: {},
+        ownedBlobs: [retainedBlob],
+      })
+      .unwrap();
     store.close();
 
     const reopened = temp.openStore();
-    expect(getCoreSurfaceProjection(reopened, projectionKey)?.ownedBlobs).toEqual([
+    expect(reopened.getCoreSurfaceProjection(projectionKey).unwrap()?.ownedBlobs).toEqual([
       {
         ownerId: retainedBlob.ownerId,
         blob: retainedBlob.blob,
@@ -2077,11 +1970,13 @@ describe("SqliteTranscriptStore", () => {
     const { blobStore, blob } = uploaded;
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();
-    const owned = putCoreOwnedBlob(store, {
-      blob,
-      mediaType: "text/plain",
-      filename: "claimed.txt",
-    });
+    const owned = store
+      .putCoreOwnedBlob({
+        blob,
+        mediaType: "text/plain",
+        filename: "claimed.txt",
+      })
+      .unwrap();
     let releaseDeletion: (() => void) | undefined;
     const deletionReleased = new Promise<void>((resolve) => {
       releaseDeletion = resolve;
@@ -2141,11 +2036,13 @@ describe("SqliteTranscriptStore", () => {
     const { blobStore, blob } = uploaded;
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();
-    putCoreOwnedBlob(store, {
-      blob,
-      mediaType: "text/plain",
-      filename: "fenced.txt",
-    });
+    store
+      .putCoreOwnedBlob({
+        blob,
+        mediaType: "text/plain",
+        filename: "fenced.txt",
+      })
+      .unwrap();
     const firstMaintenanceNow = Date.now() + 10 * 60 * 1_000;
 
     expect(
@@ -2198,17 +2095,21 @@ describe("SqliteTranscriptStore", () => {
     await using temp = await temporaryTranscripts();
     const key = discordProjectionKey("surface", "session", "message");
     const first = temp.openStore();
-    const blob = putCoreOwnedBlob(first, {
-      blob: durableBlob("blob bytes", "corrupt-blob"),
-      mediaType: "text/plain",
-      filename: "blob.txt",
-    });
-    admitCoreSurfaceProjection(first, {
-      ...key,
-      canonicalMessages: [{ role: "user", content: "with blob" }],
-      sourceFacts: {},
-      ownedBlobs: [blob],
-    });
+    const blob = first
+      .putCoreOwnedBlob({
+        blob: durableBlob("blob bytes", "corrupt-blob"),
+        mediaType: "text/plain",
+        filename: "blob.txt",
+      })
+      .unwrap();
+    first
+      .admitCoreSurfaceProjection({
+        ...key,
+        canonicalMessages: [{ role: "user", content: "with blob" }],
+        sourceFacts: {},
+        ownedBlobs: [blob],
+      })
+      .unwrap();
     first.close();
 
     temp.runRaw("UPDATE core_owned_blobs SET blob_ref_json = ? WHERE owner_id = ?", [
@@ -2216,8 +2117,9 @@ describe("SqliteTranscriptStore", () => {
       blob.ownerId,
     ]);
     const corrupt = temp.openStore();
-    expect(() => getCoreSurfaceProjection(corrupt, key)).toThrow(CoreOwnedBlobIntegrityError);
-    expect(() => getCoreSurfaceProjection(corrupt, key)).toThrow("failed validation");
+    const corruptFailure = resultError(corrupt.getCoreSurfaceProjection(key));
+    expect(corruptFailure).toBeInstanceOf(CoreOwnedBlobIntegrityError);
+    expect(corruptFailure.message).toContain("failed validation");
     corrupt.close();
 
     const missing = temp.openStore();
@@ -2229,8 +2131,9 @@ describe("SqliteTranscriptStore", () => {
     remove.run("PRAGMA foreign_keys = OFF");
     remove.run("DELETE FROM core_owned_blobs WHERE owner_id = ?", [blob.ownerId]);
     remove.close();
-    expect(() => getCoreSurfaceProjection(missing, key)).toThrow(CoreOwnedBlobIntegrityError);
-    expect(() => getCoreSurfaceProjection(missing, key)).toThrow("references a missing blob");
+    const missingFailure = resultError(missing.getCoreSurfaceProjection(key));
+    expect(missingFailure).toBeInstanceOf(CoreOwnedBlobIntegrityError);
+    expect(missingFailure.message).toContain("references a missing blob");
   });
 
   it("rejects unresolved lineage messages at the persistence boundary", async () => {
@@ -2281,7 +2184,9 @@ describe("SqliteTranscriptStore", () => {
       _tag: "TranscriptTransactionConflict",
       reason: "lineage-invalid",
     });
-    expect(getCorePrimaryLineageManifest(store, { requestId: "stored-lineage-owner" })).toBeNull();
+    expect(
+      store.getCorePrimaryLineageManifest({ requestId: "stored-lineage-owner" }).unwrap(),
+    ).toBeNull();
   });
 
   it("roundtrips aligned manifests and exposes exact request atom metadata", async () => {
@@ -2323,10 +2228,10 @@ describe("SqliteTranscriptStore", () => {
     saveTranscript(store, "source", "session", sourceMessages, {
       providerState: { lastFamily: "claude-code", containsCrossFamilyTurns: true },
     });
-    const metadata = getCoreRequestAtomMetadata(store, { requestId: "source" });
+    const metadata = store.getCoreRequestAtomMetadata({ requestId: "source" }).unwrap();
     expect(metadata).toEqual({
       requestId: "source",
-      transcriptDigest: hashCanonicalStoredMessagesV2(sourceMessages).hash,
+      transcriptDigest: hashCanonicalStoredMessagesV2(sourceMessages).unwrap().hash,
       providerFamily: "claude-code",
       containsCrossFamilyTurns: true,
     });
@@ -2336,19 +2241,23 @@ describe("SqliteTranscriptStore", () => {
       ...sessionScope,
       messageId: "source-output",
     } as const;
-    admitCoreSurfaceProjection(store, {
-      ...requestAlias,
-      projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
-      canonicalMessages: [{ role: "assistant", content: "surface output" }],
-      sourceFacts: {},
-      ownedBlobs: [],
-    });
+    store
+      .admitCoreSurfaceProjection({
+        ...requestAlias,
+        projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
+        canonicalMessages: [{ role: "assistant", content: "surface output" }],
+        sourceFacts: {},
+        ownedBlobs: [],
+      })
+      .unwrap();
     linkDiscordOutputs(store, "source", "session", "source-output");
     const manifest = manifestFor([atom], sourceMessages, [requestAlias]);
     saveTranscript(store, "destination", "session", sourceMessages, {
       corePrimaryLineage: manifest,
     });
-    const storedManifest = getCorePrimaryLineageManifest(store, { requestId: "destination" });
+    const storedManifest = store
+      .getCorePrimaryLineageManifest({ requestId: "destination" })
+      .unwrap();
     expect(storedManifest).toEqual(manifest);
     const storedCanonicalMessages: StoredMessageV1[] =
       storedManifest?.segments.flatMap((segment) => segment.canonicalMessages) ?? [];
@@ -2368,18 +2277,22 @@ describe("SqliteTranscriptStore", () => {
       },
     ] satisfies StoredMessageV1[];
     expect(
-      validateCorePrimaryLineageReferences(store, {
-        manifest: manifestFor([atom], transformedMetadataMessages, [requestAlias]),
-        ...sessionScope,
-      }),
+      store
+        .validateCorePrimaryLineageReferences({
+          manifest: manifestFor([atom], transformedMetadataMessages, [requestAlias]),
+          ...sessionScope,
+        })
+        .unwrap(),
     ).toBeNull();
     const differentResourceMessages = structuredClone(transformedMetadataMessages);
     differentResourceMessages[0]!.content[0]!.uri = `resource://r1_${"62".repeat(16)}`;
     expect(
-      validateCorePrimaryLineageReferences(store, {
-        manifest: manifestFor([atom], differentResourceMessages, [requestAlias]),
-        ...sessionScope,
-      }),
+      store
+        .validateCorePrimaryLineageReferences({
+          manifest: manifestFor([atom], differentResourceMessages, [requestAlias]),
+          ...sessionScope,
+        })
+        .unwrap(),
     ).toBe("transformed-request-lineage");
     const constrained = temp.openRaw();
     constrained.run("PRAGMA foreign_keys = ON");
@@ -2424,7 +2337,7 @@ describe("SqliteTranscriptStore", () => {
         }),
       ).message,
     ).toContain("stale-request-lineage");
-    expect(getRequestTranscript(store, { requestId: "wrong-scope" })).toBeNull();
+    expect(store.getRequestTranscript({ requestId: "wrong-scope" }).unwrap()).toBeNull();
 
     const ordinaryMessages = [
       { role: "assistant", content: "not a checkpoint" },
@@ -2435,7 +2348,7 @@ describe("SqliteTranscriptStore", () => {
         saveTranscript(store, "invalid-checkpoint-owner", "session", ordinaryMessages, {
           corePrimaryLineage: buildCoreLineageManifestV2([
             checkpointSegment("ordinary", ordinaryMessages),
-          ]),
+          ]).unwrap(),
         }),
       ).message,
     ).toContain("stale-checkpoint-lineage");
@@ -2445,7 +2358,7 @@ describe("SqliteTranscriptStore", () => {
     });
     const checkpointManifest = buildCoreLineageManifestV2([
       checkpointSegment("unlinked-checkpoint", ordinaryMessages),
-    ]);
+    ]).unwrap();
     expect(
       resultError(
         saveTranscript(store, "unlinked-checkpoint-owner", "session", ordinaryMessages, {
@@ -2473,21 +2386,27 @@ describe("SqliteTranscriptStore", () => {
       contextMeta: compactionMeta,
     });
     linkDiscordOutputs(store, "checkpoint", "session", "checkpoint-output");
-    const blob = putCoreOwnedBlob(store, {
-      blob: durableBlob("retained", "lineage-retained"),
-      mediaType: "text/plain",
-      filename: "retained.txt",
-    });
+    const blob = store
+      .putCoreOwnedBlob({
+        blob: durableBlob("retained", "lineage-retained"),
+        mediaType: "text/plain",
+        filename: "retained.txt",
+      })
+      .unwrap();
     const projectionKey = discordProjectionKey("discord:session", "session", "surface-message");
-    admitCoreSurfaceProjection(store, {
-      ...projectionKey,
-      canonicalMessages: [{ role: "user", content: "surface" }],
-      sourceFacts: {
-        segmentMessageIds: ["surface-message"],
-        segmentDigest: hashCanonicalStoredMessagesV2([{ role: "user", content: "surface" }]).hash,
-      },
-      ownedBlobs: [blob],
-    });
+    store
+      .admitCoreSurfaceProjection({
+        ...projectionKey,
+        canonicalMessages: [{ role: "user", content: "surface" }],
+        sourceFacts: {
+          segmentMessageIds: ["surface-message"],
+          segmentDigest: hashCanonicalStoredMessagesV2([
+            { role: "user", content: "surface" },
+          ]).unwrap().hash,
+        },
+        ownedBlobs: [blob],
+      })
+      .unwrap();
     const destinationMessages = [
       ...checkpointMessages,
       { role: "user", content: "surface" },
@@ -2503,36 +2422,43 @@ describe("SqliteTranscriptStore", () => {
     const manifest = buildCoreLineageManifestV2([
       checkpoint,
       { atoms: surfaceAtoms, canonicalMessages: [{ role: "user", content: "surface" }] },
-    ]);
-    admitCoreSurfaceProjection(store, {
-      ...projectionKey,
-      messageId: "kept",
-      canonicalMessages: [{ role: "user", content: "kept" }],
-      sourceFacts: {
-        segmentMessageIds: ["kept", "deleted"],
-        segmentDigest: hashCanonicalStoredMessagesV2([{ role: "user", content: "kept\n\ndeleted" }])
-          .hash,
-      },
-      ownedBlobs: [],
-    });
-    admitCoreSurfaceProjection(store, {
-      ...projectionKey,
-      messageId: "missing-digest",
-      canonicalMessages: [{ role: "user", content: "same" }],
-      sourceFacts: { segmentMessageIds: ["missing-digest"] },
-      ownedBlobs: [],
-    });
+    ]).unwrap();
+    store
+      .admitCoreSurfaceProjection({
+        ...projectionKey,
+        messageId: "kept",
+        canonicalMessages: [{ role: "user", content: "kept" }],
+        sourceFacts: {
+          segmentMessageIds: ["kept", "deleted"],
+          segmentDigest: hashCanonicalStoredMessagesV2([
+            { role: "user", content: "kept\n\ndeleted" },
+          ]).unwrap().hash,
+        },
+        ownedBlobs: [],
+      })
+      .unwrap();
+    store
+      .admitCoreSurfaceProjection({
+        ...projectionKey,
+        messageId: "missing-digest",
+        canonicalMessages: [{ role: "user", content: "same" }],
+        sourceFacts: { segmentMessageIds: ["missing-digest"] },
+        ownedBlobs: [],
+      })
+      .unwrap();
     const validateSurface = (messageId: string, content: string) =>
-      validateCorePrimaryLineageReferences(store, {
-        manifest: buildCoreLineageManifestV2([
-          {
-            atoms: [{ ...surfaceAtoms[0]!, messageId }],
-            canonicalMessages: [{ role: "user", content }],
-          },
-          checkpoint,
-        ]),
-        ...sessionScope,
-      });
+      store
+        .validateCorePrimaryLineageReferences({
+          manifest: buildCoreLineageManifestV2([
+            {
+              atoms: [{ ...surfaceAtoms[0]!, messageId }],
+              canonicalMessages: [{ role: "user", content }],
+            },
+            checkpoint,
+          ]).unwrap(),
+          ...sessionScope,
+        })
+        .unwrap();
     expect(validateSurface("kept", "kept")).toBe("regrouped-surface-lineage");
     expect(validateSurface("kept", "edited")).toBe("transformed-surface-lineage");
     expect(validateSurface("surface-message", "edited")).toBe("transformed-surface-lineage");
@@ -2541,18 +2467,24 @@ describe("SqliteTranscriptStore", () => {
       corePrimaryLineage: manifest,
     });
 
-    expect(unlinkSurfaceMessage(store, discordRef("session", "checkpoint-output"))).toEqual({
-      requestId: "checkpoint",
-      checkpointDeleted: false,
-    });
+    expect(store.unlinkSurfaceMessage(discordRef("session", "checkpoint-output")).unwrap()).toEqual(
+      {
+        requestId: "checkpoint",
+        checkpointDeleted: false,
+      },
+    );
     expect(
-      validateCorePrimaryLineageReferences(store, {
-        manifest,
-        ...sessionScope,
-      }),
+      store
+        .validateCorePrimaryLineageReferences({
+          manifest,
+          ...sessionScope,
+        })
+        .unwrap(),
     ).toBe("stale-checkpoint-lineage");
     expect(validateSurface("kept", "kept")).toBe("stale-checkpoint-lineage");
-    expect(deleteUnlinkedCheckpointCandidate(store, { requestId: "checkpoint" })).toBe(false);
+    expect(store.deleteUnlinkedCheckpointCandidate({ requestId: "checkpoint" }).unwrap()).toBe(
+      false,
+    );
     const constrained = temp.openRaw();
     constrained.run("PRAGMA foreign_keys = ON");
     expect(() =>
@@ -2566,7 +2498,9 @@ describe("SqliteTranscriptStore", () => {
     ).toThrow();
 
     constrained.run("DELETE FROM request_transcripts WHERE request_id = 'destination'");
-    expect(deleteUnlinkedCheckpointCandidate(store, { requestId: "checkpoint" })).toBe(true);
+    expect(store.deleteUnlinkedCheckpointCandidate({ requestId: "checkpoint" }).unwrap()).toBe(
+      true,
+    );
     constrained.run("DELETE FROM core_surface_projections WHERE message_id = 'surface-message'");
     constrained.run("DELETE FROM core_owned_blobs WHERE owner_id = ?", [blob.ownerId]);
     expect(constrained.query("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -2579,7 +2513,7 @@ describe("SqliteTranscriptStore", () => {
     const inputMessages = [{ role: "user", content: "first" }] satisfies StoredMessageV1[];
     const manifest = buildCoreLineageManifestV2([
       syntheticManifestSegment(inputMessages, "stage7-test"),
-    ]);
+    ]).unwrap();
     const { candidateSessionId, head, publication } = preparePrimaryPublication(store, {
       sessionId,
       requestId: "primary-1",
@@ -2588,20 +2522,24 @@ describe("SqliteTranscriptStore", () => {
     });
     store.publishCorePrimaryClaudeSuccess(publication);
     expect(store.listSurfaceMessagesForRequest({ requestId: "primary-1" })).toEqual([]);
-    expect(promotePrimaryBinding(store, claudeAttempt(sessionId, "primary-1"))).toBe(true);
-    expect(getPrimaryBinding(store, claudeOwner(sessionId))).toMatchObject({
-      claudeSessionId: candidateSessionId,
-      lineageVersion: 2,
-      atomCount: head.atomCount,
-      prefixDigest: head.prefixDigest,
-      canonicalMessageCount: 2,
-      revision: 1,
-    });
-    expect(getRequestTranscript(store, { requestId: "primary-1" })?.providerState).toEqual(
+    expect(
+      store.promoteCorePrimaryClaudeSessionBinding(claudeAttempt(sessionId, "primary-1")).unwrap(),
+    ).toBe(true);
+    expect(store.getCorePrimaryClaudeSessionBinding(claudeOwner(sessionId)).unwrap()).toMatchObject(
+      {
+        claudeSessionId: candidateSessionId,
+        lineageVersion: 2,
+        atomCount: head.atomCount,
+        prefixDigest: head.prefixDigest,
+        canonicalMessageCount: 2,
+        revision: 1,
+      },
+    );
+    expect(store.getRequestTranscript({ requestId: "primary-1" }).unwrap()?.providerState).toEqual(
       claudeProviderState,
     );
 
-    const clean = getPrimaryBinding(store, claudeOwner(sessionId));
+    const clean = store.getCorePrimaryClaudeSessionBinding(claudeOwner(sessionId)).unwrap();
     if (!clean) throw new Error("clean binding missing");
     const reservePublished = (requestId: string) => {
       const { publication } = preparePrimaryPublication(store, {
@@ -2618,13 +2556,21 @@ describe("SqliteTranscriptStore", () => {
     };
     reservePublished("primary-winner");
     reservePublished("primary-stale");
-    expect(promotePrimaryBinding(store, claudeAttempt(sessionId, "primary-winner"))).toBe(true);
-    expect(promotePrimaryBinding(store, claudeAttempt(sessionId, "primary-stale"))).toBe(false);
+    expect(
+      store
+        .promoteCorePrimaryClaudeSessionBinding(claudeAttempt(sessionId, "primary-winner"))
+        .unwrap(),
+    ).toBe(true);
+    expect(
+      store
+        .promoteCorePrimaryClaudeSessionBinding(claudeAttempt(sessionId, "primary-stale"))
+        .unwrap(),
+    ).toBe(false);
     expect(
       store.getCorePrimaryClaudeSessionAttempt(claudeAttempt(sessionId, "primary-stale"))?.state,
     ).toBe("failed");
 
-    const current = getPrimaryBinding(store, claudeOwner(sessionId));
+    const current = store.getCorePrimaryClaudeSessionBinding(claudeOwner(sessionId)).unwrap();
     expect(current?.terminalRequestId).toBe("primary-winner");
     temp.runRaw(
       "UPDATE core_primary_lineage_manifests SET manifest_json = 'corrupt' WHERE request_id = ?",
@@ -2647,10 +2593,10 @@ describe("SqliteTranscriptStore", () => {
     const inputMessages = [{ role: "user", content: "recover" }] satisfies StoredMessageV1[];
     const manifest = buildCoreLineageManifestV2([
       syntheticManifestSegment(inputMessages, "recovery"),
-    ]);
+    ]).unwrap();
     const first = temp.openStore();
     const publishPending = (requestId: string, expectedBindingRevision: number | null) => {
-      const binding = getPrimaryBinding(first, claudeOwner(sessionId));
+      const binding = first.getCorePrimaryClaudeSessionBinding(claudeOwner(sessionId)).unwrap();
       const { candidateSessionId, publication } = preparePrimaryPublication(first, {
         sessionId,
         requestId,
@@ -2662,22 +2608,26 @@ describe("SqliteTranscriptStore", () => {
       return candidateSessionId;
     };
     const recoveredCandidate = publishPending("recover-pending", null);
-    reservePrimaryAttempt(first, claudeReservation("crashed-owner", "crashed"));
+    first
+      .reserveCorePrimaryClaudeSessionAttempt(claudeReservation("crashed-owner", "crashed"))
+      .unwrap();
     first.close();
 
     const recovered = temp.openStore();
-    expect(getPrimaryBinding(recovered, claudeOwner(sessionId))?.claudeSessionId).toBe(
-      recoveredCandidate,
-    );
-    expect(getPrimaryBinding(recovered, claudeOwner(sessionId))?.revision).toBe(1);
+    expect(
+      recovered.getCorePrimaryClaudeSessionBinding(claudeOwner(sessionId)).unwrap()
+        ?.claudeSessionId,
+    ).toBe(recoveredCandidate);
+    expect(
+      recovered.getCorePrimaryClaudeSessionBinding(claudeOwner(sessionId)).unwrap()?.revision,
+    ).toBe(1);
     expect(
       recovered.getCorePrimaryClaudeSessionAttempt(claudeAttempt("crashed-owner", "crashed"))
         ?.state,
     ).toBe("uncertain");
-    const recoveredAttempt = reservePrimaryAttempt(
-      recovered,
-      claudeReservation("crashed-owner", "crashed"),
-    );
+    const recoveredAttempt = recovered
+      .reserveCorePrimaryClaudeSessionAttempt(claudeReservation("crashed-owner", "crashed"))
+      .unwrap();
     expect(recoveredAttempt.attemptIndex).toBe(2);
     expect(recoveredAttempt.state).toBe("active");
     expect(
@@ -2691,28 +2641,37 @@ describe("SqliteTranscriptStore", () => {
     const sessionId = "primary-recovery-parity";
     const requestId = "recovered-request";
     const first = temp.openStore();
-    reservePrimaryAttempt(first, claudeReservation(sessionId, requestId, 0));
-    recordPrimaryAttemptOutcome(first, {
-      ...claudeAttempt(sessionId, requestId, 0),
-      state: "failed",
-    });
-    reservePrimaryAttempt(first, claudeReservation(sessionId, requestId, 1));
+    first
+      .reserveCorePrimaryClaudeSessionAttempt(claudeReservation(sessionId, requestId, 0))
+      .unwrap();
+    first
+      .recordCorePrimaryClaudeSessionAttemptOutcome({
+        ...claudeAttempt(sessionId, requestId, 0),
+        state: "failed",
+      })
+      .unwrap();
+    first
+      .reserveCorePrimaryClaudeSessionAttempt(claudeReservation(sessionId, requestId, 1))
+      .unwrap();
     first.close();
 
     const recovered = temp.openStore();
     expect(
       recovered.getCorePrimaryClaudeSessionAttempt(claudeAttempt(sessionId, requestId, 1))?.state,
     ).toBe("uncertain");
-    const fork = reservePrimaryAttempt(recovered, claudeReservation(sessionId, requestId, 0));
+    const fork = recovered
+      .reserveCorePrimaryClaudeSessionAttempt(claudeReservation(sessionId, requestId, 0))
+      .unwrap();
     expect(fork.attemptIndex).toBe(2);
-    recordPrimaryAttemptOutcome(recovered, {
-      ...claudeAttempt(sessionId, requestId, fork.attemptIndex),
-      state: "failed",
-    });
-    const freshFallback = reservePrimaryAttempt(
-      recovered,
-      claudeReservation(sessionId, requestId, 1),
-    );
+    recovered
+      .recordCorePrimaryClaudeSessionAttemptOutcome({
+        ...claudeAttempt(sessionId, requestId, fork.attemptIndex),
+        state: "failed",
+      })
+      .unwrap();
+    const freshFallback = recovered
+      .reserveCorePrimaryClaudeSessionAttempt(claudeReservation(sessionId, requestId, 1))
+      .unwrap();
     expect(freshFallback.attemptIndex).toBe(3);
     expect(
       recovered.getCorePrimaryClaudeSessionAttempt(claudeAttempt(sessionId, requestId, 1))?.state,
@@ -2724,7 +2683,7 @@ describe("SqliteTranscriptStore", () => {
     const requestId = "primary-recovery-panic";
     const sessionId = "primary-recovery-session";
     const inputMessages = [{ role: "user", content: "recover" }] satisfies StoredMessageV1[];
-    const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(inputMessages)]);
+    const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(inputMessages)]).unwrap();
     const first = temp.openStore();
     const { publication } = preparePrimaryPublication(first, {
       sessionId,
@@ -2755,7 +2714,7 @@ describe("SqliteTranscriptStore", () => {
     const seeded = seedPrimaryBinding(first, "recovery-base", sessionId);
     const requestId = "recovery-pending";
     const inputMessages = [{ role: "user", content: "pending" }] satisfies StoredMessageV1[];
-    const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(inputMessages)]);
+    const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(inputMessages)]).unwrap();
     const { publication } = preparePrimaryPublication(first, {
       sessionId,
       requestId,
@@ -2804,7 +2763,7 @@ describe("SqliteTranscriptStore", () => {
     const store = temp.openStore();
     const sessionId = "primary-atomic";
     const inputMessages = [{ role: "user", content: "atomic" }] satisfies StoredMessageV1[];
-    const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(inputMessages)]);
+    const manifest = buildCoreLineageManifestV2([syntheticManifestSegment(inputMessages)]).unwrap();
     const { publication: publicationInput } = preparePrimaryPublication(store, {
       sessionId,
       requestId: "atomic-primary",
@@ -2820,8 +2779,10 @@ describe("SqliteTranscriptStore", () => {
       _tag: "TranscriptStoreSqliteDriverFailure",
       code: "SQLITE_CONSTRAINT_TRIGGER",
     });
-    expect(getRequestTranscript(store, { requestId: "atomic-primary" })?.providerState).toBeNull();
-    expect(getPrimaryBinding(store, claudeOwner(sessionId))).toBeNull();
+    expect(
+      store.getRequestTranscript({ requestId: "atomic-primary" }).unwrap()?.providerState,
+    ).toBeNull();
+    expect(store.getCorePrimaryClaudeSessionBinding(claudeOwner(sessionId)).unwrap()).toBeNull();
 
     temp.runRaw(`
       DROP TRIGGER reject_core_primary_success;
@@ -2836,22 +2797,36 @@ describe("SqliteTranscriptStore", () => {
     expect(resultError(store.publishCorePrimaryClaudeSuccess(publicationInput)).message).toContain(
       "lost its active attempt fence",
     );
-    expect(getRequestTranscript(store, { requestId: "atomic-primary" })?.providerState).toBeNull();
+    expect(
+      store.getRequestTranscript({ requestId: "atomic-primary" }).unwrap()?.providerState,
+    ).toBeNull();
     expect(
       store.getCorePrimaryClaudeSessionAttempt(claudeAttempt(sessionId, "atomic-primary"))?.state,
     ).toBe("active");
-    recordPrimaryAttemptOutcome(store, {
-      ...claudeAttempt(sessionId, "atomic-primary"),
-      state: "failed",
-    });
-    reservePrimaryAttempt(store, claudeReservation(sessionId, "bounded-primary-active"));
+    store
+      .recordCorePrimaryClaudeSessionAttemptOutcome({
+        ...claudeAttempt(sessionId, "atomic-primary"),
+        state: "failed",
+      })
+      .unwrap();
+    store
+      .reserveCorePrimaryClaudeSessionAttempt(
+        claudeReservation(sessionId, "bounded-primary-active"),
+      )
+      .unwrap();
 
     for (let attemptIndex = 1; attemptIndex <= 40; attemptIndex += 1) {
-      reservePrimaryAttempt(store, claudeReservation(sessionId, "bounded-primary", attemptIndex));
-      recordPrimaryAttemptOutcome(store, {
-        ...claudeAttempt(sessionId, "bounded-primary", attemptIndex),
-        state: "failed",
-      });
+      store
+        .reserveCorePrimaryClaudeSessionAttempt(
+          claudeReservation(sessionId, "bounded-primary", attemptIndex),
+        )
+        .unwrap();
+      store
+        .recordCorePrimaryClaudeSessionAttemptOutcome({
+          ...claudeAttempt(sessionId, "bounded-primary", attemptIndex),
+          state: "failed",
+        })
+        .unwrap();
     }
     store.close();
     const retained = temp.openRaw();
@@ -2975,14 +2950,17 @@ describe("SqliteTranscriptStore", () => {
     const store = temp.openStore();
     const sessionId = "named-reserve-atomicity";
     for (let attemptIndex = 0; attemptIndex < 32; attemptIndex += 1) {
-      reserveNamedAttempt(
-        store,
-        claudeReservation(sessionId, `terminal-${attemptIndex}`, attemptIndex),
-      );
-      recordNamedAttemptOutcome(store, {
-        ...claudeAttempt(sessionId, `terminal-${attemptIndex}`, attemptIndex),
-        state: "failed",
-      });
+      store
+        .reserveCoreNamedClaudeSessionAttempt(
+          claudeReservation(sessionId, `terminal-${attemptIndex}`, attemptIndex),
+        )
+        .unwrap();
+      store
+        .recordCoreNamedClaudeSessionAttemptOutcome({
+          ...claudeAttempt(sessionId, `terminal-${attemptIndex}`, attemptIndex),
+          state: "failed",
+        })
+        .unwrap();
     }
 
     const mutation = temp.openRaw();

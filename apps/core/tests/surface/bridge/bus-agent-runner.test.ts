@@ -6,6 +6,7 @@ import {
 import { generatedMessageMetadata } from "@stanley2058/lilac-agent";
 import { describe, expect, it, jest } from "bun:test";
 import {
+  buildCoreLineageManifestV2,
   createLilacBus,
   EventPublishTransportFailed,
   lilacEventTypes,
@@ -79,7 +80,6 @@ import {
   parseWorkflowRequestHintFromRaw,
 } from "../../../src/surface/bridge/bus-agent-runner/raw";
 import {
-  buildCoreLineageManifestV2,
   level1TestToolset,
   level1TextStep,
   level1ToolCallStep,
@@ -596,7 +596,7 @@ describe("subagent model selection", () => {
         ],
         canonicalMessages: messages,
       },
-    ]);
+    ]).unwrap();
     const staleStore = {
       saveRequestTranscript() {
         return Result.ok(undefined);
@@ -672,7 +672,7 @@ describe("subagent model selection", () => {
         atoms: manifest.segments[0]!.atoms,
         canonicalMessages: transformedMessages,
       },
-    ]);
+    ]).unwrap();
     expect(
       validateCorePrimaryLineageAtRunnerIntake({
         requestClient: "discord",
@@ -727,7 +727,7 @@ describe("subagent model selection", () => {
         ],
         canonicalMessages: [{ role: "user", content: "hello" }],
       },
-    ]);
+    ]).unwrap();
     expect(
       shouldUsePersistentCoreClaudeRuntime({
         runProfile: "primary",
@@ -770,7 +770,7 @@ describe("subagent model selection", () => {
         },
         canonicalMessages: [{ role: "assistant", content: "request output" }],
       },
-    ]);
+    ]).unwrap();
     expect(
       resolveCorePrimaryTranscriptProviderState({
         targetFamily: "claude-code",
@@ -783,7 +783,7 @@ describe("subagent model selection", () => {
         atoms: [{ kind: "synthetic", source: "test", messageDigest: "22".repeat(32) }],
         canonicalMessages: [{ role: "assistant", content: "unknown provider" }],
       },
-    ]);
+    ]).unwrap();
     expect(
       resolveCorePrimaryTranscriptProviderState({
         targetFamily: "claude-code",
@@ -1573,7 +1573,7 @@ describe("selectPersistedTranscriptMessages", () => {
         ],
         canonicalMessages: messages,
       },
-    ]);
+    ]).unwrap();
 
     expect(corePrimaryLineageHasCompactionCheckpoint(lineage)).toBe(true);
     expect(

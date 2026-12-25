@@ -13,6 +13,7 @@ import path from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
+  buildCoreLineageManifestV2,
   createLilacBus,
   lilacEventTypes,
   outReqTopic,
@@ -66,9 +67,6 @@ import {
   TEST_BLOB_STORE,
   startBusAgentRunner,
   transcriptResultValue,
-  attemptMutationValue,
-  buildCoreLineageManifestV2,
-  getRequestTranscript,
   level1PhasedTextStep,
   level1TestToolset,
   level1TextAndToolCallStep,
@@ -1323,7 +1321,7 @@ describe("durable accepted runner recovery", () => {
     ] satisfies ModelMessage[];
     const recoveredLineage = buildCoreLineageManifestV2([
       admitPrimarySurface(store, sessionId, inputMessageId, recoveredMessages),
-    ]);
+    ]).unwrap();
     const accepted = acceptedRunnerDelivery({
       requestDeliveryId: crypto.randomUUID(),
       requestId: recoveredRequestId,
@@ -1362,7 +1360,7 @@ describe("durable accepted runner recovery", () => {
       await recoveredLifecycle.stop();
 
       expect(
-        getRequestTranscript(store, { requestId: recoveredRequestId })?.loadedCatalogIds,
+        store.getRequestTranscript({ requestId: recoveredRequestId }).unwrap()?.loadedCatalogIds,
       ).toEqual(["catalog-id"]);
 
       const descendantRequestId = "discord:tool-authority-recovery:descendant";
@@ -1459,7 +1457,7 @@ describe("durable accepted runner recovery", () => {
             ],
             canonicalMessages: keptMessages,
           },
-        ]),
+        ]).unwrap(),
         completedRequestId: priorRequestId,
         outputMessageId: "prior-output",
         currentMessageId: "current",
@@ -1523,7 +1521,7 @@ describe("durable accepted runner recovery", () => {
         await expect(lifecycle.terminal).resolves.toBe("resolved");
         expect(prompts).toHaveLength(1);
         expect(prompts[0]).toContain(priorAnswer);
-        expect(getRequestTranscript(store, { requestId })).toMatchObject({
+        expect(store.getRequestTranscript({ requestId }).unwrap()).toMatchObject({
           finalText: "answer",
           providerState: { lastFamily: "ai-sdk", containsCrossFamilyTurns: false },
           loadedCatalogIds: ["catalog-id"],
@@ -1901,9 +1899,9 @@ describe("durable accepted runner recovery", () => {
     const firstStore = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
     const lineage = buildCoreLineageManifestV2([
       admitPrimarySurface(firstStore, sessionId, "portable-input", portableMessages),
-    ]);
-    attemptMutationValue(
-      firstStore.reserveCorePrimaryClaudeSessionAttempt({
+    ]).unwrap();
+    firstStore
+      .reserveCorePrimaryClaudeSessionAttempt({
         providerId: "claude-code",
         requestClient: "discord",
         lilacSessionId: sessionId,
@@ -1914,8 +1912,8 @@ describe("durable accepted runner recovery", () => {
         candidateSessionId: crashedCandidateSessionId,
         sourceSessionId: null,
         expectedBindingRevision: null,
-      }),
-    );
+      })
+      .unwrap();
     firstStore.close();
 
     const store = new SqliteTranscriptStore(migratedTranscriptDb(dbPath));
@@ -2587,7 +2585,7 @@ describe("restart after a finished answer", () => {
     await expect(lifecycle.terminal).resolves.toBe("resolved");
     await harness.runner.waitForIdle();
     await replies.stop();
-    const saved = getRequestTranscript(transcripts, { requestId: input.requestId });
+    const saved = transcripts.getRequestTranscript({ requestId: input.requestId }).unwrap();
     transcripts.close();
     return {
       prompts,
