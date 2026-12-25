@@ -5,7 +5,6 @@ import {
   randomUUID,
   type DecipherGCM,
 } from "node:crypto";
-import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
@@ -935,19 +934,6 @@ export function createBlobBackedToolResultArtifactStore(
         params,
         createdAt,
         upload(encrypted.value, expiresAt, () => bytes),
-      );
-    },
-    async createFromFile(params) {
-      const stated = outcome(await captureFs("write-content", () => fs.stat(params.sourcePath)));
-      if (!stated.ok) return Result.err(stated.error);
-      const state = { bytes: 0 };
-      const source = encryptedStream(createReadStream(params.sourcePath), state, encryptionKey);
-      const createdAt = Date.now();
-      const expiresAt = Math.trunc(createdAt + params.ttlMs);
-      return createArtifact(
-        params,
-        createdAt,
-        upload(source, expiresAt, () => state.bytes),
       );
     },
     async createFromStream(params) {

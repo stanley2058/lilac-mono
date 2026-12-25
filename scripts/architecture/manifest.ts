@@ -5149,18 +5149,12 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         ? [
             BLOB_TOOL_RESULT_ARTIFACT_METADATA_CODEC.identity,
             BLOB_TOOL_RESULT_ARTIFACT_METADATA_CONSUMER.identity,
-            ...[
-              "init",
-              "create",
-              "createFromFile",
-              "createFromStream",
-              "read",
-              "readWindow",
-              "maintain",
-            ].map((method) => ({
-              module: "src/blob-tool-result-artifact-store.ts",
-              exportName: `createBlobBackedToolResultArtifactStore.${method}`,
-            })),
+            ...["init", "create", "createFromStream", "read", "readWindow", "maintain"].map(
+              (method) => ({
+                module: "src/blob-tool-result-artifact-store.ts",
+                exportName: `createBlobBackedToolResultArtifactStore.${method}`,
+              }),
+            ),
           ]
         : []),
       ...(root === "packages/utils"

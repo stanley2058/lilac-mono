@@ -31,10 +31,6 @@ export type CreateToolResultArtifactParams = CreateToolResultArtifactBaseParams 
   content: string;
 };
 
-export type CreateToolResultArtifactFileParams = CreateToolResultArtifactBaseParams & {
-  sourcePath: string;
-};
-
 export type CreateToolResultArtifactStreamParams = CreateToolResultArtifactBaseParams & {
   source: Readable;
 };
@@ -211,9 +207,6 @@ export type ToolResultArtifactStore = {
   init(): Promise<ResultType<void, ToolResultArtifactError>>;
   create(
     params: CreateToolResultArtifactParams,
-  ): Promise<ResultType<CreatedToolResultArtifact, ToolResultArtifactError>>;
-  createFromFile(
-    params: CreateToolResultArtifactFileParams,
   ): Promise<ResultType<CreatedToolResultArtifact, ToolResultArtifactError>>;
   createFromStream(
     params: CreateToolResultArtifactStreamParams,

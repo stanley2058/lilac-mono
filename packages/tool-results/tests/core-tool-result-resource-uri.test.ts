@@ -20,8 +20,6 @@ describe("Core transient resource URI adapter", () => {
   it("emits t1 URIs for every creation path and reads their legacy form", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-tool-result-uri-"));
     try {
-      const sourcePath = path.join(root, "source.txt");
-      await fs.writeFile(sourcePath, "from file");
       const store = createToolResultArtifactStore(
         path.join(root, "artifacts"),
         await getTestBlobStore(),
@@ -36,7 +34,6 @@ describe("Core transient resource URI adapter", () => {
       };
       const created = [
         value(await store.create({ ...base, toolCallId: "text", content: "from text" })),
-        value(await store.createFromFile({ ...base, toolCallId: "file", sourcePath })),
         value(
           await store.createFromStream({
             ...base,

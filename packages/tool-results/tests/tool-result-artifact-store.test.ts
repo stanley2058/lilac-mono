@@ -22,7 +22,6 @@ describe("tool result artifact adapters", () => {
       rootDir: "unused",
       init: async () => Result.ok(undefined),
       create: unavailable,
-      createFromFile: unavailable,
       createFromStream: unavailable,
       read: unavailable,
       readWindow: unavailable,

@@ -59,8 +59,6 @@ function adaptCoreToolResultArtifactStore(
     endSteps: (requestId) => store.endSteps(requestId),
     init: () => store.init(),
     create: async (params) => (await store.create(params)).map(projectCreatedArtifact),
-    createFromFile: async (params) =>
-      (await store.createFromFile(params)).map(projectCreatedArtifact),
     createFromStream: async (params) =>
       (await store.createFromStream(params)).map(projectCreatedArtifact),
     read: (uri, scopeId, options) => store.read(legacyToolResultUri(uri), scopeId, options),
