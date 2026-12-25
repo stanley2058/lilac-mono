@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { describe, expect, test } from "bun:test";
-import { Panic, Result, type Result as ResultType } from "better-result";
+import { Panic, Result } from "better-result";
 
 import {
   BlobAdapterFailure,
@@ -29,24 +29,7 @@ import {
 import type { BlobSink } from "../src/backend";
 import { MemoryBlobBackend } from "../src/memory-backend";
 import { SupervisedBlobStore, createVerifiedRead } from "../src/store";
-
-function success<T, E>(result: ResultType<T, E>): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
-function failure<T, E>(result: ResultType<T, E>): E {
-  return result.match({
-    ok: () => {
-      throw new Error("Expected an error Result");
-    },
-    err: (error) => error,
-  });
-}
+import { controlledStream, failure, success } from "./helpers/results";
 
 function adapterFailure(operation: string): BlobAdapterFailure {
   return new BlobAdapterFailure({
@@ -131,24 +114,6 @@ class ControlledMemoryBackend extends MemoryBlobBackend {
         this.failSinkAbort ? Result.err(adapterFailure("sink abort")) : sink.abort(),
     }));
   }
-}
-
-function controlledStream(): {
-  readonly stream: ReadableStream<Uint8Array>;
-  readonly enqueue: (value: Uint8Array) => void;
-  readonly close: () => void;
-} {
-  let sourceController: ReadableStreamDefaultController<Uint8Array> | undefined;
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      sourceController = controller;
-    },
-  });
-  return {
-    stream,
-    enqueue: (value) => sourceController?.enqueue(value),
-    close: () => sourceController?.close(),
-  };
 }
 
 async function memoryStore(): Promise<BlobStore> {

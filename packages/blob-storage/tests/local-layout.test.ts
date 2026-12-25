@@ -14,7 +14,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { expect, spyOn, test } from "bun:test";
-import type { Result } from "better-result";
 
 import {
   BlobAdapterLayoutInvalid,
@@ -23,24 +22,7 @@ import {
   preflightLocalBlobStore,
 } from "../src";
 import { LocalBlobBackend } from "../src/local-backend";
-
-function success<T, E>(result: Result<T, E>): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
-function failure<T, E>(result: Result<T, E>): E {
-  return result.match({
-    ok: () => {
-      throw new Error("Expected an error Result");
-    },
-    err: (error) => error,
-  });
-}
+import { failure, success } from "./helpers/results";
 
 test("local factory rejects relative roots and unmarked nonempty roots", async () => {
   expect(failure(await createLocalBlobStore({ root: "relative" }))).toBeInstanceOf(

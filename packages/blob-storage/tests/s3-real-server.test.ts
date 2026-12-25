@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { expect, test } from "bun:test";
-import type { Result } from "better-result";
 
 import {
   BlobAdapterFailure,
@@ -13,24 +12,7 @@ import {
   materializeBlobRead,
 } from "../src";
 import { S3BlobBackend } from "../src/s3-backend";
-
-function success<T, E>(result: Result<T, E>): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
-function failure<T, E>(result: Result<T, E>): E {
-  return result.match({
-    ok: () => {
-      throw new Error("Expected an error Result");
-    },
-    err: (error) => error,
-  });
-}
+import { failure, success } from "./helpers/results";
 
 const realS3Endpoint = Bun.env.LILAC_BLOB_S3_TEST_ENDPOINT;
 const realS3Bucket = Bun.env.LILAC_BLOB_S3_TEST_BUCKET;

@@ -1,28 +1,10 @@
 import { expect, test } from "bun:test";
-import type { Result } from "better-result";
 
 import { BlobObjectAbsent } from "../src/errors";
 import { S3BlobBackend } from "../src/s3-backend";
 import { SupervisedBlobStore } from "../src/store";
 import { FakeS3Client } from "./helpers/fake-s3-client";
-
-function success<T, E>(result: Result<T, E>): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
-function failure<T, E>(result: Result<T, E>): E {
-  return result.match({
-    ok: () => {
-      throw new Error("Expected failure");
-    },
-    err: (error) => error,
-  });
-}
+import { failure, success } from "./helpers/results";
 
 function backend(
   client: FakeS3Client,

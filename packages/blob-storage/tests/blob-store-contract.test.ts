@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { describe, expect, test } from "bun:test";
-import type { Result } from "better-result";
 
 import {
   BlobIntegrityFailure,
@@ -23,41 +22,7 @@ import {
 import { S3BlobBackend } from "../src/s3-backend";
 import { SupervisedBlobStore } from "../src/store";
 import { FakeS3Client } from "./helpers/fake-s3-client";
-
-function success<T, E>(result: Result<T, E>): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
-function failure<T, E>(result: Result<T, E>): E {
-  return result.match({
-    ok: () => {
-      throw new Error("Expected an error Result");
-    },
-    err: (error) => error,
-  });
-}
-
-function controlledStream(): {
-  readonly stream: ReadableStream<Uint8Array>;
-  readonly enqueue: (value: Uint8Array) => void;
-  readonly close: () => void;
-} {
-  let sourceController: ReadableStreamDefaultController<Uint8Array> | undefined;
-  return {
-    stream: new ReadableStream<Uint8Array>({
-      start(controller) {
-        sourceController = controller;
-      },
-    }),
-    enqueue: (value) => sourceController?.enqueue(value),
-    close: () => sourceController?.close(),
-  };
-}
+import { controlledStream, failure, success } from "./helpers/results";
 
 type ContractAdapter = {
   readonly name: string;

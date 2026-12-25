@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, expect, test } from "bun:test";
-import type { Result } from "better-result";
 
 import {
   reservationDecisionKey,
@@ -14,15 +13,7 @@ import {
 } from "../src/backend";
 import { LocalBlobBackend } from "../src/local-backend";
 import { MemoryBlobBackend } from "../src/memory-backend";
-
-function success<T, E>(result: Result<T, E>): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
+import { success } from "./helpers/results";
 
 const roots: string[] = [];
 
