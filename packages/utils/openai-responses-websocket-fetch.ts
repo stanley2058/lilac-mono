@@ -1,18 +1,22 @@
-import { createHash } from "node:crypto";
-
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
 import type { ResponsesTransportMode } from "./env";
-import { captureResultOutcome, isPanic, isRecord, settleSyncResult } from "./runtime-utils";
-
 import {
   connectOpenAIResponsesWebSocket,
   openAIResponsesWebSocketUrl,
   toOpenAIResponsesWebSocketHeaders,
 } from "./openai-responses-connection";
+import { createResponsesConnectionPool } from "./openai-responses-connection-pool";
+import {
+  isPreviousResponseNotFoundError,
+  ResponsesContinuation,
+  ResponsesTurn,
+  type ResponsesContinuationReason,
+} from "./openai-responses-continuation";
+import { captureResultOutcome, isPanic, isRecord, settleSyncResult } from "./runtime-utils";
+
 const WEBSOCKET_OPEN_STATE = 1;
-const CONTINUATION_CACHE_TTL_MS = 30 * 60 * 1000;
 const RESPONSES_WEBSOCKET_TIMEOUT_MS = 30_000;
 const TERMINAL_EVENT_TYPES = new Set(["response.completed", "response.incomplete", "error"]);
 
@@ -102,26 +106,9 @@ function captureResponsesFailure(cause: unknown): Error {
   );
 }
 
-type ResponsesContinuationCacheEntry = {
-  requestShapeHash: string;
-  prefixHash: string;
-  prefix: JsonValue[];
-  responseId: string | null;
-  turnState: string | null;
-  turnStateMatch: "prefix" | "exact";
-  createdAt: number;
-  lastUsedAt: number;
-};
-
 type ResponsesOptimizationReason =
+  | ResponsesContinuationReason
   | "transport_not_websocket"
-  | "no_continuation_state"
-  | "existing_previous_response_id"
-  | "missing_input"
-  | "request_shape_changed"
-  | "unreplayable_output_items"
-  | "not_prefix_extension"
-  | "incremental_replay"
   | "stale_previous_response_id_retry";
 
 export type ResponsesTransportSelectionDetails = {
@@ -132,43 +119,35 @@ export type ResponsesTransportSelectionDetails = {
   optimizationReason: ResponsesOptimizationReason;
 };
 
-type IncrementalPayloadResult = {
-  payload: ResponsesRequestBody;
-  optimizationEnabled: boolean;
-  optimizationReason: ResponsesOptimizationReason;
-  turnState: string | null;
-};
-
 export function createOpenAIResponsesWebSocketFetch(
   options: CreateOpenAIResponsesWebSocketFetchOptions,
 ): OpenAIResponsesWebSocketFetch {
   const fetchFn = options.fetch ?? globalThis.fetch;
-  const idleTimeoutMs = options.idleTimeoutMs ?? RESPONSES_WEBSOCKET_TIMEOUT_MS;
-
-  const sockets = new Set<WebSocket>();
-  const dedicatedConnects = new Set<AbortController>();
-  let ws: WebSocket | null = null;
-  let connecting: Promise<ResultType<WebSocket, Error>> | null = null;
-  let connectingAbortController: AbortController | null = null;
-  let connectingKey: string | null = null;
-  let reusableBusy = false;
-  let idleCloseTimer: ReturnType<typeof setTimeout> | null = null;
-  let connectionHeadersKey: string | null = null;
-  const reusableContinuationCache = new Map<string, ResponsesContinuationCacheEntry>();
+  const pool = createResponsesConnectionPool<WebSocket, Error>({
+    idleTimeoutMs: options.idleTimeoutMs ?? RESPONSES_WEBSOCKET_TIMEOUT_MS,
+    afterClose: "reopen",
+    openedAfterAbort: "lease",
+    closeReason: closedError(),
+    isOpen: (socket) => socket.readyState === WEBSOCKET_OPEN_STATE,
+    retire: closeSocket,
+    unavailable: closedError,
+  });
+  const newContinuation = () =>
+    new ResponsesContinuation<ResponsesRequestBody>({
+      reasonOrder: "cache-first",
+      conversations: "ignored",
+    });
+  const pooledContinuation = newContinuation();
 
   function reportAutoFallback(details: {
     reason: "websocket_connect_failed" | "websocket_message_too_big";
     requestUrl: URL;
-    error?: unknown;
+    errorMessage?: string;
   }): void {
-    if (options.mode !== "auto") return;
-    let errorMessage: string | undefined;
-    if (details.error instanceof Error) errorMessage = details.error.message;
-    else if (details.error !== undefined) errorMessage = String(details.error);
     options.onAutoFallback?.({
       reason: details.reason,
       requestUrl: details.requestUrl.toString(),
-      errorMessage,
+      errorMessage: details.errorMessage,
     });
   }
 
@@ -185,190 +164,6 @@ export function createOpenAIResponsesWebSocketFetch(
       optimizationEnabled: details.optimizationEnabled,
       optimizationReason: details.optimizationReason,
     });
-  }
-
-  function closeSocket(socket: WebSocket | null): void {
-    if (!socket) return;
-    sockets.delete(socket);
-    const outcome = settleSyncResult(() => socket.close());
-    if (outcome.kind === "panic") throw outcome.panic;
-  }
-
-  function clearIdleCloseTimer(): void {
-    if (!idleCloseTimer) return;
-    clearTimeout(idleCloseTimer);
-    idleCloseTimer = null;
-  }
-
-  function scheduleIdleClose(): void {
-    clearIdleCloseTimer();
-    if (!ws || ws.readyState !== WEBSOCKET_OPEN_STATE) return;
-
-    if (idleTimeoutMs <= 0) {
-      closeSocket(ws);
-      ws = null;
-      connectionHeadersKey = null;
-      invalidateReusableContinuationResponseIds();
-      return;
-    }
-
-    idleCloseTimer = setTimeout(() => {
-      if (!reusableBusy && ws?.readyState === WEBSOCKET_OPEN_STATE) {
-        closeSocket(ws);
-        ws = null;
-        connectionHeadersKey = null;
-        invalidateReusableContinuationResponseIds();
-      }
-      idleCloseTimer = null;
-    }, idleTimeoutMs);
-  }
-
-  function clearReusableContinuationState(): void {
-    reusableContinuationCache.clear();
-  }
-
-  function invalidateReusableContinuationResponseIds(): void {
-    for (const entry of reusableContinuationCache.values()) {
-      entry.responseId = null;
-    }
-  }
-
-  function pruneContinuationCache(now: number): void {
-    for (const [key, entry] of reusableContinuationCache) {
-      if (now - entry.createdAt > CONTINUATION_CACHE_TTL_MS) {
-        if (entry.turnState) {
-          entry.responseId = null;
-        } else {
-          reusableContinuationCache.delete(key);
-        }
-      }
-    }
-  }
-
-  function touchContinuationCacheEntry(key: string, entry: ResponsesContinuationCacheEntry): void {
-    reusableContinuationCache.delete(key);
-    reusableContinuationCache.set(key, entry);
-  }
-
-  function storeReusableContinuation(input: {
-    requestBody: ResponsesRequestBody;
-    requestUrl: URL;
-    responseId: string;
-    outputItems: readonly JsonObject[];
-    turnState: string | null;
-  }): void {
-    const entry = buildContinuationCacheEntry({ ...input, now: Date.now() });
-    clearReusableContinuationState();
-    if (!entry) return;
-
-    touchContinuationCacheEntry(continuationCacheKey(entry), entry);
-    pruneContinuationCache(entry.createdAt);
-  }
-
-  function storeReusableTurnStateRetry(
-    requestBody: ResponsesRequestBody,
-    turnState: string | null,
-  ): void {
-    if (!turnState) return;
-    const requestInput = asJsonArray(requestBody.input);
-    if (!requestInput) return;
-
-    const prefix = requestInput.map(cloneJsonValue);
-    const now = Date.now();
-    const entry: ResponsesContinuationCacheEntry = {
-      requestShapeHash: stableJsonHash(omitRequestInputFields(requestBody)),
-      prefixHash: stableJsonHash(prefix),
-      prefix,
-      responseId: null,
-      turnState,
-      turnStateMatch: "exact",
-      createdAt: now,
-      lastUsedAt: now,
-    };
-    clearReusableContinuationState();
-    touchContinuationCacheEntry(continuationCacheKey(entry), entry);
-  }
-
-  async function connectWebSocket(
-    socketUrl: string,
-    headers: Record<string, string>,
-    signal?: AbortSignal,
-  ): Promise<ResultType<WebSocket, Error>> {
-    const captured = await Result.tryPromise({
-      try: () => connectOpenAIResponsesWebSocket({ url: socketUrl, headers, signal }),
-      catch: captureResponsesFailure,
-    });
-    return captured.andThen((connected) => connected.mapError((failure) => failure.error));
-  }
-
-  function getConnectionKey(socketUrl: string, headers: Record<string, string>): string {
-    return `${socketUrl}|${JSON.stringify(
-      Object.entries(headers).sort(([a], [b]) => a.localeCompare(b)),
-    )}`;
-  }
-
-  function getConnection(
-    socketUrl: string,
-    headers: Record<string, string>,
-    signal?: AbortSignal,
-  ): Promise<ResultType<WebSocket, Error>> {
-    const key = getConnectionKey(socketUrl, headers);
-
-    if (ws?.readyState === WEBSOCKET_OPEN_STATE && connectionHeadersKey === key) {
-      return Promise.resolve(Result.ok(ws));
-    }
-
-    if (connecting && connectingKey === key) {
-      return connecting;
-    }
-
-    if (ws) {
-      closeSocket(ws);
-      ws = null;
-      connectionHeadersKey = null;
-      invalidateReusableContinuationResponseIds();
-    }
-
-    const connectionController = new AbortController();
-    const connectionSignal = signal
-      ? AbortSignal.any([signal, connectionController.signal])
-      : connectionController.signal;
-    connectingAbortController = connectionController;
-    connecting = (async () => {
-      const connected = captureResultOutcome(
-        await connectWebSocket(socketUrl, headers, connectionSignal),
-      );
-      let result: ResultType<WebSocket, Error>;
-      if (!connected.ok) {
-        result = Result.err(connected.error);
-      } else {
-        const socket = connected.value;
-        ws = socket;
-        connectionHeadersKey = key;
-        socket.addEventListener(
-          "close",
-          () => {
-            if (ws === socket) {
-              ws = null;
-              connectionHeadersKey = null;
-              invalidateReusableContinuationResponseIds();
-            }
-          },
-          { once: true },
-        );
-        result = Result.ok(socket);
-      }
-      connecting = null;
-      connectingKey = null;
-      if (connectingAbortController === connectionController) {
-        connectingAbortController = null;
-      }
-      return result;
-    })();
-
-    connectingKey = key;
-
-    return connecting;
   }
 
   async function websocketFetch(input: FetchInput, init?: FetchInit): Promise<Response> {
@@ -419,70 +214,41 @@ export function createOpenAIResponsesWebSocketFetch(
     const wsHeaders = toOpenAIResponsesWebSocketHeaders(getRequestHeaders(input, init));
     const socketUrl = options.url || openAIResponsesWebSocketUrl(requestUrl);
 
-    const useReusableConnection = !reusableBusy;
-    if (useReusableConnection) {
-      reusableBusy = true;
-      clearIdleCloseTimer();
-    }
-
-    const dedicatedController = new AbortController();
-    if (!useReusableConnection) dedicatedConnects.add(dedicatedController);
-    const dedicatedSignal = signal
-      ? AbortSignal.any([signal, dedicatedController.signal])
-      : dedicatedController.signal;
-    const connected = await (useReusableConnection
-      ? getConnection(socketUrl, wsHeaders, signal ?? undefined)
-      : connectWebSocket(socketUrl, wsHeaders, dedicatedSignal));
-    dedicatedConnects.delete(dedicatedController);
-    const connectOutcome = captureResultOutcome(connected);
-    if (!connectOutcome.ok) {
-      if (useReusableConnection) reusableBusy = false;
-      const connectionError = connectOutcome.error;
+    const acquired = await pool.acquire({
+      key: JSON.stringify([socketUrl, Object.entries(wsHeaders).sort()]),
+      signal: signal ?? undefined,
+      open: (openSignal) => connectWebSocket(socketUrl, wsHeaders, openSignal),
+    });
+    if (acquired.isErr()) {
       if (signal?.aborted) throw projectResponsesStreamError(signal.reason);
-      if (options.mode === "auto") {
-        reportAutoFallback({
-          reason: "websocket_connect_failed",
-          requestUrl,
-          error: connectionError,
-        });
-        reportTransportSelected({
-          requestUrl,
-          transport: "sse",
-          optimizationEnabled: false,
-          optimizationReason: "transport_not_websocket",
-        });
-        return forwardWithSseNormalization();
-      }
-      throw connectionError;
+      if (options.mode !== "auto") throw acquired.error;
+      reportAutoFallback({
+        reason: "websocket_connect_failed",
+        requestUrl,
+        errorMessage: acquired.error.message,
+      });
+      reportTransportSelected({
+        requestUrl,
+        transport: "sse",
+        optimizationEnabled: false,
+        optimizationReason: "transport_not_websocket",
+      });
+      return forwardWithSseNormalization();
     }
-    const connection = connectOutcome.value;
-    sockets.add(connection);
+    const lease = acquired.value;
+    const connection = lease.connection;
+    if (lease.pooled) pooledContinuation.useConnection(lease.connectionId);
     const { stream: _stream, ...requestBody } = parsedBody;
-    const fullRequestBody = cloneJsonObject(requestBody);
-    pruneContinuationCache(Date.now());
-    const payloadResult =
-      useReusableConnection && reusableContinuationCache.size > 0
-        ? buildIncrementalWebSocketPayload({
-            requestBody: fullRequestBody,
-            continuationCache: reusableContinuationCache,
-          })
-        : {
-            payload: cloneJsonObject(fullRequestBody),
-            optimizationEnabled: false,
-            optimizationReason: "no_continuation_state" as const,
-            turnState: null,
-          };
-    if (useReusableConnection) clearReusableContinuationState();
-    let websocketPayload = applyTurnStateToPayload(
-      payloadResult.payload,
+    const turn = new ResponsesTurn<ResponsesRequestBody>(
+      lease.pooled ? pooledContinuation : newContinuation(),
+      requestBody,
       options.turnStateHeaderName,
-      payloadResult.turnState,
     );
     reportTransportSelected({
       requestUrl,
       transport: "websocket",
-      optimizationEnabled: payloadResult.optimizationEnabled,
-      optimizationReason: payloadResult.optimizationReason,
+      optimizationEnabled: turn.prepared.optimizationEnabled,
+      optimizationReason: turn.prepared.optimizationReason,
     });
     const encoder = new TextEncoder();
 
@@ -499,33 +265,20 @@ export function createOpenAIResponsesWebSocketFetch(
           let responseId: string | null = null;
           let outputItems: JsonObject[] = [];
           let outputItemDrafts = new Map<string, JsonObject>();
-          let canPersistContinuation = true;
-          let responseTurnState = payloadResult.turnState;
-          let forwardedEventCount = 0;
           let pendingPreOutputEvents: Record<string, unknown>[] = [];
           let pendingMetadataBytes = 0;
-          let stalePreviousResponseRetryAttempted = false;
 
           const sendPayload = (payload: ResponsesRequestBody) => {
             connection.send(JSON.stringify({ type: "response.create", ...payload }));
           };
 
-          const retryWithoutOptimization = (): boolean => {
-            if (!payloadResult.optimizationEnabled) return false;
-            if (stalePreviousResponseRetryAttempted) return false;
-            if (forwardedEventCount > 0) return false;
+          const retryWithFullInput = (): boolean => {
+            const payload = turn.takeFullInputRetry();
+            if (!payload) return false;
 
-            stalePreviousResponseRetryAttempted = true;
-            clearReusableContinuationState();
-            websocketPayload = applyTurnStateToPayload(
-              cloneJsonObject(fullRequestBody),
-              options.turnStateHeaderName,
-              responseTurnState,
-            );
             responseId = null;
             outputItems = [];
             outputItemDrafts = new Map<string, JsonObject>();
-            canPersistContinuation = true;
             pendingPreOutputEvents = [];
             reportTransportSelected({
               requestUrl,
@@ -533,7 +286,7 @@ export function createOpenAIResponsesWebSocketFetch(
               optimizationEnabled: false,
               optimizationReason: "stale_previous_response_id_retry",
             });
-            sendPayload(websocketPayload);
+            sendPayload(payload);
             return true;
           };
 
@@ -546,7 +299,7 @@ export function createOpenAIResponsesWebSocketFetch(
               return false;
             }
             controller.enqueue(bytes);
-            forwardedEventCount++;
+            turn.exposed = true;
             return true;
           };
 
@@ -559,7 +312,7 @@ export function createOpenAIResponsesWebSocketFetch(
             return true;
           };
 
-          const cleanup = (params?: { closeConnection?: boolean }) => {
+          const releaseConnection = (reusable: boolean) => {
             if (cleanedUp) return;
             cleanedUp = true;
 
@@ -567,33 +320,18 @@ export function createOpenAIResponsesWebSocketFetch(
             connection.removeEventListener("error", onError);
             connection.removeEventListener("close", onClose);
             signal?.removeEventListener("abort", onAbort);
+            lease.release({ reusable });
+          };
 
-            if (useReusableConnection) {
-              reusableBusy = false;
-            }
-
-            const shouldClose = params?.closeConnection === true || !useReusableConnection;
-
-            if (useReusableConnection && (!canPersistContinuation || shouldClose)) {
-              clearReusableContinuationState();
-            }
-
-            if (shouldClose) {
-              closeSocket(connection);
-              if (ws === connection) {
-                ws = null;
-                connectionHeadersKey = null;
-                clearReusableContinuationState();
-              }
-            } else {
-              scheduleIdleClose();
-            }
+          const failTurn = () => {
+            transportDecision.resolve("websocket");
+            releaseConnection(false);
+            turn.fail();
           };
 
           cancelResponse = () => {
-            canPersistContinuation = false;
             transportDecision.resolve("websocket");
-            cleanup({ closeConnection: true });
+            releaseConnection(false);
           };
           let frameQueue = Promise.resolve();
           let pendingFrames = 0;
@@ -630,7 +368,7 @@ export function createOpenAIResponsesWebSocketFetch(
 
                   const eventRecord = asRecord(eventJson);
                   if (!eventRecord) return;
-                  responseTurnState ??= extractTurnState(eventRecord, options.turnStateHeaderName);
+                  turn.turnState ??= extractTurnState(eventRecord, options.turnStateHeaderName);
                   const nextResponseId = extractResponseId(eventRecord);
                   if (nextResponseId) {
                     responseId = nextResponseId;
@@ -650,15 +388,16 @@ export function createOpenAIResponsesWebSocketFetch(
                     normalizeResponsesEvent(eventRecord, normalizeEvent),
                   );
 
+                  const type = normalized.type;
                   if (
-                    isPreviousResponseNotFoundError(normalized.record) &&
-                    retryWithoutOptimization()
+                    type === "error" &&
+                    isPreviousResponseNotFoundError(readErrorEvent(normalized.record)) &&
+                    retryWithFullInput()
                   ) {
                     return;
                   }
 
-                  const type = normalized.type;
-                  if (forwardedEventCount === 0 && isPreOutputMetadataEvent(type)) {
+                  if (!turn.exposed && isPreOutputMetadataEvent(type)) {
                     pendingMetadataBytes += encoder.encode(text).byteLength;
                     if (pendingMetadataBytes > 1024 * 1024)
                       throw new Error("Responses WebSocket metadata exceeded 1 MiB");
@@ -669,72 +408,50 @@ export function createOpenAIResponsesWebSocketFetch(
                   if (!flushPendingPreOutputEvents()) return;
                   if (!enqueueNormalizedEvent(normalized.record)) return;
 
+                  if (!TERMINAL_EVENT_TYPES.has(type)) return;
+                  controller.enqueue(encoder.encode("data: [DONE]\n\n"));
                   if (type === "error") {
-                    canPersistContinuation = false;
-                  }
-                  if (TERMINAL_EVENT_TYPES.has(type)) {
-                    if (
-                      useReusableConnection &&
-                      canPersistContinuation &&
-                      responseId &&
-                      connection === ws &&
-                      connection.readyState === WEBSOCKET_OPEN_STATE
-                    ) {
-                      storeReusableContinuation({
-                        requestBody: fullRequestBody,
-                        requestUrl,
-                        responseId,
-                        outputItems,
-                        turnState: responseTurnState,
-                      });
-                    }
-                    controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-                    cleanup({ closeConnection: type === "error" });
-                    if (type === "error" && useReusableConnection) {
-                      storeReusableTurnStateRetry(fullRequestBody, responseTurnState);
-                    }
+                    failTurn();
                     controller.close();
+                    return;
                   }
+                  const replayInput = replayOutputItems(outputItems, turn.request, requestUrl);
+                  if (responseId && replayInput && connection.readyState === WEBSOCKET_OPEN_STATE) {
+                    turn.complete({
+                      responseId,
+                      replayInput,
+                      needsClientFollowUp: responseNeedsClientFollowUp(outputItems),
+                    });
+                  }
+                  releaseConnection(true);
+                  controller.close();
                 },
                 catch: captureResponsesFailure,
               });
-              if (handled.isErr()) failFrame(handled.error);
+              if (handled.isErr()) failResponse(handled.error);
             })();
           };
 
-          const failFrame = (error: Error) => {
-            canPersistContinuation = false;
-            cleanup({ closeConnection: true });
-            if (useReusableConnection) {
-              storeReusableTurnStateRetry(fullRequestBody, responseTurnState);
-            }
+          const failResponse = (error: Error) => {
+            failTurn();
             signalResponsesStreamError(controller, error);
           };
 
           const onError = (event: Event) => {
-            transportDecision.resolve("websocket");
-            canPersistContinuation = false;
-            cleanup({ closeConnection: true });
-            if (useReusableConnection) {
-              storeReusableTurnStateRetry(fullRequestBody, responseTurnState);
-            }
-            signalResponsesStreamError(controller, extractWebSocketError(event));
+            failResponse(extractWebSocketError(event));
           };
 
           const onClose = (event: Event) => {
             const closeCode = event instanceof CloseEvent ? event.code : undefined;
             const retryWithSse =
               options.mode === "auto" && closeCode === 1009 && !receivedMessage && !signal?.aborted;
-            transportDecision.resolve(retryWithSse ? "sse" : "websocket");
-            canPersistContinuation = false;
-            cleanup({ closeConnection: true });
             if (retryWithSse) {
+              transportDecision.resolve("sse");
+              releaseConnection(false);
               controller.close();
               return;
             }
-            if (useReusableConnection) {
-              storeReusableTurnStateRetry(fullRequestBody, responseTurnState);
-            }
+            failTurn();
             const outcome = settleSyncResult(() =>
               signalResponsesStreamError(
                 controller,
@@ -747,9 +464,7 @@ export function createOpenAIResponsesWebSocketFetch(
           };
 
           const onAbort = () => {
-            transportDecision.resolve("websocket");
-            canPersistContinuation = false;
-            cleanup({ closeConnection: true });
+            cancelResponse();
             const outcome = settleSyncResult(() =>
               signalResponsesStreamError(
                 controller,
@@ -773,16 +488,9 @@ export function createOpenAIResponsesWebSocketFetch(
             signal.addEventListener("abort", onAbort, { once: true });
           }
 
-          const sendOutcome = settleSyncResult(() => sendPayload(websocketPayload));
+          const sendOutcome = settleSyncResult(() => sendPayload(turn.prepared.payload));
           if (sendOutcome.kind !== "value") {
-            transportDecision.resolve("websocket");
-            canPersistContinuation = false;
-            cleanup({ closeConnection: true });
-            if (useReusableConnection) {
-              storeReusableTurnStateRetry(fullRequestBody, responseTurnState);
-            }
-            signalResponsesStreamError(
-              controller,
+            failResponse(
               sendOutcome.kind === "panic"
                 ? sendOutcome.panic
                 : projectResponsesStreamError(sendOutcome.restoreCause()),
@@ -820,176 +528,52 @@ export function createOpenAIResponsesWebSocketFetch(
 
   return Object.assign(websocketFetch as typeof globalThis.fetch, {
     close() {
-      clearIdleCloseTimer();
-      for (const controller of dedicatedConnects)
-        controller.abort(new Error("Responses WebSocket fetch closed"));
-      dedicatedConnects.clear();
-      connectingAbortController?.abort(new Error("Responses WebSocket fetch closed"));
-      connectingAbortController = null;
-      if (connecting) {
-        connecting = null;
-        connectingKey = null;
-      }
-      for (const socket of sockets) closeSocket(socket);
-      ws = null;
-      connectionHeadersKey = null;
-      clearReusableContinuationState();
-      reusableBusy = false;
+      pool.close();
+      pooledContinuation.clear();
     },
   }) as OpenAIResponsesWebSocketFetch;
 }
 
-function buildIncrementalWebSocketPayload(input: {
-  requestBody: ResponsesRequestBody;
-  continuationCache: Map<string, ResponsesContinuationCacheEntry>;
-}): IncrementalPayloadResult {
-  const { requestBody, continuationCache } = input;
-  if (requestBody.previous_response_id != null) {
-    return {
-      payload: cloneJsonObject(requestBody),
-      optimizationEnabled: false,
-      optimizationReason: "existing_previous_response_id",
-      turnState: null,
-    };
-  }
-
-  const currentInput = asJsonArray(requestBody.input);
-  if (!currentInput) {
-    return {
-      payload: cloneJsonObject(requestBody),
-      optimizationEnabled: false,
-      optimizationReason: "missing_input",
-      turnState: null,
-    };
-  }
-
-  const currentWithoutInput = omitRequestInputFields(requestBody);
-  const requestShapeHash = stableJsonHash(currentWithoutInput);
-  let matchingPrefix: { entry: ResponsesContinuationCacheEntry; suffix: JsonValue[] } | null = null;
-  let best: {
-    key: string;
-    entry: ResponsesContinuationCacheEntry;
-    responseId: string;
-    suffix: JsonValue[];
-  } | null = null;
-
-  for (const [key, entry] of continuationCache) {
-    if (entry.prefix.length > currentInput.length) continue;
-    const suffix = sliceJsonArrayPrefix(currentInput, entry.prefix);
-    if (!suffix) continue;
-    if (entry.turnStateMatch === "exact" && suffix.length > 0) continue;
-    if (entry.turnStateMatch === "prefix" && suffix.length === 0) continue;
-    if (!matchingPrefix || entry.prefix.length > matchingPrefix.entry.prefix.length) {
-      matchingPrefix = { entry, suffix };
-    }
-    if (entry.requestShapeHash !== requestShapeHash || !entry.responseId) continue;
-    if (
-      !best ||
-      entry.prefix.length > best.entry.prefix.length ||
-      (entry.prefix.length === best.entry.prefix.length && entry.lastUsedAt > best.entry.lastUsedAt)
-    ) {
-      best = { key, entry, responseId: entry.responseId, suffix };
-    }
-  }
-
-  if (!best) {
-    let optimizationReason: ResponsesOptimizationReason = "not_prefix_extension";
-    if (matchingPrefix?.entry.responseId) optimizationReason = "request_shape_changed";
-    else if (matchingPrefix) optimizationReason = "no_continuation_state";
-    return {
-      payload: cloneJsonObject(requestBody),
-      optimizationEnabled: false,
-      optimizationReason,
-      turnState: matchingPrefix?.entry.turnState ?? null,
-    };
-  }
-
-  best.entry.lastUsedAt = Date.now();
-  continuationCache.delete(best.key);
-  continuationCache.set(best.key, best.entry);
-
-  return {
-    payload: {
-      ...cloneJsonObject(currentWithoutInput),
-      previous_response_id: best.responseId,
-      input: best.suffix,
-    },
-    optimizationEnabled: true,
-    optimizationReason: "incremental_replay",
-    turnState: best.entry.turnState,
-  };
+function closedError(): Error {
+  return new Error("Responses WebSocket fetch closed");
 }
 
-function buildContinuationCacheEntry(input: {
-  requestBody: ResponsesRequestBody;
-  requestUrl: URL;
-  responseId: string;
-  outputItems: readonly JsonObject[];
-  turnState: string | null;
-  now: number;
-}): ResponsesContinuationCacheEntry | null {
-  const requestInput = asJsonArray(input.requestBody.input);
-  if (!requestInput) return null;
+function closeSocket(socket: WebSocket): void {
+  const outcome = settleSyncResult(() => socket.close());
+  if (outcome.kind === "panic") throw outcome.panic;
+}
 
-  const replayedItems = input.outputItems
+async function connectWebSocket(
+  url: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<ResultType<WebSocket, Error>> {
+  const captured = await Result.tryPromise({
+    try: () => connectOpenAIResponsesWebSocket({ url, headers, signal }),
+    catch: captureResponsesFailure,
+  });
+  return captured.andThen((connected) => connected.mapError((failure) => failure.error));
+}
+
+/** The items as the next request will repeat them, or null when one has no replayable form. */
+function replayOutputItems(
+  outputItems: readonly JsonObject[],
+  request: ResponsesRequestBody,
+  requestUrl: URL,
+): JsonObject[] | null {
+  const replayed = outputItems
     .map((item) =>
       normalizeOutputItemForReplay(item, {
-        useStoreReferences: shouldUseStoreReferences(input.requestBody),
-        stripCodexIds: isCodexResponsesRequest(input.requestUrl),
+        useStoreReferences: request.store !== false,
+        stripCodexIds: isCodexResponsesRequest(requestUrl),
       }),
     )
     .filter(isJsonObject);
-  if (replayedItems.length !== input.outputItems.length) return null;
-
-  const prefix = [...requestInput.map(cloneJsonValue), ...replayedItems.map(cloneJsonValue)];
-  if (prefix.length === 0) return null;
-
-  return {
-    requestShapeHash: stableJsonHash(omitRequestInputFields(input.requestBody)),
-    prefixHash: stableJsonHash(prefix),
-    prefix,
-    responseId: input.responseId,
-    turnState: responseNeedsClientFollowUp(input.outputItems) ? input.turnState : null,
-    turnStateMatch: "prefix",
-    createdAt: input.now,
-    lastUsedAt: input.now,
-  };
-}
-
-function continuationCacheKey(entry: ResponsesContinuationCacheEntry): string {
-  return `${entry.requestShapeHash}:${entry.prefixHash}`;
+  return replayed.length === outputItems.length ? replayed : null;
 }
 
 function cloneJsonObject(value: Record<string, unknown>): JsonObject {
   return JSON.parse(JSON.stringify(value)) as JsonObject;
-}
-
-function omitRequestInputFields(requestBody: ResponsesRequestBody): JsonObject {
-  const cloned = cloneJsonObject(requestBody);
-  delete cloned.input;
-  delete cloned.previous_response_id;
-  return cloned;
-}
-
-function applyTurnStateToPayload(
-  payload: ResponsesRequestBody,
-  headerName: string | undefined,
-  turnState: string | null,
-): ResponsesRequestBody {
-  if (!headerName || !turnState) return payload;
-
-  const clientMetadata = asRecord(payload.client_metadata);
-  return {
-    ...payload,
-    client_metadata: {
-      ...(clientMetadata ? cloneJsonObject(clientMetadata) : {}),
-      [headerName]: turnState,
-    },
-  };
-}
-
-function shouldUseStoreReferences(requestBody: ResponsesRequestBody): boolean {
-  return requestBody.store !== false;
 }
 
 function isCodexResponsesRequest(requestUrl: URL): boolean {
@@ -1403,80 +987,8 @@ function asJsonArray(value: JsonValue | undefined): JsonValue[] | null {
   return Array.isArray(value) ? value : null;
 }
 
-function sliceJsonArrayPrefix(
-  values: readonly JsonValue[],
-  prefix: readonly JsonValue[],
-): JsonValue[] | null {
-  if (prefix.length > values.length) return null;
-  for (let i = 0; i < prefix.length; i += 1) {
-    if (!deepEqualJson(values[i], prefix[i])) {
-      return null;
-    }
-  }
-  return values.slice(prefix.length).map(cloneJsonValue);
-}
-
 function cloneJsonValue(value: JsonValue): JsonValue {
   return structuredClone(value);
-}
-
-function stableJsonHash(value: JsonValue | undefined): string {
-  return createHash("sha256").update(stableJsonStringify(value)).digest("hex");
-}
-
-function stableJsonStringify(value: JsonValue | undefined): string {
-  if (value === undefined) return "undefined";
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(stableJsonStringify).join(",")}]`;
-
-  const record = asJsonObject(value);
-  if (!record) return JSON.stringify(value);
-  return `{${Object.keys(record)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${stableJsonStringify(record[key])}`)
-    .join(",")}}`;
-}
-
-function deepEqualJson(left: JsonValue | undefined, right: JsonValue | undefined): boolean {
-  if (left === right) return true;
-  if (left == null || right == null) return left === right;
-
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right)) return false;
-    if (left.length !== right.length) return false;
-    for (let i = 0; i < left.length; i += 1) {
-      if (!deepEqualJson(left[i], right[i])) return false;
-    }
-    return true;
-  }
-
-  if (typeof left === "object" || typeof right === "object") {
-    if (typeof left !== "object" || typeof right !== "object") return false;
-    const leftRecord = asJsonObject(left);
-    const rightRecord = asJsonObject(right);
-    if (!leftRecord || !rightRecord) return false;
-
-    const leftKeys = Object.keys(leftRecord).sort();
-    const rightKeys = Object.keys(rightRecord).sort();
-    if (leftKeys.length !== rightKeys.length) return false;
-    for (let i = 0; i < leftKeys.length; i += 1) {
-      if (leftKeys[i] !== rightKeys[i]) return false;
-      const key = leftKeys[i]!;
-      if (!deepEqualJson(leftRecord[key], rightRecord[key])) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  return false;
-}
-
-function asJsonObject(value: JsonValue | undefined): JsonObject | null {
-  if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) {
-    return null;
-  }
-  return value;
 }
 
 function isJsonObject(value: JsonObject | null): value is JsonObject {
@@ -1719,20 +1231,12 @@ function normalizeErrorEventShape(event: Record<string, unknown>): Record<string
   };
 }
 
-function isPreviousResponseNotFoundError(event: Record<string, unknown>): boolean {
-  if (readString(event.type) !== "error") return false;
-
+function readErrorEvent(event: Record<string, unknown>) {
   const error = asRecord(event.error);
-  const message = readString(error?.message) ?? "";
-  const code = readString(error?.code) ?? "";
-  const param = readString(error?.param) ?? "";
-  const lowerMessage = message.toLowerCase();
-
-  return (
-    code === "previous_response_not_found" ||
-    param === "previous_response_id" ||
-    (lowerMessage.includes("previous response") && lowerMessage.includes("not found"))
-  );
+  return {
+    message: readString(error?.message) ?? "",
+    details: { code: readString(error?.code), param: readString(error?.param) },
+  };
 }
 
 function isPreOutputMetadataEvent(type: string): boolean {

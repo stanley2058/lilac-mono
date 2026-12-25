@@ -747,6 +747,8 @@ export const PRECISE_EXCEPTION_IDENTITIES: Readonly<
     ["model-slot.ts", "resolveModelPlan", "signal"],
     ["model-slot.ts", "resolveModelRef", "signal"],
     ["model-slot.ts", "resolveModelSlot", "signal"],
+    ["openai-responses-connection-pool.ts", "createResponsesConnectionPool.acquire", "signal"],
+    ["openai-responses-connection-pool.ts", "createResponsesConnectionPool.close", "signal"],
     ["openai-responses-connection.ts", "resolveOpenAIResponsesConnectionOptions", "signal"],
     ["openai-responses-connection.ts", "connectOpenAIResponsesWebSocket.<callback>.fail", "signal"],
     ["openai-responses-connection.ts", "connectOpenAIResponsesWebSocket.<callback>", "signal"],
@@ -755,11 +757,7 @@ export const PRECISE_EXCEPTION_IDENTITIES: Readonly<
       "createOpenAIResponsesWebSocketFetch.websocketFetch.start.onMessage.<callback>",
       "signal",
     ],
-    [
-      "openai-responses-websocket-fetch.ts",
-      "createOpenAIResponsesWebSocketFetch.closeSocket",
-      "signal",
-    ],
+    ["openai-responses-websocket-fetch.ts", "closeSocket", "signal"],
     [
       "openai-responses-websocket-fetch.ts",
       "createOpenAIResponsesWebSocketFetch.websocketFetch.start.onAbort",

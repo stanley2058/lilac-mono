@@ -420,6 +420,50 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
     wsFetch.close();
   });
 
+  /** Runs a callback in the gap between the socket opening and the request going out. */
+  function onceOpened(callback: () => void): void {
+    FakeWebSocket.onConstruct = () =>
+      queueMicrotask(() => FakeWebSocket.instances[0]?.addEventListener("open", callback));
+  }
+
+  it("reports a caller abort just after the socket opens through the response body", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("caller stopped", "AbortError");
+    onceOpened(() => controller.abort(reason));
+    const transports: string[] = [];
+    const wsFetch = createOpenAIResponsesWebSocketFetch({
+      mode: "auto",
+      onTransportSelected: ({ transport }) => transports.push(transport),
+    });
+
+    const response = await wsFetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      body: JSON.stringify({ stream: true, input: "hi" }),
+      signal: controller.signal,
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.text()).rejects.toBe(reason);
+    expect(transports).toEqual(["websocket"]);
+    expect(FakeWebSocket.instances[0]?.sent).toEqual([]);
+    expect(FakeWebSocket.instances[0]?.readyState).toBe(FakeWebSocket.CLOSED);
+    wsFetch.close();
+  });
+
+  it("finishes a request on its socket when close() comes just after the socket opens", async () => {
+    const wsFetch = createOpenAIResponsesWebSocketFetch({ mode: "websocket" });
+    onceOpened(() => wsFetch.close());
+
+    const response = await wsFetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      body: JSON.stringify({ stream: true, input: "hi" }),
+    });
+
+    const socket = FakeWebSocket.instances[0];
+    expect(await finishTurn(response, socket, "resp_1")).toContain("[DONE]");
+    expect(socket?.readyState).toBe(FakeWebSocket.CLOSED);
+  });
+
   it("throws when mode=websocket and websocket transport is unavailable", async () => {
     globals.fetch = (async () => new Response("fallback")) as unknown as typeof globalThis.fetch;
     globals.WebSocket = undefined as unknown as typeof WebSocket;

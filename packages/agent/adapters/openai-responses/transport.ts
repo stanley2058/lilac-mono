@@ -6,11 +6,15 @@ import type {
   ResponsesServerEvent,
 } from "openai/resources/responses/responses";
 import type { OpenAIResponsesConnectionOptions } from "@stanley2058/lilac-utils/openai-responses-connection";
+import {
+  isPreviousResponseNotFoundError,
+  ResponsesTurn,
+} from "@stanley2058/lilac-utils/openai-responses-continuation";
 import { AgentAdapterFailure } from "../../agent-adapter";
 import { captureAgentOperation, rethrowAgentPanic } from "../../failure-adapters";
 import { resultOutcome } from "../../agent-runtime-support";
 import { createOpenAIResponsesConnectionPool, type OpenAIResponsesLease } from "./connection";
-import { OpenAIResponsesContinuation, isPreviousResponseNotFoundError } from "./continuation";
+import { OpenAIResponsesContinuation } from "./continuation";
 import { createResponsesEventNormalizer } from "./events";
 import { openAIRequestCodec } from "./input";
 import { openAIResponseCodec } from "./output";
@@ -30,7 +34,6 @@ type TransportOptions = {
 export function createResponsesTransport(options: TransportOptions = {}) {
   const pool = options.pool ?? createOpenAIResponsesConnectionPool();
   const continuation = options.continuation ?? new OpenAIResponsesContinuation();
-  let connectionId: number | undefined;
   return {
     async connect(
       settings: OpenAIResponsesConnectionOptions,
@@ -40,10 +43,7 @@ export function createResponsesTransport(options: TransportOptions = {}) {
       const acquired = resultOutcome(await pool.connect(settings, signal, diagnostics));
       if (!acquired.ok) return Result.err(acquired.error);
       const lease = acquired.value;
-      if (lease.reusable && connectionId !== lease.connectionId) {
-        continuation.invalidateResponseIds();
-        connectionId = lease.connectionId;
-      }
+      if (lease.reusable) continuation.useConnection(lease.connectionId);
       return Result.ok(
         observeLease(
           lease,
@@ -68,15 +68,10 @@ function observeLease(
   signal: AbortSignal,
   diagnostics?: ResponsesDiagnostics,
 ): OpenAIResponsesSocket {
-  let fullRequest: OpenAIResponseRequest | undefined;
-  let optimized = false;
-  let previousResponseId: string | undefined;
-  let retried = false;
-  let exposed = false;
+  let turn: ResponsesTurn<OpenAIResponseRequest> | undefined;
   let failed = false;
   let active = false;
   let steered = false;
-  let turnState: string | null = null;
   let pending: ResponsesServerEvent[] = [];
   let repair = createResponsesEventNormalizer();
   let normalizeEvent = options.createEventNormalizer?.();
@@ -85,11 +80,11 @@ function observeLease(
 
   const retainFailure = () => {
     failed = true;
-    if (signal.aborted || !fullRequest || steered) {
+    if (signal.aborted || !turn || steered) {
       continuation.clear();
       return;
     }
-    continuation.retainTurnStateRetry(fullRequest, turnState);
+    turn.fail();
   };
 
   const sendWire = (event: ResponsesClientEvent): ResultType<void, AgentAdapterFailure> => {
@@ -114,7 +109,7 @@ function observeLease(
   ): ResultType<ResponsesServerEvent[], AgentAdapterFailure> => {
     const captured = resultOutcome(
       captureAgentOperation(() => {
-        turnState ??= options.readTurnState?.(event) ?? null;
+        if (turn) turn.turnState ??= options.readTurnState?.(event) ?? null;
         return repair(normalizeEvent ? normalizeEvent(event) : event);
       }),
     );
@@ -128,7 +123,7 @@ function observeLease(
         diagnostics.log("response.event_normalized", {
           incomingEventType: event.type,
           emittedEventCount: repaired.value.length,
-          turnStatePresent: turnState !== null,
+          turnStatePresent: hasTurnState(turn),
         });
       return captured.value;
     }
@@ -167,31 +162,27 @@ function observeLease(
         normalizeRequest({ ...event, model: event.model, input: event.input }),
       );
       if (!normalized.ok) return Result.err(normalized.error);
-      fullRequest = normalized.value;
+      const fullRequest = normalized.value;
       if (diagnostics && !isDeepStrictEqual(event, fullRequest))
         diagnostics.log("response.request_normalized", {
           inputItemsBefore: event.input.length,
           inputItemsAfter: fullRequest.input.length,
           store: fullRequest.store ?? undefined,
         });
-      const prepared = continuation.prepare(fullRequest);
+      turn = new ResponsesTurn(continuation, fullRequest, "x-codex-turn-state");
+      const prepared = turn.prepared;
       diagnostics?.log("response.continuation", {
         optimizationEnabled: prepared.optimizationEnabled,
         optimizationReason: prepared.optimizationReason,
         inputItemsBefore: fullRequest.input.length,
         inputItemsAfter: prepared.payload.input.length,
         previousResponseId: prepared.payload.previous_response_id ?? undefined,
-        turnStatePresent: prepared.turnState !== null,
+        turnStatePresent: hasTurnState(turn),
       });
-      optimized = prepared.optimizationEnabled;
-      previousResponseId = prepared.payload.previous_response_id ?? undefined;
-      turnState = prepared.turnState;
-      retried = false;
-      exposed = false;
       pending = [];
       repair = createResponsesEventNormalizer();
       normalizeEvent = options.createEventNormalizer?.();
-      return sendWire(withTurnState(prepared.payload, turnState)).mapError((error) => {
+      return sendWire(prepared.payload).mapError((error) => {
         retainFailure();
         return error;
       });
@@ -222,30 +213,27 @@ function observeLease(
               yield Result.err(decoded.error);
               return;
             }
-            if (
+            const retry =
               decoded.value.type === "error" &&
-              fullRequest &&
-              optimized &&
-              !retried &&
-              !exposed &&
               !steered &&
               isPreviousResponseNotFoundError(decoded.value)
-            ) {
+                ? turn?.takeFullInputRetry()
+                : undefined;
+            if (retry) {
               diagnostics?.log(
                 "response.retry_full_input",
                 {
                   reason: "previous_response_not_found",
-                  previousResponseId,
-                  inputItems: fullRequest.input.length,
-                  turnStatePresent: turnState !== null,
+                  previousResponseId: turn?.prepared.payload.previous_response_id ?? undefined,
+                  inputItems: retry.input.length,
+                  turnStatePresent: hasTurnState(turn),
                 },
                 "warn",
               );
-              retried = true;
               pending = [];
               repair = createResponsesEventNormalizer();
               normalizeEvent = options.createEventNormalizer?.();
-              const sent = resultOutcome(sendWire(withTurnState(fullRequest, turnState)));
+              const sent = resultOutcome(sendWire(retry));
               if (!sent.ok) {
                 retainFailure();
                 yield Result.err(sent.error);
@@ -254,12 +242,16 @@ function observeLease(
               continue;
             }
             if (decoded.value.type === "ignored") continue;
-            if (optimized && !exposed && decoded.value.type === "created") {
+            if (
+              turn?.prepared.optimizationEnabled &&
+              !turn.exposed &&
+              decoded.value.type === "created"
+            ) {
               pending.push(event);
               continue;
             }
             for (const buffered of pending.splice(0)) yield Result.ok(buffered);
-            exposed = true;
+            if (turn) turn.exposed = true;
             if (decoded.value.type === "error") {
               diagnostics?.log(
                 "response.failed",
@@ -267,7 +259,7 @@ function observeLease(
                   responseId: decoded.value.response?.id,
                   status: decoded.value.response?.status,
                   errorCode: decoded.value.details?.code ?? undefined,
-                  turnStatePresent: turnState !== null,
+                  turnStatePresent: hasTurnState(turn),
                 },
                 "warn",
               );
@@ -278,23 +270,16 @@ function observeLease(
                 responseId: decoded.value.response.id,
                 status: decoded.value.response.status,
                 outputItems: decoded.value.response.output.length,
-                turnStatePresent: turnState !== null,
+                turnStatePresent: hasTurnState(turn),
               });
               active = false;
               if (
-                fullRequest &&
+                turn &&
                 !steered &&
-                fullRequest.previous_response_id == null &&
-                fullRequest.conversation == null
+                turn.request.previous_response_id == null &&
+                turn.request.conversation == null
               ) {
-                await storeContinuation(
-                  continuation,
-                  fullRequest,
-                  decoded.value.response,
-                  turnState,
-                  normalizeRequest,
-                  signal,
-                );
+                await storeContinuation(turn, decoded.value.response, normalizeRequest, signal);
               }
             }
             yield Result.ok(event);
@@ -310,25 +295,17 @@ function observeLease(
   };
 }
 
-function withTurnState(
-  request: OpenAIResponseRequest,
-  turnState: string | null,
-): OpenAIResponseRequest {
-  if (!turnState) return request;
-  return {
-    ...request,
-    client_metadata: { ...request.client_metadata, "x-codex-turn-state": turnState },
-  };
+function hasTurnState(turn: ResponsesTurn<OpenAIResponseRequest> | undefined): boolean {
+  return Boolean(turn?.turnState);
 }
 
 async function storeContinuation(
-  continuation: OpenAIResponsesContinuation,
-  request: OpenAIResponseRequest,
+  turn: ResponsesTurn<OpenAIResponseRequest>,
   response: OpenAIResponse,
-  turnState: string | null,
   normalizeRequest: NonNullable<TransportOptions["normalizeRequest"]>,
   signal: AbortSignal,
 ): Promise<void> {
+  const { request } = turn;
   const projected = resultOutcome(openAIResponseCodec.project(response));
   if (!projected.ok) return;
   const replay = resultOutcome(
@@ -337,11 +314,9 @@ async function storeContinuation(
   if (!replay.ok) return;
   const normalized = resultOutcome(normalizeRequest({ ...request, input: replay.value }));
   if (!normalized.ok || signal.aborted) return;
-  continuation.store({
-    request,
+  turn.complete({
     responseId: response.id,
     replayInput: normalized.value.input,
     needsClientFollowUp: projected.value.calls.length > 0,
-    turnState,
   });
 }
