@@ -243,6 +243,21 @@ test("transport failure cannot be returned as a reusable connection", async () =
   pool.close();
 });
 
+test("an idle stream failure during acquisition leaves the reusable slot available", async () => {
+  for (let turns = 0; turns < 16; turns++) {
+    const { pool, sockets } = harness();
+    (await pool.connect(settings, signal())).unwrap().release({ reusable: true });
+    sockets[0]!.fail(new Error("idle stream lost"));
+    for (let turn = 0; turn < turns; turn++) await Promise.resolve();
+    (await pool.connect(settings, signal())).match({
+      ok: (lease) => lease.release({ reusable: false }),
+      err: (failure: AgentAdapterFailure) => expect(failure.replaySafety).toBe("safe"),
+    });
+    expect((await pool.connect(settings, signal())).unwrap().reusable).toBe(true);
+    pool.close();
+  }
+});
+
 test("aborting a handshake releases the reusable slot", async () => {
   const controller = new AbortController();
   const ready = Promise.withResolvers<void>();

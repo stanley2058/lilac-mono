@@ -1245,13 +1245,6 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         },
         category: "projection",
       },
-      {
-        identity: {
-          module: "adapters/openai-responses/continuation.ts",
-          exportName: "stableJsonStringify",
-        },
-        category: "request",
-      },
       ...[
         "normalizeCodexWebSocketRequest.map.<callback@1>",
         "createCodexWebSocketEventNormalizer.<callback>",
@@ -2138,21 +2131,16 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         "normalizeReplayReasoningItem.map.<callback@1>",
         "normalizeResponsesFailureEvent",
         "normalizeErrorEventShape",
-        "isPreviousResponseNotFoundError",
+        "readErrorEvent",
         "extractErrorDetails",
         "readHeaderValue",
         "projectResponsesStreamError",
+        "captureResponsesFailure",
         "projectResponsesEvent",
       ].map((exportName) => ({
         identity: { module: "openai-responses-websocket-fetch.ts", exportName },
         category: "projection" as const,
       })),
-      ...["createOpenAIResponsesWebSocketFetch.reportAutoFallback", "captureResponsesFailure"].map(
-        (exportName) => ({
-          identity: { module: "openai-responses-websocket-fetch.ts", exportName },
-          category: "projection" as const,
-        }),
-      ),
       ...[
         "parseFriendlyUnitResult",
         "parseFriendlyByteSizeResult",
@@ -5281,7 +5269,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "703855bcaca2e09b93a59f7eecfe0a610ca74427666ee4c8474f208ff010f54c";
+  "4776289759c8b4d2a1d0d4bcafbed3aab89a05ceac2d5394057d35dbd825191c";
 
 export const architectureManifest = {
   version: 1,

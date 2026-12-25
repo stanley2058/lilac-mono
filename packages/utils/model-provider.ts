@@ -346,7 +346,6 @@ export function createCodexOAuthProvider(options: CreateCodexOAuthProviderOption
   const responsesFetch = createOpenAIResponsesWebSocketFetch({
     mode: options.responsesTransport ?? env.providers.codex.responsesTransport,
     url: "wss://chatgpt.com/backend-api/codex/responses",
-    completionEventTypes: ["response.completed", "response.done"],
     createEventNormalizer: createCodexResponsesEventNormalizer,
     turnStateHeaderName: "x-codex-turn-state",
     onTransportSelected: (details) => {

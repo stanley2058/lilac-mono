@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import type { ResponseInputItem } from "openai/resources/responses/responses";
-import { isPreviousResponseNotFoundError, OpenAIResponsesContinuation } from "./continuation";
+import { isPreviousResponseNotFoundError } from "@stanley2058/lilac-utils/openai-responses-continuation";
+import { OpenAIResponsesContinuation } from "./continuation";
 import type { OpenAIResponseRequest } from "./protocol";
 
 const user: ResponseInputItem = { role: "user", content: "hello" };
@@ -219,7 +220,7 @@ describe("previous response rejection detection", () => {
     { message: "invalid parameter", details: { param: "previous_response_id" } },
     { message: "Previous response abc was not found" },
   ])("accepts the legacy bridge's explicit rejection shapes: %j", (event) => {
-    expect(isPreviousResponseNotFoundError({ type: "error", ...event })).toBe(true);
+    expect(isPreviousResponseNotFoundError(event)).toBe(true);
   });
 
   test.each([
@@ -227,6 +228,6 @@ describe("previous response rejection detection", () => {
     { message: "model not found", details: { param: "model", code: "model_not_found" } },
     { message: "previous response could not be continued", details: { code: "server_error" } },
   ])("does not treat an uncertain failure as a stale-id rejection: %j", (event) => {
-    expect(isPreviousResponseNotFoundError({ type: "error", ...event })).toBe(false);
+    expect(isPreviousResponseNotFoundError(event)).toBe(false);
   });
 });
