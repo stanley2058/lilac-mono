@@ -142,20 +142,6 @@ export type ThreadSummarizationWorkerMessage =
   | ThreadSummarizationHydrationRequest
   | WorkerMemoryWatchdogEvent;
 
-export class ThreadSummarizationWorkerRequestDecodeError extends TaggedError(
-  "ThreadSummarizationWorkerRequestDecodeError",
-)<{
-  readonly issues: readonly string[];
-  readonly message: string;
-}> {}
-
-export class ThreadSummarizationWorkerResponseDecodeError extends TaggedError(
-  "ThreadSummarizationWorkerResponseDecodeError",
-)<{
-  readonly issues: readonly string[];
-  readonly message: string;
-}> {}
-
 export class ThreadSummarizationParentMessageDecodeError extends TaggedError(
   "ThreadSummarizationParentMessageDecodeError",
 )<{ readonly issues: readonly string[]; readonly message: string }> {}
@@ -169,32 +155,6 @@ function formatIssues(error: z.ZodError): readonly string[] {
     const path = issue.path.length > 0 ? issue.path.join(".") : "<root>";
     return `${path}: ${issue.message}`;
   });
-}
-
-export function decodeThreadSummarizationWorkerRequest(
-  input: unknown,
-): ResultType<ThreadSummarizationWorkerRequest, ThreadSummarizationWorkerRequestDecodeError> {
-  const parsed = threadSummarizationWorkerRequestSchema.safeParse(input);
-  if (parsed.success) return Result.ok(parsed.data);
-  return Result.err(
-    new ThreadSummarizationWorkerRequestDecodeError({
-      issues: formatIssues(parsed.error),
-      message: "Invalid conversation thread summarization worker request",
-    }),
-  );
-}
-
-export function decodeThreadSummarizationWorkerResponse(
-  input: unknown,
-): ResultType<ThreadSummarizationWorkerResponse, ThreadSummarizationWorkerResponseDecodeError> {
-  const parsed = threadSummarizationWorkerResponseSchema.safeParse(input);
-  if (parsed.success) return Result.ok(parsed.data);
-  return Result.err(
-    new ThreadSummarizationWorkerResponseDecodeError({
-      issues: formatIssues(parsed.error),
-      message: "Invalid conversation thread summarization worker response",
-    }),
-  );
 }
 
 export function decodeThreadSummarizationParentMessage(

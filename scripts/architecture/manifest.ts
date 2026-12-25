@@ -579,14 +579,6 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
     [
       {
         module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
-        exportName: "decodeThreadSummarizationWorkerRequest",
-      },
-      {
-        module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
-        exportName: "decodeThreadSummarizationWorkerResponse",
-      },
-      {
-        module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
         exportName: "decodeThreadSummarizationParentMessage",
       },
       {
@@ -1683,20 +1675,6 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         },
         category: "wire" as const,
       })),
-      {
-        identity: {
-          module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
-          exportName: "decodeThreadSummarizationWorkerRequest",
-        },
-        category: "wire",
-      },
-      {
-        identity: {
-          module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
-          exportName: "decodeThreadSummarizationWorkerResponse",
-        },
-        category: "wire",
-      },
       {
         identity: {
           module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
