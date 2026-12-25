@@ -460,7 +460,7 @@ function analyzeWordPart(
       return dynamicWord();
     }
     case "CommandSubstitution": {
-      const result = analyzeNestedScript(part.body, context, state, segment, stdin);
+      const result = analyzeNestedScript(part.body, context, state, stdin);
       return result ? { blocked: result } : dynamicWord();
     }
     case "ArithmeticExpansion": {
@@ -468,7 +468,7 @@ function analyzeWordPart(
       return result ? { blocked: result } : dynamicWord();
     }
     case "ProcessSubstitution": {
-      const result = analyzeNestedScript(part.body, context, state, segment, stdin);
+      const result = analyzeNestedScript(part.body, context, state, stdin);
       return result ? { blocked: result } : staticWord("/dev/fd/__LILAC_PROCESS_SUBSTITUTION__");
     }
     case "BraceExpansion": {
@@ -572,7 +572,6 @@ function analyzeNestedScript(
   script: ScriptNode,
   context: WalkContext,
   state: CwdState,
-  segment: string,
   stdin: StdinText,
 ): AnalyzeResult | null {
   if (context.depth + 1 >= MAX_RECURSION_DEPTH) {

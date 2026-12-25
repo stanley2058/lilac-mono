@@ -107,7 +107,7 @@ function decodeToolEnvEntry(name: string, raw: unknown): ToolEnvEntry | null {
   return parsed.data;
 }
 
-function parseEntry(name: string, entry: ToolEnvEntry, now: number): string | null {
+function parseEntry(entry: ToolEnvEntry, now: number): string | null {
   if (typeof entry === "string") return entry;
   if (entry.expiresAt !== undefined) {
     const expiresAtMs = new Date(entry.expiresAt).getTime();
@@ -144,7 +144,7 @@ export function parseToolEnvResult(
 
     const decoded = decodeToolEnvEntry(name, value);
     if (decoded === null) continue;
-    const parsedEntry = parseEntry(name, decoded, now);
+    const parsedEntry = parseEntry(decoded, now);
     if (parsedEntry === null) continue;
     if (parsedEntry.includes("\0")) {
       logger.warn("tool env entry ignored: value contains a null byte", { name });

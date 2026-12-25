@@ -3261,10 +3261,7 @@ export class NativeStore {
     );
   }
 
-  private deleteThreadCommand(
-    input: { readonly threadId: string },
-    thread: NativeThreadRecord,
-  ): NativeStoreResult<NativeMutationResult> {
+  private deleteThreadCommand(thread: NativeThreadRecord): NativeStoreResult<NativeMutationResult> {
     return Result.gen(function* () {
       this.db
         .query("DELETE FROM native_records WHERE kind='send-group' AND thread_id=?")
@@ -3319,7 +3316,7 @@ export class NativeStore {
         if (!this.capabilities(user, thread).edit)
           return Result.err(nativeFailure("forbidden", "Thread access is denied"));
         return this.command(actorId, input.commandId, { operation: "delete", ...input }, () =>
-          this.deleteThreadCommand(input, thread),
+          this.deleteThreadCommand(thread),
         );
       }, this),
     );
