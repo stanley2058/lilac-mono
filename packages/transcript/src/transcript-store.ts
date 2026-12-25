@@ -65,8 +65,9 @@ import {
   decodeResourceRecordRow as decodePersistedResourceRecordRow,
   decodeSurfaceMessageLinkRow as decodePersistedSurfaceMessageLinkRow,
   decodeTranscriptCompactionContext as decodePersistedTranscriptCompactionContext,
-  decodeTranscriptMessages as decodePersistedTranscriptMessages,
   decodeTranscriptRow as decodePersistedTranscriptRow,
+  CORE_SURFACE_PROJECTION_FORMAT_VERSION,
+  CORE_TRANSCRIPT_DIGEST_VERSION,
   defaultStoredBlobFilename,
   hashCanonicalStoredMessagesV2,
   normalizeResourceCacheV1,
@@ -77,6 +78,12 @@ import {
   StoredMessageValidationError,
   TRANSCRIPT_PERSISTENCE_SCHEMA_VERSION,
   type CompactionCheckpointMeta as PersistedCompactionCheckpointMeta,
+  type CoreNamedClaudeAttemptRow,
+  type CoreNamedClaudeBindingRow,
+  type CoreOwnedBlobRow,
+  type CorePrimaryClaudeAttemptRow,
+  type CorePrimaryClaudeBindingRow,
+  type CoreProjectionSourceFact,
   type CoreStoredLineageManifestV2,
   type DecodedCoreNamedClaudeAttemptRow,
   type DecodedCoreNamedClaudeBindingRow,
@@ -110,7 +117,14 @@ const MAX_DEFERRED_TRANSCRIPT_EVENTS = 128;
 const TRANSCRIPT_OWNED_BLOB_RESERVATION_MS = 5 * 60 * 1_000;
 const CORE_OWNED_BLOB_DELETION_CLAIM_LEASE_MS = 30 * 60 * 1_000;
 
-export type { CoreStoredLineageManifestV2 } from "./transcript-persistence-codec";
+export {
+  COMPACTION_CHECKPOINT_FORMAT_VERSION,
+  CORE_SURFACE_PROJECTION_FORMAT_VERSION,
+  CORE_TRANSCRIPT_DIGEST_VERSION,
+  type CorePrimaryClaudeBindingRow,
+  type CoreProjectionSourceFact,
+  type CoreStoredLineageManifestV2,
+} from "./transcript-persistence-codec";
 
 function decodeTranscriptCompactionContext(
   input: Parameters<typeof decodePersistedTranscriptCompactionContext>[0],
@@ -303,163 +317,6 @@ export function collectStoredBlobReferences(
   return Result.ok([...references.values()]);
 }
 
-export const CORE_SURFACE_PROJECTION_FORMAT_VERSION = 1 as const;
-export const CORE_TRANSCRIPT_DIGEST_VERSION = 2 as const;
-export type CoreProjectionSourceFact =
-  | null
-  | boolean
-  | number
-  | string
-  | CoreProjectionSourceFact[]
-  | { [key: string]: CoreProjectionSourceFact };
-
-type TranscriptRow = {
-  request_id: string;
-  session_id: string;
-  request_client: string;
-  created_ts: number;
-  updated_ts: number;
-  model_label: string | null;
-  final_text: string | null;
-  messages_json: string;
-  context_meta_json: string | null;
-  provider_state_json: string | null;
-  stable_named_request_client: string | null;
-  transcript_digest: string | null;
-  loaded_catalog_ids_json: string | null;
-};
-
-type CoreOwnedBlobRow = {
-  owner_id: string;
-  blob_ref_json: string;
-  media_type: string;
-  filename: string;
-  byte_length: number;
-  created_ts: number;
-  deletion_claim_ts: number | null;
-};
-
-type CoreSurfaceProjectionRow = {
-  request_client: string;
-  surface_id: string;
-  session_id: string;
-  message_id: string;
-  projection_format_version: number;
-  canonical_messages_json: string;
-  source_facts_json: string;
-  created_ts: number;
-};
-
-type CoreNamedClaudeBindingRow = {
-  request_client: string;
-  session_id: string;
-  provider_id: string;
-  binding_protocol_version: number;
-  provider_family: string;
-  terminal_request_id: string;
-  canonical_hash_version: number;
-  canonical_head_hash: string;
-  canonical_message_count: number;
-  execution_scope_hash_version: number;
-  execution_scope_hash: string;
-  claude_session_id: string;
-  native_cwd: string;
-  native_last_modified: number;
-  native_context_tokens: number;
-  native_context_max_tokens: number;
-  last_model_specifier: string;
-  last_reasoning: string;
-  revision: number;
-  updated_ts: number;
-};
-
-type CoreNamedClaudeAttemptRow = {
-  product: string;
-  request_client: string;
-  session_id: string;
-  provider_id: string;
-  source_terminal_request_id: string | null;
-  source_canonical_head_hash: string | null;
-  source_canonical_message_count: number | null;
-  execution_scope_hash_version: number;
-  execution_scope_hash: string;
-  request_id: string;
-  attempt_index: number;
-  candidate_session_id: string;
-  source_session_id: string | null;
-  expected_binding_revision: number | null;
-  state: string;
-  terminal_request_id: string | null;
-  terminal_canonical_head_hash: string | null;
-  terminal_canonical_message_count: number | null;
-  native_cwd: string | null;
-  native_last_modified: number | null;
-  native_context_tokens: number | null;
-  native_context_max_tokens: number | null;
-  last_model_specifier: string | null;
-  last_reasoning: string | null;
-  created_ts: number;
-  updated_ts: number;
-};
-
-export type CorePrimaryClaudeBindingRow = {
-  request_client: string;
-  session_id: string;
-  provider_id: string;
-  binding_protocol_version: number;
-  provider_family: string;
-  terminal_request_id: string | null;
-  lineage_version: number;
-  atom_count: number;
-  prefix_digest: string;
-  canonical_message_count: number;
-  execution_scope_hash_version: number;
-  execution_scope_hash: string;
-  claude_session_id: string;
-  native_cwd: string;
-  native_last_modified: number;
-  native_context_tokens: number;
-  native_context_max_tokens: number;
-  last_model_specifier: string;
-  last_reasoning: string;
-  revision: number;
-  updated_ts: number;
-};
-
-type CorePrimaryClaudeAttemptRow = {
-  product: string;
-  request_client: string;
-  session_id: string;
-  provider_id: string;
-  source_lineage_version: number | null;
-  source_atom_count: number | null;
-  source_prefix_digest: string | null;
-  source_canonical_message_count: number | null;
-  execution_scope_hash_version: number;
-  execution_scope_hash: string;
-  request_id: string;
-  attempt_index: number;
-  candidate_session_id: string;
-  source_session_id: string | null;
-  expected_binding_revision: number | null;
-  state: string;
-  terminal_request_id: string | null;
-  terminal_lineage_version: number | null;
-  terminal_atom_count: number | null;
-  terminal_prefix_digest: string | null;
-  terminal_canonical_message_count: number | null;
-  native_cwd: string | null;
-  native_last_modified: number | null;
-  native_context_tokens: number | null;
-  native_context_max_tokens: number | null;
-  last_model_specifier: string | null;
-  last_reasoning: string | null;
-  created_ts: number;
-  updated_ts: number;
-};
-
-export const COMPACTION_CHECKPOINT_FORMAT_VERSION = 1 as const;
-
 export type CompactionCheckpointMeta = PersistedCompactionCheckpointMeta;
 
 export type TranscriptSnapshot = {
@@ -552,81 +409,10 @@ export class CoreOwnedBlobIntegrityError extends Error {
   }
 }
 
-export type CoreNamedClaudeSessionBinding = {
-  readonly bindingProtocolVersion: 1;
-  readonly providerId: string;
-  readonly providerFamily: "claude-code";
-  readonly requestClient: AdapterPlatform;
-  readonly lilacSessionId: string;
-  readonly terminalRequestId: string;
-  readonly canonicalHashVersion: 2;
-  readonly canonicalHeadHash: string;
-  readonly canonicalMessageCount: number;
-  readonly executionScopeHashVersion: 1;
-  readonly executionScopeHash: string;
-  readonly claudeSessionId: string;
-  readonly nativeCwd: string;
-  readonly nativeLastModified: number;
-  readonly nativeContextTokens: number;
-  readonly nativeContextMaxTokens: number;
-  readonly lastModelSpecifier: string;
-  readonly lastReasoning: string;
-  readonly revision: number;
-  readonly updatedAt: number;
-};
-
-export type CoreNamedClaudeSessionAttempt = {
-  readonly product: "core-named";
-  readonly providerId: string;
-  readonly requestClient: AdapterPlatform;
-  readonly lilacSessionId: string;
-  readonly sourceTerminalRequestId: string | null;
-  readonly sourceCanonicalHeadHash: string | null;
-  readonly sourceCanonicalMessageCount: number | null;
-  readonly executionScopeHashVersion: 1;
-  readonly executionScopeHash: string;
-  readonly requestId: string;
-  readonly attemptIndex: number;
-  readonly candidateSessionId: string;
-  readonly sourceSessionId: string | null;
-  readonly expectedBindingRevision: number | null;
-  readonly state: "active" | "succeeded" | "failed" | "cancelled" | "uncertain";
-  readonly terminalRequestId: string | null;
-  readonly terminalCanonicalHeadHash: string | null;
-  readonly terminalCanonicalMessageCount: number | null;
-  readonly nativeCwd: string | null;
-  readonly nativeLastModified: number | null;
-  readonly nativeContextTokens: number | null;
-  readonly nativeContextMaxTokens: number | null;
-  readonly lastModelSpecifier: string | null;
-  readonly lastReasoning: string | null;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-};
-
-export type CorePrimaryClaudeSessionBinding = {
-  readonly bindingProtocolVersion: 1;
-  readonly providerId: string;
-  readonly providerFamily: "claude-code";
-  readonly requestClient: "discord";
-  readonly lilacSessionId: string;
-  readonly terminalRequestId: string;
-  readonly lineageVersion: 2;
-  readonly atomCount: number;
-  readonly prefixDigest: string;
-  readonly canonicalMessageCount: number;
-  readonly executionScopeHashVersion: 1;
-  readonly executionScopeHash: string;
-  readonly claudeSessionId: string;
-  readonly nativeCwd: string;
-  readonly nativeLastModified: number;
-  readonly nativeContextTokens: number;
-  readonly nativeContextMaxTokens: number;
-  readonly lastModelSpecifier: string;
-  readonly lastReasoning: string;
-  readonly revision: number;
-  readonly updatedAt: number;
-};
+export type CoreNamedClaudeSessionBinding = DecodedCoreNamedClaudeBindingRow;
+export type CoreNamedClaudeSessionAttempt = DecodedCoreNamedClaudeAttemptRow;
+export type CorePrimaryClaudeSessionBinding = DecodedCorePrimaryClaudeBindingRow;
+export type CorePrimaryClaudeSessionAttempt = DecodedCorePrimaryClaudeAttemptRow;
 
 export type TranscriptStoreLifecycleDiagnostic = (
   level: "debug" | "info" | "warn",
@@ -818,38 +604,6 @@ function classifyResourceSqliteDriverFailure(
     message: "Core resource SQLite operation failed",
   });
 }
-
-export type CorePrimaryClaudeSessionAttempt = {
-  readonly product: "core-primary";
-  readonly providerId: string;
-  readonly requestClient: "discord";
-  readonly lilacSessionId: string;
-  readonly sourceLineageVersion: 2 | null;
-  readonly sourceAtomCount: number | null;
-  readonly sourcePrefixDigest: string | null;
-  readonly sourceCanonicalMessageCount: number | null;
-  readonly executionScopeHashVersion: 1;
-  readonly executionScopeHash: string;
-  readonly requestId: string;
-  readonly attemptIndex: number;
-  readonly candidateSessionId: string;
-  readonly sourceSessionId: string | null;
-  readonly expectedBindingRevision: number | null;
-  readonly state: "active" | "succeeded" | "failed" | "cancelled" | "uncertain";
-  readonly terminalRequestId: string | null;
-  readonly terminalLineageVersion: 2 | null;
-  readonly terminalAtomCount: number | null;
-  readonly terminalPrefixDigest: string | null;
-  readonly terminalCanonicalMessageCount: number | null;
-  readonly nativeCwd: string | null;
-  readonly nativeLastModified: number | null;
-  readonly nativeContextTokens: number | null;
-  readonly nativeContextMaxTokens: number | null;
-  readonly lastModelSpecifier: string | null;
-  readonly lastReasoning: string | null;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-};
 
 export type ReserveCorePrimaryClaudeSessionAttempt = {
   readonly providerId: string;
@@ -1591,7 +1345,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         // Only a lineage-retained transcript needs the stored row for comparison.
         if (!digestIsRetained && !requestMetadataIsRetained) return persist();
         const existing = this.db
-          .query<TranscriptRow, [string]>(
+          .query<PersistedTranscriptRow, [string]>(
             `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                     final_text, messages_json, context_meta_json, provider_state_json,
                     stable_named_request_client, transcript_digest, loaded_catalog_ids_json
@@ -2642,7 +2396,10 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       const input = inputValue;
       const read = this.readFromSqlite("get-core-surface-projection", () => {
         const row = this.db
-          .query<CoreSurfaceProjectionRow, [AdapterPlatform, string, string, string, number]>(
+          .query<
+            PersistedCoreSurfaceProjectionRow,
+            [AdapterPlatform, string, string, string, number]
+          >(
             `SELECT * FROM core_surface_projections
          WHERE request_client = ? AND surface_id = ? AND session_id = ?
            AND message_id = ? AND projection_format_version = ?`,
@@ -2803,7 +2560,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     return Result.gen(function* (this: SqliteTranscriptStore) {
       const read = this.readFromSqlite("prepare-request-transcript-transaction", () =>
         this.db
-          .query<TranscriptRow, [string]>(
+          .query<PersistedTranscriptRow, [string]>(
             `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                   final_text, messages_json, context_meta_json, provider_state_json,
                   stable_named_request_client, transcript_digest, loaded_catalog_ids_json
@@ -3721,7 +3478,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       if (!mapRow) return null;
 
       return this.db
-        .query<TranscriptRow, [string]>(
+        .query<PersistedTranscriptRow, [string]>(
           `
         SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text,
                messages_json, context_meta_json, provider_state_json, stable_named_request_client,
@@ -3771,7 +3528,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   }): ResultType<TranscriptSnapshot | null, TranscriptStoreReadError> {
     const read = this.readFromSqlite("get-latest-transcript-by-session", () =>
       this.db
-        .query<TranscriptRow, [string]>(
+        .query<PersistedTranscriptRow, [string]>(
           `
         SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text,
                messages_json, context_meta_json, provider_state_json, stable_named_request_client,
@@ -3815,7 +3572,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   }): ResultType<TranscriptSnapshot | null, TranscriptStoreReadError> {
     const read = this.readFromSqlite("get-request-transcript", () =>
       this.db
-        .query<TranscriptRow, [string]>(
+        .query<PersistedTranscriptRow, [string]>(
           `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                 final_text, messages_json, context_meta_json, provider_state_json,
                  stable_named_request_client, transcript_digest, loaded_catalog_ids_json
@@ -3833,7 +3590,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     const ownerClient = input.requestClient;
     const read = this.readFromSqlite("get-latest-complete-named-transcript", () =>
       this.db
-        .query<TranscriptRow, [string, AdapterPlatform]>(
+        .query<PersistedTranscriptRow, [string, AdapterPlatform]>(
           `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                 final_text, messages_json, context_meta_json, provider_state_json,
                  stable_named_request_client, transcript_digest, loaded_catalog_ids_json
@@ -5562,7 +5319,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   }
 
   private finalizeTranscriptRead(
-    read: ResultType<TranscriptRow | null, TranscriptStoreSqliteDriverFailure>,
+    read: ResultType<PersistedTranscriptRow | null, TranscriptStoreSqliteDriverFailure>,
   ): ResultType<TranscriptSnapshot | null, TranscriptStoreReadError> {
     if (read.isErr()) return Result.err(read.error);
     const row = read.value;
@@ -5570,7 +5327,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   }
 
   private rowToSnapshot(
-    row: TranscriptRow | null,
+    row: PersistedTranscriptRow | null,
   ): ResultType<TranscriptSnapshot | null, PersistedDataError> {
     if (!row) return Result.ok(null);
     const decoded = decodeTranscriptRow({

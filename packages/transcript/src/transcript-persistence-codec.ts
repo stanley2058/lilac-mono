@@ -591,6 +591,15 @@ const corePrimaryClaudeAttemptRowSchema = z.strictObject({
   created_ts: nonNegativeIntegerSchema,
   updated_ts: nonNegativeIntegerSchema,
 });
+export type CoreOwnedBlobRow = z.input<typeof coreOwnedBlobRowSchema>;
+export type CoreNamedClaudeBindingRow = z.input<typeof coreNamedClaudeBindingRowSchema>;
+export type CoreNamedClaudeAttemptRow = z.input<typeof coreNamedClaudeAttemptRowSchema>;
+/** A row of an early schema has no terminal request. The migration finds the request. */
+export type CorePrimaryClaudeBindingRow = Omit<
+  z.input<typeof corePrimaryClaudeBindingRowSchema>,
+  "terminal_request_id"
+> & { terminal_request_id: string | null };
+export type CorePrimaryClaudeAttemptRow = z.input<typeof corePrimaryClaudeAttemptRowSchema>;
 const recentAgentWriteRowSchema = z.strictObject({
   request_id: z.string().min(1),
   platform: adapterPlatformSchema,
