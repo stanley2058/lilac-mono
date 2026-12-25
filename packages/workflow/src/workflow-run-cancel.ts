@@ -18,11 +18,16 @@ export type WorkflowRunCancellation = {
 
 /** The store keeps each cancel until it is sent, so what fails here is sent by a later call. */
 export async function sendPendingCancellations(
-  store: Pick<DurableWorkflowStore, "pendingCancellations" | "completeCancellation">,
+  store: Pick<
+    DurableWorkflowStore,
+    "pendingCancellations" | "hasPendingCancellation" | "completeCancellation"
+  >,
   bus: LilacBus,
 ): Promise<readonly (EventPublishContractInvalid | EventPublishTransportFailed)[]> {
   const failures: (EventPublishContractInvalid | EventPublishTransportFailed)[] = [];
   for (const intent of store.pendingCancellations()) {
+    // The run can resume while an earlier cancel is being sent.
+    if (!store.hasPendingCancellation(intent.deliveryId)) continue;
     const published = await bus.publish(
       lilacEventTypes.CmdRequestMessage,
       {

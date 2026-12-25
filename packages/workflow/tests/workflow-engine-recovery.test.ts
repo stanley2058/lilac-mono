@@ -21,6 +21,7 @@ import {
 } from "../../event-bus/tests/helpers/result-raw-bus";
 import { DurableWorkflowStore } from "../src/durable-workflow-store";
 import { WorkflowEngine } from "../src/workflow-engine";
+import { sendPendingCancellations } from "../src/workflow-run-cancel";
 import { canonicalJsonSha256 } from "../src/workflow-definition";
 import { WORKFLOW_MANUAL_RECONCILIATION_DETAIL } from "../src/workflow-domain";
 import { WorkflowWaitResolver } from "../src/workflow-wait-resolver";
@@ -1185,6 +1186,40 @@ describe("WorkflowEngine", () => {
       rmSync(dbPath, { force: true });
     }
   });
+  it("sends no cancel for a run that resumed while an earlier one was sent", async () => {
+    const intents = ["first", "second", "third"].map((name) => ({
+      requestId: name,
+      sessionId: "session",
+      deliveryId: name,
+    }));
+    const outbox = new Set(intents.map(({ deliveryId }) => deliveryId));
+    const sent: (string | undefined)[] = [];
+    const failures = await sendPendingCancellations(
+      {
+        pendingCancellations: () => intents,
+        hasPendingCancellation: (id) => outbox.has(id),
+        completeCancellation: (id) => void outbox.delete(id),
+      },
+      {
+        ...createLilacBus(new CapturingRawBus()),
+        publish: async (type, _data, options) => {
+          sent.push(options?.headers?.["request_id"]);
+          outbox.delete("second");
+          return Result.err(
+            new EventPublishTransportFailed({
+              cause: new Error("Connection is closed."),
+              eventType: type,
+              topic: "cmd.request",
+              message: "Event publish failed",
+            }),
+          );
+        },
+      },
+    );
+    expect(sent).toEqual(["first", "third"]);
+    expect([...outbox]).toEqual(["first", "third"]);
+    expect(failures).toHaveLength(2);
+  });
   it("sends one cancel for each agent that a cancelled run still has", async () => {
     const dbPath = join(tmpdir(), `workflow-engine-cancel-${crypto.randomUUID()}.sqlite`);
     const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
@@ -1314,16 +1349,18 @@ describe("WorkflowEngine", () => {
       expect(store.pendingCancellations()).toEqual([]);
       engine = await start();
       await waitFor(() => prompts().length === 3);
-      expect(prompts()[2]).toEqual(prompts()[0]!);
+      expect(cancelled()).toEqual([]);
 
       pause();
       await waitFor(() => store.pendingCancellations().length === 0);
       expect(cancelled()).toEqual([prompts()[0]?.request]);
       resume();
       await waitFor(() => prompts().length === 4);
-      expect(prompts()[3]?.request).toBe(prompts()[0]?.request);
-      expect(prompts()[3]?.epoch).not.toBe(prompts()[0]?.epoch);
-      expect(prompts()[3]?.deliveryId).not.toBe(prompts()[0]?.deliveryId);
+      // Each pause can have cancelled the request that no runner had yet.
+      const [first, , second, third] = prompts();
+      expect(new Set([first?.request, second?.request, third?.request]).size).toBe(1);
+      expect(new Set([first?.epoch, second?.epoch, third?.epoch]).size).toBe(3);
+      expect(new Set([first?.deliveryId, second?.deliveryId, third?.deliveryId]).size).toBe(3);
     } finally {
       await engine.stop();
       await bus.close();
@@ -1514,6 +1551,54 @@ describe("WorkflowEngine", () => {
         ({ type }) => type === lilacEventTypes.CmdRequestMessage,
       );
       expect(commands).toHaveLength(1);
+    } finally {
+      raw.comeBack();
+      await engine.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
+  it("resumes a paused run and starts others while Redis is away", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-outage-pause-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const raw = new OutageRawBus();
+    const bus = createLilacBus(raw);
+    let loads = 0;
+    const engine = new WorkflowEngine({
+      bus,
+      store,
+      blobStore,
+      dataDir: dirname(dbPath),
+      subscriptionId: "outage-pause",
+      pollMs: 5,
+      unavailableRetryMs: 5,
+      loadSnapshot: async () => {
+        if (++loads === 1) throw new Error("Synthetic load failure");
+        return agentWorkflowSource();
+      },
+      compileSource: compileTestWorkflow,
+    });
+    const state = (runId: string) => workflowStoreValue(store.getRun(runId))?.state;
+    try {
+      await engine.start();
+      raw.goAway();
+      createApprovedRun(store, "run-broken");
+      await waitFor(() => state("run-broken") === "failed");
+      createApprovedRun(store, "run-paused");
+      await waitFor(() => workflowStoreValue(store.listOperations("run-paused")).length === 1);
+      store.pauseRunAndChildren({ runId: "run-paused", now: Date.now(), detail: "test pause" });
+      expect(state("run-paused")).toBe("paused");
+      store.transitionRun({ runId: "run-paused", from: "paused", to: "queued", now: Date.now() });
+      await waitFor(() => state("run-paused") === "running");
+      raw.comeBack();
+      const finished = () =>
+        raw.messages.some(
+          ({ type, data }) =>
+            type === lilacEventTypes.EvtWorkflowResultReady &&
+            (data as { runId?: string }).runId === "run-broken",
+        );
+      await waitFor(finished);
     } finally {
       raw.comeBack();
       await engine.stop();

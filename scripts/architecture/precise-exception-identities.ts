@@ -475,7 +475,7 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ],
   [
     "packages/workflow/src/workflow-engine.ts",
-    "WorkflowEngine.claimAndLaunch.catch.<callback@1>",
+    "WorkflowEngine.superviseRun.catch.<callback@1>",
     "signal",
   ],
   ["packages/workflow/src/workflow-engine.ts", "WorkflowEngine.waitForAgentRequest", "signal"],

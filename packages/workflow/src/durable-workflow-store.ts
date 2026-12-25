@@ -1959,13 +1959,11 @@ export class DurableWorkflowStore {
           )`,
       [now, runId],
     );
-    // The pause cancelled what no runner had claimed, so the prompt must be sent again.
+    // The pause cancels what no runner has claimed, so the prompt must be sent again. A cancel that is
+    // still in the outbox can be on its way too.
     this.db.run(
       `UPDATE workflow_request_dispatches SET prompt_published_at = NULL, updated_at = ?
-       WHERE run_id = ? AND active = 1 AND owner_id IS NULL AND NOT EXISTS (
-         SELECT 1 FROM workflow_cancellation_outbox unsent
-         WHERE unsent.request_id = workflow_request_dispatches.request_id
-       )`,
+       WHERE run_id = ? AND active = 1 AND owner_id IS NULL`,
       [now, runId],
     );
     this.db.run(
@@ -2216,6 +2214,16 @@ export class DurableWorkflowStore {
         "SELECT request_id AS requestId, session_id AS sessionId, delivery_id AS deliveryId FROM workflow_cancellation_outbox LIMIT 1000",
       )
       .all();
+  }
+
+  hasPendingCancellation(deliveryId: string): boolean {
+    return (
+      this.db
+        .query<{ found: number }, [string]>(
+          "SELECT 1 AS found FROM workflow_cancellation_outbox WHERE delivery_id = ?",
+        )
+        .get(deliveryId) !== null
+    );
   }
 
   completeCancellation(deliveryId: string): void {

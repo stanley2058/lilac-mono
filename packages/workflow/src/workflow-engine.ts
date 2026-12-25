@@ -438,6 +438,8 @@ export class WorkflowEngine {
   private readonly logger = createLogger({ module: "workflow-engine" });
   private readonly workerId = `workflow-engine:${process.pid}:${crypto.randomUUID()}`;
   private readonly active = new Map<string, ActiveRun>();
+  /** Runs that failed before their sandbox started and still have to be announced. */
+  private readonly finishing = new Set<Promise<void>>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private stopping = false;
   private shutdown = new AbortController();
@@ -662,7 +664,7 @@ export class WorkflowEngine {
     for (const cancellation of cancellations) {
       if (cancellation.status === "rejected") failures.push(cancellation.reason);
     }
-    await Promise.allSettled(active.map((run) => run.promise));
+    await Promise.allSettled([...active.map((run) => run.promise), ...this.finishing]);
     this.active.clear();
     await stopSubscription("workflow lifecycle", this.lifecycleSubscription);
     this.lifecycleSubscription = null;
@@ -716,6 +718,19 @@ export class WorkflowEngine {
   /** Announces what the store already holds. */
   private readonly publish: LilacBus["publish"] = (type, data, options) =>
     this.repeatWhileUnavailable(() => this.input.bus.publish(type, data, options));
+
+  /** Skips what Redis cannot take once the run is paused, cancelled or lost, so that the run can end. */
+  private async announceWhileActive(
+    signal: AbortSignal | undefined,
+    send: () => Promise<
+      ResultType<unknown, EventPublishContractInvalid | EventPublishTransportFailed>
+    >,
+  ): Promise<void> {
+    const ended = (): boolean => signal?.aborted === true;
+    const sent = await this.repeatWhileUnavailable(send, ended);
+    const skipped = ended() && sent.match({ ok: () => false, err: isWorkflowBusUnavailable });
+    if (!skipped) adaptEventPublishResultToHost(sent);
+  }
 
   private waitToRepeat(): Promise<void> {
     const { signal } = this.shutdown;
@@ -838,35 +853,45 @@ export class WorkflowEngine {
     });
     if (sandboxOutcome.kind === "error") {
       this.ownedClaims.delete(claimed.runId);
-      signalWorkflowExecutionFailureToHost(
-        await this.finishRun(claimed, "failed", null, sandboxOutcome.error.message),
-      );
+      // The announcement can wait for Redis, and the other runs must not wait with it.
+      const finished = this.superviseRun(
+        claimed.runId,
+        this.finishRun(claimed, "failed", null, sandboxOutcome.error.message).then(
+          signalWorkflowExecutionFailureToHost,
+        ),
+      ).finally(() => this.finishing.delete(finished));
+      this.finishing.add(finished);
       return;
     }
     const { sandbox } = sandboxOutcome;
-    const promise = this.runSandbox(claimed, sandbox, controller.signal)
-      .catch((error: Error) => {
-        if (Panic.is(error)) {
-          this.input.reportFatalError?.(error);
-          return;
-        }
-        const failure =
-          error instanceof Error ? error : new Error("Opaque workflow sandbox run failure");
-        this.logger.error("Workflow sandbox run failed", {
-          runId: claimed.runId,
-          ...formatWorkflowErrorForLog(failure),
-        });
-      })
-      .finally(() => {
-        this.active.delete(claimed.runId);
-        this.ownedClaims.delete(claimed.runId);
-        this.usagePublications.delete(claimed.runId);
-      });
+    const promise = this.superviseRun(
+      claimed.runId,
+      this.runSandbox(claimed, sandbox, controller.signal),
+    ).finally(() => {
+      this.active.delete(claimed.runId);
+      this.ownedClaims.delete(claimed.runId);
+      this.usagePublications.delete(claimed.runId);
+    });
     this.active.set(claimed.runId, {
       controller,
       sandbox,
       promise,
       nextHeartbeatAt: claimedAt + (this.input.runClaimHeartbeatMs ?? WORKFLOW_LEASE_HEARTBEAT_MS),
+    });
+  }
+
+  private superviseRun(runId: string, work: Promise<void>): Promise<void> {
+    return work.catch((error: Error) => {
+      if (Panic.is(error)) {
+        this.input.reportFatalError?.(error);
+        return;
+      }
+      const failure =
+        error instanceof Error ? error : new Error("Opaque workflow sandbox run failure");
+      this.logger.error("Workflow sandbox run failed", {
+        runId,
+        ...formatWorkflowErrorForLog(failure),
+      });
     });
   }
 
@@ -1012,7 +1037,9 @@ export class WorkflowEngine {
       if (!current || current.state === "cancelled" || current.state === "paused") return;
       signalWorkflowExecutionFailureToHost(await this.finishRun(run, "failed", null, detail));
     };
-    const started = await captureWorkflowExternal(() => this.publishRun(run, "running", "queued"));
+    const started = await captureWorkflowExternal(() =>
+      this.publishRun(run, "running", "queued", signal),
+    );
     const startError = started.match({ ok: () => null, err: (error) => error });
     if (startError) return await fail(startError.message);
     const sandboxResult = await sandbox.result;
@@ -2804,9 +2831,10 @@ export class WorkflowEngine {
     run: WorkflowRun,
     state: WorkflowRun["state"],
     previousState?: WorkflowRun["state"],
+    signal?: AbortSignal,
   ): Promise<void> {
-    adaptEventPublishResultToHost(
-      await this.publish(lilacEventTypes.EvtWorkflowRunChanged, {
+    await this.announceWhileActive(signal, () =>
+      this.input.bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
         runId: run.runId,
         revisionId: run.revisionId,
         state,
@@ -2822,8 +2850,9 @@ export class WorkflowEngine {
     state: WorkflowOperationState,
     previousState?: WorkflowOperationState,
   ): Promise<void> {
-    adaptEventPublishResultToHost(
-      await this.publish(lilacEventTypes.EvtWorkflowOperationChanged, {
+    const signal = this.ownedClaims.get(operation.runId)?.signal;
+    await this.announceWhileActive(signal, () =>
+      this.input.bus.publish(lilacEventTypes.EvtWorkflowOperationChanged, {
         runId: operation.runId,
         revisionId: revision.revisionId,
         operationId: operation.operationId,
@@ -2835,8 +2864,8 @@ export class WorkflowEngine {
         ts: this.now(),
       }),
     );
-    adaptEventPublishResultToHost(
-      await this.publish(lilacEventTypes.EvtWorkflowProgressRequested, {
+    await this.announceWhileActive(signal, () =>
+      this.input.bus.publish(lilacEventTypes.EvtWorkflowProgressRequested, {
         runId: operation.runId,
         revisionId: revision.revisionId,
         reason: "operation_changed",
