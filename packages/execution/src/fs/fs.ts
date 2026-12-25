@@ -31,11 +31,8 @@ import {
   createEditFileInputSchema,
   createGrepInputSchema,
   createReadFileInputSchema,
-  editFileInputSchema as sharedEditFileInputSchema,
-  fuzzySearchInputSchema as sharedFuzzySearchInputSchema,
-  globInputSchema as sharedGlobInputSchema,
-  grepInputSchema as sharedGrepInputSchema,
-  readFileInputSchema as sharedReadFileInputSchema,
+  fuzzySearchInputSchema,
+  globInputSchema,
 } from "@stanley2058/lilac-coding-tools/schemas";
 import { fileTypeFromBuffer } from "file-type";
 import { createHash } from "node:crypto";
@@ -139,8 +136,6 @@ function resolveRemoteDenyPaths(dangerouslyAllow?: boolean): readonly string[] {
   return dangerouslyAllow === true ? [] : DEFAULT_FS_DENY_PATHS;
 }
 
-export const readFileInputZod = sharedReadFileInputSchema;
-
 type ReadFileInput = {
   path: string;
   cwd?: string;
@@ -162,9 +157,7 @@ const globEntryTypeSchema = z.enum([
   "unknown",
 ]);
 
-export const globInputZod = sharedGlobInputSchema;
-
-type GlobInput = z.infer<typeof globInputZod>;
+type GlobInput = z.infer<typeof globInputSchema>;
 
 const globOutputZod = z.discriminatedUnion("mode", [
   z.object({
@@ -191,9 +184,7 @@ const globOutputZod = z.discriminatedUnion("mode", [
 
 type GlobOutput = z.infer<typeof globOutputZod>;
 
-export const fuzzySearchInputZod = sharedFuzzySearchInputSchema;
-
-type FuzzySearchInput = z.infer<typeof fuzzySearchInputZod>;
+type FuzzySearchInput = z.infer<typeof fuzzySearchInputSchema>;
 
 const fuzzySearchOutputZod = z.object({
   results: z.array(
@@ -214,8 +205,6 @@ const fuzzySearchOutputZod = z.object({
 });
 
 type FuzzySearchOutput = z.infer<typeof fuzzySearchOutputZod>;
-
-export const grepInputZod = sharedGrepInputSchema;
 
 type GrepInput = {
   pattern: string;
@@ -338,8 +327,6 @@ type GrepOutput =
       error?: string;
       truncationHint?: string;
     };
-
-export const editFileInputZod = sharedEditFileInputSchema;
 
 type LegacyEditFileInput = {
   path: string;
@@ -2175,7 +2162,7 @@ export function fsTool(
     glob: tool({
       description:
         "Match paths by glob (supports '!' negation). Includes hidden files, skips .git; file patterns respect .gitignore while directory patterns like 'build/**' list ignored trees.",
-      inputSchema: globInputZod,
+      inputSchema: globInputSchema,
       outputSchema: globOutputZod,
       execute: async ({ cwd: opCwd, dangerouslyAllow, ...input }: GlobInput, options) => {
         const mode = input.mode ?? "default";
@@ -2251,7 +2238,7 @@ export function fsTool(
       ? {
           fuzzy_search: tool({
             description: "Rank files by approximate name or path fragment (not contents).",
-            inputSchema: fuzzySearchInputZod,
+            inputSchema: fuzzySearchInputSchema,
             outputSchema: fuzzySearchOutputZod,
             execute: async (
               { cwd: opCwd, dangerouslyAllow, ...input }: FuzzySearchInput,

@@ -18,12 +18,8 @@ import {
   createReadFileInputSchema,
   LEVEL1_TOOL_NAMES,
   applyPatchInputSchema,
-  bashInputSchema as sharedBashInputSchema,
-  editFileInputSchema as sharedEditFileInputSchema,
-  fuzzySearchInputSchema as sharedFuzzySearchInputSchema,
-  globInputSchema as sharedGlobInputSchema,
-  grepInputSchema as sharedGrepInputSchema,
-  readFileInputSchema as sharedReadFileInputSchema,
+  grepInputSchema,
+  readFileInputSchema,
 } from "@stanley2058/lilac-coding-tools/schemas";
 import { parsePatchResult as parseSharedPatch } from "@stanley2058/lilac-coding-tools/apply-patch";
 import {
@@ -37,33 +33,16 @@ import { BUILTIN_LEVEL1_TOOLS, createLocalToolSpecs } from "../../src/plugins/bu
 
 import { applyHunks, applyHunksResult } from "@stanley2058/lilac-coding-tools/apply-patch-core";
 import { bashInputSchema } from "@stanley2058/lilac-execution/bash";
-import {
-  editFileInputZod,
-  fuzzySearchInputZod,
-  globInputZod,
-  grepInputZod,
-  readFileInputZod,
-} from "@stanley2058/lilac-execution/fs/fs";
 
 describe("Core coding-tools parity", () => {
   it("keeps the complete built-in Level-1 registry aligned", () => {
     expect(Object.keys(BUILTIN_LEVEL1_TOOLS)).toEqual([...LEVEL1_TOOL_NAMES]);
-    expect(Object.keys(BUILTIN_LEVEL1_TOOLS)).not.toContain("batch");
     for (const name of LEVEL1_TOOL_NAMES) {
       expect(BUILTIN_LEVEL1_TOOLS[name].name).toBe(name);
       expect(BUILTIN_LEVEL1_TOOLS[name].formatArgs).toBeFunction();
       expect(BUILTIN_LEVEL1_TOOLS[name].summarizeFailure).toBeFunction();
     }
     expect(createLocalToolSpecs().map((spec) => spec.name)).toEqual([...LEVEL1_TOOL_NAMES]);
-  });
-
-  it("uses package-owned baseline input schemas", () => {
-    expect(bashInputSchema).toBe(sharedBashInputSchema);
-    expect(readFileInputZod).toBe(sharedReadFileInputSchema);
-    expect(globInputZod).toBe(sharedGlobInputSchema);
-    expect(grepInputZod).toBe(sharedGrepInputSchema);
-    expect(fuzzySearchInputZod).toBe(sharedFuzzySearchInputSchema);
-    expect(editFileInputZod).toBe(sharedEditFileInputSchema);
   });
 
   it("retains representative Core contract fields in shared schemas", () => {
@@ -76,7 +55,7 @@ describe("Core coding-tools parity", () => {
       }).success,
     ).toBe(true);
     expect(
-      readFileInputZod.safeParse({
+      readFileInputSchema.safeParse({
         path: "src/index.ts",
         cwd: "host:/repo",
         start: { type: "line", line: 1, column: 0 },
@@ -97,7 +76,7 @@ describe("Core coding-tools parity", () => {
     expect(hashlineGrep.safeParse({ pattern: "needle", mode: "hashline" }).success).toBe(true);
     expect(hashlineGrep.safeParse({ pattern: "needle", path: "host:/repo" }).success).toBe(true);
     expect(hashlineGrep.safeParse({ pattern: "needle", cwd: "host:/repo" }).success).toBe(false);
-    expect(grepInputZod.safeParse({ pattern: "needle", includeContextLines: 1 }).success).toBe(
+    expect(grepInputSchema.safeParse({ pattern: "needle", includeContextLines: 1 }).success).toBe(
       false,
     );
     expect(
