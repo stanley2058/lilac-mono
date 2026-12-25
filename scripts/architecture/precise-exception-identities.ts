@@ -79,7 +79,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "captureGithubWebhookOperation",
     "signal",
   ],
-  ["apps/core/src/plugins/builtin/local-tools.ts", "captureLocalApplyPatchFs", "signal"],
   ["packages/execution/src/fs/remote-media-download.ts", "readRemoteMedia", "signal"],
   ["apps/core/src/plugins/builtin/local-tools.ts", "signalBuiltinToolHostError", "signal"],
   ["apps/core/src/plugins/builtin/server-tools.ts", "signalBuiltinPluginSkip", "signal"],

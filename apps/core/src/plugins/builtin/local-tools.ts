@@ -6,28 +6,14 @@ import {
   configuredCatalogProviders,
 } from "@stanley2058/lilac-utils";
 import { modelRuleDefaults } from "@stanley2058/lilac-utils/model-rules";
-import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import type { ServerTool } from "@stanley2058/lilac-plugin-runtime";
-import {
-  LEVEL1_TOOL_NAMES,
-  type ApplyPatchInput,
-  type Level1ToolName,
-} from "@stanley2058/lilac-coding-tools/schemas";
-import { expandTilde } from "@stanley2058/lilac-fs";
-import {
-  errorCode,
-  opaqueErrorMessage,
-  resolveSubagentPermissionProfile,
-} from "@stanley2058/lilac-utils";
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
-import fs from "node:fs/promises";
+import { LEVEL1_TOOL_NAMES, type Level1ToolName } from "@stanley2058/lilac-coding-tools/schemas";
+import { resolveSubagentPermissionProfile } from "@stanley2058/lilac-utils";
 import path from "node:path";
 import { z } from "zod";
 
 import { getGithubEnvForBash } from "@stanley2058/lilac-surface-github/github-auth";
-import { parseSshCwdTarget } from "@stanley2058/lilac-execution/ssh/ssh-cwd";
 import { applyPatchTool } from "@stanley2058/lilac-execution/apply-patch";
-import { parsePatchResult } from "@stanley2058/lilac-coding-tools/apply-patch-core";
 import { bashToolWithCwd } from "@stanley2058/lilac-execution/bash";
 import { fsTool, type ReadRemoteMedia } from "@stanley2058/lilac-execution/fs/fs";
 import {
@@ -193,178 +179,16 @@ function getEditFileTool(context: CoreToolBuildContext): unknown {
   return (getFsTools(context) as ReturnType<typeof fsTool> & { readonly edit?: unknown }).edit;
 }
 
-function isPathWithin(candidate: string, root: string): boolean {
-  return candidate === root || candidate.startsWith(`${root}${path.sep}`);
-}
-
-class LocalApplyPatchGuardFailed extends TaggedError("LocalApplyPatchGuardFailed")<{
-  readonly code?: string;
-  readonly cause?: unknown;
-  readonly message: string;
-}> {}
-
-async function captureLocalApplyPatchFs<T>(
-  run: () => Promise<T>,
-): Promise<ResultType<T, LocalApplyPatchGuardFailed>> {
-  const captured = (
-    await Result.tryPromise({
-      try: run,
-      catch: captureError,
-    })
-  ).match<
-    | { readonly kind: "success"; readonly value: T }
-    | { readonly kind: "failure"; readonly failure: Error }
-  >({
-    ok: (value) => ({ kind: "success", value }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
-  });
-  if (captured.kind === "success") return Result.ok(captured.value);
-  const cause = captured.failure;
-  if (Panic.is(cause)) throw cause;
-  return Result.err(
-    new LocalApplyPatchGuardFailed({
-      ...(errorCode(cause) === undefined ? {} : { code: errorCode(cause) }),
-      cause,
-      message: opaqueErrorMessage(cause, "Local patch filesystem operation failed"),
-    }),
-  );
-}
-
-async function canonicalizeAsFarAsExists(
-  inputPath: string,
-): Promise<ResultType<string, LocalApplyPatchGuardFailed>> {
-  let current = path.resolve(inputPath);
-  const missingSegments: string[] = [];
-  const followedSymlinks = new Set<string>();
-  let symlinkHops = 0;
-
-  const resolveCurrent = async (): Promise<ResultType<string, LocalApplyPatchGuardFailed>> => {
-    const canonical = await captureLocalApplyPatchFs(() => fs.realpath(current));
-    return canonical.match({
-      ok: (value) => async () => Result.ok(path.resolve(value, ...missingSegments)),
-      err: (error) => async () => {
-        if (error.code !== "ENOENT" && error.code !== "ENOTDIR") return Result.err(error);
-
-        const stats = (await captureLocalApplyPatchFs(() => fs.lstat(current))).match({
-          ok: (value) => value,
-          err: () => undefined,
-        });
-        if (stats?.isSymbolicLink()) {
-          if (followedSymlinks.has(current) || ++symlinkHops > 40) {
-            return Result.err(
-              new LocalApplyPatchGuardFailed({
-                message: `Too many symbolic links resolving '${inputPath}'`,
-              }),
-            );
-          }
-          followedSymlinks.add(current);
-          const target = await captureLocalApplyPatchFs(() => fs.readlink(current));
-          if (target.isErr()) return Result.err(target.error);
-          const value = target.value;
-          current = path.isAbsolute(value)
-            ? path.resolve(value)
-            : path.resolve(path.dirname(current), value);
-          return resolveCurrent();
-        }
-
-        const parent = path.dirname(current);
-        if (parent === current) return Result.ok(path.resolve(current, ...missingSegments));
-        missingSegments.unshift(path.basename(current));
-        current = parent;
-        return resolveCurrent();
-      },
-    })();
-  };
-
-  return resolveCurrent();
-}
-
-async function assertLocalApplyPatchPathsAllowed(params: {
-  input: ApplyPatchInput;
-  defaultCwd: string;
-  denyPath: string;
-}): Promise<ResultType<void, Error>> {
-  const cwdTarget = parseSshCwdTarget(params.input.cwd ?? params.defaultCwd);
-  if (cwdTarget.kind !== "local") return Result.ok(undefined);
-
-  const baseDir = path.resolve(expandTilde(cwdTarget.cwd || params.defaultCwd));
-  const denyResolved = path.resolve(expandTilde(params.denyPath));
-  const denyCanonicalResult = await captureLocalApplyPatchFs(() => fs.realpath(denyResolved));
-  const denyCanonical = denyCanonicalResult.match({
-    ok: (value) => value,
-    err: () => denyResolved,
-  });
-  const parsed = parsePatchResult(params.input.patchText);
-  if (parsed.isErr()) return Result.err(parsed.error);
-  const hunks = parsed.value;
-  const targets = hunks.flatMap((hunk) => [
-    hunk.path,
-    ...(hunk.type === "update" && hunk.movePath ? [hunk.movePath] : []),
-  ]);
-  // This closes lexical and symlink aliases but cannot prevent another process racing resolution.
-  const checkAt = async (index: number): Promise<ResultType<void, Error>> => {
-    const target = targets[index];
-    if (!target) return Result.ok(undefined);
-    const resolved = path.isAbsolute(target) ? path.resolve(target) : path.resolve(baseDir, target);
-    const canonical = await canonicalizeAsFarAsExists(resolved);
-    if (canonical.isErr()) return Result.err(canonical.error);
-    const canonicalPath = canonical.value;
-    if (
-      isPathWithin(resolved, denyResolved) ||
-      isPathWithin(resolved, denyCanonical) ||
-      isPathWithin(canonicalPath, denyResolved) ||
-      isPathWithin(canonicalPath, denyCanonical)
-    ) {
-      return Result.err(
-        new LocalApplyPatchGuardFailed({
-          message: `Access denied: '${resolved}' is blocked for patch`,
-        }),
-      );
-    }
-    return await checkAt(index + 1);
-  };
-  return await checkAt(0);
-}
-
 function signalBuiltinToolHostError(message: string): never {
   throw new Error(message);
 }
 
 function getApplyPatchTool(context: CoreToolBuildContext) {
-  const denyPath = context.runtime.dataDir
-    ? path.join(context.runtime.dataDir, "secret")
-    : undefined;
-  const guarded = applyPatchTool({
+  const { dataDir } = context.runtime;
+  return applyPatchTool({
     cwd: context.cwd,
-    denyPaths: denyPath ? [denyPath] : undefined,
+    denyPaths: dataDir ? [path.join(dataDir, "secret")] : undefined,
   }).apply_patch;
-  if (!denyPath) return guarded;
-
-  const unrestricted = applyPatchTool({ cwd: context.cwd }).apply_patch;
-  const guardedExecute = guarded.execute;
-  const unrestrictedExecute = unrestricted.execute;
-  if (!guardedExecute || !unrestrictedExecute) return guarded;
-
-  return {
-    ...guarded,
-    execute: async (...args: Parameters<typeof guardedExecute>) => {
-      const [input] = args;
-      if (input.dangerouslyAllow === true) return unrestrictedExecute(...args);
-
-      const allowed = await assertLocalApplyPatchPathsAllowed({
-        input,
-        defaultCwd: context.cwd,
-        denyPath,
-      });
-      return allowed.match({
-        err: (error) => async () => ({
-          status: "failed" as const,
-          output: error.message,
-        }),
-        ok: () => async () => guardedExecute(...args),
-      })();
-    },
-  };
 }
 
 function getDelegateHandler(requestContext: {
