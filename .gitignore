@@ -38,5 +38,4 @@ secrets.env
 
 data/*
 !data/.gitkeep
-build/build-info.json
 scripts/publish-images.local.sh

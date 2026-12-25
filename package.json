@@ -11,7 +11,6 @@
     "build:web": "bun --cwd=apps/web run build",
     "dev:web": "bun --env-file=apps/web/.env.local apps/core/tests/surface/native/web-dev.ts",
     "test:web": "bun run --filter=@stanley2058/lilac-web test",
-    "build:info": "bun scripts/write-build-info.ts",
     "build:remote-runner": "bun scripts/build-remote-runner.ts",
     "build:workflow-parser": "bun scripts/build-workflow-parser.ts",
     "bench:blob-storage": "bun apps/core/scripts/bench-blob-storage.ts",
@@ -60,7 +59,6 @@
     "typecheck:tui": "bun run --filter=@stanley2058/lilac-tui typecheck",
     "codegen:config-schemas": "bun apps/core/scripts/generate-config-schemas.ts",
     "codegen:config-schemas:check": "bun apps/core/scripts/generate-config-schemas.ts --check",
-    "build:model-catalog": "bun run codegen:model-catalog",
     "codegen:model-catalog": "bun scripts/build-model-catalog.ts",
     "codegen:client-protocol-compat": "bun apps/core/scripts/generate-client-protocol-compat.ts",
     "codegen:client-protocol-compat:check": "bun apps/core/scripts/generate-client-protocol-compat.ts --check"
