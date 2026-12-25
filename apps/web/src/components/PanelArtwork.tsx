@@ -24,6 +24,81 @@ const SIDEBAR_DOTS = [
   [278, 686],
 ] as const;
 
+const BLOSSOMS = [
+  {
+    center: "128 161",
+    strokeWidth: ".85",
+    heartScale: "2",
+    petals: [
+      { folded: true, lit: true, pose: "rotate(-36) translate(0 0.143) scale(0.78 0.8571)" },
+      { folded: true, lit: true, pose: "rotate(37) translate(0 -0.286) scale(0.78 0.6857)" },
+      { folded: false, lit: false, pose: "rotate(108) translate(0 0.143) scale(0.82 0.8571)" },
+      { folded: false, lit: false, pose: "rotate(183) translate(0 -0.286) scale(0.77 0.6857)" },
+      { folded: true, lit: false, pose: "rotate(252) translate(0 0) scale(0.76 0.8)" },
+    ],
+  },
+  {
+    center: "184 160",
+    strokeWidth: ".85",
+    heartScale: "2",
+    petals: [
+      { folded: true, lit: true, pose: "rotate(-13) translate(0 0.143) scale(0.78 0.8571)" },
+      { folded: false, lit: false, pose: "rotate(61) translate(0 0) scale(0.85 0.8)" },
+      { folded: false, lit: false, pose: "rotate(130) translate(0 0) scale(0.78 0.8)" },
+      { folded: false, lit: false, pose: "rotate(203) translate(0 0.143) scale(0.82 0.8571)" },
+      { folded: true, lit: true, pose: "rotate(275) translate(0 -0.286) scale(0.75 0.6857)" },
+    ],
+  },
+  {
+    center: "106 206",
+    strokeWidth: ".85",
+    heartScale: "2.1",
+    petals: [
+      { folded: true, lit: true, pose: "rotate(-25) translate(0 -0.257) scale(0.8 0.7371)" },
+      { folded: true, lit: true, pose: "rotate(46) translate(0 0.314) scale(0.85 0.9657)" },
+      { folded: false, lit: false, pose: "rotate(119) translate(0 0.171) scale(0.77 0.9086)" },
+      { folded: false, lit: false, pose: "rotate(190) translate(0 -0.543) scale(0.72 0.6229)" },
+      { folded: true, lit: false, pose: "rotate(263) translate(0 0.171) scale(0.72 0.9086)" },
+    ],
+  },
+  {
+    center: "151 203",
+    strokeWidth: ".95",
+    heartScale: "2.9",
+    petals: [
+      { folded: true, lit: true, pose: "rotate(-51) translate(0 -0.028) scale(1.14 1.1486)" },
+      { folded: true, lit: true, pose: "rotate(21) translate(0 0.257) scale(1.16 1.2629)" },
+      { folded: true, lit: false, pose: "rotate(93) translate(0 -0.028) scale(1.22 1.1486)" },
+      { folded: true, lit: false, pose: "rotate(165) translate(0 0.257) scale(1.16 1.2629)" },
+      { folded: true, lit: false, pose: "rotate(235) translate(0 0.114) scale(1.13 1.2057)" },
+    ],
+  },
+  {
+    center: "215 196",
+    strokeWidth: ".85",
+    heartScale: "2.1",
+    petals: [
+      { folded: true, lit: true, pose: "rotate(-58) translate(0 0.314) scale(0.91 0.9657)" },
+      { folded: true, lit: true, pose: "rotate(14) translate(0 -0.114) scale(0.85 0.7943)" },
+      { folded: false, lit: false, pose: "rotate(87) translate(0 0.171) scale(0.76 0.9086)" },
+      { folded: false, lit: false, pose: "rotate(158) translate(0 -0.257) scale(0.84 0.7371)" },
+      { folded: true, lit: false, pose: "rotate(230) translate(0 0.029) scale(0.87 0.8514)" },
+    ],
+  },
+  {
+    center: "210 237",
+    strokeWidth: ".9",
+    heartScale: "2.55",
+    petals: [
+      { folded: true, lit: true, pose: "rotate(-78) translate(0 -0.343) scale(0.98 0.8829)" },
+      { folded: false, lit: true, pose: "rotate(-6) translate(0 0.228) scale(1.02 1.1114)" },
+      { folded: true, lit: false, pose: "rotate(66) translate(0 0.086) scale(1.03 1.0543)" },
+      { folded: false, lit: false, pose: "rotate(139) translate(0 -0.2) scale(1 0.94)" },
+      { folded: true, lit: false, pose: "rotate(210) translate(0 0.228) scale(0.97 1.1114)" },
+    ],
+  },
+] as const;
+
 /** Vanishes when `--ui-accent-wash` is 0%. */
 export const SidebarAmbientArt = memo(function SidebarAmbientArt() {
   const id = useId();
@@ -96,13 +171,12 @@ export const SidebarAmbientArt = memo(function SidebarAmbientArt() {
           </linearGradient>
           <path id={petalId} vectorEffect="non-scaling-stroke" d={WORDMARK_PETAL} />
           <g id={echoId}>
-            <use href={`#${petalId}`} vectorEffect="non-scaling-stroke" />
+            <use href={`#${petalId}`} />
             <use
               href={`#${petalId}`}
               transform="translate(0 -.09) scale(.69)"
               strokeWidth=".65"
               opacity=".54"
-              vectorEffect="non-scaling-stroke"
             />
           </g>
         </defs>
@@ -130,25 +204,21 @@ export const SidebarAmbientArt = memo(function SidebarAmbientArt() {
               href={`#${petalId}`}
               transform="translate(246 285) rotate(-31) scale(16)"
               strokeOpacity=".16"
-              vectorEffect="non-scaling-stroke"
             />
             <use
               href={`#${petalId}`}
               transform="translate(205 415) rotate(49) scale(22)"
               strokeOpacity=".19"
-              vectorEffect="non-scaling-stroke"
             />
             <use
               href={`#${petalId}`}
               transform="translate(52 579) rotate(-128) scale(17)"
               strokeOpacity=".15"
-              vectorEffect="non-scaling-stroke"
             />
             <use
               href={`#${petalId}`}
               transform="translate(237 643) rotate(113) scale(21)"
               strokeOpacity=".18"
-              vectorEffect="non-scaling-stroke"
             />
           </g>
           <g stroke="currentColor" strokeWidth=".85">
@@ -156,25 +226,21 @@ export const SidebarAmbientArt = memo(function SidebarAmbientArt() {
               href={`#${petalId}`}
               transform="translate(153 259) rotate(64) scale(11)"
               opacity=".11"
-              vectorEffect="non-scaling-stroke"
             />
             <use
               href={`#${echoId}`}
               transform="translate(86 393) rotate(-69) scale(15)"
               opacity=".12"
-              vectorEffect="non-scaling-stroke"
             />
             <use
               href={`#${petalId}`}
               transform="translate(269 509) rotate(153) scale(12)"
               opacity=".14"
-              vectorEffect="non-scaling-stroke"
             />
             <use
               href={`#${echoId}`}
               transform="translate(153 700) rotate(27) scale(18)"
               opacity=".145"
-              vectorEffect="non-scaling-stroke"
             />
           </g>
           <g fill="currentColor" opacity=".11">
@@ -234,7 +300,7 @@ export const ChatBotanicalArt = memo(function ChatBotanicalArt() {
           </mask>
           <path id={petalId} vectorEffect="non-scaling-stroke" d={BOTANICAL_PETAL} />
           <g id={foldedId}>
-            <use href={`#${petalId}`} vectorEffect="non-scaling-stroke" />
+            <use href={`#${petalId}`} />
             <path
               d="M-.25 -5.6Q-1.7 -8.6 -.85 -12.25"
               fill="none"
@@ -331,186 +397,19 @@ export const ChatBotanicalArt = memo(function ChatBotanicalArt() {
             />
           </g>
 
-          <g transform="translate(128 161)" strokeWidth=".85">
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(-36) translate(0 0.143) scale(0.78 0.8571)"
-              fill={`url(#${washGradId})`}
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(37) translate(0 -0.286) scale(0.78 0.6857)"
-              fill={`url(#${washGradId})`}
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${petalId}`}
-              transform="rotate(108) translate(0 0.143) scale(0.82 0.8571)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${petalId}`}
-              transform="rotate(183) translate(0 -0.286) scale(0.77 0.6857)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(252) translate(0 0) scale(0.76 0.8)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use href={`#${heartId}`} transform="scale(2)" vectorEffect="non-scaling-stroke" />
-          </g>
-          <g transform="translate(184 160)" strokeWidth=".85">
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(-13) translate(0 0.143) scale(0.78 0.8571)"
-              fill={`url(#${washGradId})`}
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${petalId}`}
-              transform="rotate(61) translate(0 0) scale(0.85 0.8)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${petalId}`}
-              transform="rotate(130) translate(0 0) scale(0.78 0.8)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${petalId}`}
-              transform="rotate(203) translate(0 0.143) scale(0.82 0.8571)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(275) translate(0 -0.286) scale(0.75 0.6857)"
-              fill={`url(#${washGradId})`}
-              vectorEffect="non-scaling-stroke"
-            />
-            <use href={`#${heartId}`} transform="scale(2)" vectorEffect="non-scaling-stroke" />
-          </g>
-          <g transform="translate(106 206)" strokeWidth=".85">
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(-25) translate(0 -0.257) scale(0.8 0.7371)"
-              fill={`url(#${washGradId})`}
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(46) translate(0 0.314) scale(0.85 0.9657)"
-              fill={`url(#${washGradId})`}
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${petalId}`}
-              transform="rotate(119) translate(0 0.171) scale(0.77 0.9086)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${petalId}`}
-              transform="rotate(190) translate(0 -0.543) scale(0.72 0.6229)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(263) translate(0 0.171) scale(0.72 0.9086)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use href={`#${heartId}`} transform="scale(2.1)" vectorEffect="non-scaling-stroke" />
-          </g>
-          <g transform="translate(151 203)" strokeWidth=".95">
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(-51) translate(0 -0.028) scale(1.14 1.1486)"
-              fill={`url(#${washGradId})`}
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(21) translate(0 0.257) scale(1.16 1.2629)"
-              fill={`url(#${washGradId})`}
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(93) translate(0 -0.028) scale(1.22 1.1486)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(165) translate(0 0.257) scale(1.16 1.2629)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(235) translate(0 0.114) scale(1.13 1.2057)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use href={`#${heartId}`} transform="scale(2.9)" vectorEffect="non-scaling-stroke" />
-          </g>
-          <g transform="translate(215 196)" strokeWidth=".85">
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(-58) translate(0 0.314) scale(0.91 0.9657)"
-              fill={`url(#${washGradId})`}
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(14) translate(0 -0.114) scale(0.85 0.7943)"
-              fill={`url(#${washGradId})`}
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${petalId}`}
-              transform="rotate(87) translate(0 0.171) scale(0.76 0.9086)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${petalId}`}
-              transform="rotate(158) translate(0 -0.257) scale(0.84 0.7371)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(230) translate(0 0.029) scale(0.87 0.8514)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use href={`#${heartId}`} transform="scale(2.1)" vectorEffect="non-scaling-stroke" />
-          </g>
-          <g transform="translate(210 237)" strokeWidth=".9">
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(-78) translate(0 -0.343) scale(0.98 0.8829)"
-              fill={`url(#${washGradId})`}
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${petalId}`}
-              transform="rotate(-6) translate(0 0.228) scale(1.02 1.1114)"
-              fill={`url(#${washGradId})`}
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(66) translate(0 0.086) scale(1.03 1.0543)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${petalId}`}
-              transform="rotate(139) translate(0 -0.2) scale(1 0.94)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use
-              href={`#${foldedId}`}
-              transform="rotate(210) translate(0 0.228) scale(0.97 1.1114)"
-              vectorEffect="non-scaling-stroke"
-            />
-            <use href={`#${heartId}`} transform="scale(2.55)" vectorEffect="non-scaling-stroke" />
-          </g>
+          {BLOSSOMS.map(({ center, strokeWidth, heartScale, petals }) => (
+            <g key={center} transform={`translate(${center})`} strokeWidth={strokeWidth}>
+              {petals.map(({ folded, lit, pose }) => (
+                <use
+                  key={pose}
+                  href={`#${folded ? foldedId : petalId}`}
+                  transform={pose}
+                  fill={lit ? `url(#${washGradId})` : undefined}
+                />
+              ))}
+              <use href={`#${heartId}`} transform={`scale(${heartScale})`} />
+            </g>
+          ))}
         </g>
       </svg>
     </div>
@@ -597,22 +496,12 @@ export const RightPanelWatermark = memo(function RightPanelWatermark() {
           <path id={petalId} vectorEffect="non-scaling-stroke" d={WORDMARK_PETAL} />
           <g id={litId}>
             {FLORET_LIT_ANGLES.map((angle) => (
-              <use
-                key={angle}
-                href={`#${petalId}`}
-                transform={`rotate(${angle})`}
-                vectorEffect="non-scaling-stroke"
-              />
+              <use key={angle} href={`#${petalId}`} transform={`rotate(${angle})`} />
             ))}
           </g>
           <g id={shadeId}>
             {FLORET_SHADE_ANGLES.map((angle) => (
-              <use
-                key={angle}
-                href={`#${petalId}`}
-                transform={`rotate(${angle})`}
-                vectorEffect="non-scaling-stroke"
-              />
+              <use key={angle} href={`#${petalId}`} transform={`rotate(${angle})`} />
             ))}
           </g>
           <mask
@@ -654,26 +543,12 @@ export const RightPanelWatermark = memo(function RightPanelWatermark() {
             ))}
             <g mask={`url(#${apertureId})`}>
               <g strokeWidth=".95" strokeOpacity=".88">
-                <use
-                  href={`#${litId}`}
-                  transform="scale(168)"
-                  fill={`url(#${washGradId})`}
-                  vectorEffect="non-scaling-stroke"
-                />
-                <use
-                  href={`#${shadeId}`}
-                  transform="scale(168)"
-                  fill={`url(#${coolGradId})`}
-                  vectorEffect="non-scaling-stroke"
-                />
+                <use href={`#${litId}`} transform="scale(168)" fill={`url(#${washGradId})`} />
+                <use href={`#${shadeId}`} transform="scale(168)" fill={`url(#${coolGradId})`} />
               </g>
               <g strokeWidth=".7" opacity=".48">
-                <use href={`#${litId}`} transform="scale(131)" vectorEffect="non-scaling-stroke" />
-                <use
-                  href={`#${shadeId}`}
-                  transform="scale(131)"
-                  vectorEffect="non-scaling-stroke"
-                />
+                <use href={`#${litId}`} transform="scale(131)" />
+                <use href={`#${shadeId}`} transform="scale(131)" />
               </g>
             </g>
             <circle r="33.6" strokeWidth=".85" opacity=".64" vectorEffect="non-scaling-stroke" />
