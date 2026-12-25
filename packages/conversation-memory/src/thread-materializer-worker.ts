@@ -19,6 +19,7 @@ import {
   DEFAULT_MATERIALIZER_WORKER_MAX_ISOLATE_BYTES,
   type WorkerMemoryDiagnostics,
 } from "./worker-memory-watchdog";
+import type { WorkerPort } from "./worker-port";
 
 type PendingRequest =
   | {
@@ -37,42 +38,23 @@ export type ConversationThreadMaterializer = ThreadMaterializer & {
   getMemoryDiagnostics(): WorkerMemoryDiagnostics;
 };
 
-export type ThreadMaterializerWorkerHost = {
-  setMessageHandler(handler: (event: MessageEvent<unknown>) => void): void;
-  setErrorHandler(handler: (event: ErrorEvent) => void): void;
-  postMessage(request: ThreadMaterializerWorkerRequest): void;
-  terminate(): void;
-};
+type ThreadMaterializerWorkerPort = WorkerPort<ThreadMaterializerWorkerRequest>;
 
-function createThreadMaterializerWorkerHost(): ThreadMaterializerWorkerHost {
-  const worker = new Worker(new URL("./thread-materializer-worker-isolate.ts", import.meta.url), {
+function createThreadMaterializerWorker(): ThreadMaterializerWorkerPort {
+  return new Worker(new URL("./thread-materializer-worker-isolate.ts", import.meta.url), {
     type: "module",
   });
-  return {
-    setMessageHandler(handler) {
-      worker.onmessage = handler;
-    },
-    setErrorHandler(handler) {
-      worker.onerror = handler;
-    },
-    postMessage(request) {
-      worker.postMessage(request);
-    },
-    terminate() {
-      worker.terminate();
-    },
-  };
 }
 
 export function startConversationThreadMaterializer(params: {
   searchDbPath: string;
   surfaceDbPath?: string;
   debounceMs?: number;
-  workerFactory?: () => ThreadMaterializerWorkerHost;
+  workerFactory?: () => ThreadMaterializerWorkerPort;
 }): ConversationThreadMaterializer {
   const logger = createLogger({ module: "conversation-thread-materializer-worker-client" });
-  const createWorker = params.workerFactory ?? createThreadMaterializerWorkerHost;
-  let worker: ThreadMaterializerWorkerHost | null = createWorker();
+  const createWorker = params.workerFactory ?? createThreadMaterializerWorker;
+  let worker: ThreadMaterializerWorkerPort | null = createWorker();
   const pending = new Map<string, PendingRequest>();
   let stopped = false;
   const refreshedChannels = new Set<string>();
@@ -89,7 +71,7 @@ export function startConversationThreadMaterializer(params: {
   };
 
   const spawnReplacementWorker = (): Result<
-    ThreadMaterializerWorkerHost,
+    ThreadMaterializerWorkerPort,
     ThreadMaterializerOperationFailed
   > => {
     const created = Result.try({
@@ -191,8 +173,8 @@ export function startConversationThreadMaterializer(params: {
     restartWorker(error);
   }
 
-  function configureWorker(target: ThreadMaterializerWorkerHost): void {
-    target.setMessageHandler((event) => {
+  function configureWorker(target: ThreadMaterializerWorkerPort): void {
+    target.onmessage = (event) => {
       if (target !== worker) return;
       const decoded = decodeThreadMaterializerWorkerResponse(event.data);
       const outcome = decoded.match<
@@ -215,9 +197,9 @@ export function startConversationThreadMaterializer(params: {
         return;
       }
       handleWorkerResponse(outcome.response);
-    });
+    };
 
-    target.setErrorHandler((event) => {
+    target.onerror = (event) => {
       if (target !== worker) return;
       const error = new ThreadMaterializerOperationFailed({
         operation: "worker-crashed",
@@ -225,7 +207,7 @@ export function startConversationThreadMaterializer(params: {
       });
       logger.error("conversation thread materializer worker error", formatTaggedErrorForLog(error));
       restartWorker(error, "conversation thread materializer worker error");
-    });
+    };
   }
   configureWorker(worker);
 

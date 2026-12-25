@@ -17,22 +17,19 @@ import { migratedSearchDb } from "./helpers/migrated-search-db";
 class Transport implements ThreadSearchTransport {
   requests: ThreadSearchRequest[] = [];
   stopped = false;
-  message: (event: MessageEvent<unknown>) => void = () => {};
-  error: (error: Error) => void = () => {};
+  onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+  onerror: ((event: ErrorEvent) => void) | null = null;
   postMessage(request: ThreadSearchRequest) {
     this.requests.push(request);
   }
   terminate() {
     this.stopped = true;
   }
-  onMessage(listener: (event: MessageEvent<unknown>) => void) {
-    this.message = listener;
-  }
-  onError(listener: (error: Error) => void) {
-    this.error = listener;
+  fail(error: Error) {
+    this.onerror?.(new ErrorEvent("error", { error, message: error.message }));
   }
   respond(response: ThreadSearchResponse) {
-    this.message(new MessageEvent("message", { data: response }));
+    this.onmessage?.(new MessageEvent("message", { data: response }));
   }
 }
 function setup() {
@@ -78,7 +75,7 @@ test("worker defects retain Panic identity and stop all workers", async () => {
     (error: unknown) => error,
   );
   const defect = new Panic({ message: "worker invariant failed" });
-  transports[0]!.error(defect);
+  transports[0]!.fail(defect);
   expect(await check).toBe(defect);
   await expect(pool.strings({ type: "prepare" })).rejects.toBe(defect);
   expect(transports.every((t) => t.stopped)).toBe(true);
@@ -89,7 +86,7 @@ test("invalid worker messages reject outstanding requests", async () => {
     () => undefined,
     (error: Error) => error,
   );
-  transports[0]!.message(new MessageEvent("message", { data: { bad: true } }));
+  transports[0]!.onmessage?.(new MessageEvent("message", { data: { bad: true } }));
   expect((await check)?.message).toBe("Invalid thread search worker response");
   expect(transports.every((t) => t.stopped)).toBe(true);
 });
@@ -341,7 +338,7 @@ test("retires only the failing replacement slot on ordinary async startup error 
     },
   });
 
-  transports[3]!.error(new Error("replacement sqlite open failed"));
+  transports[3]!.fail(new Error("replacement sqlite open failed"));
   expect(transports[3]!.stopped).toBe(true);
   expect(transports[1]!.stopped).toBe(false);
   expect(transports[2]!.stopped).toBe(false);
@@ -400,7 +397,7 @@ test("stops the pool and preserves Panic identity if a replacement reports a Pan
   await expect(first).rejects.toThrow("Thread search worker restarted");
 
   const defect = new Panic({ message: "replacement worker invariant failed" });
-  transports[3]!.error(defect);
+  transports[3]!.fail(defect);
   await expect(pool.strings({ type: "prepare" })).rejects.toBe(defect);
   expect(transports.every((t) => t.stopped)).toBe(true);
 });
@@ -448,18 +445,11 @@ test("retires only a real replacement Bun worker whose SQLite open fails with SQ
   const seedStore = new ConversationThreadStore(realDbPath);
   seedStore.close();
 
-  const messageListeners: Array<(event: MessageEvent<unknown>) => void> = [];
+  const transports: ThreadSearchTransport[] = [];
   const pool = new ConversationThreadSearchPool({ searchDbPath: aliasDbPath }, () => {
     const transport = createThreadSearchTransport();
-    return {
-      postMessage: (request) => transport.postMessage(request),
-      terminate: () => transport.terminate(),
-      onError: (listener) => transport.onError(listener),
-      onMessage: (listener) => {
-        messageListeners.push(listener);
-        transport.onMessage(listener);
-      },
-    };
+    transports.push(transport);
+    return transport;
   });
 
   try {
@@ -479,7 +469,7 @@ test("retires only a real replacement Bun worker whose SQLite open fails with SQ
     // Remove the symlinked directory so a freshly spawned replacement hits SQLITE_CANTOPEN.
     unlinkSync(aliasDir);
 
-    messageListeners[0]!(
+    transports[0]!.onmessage!(
       new MessageEvent("message", {
         data: {
           type: "worker-watchdog-exceeded",
@@ -497,7 +487,7 @@ test("retires only a real replacement Bun worker whose SQLite open fails with SQ
         },
       }),
     );
-    expect(messageListeners).toHaveLength(4);
+    expect(transports).toHaveLength(4);
 
     await expect(pool.strings({ type: "prepare" })).rejects.toThrow("SQLITE_CANTOPEN");
     expect(pool.getMemoryDiagnostics().map((entry) => entry.status)).toEqual([

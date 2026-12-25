@@ -1,15 +1,12 @@
 import { describe, expect, it, spyOn } from "bun:test";
 
 import {
-  startConversationThreadMaterializer,
-  type ThreadMaterializerWorkerHost,
-} from "../src/thread-materializer-worker";
-import type { ThreadMaterializerWorkerRequest } from "../src/thread-materializer-worker-protocol";
-import {
   startWorkerMemoryWatchdog,
   type WorkerMemoryUsage,
   type WorkerMemoryWatchdogEvent,
 } from "../src/worker-memory-watchdog";
+
+import { startFakeMaterializer } from "./helpers/fake-materializer-worker";
 
 const MiB = 1024 * 1024;
 
@@ -21,37 +18,6 @@ function mem(heapUsedMiB: number, rssMiB = heapUsedMiB + 50): WorkerMemoryUsage 
     external: 0,
     arrayBuffers: 0,
   };
-}
-
-class FakeMaterializerWorkerHost implements ThreadMaterializerWorkerHost {
-  readonly requests: ThreadMaterializerWorkerRequest[] = [];
-  terminated = false;
-  private onMessage: (event: MessageEvent<unknown>) => void = () => {};
-  private onError: (event: ErrorEvent) => void = () => {};
-
-  setMessageHandler(handler: (event: MessageEvent<unknown>) => void): void {
-    this.onMessage = handler;
-  }
-
-  setErrorHandler(handler: (event: ErrorEvent) => void): void {
-    this.onError = handler;
-  }
-
-  postMessage(request: ThreadMaterializerWorkerRequest): void {
-    this.requests.push(request);
-  }
-
-  terminate(): void {
-    this.terminated = true;
-  }
-
-  emit(data: unknown): void {
-    this.onMessage(new MessageEvent("message", { data }));
-  }
-
-  emitError(message: string): void {
-    this.onError(new ErrorEvent("error", { message }));
-  }
 }
 
 describe("worker memory watchdog", () => {
@@ -111,18 +77,9 @@ describe("worker memory watchdog", () => {
   it("restarts the materializer worker when its memory watchdog trips and records diagnostics", async () => {
     spyOn(console, "warn").mockImplementation(() => {});
     spyOn(console, "error").mockImplementation(() => {});
-    const hosts: FakeMaterializerWorkerHost[] = [];
-    const materializer = startConversationThreadMaterializer({
-      searchDbPath: "/data/search.db",
-      debounceMs: 0,
-      workerFactory: () => {
-        const host = new FakeMaterializerWorkerHost();
-        hosts.push(host);
-        return host;
-      },
-    });
+    const { materializer, workers } = startFakeMaterializer();
 
-    hosts[0]!.emit({
+    workers[0]!.emitMessage({
       type: "worker-memory",
       at: 1000,
       limitBytes: 512 * MiB,
@@ -138,11 +95,11 @@ describe("worker memory watchdog", () => {
 
     materializer.markDirty({ channelId: "c1", kind: "topology" });
     const flushed = materializer.flush();
-    // Wait a microtask so the request is posted to hosts[0].
+    // Wait a microtask so the request is posted to workers[0].
     await Promise.resolve();
-    expect(hosts[0]!.requests).toHaveLength(1);
+    expect(workers[0]!.requests).toHaveLength(1);
 
-    hosts[0]!.emit({
+    workers[0]!.emitMessage({
       type: "worker-watchdog-exceeded",
       at: 2000,
       limitBytes: 512 * MiB,
@@ -152,9 +109,9 @@ describe("worker memory watchdog", () => {
     });
 
     await flushed;
-    expect(hosts).toHaveLength(2);
-    expect(hosts[0]!.terminated).toBe(true);
-    expect(hosts[1]!.terminated).toBe(false);
+    expect(workers).toHaveLength(2);
+    expect(workers[0]!.terminated).toBe(true);
+    expect(workers[1]!.terminated).toBe(false);
     expect(materializer.hasIncompleteWork()).toBe(true);
     expect(materializer.getMemoryDiagnostics()).toMatchObject({
       status: "running",
@@ -165,8 +122,8 @@ describe("worker memory watchdog", () => {
     materializer.markDirty({ channelId: "c1", kind: "topology" });
     const retryFlush = materializer.flush();
     await Promise.resolve();
-    const retryReq = hosts[1]!.requests.at(-1)!;
-    hosts[1]!.emit({ id: retryReq.id, ok: true, type: "repair-channel" });
+    const retryReq = workers[1]!.requests.at(-1)!;
+    workers[1]!.emitMessage({ id: retryReq.id, ok: true, type: "repair-channel" });
     await retryFlush;
     expect(materializer.hasIncompleteWork()).toBe(false);
 
@@ -177,23 +134,14 @@ describe("worker memory watchdog", () => {
   it("keeps hasIncompleteWork true if channel listing fails during a watchdog restart", async () => {
     spyOn(console, "warn").mockImplementation(() => {});
     spyOn(console, "error").mockImplementation(() => {});
-    const hosts: FakeMaterializerWorkerHost[] = [];
-    const materializer = startConversationThreadMaterializer({
-      searchDbPath: "/data/search.db",
-      debounceMs: 0,
-      workerFactory: () => {
-        const host = new FakeMaterializerWorkerHost();
-        hosts.push(host);
-        return host;
-      },
-    });
+    const { materializer, workers } = startFakeMaterializer();
 
     materializer.markAllDirty();
     const flushed = materializer.flush();
     await Promise.resolve();
-    expect(hosts[0]!.requests[0]?.type).toBe("list-channels");
+    expect(workers[0]!.requests[0]?.type).toBe("list-channels");
 
-    hosts[0]!.emit({
+    workers[0]!.emitMessage({
       type: "worker-watchdog-exceeded",
       at: 2000,
       limitBytes: 512 * 1024 * 1024,
@@ -210,24 +158,15 @@ describe("worker memory watchdog", () => {
   it("keeps hasIncompleteWork true when a watchdog trip happens after stop begins", async () => {
     spyOn(console, "warn").mockImplementation(() => {});
     spyOn(console, "error").mockImplementation(() => {});
-    const hosts: FakeMaterializerWorkerHost[] = [];
-    const materializer = startConversationThreadMaterializer({
-      searchDbPath: "/data/search.db",
-      debounceMs: 0,
-      workerFactory: () => {
-        const host = new FakeMaterializerWorkerHost();
-        hosts.push(host);
-        return host;
-      },
-    });
+    const { materializer, workers } = startFakeMaterializer();
 
     materializer.markDirty({ channelId: "c1", kind: "topology" });
     const flushed = materializer.flush();
     await Promise.resolve();
-    expect(hosts[0]!.requests).toHaveLength(1);
+    expect(workers[0]!.requests).toHaveLength(1);
 
     const stopping = materializer.stop();
-    hosts[0]!.emit({
+    workers[0]!.emitMessage({
       type: "worker-watchdog-exceeded",
       at: 2000,
       limitBytes: 512 * 1024 * 1024,
@@ -244,26 +183,16 @@ describe("worker memory watchdog", () => {
   it("recovers cleanly when materializer replacement spawn fails transiently after a watchdog trip", async () => {
     spyOn(console, "warn").mockImplementation(() => {});
     spyOn(console, "error").mockImplementation(() => {});
-    const hosts: FakeMaterializerWorkerHost[] = [];
-    let attempts = 0;
-    const materializer = startConversationThreadMaterializer({
-      searchDbPath: "/data/search.db",
-      debounceMs: 0,
-      workerFactory: () => {
-        attempts += 1;
-        if (attempts === 2) throw new Error("spawn temporarily unavailable");
-        const host = new FakeMaterializerWorkerHost();
-        hosts.push(host);
-        return host;
-      },
+    const { materializer, workers } = startFakeMaterializer((attempt) => {
+      if (attempt === 2) throw new Error("spawn temporarily unavailable");
     });
 
     materializer.markDirty({ channelId: "c1", kind: "topology" });
     const firstFlush = materializer.flush();
     await Promise.resolve();
-    expect(hosts[0]!.requests).toHaveLength(1);
+    expect(workers[0]!.requests).toHaveLength(1);
 
-    hosts[0]!.emit({
+    workers[0]!.emitMessage({
       type: "worker-watchdog-exceeded",
       at: 2000,
       limitBytes: 512 * 1024 * 1024,
@@ -272,16 +201,16 @@ describe("worker memory watchdog", () => {
       memory: mem(600),
     });
     await firstFlush;
-    expect(hosts[0]!.terminated).toBe(true);
+    expect(workers[0]!.terminated).toBe(true);
     expect(materializer.getMemoryDiagnostics().status).toBe("stopped");
 
     materializer.markDirty({ channelId: "c1", kind: "topology" });
     const secondFlush = materializer.flush();
     await Promise.resolve();
-    expect(hosts).toHaveLength(2);
+    expect(workers).toHaveLength(2);
     expect(materializer.getMemoryDiagnostics().status).toBe("running");
-    const nextReq = hosts[1]!.requests.at(-1)!;
-    hosts[1]!.emit({ id: nextReq.id, ok: true, type: "repair-channel" });
+    const nextReq = workers[1]!.requests.at(-1)!;
+    workers[1]!.emitMessage({ id: nextReq.id, ok: true, type: "repair-channel" });
     await secondFlush;
     expect(materializer.hasIncompleteWork()).toBe(false);
     await materializer.stop();
@@ -291,23 +220,13 @@ describe("worker memory watchdog", () => {
     spyOn(console, "warn").mockImplementation(() => {});
     const { Panic } = await import("better-result");
     const defect = new Panic({ message: "materializer replacement invariant failed" });
-    const hosts: FakeMaterializerWorkerHost[] = [];
-    let attempts = 0;
-    const materializer = startConversationThreadMaterializer({
-      searchDbPath: "/data/search.db",
-      debounceMs: 0,
-      workerFactory: () => {
-        attempts += 1;
-        if (attempts === 2) throw defect;
-        const host = new FakeMaterializerWorkerHost();
-        hosts.push(host);
-        return host;
-      },
+    const { materializer, workers } = startFakeMaterializer((attempt) => {
+      if (attempt === 2) throw defect;
     });
 
     let caught: unknown;
     try {
-      hosts[0]!.emit({
+      workers[0]!.emitMessage({
         type: "worker-watchdog-exceeded",
         at: 2000,
         limitBytes: 512 * 1024 * 1024,
@@ -324,21 +243,12 @@ describe("worker memory watchdog", () => {
 
   it("uses a fixed restart reason for raw materializer worker errors instead of exposing raw error text", async () => {
     spyOn(console, "error").mockImplementation(() => {});
-    const hosts: FakeMaterializerWorkerHost[] = [];
-    const materializer = startConversationThreadMaterializer({
-      searchDbPath: "/data/search.db",
-      debounceMs: 0,
-      workerFactory: () => {
-        const host = new FakeMaterializerWorkerHost();
-        hosts.push(host);
-        return host;
-      },
-    });
+    const { materializer, workers } = startFakeMaterializer();
 
-    hosts[0]!.emitError(
+    workers[0]!.crash(
       "Error: boom\n    at /home/secret/project/apps/core/src/conversation/thread-materializer-worker-isolate.ts:42:9",
     );
-    expect(hosts).toHaveLength(2);
+    expect(workers).toHaveLength(2);
     expect(materializer.getMemoryDiagnostics()).toMatchObject({
       status: "running",
       restarts: 1,

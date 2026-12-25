@@ -258,7 +258,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ],
   [
     "packages/conversation-memory/src/thread-materializer-worker.ts",
-    "startConversationThreadMaterializer.configureWorker.setMessageHandler.<callback@1>",
+    "startConversationThreadMaterializer.configureWorker.<callback>@1",
   ],
   [
     "packages/conversation-memory/src/thread-summarization-worker.ts",
@@ -266,7 +266,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ],
   [
     "packages/conversation-memory/src/thread-worker.ts",
-    "startConversationThreadSummarizationWorker.configureWorker.onMessage.<callback@1>",
+    "startConversationThreadSummarizationWorker.configureWorker.<callback>@1",
   ],
   ["packages/surface-github/src/webhook/github-webhook-server.ts", "decodeGithubWebhookEvent"],
   [
