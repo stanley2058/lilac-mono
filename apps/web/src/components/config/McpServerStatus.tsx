@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import type { NativeRpcOutputs } from "@stanley2058/lilac-client-protocol";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
@@ -63,13 +63,13 @@ function reloadFailure(reply: ReloadReply): string | undefined {
 export function useMcpReload(): () => Promise<string | undefined> {
   const { client } = useWorkspace();
   const queries = useQueryClient();
-  return useCallback(async () => {
+  return async () => {
     const rpc = client.rpc;
     if (!rpc) return "MCP reload failed: offline.";
     const result = await Result.tryPromise({ try: () => rpc.config.reloadMcp({}), catch: uiError });
     await queries.invalidateQueries({ queryKey: STATUS_KEY });
     return result.match({ ok: reloadFailure, err: (message) => `MCP reload failed: ${message}` });
-  }, [client, queries]);
+  };
 }
 
 export function McpReloadButton() {
@@ -119,10 +119,8 @@ function serverLabel(server: ServerStatus | undefined): string {
 
 export function McpItemStatus({ serverId }: { serverId: string }) {
   // `null` is a loaded reply without this server; `undefined` is a reply still loading.
-  const selectServer = useCallback(
-    (reply: StatusReply) => reply.servers.find((candidate) => candidate.name === serverId) ?? null,
-    [serverId],
-  );
+  const selectServer = (reply: StatusReply) =>
+    reply.servers.find((candidate) => candidate.name === serverId) ?? null;
   const loaded = useMcpStatusQuery(selectServer).data;
   const auth = useConfigValue("mcp", ["servers", serverId, "auth"], "saved");
   if (loaded === undefined) return null;
@@ -284,7 +282,7 @@ export function McpAddServerButton({
   const [open, setOpen] = useState(false);
   // Keep the dialog mounted after it closes so its exit animation plays.
   const [mounted, setMounted] = useState(false);
-  const mode = useMemo<McpSetupMode>(() => ({ kind: "add", takenIds }), [takenIds]);
+  const mode: McpSetupMode = { kind: "add", takenIds };
   return (
     <div>
       <Button
@@ -307,7 +305,7 @@ export function McpAddServerButton({
 /** The dialog stays open after sign-in succeeds, when the trigger itself disappears. */
 function McpSignInButton({ serverId, needed }: { serverId: string; needed: boolean }) {
   const [open, setOpen] = useState(false);
-  const mode = useMemo<McpSetupMode>(() => ({ kind: "signIn", serverId }), [serverId]);
+  const mode: McpSetupMode = { kind: "signIn", serverId };
   return (
     <>
       {needed ? (

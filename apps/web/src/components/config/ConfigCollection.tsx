@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import { useShallow } from "zustand/react/shallow";
 import { ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
@@ -47,10 +47,7 @@ export const ConfigCollection = memo(function ConfigCollection({
 }) {
   const scope = useConfigScope();
   const store = useConfigDraftStore();
-  const path = useMemo(
-    () => [...scope.base, ...splitPath(entry.collection)],
-    [scope.base, entry.collection],
-  );
+  const path = [...scope.base, ...splitPath(entry.collection)];
   // Subscribe to the key list only; each item row subscribes to its own value.
   const keys = useConfigDrafts(
     useShallow((state) => {
@@ -208,7 +205,7 @@ function CollectionItem({
 }) {
   const parent = useConfigScope();
   const store = useConfigDraftStore();
-  const itemPath = useMemo(() => [...path, itemKey], [path, itemKey]);
+  const itemPath = [...path, itemKey];
   const item = useConfigValue(parent.kind, itemPath);
   const added = useConfigDrafts((state) => {
     const draft = state.drafts[parent.kind];
@@ -224,14 +221,11 @@ function CollectionItem({
   const [error, setError] = useState<string>();
   const fixed = entry.fixedKeys?.includes(itemKey) ?? false;
   const alias = useAliasLabel(entry.channelKeys ? "discordChannel" : undefined, itemKey);
-  const scope = useMemo<ConfigScope>(
-    () => ({
-      ...parent,
-      base: itemPath,
-      ...(entry.shorthand ? { shorthand: entry.shorthand } : {}),
-    }),
-    [parent, itemPath, entry.shorthand],
-  );
+  const scope: ConfigScope = {
+    ...parent,
+    base: itemPath,
+    ...(entry.shorthand ? { shorthand: entry.shorthand } : {}),
+  };
   function editName(value: string | undefined) {
     setRenaming(value);
     setError(undefined);

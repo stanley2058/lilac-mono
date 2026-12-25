@@ -37,7 +37,6 @@ import {
 import {
   Fragment,
   memo,
-  useCallback,
   useContext,
   useId,
   type ReactNode,
@@ -144,7 +143,7 @@ export function AgentTurn(props: TurnProps) {
   if (!reason && (props.optimistic || slot.state === "pending")) reason = "unsettled";
   const rewindTooltip = reason ? rewindTooltipText(reason) : undefined;
   const [expandedSegments, setExpandedSegments] = useState<ReadonlySet<string>>(() => new Set());
-  const toggleSegment = useCallback((key: string, open: boolean) => {
+  const toggleSegment = (key: string, open: boolean) => {
     setExpandedSegments((current) => {
       if (current.has(key) === open) return current;
       const next = new Set(current);
@@ -152,11 +151,8 @@ export function AgentTurn(props: TurnProps) {
       else next.delete(key);
       return next;
     });
-  }, []);
-  const messages = useMemo(
-    () => (slot.partsCursor ? aroundTurnGap(slot.messages, isTurnLeadIn) : slot.messages),
-    [slot.messages, slot.partsCursor],
-  );
+  };
+  const messages = slot.partsCursor ? aroundTurnGap(slot.messages, isTurnLeadIn) : slot.messages;
   const {
     prompt: firstUser,
     incoming: incomingMessage,
@@ -1120,11 +1116,10 @@ export const MessageBody = memo(function MessageBody(
     return () => clearTimeout(timer);
   }, [copiedAt]);
   const copyText = props.copyText ?? messageText(message);
-  const groups = useMemo(() => groupParts(visibleParts(message.parts)), [message.parts]);
+  const groups = groupParts(visibleParts(message.parts));
   const cards = useMemo(() => groupMessageCards(groups), [groups]);
-  const reactions = useMemo(
-    () => message.parts.flatMap((part) => (part.type === "data-reactions" ? part.data.items : [])),
-    [message.parts],
+  const reactions = message.parts.flatMap((part) =>
+    part.type === "data-reactions" ? part.data.items : [],
   );
   const lastContent = cards.findLastIndex((card) => card.kind === "content");
   const identities = useContext(MessageIdentityContext);
@@ -1167,24 +1162,17 @@ export const MessageBody = memo(function MessageBody(
     ],
     [message.parts, props.trailingAttachments],
   );
-  const resources = useMemo(
-    () =>
-      new Map(
-        attachments.map((part) => [
-          `/api/resources/${encodeURIComponent(part.data.resourceId)}`,
-          { resource: part.data, href: resourceUrl(part.data.resourceId) },
-        ]),
-      ),
-    [attachments, resourceUrl],
+  const resources = new Map(
+    attachments.map((part) => [
+      `/api/resources/${encodeURIComponent(part.data.resourceId)}`,
+      { resource: part.data, href: resourceUrl(part.data.resourceId) },
+    ]),
   );
   const previewThreadId = timeline?.threadId ?? displayStream?.threadId;
-  const previewMessage = useMemo(
-    () =>
-      previewThreadId && message.role === "assistant"
-        ? { threadId: previewThreadId, messageId: message.id }
-        : null,
-    [previewThreadId, message.role, message.id],
-  );
+  const previewMessage =
+    previewThreadId && message.role === "assistant"
+      ? { threadId: previewThreadId, messageId: message.id }
+      : null;
   const time =
     message.metadata?.createdAt !== undefined ? (
       <time dateTime={new Date(message.metadata.createdAt).toISOString()}>

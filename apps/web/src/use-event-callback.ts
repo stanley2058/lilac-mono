@@ -1,4 +1,4 @@
-import { useCallback, useInsertionEffect, useRef } from "react";
+import { useInsertionEffect, useRef } from "react";
 
 export function useEventCallback<Args extends unknown[], Return>(
   callback: (...args: Args) => Return,
@@ -8,5 +8,5 @@ export function useEventCallback<Args extends unknown[], Return>(
   useInsertionEffect(() => {
     latest.current = callback;
   });
-  return useCallback((...args: Args) => latest.current.apply(undefined, args), []);
+  return (...args: Args) => latest.current.apply(undefined, args);
 }

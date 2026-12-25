@@ -1,14 +1,6 @@
 import { ProviderIcon } from "./ProviderIcon";
 import { useImageFailure } from "../image-retry";
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   Bot,
   Brain,
@@ -156,11 +148,8 @@ export function subagentActivity(
 
 function useKindOf() {
   const { agents } = useSubagents();
-  return useCallback(
-    (part: ActivityPart): ActivityRowKind =>
-      subagentActivity(part, agents) ? "agent" : activityRowKind(part),
-    [agents],
-  );
+  return (part: ActivityPart): ActivityRowKind =>
+    subagentActivity(part, agents) ? "agent" : activityRowKind(part);
 }
 
 /** Subagents always get their own rows so they can be opened. */
@@ -209,16 +198,13 @@ function WorkGroup({
   const [open, setOpen] = useState(false);
   // Row disclosure lives here so expanded rows stay open when the live row settles into a plain row.
   const [openItems, setOpenItems] = useState<ReadonlySet<string>>(() => new Set());
-  const itemOpenChange = useCallback(
-    (id: string, next: boolean) =>
-      setOpenItems((current) => {
-        const updated = new Set(current);
-        if (next) updated.add(id);
-        else updated.delete(id);
-        return updated;
-      }),
-    [],
-  );
+  const itemOpenChange = (id: string, next: boolean) =>
+    setOpenItems((current) => {
+      const updated = new Set(current);
+      if (next) updated.add(id);
+      else updated.delete(id);
+      return updated;
+    });
   const visible = parts.filter(activityVisible);
   const item = (part: ActivityPart) => (
     <ActivityItem
@@ -409,7 +395,7 @@ function hasDetails(part: ActivityPart): boolean {
 function ActivityFile({ path, mediaType }: { path: string; mediaType: string }) {
   const viewer = useFileViewer();
   const [failedHref, failHref] = useImageFailure<string>();
-  const target = useMemo<FileTarget>(() => activityFileTarget(path, mediaType), [path, mediaType]);
+  const target: FileTarget = activityFileTarget(path, mediaType);
   const { file, error } = useFileResolution(target, mediaType.startsWith("image/"));
   const open = viewer ? () => viewer.openFile(target) : undefined;
   if (!mediaType.startsWith("image/"))

@@ -16,7 +16,6 @@ import {
   useEffect,
   useLayoutEffect,
   useContext,
-  useCallback,
   useRef,
   useState,
   useSyncExternalStore,
@@ -152,10 +151,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const setCommandId = props.onCommand;
   const skillIds = props.skillIds;
   const setSkills = props.onSkills;
-  const skills = useMemo(
-    () => catalog?.skills.filter((skill) => skillIds.includes(skill.id)) ?? [],
-    [skillIds, catalog],
-  );
+  const skills = catalog?.skills.filter((skill) => skillIds.includes(skill.id)) ?? [];
   const [editorValue, setEditorValue] = useState<{
     text: string;
     plainText: string;
@@ -169,17 +165,14 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   // changes reach the editor in a layout effect, before paint.
   const editorReady = !!editorValue && editorValue.documentKey === props.documentKey;
   const currentText = editorReady ? editorValue.text : text;
-  const updatePlainText = useCallback(
-    (plainText: string, text: string) =>
-      setEditorValue((current) =>
-        current?.text === text &&
-        current.plainText === plainText &&
-        current.documentKey === props.documentKey
-          ? current
-          : { text, plainText, documentKey: props.documentKey },
-      ),
-    [props.documentKey],
-  );
+  const updatePlainText = (plainText: string, text: string) =>
+    setEditorValue((current) =>
+      current?.text === text &&
+      current.plainText === plainText &&
+      current.documentKey === props.documentKey
+        ? current
+        : { text, plainText, documentKey: props.documentKey },
+    );
   const [prefix, setPrefix] = useState("");
   const [selected, setSelected] = useState(0);
   const [navigated, setNavigated] = useState(false);

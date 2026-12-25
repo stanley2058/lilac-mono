@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { watchConnectionLifecycle } from "../connection-lifecycle";
 import { draftAttachment, releaseDraftAttachments } from "../draft-thread";
 import type { Attachment } from "../types";
@@ -21,21 +21,18 @@ export function ReconnectionDemo() {
     thread: { text: "One more thought about the itinerary…", skillIds: [], attachments: [] },
   });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const reconnect = useCallback(() => {
+  const reconnect = () => {
     clearTimeout(timer.current);
     setOnline(true);
-  }, []);
-  const retry = useCallback(
-    () =>
-      new Promise<void>((resolve) => {
-        clearTimeout(timer.current);
-        timer.current = setTimeout(() => {
-          reconnect();
-          resolve();
-        }, 1_000);
-      }),
-    [reconnect],
-  );
+  };
+  const retry = () =>
+    new Promise<void>((resolve) => {
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => {
+        reconnect();
+        resolve();
+      }, 1_000);
+    });
   useConnectionNotice({ online, retry, id: "reconnection-demo" });
   useEffect(
     () =>

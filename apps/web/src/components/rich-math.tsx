@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkMath from "remark-math";
 import rehypeMathjax from "rehype-mathjax";
@@ -106,13 +106,10 @@ export default memo(function MathExpression({
   source: string;
   display: boolean;
 }) {
-  const components = useMemo<Components>(
-    () => ({
-      p: ({ children }) => <>{children}</>,
-      svg: ({ node: _node, ...props }) => <svg {...props} role="img" aria-label={source} />,
-    }),
-    [source],
-  );
+  const components: Components = {
+    p: ({ children }) => <>{children}</>,
+    svg: ({ node: _node, ...props }) => <svg {...props} role="img" aria-label={source} />,
+  };
   if (source.length > 8192) return <code>{source}</code>;
   const text = display ? `$$\n${source}\n$$` : `$${source}$`;
   return (

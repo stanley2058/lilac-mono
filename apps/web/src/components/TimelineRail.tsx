@@ -1,6 +1,5 @@
 import {
   memo,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -58,15 +57,15 @@ import { useRecentContext } from "./RecentContext";
 import { IconButton } from "./ui";
 
 function useOutlineRevision(store: NativeThreadStore) {
-  const subscribe = useCallback((listener: () => void) => store.subscribe(listener), [store]);
-  const snapshot = useCallback(() => {
+  const subscribe = (listener: () => void) => store.subscribe(listener);
+  const snapshot = () => {
     const checkpoint = store.checkpoint;
     if (!checkpoint) return undefined;
     const last = store.at(store.size - 1);
     const end = last?.kind === "ready" ? last.position + 1 : (last?.endPosition ?? 0);
     const state = last?.kind === "ready" ? last.state : last?.kind;
     return `${checkpoint.historyGeneration}:${end}:${state ?? ""}`;
-  }, [store]);
+  };
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
@@ -167,14 +166,11 @@ function useRailPreviews(
   items: readonly RailItem[],
   activeIndex: number | null,
 ) {
-  const local = useCallback(
-    (position: number): TurnPreview | undefined => {
-      const slot = store.at(slotIndexForPosition(store.size, (index) => store.at(index), position));
-      if (slot?.kind !== "ready") return undefined;
-      return { position, ...turnPreviewText(slot.messages) };
-    },
-    [store],
-  );
+  const local = (position: number): TurnPreview | undefined => {
+    const slot = store.at(slotIndexForPosition(store.size, (index) => store.at(index), position));
+    if (slot?.kind !== "ready") return undefined;
+    return { position, ...turnPreviewText(slot.messages) };
+  };
   const [own, neighbor] = useMemo(
     () => (activeIndex === null ? [] : railPreviewChunks(items, activeIndex)),
     [items, activeIndex],
@@ -191,10 +187,7 @@ function useRailPreviews(
     ...previewOptions(source, threadId, generation, neighbor),
     enabled: needed(neighbor),
   });
-  return useCallback(
-    (position: number) => local(position) ?? data?.find((item) => item.position === position),
-    [local, data],
-  );
+  return (position: number) => local(position) ?? data?.find((item) => item.position === position);
 }
 
 export type TimelineRailProps = {
@@ -261,15 +254,15 @@ export const TimelineRail = memo(function TimelineRail(props: TimelineRailProps)
     holdRef.current = hold;
   }, [hold]);
 
-  const changeHold = useCallback((next: RailHold | undefined) => {
+  const changeHold = (next: RailHold | undefined) => {
     glideUntil.current = performance.now() + RAIL_GLIDE_MS;
     setHold(next);
-  }, []);
+  };
 
   const { viewport, visibleRange, onWheel } = props;
   // Scroll position drives the track transform and strip highlights directly, so scrolling rerenders
   // the rail only when the current item or the rounded window start changes.
-  const follow = useCallback(() => {
+  const follow = () => {
     const range = visibleRange();
     if (!range) return;
     const free = railTrackStart(railFocusIndex(items, range.focus), items.length, visible);
@@ -299,7 +292,7 @@ export const TimelineRail = memo(function TimelineRail(props: TimelineRailProps)
         ? value
         : next,
     );
-  }, [items, visibleRange, visible, shown, heldStart, sliceStart, sliceEnd]);
+  };
 
   useEffect(() => {
     if (!viewport) return;
@@ -375,27 +368,24 @@ export const TimelineRail = memo(function TimelineRail(props: TimelineRailProps)
     if (activeIndex === 0 && hasEarlier && !loadingEarlier) void loadEarlier();
   }, [activeIndex, hasEarlier, loadingEarlier, loadEarlier]);
 
-  const bindRail = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (!node) return;
-      const resize = new ResizeObserver(() => setRailHeight(node.clientHeight));
-      resize.observe(node);
-      const wheel = (event: WheelEvent) => {
-        if (!viewport || event.ctrlKey || event.deltaY === 0) return;
-        event.preventDefault();
-        if (holdRef.current) changeHold(undefined);
-        setActiveAnchor(undefined);
-        onWheel(event);
-        viewport.scrollBy({ top: event.deltaY * wheelUnit(event.deltaMode, viewport) });
-      };
-      node.addEventListener("wheel", wheel, { passive: false });
-      return () => {
-        resize.disconnect();
-        node.removeEventListener("wheel", wheel);
-      };
-    },
-    [viewport, onWheel, changeHold],
-  );
+  const bindRail = (node: HTMLDivElement | null) => {
+    if (!node) return;
+    const resize = new ResizeObserver(() => setRailHeight(node.clientHeight));
+    resize.observe(node);
+    const wheel = (event: WheelEvent) => {
+      if (!viewport || event.ctrlKey || event.deltaY === 0) return;
+      event.preventDefault();
+      if (holdRef.current) changeHold(undefined);
+      setActiveAnchor(undefined);
+      onWheel(event);
+      viewport.scrollBy({ top: event.deltaY * wheelUnit(event.deltaMode, viewport) });
+    };
+    node.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      resize.disconnect();
+      node.removeEventListener("wheel", wheel);
+    };
+  };
 
   const windowStart = () => heldStart ?? followStart.current;
   // During a glide the pointer targets the tick under it, not the one arriving there.

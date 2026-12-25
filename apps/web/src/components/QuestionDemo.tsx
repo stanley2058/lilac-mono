@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import type { NativeQuestion } from "@stanley2058/lilac-client-protocol";
 import {
@@ -213,20 +213,16 @@ function ReplyDemo({ total }: { total: number }) {
   const [regular, setRegular] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [sent, setSent] = useState<string>();
-  const item = useMemo(
-    () =>
-      question(
-        `demo-${total}`,
-        state === "sent"
-          ? {
-              state: "answered",
-              summary: { answers: [] },
-              replyMessageId: "demo-reply",
-            }
-          : "pending",
-        total,
-      ),
-    [state, total],
+  const item = question(
+    `demo-${total}`,
+    state === "sent"
+      ? {
+          state: "answered",
+          summary: { answers: [] },
+          replyMessageId: "demo-reply",
+        }
+      : "pending",
+    total,
   );
   const reply = useQuestionReplyDemo(item, (text) => {
     setSent(text);

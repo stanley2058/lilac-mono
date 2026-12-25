@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo } from "react";
+import { createContext, useContext } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   configValuesEqual,
@@ -75,7 +75,7 @@ export function useConfigField(relative: string): ConfigField | undefined {
   const scope = useConfigScope();
   const store = useConfigDraftStore();
   const { kind, base, shorthand } = scope;
-  const path = useMemo(() => [...base, ...splitPath(relative)], [base, relative]);
+  const path = [...base, ...splitPath(relative)];
   const node = useConfigDrafts((state) => fieldNode(kind, path, state.drafts[kind]?.value));
   const item = useShorthandItem(kind, base, shorthand === relative);
   const stored = useConfigValue(kind, path);
@@ -85,27 +85,21 @@ export function useConfigField(relative: string): ConfigField | undefined {
   const defaultValue = useConfigDrafts(
     useShallow((state) => fieldDefault(kind, path, state.drafts[kind]?.value)),
   );
-  const restart = useMemo(() => requiresRestart(kind, path), [kind, path]);
-  const apply = useCallback(
-    (operations: readonly ConfigPatchOperation[]) => {
-      const current = readConfigValue(store.getState().drafts[kind]?.value ?? null, base);
-      // Expand a shorthand string item before writing one of its fields.
-      const expand: ConfigPatchOperation[] =
-        shorthand && typeof current === "string" && base.length > 0
-          ? [{ op: "set", path: base, value: { [shorthand]: current } }]
-          : [];
-      return store.getState().apply(kind, [...expand, ...operations]);
-    },
-    [store, kind, base, shorthand],
-  );
-  const commit = useCallback(
-    (next: ConfigValue | undefined) => {
-      if (next === undefined || configValuesEqual(next, defaultValue))
-        return apply([{ op: "unset", path }]);
-      return apply([{ op: "set", path, value: next }]);
-    },
-    [apply, path, defaultValue],
-  );
+  const restart = requiresRestart(kind, path);
+  const apply = (operations: readonly ConfigPatchOperation[]) => {
+    const current = readConfigValue(store.getState().drafts[kind]?.value ?? null, base);
+    // Expand a shorthand string item before writing one of its fields.
+    const expand: ConfigPatchOperation[] =
+      shorthand && typeof current === "string" && base.length > 0
+        ? [{ op: "set", path: base, value: { [shorthand]: current } }]
+        : [];
+    return store.getState().apply(kind, [...expand, ...operations]);
+  };
+  const commit = (next: ConfigValue | undefined) => {
+    if (next === undefined || configValuesEqual(next, defaultValue))
+      return apply([{ op: "unset", path }]);
+    return apply([{ op: "set", path, value: next }]);
+  };
   if (!node) return undefined;
   const info = fieldInfo(kind, node);
   return {
@@ -125,7 +119,7 @@ export function useConfigField(relative: string): ConfigField | undefined {
 
 export function useEffectiveValue(relative: string): ConfigValue | undefined {
   const { kind, base, shorthand } = useConfigScope();
-  const path = useMemo(() => [...base, ...splitPath(relative)], [base, relative]);
+  const path = [...base, ...splitPath(relative)];
   const item = useShorthandItem(kind, base, shorthand === relative);
   const value = useConfigValue(kind, path);
   const fallback = useConfigDrafts(

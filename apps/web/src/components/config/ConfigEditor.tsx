@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type KeyboardEvent } from "react";
+import { useEffect, type KeyboardEvent } from "react";
 import { cn } from "cn";
 import { FlaskConical } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -52,10 +52,11 @@ export function ConfigEditor<P extends string>({
   });
   const unsupported =
     kind === "core" && loaded && !parseError && version !== FORM_CORE_CONFIG_VERSION;
-  const scope = useMemo<ConfigScope>(
-    () => ({ kind, base: [], disabled: !online || unsupported || parseError !== undefined }),
-    [kind, online, unsupported, parseError],
-  );
+  const scope: ConfigScope = {
+    kind,
+    base: [],
+    disabled: !online || unsupported || parseError !== undefined,
+  };
   function onKeyDown(event: KeyboardEvent) {
     if (event.key !== "s" || !(event.metaKey || event.ctrlKey)) return;
     event.preventDefault();
@@ -176,11 +177,9 @@ function YamlView({ kind, title }: { kind: ConfigKind; title: string }) {
   const store = useConfigDraftStore();
   const text = useConfigDrafts((state) => state.drafts[kind]?.text ?? "");
   const focus = useConfigDrafts((state) => state.focus[kind]);
-  const line = useMemo(
-    () =>
-      focus ? configLineAtPath(store.getState().drafts[kind]?.text ?? "", focus.path) : undefined,
-    [focus, kind, store],
-  );
+  const line = focus
+    ? configLineAtPath(store.getState().drafts[kind]?.text ?? "", focus.path)
+    : undefined;
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden rounded-md border border-border">
       <CodeEditor

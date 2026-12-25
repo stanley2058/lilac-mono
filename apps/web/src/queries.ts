@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/client";
 import { Result } from "better-result";
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import {
   hashKey,
   onlineManager,
@@ -95,14 +95,11 @@ export function useDeviceOnline() {
 }
 
 export function useNativeOnline(client: NativeClient | undefined) {
-  const subscribe = useCallback(
-    (listener: () => void) =>
-      client?.subscribe((event) => {
-        if (event.kind === "connection") listener();
-      }) ?? (() => {}),
-    [client],
-  );
-  const snapshot = useCallback(() => client?.connectionState === "online", [client]);
+  const subscribe = (listener: () => void) =>
+    client?.subscribe((event) => {
+      if (event.kind === "connection") listener();
+    }) ?? (() => {});
+  const snapshot = () => client?.connectionState === "online";
   const online = useSyncExternalStore(subscribe, snapshot, snapshot);
   const deviceOnline = useDeviceOnline();
   return online && deviceOnline;

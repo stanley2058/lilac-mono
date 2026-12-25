@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type RefObject, type PointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Monitor, MousePointer2, X, RotateCw, GripHorizontal } from "lucide-react";
 import type { NativeRpcOutputs } from "@stanley2058/lilac-client-protocol";
@@ -23,12 +23,9 @@ export function NativeComputerViewer({
   enabled: boolean;
 }) {
   const { client, panels } = useWorkspace();
-  const saveGeometry = useCallback(
-    (geometry: ComputerGeometry) => {
-      panels.getState().setComputerGeometry(threadId, geometry);
-    },
-    [panels, threadId],
-  );
+  const saveGeometry = (geometry: ComputerGeometry) => {
+    panels.getState().setComputerGeometry(threadId, geometry);
+  };
   const online = useNativeOnline(client);
   const query = useQuery({
     queryKey: ["computer", threadId],

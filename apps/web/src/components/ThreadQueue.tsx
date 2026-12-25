@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   DndContext,
@@ -107,7 +107,7 @@ export function ThreadQueue({
     }),
   );
   const move = drag?.move;
-  const visible = useMemo(() => (move ? moveInQueues(queues, move) : queues), [queues, move]);
+  const visible = move ? moveInQueues(queues, move) : queues;
   const dragging = !!drag;
   const rows = useMemo<QueueRow[]>(() => {
     const drafts = visible.active.filter((thread) => !thread.source);
@@ -141,7 +141,7 @@ export function ThreadQueue({
       ]),
     ];
   }, [visible, settledOpen, dragging]);
-  const rowsById = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows]);
+  const rowsById = new Map(rows.map((row) => [row.id, row]));
   function over(event: DragOverEvent) {
     const current = dragRef.current;
     if (!current || !event.over || event.over.id === current.id) return;
@@ -317,13 +317,10 @@ function QueueItem({
   const droppable = useDroppable({ id, disabled });
   const setDragNode = draggable.setNodeRef;
   const setDropNode = droppable.setNodeRef;
-  const setNodeRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      setDragNode(node);
-      setDropNode(node);
-    },
-    [setDragNode, setDropNode],
-  );
+  const setNodeRef = (node: HTMLDivElement | null) => {
+    setDragNode(node);
+    setDropNode(node);
+  };
   return (
     <div
       ref={setNodeRef}

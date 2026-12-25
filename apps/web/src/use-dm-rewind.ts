@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { dmRewindDisabledReason } from "@stanley2058/lilac-client-protocol";
 import type { NativeClient } from "@stanley2058/lilac-client";
@@ -26,7 +26,7 @@ export function useDmRewind(options: {
   dm: boolean;
   online: boolean;
   busy: boolean;
-}) {
+}): RewindRestriction | undefined {
   const { client, threadId, ownerId, dm, online, busy } = options;
   const store = client.thread(threadId);
   const windowMs = useQuery({
@@ -34,38 +34,34 @@ export function useDmRewind(options: {
     enabled: dm && online,
     select: (context) => context.timestampGapMs,
   }).data;
-  const subscribe = useCallback(
-    (notify: () => void) => {
-      if (!dm) return () => {};
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      function schedule() {
-        clearTimeout(timer);
-        const last = rewindCandidate(store);
-        if (last?.kind !== "ready" || last.settledAt === undefined || windowMs === undefined)
-          return;
-        const remaining = last.settledAt + windowMs - Date.now();
-        if (remaining > 0)
-          timer = setTimeout(
-            () => {
-              schedule();
-              notify();
-            },
-            Math.min(remaining, 2_147_483_647),
-          );
-      }
+  const subscribe = (notify: () => void) => {
+    if (!dm) return () => {};
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function schedule() {
+      clearTimeout(timer);
+      const last = rewindCandidate(store);
+      if (last?.kind !== "ready" || last.settledAt === undefined || windowMs === undefined) return;
+      const remaining = last.settledAt + windowMs - Date.now();
+      if (remaining > 0)
+        timer = setTimeout(
+          () => {
+            schedule();
+            notify();
+          },
+          Math.min(remaining, 2_147_483_647),
+        );
+    }
+    schedule();
+    const unsubscribe = store.subscribe(() => {
       schedule();
-      const unsubscribe = store.subscribe(() => {
-        schedule();
-        notify();
-      });
-      return () => {
-        clearTimeout(timer);
-        unsubscribe();
-      };
-    },
-    [store, dm, windowMs],
-  );
-  const snapshot = useCallback((): RewindReason | undefined => {
+      notify();
+    });
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  };
+  const snapshot = (): RewindReason | undefined => {
     if (!dm) return undefined;
     if (windowMs === undefined) return "loading";
     const last = rewindCandidate(store);
@@ -81,19 +77,16 @@ export function useDmRewind(options: {
       windowMs,
       now: Date.now(),
     });
-  }, [dm, store, windowMs, ownerId, busy]);
+  };
   const reason = useSyncExternalStore(subscribe, snapshot, snapshot);
-  const latestSnapshot = useCallback(() => {
+  const latestSnapshot = () => {
     if (!dm) return undefined;
     const last = rewindCandidate(store);
     return last?.kind === "ready" ? last.turnId : undefined;
-  }, [store, dm]);
-  const subscribeLatest = useCallback(
-    (notify: () => void) => (dm ? store.subscribe(notify) : () => {}),
-    [store, dm],
-  );
+  };
+  const subscribeLatest = (notify: () => void) => (dm ? store.subscribe(notify) : () => {});
   const latestId = useSyncExternalStore(subscribeLatest, latestSnapshot, latestSnapshot);
-  const pageSnapshot = useCallback(() => {
+  const pageSnapshot = () => {
     const last = rewindCandidate(store);
     if (
       !dm ||
@@ -105,18 +98,12 @@ export function useDmRewind(options: {
     )
       return undefined;
     return last.partsCursor;
-  }, [store, dm, busy, windowMs]);
+  };
   const cursor = useSyncExternalStore(subscribeLatest, pageSnapshot, pageSnapshot);
-  const revisionSnapshot = useCallback(
-    () => (cursor ? store.checkpoint?.projectionRevision : undefined),
-    [store, cursor],
-  );
+  const revisionSnapshot = () => (cursor ? store.checkpoint?.projectionRevision : undefined);
   const revision = useSyncExternalStore(subscribeLatest, revisionSnapshot, revisionSnapshot);
   useEffect(() => {
     if (online && cursor && latestId) void client.loadTurnPage(threadId, latestId);
   }, [client, threadId, online, cursor, latestId, revision]);
-  return useMemo<RewindRestriction | undefined>(
-    () => (dm ? { turnId: reason ? undefined : latestId, reason: reason || undefined } : undefined),
-    [dm, reason, latestId],
-  );
+  return dm ? { turnId: reason ? undefined : latestId, reason: reason || undefined } : undefined;
 }
