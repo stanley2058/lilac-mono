@@ -1498,6 +1498,11 @@ describe("durable request delivery", () => {
     expect(again.record.publication?.streamId).toBe("1-0");
     expect(value(store.state(requestDeliveryId)).state).toBe("terminal");
     expect(value(await delivery.maintain()).tombstonesDeleted).toBe(1);
+    // The second entry can arrive after that.
+    expect(value(await delivery.handleDelivery(requestDeliveryId))).toEqual({
+      disposition: "commit",
+      reason: "already-terminal",
+    });
     store.close();
     await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
   });

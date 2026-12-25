@@ -498,7 +498,19 @@ export class RequestDeliveryCoordinator<
     return this.#store
       .load(requestDeliveryId)
       .match<() => Promise<ResultType<RequestDeliveryHandleOutcome<TWork>, never>>>({
-        err: (error) => async () => Result.ok({ disposition: "park", error }),
+        err: (error) => async () => {
+          // Maintenance can delete the ended record of a request that was sent again before its entry arrives.
+          const deliveredBefore =
+            error._tag === "RequestDeliveryNotFound" &&
+            this.#store
+              .hasReceipt(requestDeliveryId)
+              .match({ ok: (found) => found, err: () => false });
+          return Result.ok(
+            deliveredBefore
+              ? { disposition: "commit", reason: "already-terminal" }
+              : { disposition: "park", error },
+          );
+        },
         ok: (record) => async () => {
           if (record.state === "terminal") {
             return Result.ok({
