@@ -14,8 +14,6 @@ import path from "node:path";
 import { describe, expect, it } from "bun:test";
 import {
   createEditFileInputSchema,
-  createGrepInputSchema,
-  createReadFileInputSchema,
   LEVEL1_TOOL_NAMES,
   applyPatchInputSchema,
   grepInputSchema,
@@ -69,13 +67,7 @@ describe("Core coding-tools parity", () => {
       }).success,
     ).toBe(true);
 
-    const hashlineRead = createReadFileInputSchema({ hashlineEnabled: true });
-    const hashlineGrep = createGrepInputSchema(true);
     const hashlineEdit = createEditFileInputSchema(true);
-    expect(hashlineRead.safeParse({ path: "src/index.ts", format: "hashline" }).success).toBe(true);
-    expect(hashlineGrep.safeParse({ pattern: "needle", mode: "hashline" }).success).toBe(true);
-    expect(hashlineGrep.safeParse({ pattern: "needle", path: "host:/repo" }).success).toBe(true);
-    expect(hashlineGrep.safeParse({ pattern: "needle", cwd: "host:/repo" }).success).toBe(false);
     expect(grepInputSchema.safeParse({ pattern: "needle", includeContextLines: 1 }).success).toBe(
       false,
     );

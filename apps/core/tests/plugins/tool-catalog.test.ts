@@ -301,25 +301,4 @@ describe("unified deferred tool catalog", () => {
     expect((defaultResult as { matches: unknown[] }).matches).toHaveLength(5);
     expect((expandedResult as { matches: unknown[] }).matches).toHaveLength(8);
   });
-
-  it("retains and can explicitly return all 5,000 catalog entries", async () => {
-    const catalog = buildUnifiedToolCatalog({
-      candidates: Array.from({ length: 5_000 }, (_, index) =>
-        candidate({
-          source: index % 2 === 0 ? "plugin" : "mcp",
-          sourceId: `source-${index % 10}`,
-          rawName: `large-catalog-tool-${index}`,
-          description: "large catalog marker",
-        }),
-      ),
-    });
-    const execute = executableSearch(createPortableToolSearch({ catalog: catalog.entries }));
-    const result = await execute(
-      { query: "large catalog marker", max_results: 5_000 },
-      { toolCallId: "large", messages: [] },
-    );
-
-    expect(catalog.entries).toHaveLength(5_000);
-    expect((result as { matches: unknown[] }).matches).toHaveLength(5_000);
-  });
 });

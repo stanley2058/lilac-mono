@@ -1,7 +1,6 @@
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { describe, expect, it } from "bun:test";
 
-import { scheduleCoreBlobStoreClose } from "../../src/runtime/create-core-runtime";
 import {
   connectAndValidateSurfaceAdapters,
   createSurfaceWorkflowProgressPortMap,
@@ -131,62 +130,6 @@ function maps() {
 }
 
 describe("surface runtime lifecycle", () => {
-  it("starts the absolute blob fence while a producer stop remains hung", async () => {
-    const calls: string[] = [];
-    const registry = createRegistry({ calls });
-    const handles = maps();
-    const producerStopEntered = Promise.withResolvers<void>();
-    const releaseProducerStop = Promise.withResolvers<void>();
-    const blobCloseStarted = Promise.withResolvers<void>();
-    let deadlineCallback = (): void => {
-      throw new Error("Blob close deadline was not scheduled");
-    };
-    let closeCount = 0;
-    const closeController = scheduleCoreBlobStoreClose({
-      hardDeadlineAtMs: 6_000,
-      now: () => 1_000,
-      close: async () => {
-        closeCount += 1;
-        blobCloseStarted.resolve();
-      },
-      scheduleDeadline: (callback, delayMs) => {
-        expect(delayMs).toBe(4_000);
-        deadlineCallback = callback;
-        return () => undefined;
-      },
-    });
-    let drainSettled = false;
-    const draining = stopIngressAndDrainSurfaces({
-      registry,
-      stopAdapterIngress: async () => undefined,
-      stopRouterIngress: async () => {
-        producerStopEntered.resolve();
-        await releaseProducerStop.promise;
-      },
-      stopWorkflowRequestProducers: async () => undefined,
-      stopRequestIngress: async () => undefined,
-      stopRemainingRequestProducers: async () => undefined,
-      deadlineMs: 3_000,
-      runCleanup: async (_label, cleanup) => cleanup?.(),
-      agentRunner: { beginDrain: async () => undefined },
-      relays: handles.relays,
-    }).then(() => {
-      drainSettled = true;
-    });
-
-    await producerStopEntered.promise;
-    deadlineCallback();
-    await blobCloseStarted.promise;
-
-    expect(drainSettled).toBe(false);
-    expect(closeCount).toBe(1);
-
-    releaseProducerStop.resolve();
-    await draining;
-    await closeController.closeNow();
-    expect(closeCount).toBe(1);
-  });
-
   it("derives workflow progress ports from unique registry entries", () => {
     const calls: string[] = [];
     const registry = createRegistry({

@@ -1,3 +1,4 @@
+import { executeAiSdkModelCall } from "@stanley2058/lilac-agent/adapters/ai-sdk/model-call";
 import { afterAll, beforeAll } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,10 +22,17 @@ import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { Result, type Result as ResultType } from "better-result";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
+import type {
+  ClaudeNativeAttemptObservation,
+  ClaudeNativeSessionStart,
+  materializeClaudeCodeRunResult,
+  MaterializedClaudeCodeRun,
+} from "@stanley2058/lilac-claude-code-bridge";
 import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
 import { parseCoreConfigV2ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
 import { startBusAgentRunner as startBusAgentRunnerProduction } from "../../../src/surface/bridge/bus-agent-runner";
 import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
+import { inertClaudeControl } from "../../agent/claude-continuation-test-support";
 import { type BuiltLevel1Toolset, type CoreToolPluginManager } from "../../../src/plugins";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
@@ -1173,4 +1181,55 @@ export function useTestBlobStore(): void {
   afterAll(async () => {
     await TEST_BLOB_STORE.close({ deadlineAtMs: Date.now() + 1_000 });
   });
+}
+
+export function claudeRun(input: {
+  options: Parameters<typeof materializeClaudeCodeRunResult>[0];
+  start: Exclude<ClaudeNativeSessionStart, { mode: "ephemeral" }>;
+  runIndex: number;
+  contextTokens: () => number;
+  doStream: ModelScript;
+  beforeObservation?: () => void;
+  beforeFinalize?: () => Promise<void>;
+}): MaterializedClaudeCodeRun {
+  const { options, start } = input;
+  const model = new MockLanguageModelV4({ modelId: options.modelId, doStream: input.doStream });
+  const observation = (): ClaudeNativeAttemptObservation => ({
+    requestedSessionId: start.sessionId,
+    sourceSessionId: start.mode === "fork" ? start.baseSessionId : null,
+    initSessionId: start.sessionId,
+    resultSessionId: start.sessionId,
+    contextTokens: input.contextTokens(),
+    contextMaxTokens: 4_000,
+    requiredObservabilityError: null,
+  });
+  return {
+    agentModel: model,
+    executeCall: executeAiSdkModelCall,
+    continuationModel: model,
+    createUtilityModelResult: () => Result.ok(model),
+    control: inertClaudeControl,
+    nativeSession: {
+      getObservation: observation,
+      waitForObservation: async () => {
+        input.beforeObservation?.();
+        return observation();
+      },
+      finalizeResult: async () => {
+        await input.beforeFinalize?.();
+        return Result.ok({
+          status: "promotable",
+          issues: [],
+          observations: observation(),
+          candidate: {
+            sessionId: start.sessionId,
+            cwd: options.cwd,
+            lastModified: 1_000 + input.runIndex,
+          },
+        });
+      },
+    },
+    dispose: async () => {},
+    disposeResult: async () => Result.ok(),
+  };
 }

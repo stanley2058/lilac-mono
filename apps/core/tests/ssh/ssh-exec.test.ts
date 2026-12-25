@@ -12,6 +12,7 @@ import { remoteReadTextFile } from "@stanley2058/lilac-execution/fs/remote-fs";
 import { SSH } from "../../src/tool-server/tools/ssh";
 import { fsTool } from "@stanley2058/lilac-execution/fs/fs";
 import { remoteApplyPatch } from "../../../../packages/execution/src/apply-patch/remote-apply-patch";
+import { resolveExecuteResult } from "../../../../packages/execution/tests/resolve-execute-result";
 
 const PROBE_HOST_COMMANDS =
   "base64 bash cat chmod curl git gzip jq kill make mkdir mktemp mv rg rm sh sleep tar timeout uname whoami".split(
@@ -98,25 +99,6 @@ exec sh -c "$*"
     await rm(tempDir, { recursive: true, force: true });
   });
 
-  function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
-    return (
-      !!value &&
-      typeof value === "object" &&
-      Symbol.asyncIterator in value &&
-      typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === "function"
-    );
-  }
-
-  async function resolveToolResult<T>(value: T | PromiseLike<T> | AsyncIterable<T>): Promise<T> {
-    if (isAsyncIterable(value)) {
-      let last: T | undefined;
-      for await (const chunk of value) last = chunk;
-      if (last === undefined) throw new Error("tool execution produced no values");
-      return last;
-    }
-    return await value;
-  }
-
   async function executeTool(
     toolValue: Tool,
     input: unknown,
@@ -124,7 +106,7 @@ exec sh -c "$*"
     abortSignal?: AbortSignal,
   ) {
     if (!toolValue.execute) throw new Error("tool has no execute function");
-    return await resolveToolResult(
+    return await resolveExecuteResult(
       toolValue.execute(input, { toolCallId, messages: [], abortSignal, context: {} }),
     );
   }

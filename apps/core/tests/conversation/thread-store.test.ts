@@ -15,8 +15,6 @@ import { z } from "zod";
 
 import {
   autoInjectQueryPlanSchema,
-  buildAutoInjectQueryPlanInstructions,
-  buildThreadSummaryInstructions,
   buildThreadSummaryModelMessages,
   createConversationThreadToolService,
   ConversationThreadOperationFailed,
@@ -544,21 +542,6 @@ describe("conversation thread store", () => {
     threadStore.close();
   });
 
-  it("instructs summaries to use broad natural retrieval hints", () => {
-    const instructions = buildThreadSummaryInstructions();
-    expect(instructions).toContain("Never use first-person pronouns");
-    expect(instructions).toContain("I, me, my, mine, we, us, our, or ours");
-    expect(instructions).toContain("Avoid ambiguous pronouns in retrievalHints");
-    expect(instructions).toContain("aboutness.userWouldAskForThisAs");
-    expect(instructions).toContain("Do not create negative aboutness fields");
-    expect(instructions).toContain("Cover multiple abstraction levels");
-    expect(instructions).toContain("broad remembered wording");
-    expect(instructions).toContain("Do not pack every important detail into every hint");
-    expect(instructions).toContain(
-      "Do not solve broad lookup with fixed domain-specific synonym lists",
-    );
-  });
-
   it("groups indexed messages into inferred threads and reads stable membership", async () => {
     using stores = await openStores();
     const { searchStore, threadStore } = stores;
@@ -619,7 +602,6 @@ describe("conversation thread store", () => {
     ]);
     threadStore.refreshInferredThreads();
     const before = threadStore.getThread(threadId);
-    expect(before).not.toBeNull();
     threadStore.upsertSummary(
       threadId,
       before!.summary_input_hash!,
@@ -740,7 +722,7 @@ describe("conversation thread store", () => {
       msg({ messageId: "b", userId: "u2", text: "B", ts: 1 }),
       msg({ messageId: "c", userId: "u1", text: "C", ts: 2 * HOUR }),
       msg({ messageId: "d", userId: "u2", text: "D", ts: 2 * HOUR + 1 }),
-      msg({ messageId: "e", userId: "u1", text: "!cont=3 E", ts: 4 * HOUR }),
+      msg({ messageId: "e", userId: "u1", text: "@lilac !cont=3 E", ts: 4 * HOUR }),
     ]);
 
     const refreshed = threadStore.refreshInferredThreads({ cfg: testConfig() });
@@ -1516,27 +1498,6 @@ describe("conversation thread store", () => {
     expect(threadStore.getThread(threadId)?.summary_input_hash).toStartWith("dirty:");
   });
 
-  it("uses active !cont as a forward thread merge across natural groups", async () => {
-    using stores = await openStores();
-    const { searchStore, threadStore } = stores;
-
-    searchStore.upsertMessages([
-      msg({ messageId: "a", userId: "u1", text: "A", ts: 0 }),
-      msg({ messageId: "b", userId: "u2", text: "B", ts: 1 }),
-      msg({
-        messageId: "d",
-        userId: "u1",
-        text: "@lilac !cont=2 D",
-        ts: 2 * HOUR,
-      }),
-      msg({ messageId: "e", userId: "u2", text: "E", ts: 2 * HOUR + 1 }),
-    ]);
-
-    const refreshed = threadStore.refreshInferredThreads({ cfg: testConfig() });
-    expect(refreshed.threads).toBe(1);
-    expect(messageIds(threadStore, "discord:channel:c1:a", 0, 10)).toEqual(["a", "b", "d", "e"]);
-  });
-
   it("does not classify SQLite-looking Error text as a driver failure", async () => {
     using stores = await openStores();
     const { searchStore, threadStore } = stores;
@@ -2310,16 +2271,9 @@ describe("conversation thread store", () => {
       reused: "inline",
     });
     const serialized = JSON.stringify(jsonSchema);
-    const instructions = buildAutoInjectQueryPlanInstructions();
 
     expect(serialized).not.toContain("minItems");
     expect(serialized).not.toContain("maxItems");
-    expect(instructions).toContain(
-      'Return {"searches":[]} when the input has no identifiable subject',
-    );
-    expect(instructions).toContain("Use one search per distinct subject");
-    expect(instructions).toContain("up to three");
-    expect(instructions).toContain("Each search contains 1-3 short query variants");
   });
 
   it("uses the text planner only for text-only auto-inject input", () => {

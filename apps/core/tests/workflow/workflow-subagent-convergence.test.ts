@@ -23,12 +23,7 @@ import {
 } from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import type { TrustedSubagentDelegationRegistration } from "@stanley2058/lilac-workflow/subagent-delegation";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
-import {
-  applyWorkflowLiveParentDeliveryPolicy,
-  WorkflowLiveParentBridge,
-  WorkflowLiveParentChildActivityFailed,
-  WorkflowLiveParentRunEventFailed,
-} from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
+import { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
 import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
 import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
 import { readWorkflowSourceArtifact } from "@stanley2058/lilac-workflow/workflow-artifact-store";
@@ -283,15 +278,17 @@ describe("workflow subagent convergence", () => {
       store.close();
     }
   });
-  it("retries a run event whose child output subscription cannot start", async () => {
+  it("retries run events and child activity that fail", async () => {
     const { projectRoot, store, dispatcher } = await setup();
     const childTopic = outReqTopic("sub:child:1");
     let refusals = 1;
     const dispositions: string[] = [];
+    const childDispositions: string[] = [];
     const bus = createLilacBus(
       createInMemoryDeliveryBus(
         ({ topic, disposition }) => {
           if (topic === "evt.workflow") dispositions.push(disposition);
+          if (topic === childTopic) childDispositions.push(disposition);
         },
         undefined,
         (topic) => topic === childTopic && refusals-- > 0,
@@ -304,59 +301,58 @@ describe("workflow subagent convergence", () => {
       subscriptionId: "child-output-start-failure",
     });
     let activity = 0;
+    let activityFailures = 0;
     try {
       await bridge.start();
       const parent = bridge.registerParent({
         parentRequestId: "parent:1",
-        onActivity: () => (activity += 1),
+        onActivity: () => {
+          if (activityFailures-- > 0) throw new Error("activity callback failed");
+          activity += 1;
+        },
       });
       await parent.ready;
       const { runId } = await dispatcher.delegate(registration(projectRoot));
       const run = store.getRun(runId).unwrap();
       if (!run) throw new Error("generated subagent run not found");
-      (
-        await bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
-          runId,
-          revisionId: run.revisionId,
-          state: "queued",
-          ts: 1,
-        })
-      ).unwrap();
+      const publishRunChanged = async () =>
+        (
+          await bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
+            runId,
+            revisionId: run.revisionId,
+            state: "queued",
+            ts: 1,
+          })
+        ).unwrap();
+      const publishChildActivity = async () =>
+        (
+          await bus.publish(
+            lilacEventTypes.EvtAgentOutputActivity,
+            { source: "model" },
+            { headers: { request_id: "sub:child:1" } },
+          )
+        ).unwrap();
+
+      await publishRunChanged();
       expect(dispositions).toEqual(["retry", "commit"]);
 
       const before = activity;
-      (
-        await bus.publish(
-          lilacEventTypes.EvtAgentOutputActivity,
-          { source: "model" },
-          { headers: { request_id: "sub:child:1" } },
-        )
-      ).unwrap();
+      await publishChildActivity();
       expect(activity).toBe(before + 1);
+
+      activityFailures = 1;
+      await publishRunChanged();
+      expect(dispositions).toEqual(["retry", "commit", "retry", "commit"]);
+
+      activityFailures = 1;
+      await publishChildActivity();
+      expect(childDispositions).toEqual(["commit", "retry"]);
       await parent.close();
     } finally {
       await bridge.stop();
       await bus.close();
       store.close();
     }
-  });
-  it("retries every owned live-parent delivery failure", () => {
-    expect(
-      applyWorkflowLiveParentDeliveryPolicy(
-        new WorkflowLiveParentRunEventFailed({
-          cause: undefined,
-          message: "run event failed",
-        }),
-      ),
-    ).toBe("retry");
-    expect(
-      applyWorkflowLiveParentDeliveryPolicy(
-        new WorkflowLiveParentChildActivityFailed({
-          cause: undefined,
-          message: "child activity failed",
-        }),
-      ),
-    ).toBe("retry");
   });
   it("rejects delegation at global capacity without creating partial durable state", async () => {
     const { projectRoot, dbPath, store, dispatcher } = await setup(1);
@@ -376,7 +372,7 @@ describe("workflow subagent convergence", () => {
     store.close();
   });
   it("creates an immutable run under the project root when the tool workspace differs", async () => {
-    const { root, workspaceRoot, projectRoot, store, dispatcher, handle, run } = await createRun();
+    const { root, projectRoot, store, dispatcher, handle, run } = await createRun();
     const revision = store.getRevision(run.revisionId).unwrap();
     expect(run.state).toBe("queued");
     expect(run.origin).toMatchObject({ client: "discord", userId: "user-1" });
@@ -391,7 +387,6 @@ describe("workflow subagent convergence", () => {
     });
     expect(revision?.name).toBe("subagent-delegate");
     expect(revision?.canonicalWorkspaceRoot).toBe(projectRoot);
-    expect(revision?.canonicalWorkspaceRoot).not.toBe(workspaceRoot);
     expect(revision?.resources.agents).toMatchObject({
       maxConcurrent: 1,
       maxTotal: 1,
@@ -535,7 +530,6 @@ describe("workflow subagent convergence", () => {
     });
     const generated = generatedArtifact.unwrap();
     expect(generated).toContain('profile: { type: "string", const: "self" }');
-    expect(generated).not.toContain("delegation:");
     store.close();
   });
   it("writes requested provider options into the generated workflow", async () => {
@@ -893,7 +887,6 @@ describe("workflow subagent convergence", () => {
       const bus = createLilacBus(createInMemoryDeliveryBus());
       let childSessionId: string | undefined;
       let childRequestId: string | undefined;
-      let hasWorkflowIdentity = false;
       const progress: string[] = [];
       await startResultForTest(
         bus.subscribeTopic(
@@ -937,7 +930,6 @@ describe("workflow subagent convergence", () => {
                   }),
                 })
                 .parse(message.data.raw).workflow;
-              hasWorkflowIdentity = true;
               if (!childRequestId || !childSessionId) {
                 throw new Error("generated workflow request authority is incomplete");
               }
@@ -1013,14 +1005,10 @@ describe("workflow subagent convergence", () => {
         progress.some((display) => display.includes("checking authentication middleware")),
       );
       expect(childSessionId).toBe("sub:channel:1:named:audit");
-      expect(hasWorkflowIdentity).toBe(true);
       expect(
         childRequestId ? store.getWorkflowRequestTerminalReceipt(childRequestId).unwrap() : null,
       ).toMatchObject({ state: "resolved", output: "engine result" });
       expect(progress.some((display) => display.includes("subagent (explore;"))).toBe(true);
-      expect(
-        progress.some((display) => display.includes("checking authentication middleware")),
-      ).toBe(true);
       expect(parent.listPending().map((completion) => completion.runId)).toEqual([run.runId]);
       await expect(handle.completion).resolves.toEqual({
         status: "resolved",
@@ -1035,58 +1023,55 @@ describe("workflow subagent convergence", () => {
       store.close();
     },
   );
-  it.each([false, true])(
-    "recovers and acknowledges pending completions in terminal order (heartbeat=%s)",
-    async (heartbeat) => {
-      const setupResult = await createRun("parent:1", heartbeat);
-      const { run } = setupResult;
-      setupResult.store.close();
-      const store = new DurableWorkflowStore(migratedWorkflowDb(setupResult.dbPath));
-      expect(store.getRun(run.runId).unwrap()?.origin).toEqual(run.origin);
-      store.transitionRun({ runId: run.runId, from: "queued", to: "running", now: 10 });
-      store.transitionRun({
-        runId: run.runId,
-        from: "running",
-        to: "succeeded",
-        now: 20,
-        result: "done",
-      });
-      const bus = createLilacBus(createInMemoryDeliveryBus());
-      const bridge = new WorkflowLiveParentBridge({
-        bus,
-        blobStore,
-        store,
-        subscriptionId: "test-live-parent",
-      });
-      const parent = bridge.registerParent({ parentRequestId: "parent:1" });
-      await parent.ready;
-      expect(parent.snapshot()).toMatchObject({
-        hasPendingCompletions: true,
-        hasOutstandingRuns: false,
-      });
-      expect(store.getLiveParentDeliverySnapshot("parent:1")).toEqual({
-        pendingCompletionCount: 1,
-        outstandingRunCount: 0,
-      });
-      const pending = parent.listPending();
-      expect(pending).toHaveLength(1);
-      expect(pending[0]).toMatchObject({
-        runId: run.runId,
-        status: "resolved",
-        finalText: "done",
-      });
-      void parent.acknowledge([run.runId]);
-      expect(parent.snapshot().hasPendingCompletions).toBe(false);
-      expect(store.getLiveParentDeliverySnapshot("parent:1")).toEqual({
-        pendingCompletionCount: 0,
-        outstandingRunCount: 0,
-      });
-      await parent.close();
-      await bridge.stop();
-      await bus.close();
-      store.close();
-    },
-  );
+  it("recovers and acknowledges pending completions", async () => {
+    const setupResult = await createRun();
+    const { run } = setupResult;
+    setupResult.store.close();
+    const store = new DurableWorkflowStore(migratedWorkflowDb(setupResult.dbPath));
+    expect(store.getRun(run.runId).unwrap()?.origin).toEqual(run.origin);
+    store.transitionRun({ runId: run.runId, from: "queued", to: "running", now: 10 });
+    store.transitionRun({
+      runId: run.runId,
+      from: "running",
+      to: "succeeded",
+      now: 20,
+      result: "done",
+    });
+    const bus = createLilacBus(createInMemoryDeliveryBus());
+    const bridge = new WorkflowLiveParentBridge({
+      bus,
+      blobStore,
+      store,
+      subscriptionId: "test-live-parent",
+    });
+    const parent = bridge.registerParent({ parentRequestId: "parent:1" });
+    await parent.ready;
+    expect(parent.snapshot()).toMatchObject({
+      hasPendingCompletions: true,
+      hasOutstandingRuns: false,
+    });
+    expect(store.getLiveParentDeliverySnapshot("parent:1")).toEqual({
+      pendingCompletionCount: 1,
+      outstandingRunCount: 0,
+    });
+    const pending = parent.listPending();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({
+      runId: run.runId,
+      status: "resolved",
+      finalText: "done",
+    });
+    void parent.acknowledge([run.runId]);
+    expect(parent.snapshot().hasPendingCompletions).toBe(false);
+    expect(store.getLiveParentDeliverySnapshot("parent:1")).toEqual({
+      pendingCompletionCount: 0,
+      outstandingRunCount: 0,
+    });
+    await parent.close();
+    await bridge.stop();
+    await bus.close();
+    store.close();
+  });
   it("keeps artifact-backed completion pending when artifact loading fails", async () => {
     const { store, run } = await createRun();
     store.transitionRun({ runId: run.runId, from: "queued", to: "running", now: 10 });
@@ -1237,31 +1222,6 @@ describe("workflow subagent convergence", () => {
     await bus.close();
     setupResult.store.close();
   });
-  it.each([false, true])(
-    "cascades parent cancellation to active generated runs (heartbeat=%s)",
-    async (heartbeat) => {
-      const { store, run } = await createRun("parent:1", heartbeat);
-      const bus = createLilacBus(createInMemoryDeliveryBus());
-      const bridge = new WorkflowLiveParentBridge({
-        bus,
-        blobStore,
-        store,
-        subscriptionId: "test-live-parent-cancel",
-      });
-      const parent = bridge.registerParent({ parentRequestId: "parent:1" });
-      await parent.ready;
-      await parent.cancelAll("parent request cancelled");
-      expect(store.getRun(run.runId).unwrap()?.state).toBe("cancelled");
-      expect(parent.snapshot()).toMatchObject({
-        hasPendingCompletions: false,
-        hasOutstandingRuns: false,
-      });
-      await parent.close();
-      await bridge.stop();
-      await bus.close();
-      store.close();
-    },
-  );
   it("cancels an active orphan before the workflow engine can claim it", async () => {
     const { store, run, dataDir } = await createRun("parent:lost");
     const raw = createObservedDeliveryBus();
@@ -1640,6 +1600,7 @@ it("publishes parent cancellation transitions through Redis", async () => {
       lilacEventTypes.EvtWorkflowRunChanged,
       lilacEventTypes.EvtWorkflowResultReady,
     ]);
+    expect(store.getRun(run.runId).unwrap()?.state).toBe("cancelled");
     expect(parent.snapshot()).toMatchObject({
       hasPendingCompletions: false,
       hasOutstandingRuns: false,

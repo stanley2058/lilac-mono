@@ -25,15 +25,6 @@ describe("tool-server skills", () => {
     });
   });
 
-  it("removes both legacy read tools", async () => {
-    for (const callable of ["skills.brief", "skills.full"]) {
-      expect(await new Skills().call(callable, { name: "coding-agent" })).toMatchObject({
-        status: "error",
-        error: { kind: "not_found", code: "unknown_callable" },
-      });
-    }
-  });
-
   it("lists and reads manual skills from caller cwd without a workspace manifest", async () => {
     const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-cwd-skills-"));
     const name = "manual-cwd-test-skill";

@@ -2,22 +2,20 @@ import { describe, expect, it, spyOn } from "bun:test";
 import * as utils from "@stanley2058/lilac-utils";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import { Logger } from "@stanley2058/simple-module-logger";
-import { Panic, Result, type Result as ResultType } from "better-result";
+import { Panic, Result } from "better-result";
 
 import {
   createLilacBus,
   lilacEventTypes,
   type CmdRequestMessageData,
-  type EventDeliveryDoneError,
   type Message,
-  type PublishOptions,
   type RawDeliveryAction,
-  type RawDeliveryHandler,
   type RawBus,
 } from "@stanley2058/lilac-event-bus";
 
 import { startHeartbeatServiceResult } from "../../src/heartbeat/heartbeat-service";
 import { getHeartbeatQuietState } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
+import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import {
   startResultForTest,
   stopResultForTest,
@@ -66,86 +64,23 @@ async function startHeartbeatService(
   };
 }
 
-function createInMemoryRawBus(options?: {
-  onDeliveryAction?: (message: Message<unknown>, action: RawDeliveryAction) => void;
+function createHeartbeatRawBus(options: {
+  onDeliveryAction?: (action: RawDeliveryAction) => void;
   publishFailure?: Error | null;
 }): RawBus {
-  const topics = new Map<string, Array<Message<unknown>>>();
-  const deliverySubs = new Set<{
-    topic: string;
-    mode: "work" | "fanout" | "tail";
-    handler: RawDeliveryHandler;
-  }>();
-
+  const rawBus = createInMemoryDeliveryBus();
   return {
-    publish: async <TData>(msg: Omit<Message<TData>, "id" | "ts">, opts: PublishOptions) => {
-      if (options?.publishFailure) throw options.publishFailure;
-      const id = `${Date.now()}-${Math.random()}`;
-      const stored: Message<unknown> = {
-        topic: opts.topic,
-        id,
-        type: opts.type,
-        ts: Date.now(),
-        key: opts.key,
-        headers: opts.headers,
-        data: msg.data,
-      };
-
-      const list = topics.get(opts.topic) ?? [];
-      list.push(stored);
-      topics.set(opts.topic, list);
-
-      for (const sub of deliverySubs) {
-        if (sub.topic !== opts.topic) continue;
-        const evidence = {
-          source: {
-            transport: "redis-streams" as const,
-            streamKey: opts.topic,
-            topic: opts.topic,
-            messageId: id,
-          },
-          wire: { kind: "bounded-complete" as const, fields: [] },
-        };
-        const action = await sub.handler(
-          stored,
-          sub.mode === "tail"
-            ? { cursor: id, mode: "tail", evidence }
-            : {
-                cursor: id,
-                mode: sub.mode,
-                evidence,
-                deliveryId: "0000000000000000000000000000000000000000000000000000000000000000",
-                attempt: 1,
-                leaseDeadline: Date.now() + 60_000,
-                signal: new AbortController().signal,
-              },
-        );
-        options?.onDeliveryAction?.(stored, action);
-      }
-
-      return { id, cursor: id };
+    ...rawBus,
+    publish: async (message, opts) => {
+      if (options.publishFailure) throw options.publishFailure;
+      return rawBus.publish(message, opts);
     },
-    subscribe: async (topic, subscriptionOptions, handler) => {
-      const done = Promise.withResolvers<ResultType<void, EventDeliveryDoneError>>();
-      const entry = { topic, mode: subscriptionOptions.mode, handler };
-      deliverySubs.add(entry);
-      return Result.ok({
-        done: done.promise,
-        stop: async () => {
-          deliverySubs.delete(entry);
-          done.resolve(Result.ok(undefined));
-          return Result.ok(undefined);
-        },
-      });
-    },
-    fetch: async (topic: string) => {
-      const existing = topics.get(topic) ?? [];
-      return {
-        messages: existing.map((msg) => ({ msg, cursor: msg.id })),
-        next: existing.at(-1)?.id,
-      };
-    },
-    close: async () => {},
+    subscribe: (topic, opts, handler) =>
+      rawBus.subscribe(topic, opts, async (message, context) => {
+        const action = await handler(message, context);
+        options.onDeliveryAction?.(action);
+        return action;
+      }),
   };
 }
 
@@ -213,6 +148,46 @@ function createHeartbeatConfig(input?: {
   } as unknown as CoreConfig;
 }
 
+async function startHeartbeatWithRequests(
+  params: Partial<Omit<Parameters<typeof startHeartbeatServiceResult>[0], "bus">> = {},
+) {
+  const bus = createLilacBus(createInMemoryDeliveryBus());
+  const requests: Array<Message<CmdRequestMessageData>> = [];
+  const sub = await startResultForTest(
+    bus.subscribeTopic(
+      "cmd.request",
+      {
+        mode: "fanout",
+        subscriptionId: "hb-test-requests",
+        consumerId: "hb-test-requests",
+      },
+      async (msg) => {
+        if (msg.type === lilacEventTypes.CmdRequestMessage) {
+          requests.push(msg);
+        }
+        return Result.ok(undefined);
+      },
+      () => "commit",
+    ),
+  );
+  const service = await startHeartbeatService({
+    bus,
+    subscriptionId: "hb-test",
+    config: createHeartbeatConfig(),
+    now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
+    ...params,
+  });
+  return {
+    bus,
+    requests,
+    service,
+    stop: async () => {
+      await service.stop();
+      await stopResultForTest(sub.stop());
+    },
+  };
+}
+
 describe("heartbeat service", () => {
   it("falls back gracefully when quiet-hours timezone is invalid", () => {
     const quietState = getHeartbeatQuietState({
@@ -229,8 +204,8 @@ describe("heartbeat service", () => {
 
   it("commits unrelated and valid events while dead-lettering lifecycle events without IDs", async () => {
     const actions: RawDeliveryAction[] = [];
-    const rawBus = createInMemoryRawBus({
-      onDeliveryAction: (_message, action) => actions.push(action),
+    const rawBus = createHeartbeatRawBus({
+      onDeliveryAction: (action) => actions.push(action),
     });
     const bus = createLilacBus(rawBus);
     const service = await startHeartbeatService({
@@ -297,7 +272,7 @@ describe("heartbeat service", () => {
   });
 
   it("schedules the next heartbeat wake from the cron expression", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
+    const bus = createLilacBus(createInMemoryDeliveryBus());
     const fakeTimers = createFakeTimers();
     const service = await startHeartbeatService({
       bus,
@@ -313,44 +288,7 @@ describe("heartbeat service", () => {
   });
 
   it("publishes an internal heartbeat request when idle", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const requests: Array<Message<CmdRequestMessageData>> = [];
-
-    const sub = await startResultForTest(
-      bus.subscribeTopic(
-        "cmd.request",
-        {
-          mode: "fanout",
-          subscriptionId: "hb-test-requests",
-          consumerId: "hb-test-requests",
-        },
-        async (msg) => {
-          if (msg.type === lilacEventTypes.CmdRequestMessage) {
-            requests.push(msg);
-          }
-          return Result.ok(undefined);
-        },
-        () => "commit",
-      ),
-    );
-
-    const cfg = {
-      surface: {
-        heartbeat: {
-          enabled: true,
-          cron: "*/30 * * * *",
-          quietAfterActivityMs: 300000,
-          retryBusyMs: 60000,
-        },
-      },
-    } as unknown as CoreConfig;
-
-    const service = await startHeartbeatService({
-      bus,
-      subscriptionId: "hb-test",
-      config: cfg,
-      now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
-    });
+    const { requests, service, stop } = await startHeartbeatWithRequests();
 
     await service.tick("interval");
 
@@ -372,15 +310,14 @@ describe("heartbeat service", () => {
       "When you are done, reply exactly HEARTBEAT_OK.",
     );
 
-    await service.stop();
-    await stopResultForTest(sub.stop());
+    await stop();
   });
 
   it("releases the outstanding heartbeat request after publish Err and Panic", async () => {
     const rawOptions: { publishFailure: Error | null } = {
       publishFailure: new Error("heartbeat transport unavailable"),
     };
-    const bus = createLilacBus(createInMemoryRawBus(rawOptions));
+    const bus = createLilacBus(createHeartbeatRawBus(rawOptions));
     const service = await startHeartbeatService({
       bus,
       subscriptionId: "hb-publish-failure",
@@ -406,44 +343,8 @@ describe("heartbeat service", () => {
   });
 
   it("includes configured default output session in the heartbeat prompt", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const requests: Array<Message<CmdRequestMessageData>> = [];
-
-    const sub = await startResultForTest(
-      bus.subscribeTopic(
-        "cmd.request",
-        {
-          mode: "fanout",
-          subscriptionId: "hb-test-requests",
-          consumerId: "hb-test-requests",
-        },
-        async (msg) => {
-          if (msg.type === lilacEventTypes.CmdRequestMessage) {
-            requests.push(msg);
-          }
-          return Result.ok(undefined);
-        },
-        () => "commit",
-      ),
-    );
-
-    const cfg = {
-      surface: {
-        heartbeat: {
-          enabled: true,
-          defaultOutputSession: "discord/ops",
-          cron: "*/30 * * * *",
-          quietAfterActivityMs: 300000,
-          retryBusyMs: 60000,
-        },
-      },
-    } as unknown as CoreConfig;
-
-    const service = await startHeartbeatService({
-      bus,
-      subscriptionId: "hb-test",
-      config: cfg,
-      now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
+    const { requests, service, stop } = await startHeartbeatWithRequests({
+      config: createHeartbeatConfig({ defaultOutputSession: "discord/ops" }),
     });
 
     await service.tick("interval");
@@ -453,35 +354,11 @@ describe("heartbeat service", () => {
       "Default proactive output target: client=discord, session=ops.",
     );
 
-    await service.stop();
-    await stopResultForTest(sub.stop());
+    await stop();
   });
 
   it("uses the canonical heartbeat session model override when configured", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const requests: Array<Message<CmdRequestMessageData>> = [];
-
-    const sub = await startResultForTest(
-      bus.subscribeTopic(
-        "cmd.request",
-        {
-          mode: "fanout",
-          subscriptionId: "hb-test-requests",
-          consumerId: "hb-test-requests",
-        },
-        async (msg) => {
-          if (msg.type === lilacEventTypes.CmdRequestMessage) {
-            requests.push(msg);
-          }
-          return Result.ok(undefined);
-        },
-        () => "commit",
-      ),
-    );
-
-    const service = await startHeartbeatService({
-      bus,
-      subscriptionId: "hb-test",
+    const { requests, service, stop } = await startHeartbeatWithRequests({
       config: createHeartbeatConfig({
         sessionModes: {
           __heartbeat__: {
@@ -492,7 +369,6 @@ describe("heartbeat service", () => {
           },
         },
       }),
-      now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
     });
 
     await service.tick("interval");
@@ -500,35 +376,11 @@ describe("heartbeat service", () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]?.data.modelOverride).toBe("sonnet");
 
-    await service.stop();
-    await stopResultForTest(sub.stop());
+    await stop();
   });
 
   it("uses the heartbeat alias model override when canonical key is absent", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const requests: Array<Message<CmdRequestMessageData>> = [];
-
-    const sub = await startResultForTest(
-      bus.subscribeTopic(
-        "cmd.request",
-        {
-          mode: "fanout",
-          subscriptionId: "hb-test-requests",
-          consumerId: "hb-test-requests",
-        },
-        async (msg) => {
-          if (msg.type === lilacEventTypes.CmdRequestMessage) {
-            requests.push(msg);
-          }
-          return Result.ok(undefined);
-        },
-        () => "commit",
-      ),
-    );
-
-    const service = await startHeartbeatService({
-      bus,
-      subscriptionId: "hb-test",
+    const { requests, service, stop } = await startHeartbeatWithRequests({
       config: createHeartbeatConfig({
         sessionModes: {
           heartbeat: {
@@ -536,7 +388,6 @@ describe("heartbeat service", () => {
           },
         },
       }),
-      now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
     });
 
     await service.tick("interval");
@@ -544,49 +395,14 @@ describe("heartbeat service", () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]?.data.modelOverride).toBe("haiku");
 
-    await service.stop();
-    await stopResultForTest(sub.stop());
+    await stop();
   });
 
   it("suppresses while busy and retries later", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const requests: Array<Message<CmdRequestMessageData>> = [];
     const fakeTimers = createFakeTimers();
     let nowMs = Date.UTC(2026, 2, 11, 10, 0, 0);
 
-    const sub = await startResultForTest(
-      bus.subscribeTopic(
-        "cmd.request",
-        {
-          mode: "fanout",
-          subscriptionId: "hb-test-requests",
-          consumerId: "hb-test-requests",
-        },
-        async (msg) => {
-          if (msg.type === lilacEventTypes.CmdRequestMessage) {
-            requests.push(msg);
-          }
-          return Result.ok(undefined);
-        },
-        () => "commit",
-      ),
-    );
-
-    const cfg = {
-      surface: {
-        heartbeat: {
-          enabled: true,
-          cron: "*/30 * * * *",
-          quietAfterActivityMs: 300000,
-          retryBusyMs: 60000,
-        },
-      },
-    } as unknown as CoreConfig;
-
-    const service = await startHeartbeatService({
-      bus,
-      subscriptionId: "hb-test",
-      config: cfg,
+    const { bus, requests, service, stop } = await startHeartbeatWithRequests({
       now: () => nowMs,
       timers: fakeTimers.timers,
     });
@@ -631,49 +447,14 @@ describe("heartbeat service", () => {
       "Last observed activity: 2026-03-11T10:00:00.000Z (5m ago).",
     );
 
-    await service.stop();
-    await stopResultForTest(sub.stop());
+    await stop();
   });
 
   it("treats restored active external requests as busy until lifecycle settles", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const requests: Array<Message<CmdRequestMessageData>> = [];
     const fakeTimers = createFakeTimers();
     let nowMs = Date.UTC(2026, 2, 11, 10, 0, 0);
 
-    const sub = await startResultForTest(
-      bus.subscribeTopic(
-        "cmd.request",
-        {
-          mode: "fanout",
-          subscriptionId: "hb-test-requests",
-          consumerId: "hb-test-requests",
-        },
-        async (msg) => {
-          if (msg.type === lilacEventTypes.CmdRequestMessage) {
-            requests.push(msg);
-          }
-          return Result.ok(undefined);
-        },
-        () => "commit",
-      ),
-    );
-
-    const cfg = {
-      surface: {
-        heartbeat: {
-          enabled: true,
-          cron: "*/30 * * * *",
-          quietAfterActivityMs: 300000,
-          retryBusyMs: 60000,
-        },
-      },
-    } as unknown as CoreConfig;
-
-    const service = await startHeartbeatService({
-      bus,
-      subscriptionId: "hb-test",
-      config: cfg,
+    const { bus, requests, service, stop } = await startHeartbeatWithRequests({
       initialExternalState: {
         activeRequestIds: ["restored:req"],
       },
@@ -706,49 +487,13 @@ describe("heartbeat service", () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]?.data.origin).toEqual({ kind: "heartbeat", reason: "retry" });
 
-    await service.stop();
-    await stopResultForTest(sub.stop());
+    await stop();
   });
 
   it("coalesces concurrent ticks into a single heartbeat request", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
-    const requests: Array<Message<CmdRequestMessageData>> = [];
     const fakeTimers = createFakeTimers();
 
-    const sub = await startResultForTest(
-      bus.subscribeTopic(
-        "cmd.request",
-        {
-          mode: "fanout",
-          subscriptionId: "hb-test-requests",
-          consumerId: "hb-test-requests",
-        },
-        async (msg) => {
-          if (msg.type === lilacEventTypes.CmdRequestMessage) {
-            requests.push(msg);
-          }
-          return Result.ok(undefined);
-        },
-        () => "commit",
-      ),
-    );
-
-    const cfg = {
-      surface: {
-        heartbeat: {
-          enabled: true,
-          cron: "*/30 * * * *",
-          quietAfterActivityMs: 300000,
-          retryBusyMs: 60000,
-        },
-      },
-    } as unknown as CoreConfig;
-
-    const service = await startHeartbeatService({
-      bus,
-      subscriptionId: "hb-test",
-      config: cfg,
-      now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
+    const { requests, service, stop } = await startHeartbeatWithRequests({
       timers: fakeTimers.timers,
     });
 
@@ -758,8 +503,7 @@ describe("heartbeat service", () => {
 
     expect(requests).toHaveLength(1);
 
-    await service.stop();
-    await stopResultForTest(sub.stop());
+    await stop();
   });
 
   it("logs each distinct reason that a config reload or a cron failed", async () => {
@@ -774,7 +518,7 @@ describe("heartbeat service", () => {
       .mockRejectedValueOnce(new Error("YAML Parse error: Unexpected token"));
     try {
       const service = await startHeartbeatService({
-        bus: createLilacBus(createInMemoryRawBus()),
+        bus: createLilacBus(createInMemoryDeliveryBus()),
         subscriptionId: "hb-reload-reasons",
         now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
         timers: createFakeTimers().timers,

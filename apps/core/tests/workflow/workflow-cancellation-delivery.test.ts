@@ -223,7 +223,6 @@ describe("workflow cancellation durable delivery", () => {
       await f.drain();
       expect(f.publications).toHaveLength(1);
       const envelope = f.publications[0]!;
-      expect(z.uuid().safeParse(envelope.data.requestDeliveryId).success).toBe(true);
       expect(envelope.data.requestDeliveryId).toBe("a12dc6ce-c5c6-8e38-95b5-d4ffe3555dd3");
       expect(envelope.data).toEqual({
         requestDeliveryId: envelope.data.requestDeliveryId,

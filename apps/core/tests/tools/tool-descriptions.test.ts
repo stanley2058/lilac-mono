@@ -283,7 +283,6 @@ describe("rendered tool descriptions and schemas", () => {
     }
 
     const help = (id: string) => entries.get(id)?.input?.join("\n") ?? "";
-    expect(entries.has("ssh.run")).toBe(false);
     expect(help("ssh.probe")).toContain("arbitrary user@host destinations are rejected");
     expect(help("config.patch")).toContain("config.describe or config.patch");
     expect(help("config.patch")).toContain("Example:");

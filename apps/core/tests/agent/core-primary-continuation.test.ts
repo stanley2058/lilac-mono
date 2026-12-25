@@ -4,14 +4,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { modelMessageSchema, type ModelMessage } from "ai";
-import { MockLanguageModelV4 } from "ai/test";
+import { type ModelMessage } from "ai";
 import { Result } from "better-result";
-import type {
-  ClaudeNativeAttemptObservation,
-  ClaudeNativeSessionStart,
-  MaterializedClaudeCodeRun,
-} from "@stanley2058/lilac-claude-code-bridge";
+import type { ClaudeNativeSessionStart } from "@stanley2058/lilac-claude-code-bridge";
 import {
   buildCoreLineageManifestV2,
   createCorePrimaryLineageFreshOnlyV2,
@@ -34,6 +29,7 @@ import {
 } from "@stanley2058/lilac-transcript/transcript-store";
 import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
+import { fakeMaterializedRun, prepareContext } from "./claude-continuation-test-support";
 
 const directories: string[] = [];
 
@@ -63,65 +59,6 @@ function syntheticSegment(
       },
     ],
     canonicalMessages: storedMessages,
-  };
-}
-
-function fakeMaterializedRun(
-  start: ClaudeNativeSessionStart,
-  modelId = "sonnet",
-): MaterializedClaudeCodeRun {
-  if (start.mode === "ephemeral") throw new Error("persistent test run cannot be ephemeral");
-  const model = new MockLanguageModelV4({ modelId });
-  const observation: ClaudeNativeAttemptObservation = {
-    requestedSessionId: start.sessionId,
-    sourceSessionId: start.mode === "fork" ? start.baseSessionId : null,
-    initSessionId: start.sessionId,
-    resultSessionId: start.sessionId,
-    contextTokens: 120,
-    contextMaxTokens: 1_000,
-    requiredObservabilityError: null,
-  };
-  return {
-    agentModel: model,
-    continuationModel: model,
-    createUtilityModelResult: () => Result.ok(model),
-    control: {
-      inject: () => false,
-      interruptResult: async () => Result.ok(false),
-      clearResult: () => Result.ok(),
-    },
-    nativeSession: {
-      getObservation: () => observation,
-      waitForObservation: async () => observation,
-      finalizeResult: async () =>
-        Result.ok({
-          status: "promotable",
-          issues: [],
-          observations: observation,
-          candidate: { sessionId: start.sessionId, cwd: "/workspace", lastModified: 100 },
-        }),
-    },
-    dispose: async () => {},
-    async disposeResult() {
-      await this.dispose();
-      return Result.ok();
-    },
-  };
-}
-
-function prepareContext(messages: readonly ModelMessage[]) {
-  const model = new MockLanguageModelV4({ modelId: "claude-code/test" });
-  return {
-    canonicalMessages: [...messages],
-    fullBudgetView: [...messages],
-    runtime: {
-      model,
-      modelSpecifier: "claude-code/test",
-      executionMode: "provider-tools" as const,
-      streamTextMaxRetries: 0,
-    },
-    payload: { mode: "full" as const },
-    transformContext: { system: "test", tools: {} },
   };
 }
 
@@ -290,6 +227,25 @@ describe("Core primary Claude continuation", () => {
         }),
       ).toEqual({ mode: "fresh", reason: mismatch.reason });
     }
+    const changedHistories = [
+      { change: "reorder", history: [second, first, current], reason: "prefix-digest-mismatch" },
+      { change: "delete", history: [second, current], reason: "prefix-digest-mismatch" },
+      { change: "window", history: [current], reason: "atom-count-unreachable" },
+    ] as const;
+    for (const { change, history, reason } of changedHistories) {
+      expect(
+        selectCorePrimaryClaudePrefix({
+          lineage: buildCoreLineageManifestV2(
+            history.map((messages) => syntheticSegment(messages[0]!.content, messages)),
+          ).unwrap(),
+          canonicalMessages: history.flat(),
+          binding: exactBinding,
+          executionScopeHash: "scope",
+          executionCwd: "/workspace",
+        }),
+        change,
+      ).toEqual({ mode: "fresh", reason });
+    }
     expect(
       selectCorePrimaryClaudePrefix({
         lineage: manifest,
@@ -379,51 +335,6 @@ describe("Core primary Claude continuation", () => {
         executionCwd: "/workspace",
       }).mode,
     ).toBe("fresh");
-  });
-
-  it("does not search another segment or slice a partial segment after reorder/delete/window changes", () => {
-    const merged = [{ role: "user", content: "one\n\ntwo" }] satisfies ModelMessage[];
-    const current = [{ role: "user", content: "current" }] satisfies ModelMessage[];
-    const base = buildCoreLineageManifestV2([
-      {
-        atoms: [
-          {
-            kind: "surface",
-            requestClient: "discord",
-            surfaceId: "discord:channel",
-            sessionId: "channel",
-            messageId: "one",
-          },
-          {
-            kind: "surface",
-            requestClient: "discord",
-            surfaceId: "discord:channel",
-            sessionId: "channel",
-            messageId: "two",
-          },
-        ],
-        canonicalMessages: merged,
-      },
-    ]).unwrap();
-    const binding = bindingFor(base);
-    const changed = buildCoreLineageManifestV2([
-      syntheticSegment("other", [{ role: "user", content: "other" }]),
-      syntheticSegment("current", current),
-      syntheticSegment("later", [{ role: "user", content: "later" }]),
-    ]).unwrap();
-    expect(
-      selectCorePrimaryClaudePrefix({
-        lineage: changed,
-        canonicalMessages: modelMessageSchema
-          .array()
-          .parse(changed.segments.flatMap((segment) => segment.canonicalMessages)),
-        binding,
-        executionScopeHash: "scope",
-        executionCwd: "/workspace",
-      }).mode,
-    ).toBe("fresh");
-    expect(binding.canonicalMessageCount).toBe(1);
-    expect(binding.atomCount).toBe(2);
   });
 
   it("text-lowers mixed history while preserving every trailing current segment", async () => {
@@ -555,8 +466,7 @@ describe("Core primary Claude continuation", () => {
     store.close();
   });
 
-  it("keeps a trailing completed tool exchange structural when replay covers the full history", async () => {
-    const store = await createStore();
+  it("keeps a trailing completed tool exchange structural when replay covers the full history", () => {
     const messages = [
       { role: "user", content: "run lint" },
       {
@@ -596,14 +506,12 @@ describe("Core primary Claude continuation", () => {
 
     expect(prepared.slice(-2)).toEqual(messages.slice(-2));
     expect(prepared.at(-1)?.role).toBe("tool");
-    store.close();
   });
 
   it.each([
     ["before the first result", 2],
     ["between parallel results", 3],
-  ] as const)("keeps a completed tool exchange structural when replay ends %s", async (_, end) => {
-    const store = await createStore();
+  ] as const)("keeps a completed tool exchange structural when replay ends %s", (_, end) => {
     const messages = [
       { role: "user", content: "run checks" },
       {
@@ -658,7 +566,6 @@ describe("Core primary Claude continuation", () => {
 
     expect(prepared.slice(1)).toEqual(messages.slice(1));
     expect(typeof prepared[0]?.content).toBe("string");
-    store.close();
   });
 
   it("promotes mixed fresh history without output IDs, then exact-forks only after reachability", async () => {
@@ -670,7 +577,6 @@ describe("Core primary Claude continuation", () => {
     const firstManifest = buildCoreLineageManifestV2([
       syntheticSegment("first", firstInput),
     ]).unwrap();
-    let firstLineage = firstManifest;
     const firstRuntime = createCorePrimaryClaudeRuntime({
       store,
       sessionId,
@@ -680,7 +586,7 @@ describe("Core primary Claude continuation", () => {
       reasoning: "low",
       executionScopeHash: "scope",
       executionCwd: "/workspace",
-      getLineage: () => firstLineage,
+      getLineage: () => firstManifest,
       materialize: async (start) => {
         starts.push(start);
         return fakeMaterializedRun(start);
@@ -883,7 +789,6 @@ describe("Core primary Claude continuation", () => {
         estimateMessagesTokens: (messages) => messages.length * 10,
       }),
     ).toBe(130);
-    firstLineage = firstManifest;
     await firstRuntime.retireAtRunEnd();
     await secondRuntime.retireAtRunEnd();
     store.close();

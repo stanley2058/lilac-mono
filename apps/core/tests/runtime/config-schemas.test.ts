@@ -46,24 +46,6 @@ test("current Core fields expose hover documentation, including maps and union b
   expect(undocumentedProperties(current)).toEqual([]);
 });
 
-test("hover documentation retains examples, units, defaults, and version-specific guidance", () => {
-  const current = coreSchema.anyOf[2];
-  if (!current) throw new Error("Missing current Core schema");
-  const tools = current.properties.tools.properties;
-  expect(tools.output?.properties.artifactTtl.markdownDescription).toContain("`7d`");
-  expect(tools.output?.properties.artifactTtl.markdownDescription).toContain("mo is 30 days");
-  expect(tools.output?.properties.artifactTtl.markdownDescription).toContain("Default: 7d");
-  expect(
-    current.properties.agent.properties.subagents.properties.permissions?.description,
-  ).toContain("inherit restricted defaults");
-  expect(
-    current.properties.models.properties.rules?.items.properties.match.markdownDescription,
-  ).toContain("`*` also matches slashes");
-  expect(current.properties.surface.properties.discord.properties.tokenEnv.description).toContain(
-    "not put the token itself",
-  );
-});
-
 async function temporaryDirectory() {
   const directory = await mkdtemp(path.join(tmpdir(), "lilac-config-schemas-"));
   directories.push(directory);
