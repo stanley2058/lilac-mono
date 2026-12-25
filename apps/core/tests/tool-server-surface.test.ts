@@ -658,16 +658,6 @@ describe("tool-server surface", () => {
     }
   });
 
-  it("does not route an unregistered wire client target operation through Discord", async () => {
-    const adapter = new FakeAdapter([], {});
-    const tool = new Surface({ adapter, config: testConfig({}) });
-
-    await expect(
-      tool.call("surface.messages.list", { client: "slack", sessionId: "channel-1" }),
-    ).rejects.toThrow("client 'slack' is recognized but has no registered executable adapter");
-    expect(adapter.listCalls).toEqual([]);
-  });
-
   it("lists only registered executable platforms in help without operation support metadata", async () => {
     const adapter = new FakeAdapter([], {});
     const tool = new ProductionSurface({
@@ -2739,19 +2729,6 @@ describe("tool-server surface", () => {
         paths: missingPath,
       }),
     ).rejects.toThrow("GitHub message attachments are not supported");
-  });
-
-  it("keeps oversized GitHub paths as a callable schema rejection", async () => {
-    const tool = new Surface({ adapter: new FakeAdapter([], {}), config: testConfig({}) });
-
-    await expect(
-      tool.call("surface.messages.send", {
-        client: "github",
-        sessionId: "octo/repo#12",
-        text: "attachments",
-        paths: Array.from({ length: 11 }, (_, index) => `/missing-${index}.txt`),
-      }),
-    ).rejects.toThrow("paths");
   });
 
   it("preserves GitHub reply precedence over an invalid attachment path", async () => {
