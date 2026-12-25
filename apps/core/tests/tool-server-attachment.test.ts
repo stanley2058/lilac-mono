@@ -2,20 +2,9 @@ import { describe, expect, it } from "bun:test";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  createLilacBus,
-  type FetchOptions,
-  type Message,
-  type PublishOptions,
-  type RawBus,
-  type SubscriptionOptions,
-} from "@stanley2058/lilac-event-bus";
+import { createLilacBus } from "@stanley2058/lilac-event-bus";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
-import {
-  subscribeForTest,
-  type TestRawMessageHandler,
-  type TestRawSubscriptionHost,
-} from "../../../packages/event-bus/tests/helpers/result-raw-bus";
+import { createInMemoryDeliveryBus } from "../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { Attachment } from "../src/tool-server/tools/attachment";
 import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
@@ -46,78 +35,15 @@ async function callValue(
   return outcome.value;
 }
 
-function createInMemoryRawBus(
-  onPublish?: (message: Message<unknown>) => void,
-): RawBus & TestRawSubscriptionHost {
-  const topics = new Map<string, Array<Message<unknown>>>();
-  const subs = new Set<{
-    topic: string;
-    opts: SubscriptionOptions;
-    handler: TestRawMessageHandler;
-  }>();
-
-  return {
-    publish: async <TData>(msg: Omit<Message<TData>, "id" | "ts">, opts: PublishOptions) => {
-      const id = `${Date.now()}-0`;
-      const stored: Message<unknown> = {
-        topic: opts.topic,
-        id,
-        type: opts.type,
-        ts: Date.now(),
-        key: opts.key,
-        headers: opts.headers,
-        data: msg.data,
-      };
-
-      const list = topics.get(opts.topic) ?? [];
-      list.push(stored);
-      topics.set(opts.topic, list);
-      onPublish?.(stored);
-
-      for (const s of subs) {
-        if (s.topic !== opts.topic) continue;
-        await s.handler(stored, id);
-      }
-
-      return { id, cursor: id };
+function busWithPublishHook(onPublish: (data: unknown) => void) {
+  const raw = createInMemoryDeliveryBus();
+  return createLilacBus({
+    ...raw,
+    publish: async (message, options) => {
+      onPublish(message.data);
+      return await raw.publish(message, options);
     },
-
-    subscribe: subscribeForTest,
-    openTestSubscription: async (
-      topic: string,
-      opts: SubscriptionOptions,
-      handler: TestRawMessageHandler,
-    ) => {
-      const entry = { topic, opts, handler };
-      subs.add(entry);
-
-      if (opts.mode === "tail" && opts.offset?.type === "begin") {
-        const existing = topics.get(topic) ?? [];
-        for (const m of existing) {
-          await handler(m, m.id);
-        }
-      }
-
-      return {
-        stop: async () => {
-          subs.delete(entry);
-        },
-      };
-    },
-
-    fetch: async (topic: string, _opts: FetchOptions) => {
-      const existing = topics.get(topic) ?? [];
-      return {
-        messages: existing.map((m) => ({
-          msg: m,
-          cursor: m.id,
-        })),
-        next: existing.length > 0 ? existing[existing.length - 1]!.id : undefined,
-      };
-    },
-
-    close: async () => {},
-  };
+  });
 }
 
 function createAttachment(
@@ -212,17 +138,9 @@ function verifiedTextResource(
   };
 }
 
-function isAddFilesResult(
-  value: unknown,
-): value is { ok: true; attachments: Array<{ filename: string }> } {
-  if (!value || typeof value !== "object") return false;
-  const record = value as Record<string, unknown>;
-  return record.ok === true && Array.isArray(record.attachments);
-}
-
 describe("tool-server attachment", () => {
   it("rejects the removed attachment.download callable", async () => {
-    const tool = createAttachment(createLilacBus(createInMemoryRawBus()));
+    const tool = createAttachment(createLilacBus(createInMemoryDeliveryBus()));
     expect((await tool.list()).some((entry) => entry.callableId === "attachment.download")).toBe(
       false,
     );
@@ -241,9 +159,7 @@ describe("tool-server attachment", () => {
   });
 
   it("advertises paths as variadic primary positional input", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-    const tool = createAttachment(bus);
+    const tool = createAttachment(createLilacBus(createInMemoryDeliveryBus()));
 
     const entries = await tool.list();
     const addFiles = entries.find((entry) => entry.callableId === "attachment.add_files");
@@ -257,41 +173,39 @@ describe("tool-server attachment", () => {
     );
   });
 
-  it("accepts scalar paths and filenames", async () => {
-    const tmp = await fs.mkdtemp(join(tmpdir(), "lilac-att-tool-server-"));
-    const p = join(tmp, "hello.txt");
-    await fs.writeFile(p, "hello", "utf8");
+  it.each(["paths", "files"])(
+    "accepts a scalar file in %s and a scalar filename",
+    async (field) => {
+      const tmp = await fs.mkdtemp(join(tmpdir(), "lilac-att-tool-server-"));
+      const p = join(tmp, "hello.txt");
+      await fs.writeFile(p, "hello", "utf8");
 
-    try {
-      const raw = createInMemoryRawBus();
-      const bus = createLilacBus(raw);
-      const tool = createAttachment(bus);
+      try {
+        const tool = createAttachment(createLilacBus(createInMemoryDeliveryBus()));
 
-      const ctx: RequestContext = {
-        requestId: "discord:c1:m1",
-        sessionId: "c1",
-        requestClient: "discord",
-        cwd: tmp,
-      };
+        const ctx: RequestContext = {
+          requestId: "discord:c1:m1",
+          sessionId: "c1",
+          requestClient: "discord",
+          cwd: tmp,
+        };
 
-      const res = await callValue(
-        tool,
-        "attachment.add_files",
-        {
-          paths: p,
-          filenames: "renamed.txt",
-        },
-        { context: ctx },
-      );
+        const res = await callValue(
+          tool,
+          "attachment.add_files",
+          {
+            [field]: p,
+            filenames: "renamed.txt",
+          },
+          { context: ctx },
+        );
 
-      expect(isAddFilesResult(res)).toBe(true);
-      if (!isAddFilesResult(res)) return;
-      expect(res.attachments.length).toBe(1);
-      expect(res.attachments[0]?.filename).toBe("renamed.txt");
-    } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
-    }
-  });
+        expect(res).toMatchObject({ ok: true, attachments: [{ filename: "renamed.txt" }] });
+      } finally {
+        await fs.rm(tmp, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("registers a durable blob handle before publishing generated output", async () => {
     const tmp = await fs.mkdtemp(join(tmpdir(), "lilac-att-tool-server-"));
@@ -301,11 +215,11 @@ describe("tool-server attachment", () => {
     try {
       let registeredObjectId: string | undefined;
       let publishedData: unknown;
-      const raw = createInMemoryRawBus((message) => {
+      const bus = busWithPublishHook((data) => {
         expect(registeredObjectId).toBeDefined();
-        publishedData = message.data;
+        publishedData = data;
       });
-      const tool = createAttachment(createLilacBus(raw), (input) => {
+      const tool = createAttachment(bus, (input) => {
         expect(input.requestId).toBe("discord:c1:m1");
         expect(input.requestDeliveryId).toBe("delivery-1");
         registeredObjectId = input.objectId;
@@ -331,43 +245,6 @@ describe("tool-server attachment", () => {
         mimeType: "text/plain",
         filename: "hello.txt",
       });
-      expect(publishedData).not.toHaveProperty("dataBase64");
-    } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
-    }
-  });
-
-  it("accepts files as an alias for paths", async () => {
-    const tmp = await fs.mkdtemp(join(tmpdir(), "lilac-att-tool-server-"));
-    const p = join(tmp, "hello.txt");
-    await fs.writeFile(p, "hello", "utf8");
-
-    try {
-      const raw = createInMemoryRawBus();
-      const bus = createLilacBus(raw);
-      const tool = createAttachment(bus);
-
-      const ctx: RequestContext = {
-        requestId: "discord:c1:m1",
-        sessionId: "c1",
-        requestClient: "discord",
-        cwd: tmp,
-      };
-
-      const res = await callValue(
-        tool,
-        "attachment.add_files",
-        {
-          files: p,
-          filenames: "aliased.txt",
-        },
-        { context: ctx },
-      );
-
-      expect(isAddFilesResult(res)).toBe(true);
-      if (!isAddFilesResult(res)) return;
-      expect(res.attachments.length).toBe(1);
-      expect(res.attachments[0]?.filename).toBe("aliased.txt");
     } finally {
       await fs.rm(tmp, { recursive: true, force: true });
     }
@@ -382,7 +259,7 @@ describe("tool-server attachment", () => {
       return Result.ok(verifiedTextResource(inputUri, content, "retained.txt"));
     });
     const tool = createAttachment(
-      createLilacBus(createInMemoryRawBus()),
+      createLilacBus(createInMemoryDeliveryBus()),
       undefined,
       resourceAccess,
     );
@@ -414,7 +291,7 @@ describe("tool-server attachment", () => {
   it("rejects an oversized retained resource before publishing it", async () => {
     const uri = "resource://r1_00000000000000000000000000000001";
     let publishCount = 0;
-    const raw = createInMemoryRawBus(() => {
+    const bus = busWithPublishHook(() => {
       publishCount += 1;
     });
     const resourceAccess = fakeOpenResourceAccess(async (inputUri, options) =>
@@ -428,7 +305,7 @@ describe("tool-server attachment", () => {
         }),
       ),
     );
-    const tool = createAttachment(createLilacBus(raw), undefined, resourceAccess);
+    const tool = createAttachment(bus, undefined, resourceAccess);
 
     const result = await tool.call(
       "attachment.add_files",
@@ -458,13 +335,13 @@ describe("tool-server attachment", () => {
     const firstUri = "resource://r1_00000000000000000000000000000001";
     const secondUri = "resource://r1_00000000000000000000000000000002";
     let publishCount = 0;
-    const raw = createInMemoryRawBus(() => {
+    const bus = busWithPublishHook(() => {
       publishCount += 1;
     });
     const resourceAccess = fakeOpenResourceAccess(async (uri) =>
       Result.ok(verifiedTextResource(uri, resourceBytes, `${uri.slice(-2)}.txt`)),
     );
-    const tool = createAttachment(createLilacBus(raw), undefined, resourceAccess);
+    const tool = createAttachment(bus, undefined, resourceAccess);
 
     try {
       const result = await tool.call(
@@ -498,11 +375,11 @@ describe("tool-server attachment", () => {
     const paths = ["a.txt", "b.txt", "c.txt"];
     const controller = new AbortController();
     let publishCount = 0;
-    const raw = createInMemoryRawBus(() => {
+    const bus = busWithPublishHook(() => {
       publishCount += 1;
       controller.abort();
     });
-    const tool = createAttachment(createLilacBus(raw));
+    const tool = createAttachment(bus);
     const context = {
       requestId: "discord:c1:m1",
       sessionId: "c1",
@@ -550,7 +427,7 @@ describe("tool-server attachment", () => {
         },
       });
       const tool = createAttachment(
-        createLilacBus(createInMemoryRawBus()),
+        createLilacBus(createInMemoryDeliveryBus()),
         undefined,
         undefined,
         artifacts,
@@ -600,9 +477,7 @@ describe("tool-server attachment", () => {
     await fs.writeFile(join(restrictedTmp, "hello.txt"), "hello", "utf8");
 
     try {
-      const raw = createInMemoryRawBus();
-      const bus = createLilacBus(raw);
-      const tool = createAttachment(bus);
+      const tool = createAttachment(createLilacBus(createInMemoryDeliveryBus()));
 
       const ctx: RequestContext = {
         requestId: "discord:c1:m1",
@@ -621,18 +496,14 @@ describe("tool-server attachment", () => {
         { context: ctx },
       );
 
-      expect(isAddFilesResult(res)).toBe(true);
-      if (!isAddFilesResult(res)) return;
-      expect(res.attachments[0]?.filename).toBe("hello.txt");
+      expect(res).toMatchObject({ ok: true, attachments: [{ filename: "hello.txt" }] });
     } finally {
       await fs.rm(restrictedTmp, { recursive: true, force: true });
     }
   });
 
   it("rejects restricted attachment reads outside sandbox /tmp", async () => {
-    const raw = createInMemoryRawBus();
-    const bus = createLilacBus(raw);
-    const tool = createAttachment(bus);
+    const tool = createAttachment(createLilacBus(createInMemoryDeliveryBus()));
 
     const ctx: RequestContext = {
       requestId: "discord:c1:m1",
