@@ -1,9 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { Panic, Result } from "better-result";
-import {
-  DiscordOutputStream,
-  buildDiscordProgressLines,
-} from "../../src/output/discord-output-stream";
+import { buildDiscordProgressLines } from "../../src/output/discord-output-stream";
 import type {
   StartOutputOpts,
   SurfaceToolStatusUpdate,
@@ -15,6 +12,7 @@ import {
   contentFromOptions,
   embedDescriptionsFromOptions,
   embedFieldValuesFromOptions,
+  createTestOutput,
   makeAttachment,
   allUploadedFileNames,
 } from "./discord-output-stream-fixture";
@@ -382,9 +380,7 @@ describe.concurrent("Discord initial output", () => {
   it("sends substantive content directly with reply, cancel, and creation correlation", async () => {
     const { client, operations } = createFakeDiscordClient();
     let createdMessageId: string | undefined;
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
+    const out = createTestOutput(client, {
       opts: {
         requestId: "discord:chan:request",
         replyTo: { platform: "discord", channelId: "chan", messageId: "source" },
@@ -392,9 +388,6 @@ describe.concurrent("Discord initial output", () => {
           createdMessageId = ref.messageId;
         },
       },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
     });
 
     await expect(out.push({ type: "text.delta", delta: "hello" })).resolves.toEqual(
@@ -418,20 +411,12 @@ describe.concurrent("Discord initial output", () => {
 
   it("edits a recovered output message instead of posting another reply", async () => {
     const { client, createdMessageIds, operations } = createFakeDiscordClient();
-    const original = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const original = createTestOutput(client);
     await original.push({ type: "text.delta", delta: "before crash" });
     const originalResult = resultValue(await original.finish());
     const operationsBeforeRecovery = operations.length;
     let recoveredMessageId: string | undefined;
-    const recovered = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
+    const recovered = createTestOutput(client, {
       opts: {
         requestId: "discord:chan:request",
         resumeAt: originalResult.last,
@@ -439,9 +424,6 @@ describe.concurrent("Discord initial output", () => {
           recoveredMessageId = ref.messageId;
         },
       },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
     });
 
     await recovered.push({ type: "text.delta", delta: "after recovery" });
@@ -462,14 +444,10 @@ describe.concurrent("Discord initial output", () => {
       const messageFetchFailures: Error[] = [];
       const discord = createFakeDiscordClient({ messageFetchFailures });
       const stream = (opts?: StartOutputOpts) =>
-        new DiscordOutputStream({
-          client: discord.client,
-          sessionRef: { platform: "discord", channelId: "chan" },
+        createTestOutput(discord.client, {
           opts,
           outputMode: input.outputMode,
           retryClock: instantClock(),
-          reasoningDisplayMode: "none",
-          workingIndicators: ["Working"],
         });
       const original = stream();
       await original.push({ type: "text.delta", delta: "before crash" });
@@ -567,15 +545,10 @@ describe.concurrent("Discord initial output", () => {
     const { client, createdMessageIds, operations } = createFakeDiscordClient({
       failResumeFetch: true,
     });
-    const recovered = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
+    const recovered = createTestOutput(client, {
       opts: {
         resumeAt: { platform: "discord", channelId: "chan", messageId: "missing" },
       },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
     });
 
     await recovered.push({ type: "text.delta", delta: "after recovery" });
@@ -611,13 +584,7 @@ describe.concurrent("Discord compact progress integration", () => {
         }
       },
     });
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     await out.push({
       type: "tool.status",
@@ -673,13 +640,7 @@ describe.concurrent("Discord compact progress integration", () => {
         }
       },
     });
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     for (let index = 1; index <= 4; index++) {
       await out.push({
@@ -726,13 +687,7 @@ describe.concurrent("Discord compact progress integration", () => {
 describe.concurrent("preview reanchor behavior", () => {
   it("reports hidden reasoning as terminal without rendering it", async () => {
     const { client, operations } = createFakeDiscordClient();
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     await expect(
       out.push({
@@ -746,13 +701,7 @@ describe.concurrent("preview reanchor behavior", () => {
   it("keeps frozen placeholder lane messages on reanchor", async () => {
     const { client, createdMessageIds, deletedMessageIds } = createFakeDiscordClient();
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "preview",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client, { outputMode: "preview" });
 
     await out.push({ type: "text.delta", delta: "hello" });
     await out.abort("reanchor");
@@ -765,13 +714,7 @@ describe.concurrent("preview reanchor behavior", () => {
   it("keeps frozen placeholder lane messages on interrupt reanchor", async () => {
     const { client, createdMessageIds, deletedMessageIds } = createFakeDiscordClient();
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "preview",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client, { outputMode: "preview" });
 
     await out.push({ type: "text.delta", delta: "hello" });
     await out.abort("reanchor_interrupt");
@@ -786,14 +729,10 @@ describe.concurrent("preview reanchor behavior", () => {
   ] as const)("replaces the flat-mode placeholder on %s", async (reason, placeholder) => {
     const { client, operations } = createFakeDiscordClient();
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
+    const out = createTestOutput(client, {
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "flat",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
     });
 
     await out.push({ type: "text.delta", delta: "hidden final", phase: "final_answer" });
@@ -807,13 +746,7 @@ describe.concurrent("preview reanchor behavior", () => {
   it("reports continuation final text mode for inline streams", () => {
     const { client } = createFakeDiscordClient();
 
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     expect(out.getFinalTextMode()).toBe("continuation");
   });
@@ -825,14 +758,7 @@ describe.concurrent("output operation failures", () => {
     retryClock = instantClock(),
   ) => {
     const discord = createFakeDiscordClient(failures);
-    const out = new DiscordOutputStream({
-      client: discord.client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-      retryClock,
-    });
+    const out = createTestOutput(discord.client, { retryClock });
     return { ...discord, out, retryClock };
   };
 
@@ -938,13 +864,7 @@ describe.concurrent("output operation failures", () => {
   it("still throws a Panic", async () => {
     const panic = new Panic({ message: "output invariant failed" });
     const { client } = createFakeDiscordClient({ sendFailure: panic });
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     await expect(out.push({ type: "text.delta", delta: "hello" })).rejects.toBe(panic);
   });
@@ -969,13 +889,7 @@ describe.concurrent("output operation failures", () => {
     const { client, createdMessageIds, operations } = createFakeDiscordClient({
       editFailure: { code: 10_008, status: 404 },
     });
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     await out.push({ type: "text.delta", delta: "hello" });
     const result = resultValue(await out.finish());
@@ -989,16 +903,12 @@ describe.concurrent("output operation failures", () => {
   const previewOutput = (failures: Parameters<typeof createFakeDiscordClient>[0]) => {
     const discord = createFakeDiscordClient(failures);
     const retryClock = instantClock();
-    const out = new DiscordOutputStream({
-      client: discord.client,
-      sessionRef: { platform: "discord", channelId: "chan" },
+    const out = createTestOutput(discord.client, {
       opts: { requestId: "request" },
       retryClock,
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
     });
     return { ...discord, out, retryClock };
   };
@@ -1032,9 +942,7 @@ describe.concurrent("output operation failures", () => {
   it("ends the retries of the final reply on a cancel", async () => {
     const waiting = Promise.withResolvers<void>();
     const { client, sendAttempts } = createFakeDiscordClient({ failSendAt: 2 });
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
+    const out = createTestOutput(client, {
       retryClock: {
         now: () => 0,
         sleep: () => {
@@ -1044,8 +952,6 @@ describe.concurrent("output operation failures", () => {
       },
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
     });
     await out.push({ type: "text.delta", delta: "hello" });
 

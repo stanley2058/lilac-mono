@@ -10,6 +10,7 @@ import {
   uploadedFileNames,
   allUploadedFileNames,
   makeAttachment,
+  createTestOutput,
 } from "./discord-output-stream-fixture";
 
 describe.concurrent("plain flat table images", () => {
@@ -224,13 +225,7 @@ describe.concurrent("discord blockquote normalization", () => {
 
   it("normalizes bare blockquote continuation lines before rendering", () => {
     const { client } = createFakeDiscordClient();
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     Reflect.set(out as object, "textAcc", "> first\n>\n> second");
 
@@ -239,13 +234,7 @@ describe.concurrent("discord blockquote normalization", () => {
 
   it("does not normalize bare markers inside fenced code in rendered text", () => {
     const { client } = createFakeDiscordClient();
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
     const input = ["```md", ">", "```", ">"].join("\n");
 
     Reflect.set(out as object, "textAcc", input);
@@ -272,12 +261,7 @@ describe.concurrent("experimental markdown table rendering", () => {
 
   it("rewrites markdown tables into fixed-width blocks when enabled", () => {
     const { client } = createFakeDiscordClient();
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
+    const out = createTestOutput(client, {
       markdownTableRender: {
         style: "unicode",
         maxWidth: 40,
@@ -293,13 +277,7 @@ describe.concurrent("experimental markdown table rendering", () => {
 
   it("leaves markdown table text untouched when disabled", () => {
     const { client } = createFakeDiscordClient();
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-    });
+    const out = createTestOutput(client);
 
     Reflect.set(out as object, "textAcc", markdownTable);
 
@@ -321,14 +299,7 @@ describe.concurrent("Discord markdown math integration", () => {
     markdownTableRender?: { style?: "unicode" | "ascii"; maxWidth?: number };
   }): DiscordOutputStream {
     const { client } = createFakeDiscordClient();
-    return new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
-      ...options,
-    });
+    return createTestOutput(client, { ...options });
   }
 
   it("renders inline and display math when enabled", () => {
@@ -374,12 +345,7 @@ describe.concurrent("Discord markdown math integration", () => {
 
   it("uses terminal rendering for the final embed-pusher sync", async () => {
     const { client, operations } = createFakeDiscordClient();
-    const out = new DiscordOutputStream({
-      client,
-      sessionRef: { platform: "discord", channelId: "chan" },
-      outputMode: "inline",
-      reasoningDisplayMode: "none",
-      workingIndicators: ["Working"],
+    const out = createTestOutput(client, {
       markdownMathRender: { fallbackMode: "passthrough" },
     });
 

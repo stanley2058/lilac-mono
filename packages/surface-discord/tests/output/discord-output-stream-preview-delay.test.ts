@@ -10,6 +10,7 @@ import {
   hasFiles,
   makeAttachment,
   resultValue,
+  createTestOutput,
 } from "./discord-output-stream-fixture";
 
 type StreamDeps = ConstructorParameters<typeof DiscordOutputStream>[0];
@@ -31,17 +32,13 @@ function delayedOutput(
 ) {
   const discord = createFakeDiscordClient(failures);
   const timers: { fire(): void; delayMs: number; cancelled: boolean }[] = [];
-  const out = new DiscordOutputStream({
-    client: discord.client,
-    sessionRef: { platform: "discord", channelId: "chan" },
+  const out = createTestOutput(discord.client, {
     opts: { requestStartedAtMs: Date.now() },
     outputMode: "preview",
     outputPreviewModeFinalStyle: "plain",
     outputPreviewModeFinalText: "flat",
     outputPreviewDelayMs: { withCommentary: 60_000, withoutCommentary: 90_000 },
     outputNotification: true,
-    reasoningDisplayMode: "none",
-    workingIndicators: ["Working"],
     scheduleTimeout: (fire, delayMs) => {
       const timer = { fire, delayMs, cancelled: false };
       timers.push(timer);
