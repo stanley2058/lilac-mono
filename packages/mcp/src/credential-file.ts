@@ -1,7 +1,7 @@
+import { writeFileAtomic, type AtomicFileWriteFailed } from "@stanley2058/lilac-utils/atomic-file";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import { randomUUID } from "node:crypto";
-import { chmod, mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import type {
@@ -10,7 +10,7 @@ import type {
   OAuthTokens,
 } from "@ai-sdk/mcp";
 import { isPanic } from "@stanley2058/lilac-utils";
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
 import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
@@ -63,33 +63,6 @@ const mcpOAuthCredentialSchema = z.strictObject({
 const fileErrorSchema = z.object({ code: z.string() });
 const updateQueues = new Map<string, Promise<void>>();
 
-type McpOAuthCredentialFileHandle = Pick<
-  Awaited<ReturnType<typeof open>>,
-  "writeFile" | "chmod" | "sync" | "close"
->;
-
-export type McpOAuthCredentialFileDependencies = {
-  readonly mkdir: typeof mkdir;
-  readonly chmod: typeof chmod;
-  readonly open: (
-    filePath: string,
-    flags: string,
-    mode: number,
-  ) => Promise<McpOAuthCredentialFileHandle>;
-  readonly rename: typeof rename;
-  readonly rm: typeof rm;
-  readonly randomUUID: () => string;
-};
-
-const DEFAULT_FILE_DEPENDENCIES: McpOAuthCredentialFileDependencies = {
-  mkdir,
-  chmod,
-  open,
-  rename,
-  rm,
-  randomUUID,
-};
-
 export type McpOAuthCredential = z.infer<typeof mcpOAuthCredentialSchema>;
 
 export class McpOAuthCredentialError extends TaggedError("McpOAuthCredentialError")<{
@@ -124,15 +97,22 @@ function credentialError(
   });
 }
 
-function combineCredentialWriteFailures(
-  primary: McpOAuthCredentialWriteError,
-  cleanup: McpOAuthCredentialError,
-): McpOAuthCredentialWriteAndCleanupError {
-  return new McpOAuthCredentialWriteAndCleanupError({
-    primary,
-    cleanup,
-    message: `${primary.message}; cleanup also failed: ${cleanup.message}`,
-  });
+function credentialWriteError(
+  credentialPath: string,
+  { writeError, cleanupErrors }: AtomicFileWriteFailed,
+): McpOAuthCredentialWriteError {
+  const primary = writeError
+    ? credentialError(credentialPath, "write", writeError)
+    : credentialError(credentialPath, "cleanup", cleanupErrors[0]);
+  const laterErrors = writeError ? cleanupErrors : cleanupErrors.slice(1);
+  return laterErrors.reduce<McpOAuthCredentialWriteError>((failure, cause) => {
+    const cleanup = credentialError(credentialPath, "cleanup", cause);
+    return new McpOAuthCredentialWriteAndCleanupError({
+      primary: failure,
+      cleanup,
+      message: `${failure.message}; cleanup also failed: ${cleanup.message}`,
+    });
+  }, primary);
 }
 
 export function resolveMcpOAuthCredentialPathResult(options: {
@@ -213,143 +193,24 @@ export async function writeMcpOAuthCredentialFileAtomicResult(options: {
   readonly dataDir: string;
   readonly serverId: string;
   readonly credential: McpOAuthCredential;
-  readonly dependencies?: McpOAuthCredentialFileDependencies;
 }): Promise<ResultType<void, McpOAuthCredentialWriteError>> {
   const resolvedPath = resolveMcpOAuthCredentialPathResult(options);
-  if (resolvedPath.isErr()) {
-    return Result.err(resolvedPath.error);
-  }
+  if (resolvedPath.isErr()) return Result.err(resolvedPath.error);
   const credentialPath = resolvedPath.value;
   const decoded = mcpOAuthCredentialSchema.safeParse(options.credential);
   if (!decoded.success) return Result.err(credentialError(credentialPath, "write"));
-  const credential = decoded.data;
-  const directory = path.dirname(credentialPath);
-  const dependencies = options.dependencies ?? DEFAULT_FILE_DEPENDENCIES;
-  let panic: Panic | undefined;
-  let failure: McpOAuthCredentialWriteError | undefined;
-
-  const recordFailure = (cause: unknown, operation: "write" | "cleanup"): void => {
-    if (isPanic(cause)) {
-      panic ??= cause;
-      return;
-    }
-    const next = credentialError(credentialPath, operation, cause);
-    failure = failure ? combineCredentialWriteFailures(failure, next) : next;
-  };
-  const finish = (): ResultType<void, McpOAuthCredentialWriteError> => {
-    if (panic) throw panic;
-    return failure ? Result.err(failure) : Result.ok();
-  };
-
-  const prepared = (
-    await Result.tryPromise({
-      try: async () => {
-        await dependencies.mkdir(directory, { recursive: true, mode: 0o700 });
-        await dependencies.chmod(directory, 0o700);
-        return path.join(
-          directory,
-          `.${path.basename(credentialPath)}.${dependencies.randomUUID()}.tmp`,
-        );
-      },
-      catch: captureError,
-    })
-  ).match<
-    | { readonly kind: "success"; readonly temporaryPath: string }
-    | { readonly kind: "failure"; readonly failure: { readonly cause: unknown } }
-  >({
-    ok: (temporaryPath) => ({ kind: "success", temporaryPath }),
-    err: (failure) => ({ kind: "failure", failure }),
-  });
-  if (prepared.kind === "failure") {
-    recordFailure(prepared.failure.cause, "write");
-    return finish();
-  }
-  const { temporaryPath } = prepared;
-
-  let handle: McpOAuthCredentialFileHandle | undefined;
-  {
-    const captured = await Result.tryPromise({
-      try: async () => {
-        handle = await dependencies.open(temporaryPath, "wx", 0o600);
-      },
-      catch: captureError,
-    });
-
-    if (captured.isErr()) {
-      const cause = captured.error.cause;
-      recordFailure(cause, "write");
-    }
-  }
-
-  if (handle) {
-    {
-      const captured = await Result.tryPromise({
-        try: async () => {
-          await handle!.writeFile(`${JSON.stringify(credential, null, 2)}\n`, "utf8");
-          await handle!.chmod(0o600);
-          await handle!.sync();
-        },
-        catch: captureError,
-      });
-
-      if (captured.isErr()) {
-        const cause = captured.error.cause;
-        recordFailure(cause, "write");
-      }
-    }
-    {
-      const captured = await Result.tryPromise({
-        try: async () => {
-          await handle!.close();
-        },
-        catch: captureError,
-      });
-
-      if (captured.isErr()) {
-        const cause = captured.error.cause;
-        recordFailure(cause, "cleanup");
-      }
-    }
-  }
-
-  let renamed = false;
-  if (!panic && !failure) {
-    const captured = await Result.tryPromise({
-      try: async () => {
-        await dependencies.rename(temporaryPath, credentialPath);
-        renamed = true;
-      },
-      catch: captureError,
-    });
-
-    if (captured.isErr()) {
-      const cause = captured.error.cause;
-      recordFailure(cause, "write");
-    }
-  }
-
-  if (!renamed) {
-    const captured = await Result.tryPromise({
-      try: async () => {
-        await dependencies.rm(temporaryPath, { force: true });
-      },
-      catch: captureError,
-    });
-
-    if (captured.isErr()) {
-      const cause = captured.error.cause;
-      recordFailure(cause, "cleanup");
-    }
-  }
-
-  return finish();
+  const written = await writeFileAtomic(
+    credentialPath,
+    `${JSON.stringify(decoded.data, null, 2)}\n`,
+    { mode: 0o600, ignoreUmask: true, privateDirectory: true },
+  );
+  return written.mapError((failure) => credentialWriteError(credentialPath, failure));
 }
 
 export async function writeMcpOAuthCredentialFileAtomic(options: {
   readonly dataDir: string;
   readonly serverId: string;
   readonly credential: McpOAuthCredential;
-  readonly dependencies?: McpOAuthCredentialFileDependencies;
 }): Promise<void> {
   adaptToolResultToHost(await writeMcpOAuthCredentialFileAtomicResult(options));
 }

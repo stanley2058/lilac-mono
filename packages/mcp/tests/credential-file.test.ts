@@ -2,19 +2,17 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { chmod, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Panic } from "better-result";
 
 import {
   McpOAuthCredentialError,
-  McpOAuthCredentialWriteAndCleanupError,
   readMcpOAuthCredentialFile,
   readMcpOAuthCredentialFileResult,
   resolveMcpOAuthCredentialPath,
   resolveMcpOAuthCredentialPathResult,
   updateMcpOAuthCredentialFile,
   writeMcpOAuthCredentialFileAtomicResult,
-  type McpOAuthCredentialFileDependencies,
 } from "../src";
+import { closeFault, replacedDirectoryFault } from "../../utils/tests/helpers/file-write-fault";
 
 const temporaryDirectories: string[] = [];
 
@@ -182,116 +180,33 @@ describe("MCP OAuth credential files", () => {
   });
 
   it("preserves primary and cleanup failures from atomic writes", async () => {
-    const calls: string[] = [];
-    let writeFailure: Error | undefined;
-    let closeFailure: Error | undefined;
-    let removeFailure: Error | undefined;
-    const dependencies = {
-      mkdir: async () => undefined,
-      chmod: async () => undefined,
-      open: async () => ({
-        writeFile: async () => {
-          calls.push("write");
-          if (writeFailure) throw writeFailure;
-        },
-        chmod: async () => {
-          calls.push("chmod-file");
-        },
-        sync: async () => {
-          calls.push("sync");
-        },
-        close: async () => {
-          calls.push("close");
-          if (closeFailure) throw closeFailure;
-        },
-      }),
-      rename: async () => {
-        calls.push("rename");
-      },
-      rm: async () => {
-        calls.push("remove");
-        if (removeFailure) throw removeFailure;
-      },
-      randomUUID: () => "fixed",
-    } satisfies McpOAuthCredentialFileDependencies;
+    const dataDir = await createDataDir();
+    const directory = path.dirname(resolveMcpOAuthCredentialPath({ dataDir, serverId: "docs" }));
     const input = {
-      dataDir: "/data",
+      dataDir,
       serverId: "docs",
-      credential: {
-        version: 1 as const,
-        serverUrl: "https://mcp.example.test/service",
-      },
-      dependencies,
+      credential: { version: 1 as const, serverUrl: "https://mcp.example.test/service" },
     };
 
-    closeFailure = new Error("close failed");
+    using _close = closeFault();
     const cleanupOnly = await writeMcpOAuthCredentialFileAtomicResult(input);
-    expect(cleanupOnly.status).toBe("error");
-    if (cleanupOnly.status === "error") {
-      expect(cleanupOnly.error).toBeInstanceOf(McpOAuthCredentialError);
-      expect(cleanupOnly.error).toMatchObject({ operation: "cleanup", cause: closeFailure });
-    }
-    expect(calls).toEqual(["write", "chmod-file", "sync", "close", "remove"]);
+    expect(cleanupOnly).toMatchObject({
+      error: {
+        _tag: "McpOAuthCredentialError",
+        operation: "cleanup",
+        cause: { code: "EBADF" },
+      },
+    });
+    expect(await readdir(directory)).toEqual([]);
 
-    calls.length = 0;
-    writeFailure = new Error("write failed");
-    removeFailure = new Error("remove failed");
+    using _replaced = replacedDirectoryFault(directory);
     const combined = await writeMcpOAuthCredentialFileAtomicResult(input);
-    expect(combined.status).toBe("error");
-    if (combined.status === "error") {
-      expect(combined.error).toBeInstanceOf(McpOAuthCredentialWriteAndCleanupError);
-      expect(combined.error).toMatchObject({
-        primary: {
-          primary: { operation: "write", cause: writeFailure },
-          cleanup: { operation: "cleanup", cause: closeFailure },
-        },
-        cleanup: { operation: "cleanup", cause: removeFailure },
-      });
-    }
-    expect(calls).toEqual(["write", "close", "remove"]);
-  });
-
-  it("preserves the original write Panic through cleanup failures", async () => {
-    const primaryPanic = new Panic({ message: "write invariant failed" });
-    const cleanupPanic = new Panic({ message: "close invariant failed" });
-    const calls: string[] = [];
-    const dependencies = {
-      mkdir: async () => undefined,
-      chmod: async () => undefined,
-      open: async () => ({
-        writeFile: async () => {
-          calls.push("write");
-          throw primaryPanic;
-        },
-        chmod: async () => {
-          calls.push("chmod-file");
-        },
-        sync: async () => {
-          calls.push("sync");
-        },
-        close: async () => {
-          calls.push("close");
-          throw cleanupPanic;
-        },
-      }),
-      rename: async () => {
-        calls.push("rename");
+    expect(combined).toMatchObject({
+      error: {
+        _tag: "McpOAuthCredentialWriteAndCleanupError",
+        primary: { operation: "write", cause: { code: "ENOTDIR" } },
+        cleanup: { operation: "cleanup", cause: expect.any(Error) },
       },
-      rm: async () => {
-        calls.push("remove");
-        throw new Error("remove failed");
-      },
-      randomUUID: () => "fixed",
-    } satisfies McpOAuthCredentialFileDependencies;
-
-    await expect(
-      writeMcpOAuthCredentialFileAtomicResult({
-        dataDir: "/data",
-        serverId: "docs",
-        credential: { version: 1, serverUrl: "https://mcp.example.test/service" },
-        dependencies,
-      }),
-    ).rejects.toBe(primaryPanic);
-    expect(calls).toEqual(["write", "close", "remove"]);
+    });
   });
 });
