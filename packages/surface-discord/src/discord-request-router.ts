@@ -116,7 +116,7 @@ import {
   publishComposedRequest as publishComposedRequestImpl,
   publishSingleMessagePrompt as publishSingleMessagePromptImpl,
   publishSingleMessageToActiveRequest as publishSingleMessageToActiveRequestImpl,
-  publishSurfaceOutputReanchor as publishSurfaceOutputReanchorImpl,
+  publishSurfaceOutputReanchor,
   resolveCorrelatedOriginMessage,
   uniqueNonEmptyStrings,
 } from "./discord-request-router/publish";
@@ -1590,8 +1590,6 @@ export async function startDiscordRequestRouter(
           if (isDiscordContextTextCommand(msg.data.text)) {
             if (active) {
               const published = await publishSingleMessageToActiveRequest({
-                adapter,
-                bus,
                 cfg,
                 requestId: active.requestId,
                 sessionId,
@@ -1665,8 +1663,6 @@ export async function startDiscordRequestRouter(
             })();
 
             const published = await publishSingleMessagePrompt({
-              adapter,
-              bus,
               cfg,
               requestId,
               sessionId,
@@ -1745,10 +1741,7 @@ export async function startDiscordRequestRouter(
 
           if (mode === "active") {
             return handleActiveChannelMode({
-              adapter,
-              bus,
               cfg,
-              buffers,
               sessionId,
               msgRef,
               ingressMessage,
@@ -1773,10 +1766,7 @@ export async function startDiscordRequestRouter(
           }
 
           return handleMentionMode({
-            adapter,
-            bus,
             cfg,
-            activeBySession,
             sessionId,
             msgRef,
             ingressMessage,
@@ -1992,8 +1982,6 @@ export async function startDiscordRequestRouter(
     while (batch.items.length > 0) {
       const item = batch.items[0]!;
       const published = await publishSingleMessageToActiveRequest({
-        adapter,
-        bus,
         cfg,
         requestId: batch.sourceRequestId,
         sessionId: input.sessionId,
@@ -2253,10 +2241,7 @@ export async function startDiscordRequestRouter(
   }
 
   async function handleActiveChannelMode(input: {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
     cfg: CoreConfig;
-    buffers: Map<string, DebounceBuffer>;
     sessionId: string;
     msgRef: MsgRef;
     ingressMessage: SurfaceMessage;
@@ -2279,10 +2264,7 @@ export async function startDiscordRequestRouter(
     botMentionNames: readonly string[];
   }) {
     const {
-      adapter,
-      bus,
       cfg,
-      buffers,
       sessionId,
       msgRef,
       ingressMessage,
@@ -2321,8 +2303,6 @@ export async function startDiscordRequestRouter(
 
     if (active && requestModelOverride) {
       return publishActiveChannelPrompt({
-        adapter,
-        bus,
         cfg,
         requestId: formatDiscordMessageRequestId({
           channelId: sessionId,
@@ -2372,8 +2352,6 @@ export async function startDiscordRequestRouter(
           active.activeOutputMessageIds.clear();
 
           return publishSingleMessageToActiveRequest({
-            adapter,
-            bus,
             cfg,
             requestId: active.requestId,
             sessionId,
@@ -2400,8 +2378,6 @@ export async function startDiscordRequestRouter(
         case "active_output_follow_up":
         case "plain_follow_up": {
           return publishSingleMessageToActiveRequest({
-            adapter,
-            bus,
             cfg,
             requestId: active.requestId,
             sessionId,
@@ -2425,8 +2401,6 @@ export async function startDiscordRequestRouter(
           });
 
           return publishActiveChannelPrompt({
-            adapter,
-            bus,
             cfg,
             requestId,
             sessionId,
@@ -2448,8 +2422,6 @@ export async function startDiscordRequestRouter(
         }
         case "buffered_prompt": {
           return publishSingleMessagePrompt({
-            adapter,
-            bus,
             cfg,
             requestId: bufferedPromptRequestIdForActiveRequest(active.requestId),
             sessionId,
@@ -2481,8 +2453,6 @@ export async function startDiscordRequestRouter(
       });
 
       return publishActiveChannelPrompt({
-        adapter,
-        bus,
         cfg,
         requestId,
         sessionId,
@@ -2507,8 +2477,6 @@ export async function startDiscordRequestRouter(
       supersedeDebounceBuffer(sessionId);
 
       return publishActiveChannelPrompt({
-        adapter,
-        bus,
         cfg,
         requestId: randomRequestId(),
         sessionId,
@@ -2530,7 +2498,6 @@ export async function startDiscordRequestRouter(
     }
 
     bufferActiveChannelMessage({
-      buffers,
       cfg,
       sessionId,
       sessionConfigId,
@@ -2552,7 +2519,6 @@ export async function startDiscordRequestRouter(
   }
 
   function bufferActiveChannelMessage(input: {
-    buffers: Map<string, DebounceBuffer>;
     cfg: CoreConfig;
     sessionId: string;
     sessionConfigId: string;
@@ -2560,7 +2526,7 @@ export async function startDiscordRequestRouter(
     guildId?: string;
     message: BufferedMessage;
   }) {
-    const { buffers, cfg, sessionId, sessionConfigId, parentChannelId, guildId, message } = input;
+    const { cfg, sessionId, sessionConfigId, parentChannelId, guildId, message } = input;
 
     const existing = buffers.get(sessionId);
     if (!existing) {
@@ -2730,8 +2696,6 @@ export async function startDiscordRequestRouter(
 
     const publishBatch = (): Promise<ResultType<void, BusRequestRouterRoutingError>> =>
       publishActiveChannelPrompt({
-        adapter,
-        bus,
         cfg,
         requestId,
         sessionId,
@@ -2791,10 +2755,7 @@ export async function startDiscordRequestRouter(
   }
 
   async function handleMentionMode(input: {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
     cfg: CoreConfig;
-    activeBySession: Map<string, ActiveSessionState>;
     sessionId: string;
     msgRef: MsgRefFor<"discord">;
     ingressMessage: SurfaceMessage;
@@ -2812,10 +2773,7 @@ export async function startDiscordRequestRouter(
     botMentionNames: readonly string[];
   }): Promise<ResultType<void, BusRequestRouterRoutingError>> {
     const {
-      adapter,
-      bus,
       cfg,
-      activeBySession,
       sessionId,
       msgRef,
       ingressMessage,
@@ -2863,8 +2821,6 @@ export async function startDiscordRequestRouter(
 
     if (active && requestModelOverride) {
       return publishComposedRequest({
-        adapter,
-        bus,
         cfg,
         requestId,
         sessionId,
@@ -2907,8 +2863,6 @@ export async function startDiscordRequestRouter(
         active.activeOutputMessageIds.clear();
 
         const published = await publishSingleMessageToActiveRequest({
-          adapter,
-          bus,
           cfg,
           requestId: active.requestId,
           sessionId,
@@ -2968,8 +2922,6 @@ export async function startDiscordRequestRouter(
 
     // If a request is running, the runner will queue it.
     const published = await publishComposedRequest({
-      adapter,
-      bus,
       cfg,
       requestId,
       sessionId,
@@ -3006,14 +2958,12 @@ export async function startDiscordRequestRouter(
     return published.mapError(requestPublishRoutingError);
   }
 
-  type PublishComposedLocalInput = Parameters<typeof publishComposedRequestImpl>[0]["input"] & {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
-    cfg: CoreConfig;
-  };
-
-  async function publishComposedRequest(input: PublishComposedLocalInput) {
-    const { adapter, bus: _bus, cfg, ...requestInput } = input;
+  async function publishComposedRequest(
+    input: Parameters<typeof publishComposedRequestImpl>[0]["input"] & {
+      cfg: CoreConfig;
+    },
+  ) {
+    const { cfg, ...requestInput } = input;
     const published = await publishComposedRequestImpl({
       adapter,
       cfg,
@@ -3033,17 +2983,13 @@ export async function startDiscordRequestRouter(
     return published.mapError(requestPublishRoutingError);
   }
 
-  type PublishActiveChannelPromptLocalInput = Parameters<
-    typeof publishActiveChannelPromptImpl
-  >[0]["input"] & {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
-    cfg: CoreConfig;
-    markActive: boolean;
-  };
-
-  async function publishActiveChannelPrompt(input: PublishActiveChannelPromptLocalInput) {
-    const { adapter, bus: _bus, cfg, markActive, ...requestInput } = input;
+  async function publishActiveChannelPrompt(
+    input: Parameters<typeof publishActiveChannelPromptImpl>[0]["input"] & {
+      cfg: CoreConfig;
+      markActive: boolean;
+    },
+  ) {
+    const { cfg, markActive, ...requestInput } = input;
     const published = await publishActiveChannelPromptImpl({
       adapter,
       cfg,
@@ -3068,18 +3014,12 @@ export async function startDiscordRequestRouter(
     return Result.ok(undefined);
   }
 
-  type PublishSingleMessageToActiveRequestLocalInput = Parameters<
-    typeof publishSingleMessageToActiveRequestImpl
-  >[0]["input"] & {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
-    cfg: CoreConfig;
-  };
-
   async function publishSingleMessageToActiveRequest(
-    input: PublishSingleMessageToActiveRequestLocalInput,
+    input: Parameters<typeof publishSingleMessageToActiveRequestImpl>[0]["input"] & {
+      cfg: CoreConfig;
+    },
   ) {
-    const { adapter, bus: _bus, cfg, ...requestInput } = input;
+    const { cfg, ...requestInput } = input;
     const published = await publishSingleMessageToActiveRequestImpl({
       adapter,
       cfg,
@@ -3099,16 +3039,12 @@ export async function startDiscordRequestRouter(
     return published.mapError(requestPublishRoutingError);
   }
 
-  type PublishSingleMessagePromptLocalInput = Parameters<
-    typeof publishSingleMessagePromptImpl
-  >[0]["input"] & {
-    adapter: SurfaceAdapter;
-    bus: LilacBus;
-    cfg: CoreConfig;
-  };
-
-  async function publishSingleMessagePrompt(input: PublishSingleMessagePromptLocalInput) {
-    const { adapter, bus: _bus, cfg, ...requestInput } = input;
+  async function publishSingleMessagePrompt(
+    input: Parameters<typeof publishSingleMessagePromptImpl>[0]["input"] & {
+      cfg: CoreConfig;
+    },
+  ) {
+    const { cfg, ...requestInput } = input;
     const published = await publishSingleMessagePromptImpl({
       adapter,
       cfg,
@@ -3126,12 +3062,6 @@ export async function startDiscordRequestRouter(
         logDiscordRequestPublishFailure(logger, input.requestId, input.sessionId, error),
     })();
     return published.mapError(requestPublishRoutingError);
-  }
-
-  async function publishSurfaceOutputReanchor(
-    input: Parameters<typeof publishSurfaceOutputReanchorImpl>[0],
-  ) {
-    await publishSurfaceOutputReanchorImpl(input);
   }
 
   async function steerRelayIntoActiveRequest(input: {
@@ -3154,8 +3084,6 @@ export async function startDiscordRequestRouter(
     });
     input.active.activeOutputMessageIds.clear();
     return publishSingleMessageToActiveRequest({
-      adapter,
-      bus,
       cfg,
       requestId: input.active.requestId,
       sessionId: input.sessionId,
