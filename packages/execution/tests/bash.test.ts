@@ -2202,7 +2202,7 @@ done`;
   });
 
   it("distinguishes static and ambiguous cwd changes", () => {
-    const options = { cwd: "/tmp/lilac-project" };
+    const options = { cwd: "/home/u/proj" };
     const blocked = [
       "env -C .. rm -rf build",
       "sudo -D .. rm -rf build",
@@ -2220,7 +2220,7 @@ done`;
       "popd; eval 'rm -rf build'",
       'env -C "$target" rm -rf build',
       'sudo -D "$target" rm -rf build',
-      "cd -- ..; bash -c 'rm -rf build'",
+      "cd -- ..; bash -c 'rm -rf proj/build'",
     ];
 
     for (const command of allowed) {

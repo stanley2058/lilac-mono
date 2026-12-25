@@ -461,7 +461,7 @@ function analyzeSimpleCommand(
     const violation = analyzeSegment(tokens, {
       ...context.options,
       cwd: context.originalCwd,
-      effectiveCwd: commandCwd,
+      effectiveCwd: state.cwd,
       analyzeNested: (
         nestedCommand: string,
         nestedCwd: string | null | undefined = commandCwd,

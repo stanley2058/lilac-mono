@@ -627,3 +627,24 @@ describe("paths that start with an unknown expansion", () => {
     expect(analyzeBashCommand(command, { cwd })).not.toBeNull();
   });
 });
+
+describe("wrapper directories", () => {
+  const cwd = "/workspace/project";
+  it.each([
+    "env -C .. rm -rf project/build",
+    "sudo -D .. rm -rf project/build",
+    "env -C .. timeout 5 rm -rf project/build",
+    "env -C .. bash -c 'rm -rf project/build'",
+    "env -C sub rm -rf dist",
+  ])("allows %s", (command) => {
+    expect(analyzeBashCommand(command, { cwd })).toBeNull();
+  });
+  it.each([
+    "env -C .. rm -rf build",
+    "sudo -D .. rm -rf build",
+    "env -C sub rm -rf ..",
+    "env -C .. bash <<< 'rm -rf build'",
+  ])("blocks %s", (command) => {
+    expect(analyzeBashCommand(command, { cwd })).not.toBeNull();
+  });
+});
