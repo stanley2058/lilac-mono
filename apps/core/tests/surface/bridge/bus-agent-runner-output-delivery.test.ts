@@ -934,8 +934,8 @@ it.each([
           : [],
       );
       expect(
-        storedBlobs.map((part) => store.getCoreOwnedBlob({ ownerId: part.blob.objectId }).status),
-      ).toEqual(nonDurable ? [] : ["ok"]);
+        storedBlobs.map((part) => store.readCoreOwnedBlob(part.blob.objectId).unwrap() !== null),
+      ).toEqual(nonDurable ? [] : [true]);
       if (checkpointKind === "missing-discarded-attachment")
         for (const message of storedMessages) {
           if (message.role !== "assistant" || typeof message.content === "string") continue;

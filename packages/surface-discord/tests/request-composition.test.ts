@@ -291,9 +291,6 @@ function createProjectionCapturingStore(admitted: AdmitCoreSurfaceProjection[]):
     putCoreOwnedBlob: () => {
       throw new Error("unexpected blob ownership write");
     },
-    getCoreOwnedBlob: () => {
-      throw new Error("unexpected blob ownership read");
-    },
     deleteCoreOwnedBlobIfUnreferenced: () => null,
     admitCoreSurfaceProjection(input) {
       admitted.push(input);

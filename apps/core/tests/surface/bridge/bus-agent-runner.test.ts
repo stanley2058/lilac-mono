@@ -1661,7 +1661,7 @@ describe("bus agent runner delivery policy", () => {
           ? stored[0].content[0].output.value[0]
           : undefined;
     if (blobPart?.type !== "blob") throw new Error("expected stored provider file blob");
-    expect(transcriptStore.getCoreOwnedBlob({ ownerId: blobPart.blob.objectId }).status).toBe("ok");
+    expect(transcriptStore.readCoreOwnedBlob(blobPart.blob.objectId).unwrap()).not.toBeNull();
   });
 });
 

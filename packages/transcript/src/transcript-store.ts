@@ -1048,10 +1048,6 @@ export type TranscriptStore = {
     filename: string;
   }): ResultType<CoreOwnedBlob, CoreOwnedBlobIntegrityError>;
 
-  getCoreOwnedBlob?(input: {
-    ownerId: string;
-  }): ResultType<CoreOwnedBlob, CoreOwnedBlobIntegrityError>;
-
   deleteCoreOwnedBlobIfUnreferenced?(input: { ownerId: string }): BlobRefV1 | null;
 
   maintainCoreOwnedBlobs?(input: {
@@ -2248,18 +2244,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       return stored
         ? Result.ok(stored)
         : Result.err(new CoreOwnedBlobIntegrityError(`Owned blob '${ownerId}' was not retained`));
-    }, this);
-  }
-
-  getCoreOwnedBlob(inputValue: {
-    ownerId: string;
-  }): ResultType<CoreOwnedBlob, CoreOwnedBlobIntegrityError> {
-    return Result.gen(function* (this: SqliteTranscriptStore) {
-      const ownerId = inputValue.ownerId;
-      const blob = yield* this.readCoreOwnedBlob(ownerId);
-      return blob
-        ? Result.ok(blob)
-        : Result.err(new CoreOwnedBlobIntegrityError(`Owned blob '${ownerId}' is missing`));
     }, this);
   }
 

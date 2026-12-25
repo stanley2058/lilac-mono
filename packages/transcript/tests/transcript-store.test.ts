@@ -206,13 +206,6 @@ function durableBlob(value: string, objectId: string) {
   };
 }
 
-function getCoreOwnedBlob(
-  store: SqliteTranscriptStore,
-  input: Parameters<SqliteTranscriptStore["getCoreOwnedBlob"]>[0],
-) {
-  return resultValue(store.getCoreOwnedBlob(input));
-}
-
 function getCorePrimaryLineageManifest(
   store: SqliteTranscriptStore,
   input: Parameters<SqliteTranscriptStore["getCorePrimaryLineageManifest"]>[0],
@@ -2144,14 +2137,9 @@ describe("SqliteTranscriptStore", () => {
         filename: retainedBlob.filename,
       },
     ]);
-    expect(getCoreOwnedBlob(reopened, { ownerId: orphanBlob.ownerId }).ownerId).toBe(
-      orphanBlob.ownerId,
-    );
     expect(reopened.deleteCoreOwnedBlobIfUnreferenced({ ownerId: orphanBlob.ownerId })).toEqual(
       orphanBlob.blob,
     );
-    const missingBlob = reopened.getCoreOwnedBlob({ ownerId: orphanBlob.ownerId });
-    expect(missingBlob.status).toBe("error");
     const indexed = temp.openRaw();
     expect(indexed.query("SELECT owner_id FROM core_owned_blobs").all()).toEqual([
       { owner_id: retainedBlob.ownerId },
