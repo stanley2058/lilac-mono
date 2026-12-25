@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -269,7 +270,8 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
 
       expect(workflowStoreValue(store.listRuns())).toEqual([]);
       expect(workflowStoreValue(store.listTriggers())).toEqual([]);
-      expect(workflowStoreValue(store.listRevisions())).toEqual([]);
+      using db = new Database(dbPath, { readonly: true });
+      expect(db.query("SELECT revision_id FROM workflow_revisions").all()).toEqual([]);
     } finally {
       await tool.destroy();
       store.close();

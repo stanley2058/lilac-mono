@@ -129,10 +129,6 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["packages/workflow/src/workflow-parser.ts", "parseWorkflowDefinition"],
   [
     "packages/workflow/src/durable-workflow-store.ts",
-    "DurableWorkflowStore.listMigrations.map.<callback@1>",
-  ],
-  [
-    "packages/workflow/src/durable-workflow-store.ts",
     "DurableWorkflowStore.getLiveParentDeliverySnapshot",
   ],
   [

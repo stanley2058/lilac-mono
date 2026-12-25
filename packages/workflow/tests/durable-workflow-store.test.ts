@@ -70,6 +70,14 @@ function databaseBefore(version: number): Database {
   }
   return Database.deserialize(snapshot);
 }
+function schemaVersion(file: string): number | undefined {
+  using db = new Database(file, { readonly: true });
+  return db
+    .query<{ version: number }, []>(
+      "SELECT MAX(version) AS version FROM workflow_schema_migrations",
+    )
+    .get()?.version;
+}
 function downgradeSchemaToV24(db: Database): void {
   db.run("ALTER TABLE workflow_surface_bindings DROP COLUMN permanent_failure_json");
   db.run("DELETE FROM workflow_schema_migrations WHERE version = 25");
@@ -104,7 +112,7 @@ describe("durable workflow store minimal dispatch schema", () => {
         workflowStoreValue(upgraded.getWorkflowArtifact(revision().snapshotArtifact.artifactId)),
       ).toEqual(originalArtifact);
       expect(workflowStoreValue(upgraded.listWorkflowArtifactPublications())).toEqual([]);
-      expect(upgraded.listMigrations().at(-1)?.version).toBe(WORKFLOW_SCHEMA_VERSION);
+      expect(schemaVersion(file)).toBe(WORKFLOW_SCHEMA_VERSION);
     } finally {
       upgraded.close();
       rmSync(file, { force: true });
@@ -647,7 +655,9 @@ describe("durable workflow store minimal dispatch schema", () => {
         ),
       ).toThrow("Durable workflow SQLite operation failed");
       expect(workflowStoreValue(store.getSurfaceBinding("run-1"))).toEqual(originalBinding);
-      expect(workflowStoreValue(store.getSurfaceAction("action-1"))?.expiresAt).toBe(100);
+      expect(
+        workflowStoreValue(store.getSurfaceActionByTokenSha256("e".repeat(64)))?.expiresAt,
+      ).toBe(100);
     } finally {
       store.close();
       rmSync(file, { force: true });
@@ -665,10 +675,7 @@ describe("durable workflow store minimal dispatch schema", () => {
       expect(store.tryClaimRun({ runId: "run-1", claimerId: "worker-1", now: 20 })?.state).toBe(
         "running",
       );
-      expect(store.listMigrations().at(-1)).toMatchObject({
-        version: WORKFLOW_SCHEMA_VERSION,
-        name: "workflow runs by origin user",
-      });
+      expect(schemaVersion(file)).toBe(WORKFLOW_SCHEMA_VERSION);
     } finally {
       store.close();
     }

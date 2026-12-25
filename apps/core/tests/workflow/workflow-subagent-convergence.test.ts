@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import {
   createWorkflowTestBlobStore,
@@ -415,14 +416,15 @@ describe("workflow subagent convergence", () => {
     ).toBe("retry");
   });
   it("rejects delegation at global capacity without creating partial durable state", async () => {
-    const { projectRoot, store, dispatcher } = await setup(1);
+    const { projectRoot, dbPath, store, dispatcher } = await setup(1);
     const first = await dispatcher.delegate(registration(projectRoot, "parent:first"));
     await expect(dispatcher.delegate(registration(projectRoot, "parent:rejected"))).rejects.toThrow(
       "global workflow capacity is full (1/1 active runs)",
     );
     expect(workflowStoreValue(store.listRuns()).map((item) => item.runId)).toEqual([first.runId]);
     expect([...workflowStoreValue(store.listActiveLiveParentRuns("parent:rejected"))]).toEqual([]);
-    expect(workflowStoreValue(store.listRevisions())).toHaveLength(1);
+    using db = new Database(dbPath, { readonly: true });
+    expect(db.query("SELECT revision_id FROM workflow_revisions").all()).toHaveLength(1);
     store.close();
   });
   it("creates an immutable run under the project root when the tool workspace differs", async () => {

@@ -378,7 +378,6 @@ export async function startWorkflowActionResolver(input: {
               platform: event.platform,
               userId: event.userId,
               messageRef: event.messageRef,
-              sourceMessageId: event.sourceMessageId,
               now: input.now?.() ?? Date.now(),
             })
             .mapError((error) => {

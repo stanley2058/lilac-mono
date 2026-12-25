@@ -460,15 +460,15 @@ for (const historicalVersion of [26, 27]) {
         db.run(`DROP TABLE workflow_artifact_publications;
           DELETE FROM workflow_schema_migrations WHERE version = 27;`);
       }
-      expect(
+      const schemaVersion = () =>
         db
           .query<{ version: number }, []>(
             "SELECT MAX(version) AS version FROM workflow_schema_migrations",
           )
-          .get()?.version,
-      ).toBe(historicalVersion);
+          .get()?.version;
+      expect(schemaVersion()).toBe(historicalVersion);
       store = new DurableWorkflowStore(file);
-      expect(store.listMigrations().at(-1)?.version).toBe(29);
+      expect(schemaVersion()).toBe(29);
       expect(workflowStoreValue(store.getRun("run-1"))).toEqual(previousRun);
       expect(workflowStoreValue(store.getWait("run-1", "sleep"))).toEqual(previousWait);
       const wakeup = Promise.withResolvers<void>();
