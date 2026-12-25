@@ -5,7 +5,6 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import { env } from "./env";
 import { capturePromiseResult, captureResultOutcome, errorMessage, isPanic } from "./runtime-utils";
-import { findWorkspaceRoot } from "./find-root";
 import { createLogger } from "./logging";
 import { formatModelProviderOptionWarning } from "./model-provider-option-validation";
 import { configureOpenAICompatibleServers } from "./openai-compatible-servers";
@@ -157,15 +156,6 @@ export function resolveCoreConfigPath(options?: { dataDir?: string }): string {
   return path.join(dataDir, "core-config.yaml");
 }
 
-async function resolveCoreConfigTemplatePath(): Promise<string> {
-  // Prefer an internal template so docker volume mounts can't hide it.
-  const internal = path.join(import.meta.dir, "config-templates", "core-config.example.yaml");
-  if (await Bun.file(internal).exists()) return internal;
-
-  // Back-compat for older layouts.
-  return path.resolve(findWorkspaceRoot(), "data", "core-config.example.yaml");
-}
-
 export async function seedCoreConfig(options?: { dataDir?: string; overwrite?: boolean }): Promise<{
   dataDir: string;
   configPath: string;
@@ -181,8 +171,9 @@ export async function seedCoreConfig(options?: { dataDir?: string; overwrite?: b
   const existed = await Bun.file(configPath).exists();
 
   if (!existed || overwrite) {
-    const templatePath = await resolveCoreConfigTemplatePath();
-    const template = await Bun.file(templatePath).text();
+    const template = await Bun.file(
+      path.join(import.meta.dir, "config-templates", "core-config.example.yaml"),
+    ).text();
     await Bun.write(configPath, template);
   }
 
@@ -192,10 +183,6 @@ export async function seedCoreConfig(options?: { dataDir?: string; overwrite?: b
     created: !existed,
     overwritten: existed && overwrite,
   };
-}
-
-async function ensureDataDirSeeded() {
-  await seedCoreConfig({ overwrite: false });
 }
 
 export class CoreConfigYamlInvalid extends TaggedError("CoreConfigYamlInvalid")<{
@@ -342,7 +329,7 @@ function warnPendingPromptTemplateMerges(pending: readonly string[]): void {
 export async function getCoreConfig(options?: { forceReload?: boolean }): Promise<CoreConfig> {
   const forceReload = options?.forceReload ?? false;
 
-  await ensureDataDirSeeded();
+  await seedCoreConfig();
 
   const filePath = resolveCoreConfigPath();
 
