@@ -294,10 +294,7 @@ import {
 } from "./discord-session-model";
 import type { MarkdownTableRenderOptions } from "./output/markdown-table-renderer";
 import type { DiscordMarkdownMathRenderOptions } from "./output/discord-markdown-math-renderer";
-import {
-  customCommandInvocationErrorText,
-  type CustomCommandManager,
-} from "@stanley2058/lilac-utils/custom-command-manager";
+import { type CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { getSessionMode, resolveSessionConfigId } from "./discord-request-router/common";
@@ -3830,7 +3827,7 @@ export class DiscordAdapter
     if (parseError) {
       await tryEditOrReplyEphemeral(
         interaction,
-        `Failed to run custom command: ${customCommandInvocationErrorText(parseError)}`,
+        `Failed to run custom command: ${parseError.message}`,
       );
       return;
     }

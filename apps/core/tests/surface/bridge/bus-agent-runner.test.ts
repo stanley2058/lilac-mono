@@ -31,7 +31,6 @@ import {
   BusAgentRunnerQueueAttemptRouteInvalid,
   busAgentRunnerDeliveryDisposition,
   buildCustomCommandFailureFinalText,
-  customCommandExecutionErrorText,
   completeLevel1ToolMapping,
   degradeCorePrimaryLineageForMutation,
   formatBusAgentRunnerDrainFailureForLog,
@@ -64,14 +63,6 @@ import {
   validateCorePrimaryLineageAtRunnerIntake,
   type BusAgentRunnerTerminalCleanup,
 } from "../../../src/surface/bridge/bus-agent-runner";
-import {
-  CustomCommandExecuteMissingError,
-  CustomCommandExecuteRejectedError,
-  CustomCommandExecuteThrownError,
-  CustomCommandImportError,
-  CustomCommandResultInvalidError,
-  type CustomCommandExecutionError,
-} from "@stanley2058/lilac-utils/custom-command-manager";
 import { createStoredMessageIdentityProjectionV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import { createAgentOutputActivityPublisher } from "../../../src/shared/agent-output-activity";
 import {
@@ -1798,42 +1789,6 @@ describe("formatAutoCompactionToolDisplay", () => {
 });
 
 describe("custom command failures", () => {
-  it.each([
-    new CustomCommandImportError({
-      commandName: "fixture",
-      entrypointPath: "/fixture/index.ts",
-      cause: new Error("import cause"),
-      message: "safe import failure",
-    }),
-    new CustomCommandExecuteMissingError({
-      commandName: "fixture",
-      entrypointPath: "/fixture/index.ts",
-      message: "safe missing execute failure",
-    }),
-    new CustomCommandExecuteThrownError({
-      commandName: "fixture",
-      entrypointPath: "/fixture/index.ts",
-      cause: new Error("throw cause"),
-      message: "safe synchronous failure",
-    }),
-    new CustomCommandExecuteRejectedError({
-      commandName: "fixture",
-      entrypointPath: "/fixture/index.ts",
-      cause: new Error("rejection cause"),
-      message: "safe rejection failure",
-    }),
-    new CustomCommandResultInvalidError({
-      commandName: "fixture",
-      entrypointPath: "/fixture/index.ts",
-      message: "safe malformed result failure",
-    }),
-  ] satisfies readonly CustomCommandExecutionError[])(
-    "maps $._tag to its compatibility error text",
-    (error) => {
-      expect(customCommandExecutionErrorText(error)).toBe(error.message);
-    },
-  );
-
   it("builds persisted finalText from the bounded normalized error", () => {
     const finalText = buildCustomCommandFailureFinalText({
       commandText: "/fixture",

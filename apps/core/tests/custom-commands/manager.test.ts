@@ -214,7 +214,7 @@ describe("CustomCommandManager", () => {
     }
     for (const text of ["/lilac:topic it's time", "/lilac:topic topic='a b", '/lilac:topic "a b']) {
       const parsed = manager.parseText(text);
-      expect(parsed.isErr() ? parsed.error._tag : text).toBe("CustomCommandUnterminatedQuoteError");
+      expect(parsed.isErr() ? parsed.error.message : text).toStartWith("Unterminated ");
     }
   });
 
@@ -339,7 +339,6 @@ describe("CustomCommandManager", () => {
     });
     expect(parsed.status).toBe("error");
     if (parsed.status === "ok") throw new Error("expected choice error");
-    expect(parsed.error._tag).toBe("CustomCommandArgumentChoiceError");
     expect(parsed.error.message).toBe(
       "Argument 'mode' must be one of: single, past-present-future.",
     );
@@ -367,13 +366,12 @@ describe("CustomCommandManager", () => {
     const parsed = manager.parseText("/lilac:tarot mind-body-spirit help");
     expect(parsed.status).toBe("error");
     if (parsed.status === "ok") throw new Error("expected choice error");
-    expect(parsed.error._tag).toBe("CustomCommandArgumentChoiceError");
     expect(parsed.error.message).toBe(
       "Argument 'mode' must be one of: single, past-present-future.",
     );
   });
 
-  it("returns specific typed argument parsing failures", async () => {
+  it("returns specific argument parsing failures", async () => {
     tmp = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-command-manager-"));
     const dataDir = path.join(tmp, "data");
     const dir = path.join(dataDir, "cmds", "typed");
@@ -395,22 +393,21 @@ describe("CustomCommandManager", () => {
     await initializeManager(manager);
 
     const cases = [
-      [manager.parseText('/lilac:typed "unterminated'), "CustomCommandUnterminatedQuoteError"],
-      [manager.parseText("/lilac:typed count=no"), "CustomCommandNumberArgumentError"],
+      [manager.parseText('/lilac:typed "unterminated'), 'Unterminated " quote in command input.'],
+      [manager.parseText("/lilac:typed count=no"), "Expected a number, got 'no'."],
+      [manager.parseText("/lilac:typed count=2 enabled=maybe"), "Expected a boolean, got 'maybe'."],
       [
-        manager.parseText("/lilac:typed count=2 enabled=maybe"),
-        "CustomCommandBooleanArgumentError",
+        manager.parseText("/lilac:typed count=2 extra=value"),
+        "Unknown argument 'extra' for /lilac:typed.",
       ],
-      [manager.parseText("/lilac:typed count=2 extra=value"), "CustomCommandUnknownArgumentError"],
-      [manager.parseText("/lilac:typed"), "CustomCommandRequiredArgumentError"],
-      [manager.parseSlash({ name: "typed", rawArgs: {} }), "CustomCommandRequiredArgumentError"],
-      [manager.parseSlash({ name: "missing", rawArgs: {} }), "CustomCommandUnknownError"],
+      [manager.parseText("/lilac:typed"), "Missing required argument 'count'."],
+      [manager.parseSlash({ name: "typed", rawArgs: {} }), "Missing required argument 'count'."],
+      [manager.parseSlash({ name: "missing", rawArgs: {} }), "Unknown custom command 'missing'."],
     ] as const;
 
-    for (const [parsed, tag] of cases) {
-      expect(parsed.status).toBe("error");
-      if (parsed.status === "ok") throw new Error(`expected ${tag}`);
-      expect(parsed.error._tag).toBe(tag);
+    for (const [parsed, message] of cases) {
+      if (!parsed.isErr()) throw new Error(`expected ${message}`);
+      expect(parsed.error.message).toBe(message);
     }
   });
 
@@ -537,49 +534,38 @@ describe("CustomCommandManager", () => {
   });
 
   it.each([
-    [
-      "import failures",
-      "import-failure",
-      "throw new Error('import boom');\n",
-      "CustomCommandImportError",
-      "import boom",
-    ],
+    ["import failures", "import-failure", "throw new Error('import boom');\n", "import boom"],
     [
       "a missing execute export",
       "missing-execute",
       "export const value = true;\n",
-      "CustomCommandExecuteMissingError",
       "must export async execute",
     ],
     [
       "a non-function execute export",
       "invalid-execute",
       "export const execute = true;\n",
-      "CustomCommandExecuteMissingError",
       "must export async execute",
     ],
     [
       "synchronous execute throws",
       "sync-throw",
       "export function execute() { throw new Error('sync boom'); }\n",
-      "CustomCommandExecuteThrownError",
       "sync boom",
     ],
     [
       "execute promise rejections",
       "async-rejection",
       "export async function execute() { throw new Error('async boom'); }\n",
-      "CustomCommandExecuteRejectedError",
       "async boom",
     ],
     [
       "malformed command results",
       "malformed-result",
       "export function execute() { return { type: 'content', value: [{ type: 'text' }] }; }\n",
-      "CustomCommandResultInvalidError",
       "invalid tool result payload",
     ],
-  ] as const)("returns a tagged error for %s", async (_description, name, source, tag, message) => {
+  ] as const)("returns an error for %s", async (_description, name, source, message) => {
     tmp = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-command-manager-"));
     const dataDir = path.join(tmp, "data");
     const dir = await writeCommandModule({ dataDir, name, source });
@@ -596,7 +582,6 @@ describe("CustomCommandManager", () => {
 
     expect(result.status).toBe("error");
     if (result.status === "ok") throw new Error("expected execution error");
-    expect(result.error._tag).toBe(tag);
     expect(result.error.message).toContain(message);
   });
 });

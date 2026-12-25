@@ -605,12 +605,10 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         module: "packages/conversation-memory/src/thread-worker.ts",
         exportName: "startConversationThreadSummarizationWorker.runSummarization",
       },
-      ...["importCustomCommandModule", "invokeCustomCommand", "settleCustomCommand"].map(
-        (exportName) => ({
-          module: "packages/utils/custom-command-manager.ts",
-          exportName,
-        }),
-      ),
+      ...["importCustomCommandModule", "settleCustomCommand"].map((exportName) => ({
+        module: "packages/utils/custom-command-manager.ts",
+        exportName,
+      })),
       {
         module: "packages/utils/custom-command-manager.ts",
         exportName: "CustomCommandManager.execute",
@@ -5410,7 +5408,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "032b0052e499ea0cf3e3e9a4d409350db6afd730bdb7584840d020b2de09986e";
+  "bd72ae9f4be56bbb2ff726840e06e950b1a12cbe39d029ec3aa05873061343dd";
 
 export const architectureManifest = {
   version: 1,

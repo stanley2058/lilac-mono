@@ -16,123 +16,31 @@ import {
 } from "./custom-commands";
 import { isPanic, isRecord, opaqueErrorCause, opaqueErrorMessage } from "./runtime-utils";
 
-type CustomCommandErrorDetails = {
-  readonly commandName: string;
-  readonly entrypointPath: string;
-  readonly message: string;
-};
-
 type CustomCommandModule = {
   readonly execute: (args: readonly unknown[], context: CustomCommandContext) => unknown;
 };
 
-export class CustomCommandImportError extends TaggedError("CustomCommandImportError")<
-  CustomCommandErrorDetails & { readonly cause: unknown }
-> {}
-
-export class CustomCommandExecuteMissingError extends TaggedError(
-  "CustomCommandExecuteMissingError",
-)<CustomCommandErrorDetails> {}
-
-export class CustomCommandExecuteThrownError extends TaggedError("CustomCommandExecuteThrownError")<
-  CustomCommandErrorDetails & { readonly cause: unknown }
-> {}
-
-export class CustomCommandExecuteRejectedError extends TaggedError(
-  "CustomCommandExecuteRejectedError",
-)<CustomCommandErrorDetails & { readonly cause: unknown }> {}
-
-export class CustomCommandResultInvalidError extends TaggedError(
-  "CustomCommandResultInvalidError",
-)<CustomCommandErrorDetails> {}
-
-export type CustomCommandExecutionError =
-  | CustomCommandImportError
-  | CustomCommandExecuteMissingError
-  | CustomCommandExecuteThrownError
-  | CustomCommandExecuteRejectedError
-  | CustomCommandResultInvalidError;
-
-export class CustomCommandUnknownError extends TaggedError("CustomCommandUnknownError")<{
+export class CustomCommandExecutionFailed extends TaggedError("CustomCommandExecutionFailed")<{
   readonly commandName: string;
+  readonly entrypointPath: string;
+  readonly cause?: unknown;
   readonly message: string;
 }> {}
 
-export class CustomCommandUnterminatedQuoteError extends TaggedError(
-  "CustomCommandUnterminatedQuoteError",
-)<{
-  readonly quote: "'" | '"';
+export class CustomCommandInvocationFailed extends TaggedError("CustomCommandInvocationFailed")<{
   readonly message: string;
 }> {}
 
-export class CustomCommandNumberArgumentError extends TaggedError(
-  "CustomCommandNumberArgumentError",
-)<{
-  readonly token: string;
-  readonly message: string;
-}> {}
-
-export class CustomCommandBooleanArgumentError extends TaggedError(
-  "CustomCommandBooleanArgumentError",
-)<{
-  readonly token: string;
-  readonly message: string;
-}> {}
-
-export class CustomCommandArgumentChoiceError extends TaggedError(
-  "CustomCommandArgumentChoiceError",
-)<{
-  readonly argumentKey: string;
-  readonly choices: readonly string[];
-  readonly value: string;
-  readonly message: string;
-}> {}
-
-export class CustomCommandUnknownArgumentError extends TaggedError(
-  "CustomCommandUnknownArgumentError",
-)<{
-  readonly argumentKey: string;
-  readonly commandTextName: string;
-  readonly message: string;
-}> {}
-
-export class CustomCommandRequiredArgumentError extends TaggedError(
-  "CustomCommandRequiredArgumentError",
-)<{
-  readonly argumentKey: string;
-  readonly message: string;
-}> {}
-
-type CustomCommandArgumentValueError =
-  | CustomCommandNumberArgumentError
-  | CustomCommandBooleanArgumentError;
 export type CustomCommandArgumentValue = string | number | boolean;
 type ParsedCustomCommandArgument = CustomCommandArgumentValue | undefined;
-export type CustomCommandInvocationError =
-  | CustomCommandUnknownError
-  | CustomCommandUnterminatedQuoteError
-  | CustomCommandArgumentValueError
-  | CustomCommandArgumentChoiceError
-  | CustomCommandUnknownArgumentError
-  | CustomCommandRequiredArgumentError;
-
-export function customCommandInvocationErrorText(error: CustomCommandInvocationError): string {
-  switch (error._tag) {
-    case "CustomCommandUnknownError":
-    case "CustomCommandUnterminatedQuoteError":
-    case "CustomCommandNumberArgumentError":
-    case "CustomCommandBooleanArgumentError":
-    case "CustomCommandArgumentChoiceError":
-    case "CustomCommandUnknownArgumentError":
-    case "CustomCommandRequiredArgumentError":
-      return error.message;
-  }
+function invocationFailed(message: string): ResultType<never, CustomCommandInvocationFailed> {
+  return Result.err(new CustomCommandInvocationFailed({ message }));
 }
 
 function continueInvocation<T, U>(
-  result: ResultType<T, CustomCommandInvocationError>,
-  onOk: (value: T) => ResultType<U, CustomCommandInvocationError>,
-): ResultType<U, CustomCommandInvocationError> {
+  result: ResultType<T, CustomCommandInvocationFailed>,
+  onOk: (value: T) => ResultType<U, CustomCommandInvocationFailed>,
+): ResultType<U, CustomCommandInvocationFailed> {
   if (result.isErr()) return Result.err(result.error);
   const value = result.value;
   return onOk(value);
@@ -149,9 +57,7 @@ function decodeCustomCommandModule(value: unknown): CustomCommandModule | null {
 async function importCustomCommandModule(params: {
   commandName: string;
   entrypointPath: string;
-}): Promise<
-  ResultType<CustomCommandModule, CustomCommandImportError | CustomCommandExecuteMissingError>
-> {
+}): Promise<ResultType<CustomCommandModule, CustomCommandExecutionFailed>> {
   const captured = await Result.tryPromise({
     try: async () =>
       decodeCustomCommandModule(await import(pathToFileURL(params.entrypointPath).href)),
@@ -162,7 +68,7 @@ async function importCustomCommandModule(params: {
     if (isPanic(caught)) throw caught;
     const cause = opaqueErrorCause(caught, "Opaque custom-command import failure");
     return Result.err(
-      new CustomCommandImportError({
+      new CustomCommandExecutionFailed({
         ...params,
         cause,
         message: `Failed to import command '${params.commandName}': ${opaqueErrorMessage(cause, "Opaque custom-command import failure")}`,
@@ -171,54 +77,9 @@ async function importCustomCommandModule(params: {
   }
   if (captured.value) return Result.ok(captured.value);
   return Result.err(
-    new CustomCommandExecuteMissingError({
+    new CustomCommandExecutionFailed({
       ...params,
       message: `Command '${params.commandName}' must export async execute(args, ctx).`,
-    }),
-  );
-}
-
-function invokeCustomCommand(params: {
-  commandName: string;
-  entrypointPath: string;
-  run: () => unknown;
-}): ResultType<
-  Promise<
-    ResultType<
-      CustomCommandResult,
-      CustomCommandExecuteRejectedError | CustomCommandResultInvalidError
-    >
-  >,
-  CustomCommandExecuteThrownError
-> {
-  const captured = Result.try({
-    try: params.run,
-    catch: captureError,
-  }).match<
-    | { readonly kind: "success"; readonly execution: unknown }
-    | { readonly kind: "failure"; readonly failure: Error }
-  >({
-    ok: (execution) => ({ kind: "success", execution }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
-  });
-  if (captured.kind === "success") {
-    return Result.ok(
-      settleCustomCommand({
-        commandName: params.commandName,
-        entrypointPath: params.entrypointPath,
-        run: async () => await captured.execution,
-      }),
-    );
-  }
-  const caught = captured.failure;
-  if (isPanic(caught)) throw caught;
-  const cause = opaqueErrorCause(caught, "Opaque custom-command execution failure");
-  return Result.err(
-    new CustomCommandExecuteThrownError({
-      commandName: params.commandName,
-      entrypointPath: params.entrypointPath,
-      cause,
-      message: `Command '${params.commandName}' threw while executing: ${opaqueErrorMessage(cause, "Opaque custom-command execution failure")}`,
     }),
   );
 }
@@ -226,13 +87,8 @@ function invokeCustomCommand(params: {
 async function settleCustomCommand(params: {
   commandName: string;
   entrypointPath: string;
-  run: () => Promise<unknown>;
-}): Promise<
-  ResultType<
-    CustomCommandResult,
-    CustomCommandExecuteRejectedError | CustomCommandResultInvalidError
-  >
-> {
+  run: () => unknown;
+}): Promise<ResultType<CustomCommandResult, CustomCommandExecutionFailed>> {
   const captured = await Result.tryPromise({
     try: async () => decodeCustomCommandResult(await params.run()),
     catch: captureError,
@@ -242,7 +98,7 @@ async function settleCustomCommand(params: {
     if (isPanic(caught)) throw caught;
     const cause = opaqueErrorCause(caught, "Opaque custom-command rejection");
     return Result.err(
-      new CustomCommandExecuteRejectedError({
+      new CustomCommandExecutionFailed({
         commandName: params.commandName,
         entrypointPath: params.entrypointPath,
         cause,
@@ -252,7 +108,7 @@ async function settleCustomCommand(params: {
   }
   if (captured.value !== null) return Result.ok(captured.value);
   return Result.err(
-    new CustomCommandResultInvalidError({
+    new CustomCommandExecutionFailed({
       commandName: params.commandName,
       entrypointPath: params.entrypointPath,
       message: `Command '${params.commandName}' returned an invalid tool result payload.`,
@@ -263,20 +119,13 @@ async function settleCustomCommand(params: {
 function validateArgChoice(
   arg: CustomCommandArgDef,
   value: CustomCommandArgumentValue,
-): ResultType<CustomCommandArgumentValue, CustomCommandArgumentChoiceError> {
+): ResultType<CustomCommandArgumentValue, CustomCommandInvocationFailed> {
   if (arg.type !== "string" || typeof value !== "string" || !arg.choices?.length) {
     return Result.ok(value);
   }
   if (arg.choices.includes(value)) return Result.ok(value);
 
-  return Result.err(
-    new CustomCommandArgumentChoiceError({
-      argumentKey: arg.key,
-      choices: arg.choices,
-      value,
-      message: `Argument '${arg.key}' must be one of: ${arg.choices.join(", ")}.`,
-    }),
-  );
+  return invocationFailed(`Argument '${arg.key}' must be one of: ${arg.choices.join(", ")}.`);
 }
 
 function parseStringToken(token: string): string {
@@ -290,35 +139,25 @@ function parseStringToken(token: string): string {
   return token;
 }
 
-function parseNumberToken(token: string): ResultType<number, CustomCommandNumberArgumentError> {
+function parseNumberToken(token: string): ResultType<number, CustomCommandInvocationFailed> {
   const value = Number(token);
   if (!Number.isFinite(value)) {
-    return Result.err(
-      new CustomCommandNumberArgumentError({
-        token,
-        message: `Expected a number, got '${token}'.`,
-      }),
-    );
+    return invocationFailed(`Expected a number, got '${token}'.`);
   }
   return Result.ok(value);
 }
 
-function parseBooleanToken(token: string): ResultType<boolean, CustomCommandBooleanArgumentError> {
+function parseBooleanToken(token: string): ResultType<boolean, CustomCommandInvocationFailed> {
   const value = token.trim().toLowerCase();
   if (["true", "1", "yes", "y", "on"].includes(value)) return Result.ok(true);
   if (["false", "0", "no", "n", "off"].includes(value)) return Result.ok(false);
-  return Result.err(
-    new CustomCommandBooleanArgumentError({
-      token,
-      message: `Expected a boolean, got '${token}'.`,
-    }),
-  );
+  return invocationFailed(`Expected a boolean, got '${token}'.`);
 }
 
 function parseArgValue(
   type: "string" | "number" | "boolean",
   raw: string,
-): ResultType<CustomCommandArgumentValue, CustomCommandArgumentValueError> {
+): ResultType<CustomCommandArgumentValue, CustomCommandInvocationFailed> {
   if (type === "string") return Result.ok(parseStringToken(raw));
   if (type === "number") return parseNumberToken(raw);
   return parseBooleanToken(raw);
@@ -354,11 +193,8 @@ function readToken(text: string, from: number): CommandToken | null {
   return { text: word, end: start + word.length, openQuote: quote };
 }
 
-function unterminatedQuote(quote: "'" | '"'): CustomCommandUnterminatedQuoteError {
-  return new CustomCommandUnterminatedQuoteError({
-    quote,
-    message: `Unterminated ${quote} quote in command input.`,
-  });
+function unterminatedQuote(quote: "'" | '"'): ResultType<never, CustomCommandInvocationFailed> {
+  return invocationFailed(`Unterminated ${quote} quote in command input.`);
 }
 
 /** Keeps the indentation of a prompt that starts on its own line. */
@@ -451,7 +287,7 @@ export class CustomCommandManager {
 
   parseText(
     text: string,
-  ): ResultType<ParsedCustomCommandInvocation | null, CustomCommandInvocationError> {
+  ): ResultType<ParsedCustomCommandInvocation | null, CustomCommandInvocationFailed> {
     const trimmed = text.trim();
     if (!trimmed.startsWith(`/${CUSTOM_COMMAND_TEXT_PREFIX}`)) return Result.ok(null);
 
@@ -474,31 +310,21 @@ export class CustomCommandManager {
     name: string;
     rawArgs: Record<string, CustomCommandArgumentValue>;
     prompt?: string | null;
-  }): ResultType<ParsedCustomCommandInvocation, CustomCommandInvocationError> {
+  }): ResultType<ParsedCustomCommandInvocation, CustomCommandInvocationFailed> {
     const { name, rawArgs } = params;
     const command = this.get(name);
     if (!command) {
-      return Result.err(
-        new CustomCommandUnknownError({
-          commandName: name,
-          message: `Unknown custom command '${name}'.`,
-        }),
-      );
+      return invocationFailed(`Unknown custom command '${name}'.`);
     }
 
     const args: ParsedCustomCommandArgument[] = [];
-    const parseAt = (index: number): ResultType<void, CustomCommandInvocationError> => {
+    const parseAt = (index: number): ResultType<void, CustomCommandInvocationFailed> => {
       const arg = command.def.args[index];
       if (!arg) return Result.ok(undefined);
       const value = rawArgs[arg.key];
       if (value === undefined || value === null) {
         if (arg.required) {
-          return Result.err(
-            new CustomCommandRequiredArgumentError({
-              argumentKey: arg.key,
-              message: `Missing required argument '${arg.key}'.`,
-            }),
-          );
+          return invocationFailed(`Missing required argument '${arg.key}'.`);
         }
         args.push(undefined);
         return parseAt(index + 1);
@@ -532,20 +358,17 @@ export class CustomCommandManager {
     command: LoadedCustomCommand;
     args: unknown[];
     context: CustomCommandContext;
-  }): Promise<ResultType<CustomCommandResult, CustomCommandExecutionError>> {
+  }): Promise<ResultType<CustomCommandResult, CustomCommandExecutionFailed>> {
     const commandName = params.command.def.name;
     const entrypointPath = params.command.entrypointPath;
     const imported = await importCustomCommandModule({ commandName, entrypointPath });
     if (imported.isErr()) return Result.err(imported.error);
     const commandModule = imported.value;
-    const invoked = invokeCustomCommand({
+    return await settleCustomCommand({
       commandName,
       entrypointPath,
       run: () => commandModule.execute(params.args, params.context),
     });
-    if (invoked.isErr()) return Result.err(invoked.error);
-    const execution = invoked.value;
-    return execution;
   }
 
   formatPreview(invocation: ParsedCustomCommandInvocation): string {
@@ -577,14 +400,14 @@ export class CustomCommandManager {
   private parseArgsAndPrompt(
     command: LoadedCustomCommand,
     text: string,
-  ): ResultType<ParsedArgsAndPrompt, CustomCommandInvocationError> {
+  ): ResultType<ParsedArgsAndPrompt, CustomCommandInvocationFailed> {
     const out: ParsedCustomCommandArgument[] = Array.from({
       length: command.def.args.length,
     });
     let pos = 0;
     let prompt: string | null = null;
 
-    const parseAt = (from: number): ResultType<void, CustomCommandInvocationError> => {
+    const parseAt = (from: number): ResultType<void, CustomCommandInvocationFailed> => {
       const token = readToken(text, from);
       if (!token) return Result.ok(undefined);
       const key = /^([^\s"'=]+)=/u.exec(token.text)?.[1];
@@ -592,15 +415,9 @@ export class CustomCommandManager {
         const raw = token.text.slice(key.length + 1);
         const index = command.def.args.findIndex((arg) => arg.key === key);
         if (index < 0) {
-          return Result.err(
-            new CustomCommandUnknownArgumentError({
-              argumentKey: key,
-              commandTextName: command.textName,
-              message: `Unknown argument '${key}' for /${command.textName}.`,
-            }),
-          );
+          return invocationFailed(`Unknown argument '${key}' for /${command.textName}.`);
         }
-        if (token.openQuote) return Result.err(unterminatedQuote(token.openQuote));
+        if (token.openQuote) return unterminatedQuote(token.openQuote);
         const arg = command.def.args[index]!;
         const parsedValue = parseArgValue(arg.type, raw);
         return continueInvocation(parsedValue, (value) => {
@@ -623,17 +440,17 @@ export class CustomCommandManager {
 
       const parsedValue = parseArgValue(arg.type, token.text);
       const continueParsed = parsedValue.match<
-        () => ResultType<void, CustomCommandInvocationError>
+        () => ResultType<void, CustomCommandInvocationFailed>
       >({
         err: (error) => () => {
           if (arg.required) {
-            return Result.err(token.openQuote ? unterminatedQuote(token.openQuote) : error);
+            return token.openQuote ? unterminatedQuote(token.openQuote) : Result.err(error);
           }
           prompt = cutPrompt(text, from);
           return Result.ok(undefined);
         },
         ok: (value) => () => {
-          if (token.openQuote) return Result.err(unterminatedQuote(token.openQuote));
+          if (token.openQuote) return unterminatedQuote(token.openQuote);
           return continueInvocation(validateArgChoice(arg, value), (selected) => {
             out[pos] = selected;
             pos += 1;
@@ -646,18 +463,13 @@ export class CustomCommandManager {
 
     const validateRequiredAt = (
       index: number,
-    ): ResultType<ParsedArgsAndPrompt, CustomCommandInvocationError> => {
+    ): ResultType<ParsedArgsAndPrompt, CustomCommandInvocationFailed> => {
       const arg = command.def.args[index];
       if (!arg) {
         return Result.ok({ args: out, prompt });
       }
       if (arg.required && out[index] === undefined) {
-        return Result.err(
-          new CustomCommandRequiredArgumentError({
-            argumentKey: arg.key,
-            message: `Missing required argument '${arg.key}'.`,
-          }),
-        );
+        return invocationFailed(`Missing required argument '${arg.key}'.`);
       }
       return validateRequiredAt(index + 1);
     };

@@ -30,7 +30,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "signal",
   ],
   ["packages/utils/custom-command-manager.ts", "importCustomCommandModule", "signal"],
-  ["packages/utils/custom-command-manager.ts", "invokeCustomCommand", "signal"],
   ["packages/utils/custom-command-manager.ts", "settleCustomCommand", "signal"],
   [
     "packages/surface-github/src/github-api.ts",

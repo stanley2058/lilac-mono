@@ -529,7 +529,7 @@ describe("custom command discovery", () => {
     });
     expect(readFailure.status).toBe("error");
     if (readFailure.status === "ok") throw new Error("expected read failure");
-    expect(readFailure.error._tag).toBe("CustomCommandDefinitionReadError");
+    expect(readFailure.error.message).toBe("definition denied");
 
     const jsonFailure = await readCustomCommandDefinition({
       defPath: "/commands/broken/def.json",
@@ -537,7 +537,7 @@ describe("custom command discovery", () => {
     });
     expect(jsonFailure.status).toBe("error");
     if (jsonFailure.status === "ok") throw new Error("expected JSON failure");
-    expect(jsonFailure.error._tag).toBe("CustomCommandDefinitionJsonError");
+    expect(jsonFailure.error.message).toContain("JSON");
 
     const schemaFailure = await readCustomCommandDefinition({
       defPath: "/commands/invalid/def.json",
@@ -545,11 +545,7 @@ describe("custom command discovery", () => {
     });
     expect(schemaFailure.status).toBe("error");
     if (schemaFailure.status === "ok") throw new Error("expected schema failure");
-    expect(schemaFailure.error._tag).toBe("CustomCommandDefinitionSchemaError");
-    if (schemaFailure.error._tag !== "CustomCommandDefinitionSchemaError") {
-      throw new Error("expected schema error");
-    }
-    expect(schemaFailure.error.issues).toContain(
+    expect(schemaFailure.error.message).toContain(
       "name must be lowercase letters/numbers with hyphen separators",
     );
   });

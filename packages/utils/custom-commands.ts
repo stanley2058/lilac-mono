@@ -7,7 +7,6 @@ import { Panic, Result, TaggedError, type Result as ResultType } from "better-re
 import { z } from "zod";
 
 import {
-  capturePromiseResult,
   captureResultOutcome,
   errorCode,
   isPanic,
@@ -146,35 +145,12 @@ export class CustomCommandDirectoryReadError extends TaggedError(
   readonly message: string;
 }> {}
 
-export class CustomCommandDefinitionReadError extends TaggedError(
-  "CustomCommandDefinitionReadError",
-)<{
+export class CustomCommandDefinitionInvalid extends TaggedError("CustomCommandDefinitionInvalid")<{
   readonly defPath: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
-export class CustomCommandDefinitionJsonError extends TaggedError(
-  "CustomCommandDefinitionJsonError",
-)<{
-  readonly defPath: string;
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-export class CustomCommandDefinitionSchemaError extends TaggedError(
-  "CustomCommandDefinitionSchemaError",
-)<{
-  readonly defPath: string;
-  readonly issues: readonly string[];
-  readonly cause?: unknown;
-  readonly message: string;
-}> {}
-
-export type CustomCommandDefinitionError =
-  | CustomCommandDefinitionReadError
-  | CustomCommandDefinitionJsonError
-  | CustomCommandDefinitionSchemaError;
 export type CustomCommandDiscoveryError = CustomCommandDirectoryReadError;
 
 export type CustomCommandDiscoveryDependencies = {
@@ -201,71 +177,33 @@ async function pathExists(
 export async function readCustomCommandDefinition(params: {
   defPath: string;
   readText?: CustomCommandDiscoveryDependencies["readText"];
-}): Promise<ResultType<CustomCommandDef, CustomCommandDefinitionError>> {
-  const read = await capturePromiseResult(() =>
+}): Promise<ResultType<CustomCommandDef, CustomCommandDefinitionInvalid>> {
+  const invalid = (cause: unknown, fallback: string) =>
+    Result.err(
+      new CustomCommandDefinitionInvalid({
+        defPath: params.defPath,
+        cause,
+        message: opaqueErrorMessage(cause, fallback),
+      }),
+    );
+
+  const read = await settlePromiseResult(() =>
     (params.readText ?? DEFAULT_DISCOVERY_DEPENDENCIES.readText)(params.defPath),
   );
-  const readOutcome = captureResultOutcome(read);
-  if (!readOutcome.ok && isPanic(readOutcome.error)) throw readOutcome.error;
-  if (!readOutcome.ok) {
-    const cause = opaqueErrorCause(
-      readOutcome.error,
-      "Opaque custom-command definition read failure",
-    );
-    return Result.err(
-      new CustomCommandDefinitionReadError({
-        defPath: params.defPath,
-        cause,
-        message: opaqueErrorMessage(cause, "Opaque custom-command definition read failure"),
-      }),
-    );
+  if (read.kind === "panic") throw read.panic;
+  if (read.kind === "failure") {
+    const fallback = "Opaque custom-command definition read failure";
+    return invalid(opaqueErrorCause(read.restoreCause(), fallback), fallback);
   }
-  const text = readOutcome.value;
 
-  const parsedJson = settleSyncResult(() => JSON.parse(text) as unknown);
-  if (parsedJson.kind === "panic") throw parsedJson.panic;
-  if (parsedJson.kind === "failure") {
-    const cause = opaqueErrorCause(
-      parsedJson.restoreCause(),
-      "Opaque custom-command definition JSON failure",
-    );
-    return Result.err(
-      new CustomCommandDefinitionJsonError({
-        defPath: params.defPath,
-        cause,
-        message: opaqueErrorMessage(cause, "Opaque custom-command definition JSON failure"),
-      }),
-    );
+  const parsed = settleSyncResult(() => customCommandDefSchema.safeParse(JSON.parse(read.value)));
+  if (parsed.kind === "panic") throw parsed.panic;
+  if (parsed.kind === "failure") {
+    const fallback = "Opaque custom-command definition JSON failure";
+    return invalid(opaqueErrorCause(parsed.restoreCause(), fallback), fallback);
   }
-  const decoded = parsedJson.value;
-
-  const schema = Result.try({
-    try: () => {
-      const parsed = customCommandDefSchema.safeParse(decoded);
-      if (parsed.success) return Result.ok(parsed.data);
-      return Result.err(
-        new CustomCommandDefinitionSchemaError({
-          defPath: params.defPath,
-          issues: parsed.error.issues.map((issue) => issue.message),
-          message: parsed.error.message,
-        }),
-      );
-    },
-    catch: (cause) => ({ cause }),
-  });
-  const schemaOutcome = captureResultOutcome(schema);
-  if (schemaOutcome.ok) return schemaOutcome.value;
-  if (isPanic(schemaOutcome.error.cause)) throw schemaOutcome.error.cause;
-  const cause = opaqueErrorCause(schemaOutcome.error.cause, "Opaque custom-command schema failure");
-  const message = opaqueErrorMessage(cause, "Opaque custom-command schema failure");
-  return Result.err(
-    new CustomCommandDefinitionSchemaError({
-      defPath: params.defPath,
-      issues: [message],
-      cause,
-      message,
-    }),
-  );
+  if (parsed.value.success) return Result.ok(parsed.value.data);
+  return invalid(parsed.value.error, "Invalid custom-command definition");
 }
 
 async function resolveEntrypoint(
