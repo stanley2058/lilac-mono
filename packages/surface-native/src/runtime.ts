@@ -7,11 +7,7 @@ import { reconcileNativeDeferredSends, subscribeNativeDeferredSends } from "./de
 import { NativePush } from "./push";
 import { NativeComputer } from "./computer";
 import { NativeReferences } from "./references";
-import {
-  nativeStoreTransaction,
-  type NativeMessageLink,
-  type NativeStoreError,
-} from "@stanley2058/lilac-native-store/store";
+import type { NativeMessageLink, NativeStoreError } from "@stanley2058/lilac-native-store/store";
 import { serverToolFailure } from "@stanley2058/lilac-plugin-runtime";
 import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import type { NativeOutputPublisher } from "./output";
@@ -350,12 +346,6 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   });
   const voice = createNativeVoice({ getConfig: options.getConfig, warn: options.warn });
   const searchStore = new NativeSearchStore({ db: database, store });
-  const retiredSummaries = nativeStoreTransaction(database, () => {
-    database.run("DROP TABLE IF EXISTS native_thread_summaries");
-    return Result.ok(undefined);
-  });
-  const retirementError = retiredSummaries.match({ ok: () => null, err: (error) => error });
-  if (retirementError) return Result.err(retirementError);
   const search = new NativeSearchService({
     store,
     searchStore,
