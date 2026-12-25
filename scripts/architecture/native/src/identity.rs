@@ -80,7 +80,9 @@ fn property_path(property: Node) -> String {
 fn raw_callable_part(node: Node) -> Option<String> {
     match node.kind() {
         Kind::ClassDeclaration | Kind::ClassExpression => {
-            Some(node.name().map_or("<class>", NodeExt::txt).to_owned())
+            let name = node.name().map(NodeExt::txt);
+            let name = name.or_else(|| node.parent().and_then(variable_name));
+            Some(name.unwrap_or("<class>").to_owned())
         }
         Kind::FunctionDeclaration => node.name().map(|name| name.txt().to_owned()),
         Kind::MethodDeclaration | Kind::GetAccessor | Kind::SetAccessor => Some(name_text(node)),
@@ -141,12 +143,41 @@ fn joined_path(node: Node, part: impl Fn(Node) -> Option<String>) -> Vec<String>
     parts
 }
 
-fn path_or_module(parts: &[String]) -> String {
+pub fn path_or_module(parts: &[String]) -> String {
     if parts.is_empty() {
         "<module>".to_owned()
     } else {
         parts.join(".")
     }
+}
+
+/// Numbers the callables whose symbol paths would be equal.
+pub fn number_equal_callables(nodes: impl IntoIterator<Item = Node>) -> Map<Node, String> {
+    let mut groups: Map<String, Vec<Node>> = Map::default();
+    for node in nodes {
+        if is_function_value(node) && node.body().is_some() {
+            let path = path_or_module(&joined_path(node, raw_callable_part));
+            groups.entry(path).or_default().push(node);
+        }
+    }
+    let mut numbered = Map::default();
+    for group in groups.values().filter(|group| group.len() > 1) {
+        for (index, &node) in group.iter().enumerate() {
+            let part = raw_callable_part(node).unwrap_or_else(|| "<callback>".to_owned());
+            numbered.insert(node, format!("{part}@{}", index + 1));
+        }
+    }
+    numbered
+}
+
+/// The names of the callables and classes from the outermost one down to the node.
+pub fn callable_path(node: Node, numbered: &Map<Node, String>) -> Vec<String> {
+    joined_path(node, |current| {
+        numbered
+            .get(&current)
+            .cloned()
+            .or_else(|| raw_callable_part(current))
+    })
 }
 
 impl Cx<'_> {
@@ -174,23 +205,9 @@ impl Cx<'_> {
         if let Some(&known) = self.facts.callable_parts.get(&file) {
             return known;
         }
-        let mut groups: Map<String, Vec<Node>> = Map::default();
-        each_node(file.node(), &mut |node| {
-            if is_function_value(node)
-                && let Some(body) = node.body()
-            {
-                let path = path_or_module(&joined_path(body, raw_callable_part));
-                groups.entry(path).or_default().push(node);
-            }
-        });
-        let mut parts: Map<Node, String> = Map::default();
-        for group in groups.values().filter(|group| group.len() > 1) {
-            for (index, &node) in group.iter().enumerate() {
-                let part = raw_callable_part(node).unwrap_or_else(|| "<callback>".to_owned());
-                parts.insert(node, format!("{part}@{}", index + 1));
-            }
-        }
-        let parts: &'static Map<Node, String> = Box::leak(Box::new(parts));
+        let mut nodes = Vec::new();
+        each_node(file.node(), &mut |node| nodes.push(node));
+        let parts: &'static Map<Node, String> = Box::leak(Box::new(number_equal_callables(nodes)));
         self.facts.callable_parts.insert(file, parts);
         parts
     }
@@ -205,12 +222,7 @@ impl Cx<'_> {
             return known;
         }
         let disambiguated = self.disambiguated_parts(node.source_file());
-        let parts = joined_path(node, |current| {
-            disambiguated
-                .get(&current)
-                .cloned()
-                .or_else(|| raw_callable_part(current))
-        });
+        let parts = callable_path(node, disambiguated);
         let contract = signature_contract_path(node);
         let declared = (is_interface_declaration(node) || is_type_alias_declaration(node))
             .then(|| node.name().map(|name| name.txt().to_owned()))
