@@ -38,6 +38,8 @@ export class EventPublishTransportFailed extends TaggedError("EventPublishTransp
   readonly eventType: string;
   readonly topic: string;
   readonly message: string;
+  /** The request is stored and may still be published. The same delivery ID never makes a second one. */
+  readonly pending?: true;
 }> {}
 
 export class EventTopicOperationUnsupported extends TaggedError("EventTopicOperationUnsupported")<{

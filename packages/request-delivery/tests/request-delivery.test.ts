@@ -439,6 +439,59 @@ describe("durable request delivery", () => {
     await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
   });
 
+  test("tells a producer that a request is still pending, and publishes it once", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const delivery = coordinator({ store, blobStore: blobs, now: () => 100 });
+    let claims = 0;
+    let publishedCount = 0;
+    const raw = {
+      async acquireRequestPublicationClaim(requestDeliveryId: string) {
+        claims += 1;
+        if (claims === 1) return { status: "contended" };
+        return {
+          status: "acquired",
+          claim: { requestDeliveryId, token: crypto.randomUUID() },
+        };
+      },
+      async publishClaimedRequest() {
+        publishedCount += 1;
+        return { status: "published", receipt: { id: "100-0", cursor: "100-0" } };
+      },
+      async confirmRequestPublication() {
+        return "confirmed";
+      },
+    } as Partial<RawBus> as RawBus;
+    const transportBus = createLilacBus(raw);
+    const durableBus = createDurableCoreRequestBus({
+      transportBus,
+      coordinator: delivery,
+      publisher: createLilacBusRequestDeliveryPublisher(transportBus),
+    });
+    const { data } = envelope({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId: "request-pending",
+    });
+    const publish = () =>
+      durableBus.publish(lilacEventTypes.CmdRequestMessage, data, {
+        headers: {
+          request_id: "request-pending",
+          session_id: "session-1",
+          request_client: "discord",
+        },
+      });
+
+    const first = await publish();
+    expect(first.match({ ok: () => null, err: (error) => error })).toMatchObject({
+      _tag: "EventPublishTransportFailed",
+      pending: true,
+    });
+    expect(value(await publish())).toMatchObject({ id: "100-0" });
+    expect(publishedCount).toBe(1);
+    store.close();
+    await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
+  });
+
   test("publishes active cancel, steer, interrupt, and workflow controls with one request ID", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();

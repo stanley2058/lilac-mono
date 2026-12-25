@@ -4,14 +4,16 @@ import { rmSync } from "node:fs";
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { Panic } from "better-result";
+import { Panic, Result } from "better-result";
 import { z } from "zod";
 import {
   createLilacBus,
+  EventPublishTransportFailed,
   lilacEventTypes,
   outReqTopic,
   type DeliveryDisposition,
   type FetchOptions,
+  type LilacBus,
   type Message,
   type PublishOptions,
   type SubscriptionOptions,
@@ -1111,6 +1113,55 @@ describe("WorkflowEngine", () => {
         state: "blocked",
         terminalDetail: WORKFLOW_MANUAL_RECONCILIATION_DETAIL,
       });
+    } finally {
+      await engine.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
+  it("waits while the publication of an agent request is pending, and keeps its dispatch", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-pending-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const bus = createLilacBus(new CapturingRawBus());
+    createApprovedRun(store);
+    const attempts: { deliveryId: string; epoch: string | undefined }[] = [];
+    const publish: LilacBus["publish"] = async (type, data, options) => {
+      if (type !== lilacEventTypes.CmdRequestMessage) return await bus.publish(type, data, options);
+      const { requestDeliveryId } = z.object({ requestDeliveryId: z.string() }).parse(data);
+      const epoch = options?.headers?.["workflow_dispatch_epoch"];
+      attempts.push({ deliveryId: requestDeliveryId, epoch });
+      if (attempts.length > 1) return await bus.publish(type, data, options);
+      return Result.err(
+        new EventPublishTransportFailed({
+          cause: new Error("Another producer owns the claim"),
+          eventType: type,
+          topic: "cmd.request",
+          message: "Durable cmd.request publication outcome is ambiguous",
+          pending: true,
+        }),
+      );
+    };
+    const engine = new WorkflowEngine({
+      bus: { ...bus, publish },
+      store,
+      blobStore,
+      dataDir: dirname(dbPath),
+      subscriptionId: "pending-publication",
+      pollMs: 5,
+      loadSnapshot: async () => agentWorkflowSource(),
+      compileSource: compileTestWorkflow,
+    });
+    try {
+      await engine.start();
+      await waitFor(() => attempts.length === 2);
+      expect(attempts[1]).toEqual(attempts[0]!);
+      const operation = workflowStoreValue(store.listOperations("run-1"))[0];
+      expect(operation).toMatchObject({ state: "dispatched", attempt: 0 });
+      expect(store.getActiveWorkflowRequestDispatchEpoch(operation?.requestId ?? "")).toBe(
+        attempts[0]?.epoch ?? null,
+      );
+      expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("running");
     } finally {
       await engine.stop();
       await bus.close();

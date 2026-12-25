@@ -16,6 +16,8 @@ import {
   type EventDeliveryDoneError,
   type EventDeliveryStartFailed,
   type EventDeliveryStopFailed,
+  type EventPublishContractInvalid,
+  type EventPublishTransportFailed,
   type EventFetchContractInvalid,
   type EventFetchTransportFailed,
   type EventTopicOperationFailed,
@@ -147,6 +149,7 @@ type DurableAgentFallback = NonNullable<DurableResolvedModelRequest["fallbacks"]
 
 const TERMINAL_RECEIPT_WAIT_MS = 250;
 const IDLE_CANCEL_QUIESCENCE_WAIT_MS = 10_000;
+const UNAVAILABLE_RETRY_MS = 1_000;
 
 type ActiveRun = {
   controller: AbortController;
@@ -403,6 +406,13 @@ function failedAgentRequest(detail: string): AgentRequestResult {
   return { state: "failed", output: "", detail, usage: null };
 }
 
+type BusFailure = EventPublishContractInvalid | EventPublishTransportFailed;
+
+/** Whether the same operation can still succeed later. */
+function isUnavailable(error: BusFailure): boolean {
+  return error._tag === "EventPublishTransportFailed" && error.pending === true;
+}
+
 function isTerminalOperation(state: WorkflowOperationState): boolean {
   return ["succeeded", "failed", "cancelled", "timed_out"].includes(state);
 }
@@ -429,6 +439,7 @@ export class WorkflowEngine {
   private readonly active = new Map<string, ActiveRun>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private stopping = false;
+  private shutdown = new AbortController();
   private readonly waiters = new Set<() => void>();
   private leaseTimer: ReturnType<typeof setInterval> | null = null;
   private readonly ownedClaims = new Map<string, AbortController>();
@@ -498,6 +509,7 @@ export class WorkflowEngine {
 
   async start(): Promise<void> {
     this.stopping = false;
+    this.shutdown = new AbortController();
     this.lifecycleSubscription = requireWorkflowEngineSubscriptionStart(
       await this.startLifecycleSubscription(),
     );
@@ -614,6 +626,7 @@ export class WorkflowEngine {
 
   async stop(): Promise<void> {
     this.stopping = true;
+    this.shutdown.abort();
     if (this.leaseTimer) clearInterval(this.leaseTimer);
     this.leaseTimer = null;
     for (const controller of this.ownedClaims.values()) controller.abort("shutdown");
@@ -682,6 +695,33 @@ export class WorkflowEngine {
 
   private now(): number {
     return this.input.now?.() ?? Date.now();
+  }
+
+  /** Returns the last failure only when it is final, the engine stops, or `ended` holds. */
+  private async repeatWhileUnavailable<T, E extends BusFailure>(
+    operation: () => Promise<ResultType<T, E>>,
+    ended: () => boolean = () => false,
+  ): Promise<ResultType<T, E>> {
+    for (;;) {
+      const attempted = await operation();
+      const unavailable = attempted.match({ ok: () => false, err: isUnavailable });
+      if (!unavailable || this.stopping || ended()) return attempted;
+      await this.waitToRepeat();
+      if (this.stopping || ended()) return attempted;
+    }
+  }
+
+  private waitToRepeat(): Promise<void> {
+    const { signal } = this.shutdown;
+    return new Promise((resolve) => {
+      const finish = (): void => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, UNAVAILABLE_RETRY_MS);
+      signal.addEventListener("abort", finish, { once: true });
+    });
   }
 
   private requestTick(): Promise<void> {
@@ -2490,7 +2530,8 @@ export class WorkflowEngine {
               }
             } while (!settled);
           }
-          if (input.publishRequest && !settled) {
+          const ended = (): boolean => settled || input.signal.aborted;
+          if (input.publishRequest && !ended()) {
             await this.input.beforePromptPublication?.({
               requestId: input.requestId,
               runId: input.run.runId,
@@ -2525,50 +2566,53 @@ export class WorkflowEngine {
                 input.run.completionTarget.kind === "live_parent"
                   ? input.run.completionTarget
                   : null;
-              adaptEventPublishResultToHost(
-                await this.input.bus.publish(
-                  lilacEventTypes.CmdRequestMessage,
-                  {
-                    // Sent again after a crash, the request must stay the same delivery.
-                    requestDeliveryId: deriveRequestDeliveryId(
-                      "workflow-prompt",
-                      input.requestId,
-                      input.dispatchEpoch,
-                    ),
-                    queue: "prompt",
-                    messages: [{ role: "user", content: input.prompt }],
-                    ...(input.model ? { modelOverride: input.model } : {}),
-                    raw: {
-                      workflow: {
-                        runId: input.run.runId,
-                        operationId: input.operation.operationId,
-                        dispatchEpoch: input.dispatchEpoch,
-                      },
-                      subagent: {
-                        profile: input.profile,
-                        depth: liveParent?.depth ?? 1,
-                        ...(input.reasoning ? { reasoning: input.reasoning } : {}),
-                        ...(liveParent
-                          ? {
-                              parentRequestId: liveParent.parentRequestId,
-                              parentToolCallId: liveParent.parentToolCallId,
-                            }
-                          : {}),
+              const sent = await this.repeatWhileUnavailable(
+                () =>
+                  this.input.bus.publish(
+                    lilacEventTypes.CmdRequestMessage,
+                    {
+                      // Sent again after a crash, the request must stay the same delivery.
+                      requestDeliveryId: deriveRequestDeliveryId(
+                        "workflow-prompt",
+                        input.requestId,
+                        input.dispatchEpoch,
+                      ),
+                      queue: "prompt",
+                      messages: [{ role: "user", content: input.prompt }],
+                      ...(input.model ? { modelOverride: input.model } : {}),
+                      raw: {
+                        workflow: {
+                          runId: input.run.runId,
+                          operationId: input.operation.operationId,
+                          dispatchEpoch: input.dispatchEpoch,
+                        },
+                        subagent: {
+                          profile: input.profile,
+                          depth: liveParent?.depth ?? 1,
+                          ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+                          ...(liveParent
+                            ? {
+                                parentRequestId: liveParent.parentRequestId,
+                                parentToolCallId: liveParent.parentToolCallId,
+                              }
+                            : {}),
+                        },
                       },
                     },
-                  },
-                  {
-                    headers: {
-                      request_id: input.requestId,
-                      session_id: input.sessionId,
-                      request_client: "unknown",
-                      workflow_run_id: input.run.runId,
-                      workflow_operation_id: input.operation.operationId,
-                      workflow_dispatch_epoch: input.dispatchEpoch,
+                    {
+                      headers: {
+                        request_id: input.requestId,
+                        session_id: input.sessionId,
+                        request_client: "unknown",
+                        workflow_run_id: input.run.runId,
+                        workflow_operation_id: input.operation.operationId,
+                        workflow_dispatch_epoch: input.dispatchEpoch,
+                      },
                     },
-                  },
-                ),
+                  ),
+                ended,
               );
+              if (!ended()) adaptEventPublishResultToHost(sent);
             }
           }
           terminal ??= await Promise.race([
