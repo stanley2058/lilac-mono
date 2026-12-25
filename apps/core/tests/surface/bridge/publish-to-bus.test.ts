@@ -1,15 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Panic, Result } from "better-result";
 
-import {
-  createLilacBus,
-  lilacEventTypes,
-  type FetchOptions,
-  type Message,
-  type PublishOptions,
-  type RawBus,
-  type SubscriptionOptions,
-} from "@stanley2058/lilac-event-bus";
+import { createLilacBus, lilacEventTypes, type Message } from "@stanley2058/lilac-event-bus";
 
 import type {
   AdapterSubscription,
@@ -33,76 +25,9 @@ import type {
 import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
-import {
-  subscribeForTest,
-  type TestRawMessageHandler,
-  type TestRawSubscriptionHost,
-} from "../../../../../packages/event-bus/tests/helpers/result-raw-bus";
+import { createInMemoryDeliveryBus } from "../../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 
 const UUID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
-
-function createInMemoryRawBus(): RawBus & TestRawSubscriptionHost {
-  const topics = new Map<string, Array<Message<unknown>>>();
-  const subs = new Set<{
-    topic: string;
-    handler: TestRawMessageHandler;
-  }>();
-
-  return {
-    subscribe: subscribeForTest,
-    publish: async <TData>(msg: Omit<Message<TData>, "id" | "ts">, opts: PublishOptions) => {
-      const id = `${Date.now()}-${Math.random()}`;
-      const stored: Message<unknown> = {
-        topic: opts.topic,
-        id,
-        type: opts.type,
-        ts: Date.now(),
-        key: opts.key,
-        headers: opts.headers,
-        data: msg.data,
-      };
-
-      const list = topics.get(opts.topic) ?? [];
-      list.push(stored);
-      topics.set(opts.topic, list);
-
-      for (const sub of subs) {
-        if (sub.topic !== opts.topic) continue;
-        await sub.handler(stored, id);
-      }
-
-      return { id, cursor: id };
-    },
-
-    openTestSubscription: async (
-      topic: string,
-      _opts: SubscriptionOptions,
-      handler: TestRawMessageHandler,
-    ) => {
-      const entry = { topic, handler };
-      subs.add(entry);
-
-      return {
-        stop: async () => {
-          subs.delete(entry);
-        },
-      };
-    },
-
-    fetch: async (topic: string, _opts: FetchOptions) => {
-      const existing = topics.get(topic) ?? [];
-      return {
-        messages: existing.map((m) => ({
-          msg: m,
-          cursor: m.id,
-        })),
-        next: existing.length > 0 ? existing[existing.length - 1]!.id : undefined,
-      };
-    },
-
-    close: async () => {},
-  };
-}
 
 class FakeAdapter extends SurfaceAdapterTestBase {
   private readonly handlers = new Set<AdapterEventHandler>();
@@ -209,7 +134,7 @@ describe("bridgeAdapterToBus cancel mapping", () => {
   ] as const)(
     "rejects a descriptor-mismatched adapter event before bus publication: %s",
     async (_, platform) => {
-      const bus = createLilacBus(createInMemoryRawBus());
+      const bus = createLilacBus(createInMemoryDeliveryBus());
       const adapter = new FakeAdapter();
       const published: Array<Message<unknown>> = [];
       const evtSubResult = await bus.subscribeTopic(
@@ -256,7 +181,7 @@ describe("bridgeAdapterToBus cancel mapping", () => {
   );
 
   it("publishes deletion events when transcript unlinking fails", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
+    const bus = createLilacBus(createInMemoryDeliveryBus());
     const adapter = new FakeAdapter();
     const unlinked: Array<{ platform: string; channelId: string; messageId: string }> = [];
     const transcriptStore: TranscriptStore = {
@@ -310,7 +235,7 @@ describe("bridgeAdapterToBus cancel mapping", () => {
   });
 
   it("maps adapter message and reaction events to Lilac bus events", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
+    const bus = createLilacBus(createInMemoryDeliveryBus());
     const adapter = new FakeAdapter();
 
     await bridgeAdapterToBus({
@@ -440,7 +365,7 @@ describe("bridgeAdapterToBus cancel mapping", () => {
   });
 
   it("defaults active-only cancellation metadata to button", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
+    const bus = createLilacBus(createInMemoryDeliveryBus());
     const adapter = new FakeAdapter();
 
     await bridgeAdapterToBus({
@@ -495,7 +420,7 @@ describe("bridgeAdapterToBus cancel mapping", () => {
   });
 
   it("defaults queue-capable cancellation metadata to context menu", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
+    const bus = createLilacBus(createInMemoryDeliveryBus());
     const adapter = new FakeAdapter();
 
     await bridgeAdapterToBus({
@@ -554,7 +479,7 @@ describe("bridgeAdapterToBus cancel mapping", () => {
   });
 
   it("adds surface metadata when publishing slash-command prompts", async () => {
-    const bus = createLilacBus(createInMemoryRawBus());
+    const bus = createLilacBus(createInMemoryDeliveryBus());
     const adapter = new FakeAdapter();
 
     await bridgeAdapterToBus({
