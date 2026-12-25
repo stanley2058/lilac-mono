@@ -1166,9 +1166,10 @@ export async function executeBash(
         cwdTarget.kind === "local" ? [path.resolve(env.dataDir, "secret")] : undefined,
     });
     if (blocked) {
+      const segment = redactSecrets(blocked.segment);
       logger.warn("bash blocked", {
         reason: blocked.reason,
-        segment: blocked.segment,
+        segment,
         requestId: context?.requestId,
         toolCallId,
       });
@@ -1188,7 +1189,7 @@ export async function executeBash(
           code: blocked.code,
           reason: blocked.reason,
           hint: blocked.hint,
-          segment: blocked.segment,
+          segment,
         },
       };
     }
@@ -1439,8 +1440,8 @@ export async function executeBash(
           signal: DEFAULT_KILL_SIGNAL,
           exitCode,
           durationMs,
-          stdoutBytes: stdout.length,
-          stderrBytes: stderr.length,
+          stdoutBytes: originalStdoutBytes,
+          stderrBytes: originalStderrBytes,
           requestId: context?.requestId,
           toolCallId,
         });
@@ -1471,8 +1472,8 @@ export async function executeBash(
           signal: DEFAULT_KILL_SIGNAL,
           exitCode,
           durationMs,
-          stdoutBytes: stdout.length,
-          stderrBytes: stderr.length,
+          stdoutBytes: originalStdoutBytes,
+          stderrBytes: originalStderrBytes,
           requestId: context?.requestId,
           toolCallId,
         });
@@ -1499,8 +1500,8 @@ export async function executeBash(
           signal: DEFAULT_KILL_SIGNAL,
           exitCode,
           durationMs,
-          stdoutBytes: stdout.length,
-          stderrBytes: stderr.length,
+          stdoutBytes: originalStdoutBytes,
+          stderrBytes: originalStderrBytes,
           requestId: context?.requestId,
           toolCallId,
         });
@@ -1528,8 +1529,8 @@ export async function executeBash(
           durationMs,
           stdoutChars: stdout.length,
           stderrChars: stderr.length,
-          stdoutTotalChars: stdout.length,
-          stderrTotalChars: stderr.length,
+          stdoutBytes: originalStdoutBytes,
+          stderrBytes: originalStderrBytes,
           stdoutCapped: execResult.capped.stdout,
           stderrCapped: execResult.capped.stderr,
           artifactUri,
@@ -1543,8 +1544,8 @@ export async function executeBash(
         logBashInfo("bash done", {
           exitCode,
           durationMs,
-          stdoutBytes: stdout.length,
-          stderrBytes: stderr.length,
+          stdoutBytes: originalStdoutBytes,
+          stderrBytes: originalStderrBytes,
           requestId: context?.requestId,
           toolCallId,
         });
@@ -1552,8 +1553,8 @@ export async function executeBash(
         logBashWarn("bash done (non-zero exit)", {
           exitCode,
           durationMs,
-          stdoutBytes: stdout.length,
-          stderrBytes: stderr.length,
+          stdoutBytes: originalStdoutBytes,
+          stderrBytes: originalStderrBytes,
           requestId: context?.requestId,
           toolCallId,
         });
@@ -1718,8 +1719,8 @@ export async function executeBash(
         signal: child.signalCode ?? DEFAULT_KILL_SIGNAL,
         exitCode,
         durationMs,
-        stdoutBytes: stdout.length,
-        stderrBytes: stderr.length,
+        stdoutBytes: originalStdoutBytes,
+        stderrBytes: originalStderrBytes,
         requestId: context?.requestId,
         toolCallId,
       });
@@ -1746,8 +1747,8 @@ export async function executeBash(
         signal: child.signalCode ?? DEFAULT_KILL_SIGNAL,
         exitCode,
         durationMs,
-        stdoutBytes: stdout.length,
-        stderrBytes: stderr.length,
+        stdoutBytes: originalStdoutBytes,
+        stderrBytes: originalStderrBytes,
         requestId: context?.requestId,
         toolCallId,
       });
@@ -1863,8 +1864,8 @@ export async function executeBash(
       logBashInfo("bash done", {
         exitCode,
         durationMs,
-        stdoutBytes: stdout.length,
-        stderrBytes: stderr.length,
+        stdoutBytes: originalStdoutBytes,
+        stderrBytes: originalStderrBytes,
         requestId: context?.requestId,
         toolCallId,
       });
@@ -1872,8 +1873,8 @@ export async function executeBash(
       logBashWarn("bash done (non-zero exit)", {
         exitCode,
         durationMs,
-        stdoutBytes: stdout.length,
-        stderrBytes: stderr.length,
+        stdoutBytes: originalStdoutBytes,
+        stderrBytes: originalStderrBytes,
         requestId: context?.requestId,
         toolCallId,
       });

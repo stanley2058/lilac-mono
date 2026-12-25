@@ -1,4 +1,5 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import { Logger } from "@stanley2058/simple-module-logger";
 import { analyzeBashCommand } from "@stanley2058/lilac-bash-safety";
 import { serverToolExitCode, type ServerToolFailure } from "@stanley2058/lilac-plugin-runtime";
 import {
@@ -101,6 +102,35 @@ describe("executeBash", () => {
 
     expect(res.exitCode).toBe(0);
     expect(res.stdout).toBe("original-preserved");
+  });
+
+  it("redacts a blocked command in the log and the result", async () => {
+    const token = `ghp_${"a".repeat(36)}`;
+    const warn = spyOn(Logger.prototype, "warn");
+    try {
+      const blocked = await executeBash({ command: `GH_TOKEN=${token} rm -rf /` });
+      expect(blocked.executionError).toMatchObject({
+        type: "blocked",
+        segment: "GH_TOKEN=<redacted> rm -rf /",
+      });
+      expect(JSON.stringify(blocked)).not.toContain(token);
+      const logged = warn.mock.calls.filter(([message]) => message === "bash blocked");
+      expect(logged).toHaveLength(1);
+      expect(JSON.stringify(logged)).not.toContain(token);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("logs the size of the whole output in bytes", async () => {
+    const info = spyOn(Logger.prototype, "info");
+    try {
+      await executeBash({ command: "printf '日本語'; head -c 100000 /dev/zero | tr '\\0' x >&2" });
+      const done = info.mock.calls.find(([message]) => message === "bash done");
+      expect(done?.[1]).toMatchObject({ stdoutBytes: 9, stderrBytes: 100_000 });
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it("blocks direct static access to MCP credentials in DATA_DIR/secret", async () => {
