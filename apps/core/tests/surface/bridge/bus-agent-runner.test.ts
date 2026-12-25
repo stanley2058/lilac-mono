@@ -24,45 +24,53 @@ import {
   RetryBackoffAborted,
 } from "@stanley2058/lilac-agent";
 import {
-  applyCompleteLevel1Tools,
   assertWorkflowDispatchPolicy,
-  BusAgentRunnerIntakeFailed,
-  BusAgentRunnerRequestHeadersInvalid,
-  BusAgentRunnerQueueAttemptRouteInvalid,
-  busAgentRunnerDeliveryDisposition,
   buildCustomCommandFailureFinalText,
   customCommandExecutionErrorText,
-  completeLevel1ToolMapping,
-  degradeCorePrimaryLineageForMutation,
   formatBusAgentRunnerDrainFailureForLog,
-  formatClaudeLifecycleLogFields,
   formatAutoCompactionToolDisplay,
   buildDeferredSubagentResultMessages,
   planDeferredSubagentBoundary,
   persistHeartbeatSurfaceHandoffs,
-  corePrimaryLineageHasCompactionCheckpoint,
   isActiveRuntimeModelCompatible,
   refreshSelectedLevel1Tools,
   resolveAgentRunModel,
   resolveAgentRunModelFallbacks,
-  selectNextNativeModelFallback,
   shouldQueueIncompatibleActiveRuntimeModel,
   shouldLogLevel1ToolCompletionAtInfo,
-  shouldUsePersistentCoreClaudeRuntime,
-  startBusAgentRunnerTerminalCleanup,
   selectPersistedTranscriptMessages,
   selectedLevel1ToolNames,
   resolveCompactionCheckpointMeta,
-  resolveCorePrimaryTranscriptProviderState,
   resolveCoreStableNamedContinuation,
-  resolveModelViewMediaTarget,
-  resolveStoredResourceProviderTarget,
   projectTranscriptMessagesForPersistence,
   toIdleRetryDecision,
   WORKFLOW_REQUEST_CLAIM_HEARTBEAT_MS,
-  validateCorePrimaryLineageAtRunnerIntake,
-  type BusAgentRunnerTerminalCleanup,
 } from "../../../src/surface/bridge/bus-agent-runner";
+import {
+  applyCompleteLevel1Tools,
+  completeLevel1ToolMapping,
+  formatClaudeLifecycleLogFields,
+  shouldUsePersistentCoreClaudeRuntime,
+} from "../../../src/agent/claude-composition";
+import {
+  BusAgentRunnerIntakeFailed,
+  BusAgentRunnerRequestHeadersInvalid,
+  BusAgentRunnerQueueAttemptRouteInvalid,
+  busAgentRunnerDeliveryDisposition,
+  startBusAgentRunnerTerminalCleanup,
+  type BusAgentRunnerTerminalCleanup,
+} from "../../../src/surface/bridge/bus-agent-runner/errors";
+import {
+  degradeCorePrimaryLineageForMutation,
+  corePrimaryLineageHasCompactionCheckpoint,
+  resolveCorePrimaryTranscriptProviderState,
+  validateCorePrimaryLineageAtRunnerIntake,
+} from "../../../src/surface/bridge/bus-agent-runner/lineage";
+import {
+  selectNextNativeModelFallback,
+  resolveModelViewMediaTarget,
+  resolveStoredResourceProviderTarget,
+} from "../../../src/agent/agent-composition";
 import {
   CustomCommandExecuteMissingError,
   CustomCommandExecuteRejectedError,
@@ -1394,7 +1402,6 @@ describe("selectPersistedTranscriptMessages", () => {
     for (const completedCompactionCount of [1, 3]) {
       expect(
         resolveCompactionCheckpointMeta({
-          runSucceeded: true,
           isPrimary: true,
           isCancelled: false,
           shouldSkipSurfaceReply: false,
@@ -1404,15 +1411,13 @@ describe("selectPersistedTranscriptMessages", () => {
     }
   });
 
-  it("does not mark failed, cancelled, skipped, uncompacted, or non-primary runs", () => {
+  it("does not mark cancelled, skipped, uncompacted, or non-primary runs", () => {
     const base = {
-      runSucceeded: true,
       isPrimary: true,
       isCancelled: false,
       shouldSkipSurfaceReply: false,
       completedCompactionCount: 1,
     };
-    expect(resolveCompactionCheckpointMeta({ ...base, runSucceeded: false })).toBeUndefined();
     expect(resolveCompactionCheckpointMeta({ ...base, isCancelled: true })).toBeUndefined();
     expect(
       resolveCompactionCheckpointMeta({

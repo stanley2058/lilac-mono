@@ -8,7 +8,6 @@ import {
   withStableAnthropicUpstreamOrder,
   type AnthropicFallbackBlobStore,
 } from "./anthropic-fallback-media";
-import type { InferOk, InferErr } from "better-result";
 import type { ModelMessage, ToolSet } from "ai";
 import type {
   AiSdkPiAgentOptions,
@@ -155,15 +154,8 @@ export function createCoreAgentAdapter(
       },
     };
   }
-  const resolvedConnection = resolveOpenAIResponsesConnectionOptions(settings);
-  const connection = resolvedConnection.match<
-    | { kind: "ready"; value: InferOk<typeof resolvedConnection> }
-    | { kind: "invalid"; error: InferErr<typeof resolvedConnection> }
-  >({
-    ok: (value) => ({ kind: "ready" as const, value }),
-    err: (error) => ({ kind: "invalid" as const, error }),
-  });
-  if (connection.kind === "invalid") return signalCompositionHost(connection.error);
+  const connection = resolveOpenAIResponsesConnectionOptions(settings);
+  if (connection.isErr()) return signalCompositionHost(connection.error);
   return new OpenAIResponsesAgentAdapter({
     model: resolved.modelId,
     transport: settings.responsesTransport,
@@ -355,15 +347,8 @@ export function createCoreAgentComposition(input: {
         reasoning: agent.state.reasoning,
         abortSignal,
       });
-      const result = compacted.match<
-        | { kind: "ready"; value: InferOk<typeof compacted> }
-        | { kind: "failed"; error: InferErr<typeof compacted> }
-      >({
-        ok: (value) => ({ kind: "ready" as const, value }),
-        err: (error) => ({ kind: "failed" as const, error }),
-      });
-      if (result.kind === "failed") return signalCompositionHost(result.error);
-      return result.value;
+      if (compacted.isErr()) return signalCompositionHost(compacted.error);
+      return compacted.value;
     },
     serverCompactionEnabled: () => {
       const key = configuredReplayKey();

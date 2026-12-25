@@ -810,7 +810,6 @@ export class ProductionPathDiscordAdapter extends SurfaceAdapterTestBase {
         finished.resolve(undefined);
         return Result.ok(undefined);
       },
-      getFinalTextMode: () => "continuation",
     });
   }
 

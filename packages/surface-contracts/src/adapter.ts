@@ -187,7 +187,6 @@ export type SurfaceOutputResult = {
   last: MsgRef;
 };
 
-export type SurfaceFinalTextMode = "continuation" | "full";
 export type SurfaceOutputPartDisposition = "visible" | "terminal" | "ignored";
 
 export type SurfaceReplyChainPlanOptions = {
@@ -202,11 +201,6 @@ export interface SurfaceOutputStream {
   push(part: SurfaceOutputPart): Promise<SurfaceOperationResult<SurfaceOutputPartDisposition>>;
   finish(): Promise<SurfaceOperationResult<SurfaceOutputResult>>;
   abort(reason?: string): Promise<SurfaceOperationResult<void>>;
-  /**
-   * - continuation: treat finalText as current-lane continuation after reanchor
-   * - full: treat finalText as complete reply text for the lane
-   */
-  getFinalTextMode?(): SurfaceFinalTextMode;
 }
 
 export type StartOutputOpts = {

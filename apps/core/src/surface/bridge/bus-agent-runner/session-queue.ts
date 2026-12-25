@@ -6,7 +6,6 @@ import { type ModelMessage, type ToolSet } from "ai";
 import type { DurableResolvedModelRequest, ModelReasoningEffort } from "@stanley2058/lilac-utils";
 import {
   type AdapterPlatform,
-  type RequestOrigin,
   type RequestQueueMode,
   type RequestRunPolicy,
   type StoredMessageV1,
@@ -21,7 +20,11 @@ import type { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workf
 import { type RequestMessageCacheOwner } from "../../../tool-server/request-message-cache";
 import { isHeartbeatSessionId } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { type StoredMessageIdentityProjectionV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
-import type { RequestDeliveryTerminalOutcome } from "@stanley2058/lilac-request-delivery";
+import type {
+  AcceptedRequestDelivery,
+  CoreAcceptedRequestWork,
+  RequestDeliveryTerminalOutcome,
+} from "@stanley2058/lilac-request-delivery";
 import {
   type AgentRunCheckpointV1,
   type AgentRunJournalHandle,
@@ -52,14 +55,12 @@ export type AgentRunnerRetainedRequestDelivery = {
 
 export type Enqueued = {
   nativeHistoryProviderState?: HistoryProviderState;
-  queueEntryId: string;
   requestDeliveryId?: string;
   requestId: string;
   sessionId: string;
   requestClient: AdapterPlatform;
   queue: RequestQueueMode;
   runPolicy: RequestRunPolicy;
-  origin?: RequestOrigin;
   messages: ModelMessage[];
   storedMessages: StoredMessageV1[];
   corePrimaryLineage?: RunCorePrimaryLineage;
@@ -101,10 +102,11 @@ export type QueueLifecycleAttempt = {
   readonly controlRequestId: string;
   readonly controlRequestClient: AdapterPlatform;
   readonly sessionId: string;
-  readonly kind: "queued-cancellation" | "buffered-absorption";
+  readonly kind: "queued-cancellation" | "transferred-cancellation" | "buffered-absorption";
   readonly detail: string;
   pendingGroups: QueueCancellationGroup[];
   controlApplied: boolean;
+  acceptedRecord?: AcceptedRequestDelivery<CoreAcceptedRequestWork>;
 };
 
 export async function settlesBefore(
@@ -251,11 +253,6 @@ export type SessionQueue = {
     sessionId: string;
     requestClient: AdapterPlatform;
     runProfile: AgentRunProfile;
-    queue: RequestQueueMode;
-    runPolicy: RequestRunPolicy;
-    origin?: RequestOrigin;
-    messages: ModelMessage[];
-    storedMessages: StoredMessageV1[];
     anthropicThinkingRepaired?: boolean;
     /** Set while the last model turn ended with a full answer and no other turn has started. */
     finishedReply: FinishedReply | undefined;
@@ -264,7 +261,6 @@ export type SessionQueue = {
     questionContinuation: QuestionContinuation;
     modelOverride?: string;
     currentTurnUserId?: string;
-    currentTurnMessageRef?: MsgRef;
     raw?: AgentRunnerRaw;
     resolvedModelSpec: string | null;
     resolvedReasoning: ModelReasoningEffort | undefined;

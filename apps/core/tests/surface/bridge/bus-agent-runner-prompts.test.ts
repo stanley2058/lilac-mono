@@ -5,15 +5,15 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { type CoreConfig } from "@stanley2058/lilac-utils";
 import { type ModelMessage } from "ai";
+import { buildPersistedHeartbeatMessages } from "../../../src/surface/bridge/bus-agent-runner";
 import {
   appendConfiguredAliasPromptBlock,
   appendAdditionalSessionMemoBlock,
   buildGeneratedMessageOverlay,
   buildHeartbeatOverlayForRequest,
-  buildPersistedHeartbeatMessages,
   buildSurfaceMetadataOverlay,
   resolveSessionAdditionalPrompts,
-} from "../../../src/surface/bridge/bus-agent-runner";
+} from "../../../src/surface/bridge/bus-agent-runner/prompt-overlays";
 import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
 

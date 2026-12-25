@@ -87,15 +87,6 @@ function attachmentFailureFromResource(error: ResourceAccessError): ServerToolFa
   }
 }
 
-function resultBranch<TValue>(
-  result: ResultType<TValue, ServerToolFailure>,
-): { readonly value: TValue } | { readonly failure: ServerToolFailure } {
-  return result.match<{ readonly value: TValue } | { readonly failure: ServerToolFailure }>({
-    ok: (value) => ({ value }),
-    err: (failure) => ({ failure }),
-  });
-}
-
 const DEFAULT_OUTBOUND_MAX_FILE_BYTES = 8 * 1024 * 1024;
 const DEFAULT_OUTBOUND_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 
@@ -171,9 +162,8 @@ async function readLocalOutboundAttachment(input: {
     inputPath: input.path,
     context: input.context,
   }).mapError((error) => attachmentFailure("denied", error.message));
-  const resolvedPathBranch = resultBranch(resolvedPathResult);
-  if ("failure" in resolvedPathBranch) return Result.err(resolvedPathBranch.failure);
-  const resolvedPath = resolvedPathBranch.value;
+  if (resolvedPathResult.isErr()) return Result.err(resolvedPathResult.error);
+  const resolvedPath = resolvedPathResult.value;
 
   const stat = (
     await Result.tryPromise({
@@ -183,9 +173,8 @@ async function readLocalOutboundAttachment(input: {
   ).mapError((failure) =>
     attachmentFailureFromUnknown(failure.cause, `Unable to read ${resolvedPath}`),
   );
-  const statBranch = resultBranch(stat);
-  if ("failure" in statBranch) return Result.err(statBranch.failure);
-  const file = statBranch.value;
+  if (stat.isErr()) return Result.err(stat.error);
+  const file = stat.value;
   if (!file.isFile()) {
     return Result.err(
       attachmentFailure(
@@ -230,9 +219,8 @@ async function readRetainedOutboundAttachment(input: {
       ...(input.signal ? { signal: input.signal } : {}),
     })
   ).mapError(attachmentFailureFromResource);
-  const openedBranch = resultBranch(opened);
-  if ("failure" in openedBranch) return Result.err(openedBranch.failure);
-  const read = openedBranch.value;
+  if (opened.isErr()) return Result.err(opened.error);
+  const read = opened.value;
 
   const consumed = (await consumeVerifiedResourceRead(read)).mapError(
     attachmentFailureFromResource,
@@ -375,20 +363,19 @@ export class Attachment implements ServerTool {
     signal: AbortSignal | undefined,
   ): Promise<ServerToolResult> {
     const headersResult = toHeaders(ctx);
-    const headersBranch = resultBranch(headersResult);
-    if ("failure" in headersBranch) return Result.err(headersBranch.failure);
-    const headers = headersBranch.value;
+    if (headersResult.isErr()) return Result.err(headersResult.error);
+    const headers = headersResult.value;
 
-    const loadedBranch = resultBranch(await this.loadFiles(input, ctx, signal));
-    if ("failure" in loadedBranch) return Result.err(loadedBranch.failure);
-    const files = loadedBranch.value;
+    const loadedResult = await this.loadFiles(input, ctx, signal);
+    if (loadedResult.isErr()) return Result.err(loadedResult.error);
+    const files = loadedResult.value;
 
     for (const file of files) {
       if (signal?.aborted) {
         return Result.err(attachmentFailure("cancelled", "The operation was aborted"));
       }
-      const publishedBranch = resultBranch(await this.publishFile(file, ctx, headers));
-      if ("failure" in publishedBranch) return Result.err(publishedBranch.failure);
+      const publishedFile = await this.publishFile(file, ctx, headers);
+      if (publishedFile.isErr()) return Result.err(publishedFile.error);
     }
 
     return Result.ok({
@@ -428,9 +415,8 @@ export class Attachment implements ServerTool {
           : this.params.resourceAccess,
         transientAccess,
       });
-      const loadedBranch = resultBranch(loaded);
-      if ("failure" in loadedBranch) return Result.err(loadedBranch.failure);
-      const source = loadedBranch.value;
+      if (loaded.isErr()) return Result.err(loaded.error);
+      const source = loaded.value;
 
       totalBytes += source.bytes.byteLength;
       if (totalBytes > DEFAULT_OUTBOUND_MAX_TOTAL_BYTES) {
@@ -474,8 +460,7 @@ export class Attachment implements ServerTool {
         mediaType: mimeType,
         bytes,
       });
-      const deliveredBranch = resultBranch(delivered);
-      if ("failure" in deliveredBranch) return Result.err(deliveredBranch.failure);
+      if (delivered.isErr()) return Result.err(delivered.error);
       return Result.ok(undefined);
     }
 
@@ -488,9 +473,8 @@ export class Attachment implements ServerTool {
     ).mapError((error) =>
       attachmentFailure("unavailable", `Failed to reserve attachment output: ${error.message}`),
     );
-    const uploadBranch = resultBranch(uploadResult);
-    if ("failure" in uploadBranch) return Result.err(uploadBranch.failure);
-    const upload = uploadBranch.value;
+    if (uploadResult.isErr()) return Result.err(uploadResult.error);
+    const upload = uploadResult.value;
 
     const registered = (
       await this.params.outputLifecycle.registerOutputHandle({
@@ -501,11 +485,10 @@ export class Attachment implements ServerTool {
         filename,
       })
     ).mapError((error) => attachmentFailure("unavailable", error.message));
-    const registeredBranch = resultBranch(registered);
-    if ("failure" in registeredBranch) {
+    if (registered.isErr()) {
       const deleted = await this.params.blobStore.delete(upload.handle);
       deleted.match({ ok: () => undefined, err: () => undefined });
-      return Result.err(registeredBranch.failure);
+      return Result.err(registered.error);
     }
 
     const published = (
@@ -515,8 +498,7 @@ export class Attachment implements ServerTool {
         { headers },
       )
     ).mapError((error) => attachmentFailure("unavailable", error.message));
-    const publishedBranch = resultBranch(published);
-    if ("failure" in publishedBranch) return Result.err(publishedBranch.failure);
+    if (published.isErr()) return Result.err(published.error);
 
     return Result.ok(undefined);
   }

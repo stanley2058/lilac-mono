@@ -85,34 +85,16 @@ export class WorkflowTriggerScheduler {
     const completion = Promise.withResolvers<void>();
     this.tickPromise = completion.promise;
     this.running = true;
-    {
-      const attempt = await Result.tryPromise({
-        try: async () => {
-          const [settled] = await Promise.allSettled([this.tickOnce()]);
-          if (settled.status === "rejected") {
-            if (isPanic(settled.reason)) preserveToolPanic(settled.reason);
-            const error =
-              settled.reason instanceof Error
-                ? settled.reason
-                : new Error("Opaque workflow trigger reconciliation failure");
-            this.logger.error(
-              "Workflow trigger reconciliation failed",
-              formatWorkflowErrorForLog(error),
-            );
-          }
-        },
-        catch: captureError,
-      });
-      const cleanupAttempt = Result.try({
-        try: () => {
-          this.running = false;
-          this.tickPromise = null;
-          completion.resolve();
-        },
-        catch: captureError,
-      });
-      if (cleanupAttempt.isErr()) throw cleanupAttempt.error.cause;
-      if (attempt.isErr()) throw attempt.error.cause;
+    const attempt = await Result.tryPromise({
+      try: () => this.tickOnce(),
+      catch: (cause) => captureError(cause, "Opaque workflow trigger reconciliation failure"),
+    });
+    this.running = false;
+    this.tickPromise = null;
+    completion.resolve();
+    if (attempt.isErr()) {
+      const error = preserveToolPanic(attempt.error.cause);
+      this.logger.error("Workflow trigger reconciliation failed", formatWorkflowErrorForLog(error));
     }
   }
 

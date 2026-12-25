@@ -152,7 +152,6 @@ import {
 import type { AuthenticatedSurfaceOrigin } from "@stanley2058/lilac-surface-contracts/types";
 import {
   SqliteAgentRunJournal,
-  type AgentRunJournalSqliteFailure,
   type AgentRunRecoveryHead,
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { StoredSchemaTooOld } from "@stanley2058/lilac-utils/sqlite";
@@ -246,42 +245,6 @@ import {
   DiscordContextReportFailed,
   type DiscordContextReportProvider,
 } from "@stanley2058/lilac-surface-discord/discord-context-command";
-export {
-  type CoreRuntimeCleanupFailure,
-  type CoreRuntimeCleanupSupervisor,
-  createCoreRuntimeCleanupSupervisor,
-} from "./core-runtime-cleanup";
-export {
-  type CoreResidualDiscordRequestRouterDoneOutcome,
-  CoreResidualDiscordRequestRouterDoneRejected,
-  CoreResidualDiscordRequestRouterDoneTimedOut,
-  CoreResidualDiscordRequestRouterStopRejected,
-  retainCoreResidualDiscordRequestRouter,
-  settleCoreResidualDiscordRequestRouterDone,
-  stopCoreResidualDiscordRequestRouter,
-  superviseCoreResidualDiscordRequestRouterDone,
-  superviseCoreRouterDone,
-} from "./residual-discord-router";
-export {
-  CoreEventBusCleanupFailed,
-  CoreEventBusSetupAndCleanupFailed,
-  CoreEventBusSetupFailed,
-  type CoreEventBusSetupOutcome,
-  adaptCoreEventBusCleanupResultToHost,
-  captureCoreEventBusCleanup,
-  createCoreEventBusDeliveryOptions,
-  createCoreEventBusFatalReporter,
-  createCoreEventBusLogger,
-  setupCoreEventBusResources,
-} from "./core-event-bus";
-export {
-  type AgentRunAcceptedRecoveryDecision,
-  type AgentRunCheckpointBlobRecoveryDecision,
-  joinAgentRunRecoveryHeads,
-  recoverAgentRunCheckpointBlobReferences,
-  removeFullyReconciledAgentRunTerminalHeads,
-  selectAgentRunAcceptedRecovery,
-} from "./agent-run-recovery";
 
 export function resolveRequestCapabilityIdentity(input: {
   readonly requestClient: string;
@@ -544,15 +507,8 @@ export async function startCoreMcpServices(
       try: () => options.registry.init(),
       catch: (error) => ({ restoreError: () => error }),
     });
-    const outcome = initialized.match<
-      | { readonly kind: "success" }
-      | { readonly kind: "failure"; readonly restoreError: () => unknown }
-    >({
-      ok: () => ({ kind: "success" }),
-      err: ({ restoreError }) => ({ kind: "failure", restoreError }),
-    });
-    if (outcome.kind === "failure") {
-      const error = outcome.restoreError();
+    if (initialized.isErr()) {
+      const error = initialized.error.restoreError();
       options.logger.error("MCP registry background initialization failed", {
         path: options.configPath,
         error: errorMessage(error),
@@ -2168,15 +2124,8 @@ export async function createCoreRuntime(
                 ref,
                 remainingBytes,
               );
-              const decision = result.match<
-                | { kind: "value"; value: (typeof hydrated)[number] }
-                | { kind: "error"; error: ConversationThreadOperationFailed }
-              >({
-                ok: (value) => ({ kind: "value" as const, value }),
-                err: (error) => ({ kind: "error" as const, error }),
-              });
-              if (decision.kind === "error") return Result.err(decision.error);
-              hydrated.push(decision.value);
+              if (result.isErr()) return Result.err(result.error);
+              hydrated.push(result.value);
               return hydrateAt(index + 1);
             };
             const hydrateAt = async (
@@ -2665,42 +2614,14 @@ export async function createCoreRuntime(
           let loadedJournalHeads: readonly AgentRunRecoveryHead[] = [];
           if (agentRunJournal) {
             const loadedJournal = agentRunJournal.loadRecoveryHeads();
-            const loadDecision = loadedJournal.match<
-              | {
-                  readonly kind: "loaded";
-                  readonly heads: readonly AgentRunRecoveryHead[];
-                }
-              | {
-                  readonly kind: "reset";
-                  readonly error: AgentRunJournalSqliteFailure;
-                }
-            >({
-              ok: ({ heads, resets }) => {
-                for (const reset of resets) {
-                  logger.warn("Agent run journal progress reset", {
-                    scope: reset.scope,
-                    ...(reset.runId ? { requestDeliveryId: reset.runId } : {}),
-                    reason: reset.reason,
-                    errorTag: reset.errorName,
-                  });
-                }
-                return { kind: "loaded", heads };
-              },
-              err: (error) => ({ kind: "reset", error }),
-            });
-            if (loadDecision.kind === "loaded") {
-              loadedJournalHeads = loadDecision.heads;
-            } else {
+            if (loadedJournal.isErr()) {
               logger.warn("Agent run journal recovery reset for this boot", {
-                ...formatTaggedErrorForLog(loadDecision.error),
+                ...formatTaggedErrorForLog(loadedJournal.error),
               });
-              const resetFailure = agentRunJournal.resetAll().match({
-                ok: () => null,
-                err: (error) => error,
-              });
-              if (resetFailure) {
+              const journalReset = agentRunJournal.resetAll();
+              if (journalReset.isErr()) {
                 logger.warn("Agent run journal disabled after reset failure", {
-                  ...formatTaggedErrorForLog(resetFailure),
+                  ...formatTaggedErrorForLog(journalReset.error),
                 });
                 const disabledJournal = agentRunJournal;
                 Result.try({
@@ -2709,6 +2630,16 @@ export async function createCoreRuntime(
                 });
                 agentRunJournal = null;
               }
+            } else {
+              for (const reset of loadedJournal.value.resets) {
+                logger.warn("Agent run journal progress reset", {
+                  scope: reset.scope,
+                  ...(reset.runId ? { requestDeliveryId: reset.runId } : {}),
+                  reason: reset.reason,
+                  errorTag: reset.errorName,
+                });
+              }
+              loadedJournalHeads = loadedJournal.value.heads;
             }
           }
 

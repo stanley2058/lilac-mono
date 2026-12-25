@@ -13,11 +13,9 @@ import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import { requireDescriptorBoundAdapterEvent } from "@stanley2058/lilac-surface-contracts/produced-ref-guard";
 import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contracts/types";
 import {
-  toBusEvtAdapterMessageCreated,
+  toBusEvtAdapterMessage,
   toBusEvtAdapterMessageDeleted,
-  toBusEvtAdapterMessageUpdated,
-  toBusEvtAdapterReactionAdded,
-  toBusEvtAdapterReactionRemoved,
+  toBusEvtAdapterReaction,
 } from "./adapter-event-projection";
 import { toBusDiscordCommandInvokedData } from "@stanley2058/lilac-surface-discord/discord-command-projection";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
@@ -31,7 +29,6 @@ export async function bridgeAdapterToBus(params: {
   eventSource: SurfaceAdapterEventSource;
   platform: RegisteredSurfacePlatform;
   bus: LilacBus;
-  subscriptionId: string;
   transcriptStore?: TranscriptStore;
 }) {
   const { eventSource, bus } = params;
@@ -87,7 +84,7 @@ export async function bridgeAdapterToBus(params: {
       case "adapter.message.created": {
         const published = await bus.publish(
           lilacEventTypes.EvtAdapterMessageCreated,
-          toBusEvtAdapterMessageCreated(evt),
+          toBusEvtAdapterMessage(evt),
         );
         finishPublish(published, {
           adapterEventType: evt.type,
@@ -104,7 +101,7 @@ export async function bridgeAdapterToBus(params: {
       case "adapter.message.updated": {
         const published = await bus.publish(
           lilacEventTypes.EvtAdapterMessageUpdated,
-          toBusEvtAdapterMessageUpdated(evt),
+          toBusEvtAdapterMessage(evt),
         );
         finishPublish(published, {
           adapterEventType: evt.type,
@@ -165,7 +162,7 @@ export async function bridgeAdapterToBus(params: {
                 platform: evt.messageRef.platform,
                 channelId: evt.messageRef.channelId,
                 messageId: evt.messageRef.messageId,
-                errorMessage: cause instanceof Error ? cause.message : "Unknown unlink failure",
+                errorMessage: cause.message,
               }),
             );
           }
@@ -189,7 +186,7 @@ export async function bridgeAdapterToBus(params: {
       case "adapter.reaction.added": {
         const published = await bus.publish(
           lilacEventTypes.EvtAdapterReactionAdded,
-          toBusEvtAdapterReactionAdded(evt),
+          toBusEvtAdapterReaction(evt),
         );
         finishPublish(published, {
           adapterEventType: evt.type,
@@ -206,7 +203,7 @@ export async function bridgeAdapterToBus(params: {
       case "adapter.reaction.removed": {
         const published = await bus.publish(
           lilacEventTypes.EvtAdapterReactionRemoved,
-          toBusEvtAdapterReactionRemoved(evt),
+          toBusEvtAdapterReaction(evt),
         );
         finishPublish(published, {
           adapterEventType: evt.type,

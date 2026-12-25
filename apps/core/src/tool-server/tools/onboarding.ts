@@ -412,14 +412,12 @@ function scheduleRestart(): { ok: true; scheduled: true } {
     const signalled = Result.try({
       try: () => process.kill(process.pid, "SIGTERM"),
       catch: captureError,
-    }).match<{ readonly kind: "success" } | { readonly kind: "failure"; readonly failure: Error }>({
-      ok: () => ({ kind: "success" }),
-      err: ({ cause }) => ({ kind: "failure", failure: cause }),
     });
-    if (signalled.kind === "success") return;
-    const cause = signalled.failure;
-    if (Panic.is(cause)) preserveToolPanic(cause);
-    process.exit(0);
+    if (signalled.isErr()) {
+      const { cause } = signalled.error;
+      if (Panic.is(cause)) preserveToolPanic(cause);
+      process.exit(0);
+    }
   }, 250);
   return { ok: true as const, scheduled: true as const };
 }
@@ -486,17 +484,12 @@ function resolveVcsPaths(dataDir: string): {
 
 async function ensureDir0700(p: string): Promise<void> {
   await fs.mkdir(p, { recursive: true });
-  const changed = (
-    await Result.tryPromise({
-      try: () => fs.chmod(p, 0o700),
-      catch: captureError,
-    })
-  ).match<{ readonly kind: "success" } | { readonly kind: "failure"; readonly failure: Error }>({
-    ok: () => ({ kind: "success" }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
+  const changed = await Result.tryPromise({
+    try: () => fs.chmod(p, 0o700),
+    catch: captureError,
   });
-  if (changed.kind === "failure" && Panic.is(changed.failure)) {
-    preserveToolPanic(changed.failure);
+  if (changed.isErr()) {
+    if (Panic.is(changed.error.cause)) preserveToolPanic(changed.error.cause);
   }
 }
 
@@ -883,17 +876,12 @@ export async function installGithubTarGzBinary(params: {
 }
 
 async function hasAnySkillMdUnder(dir: string): Promise<boolean> {
-  const accessed = (
-    await Result.tryPromise({
-      try: () => fs.access(dir),
-      catch: captureError,
-    })
-  ).match<{ readonly kind: "success" } | { readonly kind: "failure"; readonly failure: Error }>({
-    ok: () => ({ kind: "success" }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
+  const accessed = await Result.tryPromise({
+    try: () => fs.access(dir),
+    catch: captureError,
   });
-  if (accessed.kind === "failure") {
-    if (Panic.is(accessed.failure)) preserveToolPanic(accessed.failure);
+  if (accessed.isErr()) {
+    if (Panic.is(accessed.error.cause)) preserveToolPanic(accessed.error.cause);
     return false;
   }
   const glob = new Bun.Glob(path.join(dir, "**", "SKILL.md"));

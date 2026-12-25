@@ -230,7 +230,6 @@ describe("bridgeAdapterToBus cancel mapping", () => {
         eventSource: adapter,
         platform: "discord",
         bus,
-        subscriptionId: "test",
       });
 
       const emitted = adapter.emitAndWait({
@@ -294,7 +293,6 @@ describe("bridgeAdapterToBus cancel mapping", () => {
       eventSource: adapter,
       platform: "discord",
       bus,
-      subscriptionId: "test",
       transcriptStore,
     });
 
@@ -319,7 +317,6 @@ describe("bridgeAdapterToBus cancel mapping", () => {
       eventSource: adapter,
       platform: "discord",
       bus,
-      subscriptionId: "test",
     });
 
     const published: Array<Message<unknown>> = [];
@@ -450,7 +447,6 @@ describe("bridgeAdapterToBus cancel mapping", () => {
       eventSource: adapter,
       platform: "discord",
       bus,
-      subscriptionId: "test",
     });
 
     const published: Array<Message<unknown>> = [];
@@ -506,7 +502,6 @@ describe("bridgeAdapterToBus cancel mapping", () => {
       eventSource: adapter,
       platform: "discord",
       bus,
-      subscriptionId: "test",
     });
 
     const published: Array<Message<unknown>> = [];
@@ -566,7 +561,6 @@ describe("bridgeAdapterToBus cancel mapping", () => {
       eventSource: adapter,
       platform: "discord",
       bus,
-      subscriptionId: "test",
     });
 
     const published: Array<Message<unknown>> = [];

@@ -208,4 +208,25 @@ describe("buildTranscriptShapeSnapshot", () => {
     expect(oversizedSnapshot.roleTrace.endsWith(")...")).toBe(true);
     expect(oversizedSnapshot.roleTrace.startsWith("a(tc_1,")).toBe(true);
   });
+
+  it("reports Anthropic reasoning that has no signature and no redacted data", () => {
+    const reasoning = (providerOptions?: Record<string, Record<string, string>>): ModelMessage => ({
+      role: "assistant",
+      content: [{ type: "reasoning", text: "", providerOptions }],
+    });
+    const snapshot = buildTranscriptShapeSnapshot({
+      messages: [
+        reasoning(),
+        reasoning({ anthropic: { signature: "" } }),
+        reasoning({ anthropic: { signature: "signed" } }),
+        reasoning({ anthropic: { redactedData: "opaque" } }),
+      ],
+      target: { provider: "anthropic", profileFamily: "anthropic" },
+      hashExternalName: (_, raw) => raw,
+    });
+
+    expect(
+      snapshot.anomalies.filter((anomaly) => anomaly.startsWith("missing_anthropic_signature")),
+    ).toEqual(["missing_anthropic_signature:msg=0", "missing_anthropic_signature:msg=1"]);
+  });
 });

@@ -16,28 +16,36 @@ import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 
 import {
   captureCoreEventBusCleanup,
-  CoreResidualDiscordRequestRouterDoneTimedOut,
-  type CoreResidualDiscordRequestRouterDoneOutcome,
-  type CoreRuntimeCleanupFailure,
   createCoreEventBusDeliveryOptions,
   createCoreEventBusFatalReporter,
   createCoreEventBusLogger,
-  createCoreRuntimeCleanupSupervisor,
-  createCoreRuntimeFatalReporter,
-  joinAgentRunRecoveryHeads,
-  openCoreDurableStoresInStartupOrder,
-  recoverAgentRunCheckpointBlobReferences,
-  removeFullyReconciledAgentRunTerminalHeads,
-  resolveRequestCapabilityIdentity,
-  resolveCoreGracefulDrainDeadlineMs,
+} from "../../src/runtime/core-event-bus";
+import {
+  CoreResidualDiscordRequestRouterDoneTimedOut,
+  type CoreResidualDiscordRequestRouterDoneOutcome,
   retainCoreResidualDiscordRequestRouter,
-  scheduleCoreBlobStoreClose,
-  selectAgentRunAcceptedRecovery,
-  selectCoreRuntimeStopPass,
   settleCoreResidualDiscordRequestRouterDone,
   stopCoreResidualDiscordRequestRouter,
   superviseCoreRouterDone,
+} from "../../src/runtime/residual-discord-router";
+import {
+  type CoreRuntimeCleanupFailure,
+  createCoreRuntimeCleanupSupervisor,
+} from "../../src/runtime/core-runtime-cleanup";
+import {
+  createCoreRuntimeFatalReporter,
+  openCoreDurableStoresInStartupOrder,
+  resolveRequestCapabilityIdentity,
+  resolveCoreGracefulDrainDeadlineMs,
+  scheduleCoreBlobStoreClose,
+  selectCoreRuntimeStopPass,
 } from "../../src/runtime/create-core-runtime";
+import {
+  joinAgentRunRecoveryHeads,
+  recoverAgentRunCheckpointBlobReferences,
+  removeFullyReconciledAgentRunTerminalHeads,
+  selectAgentRunAcceptedRecovery,
+} from "../../src/runtime/agent-run-recovery";
 import {
   AgentRunJournalSqliteFailure,
   SqliteAgentRunJournal,

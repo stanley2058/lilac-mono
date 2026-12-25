@@ -1079,7 +1079,8 @@ function detectAnomalies(
       if (
         part.type === "reasoning" &&
         targetFamily === "anthropic" &&
-        part.hasSignature === false
+        part.hasSignature !== true &&
+        !part.providerOptions?.anthropic?.includes("redactedData")
       ) {
         push(`missing_anthropic_signature:msg=${i}`);
       }

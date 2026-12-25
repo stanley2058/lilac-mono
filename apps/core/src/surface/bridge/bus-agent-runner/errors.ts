@@ -55,8 +55,7 @@ export class BusAgentRunnerAuthenticationProjectionInvalid extends TaggedError(
     | AuthenticatedRequestProjectionInvalid
     | RequestMessageCacheAdmissionError
     | RequestIdentitySourceMissing
-    | RequestIdentityAliasTargetOccupied
-    | AuthenticatedRequestProjectionInvalid;
+    | RequestIdentityAliasTargetOccupied;
   readonly message: string;
 }> {}
 
@@ -115,6 +114,11 @@ export function signalBusAgentRunnerHostFailure(
   failure: Error | BusAgentRunnerOperationFailed,
 ): never {
   throw failure instanceof BusAgentRunnerOperationFailed ? failure.cause : failure;
+}
+
+export function unwrapOrSignalHostFailure<T, E extends Error>(result: ResultType<T, E>): T {
+  if (result.isErr()) return signalBusAgentRunnerHostFailure(result.error);
+  return result.value;
 }
 
 export type BusAgentRunnerErrorProjection = {
@@ -198,12 +202,6 @@ export function busAgentRunnerDeliveryDisposition(
   }
 }
 
-export async function rethrowBusAgentRunnerCleanupDefect(
-  cleanup: () => void | Promise<void>,
-): Promise<void> {
-  await cleanup();
-}
-
 export type BusAgentRunnerTerminalCleanup = {
   readonly label:
     | "workflow-claim-timer-clear"
@@ -236,7 +234,7 @@ export function startBusAgentRunnerTerminalCleanup(
   cleanups: readonly BusAgentRunnerTerminalCleanup[],
 ): BusAgentRunnerTerminalCleanupBatch {
   const operations = cleanups.map((cleanup) => {
-    const operation = rethrowBusAgentRunnerCleanupDefect(cleanup.run);
+    const operation = (async () => cleanup.run())();
     return { label: cleanup.label, operation };
   });
   const completion = Promise.allSettled(operations.map(({ operation }) => operation)).then(

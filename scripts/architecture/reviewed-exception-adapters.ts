@@ -287,19 +287,6 @@ export const CORE_REVIEWED_EXCEPTION_ADAPTERS: readonly ExceptionAdapter[] = [
   },
   {
     identity: {
-      module: "apps/core/src/surface/bridge/adapter-event-projection.ts",
-      exportName: "signalAdapterEventPlatformMismatch",
-    },
-    category: "defect-supervisor",
-    externalApi: {
-      package: "better-result",
-      exportName: "Panic",
-    },
-    direction: "signal-host",
-    reason: "Signals a hard invariant when a normalized adapter event contains mixed platforms.",
-  },
-  {
-    identity: {
       module: "packages/surface-contracts/src/produced-ref-guard.ts",
       exportName: "signalSurfaceAdapterContractViolation",
     },

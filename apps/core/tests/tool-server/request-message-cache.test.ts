@@ -12,7 +12,7 @@ import {
 import {
   BusAgentRunnerAuthenticationProjectionInvalid,
   busAgentRunnerDeliveryDisposition,
-} from "../../src/surface/bridge/bus-agent-runner";
+} from "../../src/surface/bridge/bus-agent-runner/errors";
 import {
   isAuthenticatedRequestProjectionSemanticallyValid,
   isPersistedRecoveryAuthenticatedRequestProjectionSemanticallyValid,

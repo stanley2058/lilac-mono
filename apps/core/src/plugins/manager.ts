@@ -166,22 +166,6 @@ export class Level1ToolsetAssemblyFailed extends TaggedError("Level1ToolsetAssem
   readonly message: string;
 }> {}
 
-function selectResultValue<T, E extends Error>(result: ResultType<T, E>): T {
-  const select = result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => adaptToolResultToHost(Result.err(error)),
-  });
-  return select();
-}
-
-function resultErrorOrNull<T, E>(result: ResultType<T, E>): E | null {
-  const select = result.match<() => E | null>({
-    ok: () => () => null,
-    err: (error) => () => error,
-  });
-  return select();
-}
-
 type CreatedCoreToolPluginManager = ReturnType<typeof createCoreToolPluginManager>;
 export type CoreToolPluginManager = Omit<
   CreatedCoreToolPluginManager,
@@ -253,9 +237,8 @@ export function createCoreToolPluginManager(params: {
     >
   > {
     const initialized = await manager.init();
-    const initializationError = resultErrorOrNull(initialized);
-    if (initializationError) {
-      return Result.err(pluginOperationFailure("init", initializationError));
+    if (initialized.isErr()) {
+      return Result.err(pluginOperationFailure("init", initialized.error));
     }
     const generation = manager.acquireGeneration();
     const mcpRun = params.runtime.mcpRegistry?.acquireRun?.(
@@ -364,11 +347,10 @@ export function createCoreToolPluginManager(params: {
         capability: capabilityForSpec(spec),
         context: runContext,
       });
-      const enabledError = resultErrorOrNull(enabled);
-      if (enabledError) {
-        return Result.err(pluginOperationFailure("level1.isEnabled", enabledError));
+      if (enabled.isErr()) {
+        return Result.err(pluginOperationFailure("level1.isEnabled", enabled.error));
       }
-      const enabledValue = selectResultValue(enabled);
+      const enabledValue = enabled.value;
       if (
         enabledValue &&
         isStructurallyAllowed(specName, contribution, buildParams, resolvedConfig)
@@ -533,11 +515,10 @@ export function createCoreToolPluginManager(params: {
         capability: capabilityForSpec(spec),
         context: buildContext,
       });
-      const executableError = resultErrorOrNull(executable);
-      if (executableError) {
-        return Result.err(pluginOperationFailure("level1.createTool", executableError));
+      if (executable.isErr()) {
+        return Result.err(pluginOperationFailure("level1.createTool", executable.error));
       }
-      const executableValue = selectResultValue(executable);
+      const executableValue = adaptToolResultToHost(executable);
       assignOpaqueTool(tools, specName, executableValue);
       assignOpaqueTool(directTools, specName, executableValue);
     }
@@ -558,17 +539,15 @@ export function createCoreToolPluginManager(params: {
         capability: capabilityForSpec(spec),
         context: buildContext,
       });
-      const executableError = resultErrorOrNull(executable);
-      if (executableError) {
-        return Result.err(pluginOperationFailure("level1.createTool", executableError));
+      if (executable.isErr()) {
+        return Result.err(pluginOperationFailure("level1.createTool", executable.error));
       }
-      const executableValue = selectResultValue(executable);
+      const executableValue = adaptToolResultToHost(executable);
       const metadata = decodeLevel1ExecutableMetadata(contribution.pluginId, executableValue);
-      const metadataError = resultErrorOrNull(metadata);
-      if (metadataError) {
-        return Result.err(pluginOperationFailure("level1.executableMetadata", metadataError));
+      if (metadata.isErr()) {
+        return Result.err(pluginOperationFailure("level1.executableMetadata", metadata.error));
       }
-      const metadataValue = selectResultValue(metadata);
+      const metadataValue = metadata.value;
       candidates.push({
         identity,
         ...(metadataValue.title === undefined ? {} : { title: metadataValue.title }),
@@ -605,16 +584,15 @@ export function createCoreToolPluginManager(params: {
       candidates,
       reservedNames: catalogReservedNames,
     });
-    const catalogError = resultErrorOrNull(catalogResult);
-    if (catalogError) {
+    if (catalogResult.isErr()) {
       return Result.err(
         new Level1ToolsetAssemblyFailed({
-          cause: catalogError,
-          message: catalogError.message,
+          cause: catalogResult.error,
+          message: catalogResult.error.message,
         }),
       );
     }
-    const catalog = selectResultValue(catalogResult);
+    const catalog = catalogResult.value;
     for (const entry of catalog.entries) {
       assignOpaqueTool(tools, entry.modelName, catalogCandidateExecutable(entry));
     }

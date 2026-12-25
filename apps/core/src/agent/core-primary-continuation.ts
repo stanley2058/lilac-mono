@@ -1,50 +1,33 @@
 import type { RunCorePrimaryLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
-import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { isDeepStrictEqual } from "node:util";
 
 import type { ModelMessage } from "ai";
 import {
-  hashCanonicalMessagesV1,
   isGeneratedMessage,
   prepareContextHandoff,
   type HistoryProviderState,
-  type PrepareModelCall,
 } from "@stanley2058/lilac-agent";
-import {
-  ClaudeAttemptRuntimeOwner,
-  ClaudeNativeSessionPreflightError,
-  type ClaudeNativeSessionStart,
-  type MaterializedClaudeCodeRun,
-} from "@stanley2058/lilac-claude-code-bridge";
 import type { CorePrimaryLineageV2, StoredMessageV1 } from "@stanley2058/lilac-event-bus";
-import { Result, type AnyTaggedError, type Result as ResultType } from "better-result";
-import { opaqueErrorMessage } from "@stanley2058/lilac-utils";
+import { Result, type Result as ResultType } from "better-result";
 
 import {
   computeCorePrimaryClaudeTerminalHead,
   type CoreClaudeAttemptMutationError,
-  type CorePrimaryClaudeSessionAttempt,
   type CorePrimaryClaudeSessionBinding,
-  type TranscriptSnapshot,
   type TranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
 import {
   projectStoredMessagesV1,
   type StoredMessageProjectionError,
 } from "@stanley2058/lilac-transcript/stored-message-materialization";
-import type { BridgeLogContext } from "@stanley2058/lilac-surface-contracts/bridge-log";
-
-const TEXT_REPLAY_TOOL_INPUT_CHARS = 20_000;
-const TEXT_REPLAY_TOOL_RESULT_CHARS = 40_000;
-
-function adaptContinuationResultToHost<T, E extends Error>(result: ResultType<T, E>): T {
-  return result.match<() => T>({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
-}
+import {
+  createClaudeContinuationRuntime,
+  TEXT_REPLAY_TOOL_INPUT_CHARS,
+  TEXT_REPLAY_TOOL_RESULT_CHARS,
+  type ClaudeContinuationInput,
+  type ClaudeContinuationRuntime,
+  type ClaudeContinuationTerminal,
+} from "./claude-continuation-runtime";
 
 type CorePrimaryContinuationStore = Required<
   Pick<
@@ -78,31 +61,12 @@ export type CorePrimaryPrefixSelection =
         | "canonical-alignment-mismatch";
     };
 
-export type CorePrimaryClaudeRuntime = {
-  readonly prepareModelCall: PrepareModelCall;
+export type CorePrimaryClaudeRuntime = ClaudeContinuationRuntime & {
   prepareFullBudgetView(
     canonicalMessages: readonly ModelMessage[],
     canonicalStartIndex?: number,
   ): ModelMessage[];
   prepareHistoryView(canonicalMessages: readonly ModelMessage[]): ModelMessage[];
-  inputEstimateFloor(input: {
-    readonly canonicalMessages: readonly ModelMessage[];
-    readonly overlay: readonly ModelMessage[];
-    readonly estimateMessagesTokens: (messages: readonly ModelMessage[]) => number;
-  }): number | null;
-  recordSuccessfulModelCall(canonicalMessages: readonly ModelMessage[]): Promise<void>;
-  retireForRetry(): Promise<void>;
-  retireForCanonicalReplacement(): Promise<void>;
-  finalize(input: {
-    readonly terminalTranscript: TranscriptSnapshot;
-    readonly canonicalMessages: readonly ModelMessage[];
-    readonly providerState: HistoryProviderState;
-    readonly isCancellationRequested: () => boolean;
-  }): Promise<boolean>;
-  markTerminalFailure(cancelled: boolean): void;
-  markUncertain(): void;
-  retireAtRunEnd(): Promise<void>;
-  currentRun(): MaterializedClaudeCodeRun | null;
 };
 
 export function supportsCorePrimaryContinuationStore(
@@ -325,602 +289,135 @@ function lineageFingerprint(lineage: CorePrimaryLineageV2 | undefined): string {
     : "complete:empty";
 }
 
-export function createCorePrimaryClaudeRuntime(input: {
-  readonly store: CorePrimaryContinuationStore;
-  readonly sessionId: string;
-  readonly requestId: string;
-  readonly providerId: string;
-  readonly modelSpecifier: string;
-  readonly reasoning: string;
-  readonly executionScopeHash: string;
-  readonly executionCwd: string;
-  readonly getLineage: () => RunCorePrimaryLineage | undefined;
-  readonly projectCanonicalStoredMessages?: (
-    messages: readonly ModelMessage[],
-  ) => ResultType<StoredMessageV1[], StoredMessageProjectionError>;
-  readonly materialize: (start: ClaudeNativeSessionStart) => Promise<MaterializedClaudeCodeRun>;
-  readonly onDiagnostic?: (event: string, detail: BridgeLogContext, error?: AnyTaggedError) => void;
-}): ResultType<CorePrimaryClaudeRuntime, CoreClaudeAttemptMutationError> {
-  const sourceBindingResult = input.store.getCorePrimaryClaudeSessionBinding({
+export function createCorePrimaryClaudeRuntime(
+  input: ClaudeContinuationInput & {
+    readonly store: CorePrimaryContinuationStore;
+    readonly getLineage: () => RunCorePrimaryLineage | undefined;
+    readonly projectCanonicalStoredMessages?: (
+      messages: readonly ModelMessage[],
+    ) => ResultType<StoredMessageV1[], StoredMessageProjectionError>;
+  },
+): ResultType<CorePrimaryClaudeRuntime, CoreClaudeAttemptMutationError> {
+  const { store } = input;
+  const requestClient = "discord";
+  const sourceBindingResult = store.getCorePrimaryClaudeSessionBinding({
     providerId: input.providerId,
-    requestClient: "discord",
+    requestClient,
     lilacSessionId: input.sessionId,
   });
-  return sourceBindingResult.match<
-    () => ResultType<CorePrimaryClaudeRuntime, CoreClaudeAttemptMutationError>
+  if (sourceBindingResult.isErr()) return Result.err(sourceBindingResult.error);
+  const sourceBinding = sourceBindingResult.value;
+  const projectCanonicalStoredMessages =
+    input.projectCanonicalStoredMessages ?? projectStoredMessagesV1;
+  const replaysHistory = (): boolean => {
+    const lineage = input.getLineage();
+    return shouldReplayCorePrimaryHistory({
+      lineage,
+      historicalEnd: lineage?.currentCanonicalStart ?? 0,
+      store,
+      targetFamily: "claude-code",
+    });
+  };
+
+  const { takeSelectedPayload, ...runtime } = createClaudeContinuationRuntime<
+    CorePrimaryClaudeSessionBinding,
+    ClaudeContinuationTerminal
   >({
-    err: (error) => () => Result.err(error),
-    ok: (sourceBinding) => () => {
-      let selectedPayload: {
-        readonly mode: "full" | "suffix";
-        readonly fresh: boolean;
-      } | null = null;
-      let currentAttempt: CorePrimaryClaudeSessionAttempt | null = null;
-      let currentAttemptLineageFingerprint: string | null = null;
-      const diagnostic = (event: string, detail: BridgeLogContext = {}, error?: AnyTaggedError) =>
-        input.onDiagnostic?.(
-          event,
-          {
-            requestId: input.requestId,
-            sessionId: input.sessionId,
-            requestClient: "discord",
-            providerId: input.providerId,
-            model: input.modelSpecifier,
-            reasoning: input.reasoning,
-            bindingHead: sourceBinding?.prefixDigest ?? null,
-            bindingRevision: sourceBinding?.revision ?? null,
-            ...detail,
-          },
-          error,
-        );
-
-      const projectCanonicalStoredMessages =
-        input.projectCanonicalStoredMessages ?? projectStoredMessagesV1;
-      const selectionFor = (
-        canonicalMessages: readonly ModelMessage[],
-      ): CorePrimaryPrefixSelection => {
-        const canonicalStoredMessages = projectCanonicalStoredMessages(canonicalMessages).match({
-          ok: (messages) => messages,
-          err: () => undefined,
-        });
-        return selectCorePrimaryClaudePrefix({
-          lineage: input.getLineage(),
-          canonicalMessages,
-          canonicalStoredMessages,
-          binding: sourceBinding,
-          executionScopeHash: input.executionScopeHash,
-          executionCwd: input.executionCwd,
-        });
-      };
-
-      const recordAttemptOutcome = (state: "failed" | "cancelled" | "uncertain"): void => {
-        const attempt = currentAttempt;
-        if (!attempt) return;
-        const recorded = input.store.recordCorePrimaryClaudeSessionAttemptOutcome({
-          providerId: input.providerId,
-          requestClient: "discord",
-          lilacSessionId: input.sessionId,
-          requestId: input.requestId,
-          attemptIndex: attempt.attemptIndex,
-          state,
-        });
-        const recordError = recorded.match({
-          ok: () => null,
-          err: (error) => error,
-        });
-        if (recordError) {
-          diagnostic("attempt-outcome-failed", { outcome: state }, recordError);
-          return;
-        }
-        diagnostic("attempt-outcome", {
-          outcome: state,
-          attemptIndex: attempt.attemptIndex,
-          candidateSessionId: attempt.candidateSessionId,
-          sourceSessionId: attempt.sourceSessionId,
-        });
-        currentAttempt = null;
-        currentAttemptLineageFingerprint = null;
-      };
-
-      const materializeAttempt = async (
-        attemptIndex: number,
-        binding: CorePrimaryClaudeSessionBinding | null,
-        canonicalEnd: number,
-      ) => {
-        const candidateSessionId = crypto.randomUUID();
-        const reserved = input.store.reserveCorePrimaryClaudeSessionAttempt({
-          providerId: input.providerId,
-          requestClient: "discord",
-          lilacSessionId: input.sessionId,
-          executionScopeHashVersion: 1,
-          executionScopeHash: input.executionScopeHash,
-          requestId: input.requestId,
-          attemptIndex,
-          candidateSessionId,
-          sourceSessionId: binding?.claudeSessionId ?? null,
-          expectedBindingRevision: sourceBinding?.revision ?? null,
-        });
-        const attempt = adaptContinuationResultToHost(reserved);
-        currentAttempt = attempt;
-        currentAttemptLineageFingerprint = lineageFingerprint(input.getLineage());
-        diagnostic("attempt-materialized", {
-          mode: binding ? "fork" : "fresh",
-          reason: binding ? "exact-binding" : "fresh-selection",
-          attemptIndex: attempt.attemptIndex,
-          candidateSessionId,
-          sourceSessionId: binding?.claudeSessionId ?? null,
-        });
-        {
-          const attempt = await Result.tryPromise({
-            try: async () => {
-              const run = await input.materialize(
-                binding
-                  ? {
-                      mode: "fork",
-                      baseSessionId: binding.claudeSessionId,
-                      sessionId: candidateSessionId,
-                      expectedSourceLastModified: binding.nativeLastModified,
-                    }
-                  : { mode: "fresh", sessionId: candidateSessionId },
-              );
-              return Result.ok({
-                run,
-                modelSpecifier: input.modelSpecifier,
-                initialPayload: binding
-                  ? ({ mode: "suffix", startIndex: canonicalEnd } as const)
-                  : ({ mode: "full" } as const),
-              });
-            },
-            catch: captureError,
-          });
-
-          if (attempt.isErr()) {
-            const error = attempt.error.cause;
-            recordAttemptOutcome("failed");
-            throw error;
-          }
-          return attempt.value;
-        }
-      };
-
-      const owner = new ClaudeAttemptRuntimeOwner<null>({
-        factoryInputs: null,
-        createCandidate: async ({ attemptIndex, prepareContext }) => {
-          const persistedAttemptIndex = attemptIndex * 2;
-          const selection = selectionFor(prepareContext.canonicalMessages);
-          const lineage = input.getLineage();
-          let mode: "fork" | "text-replay" | "fresh";
-          switch (selection.mode) {
-            case "fork":
-              mode = "fork";
-              break;
-            case "fresh":
-              mode = shouldReplayCorePrimaryHistory({
-                lineage,
-                historicalEnd: lineage?.currentCanonicalStart ?? 0,
-                store: input.store,
-                targetFamily: "claude-code",
-              })
-                ? "text-replay"
-                : "fresh";
-              break;
-            default: {
-              const _exhaustive: never = selection;
-              mode = _exhaustive;
-              break;
-            }
-          }
-          diagnostic("selection", {
-            mode,
-            ...(selection.mode === "fresh" ? { reason: selection.reason } : {}),
-            ...(selection.mode === "fork" ? { reason: "exact-binding" } : {}),
-          });
-          if (selection.mode === "fork" && sourceBinding) {
-            const attempt = await Result.tryPromise({
-              try: async () => {
-                const materialized = await materializeAttempt(
-                  persistedAttemptIndex,
-                  sourceBinding,
-                  selection.canonicalEnd,
-                );
-                return {
-                  status: "return",
-                  value: adaptContinuationResultToHost(materialized),
-                } as const;
-              },
-              catch: captureError,
-            });
-            if (attempt.isErr()) {
-              const error = attempt.error.cause;
-              if (!(error instanceof ClaudeNativeSessionPreflightError)) throw error;
-              diagnostic("native-source-invalid", {
-                issues: error.issues.map((issue) => issue.code).join(","),
-                mode: "fresh",
-                reason: "native-source-invalid",
-              });
-            } else if (attempt.value.status === "return") return attempt.value.value;
-          }
-          const materialized = await materializeAttempt(
-            persistedAttemptIndex + (selection.mode === "fork" ? 1 : 0),
-            null,
-            0,
-          );
-          return adaptContinuationResultToHost(materialized);
-        },
+    run: input,
+    requestClient,
+    sourceBinding,
+    bindingHead: sourceBinding?.prefixDigest ?? null,
+    store: {
+      reserve: (attempt) =>
+        store.reserveCorePrimaryClaudeSessionAttempt({ ...attempt, requestClient }),
+      recordOutcome: (outcome) =>
+        store.recordCorePrimaryClaudeSessionAttemptOutcome({ ...outcome, requestClient }),
+      getAttempt: (attempt) =>
+        store.getCorePrimaryClaudeSessionAttempt({ ...attempt, requestClient }),
+      promote: (attempt) =>
+        store.promoteCorePrimaryClaudeSessionBinding({ ...attempt, requestClient }),
+    },
+    select: (canonicalMessages) => {
+      const selection = selectCorePrimaryClaudePrefix({
+        lineage: input.getLineage(),
+        canonicalMessages,
+        canonicalStoredMessages:
+          projectCanonicalStoredMessages(canonicalMessages).unwrapOr(undefined),
+        binding: sourceBinding,
+        executionScopeHash: input.executionScopeHash,
+        executionCwd: input.executionCwd,
       });
-
-      const prepareModelCall: PrepareModelCall = async (context) => {
-        if (
-          currentAttempt &&
-          currentAttemptLineageFingerprint !== lineageFingerprint(input.getLineage())
-        ) {
-          recordAttemptOutcome("failed");
-          await owner.retireForCanonicalReplacement();
-        }
-        const cursor = owner.state.cursor;
-        if (
-          currentAttempt &&
-          cursor &&
-          hashCanonicalMessagesV1(context.canonicalMessages.slice(0, cursor.canonicalMessageCount))
-            .hash !== cursor.canonicalPrefixHash
-        ) {
-          recordAttemptOutcome("failed");
-        }
-        const prepared = await owner.prepare(context);
-        selectedPayload = {
-          mode: prepared.payload.mode,
-          fresh:
-            owner.currentCandidate?.run.nativeSession?.getObservation().sourceSessionId === null,
-        };
-        return prepared;
-      };
-
-      return Result.ok({
-        prepareModelCall,
-        prepareFullBudgetView: (canonicalMessages, canonicalStartIndex = 0) => {
-          const lineage = input.getLineage();
-          return prepareCorePrimaryHistoryView({
-            canonicalMessages,
-            lineage,
-            replayHistoricalPrefix: shouldReplayCorePrimaryHistory({
-              lineage,
-              historicalEnd: lineage?.currentCanonicalStart ?? 0,
-              store: input.store,
-              targetFamily: "claude-code",
-            }),
-            targetFamily: "claude-code",
-            modelSpecifier: input.modelSpecifier,
-            canonicalStartIndex,
-          });
-        },
-        prepareHistoryView: (canonicalMessages) => {
-          const selected = selectedPayload;
-          selectedPayload = null;
-          const lineage = input.getLineage();
-          const historicalEnd = lineage?.currentCanonicalStart ?? 0;
-          const replayHistoricalPrefix =
-            selected?.mode === "full" &&
-            selected.fresh &&
-            shouldReplayCorePrimaryHistory({
-              lineage,
-              historicalEnd,
-              store: input.store,
-              targetFamily: "claude-code",
-            });
-          return prepareCorePrimaryHistoryView({
-            canonicalMessages,
-            lineage,
-            replayHistoricalPrefix,
-            targetFamily: "claude-code",
-            modelSpecifier: input.modelSpecifier,
-          });
-        },
-        inputEstimateFloor: ({ canonicalMessages, overlay, estimateMessagesTokens }) => {
-          const cursor = owner.state.cursor;
-          const cursorMatches =
-            cursor !== null &&
-            cursor.canonicalMessageCount <= canonicalMessages.length &&
-            hashCanonicalMessagesV1(canonicalMessages.slice(0, cursor.canonicalMessageCount))
-              .hash === cursor.canonicalPrefixHash;
-          const selection = selectionFor(canonicalMessages);
-          const binding = selection.mode === "fork" ? sourceBinding : null;
-          const synchronizedMessageCount = cursorMatches
-            ? cursor.canonicalMessageCount
-            : binding?.canonicalMessageCount;
-          if (synchronizedMessageCount === undefined) return null;
-          const cursorIsBindingHead =
-            cursorMatches &&
-            binding !== null &&
-            cursor.canonicalMessageCount === binding.canonicalMessageCount;
-          let storedNativeContextTokens = binding?.nativeContextTokens;
-          if (cursorMatches && !cursorIsBindingHead) {
-            storedNativeContextTokens = undefined;
-          }
-          return owner.getNativeInputEstimateFloor({
-            storedNativeContextTokens,
-            unsynchronizedSuffixAndOverlayEstimate: estimateMessagesTokens([
-              ...canonicalMessages.slice(synchronizedMessageCount),
-              ...overlay,
-            ]),
-          });
-        },
-        recordSuccessfulModelCall: async (canonicalMessages) => {
-          {
-            const attempt = await Result.tryPromise({
-              try: async () => {
-                await owner.recordSuccessfulModelCall(canonicalMessages);
-                if (owner.state.phase !== "unusable")
-                  return { status: "return", value: undefined } as const;
-                throw new Error(owner.state.unusableReason ?? "Claude native observability failed");
-              },
-              catch: captureError,
-            });
-            if (attempt.isErr()) {
-              const error = attempt.error.cause;
-              recordAttemptOutcome("failed");
-              await owner.retireForCanonicalReplacement();
-              diagnostic("candidate-observability-lost", {
-                mode: "fresh",
-                reason: "native-observability-lost",
-                error: opaqueErrorMessage(error, "Unknown continuation failure"),
-              });
-            } else if (attempt.value.status === "return") return attempt.value.value;
-          }
-          return undefined as never;
-        },
-        retireForRetry: async () => {
-          recordAttemptOutcome("failed");
-          await owner.retireForRetry();
-        },
-        retireForCanonicalReplacement: async () => {
-          recordAttemptOutcome("failed");
-          await owner.retireForCanonicalReplacement();
-        },
-        finalize: async ({
-          terminalTranscript,
-          canonicalMessages,
+      return selection.mode === "fork"
+        ? { binding: sourceBinding, reason: "exact-binding" }
+        : { binding: null, reason: selection.reason };
+    },
+    replaysHistory,
+    fingerprint: () => lineageFingerprint(input.getLineage()),
+    verifyTerminal: ({ terminalTranscript, canonicalMessages, providerState }) => {
+      const manifest = store
+        .getCorePrimaryLineageManifest({ requestId: terminalTranscript.requestId })
+        .unwrapOr(null);
+      if (
+        !manifest ||
+        terminalTranscript.messages.length === 0 ||
+        terminalTranscript.transcriptDigest === undefined
+      ) {
+        return null;
+      }
+      const expectedCanonicalMessages = [
+        ...manifest.segments.flatMap((segment) => segment.canonicalMessages),
+        ...terminalTranscript.messages,
+      ];
+      const storedCanonicalMessages =
+        projectCanonicalStoredMessages(canonicalMessages).unwrapOr(null);
+      if (
+        storedCanonicalMessages === null ||
+        !isDeepStrictEqual(expectedCanonicalMessages, storedCanonicalMessages)
+      ) {
+        return null;
+      }
+      const terminalHead = computeCorePrimaryClaudeTerminalHead({
+        manifest,
+        requestId: terminalTranscript.requestId,
+        transcriptDigest: terminalTranscript.transcriptDigest,
+        responseMessageCount: terminalTranscript.messages.length,
+        providerState,
+      }).unwrapOr(null);
+      if (terminalHead?.canonicalMessageCount !== canonicalMessages.length) return null;
+      return (publication) =>
+        store.publishCorePrimaryClaudeSuccess({
+          ...publication,
+          requestClient,
+          terminalRequestId: terminalTranscript.requestId,
+          terminalLineageVersion: terminalHead.lineageVersion,
+          terminalAtomCount: terminalHead.atomCount,
+          terminalPrefixDigest: terminalHead.prefixDigest,
+          terminalCanonicalMessageCount: terminalHead.canonicalMessageCount,
           providerState,
-          isCancellationRequested,
-        }) => {
-          const attempt = currentAttempt;
-          const candidate = owner.currentCandidate;
-          const cursor = owner.state.cursor;
-          const canonicalHash = hashCanonicalMessagesV1(canonicalMessages).hash;
-          const manifest = input.store.getCorePrimaryLineageManifest({
-            requestId: terminalTranscript.requestId,
-          });
-          const manifestValue = manifest.match({
-            ok: (value) => value,
-            err: () => null,
-          });
-          if (
-            !attempt ||
-            !candidate?.run.nativeSession ||
-            !manifestValue ||
-            cursor === null ||
-            cursor.canonicalMessageCount !== canonicalMessages.length ||
-            cursor.canonicalPrefixHash !== canonicalHash ||
-            terminalTranscript.messages.length === 0 ||
-            terminalTranscript.transcriptDigest === undefined
-          ) {
-            recordAttemptOutcome("failed");
-            return false;
-          }
-          const expectedCanonicalMessages = [
-            ...manifestValue.segments.flatMap((segment) => segment.canonicalMessages),
-            ...terminalTranscript.messages,
-          ];
-          const storedCanonicalMessages = projectCanonicalStoredMessages(canonicalMessages).match({
-            ok: (messages) => messages,
-            err: () => null,
-          });
-          if (
-            storedCanonicalMessages === null ||
-            !isDeepStrictEqual(expectedCanonicalMessages, storedCanonicalMessages)
-          ) {
-            recordAttemptOutcome("failed");
-            return false;
-          }
-          const terminalHead = computeCorePrimaryClaudeTerminalHead({
-            manifest: manifestValue,
-            requestId: terminalTranscript.requestId,
-            transcriptDigest: terminalTranscript.transcriptDigest,
-            responseMessageCount: terminalTranscript.messages.length,
-            providerState,
-          });
-          const terminalHeadValue = terminalHead.match({
-            ok: (value) => value,
-            err: () => null,
-          });
-          if (
-            !terminalHeadValue ||
-            terminalHeadValue.canonicalMessageCount !== canonicalMessages.length
-          ) {
-            recordAttemptOutcome("failed");
-            return false;
-          }
-          const verifiedTerminalHead = terminalHeadValue;
-          if (isCancellationRequested()) {
-            recordAttemptOutcome("cancelled");
-            return false;
-          }
-          const finalizedResult = await candidate.run.nativeSession.finalizeResult();
-          if (finalizedResult.isErr()) {
-            recordAttemptOutcome(isCancellationRequested() ? "cancelled" : "failed");
-            diagnostic(
-              "candidate-finalization-failed",
-              { reason: "native-finalization-failed" },
-              finalizedResult.error,
-            );
-            return false;
-          }
-          const finalized = finalizedResult.value;
-          if (!finalized) return false;
-          if (isCancellationRequested()) {
-            recordAttemptOutcome("cancelled");
-            return false;
-          }
-          if (
-            finalized.status !== "promotable" ||
-            finalized.candidate === null ||
-            finalized.observations.contextTokens === null ||
-            finalized.observations.contextMaxTokens === null
-          ) {
-            recordAttemptOutcome("failed");
-            diagnostic("candidate-unpromotable", {
-              reason: "native-finalization-unpromotable",
-              issues: finalized.issues.map((issue) => issue.code).join(","),
-            });
-            return false;
-          }
-          if (isCancellationRequested()) {
-            recordAttemptOutcome("cancelled");
-            return false;
-          }
-          let publicationRecovered = false;
-          const attemptedPublication = Result.try({
-            try: () =>
-              input.store.publishCorePrimaryClaudeSuccess({
-                providerId: input.providerId,
-                requestClient: "discord",
-                lilacSessionId: input.sessionId,
-                requestId: input.requestId,
-                attemptIndex: attempt.attemptIndex,
-                terminalRequestId: terminalTranscript.requestId,
-                terminalLineageVersion: verifiedTerminalHead.lineageVersion,
-                terminalAtomCount: verifiedTerminalHead.atomCount,
-                terminalPrefixDigest: verifiedTerminalHead.prefixDigest,
-                terminalCanonicalMessageCount: verifiedTerminalHead.canonicalMessageCount,
-                providerState,
-                nativeCwd: finalized.candidate!.cwd,
-                nativeLastModified: finalized.candidate!.lastModified,
-                nativeContextTokens: finalized.observations.contextTokens!,
-                nativeContextMaxTokens: finalized.observations.contextMaxTokens!,
-                lastModelSpecifier: input.modelSpecifier,
-                lastReasoning: input.reasoning,
-              }),
-            catch: (error) => {
-              let message = "Unknown continuation failure";
-              if (typeof error === "string") message = error;
-              else if (error instanceof Error) message = error.message;
-              return {
-                message,
-                captured: error instanceof Error ? undefined : error,
-              };
-            },
-          });
-          const publicationOutcome = attemptedPublication.match<
-            | {
-                readonly kind: "success";
-                readonly publication: import("better-result").InferOk<typeof attemptedPublication>;
-              }
-            | {
-                readonly kind: "failure";
-                readonly failure: import("better-result").InferErr<typeof attemptedPublication>;
-              }
-          >({
-            ok: (publication) => ({ kind: "success" as const, publication }),
-            err: (failure) => ({ kind: "failure" as const, failure }),
-          });
-          if (publicationOutcome.kind === "success") {
-            const publicationError = publicationOutcome.publication.match({
-              ok: () => null,
-              err: (error) => error,
-            });
-            if (publicationError) {
-              recordAttemptOutcome("failed");
-              diagnostic(
-                "canonical-publication-failed",
-                { reason: "transcript-publication-error" },
-                publicationError,
-              );
-              return false;
-            }
-          } else {
-            const persistedState = Result.try({
-              try: () =>
-                input.store.getCorePrimaryClaudeSessionAttempt({
-                  providerId: input.providerId,
-                  requestClient: "discord",
-                  lilacSessionId: input.sessionId,
-                  requestId: input.requestId,
-                  attemptIndex: attempt.attemptIndex,
-                })?.state ?? null,
-              catch: () => null,
-            }).match({ ok: (state) => state, err: () => null });
-            if (persistedState === "succeeded") {
-              publicationRecovered = true;
-            } else {
-              if (persistedState === "active") {
-                recordAttemptOutcome(isCancellationRequested() ? "cancelled" : "failed");
-              } else {
-                currentAttempt = null;
-                currentAttemptLineageFingerprint = null;
-              }
-              diagnostic("canonical-publication-failed", {
-                mode: "canonical-publication",
-                reason: "publication-failed",
-                persistedState,
-                error: publicationOutcome.failure.message,
-              });
-              return false;
-            }
-          }
-          diagnostic("canonical-published", {
-            mode: "canonical-publication",
-            reason: publicationRecovered
-              ? "verified-after-publication-error"
-              : "verified-terminal-head",
-            terminalCanonicalMessageCount: verifiedTerminalHead.canonicalMessageCount,
-          });
-          diagnostic("attempt-outcome", {
-            outcome: "succeeded",
-            attemptIndex: attempt.attemptIndex,
-            candidateSessionId: attempt.candidateSessionId,
-            sourceSessionId: attempt.sourceSessionId,
-          });
-          currentAttempt = null;
-          currentAttemptLineageFingerprint = null;
-          const promotion = input.store.promoteCorePrimaryClaudeSessionBinding({
-            providerId: input.providerId,
-            requestClient: "discord",
-            lilacSessionId: input.sessionId,
-            requestId: input.requestId,
-            attemptIndex: attempt.attemptIndex,
-          });
-          if (promotion.isErr()) {
-            diagnostic(
-              "promotion-failed",
-              {
-                mode: "cas",
-                reason: "promotion-failed",
-              },
-              promotion.error,
-            );
-            return false;
-          }
-          const promoted = promotion.value;
-          if (!promoted) {
-            diagnostic("promotion-rejected", {
-              mode: "cas",
-              reason: "promotion-rejected",
-              promoted: false,
-            });
-            return false;
-          }
-          diagnostic("promotion", {
-            mode: "cas",
-            reason: "binding-promoted",
-            promoted: true,
-          });
-          return true;
-        },
-        markTerminalFailure: (cancelled) =>
-          recordAttemptOutcome(cancelled ? "cancelled" : "failed"),
-        markUncertain: () => recordAttemptOutcome("uncertain"),
-        retireAtRunEnd: () => owner.retireAtRunEnd(),
-        currentRun: () => owner.currentCandidate?.run ?? null,
+        });
+    },
+  });
+
+  return Result.ok({
+    ...runtime,
+    prepareFullBudgetView: (canonicalMessages, canonicalStartIndex = 0) =>
+      prepareCorePrimaryHistoryView({
+        canonicalMessages,
+        lineage: input.getLineage(),
+        replayHistoricalPrefix: replaysHistory(),
+        targetFamily: "claude-code",
+        modelSpecifier: input.modelSpecifier,
+        canonicalStartIndex,
+      }),
+    prepareHistoryView: (canonicalMessages) => {
+      const selected = takeSelectedPayload();
+      return prepareCorePrimaryHistoryView({
+        canonicalMessages,
+        lineage: input.getLineage(),
+        replayHistoricalPrefix: selected?.mode === "full" && selected.fresh && replaysHistory(),
+        targetFamily: "claude-code",
+        modelSpecifier: input.modelSpecifier,
       });
     },
-  })();
+  });
 }

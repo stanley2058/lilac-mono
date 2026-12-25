@@ -60,7 +60,7 @@ describe("generated surface output materialization", () => {
     completion.resolve(Result.ok({ sha256: ref.sha256, byteLength: ref.byteLength }));
     const outcome = await materialized;
     const attachment = outcome.match({
-      ok: (value) => value.attachment,
+      ok: (value) => value,
       err: (error) => {
         throw error;
       },

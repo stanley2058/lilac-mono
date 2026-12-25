@@ -27,9 +27,9 @@ import {
 import { migratedTranscriptDb } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import {
   degradeCorePrimaryLineageForMutation,
-  resolveCoreClaudeCompactionSummaryModel,
   mapCorePrimaryCompactionCurrentCanonicalStart,
-} from "../../../src/surface/bridge/bus-agent-runner";
+} from "../../../src/surface/bridge/bus-agent-runner/lineage";
+import { resolveCoreClaudeCompactionSummaryModel } from "../../../src/agent/claude-composition";
 import { resolveCorePrimaryLoadedCatalogIds } from "../../../src/surface/bridge/bus-agent-runner/lineage-tool-authority";
 import {
   computeCorePrimaryClaudeTerminalHead,
@@ -757,7 +757,6 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
       eventSource: adapter,
       platform: "discord",
       bus,
-      subscriptionId: "production-primary-auto-inject-ingress",
       transcriptStore: store,
     });
     const requestBlobStore = await getTestBlobStore();

@@ -5,13 +5,15 @@ import { MockLanguageModelV4 } from "ai/test";
 import { Panic, Result } from "better-result";
 import { type BlobStore } from "@stanley2058/lilac-blob-storage";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
+import { mergeToSingleUserMessage } from "../../../src/surface/bridge/bus-agent-runner/controls";
 import {
-  mergeToSingleUserMessage,
   shouldCancelRunPolicyRequest,
   shouldCancelIdleOnlyGlobalRequest,
-  type BusAgentRunnerRequestDelivery,
   unconsumedControlDisposition,
-} from "../../../src/surface/bridge/bus-agent-runner";
+} from "../../../src/surface/bridge/bus-agent-runner/session-queue";
+import { type BusAgentRunnerRequestDelivery } from "../../../src/surface/bridge/bus-agent-runner";
+import { RequestDeliverySqliteFailure } from "@stanley2058/lilac-request-delivery";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { ResourceNotFound } from "@stanley2058/lilac-transcript/resource/errors";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
@@ -424,6 +426,317 @@ describe("session queue admission", () => {
     } finally {
       releaseFirst.resolve(undefined);
     }
+  });
+
+  /** `failTerminalize` may wait, which holds the delivery store until the test moves on. */
+  async function startFailingStoreRunner(
+    sessionId: string,
+    failTerminalize: (code: string | undefined) => boolean | Promise<boolean>,
+    doStream: Parameters<typeof startScriptedRunner>[0]["doStream"],
+  ) {
+    const terminalized: TerminalizedDelivery[] = [];
+    const panics: Panic[] = [];
+    const accepted = new Map<string, ReturnType<typeof acceptedRunnerDelivery>>();
+    const admitted = new Set<string>();
+    const recording = recordingDelivery(terminalized, accepted);
+    const harness = await startScriptedRunner({
+      reportFatalPanic: (panic) => panics.push(panic),
+      requestDelivery: {
+        ...recording,
+        handleDelivery: async (requestDeliveryId) => {
+          if (admitted.has(requestDeliveryId))
+            return { disposition: "commit", reason: "already-accepted" };
+          admitted.add(requestDeliveryId);
+          return recording.handleDelivery(requestDeliveryId);
+        },
+        terminalize: async (input) =>
+          (await failTerminalize(input.outcome.code))
+            ? Result.err(
+                new RequestDeliverySqliteFailure({
+                  operation: "terminalize",
+                  code: "SQLITE_BUSY",
+                  message: "database is locked",
+                }),
+              )
+            : recording.terminalize(input),
+      },
+      doStream,
+    });
+    const publish = async (input: {
+      readonly name: string;
+      readonly text: string;
+      readonly queue?: "prompt" | "steer" | "interrupt";
+      readonly raw?: unknown;
+    }): Promise<string> => {
+      const delivery = acceptedRunnerDelivery({
+        requestDeliveryId: crypto.randomUUID(),
+        requestId: `github:${sessionId}:${input.name}`,
+        sessionId,
+        queue: input.queue ?? "prompt",
+        messages: [{ role: "user", content: input.text }],
+        raw: input.raw,
+      });
+      accepted.set(delivery.requestDeliveryId, delivery);
+      return harness.publish({ ...delivery.work.data, ...delivery, sessionId, text: input.text });
+    };
+    return { ...harness, publish, terminalized, panics };
+  }
+
+  async function startQueuedCancelRunner(failTerminalize: (code: string | undefined) => boolean) {
+    const firstStarted = deferred<void>();
+    const releaseFirst = deferred<void>();
+    const modelCalls: string[] = [];
+    const harness = await startFailingStoreRunner(
+      "queued-cancel-store",
+      failTerminalize,
+      async ({ prompt }) => {
+        const first = !JSON.stringify(prompt).includes("queued request");
+        modelCalls.push(first ? "first" : "queued");
+        if (first) {
+          firstStarted.resolve(undefined);
+          await releaseFirst.promise;
+        }
+        return level1TextStep("done");
+      },
+    );
+    await harness.publish({ name: "first", text: "first request" });
+    await firstStarted.promise;
+    const queued = await harness.publish({ name: "queued", text: "queued request" });
+    const cancel = await harness.publish({
+      name: "queued",
+      text: "",
+      queue: "interrupt",
+      raw: { cancel: true, cancelQueued: true },
+    });
+    return {
+      queued,
+      cancel,
+      terminalized: harness.terminalized,
+      panics: harness.panics,
+      modelCalls,
+      finish: async () => {
+        releaseFirst.resolve(undefined);
+        await harness.runner.waitForIdle();
+      },
+      async [Symbol.asyncDispose]() {
+        releaseFirst.resolve(undefined);
+        await harness.close();
+      },
+    };
+  }
+
+  it("retries a queued cancel whose delivery store fails once", async () => {
+    let failures = 0;
+    await using harness = await startQueuedCancelRunner(
+      (code) => code === "cancelled-while-queued" && ++failures === 1,
+    );
+    await harness.finish();
+
+    expect(harness.panics).toEqual([]);
+    expect(harness.modelCalls).toEqual(["first"]);
+    expect(harness.terminalized.slice(0, 2)).toEqual([
+      {
+        requestDeliveryId: harness.queued,
+        kind: "cancelled",
+        code: "cancelled-while-queued",
+      },
+      {
+        requestDeliveryId: harness.cancel,
+        kind: "completed",
+        code: "control-projection-recovered",
+      },
+    ]);
+  });
+
+  it("keeps the session moving when a queued cancel never reaches its delivery store", async () => {
+    await using harness = await startQueuedCancelRunner(
+      (code) => code === "cancelled-while-queued",
+    );
+    await harness.finish();
+
+    expect(harness.panics).toEqual([]);
+    expect(harness.modelCalls).toEqual(["first", "queued"]);
+    expect(harness.terminalized).toContainEqual({
+      requestDeliveryId: harness.cancel,
+      kind: "abandoned",
+      code: "intake-failed",
+    });
+  });
+
+  it("ends an absorbing steer once when its run ends before the delivery store retry", async () => {
+    const activeStarted = deferred<void>();
+    const releaseActive = deferred<void>();
+    const otherStarted = deferred<void>();
+    const releaseOther = deferred<void>();
+    let failures = 0;
+    await using harness = await startFailingStoreRunner(
+      "absorbed-steer-store",
+      async (code) => {
+        if (code !== "absorbed-into-active-control" || ++failures > 1) return false;
+        releaseActive.resolve(undefined);
+        await otherStarted.promise;
+        return true;
+      },
+      async ({ prompt }) => {
+        if (JSON.stringify(prompt).includes("other request")) {
+          otherStarted.resolve(undefined);
+          await releaseOther.promise;
+        } else {
+          activeStarted.resolve(undefined);
+          await releaseActive.promise;
+        }
+        return level1TextStep("done");
+      },
+    );
+    try {
+      await harness.publish({ name: "active", text: "active request" });
+      await activeStarted.promise;
+      await harness.publish({ name: "other", text: "other request" });
+      const buffered = await harness.publish({
+        name: "buffered",
+        text: "buffered request",
+        raw: { bufferedForActiveRequestId: "github:absorbed-steer-store:active" },
+      });
+      const steer = await harness.publish({ name: "active", text: "absorb", queue: "steer" });
+      releaseOther.resolve(undefined);
+      await harness.runner.waitForIdle();
+
+      expect(harness.panics).toEqual([]);
+      expect(
+        harness.terminalized.filter(({ requestDeliveryId }) =>
+          [buffered, steer].includes(requestDeliveryId),
+        ),
+      ).toEqual([
+        { requestDeliveryId: steer, kind: "completed", code: "active-input-applied" },
+        {
+          requestDeliveryId: buffered,
+          kind: "cancelled",
+          code: "absorbed-into-active-control",
+        },
+      ]);
+    } finally {
+      releaseActive.resolve(undefined);
+      otherStarted.resolve(undefined);
+      releaseOther.resolve(undefined);
+    }
+  });
+
+  it("ends a cancel once when the delivery store fails on a transferred control", async () => {
+    const firstStarted = deferred<void>();
+    const releaseFirst = deferred<void>();
+    const firstEnding = deferred<void>();
+    const releaseEnding = deferred<void>();
+    let failures = 0;
+    await using harness = await startFailingStoreRunner(
+      "transferred-cancel-store",
+      async (code) => {
+        if (code === "cancelled-while-queued") return ++failures === 1;
+        if (code !== undefined) return false;
+        firstEnding.resolve(undefined);
+        await releaseEnding.promise;
+        return false;
+      },
+      async () => {
+        firstStarted.resolve(undefined);
+        await releaseFirst.promise;
+        throw new Error("provider rejected the request");
+      },
+    );
+    try {
+      const first = await harness.publish({ name: "first", text: "first request" });
+      await firstStarted.promise;
+      const steer = await harness.publish({ name: "first", text: "steer", queue: "steer" });
+      releaseFirst.resolve(undefined);
+      await firstEnding.promise;
+      const cancel = await harness.publish({
+        name: "first",
+        text: "",
+        queue: "interrupt",
+        raw: { cancel: true },
+      });
+      releaseEnding.resolve(undefined);
+      await harness.runner.waitForIdle();
+
+      expect(failures).toBe(2);
+      expect(harness.panics).toEqual([]);
+      expect(harness.terminalized).toEqual([
+        { requestDeliveryId: steer, kind: "cancelled", code: "cancelled-while-queued" },
+        { requestDeliveryId: first, kind: "failed", code: undefined },
+        { requestDeliveryId: cancel, kind: "completed", code: "active-input-applied" },
+      ]);
+    } finally {
+      releaseFirst.resolve(undefined);
+      releaseEnding.resolve(undefined);
+    }
+  });
+
+  async function startNativeStoreRunner(readFails: (validation: number) => boolean) {
+    const terminalized: TerminalizedDelivery[] = [];
+    const settled: string[] = [];
+    const modelCalls: string[] = [];
+    let validations = 0;
+    const sessionId = "native:store-read";
+    const delivery = acceptedRunnerDelivery({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId: "native:store-read:input",
+      sessionId,
+      requestClient: "native",
+      queue: "prompt",
+      messages: [{ role: "user", content: "accepted native work" }],
+    });
+    const harness = await startScriptedRunner({
+      startPaused: true,
+      requestDelivery: recordingDelivery(terminalized),
+      nativeExecution: {
+        validate: () => {
+          validations += 1;
+          return readFails(validations)
+            ? Result.err(nativeFailure("sqlite", "database is locked"))
+            : Result.ok({ safetyMode: "restricted" });
+        },
+        settled: async (_, outcome) => {
+          settled.push(outcome);
+          return Result.ok(undefined);
+        },
+      },
+      doStream: async () => {
+        modelCalls.push("native");
+        return level1TextStep("answer");
+      },
+    });
+    return Object.assign(harness, { delivery, sessionId, terminalized, settled, modelCalls });
+  }
+
+  it.each([2, 3])("runs accepted native work when store read %i fails once", async (failed) => {
+    await using harness = await startNativeStoreRunner((validation) => validation === failed);
+    const lifecycle = await harness.observe(harness.delivery.requestId);
+    transcriptResultValue(await harness.runner.resumeAcceptedDelivery(harness.delivery));
+    harness.runner.activate();
+    await expect(lifecycle.terminal).resolves.toBe("resolved");
+    await harness.runner.waitForIdle();
+
+    expect(harness.modelCalls).toEqual(["native"]);
+    expect(harness.terminalized.map(({ kind }) => kind)).toEqual(["completed"]);
+  });
+
+  it("fails accepted native work whose store stays unreadable", async () => {
+    await using harness = await startNativeStoreRunner((validation) => validation > 1);
+    transcriptResultValue(await harness.runner.resumeAcceptedDelivery(harness.delivery));
+    harness.runner.activate();
+    await harness.runner.waitForIdle();
+
+    expect(harness.modelCalls).toEqual([]);
+    expect(harness.terminalized.map(({ kind }) => kind)).toEqual(["failed"]);
+    expect(harness.settled).toEqual(["failed"]);
+    expect(harness.runner.isSessionBusy(harness.sessionId)).toBe(false);
+  });
+
+  it("leaves native work accepted when its store cannot be read at recovery", async () => {
+    await using harness = await startNativeStoreRunner(() => true);
+    const resumed = await harness.runner.resumeAcceptedDelivery(harness.delivery);
+
+    expect(resumed.isErr()).toBe(true);
+    expect(harness.terminalized).toEqual([]);
   });
 
   it("waits for a finalizing native run when another drain starts during its cleanup", async () => {

@@ -48,10 +48,8 @@ import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
 import { WorkflowProgressProjector } from "@stanley2058/lilac-workflow/workflow-progress-projector";
 import { SurfaceAdapterTestBase } from "../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import { createRequestMessageCache } from "../../src/tool-server/request-message-cache";
-import {
-  joinAgentRunRecoveryHeads,
-  resolveRequestCapabilityIdentity,
-} from "../../src/runtime/create-core-runtime";
+import { joinAgentRunRecoveryHeads } from "../../src/runtime/agent-run-recovery";
+import { resolveRequestCapabilityIdentity } from "../../src/runtime/create-core-runtime";
 import {
   resolveAgentRunModel,
   startBusAgentRunner,

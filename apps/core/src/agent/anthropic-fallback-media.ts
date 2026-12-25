@@ -551,24 +551,9 @@ async function resolveAnthropicFallbackDownload(params: {
   })();
 
   anthropicFallbackInflight.set(urlText, promise);
-  {
-    const attempt = await Result.tryPromise({
-      try: async () => {
-        return { status: "return", value: await promise } as const;
-      },
-      catch: captureError,
-    });
-    const cleanupAttempt = Result.try({
-      try: () => {
-        anthropicFallbackInflight.delete(urlText);
-      },
-      catch: captureError,
-    });
-    if (cleanupAttempt.isErr()) throw cleanupAttempt.error.cause;
-    if (attempt.isErr()) throw attempt.error.cause;
-    if (attempt.value.status === "return") return attempt.value.value;
-  }
-  return undefined as never;
+  return await promise.finally(() => {
+    anthropicFallbackInflight.delete(urlText);
+  });
 }
 
 export function withStableAnthropicUpstreamOrder(

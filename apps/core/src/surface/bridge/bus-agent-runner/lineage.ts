@@ -22,7 +22,7 @@ import {
 import { projectStoredMessagesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import { hashCanonicalStoredMessagesV2 } from "@stanley2058/lilac-transcript/transcript-persistence-codec";
 import { type AgentRunProfile } from "./raw";
-import { signalBusAgentRunnerHostFailure } from "./errors";
+import { unwrapOrSignalHostFailure } from "./errors";
 import { resolveCorePrimaryLoadedCatalogIds } from "./lineage-tool-authority";
 
 export function validateCorePrimaryLineageAtRunnerIntake(input: {
@@ -214,10 +214,7 @@ export function persistedCompleteLineage(lineage: RunCorePrimaryLineage | undefi
 }
 
 export function requireStoredMessageHash(messages: readonly StoredMessageV1[]): string {
-  return hashCanonicalStoredMessagesV2(messages).match({
-    ok: (digest) => () => digest.hash,
-    err: (error) => () => signalBusAgentRunnerHostFailure(error),
-  })();
+  return unwrapOrSignalHostFailure(hashCanonicalStoredMessagesV2(messages)).hash;
 }
 
 export function resolveCorePrimaryTranscriptProviderState(input: {

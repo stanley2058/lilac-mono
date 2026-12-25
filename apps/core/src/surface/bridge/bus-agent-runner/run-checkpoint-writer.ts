@@ -1,7 +1,7 @@
 import type { ModelMessage } from "ai";
 import { Panic, Result } from "better-result";
 import type { AgentInputQueueId } from "@stanley2058/lilac-agent";
-import type { NativeOutputFrontier, StoredMessageV1 } from "@stanley2058/lilac-event-bus";
+import type { NativeOutputFrontier } from "@stanley2058/lilac-event-bus";
 import type { createLogger } from "@stanley2058/lilac-utils";
 
 import {
@@ -98,24 +98,19 @@ export function createRunCheckpointWriter(context: {
     const journal = activeAgentRunJournal;
     if (!journal) return null;
     const opened = journal.openRun(input);
-    const decision = opened.match<
-      | { readonly kind: "opened"; readonly handle: AgentRunJournalHandle }
-      | { readonly kind: "reset"; readonly error: Error }
-    >({
-      ok: (handle) => ({ kind: "opened", handle }),
-      err: (error) => ({ kind: "reset", error }),
-    });
-    if (decision.kind === "opened") return decision.handle;
-    logJournalReset({ ...input, error: decision.error });
-    if (!resetRunJournal(input)) return null;
-    return journal.openRun(input).match({
-      ok: (handle) => handle,
-      err: (error) => {
-        logJournalReset({ ...input, error });
-        activeAgentRunJournal = null;
-        return null;
-      },
-    });
+    if (opened.isErr()) {
+      logJournalReset({ ...input, error: opened.error });
+      if (!resetRunJournal(input)) return null;
+      return journal.openRun(input).match({
+        ok: (handle) => handle,
+        err: (error) => {
+          logJournalReset({ ...input, error });
+          activeAgentRunJournal = null;
+          return null;
+        },
+      });
+    }
+    return opened.value;
   };
 
   const persistRunCheckpoint = async (
@@ -177,44 +172,26 @@ export function createRunCheckpointWriter(context: {
           outcome,
         })),
     });
-    const decision = persisted.match<
-      | {
-          readonly kind: "written";
-          readonly handle: AgentRunJournalHandle;
-          readonly messages: readonly StoredMessageV1[];
-          readonly advanced: boolean;
-          readonly cleanupError?: Error;
-        }
-      | { readonly kind: "kept-previous"; readonly error: Error }
-    >({
-      ok: ({ handle: nextHandle, messages: storedMessages, advanced, cleanupError }) => ({
-        kind: "written",
-        handle: nextHandle,
-        messages: storedMessages,
-        advanced,
-        ...(cleanupError ? { cleanupError } : {}),
-      }),
-      err: (error) => ({ kind: "kept-previous", error }),
-    });
-    if (decision.kind === "kept-previous") {
+    if (persisted.isErr()) {
+      const checkpointError = persisted.error;
       logger.warn(
         "agent run checkpoint kept previous",
-        formatBridgeTaggedErrorForLog(decision.error, {
+        formatBridgeTaggedErrorForLog(checkpointError, {
           requestDeliveryId,
           requestId: run.requestId,
           sessionId: run.sessionId,
-          ...(AgentRunCheckpointPreparationFailed.is(decision.error)
-            ? { stage: decision.error.stage }
+          ...(AgentRunCheckpointPreparationFailed.is(checkpointError)
+            ? { stage: checkpointError.stage }
             : {}),
         }),
       );
-      const journalError = AgentRunCheckpointOwnershipRollbackFailed.is(decision.error)
-        ? decision.error.journalError
-        : decision.error;
-      if (AgentRunCheckpointOwnershipRollbackFailed.is(decision.error)) {
+      const journalError = AgentRunCheckpointOwnershipRollbackFailed.is(checkpointError)
+        ? checkpointError.journalError
+        : checkpointError;
+      if (AgentRunCheckpointOwnershipRollbackFailed.is(checkpointError)) {
         logger.warn(
           "agent run checkpoint blob reference cleanup deferred",
-          formatBridgeTaggedErrorForLog(decision.error.cleanupError, {
+          formatBridgeTaggedErrorForLog(checkpointError.cleanupError, {
             requestDeliveryId,
             requestId: run.requestId,
             sessionId: run.sessionId,
@@ -228,22 +205,23 @@ export function createRunCheckpointWriter(context: {
       return "kept-previous";
     }
     const priorCommittedCheckpointMessages = run.checkpointWriter.lastCommittedStoredMessages;
-    run.journalHandle = decision.handle;
-    if (decision.advanced) {
+    const checkpoint = persisted.value;
+    run.journalHandle = checkpoint.handle;
+    if (checkpoint.advanced) {
       run.checkpointWriter.retainedPredecessorStoredMessages = priorCommittedCheckpointMessages;
     }
     run.checkpointWriter.lastCommittedAnthropicThinkingRepaired =
       anthropicThinkingRepaired === true;
     run.checkpointWriter.lastCommittedProviderMessages = messages;
-    run.checkpointWriter.lastCommittedStoredMessages = decision.messages;
+    run.checkpointWriter.lastCommittedStoredMessages = checkpoint.messages;
     for (const inputId of canonicalInputIds) {
       run.retainedRequestDeliveryByInputId.delete(inputId);
     }
     run.checkpointedRetainedRequestDeliveryIds = nextCheckpointedRetainedRequestDeliveryIds;
-    if (decision.cleanupError) {
+    if (checkpoint.cleanupError) {
       logger.warn(
         "agent run checkpoint blob reference cleanup deferred",
-        formatBridgeTaggedErrorForLog(decision.cleanupError, {
+        formatBridgeTaggedErrorForLog(checkpoint.cleanupError, {
           requestDeliveryId,
           requestId: run.requestId,
           sessionId: run.sessionId,
@@ -420,20 +398,10 @@ export function createRunCheckpointWriter(context: {
     const currentHandle = input.entry.journalHandle;
     if (!currentHandle) return null;
     const promoted = journal.promotePreviousCheckpoint(currentHandle, input.checkpoint);
-    const decision = promoted.match<
-      | {
-          readonly kind: "restored";
-          readonly handle: AgentRunJournalHandle;
-        }
-      | { readonly kind: "failed"; readonly error: Error }
-    >({
-      ok: (handle) => ({ kind: "restored", handle }),
-      err: (error) => ({ kind: "failed", error }),
-    });
-    if (decision.kind === "failed") {
+    if (promoted.isErr()) {
       logger.warn(
         "agent run previous checkpoint restore failed",
-        formatBridgeTaggedErrorForLog(decision.error, owner),
+        formatBridgeTaggedErrorForLog(promoted.error, owner),
       );
       return null;
     }
@@ -449,7 +417,7 @@ export function createRunCheckpointWriter(context: {
         formatBridgeTaggedErrorForLog(cleanupError, owner),
       );
     }
-    return decision.handle;
+    return promoted.value;
   };
 
   const materializePreviousRunCheckpoint = async (input: {
@@ -474,17 +442,10 @@ export function createRunCheckpointWriter(context: {
       blobStore: params.blobStore,
       identityProjection: input.identityProjection,
     });
-    const decision = materialized.match<
-      | { readonly kind: "messages"; readonly messages: ModelMessage[] }
-      | { readonly kind: "unavailable"; readonly error: Error }
-    >({
-      ok: (messages) => ({ kind: "messages", messages }),
-      err: (error) => ({ kind: "unavailable", error }),
-    });
-    if (decision.kind === "unavailable") {
+    if (materialized.isErr()) {
       logger.warn(
         "agent run previous checkpoint blob unavailable",
-        formatBridgeTaggedErrorForLog(decision.error, {
+        formatBridgeTaggedErrorForLog(materialized.error, {
           requestDeliveryId: input.entry.requestDeliveryId,
           requestId: input.entry.requestId,
           sessionId: input.entry.sessionId,
@@ -497,7 +458,7 @@ export function createRunCheckpointWriter(context: {
       checkpoint,
     });
     return handle
-      ? { kind: "restored", checkpoint, messages: decision.messages, handle }
+      ? { kind: "restored", checkpoint, messages: materialized.value, handle }
       : { kind: "unavailable" };
   };
 

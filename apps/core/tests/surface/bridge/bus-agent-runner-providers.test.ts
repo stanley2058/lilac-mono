@@ -1,23 +1,30 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import path from "node:path";
 import { readdir, stat } from "node:fs/promises";
 import { RESPONSE_COMMENTARY_INSTRUCTIONS } from "@stanley2058/lilac-utils";
+import { buildTranscriptShapeSnapshot } from "@stanley2058/lilac-utils/transcript-shape";
+import { TelemetryClient } from "@stanley2058/lilac-utils/telemetry";
 import { isRetryableTransientModelError } from "@stanley2058/lilac-agent";
+import { formatUnknownErrorForDisplay } from "../../../src/surface/bridge/bus-agent-runner/error-display";
+import { maybeAppendResponseCommentaryPrompt } from "../../../src/surface/bridge/bus-agent-runner/prompt-overlays";
 import {
-  formatUnknownErrorForDisplay,
-  maybeAppendResponseCommentaryPrompt,
   shouldEnableAnthropicPromptCache,
   toOpenAIPromptCacheKey,
   withReasoningDisplayDefaultForAnthropicModels,
   withReasoningSummaryDefaultForOpenAIModels,
-} from "../../../src/surface/bridge/bus-agent-runner";
+  withThoughtSummaryDefaultForGeminiModels,
+} from "../../../src/agent/provider-options";
 import {
   buildExperimentalDownloadForAnthropicFallback,
   shouldForceUrlDownloadForAnthropicFallback,
   withStableAnthropicUpstreamOrder,
 } from "../../../src/agent/anthropic-fallback-media";
-import { withThoughtSummaryDefaultForGeminiModels } from "../../../src/agent/provider-options";
-import { temporaryDirectory, TEST_BLOB_STORE } from "./bus-agent-runner-test-support";
+import {
+  scriptedModelConfig,
+  startScriptedRunner,
+  temporaryDirectory,
+  TEST_BLOB_STORE,
+} from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
 
 useTestBlobStore();
@@ -788,5 +795,52 @@ describe("maybeAppendResponseCommentaryPrompt", () => {
     });
 
     expect(out).toBe("Base prompt");
+  });
+});
+
+describe("model failure telemetry", () => {
+  it("reports a missing thinking signature when an Anthropic model fails", async () => {
+    using _active = spyOn(TelemetryClient.prototype, "isErrorCaptureActive").mockReturnValue(true);
+    using _log = spyOn(TelemetryClient.prototype, "observeLog").mockReturnValue(undefined);
+    using captured = spyOn(TelemetryClient.prototype, "captureError").mockReturnValue(undefined);
+    const config = scriptedModelConfig();
+    const model = "anthropic/claude-telemetry-test";
+    config.models.main = { model };
+    config.models.capability = {
+      forceUnknownProviders: ["anthropic"],
+      overrides: {
+        [model]: { limit: { context: 128_000, output: 16_384 }, cost: { input: 1, output: 1 } },
+      },
+    };
+    await using harness = await startScriptedRunner({
+      config,
+      doStream: async () => {
+        throw new Error("invalid signature");
+      },
+    });
+    const requestId = "github:telemetry-signature:input";
+    const lifecycle = await harness.observe(requestId);
+    await harness.publish({
+      requestId,
+      sessionId: "telemetry-signature",
+      text: "question",
+      messages: [
+        { role: "user", content: "earlier question" },
+        { role: "assistant", content: [{ type: "reasoning", text: "unsigned" }] },
+        { role: "user", content: "question" },
+      ],
+    });
+    await expect(lifecycle.terminal).resolves.toBe("failed");
+    await harness.runner.waitForIdle();
+    const transcript = captured.mock.calls.find(([input]) => input.requestId === requestId)?.[0]
+      .transcriptContext;
+    const snapshot = buildTranscriptShapeSnapshot({
+      messages: transcript?.messages ?? [],
+      target: transcript?.target,
+      hashExternalName: (_, raw) => raw,
+    });
+    expect(snapshot.anomalies).toContainEqual(
+      expect.stringContaining("missing_anthropic_signature"),
+    );
   });
 });

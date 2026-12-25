@@ -275,36 +275,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ],
   ["apps/core/src/agent/anthropic-fallback-media.ts", "resolveAnthropicFallbackDownload", "signal"],
   [
-    "apps/core/src/agent/core-named-continuation.ts",
-    "adaptContinuationResultToHost.err.<callback>",
-    "signal",
-  ],
-  [
-    "apps/core/src/agent/core-named-continuation.ts",
-    "createCoreNamedClaudeRuntime.ok.<callback>.recordSuccessfulModelCall",
-    "signal",
-  ],
-  [
-    "apps/core/src/agent/core-primary-continuation.ts",
-    "adaptContinuationResultToHost.err.<callback>",
-    "signal",
-  ],
-  [
-    "apps/core/src/agent/core-primary-continuation.ts",
-    "createCorePrimaryClaudeRuntime.ok.<callback>.createCandidate",
-    "signal",
-  ],
-  [
-    "apps/core/src/agent/core-primary-continuation.ts",
-    "createCorePrimaryClaudeRuntime.ok.<callback>.materializeAttempt",
-    "signal",
-  ],
-  [
-    "apps/core/src/agent/core-primary-continuation.ts",
-    "createCorePrimaryClaudeRuntime.ok.<callback>.recordSuccessfulModelCall",
-    "signal",
-  ],
-  [
     "apps/core/src/surface/bridge/bus-agent-runner/output-publisher.ts",
     "adaptAgentOutputPublishResultToHost.err.<callback>",
     "signal",

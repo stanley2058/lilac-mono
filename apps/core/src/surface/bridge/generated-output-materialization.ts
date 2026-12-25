@@ -3,7 +3,6 @@ import {
   type BlobHandleV1,
   type BlobReadError,
   type BlobReadTerminalError,
-  type BlobRefV1,
   type BlobResolveError,
   type BlobStore,
 } from "@stanley2058/lilac-blob-storage";
@@ -26,11 +25,6 @@ export class SurfaceOutputBlobMaterializationFailed extends TaggedError(
   readonly message: string;
 }> {}
 
-export type MaterializedSurfaceOutputAttachment = {
-  readonly blob: BlobRefV1;
-  readonly attachment: SurfaceAttachment;
-};
-
 function materializationFailure(
   stage: SurfaceOutputBlobMaterializationFailed["stage"],
   cause: SurfaceOutputBlobMaterializationCause,
@@ -47,9 +41,7 @@ export async function materializeSurfaceOutputAttachment(input: {
   readonly blob: BlobHandleV1;
   readonly mimeType: string;
   readonly filename?: string;
-}): Promise<
-  ResultType<MaterializedSurfaceOutputAttachment, SurfaceOutputBlobMaterializationFailed>
-> {
+}): Promise<ResultType<SurfaceAttachment, SurfaceOutputBlobMaterializationFailed>> {
   return Result.gen(async function* () {
     const blob = yield* Result.await(
       input.blobStore
@@ -69,13 +61,10 @@ export async function materializeSurfaceOutputAttachment(input: {
     const kind: SurfaceAttachment["kind"] = input.mimeType.startsWith("image/") ? "image" : "file";
 
     return Result.ok({
-      blob,
-      attachment: {
-        kind,
-        mimeType: input.mimeType,
-        filename: input.filename ?? (kind === "image" ? "image" : "file"),
-        bytes,
-      },
+      kind,
+      mimeType: input.mimeType,
+      filename: input.filename ?? (kind === "image" ? "image" : "file"),
+      bytes,
     });
   });
 }

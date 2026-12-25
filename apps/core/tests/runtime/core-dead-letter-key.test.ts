@@ -15,7 +15,7 @@ import {
 import {
   CoreEventBusSetupFailed,
   setupCoreEventBusResources as setupCoreEventBusResourcesOutcome,
-} from "../../src/runtime/create-core-runtime";
+} from "../../src/runtime/core-event-bus";
 
 async function setupCoreEventBusResources(
   params: Parameters<typeof setupCoreEventBusResourcesOutcome>[0],

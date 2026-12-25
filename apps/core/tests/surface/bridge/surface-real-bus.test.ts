@@ -139,7 +139,6 @@ class RecordingAdapter extends SurfaceAdapterTestBase {
         this.aborted.resolve(reason);
         return Result.ok(undefined);
       },
-      getFinalTextMode: () => "full",
     };
     this.outputStarted.resolve();
     return Result.ok(stream);
@@ -193,7 +192,6 @@ async function ingress(f: Fixture, adapter: RecordingAdapter) {
     eventSource: adapter,
     platform: "discord",
     bus: f.bus,
-    subscriptionId: "ingress",
   });
   cleanups.push(() => bridge.stop());
 }
