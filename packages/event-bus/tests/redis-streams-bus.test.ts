@@ -31,6 +31,7 @@ import {
   HEARTBEAT_SCRIPT,
   REMOVE_IDLE_CONSUMER_SCRIPT,
 } from "../redis-managed-delivery/lua";
+import { createRedisFaultProxy, withinRedisDeadline } from "./helpers/isolated-redis";
 import { removeBusKeys, TEST_REDIS_URL } from "./helpers/test-redis";
 
 function randomId(prefix: string): string {
@@ -1751,6 +1752,73 @@ describe("RedisStreamsBus", () => {
 
     expect(stopMs).toBeLessThan(600);
     await raw.close();
+  });
+
+  it.concurrent.each([
+    ["tail", "is silent"],
+    ["work", "is silent"],
+    ["tail", "waits to reconnect"],
+    ["work", "waits to reconnect"],
+  ] as const)("stop() of a %s reader ends while its connection %s", async (mode, fault) => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const proxy = await createRedisFaultProxy(TEST_REDIS_URL);
+    const proxied = new URL(proxy.url);
+    proxied.pathname = new URL(TEST_REDIS_URL).pathname;
+    const deliveryClients: Redis[] = [];
+    const reading = Promise.withResolvers<void>();
+    let handled = false;
+    Reflect.set(redis, "duplicate", () => {
+      const client = new Redis(proxied.toString(), { retryStrategy: () => 60_000 });
+      client.on("error", () => {});
+      deliveryClients.push(client);
+      for (const command of ["xread", "xreadgroup"] as const) {
+        const read = Reflect.get(client, command);
+        Reflect.set(client, command, (...args: unknown[]) => {
+          if (handled) {
+            if (fault === "is silent") proxy.blockReplies();
+            reading.resolve();
+          }
+          return Reflect.apply(read, client, args);
+        });
+      }
+      return client;
+    });
+    const keyPrefix = `test:lilac-event-bus:${randomId("stop-hung")}`;
+    const raw = createRedisStreamsBus({ redis, keyPrefix });
+    const batch = { maxWaitMs: 50 };
+    try {
+      const subscription = requireOk(
+        await raw.subscribe(
+          "topic",
+          mode === "tail"
+            ? { mode, offset: { type: "begin" }, batch }
+            : { mode, subscriptionId: "stop-hung", startFrom: "beginning", batch },
+          async () => {
+            handled = true;
+            return { disposition: "commit" };
+          },
+        ),
+      );
+      await raw.publish(
+        { topic: "topic", type: "test", data: null },
+        { topic: "topic", type: "test" },
+      );
+      await reading.promise;
+      if (fault === "waits to reconnect") {
+        const reconnecting = deliveryClients.map(
+          (client) => new Promise<void>((resolve) => client.once("reconnecting", () => resolve())),
+        );
+        proxy.disconnect();
+        await Promise.all(reconnecting);
+      }
+
+      requireOk(await withinRedisDeadline(subscription.stop(), "stop of a hung reader", 4_000));
+      requireOk(await subscription.done);
+    } finally {
+      await proxy.close();
+      await removeBusKeys(redis, keyPrefix);
+      redis.disconnect();
+    }
   });
 
   it("exposes tail subscription loop failures through done", async () => {

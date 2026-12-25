@@ -66,6 +66,8 @@ import { lilacEventTypes } from "./lilac-spec";
 
 const DEFAULT_MAX_MESSAGES = 50;
 const DEFAULT_BLOCK_MS = 1000;
+/** Longer than ioredis waits for a connection to close, and within Core's shutdown deadline. */
+const DELIVERY_STOP_TIMEOUT_MS = 2_500;
 const OUTPUT_STREAM_TTL_SECONDS = 24 * 60 * 60;
 export const REQUEST_PUBLICATION_CLAIM_TTL_MS = 30_000;
 const TRIM_DEBOUNCE_MS = 100;
@@ -1612,6 +1614,26 @@ export class RedisStreamsBus implements RawBus {
     }
 
     const abortController = new AbortController();
+    const connectionsAbandoned = new AbortController();
+    // ioredis leaves a command unsettled while Redis stays silent, and also when `disconnect()` comes
+    // between two attempts to connect. A stop then settles it here.
+    const captureCommand = <T>(
+      command: () => Promise<T>,
+    ): Promise<ResultType<T, CapturedRedisStreamsFailure>> => {
+      const completed = Promise.withResolvers<ResultType<T, CapturedRedisStreamsFailure>>();
+      const abandon = (): void => {
+        const closed = captureRedisStreamsFailure(new Error("Connection is closed."));
+        completed.resolve(Result.err(closed()));
+      };
+      connectionsAbandoned.signal.addEventListener("abort", abandon, { once: true });
+      void Result.tryPromise({ try: command, catch: captureRedisStreamsFailure }).then(
+        (captured) => {
+          connectionsAbandoned.signal.removeEventListener("abort", abandon);
+          completed.resolve(settleRedisStreamsCapture(captured));
+        },
+      );
+      return completed.promise;
+    };
     const acquired = await this.subPool.acquire();
     const lease = acquired.match<RedisLease | EventDeliveryStartFailed>({
       ok: (value) => value,
@@ -2053,20 +2075,16 @@ export class RedisStreamsBus implements RawBus {
       }
       let cursor = redisIdForOptionalOffset(opts.offset);
       while (!abortController.signal.aborted) {
-        const read = settleRedisStreamsCapture(
-          await Result.tryPromise({
-            try: () =>
-              subRedis.xread(
-                "COUNT",
-                String(tailMaxMessages),
-                "BLOCK",
-                String(blockMs),
-                "STREAMS",
-                streamKey,
-                cursor,
-              ),
-            catch: captureRedisStreamsFailure,
-          }),
+        const read = await captureCommand(() =>
+          subRedis.xread(
+            "COUNT",
+            String(tailMaxMessages),
+            "BLOCK",
+            String(blockMs),
+            "STREAMS",
+            streamKey,
+            cursor,
+          ),
         );
         if (read.isErr()) {
           const readError = read.error;
@@ -2132,12 +2150,7 @@ export class RedisStreamsBus implements RawBus {
         cursor: Cursor | undefined,
         message: string,
       ): Promise<CapturedTransport<T>> => {
-        const captured = settleRedisStreamsCapture(
-          await Result.tryPromise({
-            try: operation,
-            catch: captureRedisStreamsFailure,
-          }),
-        );
+        const captured = await captureCommand(operation);
         const outcome = redisStreamsOutcome(captured);
         if (outcome.kind === "ok") return { status: "ok", value: outcome.value };
         if (outcome.error.kind === "panic") throw outcome.error.panic;
@@ -2185,12 +2198,7 @@ export class RedisStreamsBus implements RawBus {
           timer = setTimeout(() => {
             timer = null;
             heartbeatTask = (async () => {
-              const heartbeated = settleRedisStreamsCapture(
-                await Result.tryPromise({
-                  try: () => managed.heartbeat(id, lease),
-                  catch: captureRedisStreamsFailure,
-                }),
-              );
+              const heartbeated = await captureCommand(() => managed.heartbeat(id, lease));
               const heartbeatOutcome = redisStreamsOutcome(heartbeated);
               if (heartbeatOutcome.kind === "error") {
                 lose({ kind: "error", failure: heartbeatOutcome.error });
@@ -2366,12 +2374,7 @@ export class RedisStreamsBus implements RawBus {
           this.scheduleAcknowledgedTrim(topic, streamKey);
           return { status: "advance" };
         };
-        const finalized = settleRedisStreamsCapture(
-          await Result.tryPromise({
-            try: finalizeDeadLetter,
-            catch: captureRedisStreamsFailure,
-          }),
-        );
+        const finalized = await captureCommand(finalizeDeadLetter);
         const finalizeOutcome = redisStreamsOutcome(finalized);
         if (finalizeOutcome.kind === "error") {
           if (finalizeOutcome.error.kind === "panic") {
@@ -2688,23 +2691,19 @@ export class RedisStreamsBus implements RawBus {
         if (recoveryHandled && (ordered || ++recoveryBatchSize < 64)) continue;
         recoveryBatchSize = 0;
 
-        const read = settleRedisStreamsCapture(
-          await Result.tryPromise({
-            try: () =>
-              subRedis.xreadgroup(
-                "GROUP",
-                physicalGroup,
-                durableConsumerId,
-                "COUNT",
-                "1",
-                "BLOCK",
-                String(blockMs),
-                "STREAMS",
-                streamKey,
-                ">",
-              ),
-            catch: captureRedisStreamsFailure,
-          }),
+        const read = await captureCommand(() =>
+          subRedis.xreadgroup(
+            "GROUP",
+            physicalGroup,
+            durableConsumerId,
+            "COUNT",
+            "1",
+            "BLOCK",
+            String(blockMs),
+            "STREAMS",
+            streamKey,
+            ">",
+          ),
         );
         if (read.isErr()) {
           const readError = read.error;
@@ -2929,11 +2928,17 @@ export class RedisStreamsBus implements RawBus {
         abortController.abort();
         activeAttempt?.shutdown();
         managedRedisClient?.disconnect();
-        if (blockMs > 500) {
+        const disconnectReader = (): void => {
           disconnectOnStop = true;
           subRedis.disconnect();
-        }
+        };
+        if (blockMs > 500) disconnectReader();
+        const abandonTimer = setTimeout(() => {
+          disconnectReader();
+          connectionsAbandoned.abort();
+        }, DELIVERY_STOP_TIMEOUT_MS);
         const completedLoop = await loopCompletion;
+        clearTimeout(abandonTimer);
         const groupCleanup = await cleanupGroup();
         const released = await cleanupLease();
 
