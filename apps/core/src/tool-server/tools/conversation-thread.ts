@@ -187,6 +187,9 @@ function conversationThreadFailure(
       return conversationThreadServerFailure("unavailable", message);
     case "ConversationThreadSummarizationRuntimeError":
     case "ConversationThreadOperationFailed":
+    case "CorruptPersistedFields":
+    case "MalformedSerialization":
+    case "UnsupportedVersion":
       return conversationThreadServerFailure("internal", message);
     default:
       if (/\b(?:abort(?:ed)?|cancelled)\b/.test(normalized)) {

@@ -1213,6 +1213,31 @@ describe("conversation thread store", () => {
     expect(second?.messages.map((item) => item.messageId)).toEqual(["b1", "b2"]);
   });
 
+  it("reports damaged stored data as internal and a blank thread id as usage", async () => {
+    using stores = await openStores();
+    const { searchStore, threadStore, dbPath } = stores;
+    searchStore.upsertMessages([
+      msg({ messageId: "m1", userId: "u1", text: "we discussed vector search for memory", ts: 1 }),
+      msg({ messageId: "m2", userId: "u2", text: "sqlite vec can back thread embeddings", ts: 2 }),
+    ]);
+    const service = threadService(threadStore, {
+      summarizer: async () => ({ title: "Title", brief: "Brief", topics: ["topic"] }),
+    });
+    const run = await service.runSummarization({ now: Date.now() + 2 * HOUR });
+    expect(run.summarized).toBe(1);
+    using database = new Database(dbPath, { strict: true });
+    database.run("UPDATE conversation_thread_summaries SET importance = 'bogus'");
+    const tool = new ConversationThread({ service: createConversationThreadToolService(service) });
+
+    expect(
+      await tool.call("conversation.thread.metadata", { threadIds: ["discord:channel:c1:m1"] }),
+    ).toMatchObject({ status: "error", error: { kind: "internal" } });
+    expect(await tool.call("conversation.thread.metadata", { threadIds: [" "] })).toMatchObject({
+      status: "error",
+      error: { kind: "usage", message: "conversation thread metadata requires threadIds" },
+    });
+  });
+
   it("summarizes, searches, and reads through conversation.thread tools", async () => {
     using stores = await openStores();
     const { searchStore, threadStore } = stores;

@@ -3618,13 +3618,13 @@ export function createConversationThreadToolService(
   service: ConversationThreadService,
 ): ConversationThreadToolService {
   const resolvePersistenceOperation = async <T>(
-    operation: Promise<ResultType<T, { readonly message: string }>>,
+    operation: Promise<ResultType<T, Error>>,
   ): Promise<T> => {
     const result = await operation;
     return result.match({
       ok: (value) => () => value,
       err: (error) => () => {
-        throw new Error(error.message);
+        throw error;
       },
     })();
   };
