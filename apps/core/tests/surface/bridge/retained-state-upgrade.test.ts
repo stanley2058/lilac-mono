@@ -1,7 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
-import SuperJSON from "superjson";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { lilacEventTypes, outReqTopic } from "@stanley2058/lilac-event-bus";
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
@@ -10,7 +9,6 @@ import { Result } from "better-result";
 import {
   SqliteAgentRunJournal,
   createAgentRunCheckpoint,
-  type AgentRunCheckpointV1,
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import {
   joinAgentRunRecoveryHeads,
@@ -28,52 +26,10 @@ import {
   startBusAgentRunner,
 } from "./bus-agent-runner-test-support";
 
-// Schema 1 predates checkpoint deltas; its head duplicates the last full event payload.
-function seedSchemaOneJournal(
-  db: Database,
-  identity: { requestDeliveryId: string; requestId: string; sessionId: string },
-  checkpoint: AgentRunCheckpointV1,
-) {
-  db.run(`
-    CREATE TABLE agent_run_wal_metadata (
-      singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1), schema_version INTEGER NOT NULL
-    ) STRICT;
-    CREATE TABLE agent_run_wal_heads (
-      request_delivery_id TEXT PRIMARY KEY NOT NULL, request_id TEXT NOT NULL,
-      session_id TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('active', 'terminal')),
-      latest_sequence INTEGER NOT NULL, checkpoint_sequence INTEGER, checkpoint_json TEXT,
-      terminal_outcome_json TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-      FOREIGN KEY (request_delivery_id) REFERENCES request_delivery_records(request_delivery_id) ON DELETE CASCADE
-    ) STRICT;
-    CREATE TABLE agent_run_wal_events (
-      request_delivery_id TEXT NOT NULL, sequence INTEGER NOT NULL,
-      event_kind TEXT NOT NULL CHECK (event_kind IN ('opened', 'checkpoint', 'terminal')),
-      payload_json TEXT NOT NULL, created_at INTEGER NOT NULL,
-      PRIMARY KEY (request_delivery_id, sequence),
-      FOREIGN KEY (request_delivery_id) REFERENCES request_delivery_records(request_delivery_id) ON DELETE CASCADE
-    ) STRICT;
-    INSERT INTO agent_run_wal_metadata VALUES (1, 1);
-  `);
-  db.run("INSERT INTO agent_run_wal_heads VALUES (?, ?, ?, 'active', 2, 2, ?, NULL, 1, 1)", [
-    identity.requestDeliveryId,
-    identity.requestId,
-    identity.sessionId,
-    SuperJSON.stringify(checkpoint),
-  ]);
-  db.run("INSERT INTO agent_run_wal_events VALUES (?, 1, 'opened', ?, 1)", [
-    identity.requestDeliveryId,
-    SuperJSON.stringify({ version: 1 }),
-  ]);
-  db.run("INSERT INTO agent_run_wal_events VALUES (?, 2, 'checkpoint', ?, 1)", [
-    identity.requestDeliveryId,
-    SuperJSON.stringify(checkpoint),
-  ]);
-}
-
 describe("retained state across supported upgrades", () => {
   for (const prior of [
     "before-journal",
-    "schema-1",
+    "checkpoint",
     "corrupt-checkpoint",
     "future-journal",
   ] as const) {
@@ -112,17 +68,19 @@ describe("retained state across supported upgrades", () => {
         const beforeUpgrade = requireBusOk(f.store.load(identity.requestDeliveryId));
         expect(beforeUpgrade.state).toBe("accepted");
         if (prior !== "before-journal") {
-          seedSchemaOneJournal(
-            db,
-            identity,
-            createAgentRunCheckpoint({
-              messages: [
-                { role: "user", content: "original accepted input" },
-                { role: "assistant", content: "retained checkpoint progress" },
-                { role: "user", content: "continue the older checkpoint" },
-              ],
-            }),
-          );
+          const older = new SqliteAgentRunJournal({
+            dbPath: join(f.directory, "request-delivery.sqlite"),
+          });
+          const opened = requireBusOk(older.openRun(identity));
+          const checkpoint = createAgentRunCheckpoint({
+            messages: [
+              { role: "user", content: "original accepted input" },
+              { role: "assistant", content: "retained checkpoint progress" },
+              { role: "user", content: "continue the older checkpoint" },
+            ],
+          });
+          requireBusOk(older.writeCheckpoint(opened, checkpoint));
+          older.close();
         }
         if (prior === "corrupt-checkpoint") {
           db.run(
@@ -158,18 +116,11 @@ describe("retained state across supported upgrades", () => {
             )
             .get()?.schema_version,
         ).toBe(2);
-        if (prior === "schema-1") {
+        if (prior === "checkpoint") {
           expect(recovered.heads[0]?.checkpoint?.messages).toContainEqual({
             role: "assistant",
             content: "retained checkpoint progress",
           });
-          expect(
-            db
-              .query<{ delta: number; checkpoint_json: string | null }, []>(
-                "SELECT e.delta, h.checkpoint_json FROM agent_run_wal_events e JOIN agent_run_wal_heads h USING (request_delivery_id) WHERE e.event_kind = 'checkpoint'",
-              )
-              .get(),
-          ).toEqual({ delta: 0, checkpoint_json: null });
         }
         const recoveryJoin = joinAgentRunRecoveryHeads({
           heads: recovered.heads,
@@ -237,7 +188,7 @@ describe("retained state across supported upgrades", () => {
         await withBusDeadline(runner.waitForIdle(), "upgraded runner settlement");
         expect(prompts).toHaveLength(1);
         expect(prompts[0]).toContain("original accepted input");
-        expect(prompts[0]?.includes("retained checkpoint progress")).toBe(prior === "schema-1");
+        expect(prompts[0]?.includes("retained checkpoint progress")).toBe(prior === "checkpoint");
         expect(seen[0]).toBe("retained pre-upgrade output");
         expect(seen.join("")).toContain("upgraded response");
         const replay = requireBusOk(

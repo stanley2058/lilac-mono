@@ -26,7 +26,8 @@ import type {
   SurfaceMessage,
   SurfacePlatform,
 } from "@stanley2058/lilac-surface-contracts/types";
-import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
+import { configureSqliteConnection, requireSupportedTable } from "@stanley2058/lilac-utils/sqlite";
+import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 export const DISCORD_SEARCH_NEW_MESSAGE_HEAL_LIMIT = 50;
 export const DISCORD_SEARCH_HEAL_CAP = 300;
@@ -234,12 +235,13 @@ export class DiscordSearchStore {
       );
     `);
 
-    const columns = this.db
-      .query<{ name: string }, []>("PRAGMA table_info(discord_search_messages)")
-      .all();
-    if (!columns.some((column) => column.name === "attachments_hash")) {
-      this.db.run("ALTER TABLE discord_search_messages ADD COLUMN attachments_hash TEXT;");
-    }
+    adaptToolResultToHost(
+      requireSupportedTable(this.db, {
+        file: "discord-search.db",
+        table: "discord_search_messages",
+        definition: "attachments_hash TEXT",
+      }),
+    );
 
     this.db.run(`
       CREATE TABLE IF NOT EXISTS discord_search_message_attachments (
@@ -263,22 +265,13 @@ export class DiscordSearchStore {
       );
     `);
 
-    const attachmentColumns = this.db
-      .query<{ name: string }, []>("PRAGMA table_info(discord_search_message_attachments)")
-      .all();
-    const cacheColumns = [
-      ["blob_ref_version", "INTEGER"],
-      ["blob_object_id", "TEXT"],
-      ["blob_sha256", "TEXT"],
-      ["blob_byte_length", "INTEGER"],
-      ["blob_expires_at", "INTEGER"],
-      ["blob_cached_at", "INTEGER"],
-    ] as const;
-    for (const [name, type] of cacheColumns) {
-      if (!attachmentColumns.some((column) => column.name === name)) {
-        this.db.run(`ALTER TABLE discord_search_message_attachments ADD COLUMN ${name} ${type};`);
-      }
-    }
+    adaptToolResultToHost(
+      requireSupportedTable(this.db, {
+        file: "discord-search.db",
+        table: "discord_search_message_attachments",
+        definition: "blob_cached_at INTEGER",
+      }),
+    );
 
     this.db.run(`
       CREATE INDEX IF NOT EXISTS idx_discord_search_messages_channel_ts

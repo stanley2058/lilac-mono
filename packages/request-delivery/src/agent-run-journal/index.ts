@@ -9,6 +9,7 @@ import {
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
 import { classifyBunSqliteError, runBunSqliteTransaction } from "@stanley2058/lilac-utils";
+import { requireSupportedTable } from "@stanley2058/lilac-utils/sqlite";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import SuperJSON from "superjson";
 import { z } from "zod";
@@ -23,8 +24,6 @@ import {
 } from "../image-checkpoint";
 
 const JOURNAL_SCHEMA_VERSION = 2 as const;
-// Schema 1 stored only full checkpoints; its events read as schema 2 snapshots.
-const MIGRATABLE_JOURNAL_SCHEMA_VERSION = 1 as const;
 const MAX_CHECKPOINT_DELTA_CHAIN = 64;
 
 const terminalOutcomeSchema = z.strictObject({
@@ -205,15 +204,6 @@ export interface AgentRunJournal {
 export class AgentRunJournalSqliteFailure extends TaggedError("AgentRunJournalSqliteFailure")<{
   readonly operation: string;
   readonly code: string;
-  readonly message: string;
-}> {}
-
-/** The schema 1 journal stayed intact after its upgrade rolled back; startup must not reset it. */
-export class AgentRunJournalMigrationFailure extends TaggedError(
-  "AgentRunJournalMigrationFailure",
-)<{
-  readonly fromVersion: number;
-  readonly toVersion: number;
   readonly message: string;
 }> {}
 
@@ -472,19 +462,13 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
         }),
     });
     if (created.isErr()) this.#resetAllTables();
-    // A failed upgrade rolls back to the intact schema 1 journal; resetting here would drop
-    // checkpoints the next start can still migrate and recover.
-    const migrated = Result.try({
-      try: () => this.#migrateSchema(),
-      catch: () =>
-        new AgentRunJournalMigrationFailure({
-          fromVersion: MIGRATABLE_JOURNAL_SCHEMA_VERSION,
-          toVersion: JOURNAL_SCHEMA_VERSION,
-          message: "Agent run journal schema migration failed",
-        }),
+    const supported = requireSupportedTable(this.#database, {
+      file: "request-delivery.db",
+      table: "agent_run_wal_events",
+      definition: "delta INTEGER",
     });
-    if (migrated.isErr()) this.#database.close();
-    adaptToolResultToHost(migrated);
+    if (supported.isErr()) this.#database.close();
+    adaptToolResultToHost(supported);
   }
 
   close(): void {
@@ -527,25 +511,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
       INSERT OR IGNORE INTO agent_run_wal_metadata (singleton, schema_version)
         VALUES (1, ${JOURNAL_SCHEMA_VERSION});
     `);
-  }
-
-  #migrateSchema(): void {
-    const metadata = this.#database
-      .query<{ schema_version: number }, []>(
-        "SELECT schema_version FROM agent_run_wal_metadata WHERE singleton = 1",
-      )
-      .get();
-    if (metadata?.schema_version !== MIGRATABLE_JOURNAL_SCHEMA_VERSION) return;
-    this.#database.transaction(() => {
-      this.#database.run(
-        "ALTER TABLE agent_run_wal_events ADD COLUMN delta INTEGER NOT NULL DEFAULT 0 CHECK (delta IN (0, 1))",
-      );
-      this.#database.run("UPDATE agent_run_wal_heads SET checkpoint_json = NULL");
-      this.#database.run(
-        "UPDATE agent_run_wal_metadata SET schema_version = ? WHERE singleton = 1",
-        [JOURNAL_SCHEMA_VERSION],
-      );
-    })();
   }
 
   #selectHead(runId: string): JournalHeadStateRow | null {

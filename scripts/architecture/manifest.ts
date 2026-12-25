@@ -3319,7 +3319,6 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
   },
   ...[
     "SqliteQuestionStore.create",
-    "SqliteQuestionStore.migrateDiscordSchema",
     "SqliteQuestionStore.replaceTokens",
     "SqliteQuestionStore.applyAnswer",
     "SqliteQuestionStore.interruptPending",
@@ -3327,15 +3326,12 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
     module: "packages/request-delivery/src/question-store.ts",
     exportName,
   })),
-  ...[
-    "SqliteJobStore.migratePlatformSchema",
-    "SqliteJobStore.reserve",
-    "SqliteJobStore.finish",
-    "SqliteJobStore.claimWake",
-  ].map((exportName) => ({
-    module: "packages/execution/src/jobs/job-store.ts",
-    exportName,
-  })),
+  ...["SqliteJobStore.reserve", "SqliteJobStore.finish", "SqliteJobStore.claimWake"].map(
+    (exportName) => ({
+      module: "packages/execution/src/jobs/job-store.ts",
+      exportName,
+    }),
+  ),
 ].map((identity): SqliteTransactionConsumerRegistration => ({
   identity,
   adapter: UTILS_SQLITE_TRANSACTION_ADAPTER_IDENTITY,
