@@ -255,7 +255,7 @@ pub fn write_text(path: &str, content: &str, create_parents: bool) -> Result<(),
             .truncate(true),
     )?;
     file.write_all(content.as_bytes())
-        .map_err(|error| FsError::from_io(&error, "open", path))
+        .map_err(|error| FsError::from_write(&error))
 }
 
 pub fn unlink(path: &str) -> Result<(), FsError> {

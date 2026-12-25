@@ -80,6 +80,9 @@ the `data/core-config.yaml` bind mount and pass the required environment variabl
 Compose only forwards variables declared in its service configuration; a provider key in your host
 environment or root `.env` file alone does not put it in the container.
 
+`compose.yaml` sets the container's data paths and `REDIS_URL` itself, so the `DATA_DIR` and `REDIS_URL`
+of a host run do not reach the container. To change them, use a `compose.override.yaml`.
+
 ```sh
 bun run docker:compose:build
 docker compose up -d

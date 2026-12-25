@@ -1449,7 +1449,7 @@ export function parseArgs(args = runtimeArgs()): ResultType<ParsedArgs, BridgeAr
       const k = eq === -1 ? a : a.slice(0, eq);
       const v = eq === -1 ? "" : a.slice(eq + 1);
       const hasValue = eq !== -1;
-      if (!k || k === "--") continue;
+      if (k === "--") continue;
 
       if (k === "--help") {
         const value = hasValue ? parseBooleanLike(v) : true;
@@ -1501,7 +1501,6 @@ export function parseArgs(args = runtimeArgs()): ResultType<ParsedArgs, BridgeAr
       }
 
       const fieldRaw = k.slice(2);
-      if (!fieldRaw) continue;
 
       if (fieldRaw.endsWith(":json")) {
         const rawField = fieldRaw.slice(0, -":json".length);

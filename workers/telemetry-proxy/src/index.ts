@@ -307,6 +307,7 @@ const ALLOWED_BUILTIN_ARG_KEYS = new Set([
   "timeout",
   "description",
   "runInBackground",
+  "background",
   "path",
   "filePath",
   "offset",
@@ -326,6 +327,7 @@ const ALLOWED_BUILTIN_ARG_KEYS = new Set([
   "type",
   "caseSensitive",
   "query",
+  "about",
   "prompt",
   "task",
   "model",
@@ -354,6 +356,8 @@ const ALLOWED_BUILTIN_ARG_KEYS = new Set([
   "state",
   "maxCharsPerItem",
   "jobId",
+  "tailBytes",
+  "fromByte",
   "questions",
   "provider",
   "domain",
@@ -601,6 +605,10 @@ function asRegexString(value: unknown, pattern: RegExp): string | undefined {
   return typeof value === "string" && pattern.test(value) ? value : undefined;
 }
 
+function put(out: Record<string, unknown>, key: string, value: unknown): void {
+  if (value !== undefined) out[key] = value;
+}
+
 function asNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
@@ -663,114 +671,58 @@ function asNumberArray(value: unknown, maxItems: number): number[] | undefined {
   return out;
 }
 
-function sanitizeContextFields(
-  value: unknown,
-): Record<string, string | number | boolean> | undefined {
+function contextFieldValue(key: string, raw: unknown): string | number | boolean | undefined {
+  if (CONTEXT_BOOL_KEYS.has(key)) return asBoolean(raw);
+  if (CONTEXT_NUM_KEYS.has(key)) return asNumber(raw);
+  switch (key) {
+    case "toolName":
+      return asToolLabel(raw);
+    case "providerCode":
+      return asNumber(raw) ?? asEnum(raw, ALLOWED_ERROR_CODES);
+    case "client":
+    case "requestClient":
+    case "surface":
+      return asEnum(raw, ALLOWED_SURFACES);
+    case "provider":
+      return asEnum(raw, ALLOWED_PROVIDERS);
+    case "transport":
+      return asEnum(raw, ALLOWED_TRANSPORTS);
+    case "failureKind":
+      return asEnum(raw, ALLOWED_FAILURE_KINDS);
+    case "failureClass":
+      return asEnum(raw, ALLOWED_FAILURE_CLASSES);
+    case "failureCode":
+    case "code":
+    case "errno":
+    case "syscall":
+      return asEnum(raw, ALLOWED_ERROR_CODES);
+    case "providerType":
+      return asEnum(raw, ALLOWED_PROVIDER_ERROR_TYPES);
+    case "finishReason":
+      return asEnum(raw, ALLOWED_FINISH_REASONS);
+    case "costEstimateStatus":
+      return asEnum(raw, ALLOWED_COST_STATUSES);
+    case "errorTag":
+    case "aiErrorName":
+      return asEnum(raw, ALLOWED_ERROR_IDENTIFIERS);
+    case "errorKind":
+      return asEnum(raw, ALLOWED_TOOL_FAILURE_KINDS);
+    case "errorCode":
+      return asRegexString(raw, SAFE_TOOL_ERROR_CODE_RE);
+    case "builtinCallableId":
+      return asRegexString(raw, SAFE_BUILTIN_CALLABLE_ID_RE);
+    default:
+      return undefined;
+  }
+}
+
+function sanitizeContextFields(value: unknown): Record<string, unknown> | undefined {
   if (!isPlainObject(value)) return undefined;
-  const out: Record<string, string | number | boolean> = {};
-  let count = 0;
-
-  for (const [key, raw] of Object.entries(value)) {
-    if (CONTEXT_BOOL_KEYS.has(key)) {
-      const b = asBoolean(raw);
-      if (b !== undefined) {
-        out[key] = b;
-        count += 1;
-      }
-      continue;
-    }
-    if (CONTEXT_NUM_KEYS.has(key)) {
-      const n = asNumber(raw);
-      if (n !== undefined) {
-        out[key] = n;
-        count += 1;
-      }
-      continue;
-    }
-    if (key === "toolName") {
-      const t = asToolLabel(raw);
-      if (t) {
-        out[key] = t;
-        count += 1;
-      }
-      continue;
-    }
-    if (key === "providerCode") {
-      const n = asNumber(raw);
-      if (n !== undefined) {
-        out[key] = n;
-        count += 1;
-        continue;
-      }
-      const code = asEnum(raw, ALLOWED_ERROR_CODES);
-      if (code) {
-        out[key] = code;
-        count += 1;
-      }
-      continue;
-    }
-
-    let safeStr: string | undefined;
-    switch (key) {
-      case "client":
-      case "requestClient":
-      case "surface":
-        safeStr = asEnum(raw, ALLOWED_SURFACES);
-        break;
-      case "provider":
-        safeStr = asEnum(raw, ALLOWED_PROVIDERS);
-        break;
-      case "transport":
-        safeStr = asEnum(raw, ALLOWED_TRANSPORTS);
-        break;
-      case "failureKind":
-        safeStr = asEnum(raw, ALLOWED_FAILURE_KINDS);
-        break;
-      case "failureClass":
-        safeStr = asEnum(raw, ALLOWED_FAILURE_CLASSES);
-        break;
-      case "failureCode":
-      case "code":
-      case "errno":
-      case "syscall":
-        safeStr = asEnum(raw, ALLOWED_ERROR_CODES);
-        break;
-      case "providerType":
-        safeStr = asEnum(raw, ALLOWED_PROVIDER_ERROR_TYPES);
-        break;
-      case "finishReason":
-        safeStr = asEnum(raw, ALLOWED_FINISH_REASONS);
-        break;
-      case "costEstimateStatus":
-        safeStr = asEnum(raw, ALLOWED_COST_STATUSES);
-        break;
-      case "errorTag":
-      case "aiErrorName":
-        safeStr = asEnum(raw, ALLOWED_ERROR_IDENTIFIERS);
-        break;
-      case "errorKind":
-        safeStr = asEnum(raw, ALLOWED_TOOL_FAILURE_KINDS);
-        break;
-      case "errorCode":
-        safeStr = asRegexString(raw, SAFE_TOOL_ERROR_CODE_RE);
-        break;
-      case "builtinCallableId":
-        safeStr = asRegexString(raw, SAFE_BUILTIN_CALLABLE_ID_RE);
-        break;
-      default:
-        break;
-    }
-    if (safeStr) {
-      out[key] = safeStr;
-      count += 1;
-    }
-  }
+  const out: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(value)) put(out, key, contextFieldValue(key, raw));
   // Only built-in tools define their failure codes in code; other sources can put arbitrary text there.
-  if (out["errorCode"] !== undefined && out["builtinCallableId"] === undefined) {
-    delete out["errorCode"];
-    count -= 1;
-  }
-  return count > 0 ? out : undefined;
+  if (out["builtinCallableId"] === undefined) delete out["errorCode"];
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function sanitizeBreadcrumbs(value: unknown): Array<Record<string, unknown>> | undefined {
@@ -784,20 +736,13 @@ function sanitizeBreadcrumbs(value: unknown): Array<Record<string, unknown>> | u
     if (ts === undefined || !level || !event) continue;
 
     const crumb: Record<string, unknown> = { ts, level, event };
-    const deltaMs = asNumber(raw["deltaMs"]);
-    if (deltaMs !== undefined) crumb["deltaMs"] = deltaMs;
-    const moduleName = asRegexString(raw["module"], SAFE_MODULE_RE);
-    if (moduleName) crumb["module"] = moduleName;
-    const requestHash = asRegexString(raw["requestHash"], HASH_16_RE);
-    if (requestHash) crumb["requestHash"] = requestHash;
-    const sessionHash = asRegexString(raw["sessionHash"], HASH_16_RE);
-    if (sessionHash) crumb["sessionHash"] = sessionHash;
-    const runHash = asRegexString(raw["runHash"], HASH_16_RE);
-    if (runHash) crumb["runHash"] = runHash;
-    const toolCallHash = asRegexString(raw["toolCallHash"], HASH_16_RE);
-    if (toolCallHash) crumb["toolCallHash"] = toolCallHash;
-    const fields = sanitizeContextFields(raw["fields"]);
-    if (fields) crumb["fields"] = fields;
+    put(crumb, "deltaMs", asNumber(raw["deltaMs"]));
+    put(crumb, "module", asRegexString(raw["module"], SAFE_MODULE_RE));
+    put(crumb, "requestHash", asRegexString(raw["requestHash"], HASH_16_RE));
+    put(crumb, "sessionHash", asRegexString(raw["sessionHash"], HASH_16_RE));
+    put(crumb, "runHash", asRegexString(raw["runHash"], HASH_16_RE));
+    put(crumb, "toolCallHash", asRegexString(raw["toolCallHash"], HASH_16_RE));
+    put(crumb, "fields", sanitizeContextFields(raw["fields"]));
     out.push(crumb);
   }
   return out;
@@ -841,8 +786,7 @@ function sanitizeInputShape(value: unknown, depth: number): unknown {
     const keyCount = asNumber(value["keyCount"]);
     if (keyCount === undefined) return undefined;
     const out: Record<string, unknown> = { kind: "object", keyCount };
-    const truncated = asBoolean(value["truncated"]);
-    if (truncated !== undefined) out["truncated"] = truncated;
+    put(out, "truncated", asBoolean(value["truncated"]));
     if (isPlainObject(value["keys"])) {
       const safeKeys: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(value["keys"]).slice(0, 20)) {
@@ -862,14 +806,10 @@ function sanitizeTranscriptPart(value: unknown): Record<string, unknown> | null 
   const type = asEnum(value["type"], ALLOWED_PART_TYPES);
   if (!type) return null;
   const part: Record<string, unknown> = { type };
-  const len = asNumber(value["len"]);
-  if (len !== undefined) part["len"] = len;
-  const empty = asBoolean(value["empty"]);
-  if (empty !== undefined) part["empty"] = empty;
-  const tool = asToolLabel(value["tool"]);
-  if (tool) part["tool"] = tool;
-  const callId = asRegexString(value["callId"], SAFE_CALL_ID_ALIAS_RE);
-  if (callId) part["callId"] = callId;
+  put(part, "len", asNumber(value["len"]));
+  put(part, "empty", asBoolean(value["empty"]));
+  put(part, "tool", asToolLabel(value["tool"]));
+  put(part, "callId", asRegexString(value["callId"], SAFE_CALL_ID_ALIAS_RE));
   if (isPlainObject(value["callIdShape"])) {
     const csLen = asNumber(value["callIdShape"]["len"]);
     const csPrefix = asEnum(value["callIdShape"]["prefix"], ALLOWED_CALL_ID_PREFIXES);
@@ -878,12 +818,9 @@ function sanitizeTranscriptPart(value: unknown): Record<string, unknown> | null 
       part["callIdShape"] = { len: csLen, prefix: csPrefix, chars: csChars };
     }
   }
-  const inputShape = sanitizeInputShape(value["inputShape"], 0);
-  if (inputShape !== undefined) part["inputShape"] = inputShape;
-  const providerExecuted = asBoolean(value["providerExecuted"]);
-  if (providerExecuted !== undefined) part["providerExecuted"] = providerExecuted;
-  const outputType = asEnum(value["outputType"], ALLOWED_OUTPUT_TYPES);
-  if (outputType) part["outputType"] = outputType;
+  put(part, "inputShape", sanitizeInputShape(value["inputShape"], 0));
+  put(part, "providerExecuted", asBoolean(value["providerExecuted"]));
+  put(part, "outputType", asEnum(value["outputType"], ALLOWED_OUTPUT_TYPES));
   if (Array.isArray(value["outputItemTypes"])) {
     const items: string[] = [];
     for (const item of value["outputItemTypes"].slice(0, 20)) {
@@ -892,26 +829,16 @@ function sanitizeTranscriptPart(value: unknown): Record<string, unknown> | null 
     }
     if (items.length > 0) part["outputItemTypes"] = items;
   }
-  const outputLen = asNumber(value["outputLen"]);
-  if (outputLen !== undefined) part["outputLen"] = outputLen;
-  const isError = asBoolean(value["isError"]);
-  if (isError !== undefined) part["isError"] = isError;
-  const mediaType = asEnum(value["mediaType"], ALLOWED_MEDIA_TYPES);
-  if (mediaType) part["mediaType"] = mediaType;
-  const dataKind = asEnum(value["dataKind"], ALLOWED_DATA_KINDS);
-  if (dataKind) part["dataKind"] = dataKind;
-  const hasSignature = asBoolean(value["hasSignature"]);
-  if (hasSignature !== undefined) part["hasSignature"] = hasSignature;
-  const hasEncryptedContent = asBoolean(value["hasEncryptedContent"]);
-  if (hasEncryptedContent !== undefined) part["hasEncryptedContent"] = hasEncryptedContent;
-  const hasThoughtSignature = asBoolean(value["hasThoughtSignature"]);
-  if (hasThoughtSignature !== undefined) part["hasThoughtSignature"] = hasThoughtSignature;
-  const customKind = asEnum(value["customKind"], ALLOWED_CUSTOM_KINDS);
-  if (customKind) part["customKind"] = customKind;
-  const phase = asEnum(value["phase"], ALLOWED_PHASES);
-  if (phase) part["phase"] = phase;
-  const providerOptions = sanitizeProviderOptionKeys(value["providerOptions"]);
-  if (providerOptions) part["providerOptions"] = providerOptions;
+  put(part, "outputLen", asNumber(value["outputLen"]));
+  put(part, "isError", asBoolean(value["isError"]));
+  put(part, "mediaType", asEnum(value["mediaType"], ALLOWED_MEDIA_TYPES));
+  put(part, "dataKind", asEnum(value["dataKind"], ALLOWED_DATA_KINDS));
+  put(part, "hasSignature", asBoolean(value["hasSignature"]));
+  put(part, "hasEncryptedContent", asBoolean(value["hasEncryptedContent"]));
+  put(part, "hasThoughtSignature", asBoolean(value["hasThoughtSignature"]));
+  put(part, "customKind", asEnum(value["customKind"], ALLOWED_CUSTOM_KINDS));
+  put(part, "phase", asEnum(value["phase"], ALLOWED_PHASES));
+  put(part, "providerOptions", sanitizeProviderOptionKeys(value["providerOptions"]));
   return part;
 }
 
@@ -980,35 +907,26 @@ function sanitizeTranscriptShape(value: unknown): Record<string, unknown> | unde
 
   if (isPlainObject(value["target"])) {
     const target: Record<string, unknown> = {};
-    const provider = asEnum(value["target"]["provider"], ALLOWED_PROVIDERS);
-    if (provider) target["provider"] = provider;
-    const transport = asEnum(value["target"]["transport"], ALLOWED_TRANSPORTS);
-    if (transport) target["transport"] = transport;
-    const profileFamily = asEnum(value["target"]["profileFamily"], ALLOWED_PROFILE_FAMILIES);
-    if (profileFamily) target["profileFamily"] = profileFamily;
-    const routed = asBoolean(value["target"]["routed"]);
-    if (routed !== undefined) target["routed"] = routed;
+    put(target, "provider", asEnum(value["target"]["provider"], ALLOWED_PROVIDERS));
+    put(target, "transport", asEnum(value["target"]["transport"], ALLOWED_TRANSPORTS));
+    put(
+      target,
+      "profileFamily",
+      asEnum(value["target"]["profileFamily"], ALLOWED_PROFILE_FAMILIES),
+    );
+    put(target, "routed", asBoolean(value["target"]["routed"]));
     shape["target"] = target;
   }
 
   if (isPlainObject(value["provenance"])) {
     const prov: Record<string, unknown> = {};
-    const source = asEnum(value["provenance"]["source"], ALLOWED_SOURCES);
-    if (source) prov["source"] = source;
-    const compacted = asBoolean(value["provenance"]["compacted"]);
-    if (compacted !== undefined) prov["compacted"] = compacted;
-    const didSwitchModel = asBoolean(value["provenance"]["didSwitchModel"]);
-    if (didSwitchModel !== undefined) prov["didSwitchModel"] = didSwitchModel;
-    const step = asNumber(value["provenance"]["step"]);
-    if (step !== undefined) prov["step"] = step;
-    const sendKind = asEnum(value["provenance"]["sendKind"], ALLOWED_SEND_KINDS);
-    if (sendKind) prov["sendKind"] = sendKind;
-    const usedPreviousResponseId = asBoolean(value["provenance"]["usedPreviousResponseId"]);
-    if (usedPreviousResponseId !== undefined) {
-      prov["usedPreviousResponseId"] = usedPreviousResponseId;
-    }
-    const sentItemCount = asNumber(value["provenance"]["sentItemCount"]);
-    if (sentItemCount !== undefined) prov["sentItemCount"] = sentItemCount;
+    put(prov, "source", asEnum(value["provenance"]["source"], ALLOWED_SOURCES));
+    put(prov, "compacted", asBoolean(value["provenance"]["compacted"]));
+    put(prov, "didSwitchModel", asBoolean(value["provenance"]["didSwitchModel"]));
+    put(prov, "step", asNumber(value["provenance"]["step"]));
+    put(prov, "sendKind", asEnum(value["provenance"]["sendKind"], ALLOWED_SEND_KINDS));
+    put(prov, "usedPreviousResponseId", asBoolean(value["provenance"]["usedPreviousResponseId"]));
+    put(prov, "sentItemCount", asNumber(value["provenance"]["sentItemCount"]));
     shape["provenance"] = prov;
   }
 
@@ -1028,8 +946,7 @@ function sanitizeTranscriptShape(value: unknown): Record<string, unknown> | unde
     }
     if (callIds.length > 0) shape["referencedCallIds"] = callIds;
   }
-  const referencedParamPath = asParamPath(value["referencedParamPath"]);
-  if (referencedParamPath) shape["referencedParamPath"] = referencedParamPath;
+  put(shape, "referencedParamPath", asParamPath(value["referencedParamPath"]));
 
   if (isPlainObject(value["preProjectionSummary"])) {
     const preTotal = asNumber(value["preProjectionSummary"]["totalMessages"]);
@@ -1048,12 +965,9 @@ function sanitizeTranscriptShape(value: unknown): Record<string, unknown> | unde
       const contentKind = asEnum(rawMsg["contentKind"], ALLOWED_CONTENT_KINDS);
       if (i === undefined || !role || !contentKind) continue;
       const msg: Record<string, unknown> = { i, role, contentKind };
-      const textLen = asNumber(rawMsg["textLen"]);
-      if (textLen !== undefined) msg["textLen"] = textLen;
-      const empty = asBoolean(rawMsg["empty"]);
-      if (empty !== undefined) msg["empty"] = empty;
-      const providerOptions = sanitizeProviderOptionKeys(rawMsg["providerOptions"]);
-      if (providerOptions) msg["providerOptions"] = providerOptions;
+      put(msg, "textLen", asNumber(rawMsg["textLen"]));
+      put(msg, "empty", asBoolean(rawMsg["empty"]));
+      put(msg, "providerOptions", sanitizeProviderOptionKeys(rawMsg["providerOptions"]));
       if (Array.isArray(rawMsg["parts"])) {
         const parts: Array<Record<string, unknown>> = [];
         for (const rawPart of rawMsg["parts"].slice(0, MAX_PARTS_PER_MESSAGE)) {
@@ -1073,18 +987,12 @@ function sanitizeTranscriptShape(value: unknown): Record<string, unknown> | unde
 function sanitizeCommonProps(raw: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { $ip: null };
   if (raw["$lib"] === "lilac-core") out["$lib"] = "lilac-core";
-  const libVersion = asRegexString(raw["$lib_version"], SAFE_VERSION_RE);
-  if (libVersion) out["$lib_version"] = libVersion;
-  const commit = asRegexString(raw["lilac_commit"], SAFE_COMMIT_RE);
-  if (commit) out["lilac_commit"] = commit;
-  const os = asEnum(raw["os"], ALLOWED_OS);
-  if (os) out["os"] = os;
-  const arch = asEnum(raw["arch"], ALLOWED_ARCH);
-  if (arch) out["arch"] = arch;
-  const bunVersion = asRegexString(raw["bun_version"], SAFE_VERSION_RE);
-  if (bunVersion) out["bun_version"] = bunVersion;
-  const docker = asBoolean(raw["docker"]);
-  if (docker !== undefined) out["docker"] = docker;
+  put(out, "$lib_version", asRegexString(raw["$lib_version"], SAFE_VERSION_RE));
+  put(out, "lilac_commit", asRegexString(raw["lilac_commit"], SAFE_COMMIT_RE));
+  put(out, "os", asEnum(raw["os"], ALLOWED_OS));
+  put(out, "arch", asEnum(raw["arch"], ALLOWED_ARCH));
+  put(out, "bun_version", asRegexString(raw["bun_version"], SAFE_VERSION_RE));
+  put(out, "docker", asBoolean(raw["docker"]));
   return out;
 }
 
@@ -1156,28 +1064,17 @@ function sanitizeErrorProperties(raw: Record<string, unknown>): Record<string, u
     }
     if (surfaces.length > 0) out["surfaces"] = surfaces;
   }
-  const blobBackend = asEnum(raw["blob_backend"], ALLOWED_BLOB_BACKENDS);
-  if (blobBackend) out["blob_backend"] = blobBackend;
-  const fingerprint = sanitizeFingerprint(raw["fingerprint"]);
-  if (fingerprint) out["fingerprint"] = fingerprint;
-  const level = asEnum(raw["level"], ALLOWED_ERROR_LEVELS);
-  if (level) out["level"] = level;
-  const moduleName = asRegexString(raw["module"], SAFE_MODULE_RE);
-  if (moduleName) out["module"] = moduleName;
-  const eventMessage = asEnum(raw["event_message"], ALLOWED_STATIC_EVENTS);
-  if (eventMessage) out["event_message"] = eventMessage;
-  const errorTag = asEnum(raw["error_tag"], ALLOWED_ERROR_IDENTIFIERS);
-  if (errorTag) out["error_tag"] = errorTag;
-  const errorName = asEnum(raw["error_name"], ALLOWED_ERROR_IDENTIFIERS);
-  if (errorName) out["error_name"] = errorName;
-  const errorCode = asEnum(raw["error_code"], ALLOWED_ERROR_CODES);
-  if (errorCode) out["error_code"] = errorCode;
-  const requestHash = asRegexString(raw["request_hash"], HASH_16_RE);
-  if (requestHash) out["request_hash"] = requestHash;
-  const sessionHash = asRegexString(raw["session_hash"], HASH_16_RE);
-  if (sessionHash) out["session_hash"] = sessionHash;
-  const runHash = asRegexString(raw["run_hash"], HASH_16_RE);
-  if (runHash) out["run_hash"] = runHash;
+  put(out, "blob_backend", asEnum(raw["blob_backend"], ALLOWED_BLOB_BACKENDS));
+  put(out, "fingerprint", sanitizeFingerprint(raw["fingerprint"]));
+  put(out, "level", asEnum(raw["level"], ALLOWED_ERROR_LEVELS));
+  put(out, "module", asRegexString(raw["module"], SAFE_MODULE_RE));
+  put(out, "event_message", asEnum(raw["event_message"], ALLOWED_STATIC_EVENTS));
+  put(out, "error_tag", asEnum(raw["error_tag"], ALLOWED_ERROR_IDENTIFIERS));
+  put(out, "error_name", asEnum(raw["error_name"], ALLOWED_ERROR_IDENTIFIERS));
+  put(out, "error_code", asEnum(raw["error_code"], ALLOWED_ERROR_CODES));
+  put(out, "request_hash", asRegexString(raw["request_hash"], HASH_16_RE));
+  put(out, "session_hash", asRegexString(raw["session_hash"], HASH_16_RE));
+  put(out, "run_hash", asRegexString(raw["run_hash"], HASH_16_RE));
   if (Array.isArray(raw["stack_frames"])) {
     const frames: string[] = [];
     for (const frame of raw["stack_frames"].slice(0, MAX_STACK_FRAMES)) {
@@ -1185,14 +1082,10 @@ function sanitizeErrorProperties(raw: Record<string, unknown>): Record<string, u
     }
     if (frames.length > 0) out["stack_frames"] = frames;
   }
-  const suppressed = asNumber(raw["suppressed_duplicates"]);
-  if (suppressed !== undefined) out["suppressed_duplicates"] = suppressed;
-  const context = sanitizeContextFields(raw["context"]);
-  if (context) out["context"] = context;
-  const transcriptShape = sanitizeTranscriptShape(raw["transcript_shape"]);
-  if (transcriptShape) out["transcript_shape"] = transcriptShape;
-  const breadcrumbs = sanitizeBreadcrumbs(raw["breadcrumbs"]);
-  if (breadcrumbs) out["breadcrumbs"] = breadcrumbs;
+  put(out, "suppressed_duplicates", asNumber(raw["suppressed_duplicates"]));
+  put(out, "context", sanitizeContextFields(raw["context"]));
+  put(out, "transcript_shape", sanitizeTranscriptShape(raw["transcript_shape"]));
+  put(out, "breadcrumbs", sanitizeBreadcrumbs(raw["breadcrumbs"]));
   return { ...out, ...buildExceptionProperties(out) };
 }
 
@@ -1270,20 +1163,13 @@ function buildExceptionProperties(props: Record<string, unknown>): Record<string
 
 function sanitizeAgentRunProperties(raw: Record<string, unknown>): Record<string, unknown> {
   const out = sanitizeCommonProps(raw);
-  const status = asEnum(raw["status"], ALLOWED_RUN_STATUSES);
-  if (status) out["status"] = status;
-  const surface = asEnum(raw["surface"], ALLOWED_SURFACES);
-  if (surface) out["surface"] = surface;
-  const provider = asEnum(raw["provider"], ALLOWED_PROVIDERS);
-  if (provider) out["provider"] = provider;
-  const modelId = asNonEmptyString(raw["model_id"]);
-  if (modelId) out["model_id"] = modelId;
-  const modelSpec = asNonEmptyString(raw["model_spec"]);
-  if (modelSpec) out["model_spec"] = modelSpec;
-  const transport = asEnum(raw["transport"], ALLOWED_TRANSPORTS);
-  if (transport) out["transport"] = transport;
-  const errorTag = asEnum(raw["error_tag"], ALLOWED_ERROR_IDENTIFIERS);
-  if (errorTag) out["error_tag"] = errorTag;
+  put(out, "status", asEnum(raw["status"], ALLOWED_RUN_STATUSES));
+  put(out, "surface", asEnum(raw["surface"], ALLOWED_SURFACES));
+  put(out, "provider", asEnum(raw["provider"], ALLOWED_PROVIDERS));
+  put(out, "model_id", asNonEmptyString(raw["model_id"]));
+  put(out, "model_spec", asNonEmptyString(raw["model_spec"]));
+  put(out, "transport", asEnum(raw["transport"], ALLOWED_TRANSPORTS));
+  put(out, "error_tag", asEnum(raw["error_tag"], ALLOWED_ERROR_IDENTIFIERS));
 
   const boolFields = [
     "is_subagent",
@@ -1293,8 +1179,7 @@ function sanitizeAgentRunProperties(raw: Record<string, unknown>): Record<string
     "compacted",
   ];
   for (const key of boolFields) {
-    const val = asBoolean(raw[key]);
-    if (val !== undefined) out[key] = val;
+    put(out, key, asBoolean(raw[key]));
   }
   const numFields = [
     "duration_ms",
@@ -1314,13 +1199,10 @@ function sanitizeAgentRunProperties(raw: Record<string, unknown>): Record<string
     "status_code",
   ];
   for (const key of numFields) {
-    const val = asNumber(raw[key]);
-    if (val !== undefined) out[key] = val;
+    put(out, key, asNumber(raw[key]));
   }
-  const requestHash = asRegexString(raw["request_hash"], HASH_16_RE);
-  if (requestHash) out["request_hash"] = requestHash;
-  const sessionHash = asRegexString(raw["session_hash"], HASH_16_RE);
-  if (sessionHash) out["session_hash"] = sessionHash;
+  put(out, "request_hash", asRegexString(raw["request_hash"], HASH_16_RE));
+  put(out, "session_hash", asRegexString(raw["session_hash"], HASH_16_RE));
   return out;
 }
 

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { buildTranscriptShapeSnapshot } from "../../packages/utils/transcript-shape";
+import {
+  BUILTIN_TOOL_ARG_KEYS,
+  buildTranscriptShapeSnapshot,
+} from "../../packages/utils/transcript-shape";
 import { handleTelemetryProxyRequest } from "./src/index";
 
 const VALID_DISTINCT_ID = "0123456789abcdef0123456789abcdef";
@@ -416,6 +419,55 @@ describe("telemetry-proxy worker", () => {
       | undefined;
     expect(shape?.roleTrace).toBe("a(reasoning-file,t),u(s)");
     expect(shape?.window?.[0]?.parts?.[0]?.type).toBe("reasoning-file");
+  });
+
+  it("forwards every built-in tool argument key the client sends", async () => {
+    const forwarded: Array<{ batch: Array<{ properties: Record<string, unknown> }> }> = [];
+    const mockFetch = (async (_url: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+      forwarded.push(JSON.parse(String(init?.body)) as (typeof forwarded)[number]);
+      return new Response("ok", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const snapshot = buildTranscriptShapeSnapshot({
+      messages: [
+        {
+          role: "assistant",
+          content: [...BUILTIN_TOOL_ARG_KEYS].map(([toolName, keys], index) => ({
+            type: "tool-call" as const,
+            toolCallId: `call_${index}`,
+            toolName,
+            input: Object.fromEntries([...keys].map((key) => [key, "value"])),
+          })),
+        },
+      ],
+      errorDetails: {
+        aiErrorName: "AI_APICallError",
+        aiErrorMessage: "messages.0 invalid",
+        statusCode: 400,
+      },
+      hashExternalName: (_domain, raw) => raw.slice(0, 8),
+    });
+    expect(snapshot.window[0]?.parts).toHaveLength(BUILTIN_TOOL_ARG_KEYS.size);
+
+    await handleTelemetryProxyRequest(
+      new Request("https://t.lilac.stw.tw/batch/", {
+        method: "POST",
+        body: JSON.stringify({
+          batch: [
+            {
+              event: "lilac_error",
+              distinct_id: VALID_DISTINCT_ID,
+              properties: { module: "core", transcript_shape: snapshot },
+            },
+          ],
+        }),
+      }),
+      { POSTHOG_API_KEY: "phc_test" },
+      mockFetch,
+    );
+
+    const shape = forwarded[0]?.batch[0]?.properties["transcript_shape"] as typeof snapshot;
+    expect(shape.window).toEqual(JSON.parse(JSON.stringify(snapshot.window)));
   });
 
   it("maps tool failures to $exception issues with a fingerprint and innermost-last frames", async () => {

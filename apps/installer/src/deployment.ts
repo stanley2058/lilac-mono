@@ -541,7 +541,7 @@ export async function writeInstallation(
   },
   writeData: DataFileWriter = writeDataFiles,
 ) {
-  const files: { filename: string; content?: string; source?: string; mode: number }[] = [
+  const files: { filename: string; content?: string; mode: number }[] = [
     {
       filename: path.join(options.root, "secrets.env"),
       content:
@@ -597,8 +597,7 @@ export async function writeInstallation(
             try: async () => {
               for (const file of staged) {
                 temporaryFiles.push(file.temporary);
-                if (file.content === undefined)
-                  await copyFile(file.source ?? process.execPath, file.temporary);
+                if (file.content === undefined) await copyFile(process.execPath, file.temporary);
                 else await Bun.write(file.temporary, file.content, { mode: file.mode });
                 await chmod(file.temporary, file.mode);
               }

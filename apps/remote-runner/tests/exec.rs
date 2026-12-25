@@ -1,10 +1,26 @@
 use std::io::{Read, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn start(request: serde_json::Value) -> (Child, ChildStdin) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_lilac-remote"))
-        .arg("rpc")
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lilac-remote"));
+    command.arg("rpc");
+    start_command(command, request)
+}
+
+/// Writes past the first block fail with EFBIG, the way they fail on a full disk.
+fn start_with_small_files(request: serde_json::Value, temp: &Path) -> (Child, ChildStdin) {
+    let mut command = Command::new("bash");
+    command
+        .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" rpc"])
+        .arg(env!("CARGO_BIN_EXE_lilac-remote"))
+        .env("TMPDIR", temp);
+    start_command(command, request)
+}
+
+fn start_command(mut command: Command, request: serde_json::Value) -> (Child, ChildStdin) {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -68,7 +84,7 @@ const DETACH: &str = "setsid ";
 #[cfg(not(target_os = "linux"))]
 const DETACH: &str = "";
 
-fn wait_for_file(path: &std::path::Path) -> String {
+fn wait_for_file(path: &Path) -> String {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Ok(text) = std::fs::read_to_string(path) {
@@ -173,6 +189,33 @@ fn a_finished_job_leaves_background_daemons_running() {
     let pid: i32 = wait_for_file(&pid_file).trim().parse().unwrap();
     assert!(process_exists(pid));
     let _ = Command::new("kill").arg(pid.to_string()).status();
+}
+
+#[test]
+fn removes_a_command_file_it_could_not_finish_writing() {
+    let temp = tempdir();
+    let (child, stdin) = start_with_small_files(exec(&"#".repeat(8192), None), &temp);
+    let (code, _, stderr) = finish(child);
+    drop(stdin);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("failed to stage the command"), "{stderr}");
+    assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0);
+}
+
+#[test]
+fn reports_a_failed_write_as_a_write() {
+    let temp = tempdir();
+    let request = serde_json::json!({
+        "op": "write_text",
+        "path": temp.join("out.txt"),
+        "content": "x".repeat(8192),
+        "createParents": false,
+    });
+    let (child, stdin) = start_with_small_files(request, &temp);
+    let (_, stdout, _) = finish(child);
+    drop(stdin);
+    let reply: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(reply["error"]["message"], "EFBIG: file too large, write");
 }
 
 #[test]
