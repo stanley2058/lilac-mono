@@ -17,7 +17,7 @@ import { z } from "zod";
 import {
   McpConfigError,
   McpOAuthProviderService,
-  McpRegistry,
+  type McpRegistry,
   type McpRegistryClient,
   type McpRegistryTransportInput,
   type UniversalMcpConfig,
@@ -25,6 +25,7 @@ import {
 } from "../src";
 import {
   configSnapshot,
+  createTestRegistry,
   deferred,
   FakeClientFactory,
   FakeMcpClient,
@@ -168,29 +169,21 @@ function fakeAuthProvider(tokens: OAuthTokens | undefined): OAuthClientProvider 
   };
 }
 
-function reportUnexpectedFatalError(error: Error): never {
-  throw error;
-}
-
 describe("McpRegistry startup and discovery", () => {
   it("initializes empty and retains a safe diagnostic when startup config is malformed", async () => {
     let createCount = 0;
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => {
-          return Result.err(
-            new McpConfigError({
-              configPath: "/data/mcp-config.yaml",
-              issues: ["<root>: failed to parse YAML: Unexpected token"],
-            }),
-          );
-        },
-        createClient: async () => {
-          createCount += 1;
-          return new FakeMcpClient();
-        },
+    const registry = createTestRegistry({
+      readConfig: async () => {
+        return Result.err(
+          new McpConfigError({
+            configPath: "/data/mcp-config.yaml",
+            issues: ["<root>: failed to parse YAML: Unexpected token"],
+          }),
+        );
+      },
+      createClient: async () => {
+        createCount += 1;
+        return new FakeMcpClient();
       },
     });
 
@@ -215,20 +208,16 @@ describe("McpRegistry startup and discovery", () => {
     const readPaths: string[] = [];
     const first = new FakeMcpClient();
     const second = new FakeMcpClient();
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async (configPath) => {
-          readPaths.push(configPath);
-          return configSnapshot(mcpConfig([stdioDefinition("first"), httpDefinition("second")]));
-        },
-        createClient: async (config) => {
-          const id = config.clientName?.replace("lilac-mcp-", "") ?? "";
-          started.push(id);
-          if (started.length === 2) bothStarted.resolve();
-          return id === "first" ? firstGate.promise : secondGate.promise;
-        },
+    const registry = createTestRegistry({
+      readConfig: async (configPath) => {
+        readPaths.push(configPath);
+        return configSnapshot(mcpConfig([stdioDefinition("first"), httpDefinition("second")]));
+      },
+      createClient: async (config) => {
+        const id = config.clientName?.replace("lilac-mcp-", "") ?? "";
+        started.push(id);
+        if (started.length === 2) bothStarted.resolve();
+        return id === "first" ? firstGate.promise : secondGate.promise;
       },
     });
 
@@ -257,13 +246,9 @@ describe("McpRegistry startup and discovery", () => {
     client.listTools = async () => {
       throw panic;
     };
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("panic")])),
-        createClient: async () => client,
-      },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("panic")])),
+      createClient: async () => client,
     });
 
     await expect(registry.init()).rejects.toBe(panic);
@@ -297,15 +282,15 @@ describe("McpRegistry startup and discovery", () => {
         },
       },
     ]);
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      env: { STDIO_TOKEN: "stdio-secret", HTTP_TOKEN: "http-secret" },
-      dependencies: {
+    const registry = createTestRegistry(
+      {
         readConfig: async () => configSnapshot(config),
         createClient: factory.create,
       },
-    });
+      {
+        env: { STDIO_TOKEN: "stdio-secret", HTTP_TOKEN: "http-secret" },
+      },
+    );
 
     await registry.init();
     expect(factory.configs).toHaveLength(2);
@@ -380,13 +365,9 @@ describe("McpRegistry startup and discovery", () => {
         return response(complete({}));
       },
     });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () =>
-          configSnapshot(mcpConfig([httpDefinition("modern-http", server.url.toString())])),
-      },
+    const registry = createTestRegistry({
+      readConfig: async () =>
+        configSnapshot(mcpConfig([httpDefinition("modern-http", server.url.toString())])),
     });
 
     try {
@@ -417,57 +398,6 @@ describe("McpRegistry startup and discovery", () => {
       expect(requests[0]?.headers.get("mcp-name")).toBeNull();
       expect(requests[1]?.headers.get("mcp-name")).toBeNull();
       expect(requests[2]?.headers.get("mcp-name")).toBe("modern-http-tool");
-    } finally {
-      await registry.shutdown();
-      await server.stop(true);
-    }
-  });
-
-  it("does not fall back after a malformed modern discovery result", async () => {
-    const methods: string[] = [];
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        if (request.method === "GET") return new Response(null, { status: 405 });
-        const message = mcpHttpRequestSchema.parse(await request.json());
-        methods.push(message.method);
-        if (message.method === "server/discover") {
-          return Response.json({
-            jsonrpc: "2.0",
-            id: message.id,
-            result: {
-              resultType: "complete",
-              capabilities: { tools: {} },
-            },
-          });
-        }
-        return Response.json({
-          jsonrpc: "2.0",
-          id: message.id,
-          result: {
-            protocolVersion: "2025-11-25",
-            capabilities: { tools: {} },
-            serverInfo: { name: "legacy-server", version: "1.0.0" },
-          },
-        });
-      },
-    });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () =>
-          configSnapshot(mcpConfig([httpDefinition("bad-discovery", server.url.toString())])),
-      },
-    });
-
-    try {
-      await registry.init();
-
-      expect(methods).toEqual(["server/discover"]);
-      expect(registry.list()[0]).toMatchObject({ status: "unavailable", phase: "connection" });
-      expect(registry.getTools()).toEqual([]);
     } finally {
       await registry.shutdown();
       await server.stop(true);
@@ -565,13 +495,9 @@ describe("McpRegistry startup and discovery", () => {
           return new Response(null, { status: 202 });
         },
       });
-      const registry = new McpRegistry({
-        configPath: "/data/mcp-config.yaml",
-        reportFatalError: reportUnexpectedFatalError,
-        dependencies: {
-          readConfig: async () =>
-            configSnapshot(mcpConfig([httpDefinition("legacy-version", server.url.toString())])),
-        },
+      const registry = createTestRegistry({
+        readConfig: async () =>
+          configSnapshot(mcpConfig([httpDefinition("legacy-version", server.url.toString())])),
       });
 
       try {
@@ -593,100 +519,67 @@ describe("McpRegistry startup and discovery", () => {
     });
   }
 
-  it("does not fall back when modern discovery returns an empty accepted response", async () => {
-    const methods: string[] = [];
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        const message = mcpHttpRequestSchema.parse(await request.json());
-        methods.push(message.method);
-        if (message.method === "server/discover") {
-          return new Response(null, { status: 202 });
-        }
-        return Response.json({
+  for (const [name, respond] of [
+    [
+      "malformed result",
+      (id) =>
+        Response.json({
           jsonrpc: "2.0",
-          id: message.id,
-          result: {
-            protocolVersion: "2025-11-25",
-            capabilities: { tools: {} },
-            serverInfo: { name: "legacy-server", version: "1.0.0" },
+          id,
+          result: { resultType: "complete", capabilities: { tools: {} } },
+        }),
+    ],
+    ["empty accepted response", () => new Response(null, { status: 202 })],
+    ["http failure", () => new Response("unavailable", { status: 503 })],
+    [
+      "http failure with a method-not-found body",
+      (id) =>
+        Response.json(
+          { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } },
+          { status: 503 },
+        ),
+    ],
+    [
+      "http failure with a success body",
+      (id) =>
+        Response.json(
+          {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              resultType: "complete",
+              supportedVersions: ["2026-07-28"],
+              capabilities: { tools: {} },
+              ttlMs: 0,
+              cacheScope: "private",
+            },
           },
-        });
-      },
-    });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () =>
-          configSnapshot(mcpConfig([httpDefinition("empty-discovery", server.url.toString())])),
-      },
-    });
-
-    try {
-      await registry.init();
-
-      expect(methods).toEqual(["server/discover"]);
-      expect(registry.list()[0]).toMatchObject({ status: "unavailable", phase: "connection" });
-      expect(registry.getTools()).toEqual([]);
-    } finally {
-      await registry.shutdown();
-      await server.stop(true);
-    }
-  });
-
-  for (const failure of [
-    "http",
-    "http-json-success",
-    "http-method-not-found",
-    "modern-protocol-error",
-  ] as const) {
-    it(`does not fall back after a modern discovery ${failure} failure`, async () => {
+          { status: 503 },
+        ),
+    ],
+    [
+      "modern protocol error",
+      (id) =>
+        Response.json(
+          {
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32020, message: "Modern request header mismatch" },
+          },
+          { status: 400 },
+        ),
+    ],
+  ] satisfies ReadonlyArray<readonly [string, (id: string | number | undefined) => Response]>) {
+    it(`does not fall back after a modern discovery ${name}`, async () => {
       const methods: string[] = [];
       const server = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
         async fetch(request) {
+          if (request.method === "GET") return new Response(null, { status: 405 });
           const message = mcpHttpRequestSchema.parse(await request.json());
           methods.push(message.method);
-          if (message.method === "server/discover") {
-            if (failure === "http") return new Response("unavailable", { status: 503 });
-            if (failure === "http-method-not-found") {
-              return Response.json(
-                {
-                  jsonrpc: "2.0",
-                  id: message.id,
-                  error: { code: -32601, message: "Method not found" },
-                },
-                { status: 503 },
-              );
-            }
-            if (failure === "http-json-success") {
-              return Response.json(
-                {
-                  jsonrpc: "2.0",
-                  id: message.id,
-                  result: {
-                    resultType: "complete",
-                    supportedVersions: ["2026-07-28"],
-                    capabilities: { tools: {} },
-                    ttlMs: 0,
-                    cacheScope: "private",
-                  },
-                },
-                { status: 503 },
-              );
-            }
-            return Response.json(
-              {
-                jsonrpc: "2.0",
-                id: message.id,
-                error: { code: -32020, message: "Modern request header mismatch" },
-              },
-              { status: 400 },
-            );
-          }
+          if (message.method === "server/discover") return respond(message.id);
           return Response.json({
             jsonrpc: "2.0",
             id: message.id,
@@ -698,13 +591,9 @@ describe("McpRegistry startup and discovery", () => {
           });
         },
       });
-      const registry = new McpRegistry({
-        configPath: "/data/mcp-config.yaml",
-        reportFatalError: reportUnexpectedFatalError,
-        dependencies: {
-          readConfig: async () =>
-            configSnapshot(mcpConfig([httpDefinition(`failed-${failure}`, server.url.toString())])),
-        },
+      const registry = createTestRegistry({
+        readConfig: async () =>
+          configSnapshot(mcpConfig([httpDefinition("bad-discovery", server.url.toString())])),
       });
 
       try {
@@ -753,13 +642,9 @@ describe("McpRegistry startup and discovery", () => {
           });
         },
       });
-      const registry = new McpRegistry({
-        configPath: "/data/mcp-config.yaml",
-        reportFatalError: reportUnexpectedFatalError,
-        dependencies: {
-          readConfig: async () =>
-            configSnapshot(mcpConfig([httpDefinition("bad-modern", server.url.toString())])),
-        },
+      const registry = createTestRegistry({
+        readConfig: async () =>
+          configSnapshot(mcpConfig([httpDefinition("bad-modern", server.url.toString())])),
       });
 
       try {
@@ -777,12 +662,8 @@ describe("McpRegistry startup and discovery", () => {
   for (const mode of ["modern", "legacy", "legacy-version-error"] as const) {
     it(`negotiates ${mode} MCP tools over stdio`, async () => {
       const serverId = `${mode}-stdio`;
-      const registry = new McpRegistry({
-        configPath: "/data/mcp-config.yaml",
-        reportFatalError: reportUnexpectedFatalError,
-        dependencies: {
-          readConfig: async () => configSnapshot(mcpConfig([realStdioDefinition(serverId, mode)])),
-        },
+      const registry = createTestRegistry({
+        readConfig: async () => configSnapshot(mcpConfig([realStdioDefinition(serverId, mode)])),
       });
 
       await registry.init();
@@ -799,13 +680,9 @@ describe("McpRegistry startup and discovery", () => {
   }
 
   it("fails closed when a modern tools/list stdio result omits cache metadata", async () => {
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () =>
-          configSnapshot(mcpConfig([realStdioDefinition("missing-cache-stdio", "missing-cache")])),
-      },
+    const registry = createTestRegistry({
+      readConfig: async () =>
+        configSnapshot(mcpConfig([realStdioDefinition("missing-cache-stdio", "missing-cache")])),
     });
 
     await registry.init();
@@ -815,15 +692,9 @@ describe("McpRegistry startup and discovery", () => {
   });
 
   it("rejects an unsupported modern result type over stdio without retiring the server", async () => {
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () =>
-          configSnapshot(
-            mcpConfig([realStdioDefinition("invalid-result-stdio", "invalid-result")]),
-          ),
-      },
+    const registry = createTestRegistry({
+      readConfig: async () =>
+        configSnapshot(mcpConfig([realStdioDefinition("invalid-result-stdio", "invalid-result")])),
     });
 
     await registry.init();
@@ -878,21 +749,17 @@ describe("McpRegistry startup and discovery", () => {
         return new Response(null, { status: 202 });
       },
     });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () =>
-          configSnapshot(mcpConfig([httpDefinition("native-http", server.url.toString())])),
-        createClient: async (config) =>
-          createMCPClient({
-            ...config,
-            onUncaughtError: (error) => {
-              inboundError.resolve(error);
-              config.onUncaughtError?.(error);
-            },
-          }),
-      },
+    const registry = createTestRegistry({
+      readConfig: async () =>
+        configSnapshot(mcpConfig([httpDefinition("native-http", server.url.toString())])),
+      createClient: async (config) =>
+        createMCPClient({
+          ...config,
+          onUncaughtError: (error) => {
+            inboundError.resolve(error);
+            config.onUncaughtError?.(error);
+          },
+        }),
     });
 
     try {
@@ -972,21 +839,17 @@ describe("McpRegistry startup and discovery", () => {
         return new Response(null, { status: 202 });
       },
     });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () =>
-          configSnapshot(mcpConfig([httpDefinition("stateful-http", server.url.toString())])),
-        createClient: async (config) =>
-          createMCPClient({
-            ...config,
-            onUncaughtError: (error) => {
-              sessionExpiredError.resolve(error);
-              config.onUncaughtError?.(error);
-            },
-          }),
-      },
+    const registry = createTestRegistry({
+      readConfig: async () =>
+        configSnapshot(mcpConfig([httpDefinition("stateful-http", server.url.toString())])),
+      createClient: async (config) =>
+        createMCPClient({
+          ...config,
+          onUncaughtError: (error) => {
+            sessionExpiredError.resolve(error);
+            config.onUncaughtError?.(error);
+          },
+        }),
     });
 
     try {
@@ -1033,30 +896,26 @@ describe("McpRegistry startup and discovery", () => {
         },
       },
     };
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([authServer])),
-        createAuthProvider: async () => {
-          authProviderCalls += 1;
-          const provider = fakeAuthProvider(undefined);
-          return {
-            ...provider,
-            tokens: async () => {
-              tokenCalls += 1;
-              return undefined;
-            },
-          };
-        },
-        createTransport: (input) => {
-          transportInputs.push(input);
-          return { type: "http", url: "https://unused.invalid" };
-        },
-        createClient: async () => {
-          clientCalls += 1;
-          return new FakeMcpClient();
-        },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([authServer])),
+      createAuthProvider: async () => {
+        authProviderCalls += 1;
+        const provider = fakeAuthProvider(undefined);
+        return {
+          ...provider,
+          tokens: async () => {
+            tokenCalls += 1;
+            return undefined;
+          },
+        };
+      },
+      createTransport: (input) => {
+        transportInputs.push(input);
+        return { type: "http", url: "https://unused.invalid" };
+      },
+      createClient: async () => {
+        clientCalls += 1;
+        return new FakeMcpClient();
       },
     });
 
@@ -1100,33 +959,29 @@ describe("McpRegistry startup and discovery", () => {
         },
       },
     };
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([authServer])),
-        createAuthProvider: async () => {
-          if (authState === "provider_absent") return undefined;
-          if (authState === "provider_error") {
-            throw new Error(`provider resolution failed ${secretSentinel}`);
-          }
-          if (authState === "provider_panic") throw panic;
-          const provider = fakeAuthProvider(undefined);
-          return {
-            ...provider,
-            tokens: async () => {
-              if (authState === "tokens_error") {
-                throw new Error(`token resolution failed ${secretSentinel}`);
-              }
-              if (authState === "tokens_panic") throw panic;
-              return authState === "authorized"
-                ? { access_token: "access-token", token_type: "Bearer" }
-                : undefined;
-            },
-          };
-        },
-        createClient: async () => client,
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([authServer])),
+      createAuthProvider: async () => {
+        if (authState === "provider_absent") return undefined;
+        if (authState === "provider_error") {
+          throw new Error(`provider resolution failed ${secretSentinel}`);
+        }
+        if (authState === "provider_panic") throw panic;
+        const provider = fakeAuthProvider(undefined);
+        return {
+          ...provider,
+          tokens: async () => {
+            if (authState === "tokens_error") {
+              throw new Error(`token resolution failed ${secretSentinel}`);
+            }
+            if (authState === "tokens_panic") throw panic;
+            return authState === "authorized"
+              ? { access_token: "access-token", token_type: "Bearer" }
+              : undefined;
+          },
+        };
       },
+      createClient: async () => client,
     });
     await registry.init();
     const retainedStatus = registry.list()[0];
@@ -1183,14 +1038,10 @@ describe("McpRegistry startup and discovery", () => {
     expect(client.closeCount).toBe(0);
     await registry.shutdown();
 
-    const failedRegistry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([authServer])),
-        createAuthProvider: async () => {
-          throw new Error(`provider initialization failed ${secretSentinel}`);
-        },
+    const failedRegistry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([authServer])),
+      createAuthProvider: async () => {
+        throw new Error(`provider initialization failed ${secretSentinel}`);
       },
     });
     await failedRegistry.init();
@@ -1213,36 +1064,32 @@ describe("McpRegistry startup and discovery", () => {
     } satisfies OAuthTokens;
     const provider = fakeAuthProvider(tokens);
     let transportInput: McpRegistryTransportInput | undefined;
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () =>
-          configSnapshot(
-            mcpConfig([
-              {
-                id: "auth",
-                allowSubagents: false,
-                transportConfig: {
-                  transport: "http",
-                  url: "https://example.invalid/mcp",
-                  headers: {},
-                  auth: {
-                    type: "oauth",
-                    grant: "authorization_code",
-                    client: { type: "dynamic" },
-                  },
+    const registry = createTestRegistry({
+      readConfig: async () =>
+        configSnapshot(
+          mcpConfig([
+            {
+              id: "auth",
+              allowSubagents: false,
+              transportConfig: {
+                transport: "http",
+                url: "https://example.invalid/mcp",
+                headers: {},
+                auth: {
+                  type: "oauth",
+                  grant: "authorization_code",
+                  client: { type: "dynamic" },
                 },
               },
-            ]),
-          ),
-        createAuthProvider: async () => provider,
-        createTransport: (input) => {
-          transportInput = input;
-          return { type: "http", url: "https://unused.invalid" };
-        },
-        createClient: async () => client,
+            },
+          ]),
+        ),
+      createAuthProvider: async () => provider,
+      createTransport: (input) => {
+        transportInput = input;
+        return { type: "http", url: "https://unused.invalid" };
       },
+      createClient: async () => client,
     });
 
     await registry.init();
@@ -1268,13 +1115,9 @@ describe("McpRegistry startup and discovery", () => {
       "page-2": { tools: definitions.slice(1_000, 2_000), nextCursor: "page-3" },
       "page-3": { tools: definitions.slice(2_000) },
     });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("large")])),
-        createClient: async () => client,
-      },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("large")])),
+      createClient: async () => client,
     });
 
     await registry.init();
@@ -1337,18 +1180,14 @@ describe("McpRegistry startup and discovery", () => {
       ],
     ]);
     let createCount = 0;
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(config),
-        createClient: async (clientConfig) => {
-          createCount += 1;
-          const serverId = clientConfig.clientName?.replace(/^lilac-mcp-/, "") ?? "";
-          const client = clients.get(serverId);
-          if (!client) throw new Error(`Missing client for ${serverId}`);
-          return client;
-        },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(config),
+      createClient: async (clientConfig) => {
+        createCount += 1;
+        const serverId = clientConfig.clientName?.replace(/^lilac-mcp-/, "") ?? "";
+        const client = clients.get(serverId);
+        if (!client) throw new Error(`Missing client for ${serverId}`);
+        return client;
       },
     });
 
@@ -1402,13 +1241,9 @@ describe("McpRegistry startup and discovery", () => {
         description: 123,
       },
     );
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("malformed")])),
-        createClient: async () => client,
-      },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("malformed")])),
+      createClient: async () => client,
     });
 
     await registry.init();
@@ -1441,13 +1276,9 @@ describe("McpRegistry startup and discovery", () => {
       closeStarted.resolve();
       return hangingClose.promise;
     };
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("loop")])),
-        createClient: async () => client,
-      },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("loop")])),
+      createClient: async () => client,
     });
 
     await registry.init();
@@ -1469,14 +1300,10 @@ describe("McpRegistry startup and discovery", () => {
     const factory = new FakeClientFactory();
     factory.enqueue("duplicate", duplicate);
     factory.enqueue("healthy", healthy);
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () =>
-          configSnapshot(mcpConfig([stdioDefinition("duplicate"), stdioDefinition("healthy")])),
-        createClient: factory.create,
-      },
+    const registry = createTestRegistry({
+      readConfig: async () =>
+        configSnapshot(mcpConfig([stdioDefinition("duplicate"), stdioDefinition("healthy")])),
+      createClient: factory.create,
     });
 
     await registry.init();
@@ -1507,11 +1334,8 @@ describe("McpRegistry startup and discovery", () => {
       }
       return { tools: [], nextCursor: "next" };
     };
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      initDeadlineMs: 10,
-      dependencies: {
+    const registry = createTestRegistry(
+      {
         readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("slow")])),
         createClient: async () => client,
         scheduleDeadline: (callback) => {
@@ -1519,7 +1343,10 @@ describe("McpRegistry startup and discovery", () => {
           return () => undefined;
         },
       },
-    });
+      {
+        initDeadlineMs: 10,
+      },
+    );
 
     const initializing = registry.init();
     await secondPageStarted.promise;
@@ -1548,11 +1375,8 @@ describe("McpRegistry startup and discovery", () => {
         return hangingClose.promise;
       },
     };
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      initDeadlineMs: 25,
-      dependencies: {
+    const registry = createTestRegistry(
+      {
         readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("silent")])),
         createTransport: () => transport,
         createClient: async () => {
@@ -1564,7 +1388,10 @@ describe("McpRegistry startup and discovery", () => {
           return () => undefined;
         },
       },
-    });
+      {
+        initDeadlineMs: 25,
+      },
+    );
 
     const initializing = registry.init();
     await createStarted.promise;
@@ -1589,11 +1416,8 @@ describe("McpRegistry startup and discovery", () => {
         throw panic;
       },
     };
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      initDeadlineMs: 25,
-      reportFatalError: (error) => fatalObserved.resolve(error),
-      dependencies: {
+    const registry = createTestRegistry(
+      {
         readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("panic-cleanup")])),
         createTransport: () => transport,
         createClient: async () => {
@@ -1605,7 +1429,11 @@ describe("McpRegistry startup and discovery", () => {
           return () => undefined;
         },
       },
-    });
+      {
+        initDeadlineMs: 25,
+        reportFatalError: (error) => fatalObserved.resolve(error),
+      },
+    );
 
     const initializing = registry.init();
     await createStarted.promise;
@@ -1626,11 +1454,8 @@ describe("McpRegistry startup and discovery", () => {
       closeStarted.resolve();
       return hangingClose.promise;
     };
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      initDeadlineMs: 10,
-      dependencies: {
+    const registry = createTestRegistry(
+      {
         readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("late")])),
         createClient: async () => {
           createStarted.resolve();
@@ -1646,7 +1471,10 @@ describe("McpRegistry startup and discovery", () => {
           return () => undefined;
         },
       },
-    });
+      {
+        initDeadlineMs: 10,
+      },
+    );
 
     const initializing = registry.init();
     await createStarted.promise;
@@ -1671,11 +1499,8 @@ describe("McpRegistry startup and discovery", () => {
       closeStarted.resolve();
       return hangingClose.promise;
     };
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      initDeadlineMs: 15,
-      dependencies: {
+    const registry = createTestRegistry(
+      {
         readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("hanging")])),
         createClient: async () => client,
         scheduleDeadline: (callback) => {
@@ -1683,7 +1508,10 @@ describe("McpRegistry startup and discovery", () => {
           return () => undefined;
         },
       },
-    });
+      {
+        initDeadlineMs: 15,
+      },
+    );
     await registry.init();
 
     captureDeadline = deferred<() => void>();
@@ -1721,19 +1549,19 @@ describe("McpRegistry reload and terminal failures", () => {
       },
     };
     const client = new FakeMcpClient();
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      readTextFile: async () => {
-        if (readMode === "panic") throw panic;
-        if (readMode === "error") throw new Error("credential file unavailable");
-        return "secret";
-      },
-      dependencies: {
+    const registry = createTestRegistry(
+      {
         readConfig: async () => configSnapshot(mcpConfig([definition])),
         createClient: async () => client,
       },
-    });
+      {
+        readTextFile: async () => {
+          if (readMode === "panic") throw panic;
+          if (readMode === "error") throw new Error("credential file unavailable");
+          return "secret";
+        },
+      },
+    );
     await registry.init();
     const retainedStatus = registry.list()[0];
 
@@ -1762,28 +1590,24 @@ describe("McpRegistry reload and terminal failures", () => {
     let readResult: "valid" | "invalid" = "valid";
     let createCount = 0;
     const client = new FakeMcpClient({ first: { tools: [mcpToolDefinition("healthy-tool")] } });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => {
-          if (readResult === "invalid") {
-            return Result.err(
-              new McpConfigError({
-                configPath: "/data/mcp-config.yaml",
-                issues: [
-                  `servers.healthy.headers.Authorization: Bearer ${secret}`,
-                  "servers.healthy.transport: Invalid option: expected one of stdio|http",
-                ],
-              }),
-            );
-          }
-          return configSnapshot(healthyConfig);
-        },
-        createClient: async () => {
-          createCount += 1;
-          return client;
-        },
+    const registry = createTestRegistry({
+      readConfig: async () => {
+        if (readResult === "invalid") {
+          return Result.err(
+            new McpConfigError({
+              configPath: "/data/mcp-config.yaml",
+              issues: [
+                `servers.healthy.headers.Authorization: Bearer ${secret}`,
+                "servers.healthy.transport: Invalid option: expected one of stdio|http",
+              ],
+            }),
+          );
+        }
+        return configSnapshot(healthyConfig);
+      },
+      createClient: async () => {
+        createCount += 1;
+        return client;
       },
     });
     await registry.init();
@@ -1820,15 +1644,11 @@ describe("McpRegistry reload and terminal failures", () => {
       first: { tools: [mcpToolDefinition("keep"), mcpToolDefinition("remove")] },
     });
     let createCount = 0;
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("stable")])),
-        createClient: async () => {
-          createCount += 1;
-          return client;
-        },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("stable")])),
+      createClient: async () => {
+        createCount += 1;
+        return client;
       },
     });
     await registry.init();
@@ -1897,11 +1717,8 @@ describe("McpRegistry reload and terminal failures", () => {
         env: { TOKEN: { file: "secret.txt" } },
       },
     };
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      readTextFile: async () => secret,
-      dependencies: {
+    const registry = createTestRegistry(
+      {
         readConfig: async () => configSnapshot(mcpConfig([definition])),
         createTransport: (input) => {
           transportInputs.push(input);
@@ -1913,7 +1730,10 @@ describe("McpRegistry reload and terminal failures", () => {
           return client;
         },
       },
-    });
+      {
+        readTextFile: async () => secret,
+      },
+    );
     await registry.init();
 
     secret = "second-secret";
@@ -1942,15 +1762,11 @@ describe("McpRegistry reload and terminal failures", () => {
   it("reports unavailable when terminal failure interrupts unchanged refresh", async () => {
     let clientConfig: MCPClientConfig | undefined;
     const client = new FakeMcpClient({ first: { tools: [mcpToolDefinition("before")] } });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("stable")])),
-        createClient: async (config) => {
-          clientConfig = config;
-          return client;
-        },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("stable")])),
+      createClient: async (config) => {
+        clientConfig = config;
+        return client;
       },
     });
     await registry.init();
@@ -2072,21 +1888,17 @@ describe("McpRegistry reload and terminal failures", () => {
         },
       },
     });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(config),
-        createAuthProvider: ({ server }) => providers.getProviderForDefinition(server),
-        createTransport: (input) => {
-          if (input.transport !== "http") throw new Error("Expected HTTP transport");
-          return {
-            type: "http",
-            url: input.url,
-            ...(input.authProvider ? { authProvider: input.authProvider } : {}),
-            fetch: fetchFn,
-          };
-        },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(config),
+      createAuthProvider: ({ server }) => providers.getProviderForDefinition(server),
+      createTransport: (input) => {
+        if (input.transport !== "http") throw new Error("Expected HTTP transport");
+        return {
+          type: "http",
+          url: input.url,
+          ...(input.authProvider ? { authProvider: input.authProvider } : {}),
+          fetch: fetchFn,
+        };
       },
     });
 
@@ -2119,22 +1931,18 @@ describe("McpRegistry reload and terminal failures", () => {
         },
       },
     };
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([authServer])),
-        createAuthProvider: async () =>
-          fakeAuthProvider({
-            access_token: "expired-access-token",
-            token_type: "Bearer",
-            refresh_token: "rejected-refresh-token",
-          }),
-        createTransport: () => ({ type: "http", url: "https://unused.invalid" }),
-        createClient: async (config) => {
-          clientConfig = config;
-          return client;
-        },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([authServer])),
+      createAuthProvider: async () =>
+        fakeAuthProvider({
+          access_token: "expired-access-token",
+          token_type: "Bearer",
+          refresh_token: "rejected-refresh-token",
+        }),
+      createTransport: () => ({ type: "http", url: "https://unused.invalid" }),
+      createClient: async (config) => {
+        clientConfig = config;
+        return client;
       },
     });
     await registry.init();
@@ -2175,11 +1983,8 @@ describe("McpRegistry reload and terminal failures", () => {
       return hangingClose.promise;
     };
     const second = new FakeMcpClient({ first: { tools: [mcpToolDefinition("after")] } });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      initDeadlineMs: 20,
-      dependencies: {
+    const registry = createTestRegistry(
+      {
         readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("retry")])),
         createClient: async (config) => {
           createCount += 1;
@@ -2194,7 +1999,10 @@ describe("McpRegistry reload and terminal failures", () => {
           return () => undefined;
         },
       },
-    });
+      {
+        initDeadlineMs: 20,
+      },
+    );
     await registry.init();
     firstConfig?.onUncaughtError?.(new Error("connection lost"));
     await closeStarted.promise;
@@ -2220,12 +2028,8 @@ describe("McpRegistry reload and terminal failures", () => {
   });
 
   it("returns not_found for an unknown targeted reload", async () => {
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([])),
-      },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([])),
     });
     await registry.init();
 
@@ -2253,13 +2057,9 @@ describe("McpRegistry reload and terminal failures", () => {
     factory.enqueue("missing", unavailableFailure);
     factory.enqueue("removed", removed);
     factory.enqueue("stable", stable);
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(config),
-        createClient: factory.create,
-      },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(config),
+      createClient: factory.create,
     });
     await registry.init();
 
@@ -2333,27 +2133,23 @@ describe("McpRegistry reload and terminal failures", () => {
     let sdkCloseCount = 0;
     let transport: MCPTransport | undefined;
     const client = new FakeMcpClient({ first: { tools: [mcpToolDefinition("before")] } });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("local")])),
-        createTransport: () => {
-          transport = {
-            start: async () => undefined,
-            send: async () => undefined,
-            close: async () => undefined,
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("local")])),
+      createTransport: () => {
+        transport = {
+          start: async () => undefined,
+          send: async () => undefined,
+          close: async () => undefined,
+        };
+        return transport;
+      },
+      createClient: async (config) => {
+        if ("start" in config.transport) {
+          config.transport.onclose = () => {
+            sdkCloseCount += 1;
           };
-          return transport;
-        },
-        createClient: async (config) => {
-          if ("start" in config.transport) {
-            config.transport.onclose = () => {
-              sdkCloseCount += 1;
-            };
-          }
-          return client;
-        },
+        }
+        return client;
       },
     });
 
@@ -2382,20 +2178,21 @@ describe("McpRegistry reload and terminal failures", () => {
       client.closeCount += 1;
       throw panic;
     };
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: (error) => {
-        reports.push(error);
-        reported.resolve();
-      },
-      dependencies: {
+    const registry = createTestRegistry(
+      {
         readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("terminal-panic")])),
         createClient: async (config) => {
           clientConfig = config;
           return client;
         },
       },
-    });
+      {
+        reportFatalError: (error) => {
+          reports.push(error);
+          reported.resolve();
+        },
+      },
+    );
     await registry.init();
 
     clientConfig?.onUncaughtError?.(new Error("terminal transport failure"));
@@ -2413,16 +2210,12 @@ describe("McpRegistry reload and terminal failures", () => {
       isError: true,
       content: [{ type: "text", text: "server-reported failure" }],
     });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("local")])),
-        createClient: async () =>
-          client.closeCount === 0
-            ? client
-            : new FakeMcpClient({ first: { tools: [mcpToolDefinition("run")] } }),
-      },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("local")])),
+      createClient: async () =>
+        client.closeCount === 0
+          ? client
+          : new FakeMcpClient({ first: { tools: [mcpToolDefinition("run")] } }),
     });
     await registry.init();
     const execute = registry.getTools()[0]?.tool.execute;
@@ -2471,13 +2264,9 @@ describe("McpRegistry reload and terminal failures", () => {
         { name: "MCPClientError" },
       );
     };
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("interactive")])),
-        createClient: async () => client,
-      },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("interactive")])),
+      createClient: async () => client,
     });
     await registry.init();
     const execute = registry.getTools()[0]?.tool.execute;
@@ -2495,15 +2284,11 @@ describe("McpRegistry reload and terminal failures", () => {
   it("propagates callback and wrapped tool Panics without changing available state", async () => {
     let clientConfig: MCPClientConfig | undefined;
     const client = new FakeMcpClient({ first: { tools: [mcpToolDefinition("run")] } });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("local")])),
-        createClient: async (config) => {
-          clientConfig = config;
-          return client;
-        },
+    const registry = createTestRegistry({
+      readConfig: async () => configSnapshot(mcpConfig([stdioDefinition("local")])),
+      createClient: async (config) => {
+        clientConfig = config;
+        return client;
       },
     });
     await registry.init();
@@ -2537,29 +2322,25 @@ describe("McpRegistry reload and terminal failures", () => {
     let createCount = 0;
     const first = new FakeMcpClient({ first: { tools: [mcpToolDefinition("before")] } });
     const second = new FakeMcpClient({ first: { tools: [mcpToolDefinition("after")] } });
-    const registry = new McpRegistry({
-      configPath: "/data/mcp-config.yaml",
-      reportFatalError: reportUnexpectedFatalError,
-      dependencies: {
-        readConfig: async () =>
-          configSnapshot(
-            mcpConfig([
-              {
-                id: "remote",
-                allowSubagents: false,
-                transportConfig: {
-                  transport: "http",
-                  url: "https://example.invalid/mcp",
-                  headers: { Authorization: token },
-                },
+    const registry = createTestRegistry({
+      readConfig: async () =>
+        configSnapshot(
+          mcpConfig([
+            {
+              id: "remote",
+              allowSubagents: false,
+              transportConfig: {
+                transport: "http",
+                url: "https://example.invalid/mcp",
+                headers: { Authorization: token },
               },
-            ]),
-          ),
-        createClient: async (clientConfig) => {
-          config = clientConfig;
-          createCount += 1;
-          return createCount === 1 ? first : second;
-        },
+            },
+          ]),
+        ),
+      createClient: async (clientConfig) => {
+        config = clientConfig;
+        createCount += 1;
+        return createCount === 1 ? first : second;
       },
     });
 

@@ -144,7 +144,6 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
     "packages/workflow/src/workflow-progress-projector.ts",
     "WorkflowProgressProjector.reconcile.catch.<callback@1>",
   ],
-  ["packages/mcp/src/catalog-identity.ts", "parseCatalogToolStableId"],
   ["packages/mcp/src/config.ts", "parseMcpConfigDocument"],
   ["packages/mcp/src/modern-result-validation.ts", "decodeJsonRpcPayload"],
   ["packages/mcp/src/modern-result-validation.ts", "isValidModernDiscoverResult"],
@@ -247,7 +246,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ],
   [
     "packages/conversation-memory/src/thread-materializer-worker.ts",
-    "startConversationThreadMaterializer.configureWorker.setMessageHandler.<callback@1>",
+    "startConversationThreadMaterializer.configureWorker.<callback>@1",
   ],
   [
     "packages/conversation-memory/src/thread-summarization-worker.ts",
@@ -255,7 +254,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ],
   [
     "packages/conversation-memory/src/thread-worker.ts",
-    "startConversationThreadSummarizationWorker.configureWorker.onMessage.<callback@1>",
+    "startConversationThreadSummarizationWorker.configureWorker.<callback>@1",
   ],
   ["packages/surface-github/src/webhook/github-webhook-server.ts", "decodeGithubWebhookEvent"],
   [

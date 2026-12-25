@@ -35,6 +35,8 @@ import {
   clearGithubAck,
   getGithubAck,
 } from "../github-state";
+import { readGithubAppSecretResult } from "../github-app";
+import { readGithubUserTokenSecretResult } from "../github-user-token";
 import { isMarkedGithubAgentComment, markGithubAgentComment } from "../github-comment-marker";
 import { parseGithubWorkflowActionReply } from "../github-actions";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
@@ -244,7 +246,23 @@ export function verifyGithubWebhookSignature(input: {
   return timingSafeEqualHex(expected, m[1]!);
 }
 
-async function resolveBotMentions(): Promise<string[]> {
+type BotMentions = {
+  readonly logins: readonly string[];
+  /** False while a stored credential has no known login, or no credential is stored. */
+  readonly complete: boolean;
+};
+
+const BOT_LOGIN_RETRY_INTERVAL_MS = 60_000;
+
+function isCredentialStored<T, E>(secret: ResultType<T | null, E>): boolean {
+  return secret.match({ ok: (value) => value !== null, err: () => true });
+}
+
+async function resolveBotMentions(): Promise<BotMentions> {
+  const [userStored, appStored] = await Promise.all([
+    readGithubUserTokenSecretResult(env.dataDir).then(isCredentialStored),
+    readGithubAppSecretResult(env.dataDir).then(isCredentialStored),
+  ]);
   const out: string[] = [];
   const [userLogin, appSlug] = await Promise.allSettled([
     getGithubUserLoginOrNull(),
@@ -253,7 +271,8 @@ async function resolveBotMentions(): Promise<string[]> {
   if (userLogin.status === "fulfilled" && userLogin.value) out.push(userLogin.value);
   if (appSlug.status === "fulfilled" && appSlug.value) out.push(`${appSlug.value}[bot]`);
 
-  return [...new Set(out)];
+  const expected = Number(userStored) + Number(appStored);
+  return { logins: out, complete: expected > 0 && out.length === expected };
 }
 
 function escapeRegExp(text: string): string {
@@ -520,12 +539,29 @@ export async function startGithubWebhookServer(options: GithubWebhookOptions): P
     return { stop: async () => undefined };
   }
 
-  let botLogins = await resolveBotMentions();
+  let mentions = await resolveBotMentions();
   logger.debug("GitHub webhook server init", {
     port,
     path,
-    botLogins,
+    botLogins: mentions.logins,
   });
+  if (!mentions.complete) {
+    logger.warn("GitHub login lookup is incomplete; webhook events retry it", {
+      botLogins: mentions.logins,
+    });
+  }
+  let retryAt = 0;
+  let retry = Promise.resolve();
+  const currentBotLogins = async () => {
+    if (!mentions.complete && Date.now() >= retryAt) {
+      retryAt = Date.now() + BOT_LOGIN_RETRY_INTERVAL_MS;
+      retry = resolveBotMentions().then((resolved) => {
+        mentions = resolved;
+      });
+    }
+    await retry;
+    return mentions.logins;
+  };
 
   const app = createGithubWebhookApp({
     secret,
@@ -534,8 +570,7 @@ export async function startGithubWebhookServer(options: GithubWebhookOptions): P
     reportFatalError: options.reportFatalError,
     hasPublishedRequest: options.hasPublishedRequest,
     handle: async (event, projected, deliveryId) => {
-      if (projected.kind === "review-requested" && botLogins.length === 0)
-        botLogins = await resolveBotMentions();
+      const botLogins = projected.kind === "unsupported" ? [] : await currentBotLogins();
       return handleEvent({ bus: options.bus, logger, event, projected, botLogins, deliveryId });
     },
   });

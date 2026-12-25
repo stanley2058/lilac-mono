@@ -2,12 +2,30 @@ import type { CallToolResult, ListToolsResult, MCPClient, MCPClientConfig } from
 import { jsonSchema, tool } from "ai";
 import { Result } from "better-result";
 
-import type {
-  McpConfigFileResult,
-  McpRegistryClient,
-  McpServerDefinition,
-  UniversalMcpConfig,
+import {
+  McpRegistry,
+  type McpConfigFileResult,
+  type McpRegistryClient,
+  type McpRegistryDependencies,
+  type McpRegistryOptions,
+  type McpServerDefinition,
+  type UniversalMcpConfig,
 } from "../../src";
+
+/** A registry whose fatal reports fail the test unless `overrides` handles them. */
+export function createTestRegistry(
+  dependencies: McpRegistryDependencies,
+  overrides: Partial<McpRegistryOptions> = {},
+): McpRegistry {
+  return new McpRegistry({
+    configPath: "/data/mcp-config.yaml",
+    reportFatalError: (error) => {
+      throw error;
+    },
+    dependencies,
+    ...overrides,
+  });
+}
 
 export function mcpToolDefinition(
   name: string,

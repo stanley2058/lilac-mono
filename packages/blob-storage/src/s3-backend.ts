@@ -108,24 +108,18 @@ export class S3BlobBackend implements BlobBackend {
       "create upload reservation",
     );
     if (expiresAt === undefined) return reserved;
-    const reservationFailure = reserved.match<BlobAdapterFailure | null>({
-      ok: () => null,
-      err: (failure) => failure,
-    });
-    if (reservationFailure !== null) return Result.err(reservationFailure);
+    if (reserved.isErr()) return Result.err(reserved.error);
     const indexed = await this.#writeText(
       expiryIndexKey(expiresAt, objectId),
       "",
       "create expiry index",
     );
-    const indexFailure = indexed.match<BlobAdapterFailure | null>({
-      ok: () => null,
-      err: (failure) => failure,
-    });
-    if (indexFailure === null) return Result.ok(undefined);
-    await this.deleteKeys([reservationKey(objectId)]);
-    await this.deleteKeys([expiryIndexKey(expiresAt, objectId)]);
-    return Result.err(indexFailure);
+    if (indexed.isErr()) {
+      await this.deleteKeys([reservationKey(objectId)]);
+      await this.deleteKeys([expiryIndexKey(expiresAt, objectId)]);
+      return Result.err(indexed.error);
+    }
+    return Result.ok(undefined);
   }
 
   async readReservation(objectId: string): Promise<ResultType<string | null, BlobAdapterFailure>> {
@@ -151,30 +145,16 @@ export class S3BlobBackend implements BlobBackend {
     serialized: string,
   ): Promise<ResultType<boolean, BlobAdapterFailure>> {
     const observed = await this.readReservation(objectId);
-    const state = observed.match<
-      | { readonly kind: "value"; readonly value: string | null }
-      | { readonly kind: "failure"; readonly failure: BlobAdapterFailure }
-    >({
-      ok: (value) => ({ kind: "value", value }),
-      err: (failure) => ({ kind: "failure", failure }),
-    });
-    if (state.kind === "failure") return Result.err(state.failure);
-    if (state.value !== expectedSerialized) return Result.ok(false);
+    if (observed.isErr()) return Result.err(observed.error);
+    if (observed.value !== expectedSerialized) return Result.ok(false);
     const key = reservationUpdateKey(objectId, expectedSerialized);
     const published = await this.#writeTextExclusive(
       key,
       serialized,
       "compare and swap upload reservation",
     );
-    const publishState = published.match<
-      | { readonly kind: "published"; readonly published: boolean }
-      | { readonly kind: "failure"; readonly failure: BlobAdapterFailure }
-    >({
-      ok: (value) => ({ kind: "published", published: value }),
-      err: (failure) => ({ kind: "failure", failure }),
-    });
-    if (publishState.kind === "failure") return Result.err(publishState.failure);
-    if (!publishState.published) return Result.ok(false);
+    if (published.isErr()) return Result.err(published.error);
+    if (!published.value) return Result.ok(false);
     const effective = await this.readReservation(objectId);
     const deleted = effective.match({ ok: (value) => value === null, err: () => false });
     if (deleted) return (await this.deleteKeys([key])).map(() => false);
@@ -437,25 +417,20 @@ export class S3BlobBackend implements BlobBackend {
         });
       },
     });
-    const state = written.match<
-      | { readonly complete: true }
-      | { readonly complete: false; readonly failure: BlobAdapterFailure }
-    >({
-      ok: () => ({ complete: true }),
-      err: (failure) => ({ complete: false, failure }),
-    });
-    if (state.complete) return Result.ok(undefined);
-    const inspected = await captureAdapterOperation({
-      adapter: this.kind,
-      operation: `inspect ambiguous ${operation}`,
-      run: async () =>
-        (await this.#client.exists(fullKey)) &&
-        (await this.#client.file(fullKey).text()) === serialized,
-    });
-    return inspected.match<ResultType<void, BlobAdapterFailure>>({
-      ok: (matches) => (matches ? Result.ok(undefined) : Result.err(state.failure)),
-      err: () => Result.err(state.failure),
-    });
+    if (written.isErr()) {
+      const inspected = await captureAdapterOperation({
+        adapter: this.kind,
+        operation: `inspect ambiguous ${operation}`,
+        run: async () =>
+          (await this.#client.exists(fullKey)) &&
+          (await this.#client.file(fullKey).text()) === serialized,
+      });
+      return inspected.match<ResultType<void, BlobAdapterFailure>>({
+        ok: (matches) => (matches ? Result.ok(undefined) : Result.err(written.error)),
+        err: () => Result.err(written.error),
+      });
+    }
+    return Result.ok(undefined);
   }
 
   async #readTextObjects(

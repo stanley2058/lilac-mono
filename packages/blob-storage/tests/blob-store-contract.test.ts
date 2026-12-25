@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { describe, expect, test } from "bun:test";
-import type { Result } from "better-result";
 
 import {
   BlobIntegrityFailure,
@@ -22,42 +21,8 @@ import {
 } from "../src";
 import { S3BlobBackend } from "../src/s3-backend";
 import { SupervisedBlobStore } from "../src/store";
-import { ControlledS3Client } from "./controlled-s3-client";
-
-function success<T, E>(result: Result<T, E>): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
-function failure<T, E>(result: Result<T, E>): E {
-  return result.match({
-    ok: () => {
-      throw new Error("Expected an error Result");
-    },
-    err: (error) => error,
-  });
-}
-
-function controlledStream(): {
-  readonly stream: ReadableStream<Uint8Array>;
-  readonly enqueue: (value: Uint8Array) => void;
-  readonly close: () => void;
-} {
-  let sourceController: ReadableStreamDefaultController<Uint8Array> | undefined;
-  return {
-    stream: new ReadableStream<Uint8Array>({
-      start(controller) {
-        sourceController = controller;
-      },
-    }),
-    enqueue: (value) => sourceController?.enqueue(value),
-    close: () => sourceController?.close(),
-  };
-}
+import { FakeS3Client } from "./helpers/fake-s3-client";
+import { controlledStream, failure, success } from "./helpers/results";
 
 type ContractAdapter = {
   readonly name: string;
@@ -79,7 +44,7 @@ const adapters: readonly ContractAdapter[] = [
   {
     name: "controlled S3",
     create: async () => {
-      const client = new ControlledS3Client();
+      const client = new FakeS3Client();
       const backend = new S3BlobBackend({
         bucket: "contract-bucket",
         prefix: "contract",
@@ -212,6 +177,9 @@ for (const adapter of adapters) {
       expect(second).toBe(first);
       expect(success(await first).interruptedUploads).toBe(1);
       expect(failure(await started.completion)).toBeInstanceOf(BlobUploadInterrupted);
+      expect(failure(await store.resolve(started.handle, { timeoutMs: 0 }))).toBeInstanceOf(
+        BlobUploadInterrupted,
+      );
       expect(
         failure(
           await store.startUpload({
@@ -265,8 +233,9 @@ for (const adapter of adapters) {
       expect(success(await materializeBlobRead(success(await store.open(second))))).toEqual(bytes);
 
       const expiresAt = Date.now() + 60_000;
-      await upload(expiresAt);
+      const expiring = await upload(expiresAt);
       expect(success(await store.maintain({ now: expiresAt, limit: 1 })).deleted).toBe(1);
+      expect(failure(await store.open(expiring))).toBeInstanceOf(BlobObjectAbsent);
     });
 
     test("reports source, retention, and terminal integrity failures", async () => {

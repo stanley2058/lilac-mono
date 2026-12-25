@@ -71,7 +71,6 @@ export type BlobMaintenanceSummary = {
 };
 
 export type BlobCloseSummary = {
-  readonly completedUploads: number;
   readonly interruptedUploads: number;
 };
 

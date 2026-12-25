@@ -168,16 +168,13 @@ describe("conversation thread periodic worker", () => {
     const panic = new Panic({ message: "summarization worker invariant failed" });
     const reported: Panic[] = [];
     const requestPosted = Promise.withResolvers<void>();
-    let errorListener: (panic: Panic) => void = () => {};
     const transport: ConversationThreadSummarizationWorkerTransport = {
       postMessage(_request: ThreadSummarizationWorkerRequest) {
         requestPosted.resolve();
       },
       terminate() {},
-      onMessage() {},
-      onError(listener) {
-        errorListener = listener;
-      },
+      onmessage: null,
+      onerror: null,
     };
     const client = startConversationThreadSummarizationWorker({
       searchDbPath: "/data/search.sqlite",
@@ -200,7 +197,7 @@ describe("conversation thread periodic worker", () => {
       const detachedTick = scheduled[0]!.task();
       if (!detachedTick) throw new Error("Expected scheduler to expose the detached tick promise");
       await requestPosted.promise;
-      errorListener(panic);
+      transport.onerror?.(new ErrorEvent("error", { error: panic }));
       await detachedTick;
 
       expect(reported).toEqual([panic]);

@@ -15,13 +15,14 @@ export type GithubResolvedAuth = {
 };
 
 const VIEWER_LOGIN_TTL_MS = 5 * 60 * 1000;
+export const GITHUB_LOGIN_TIMEOUT_MS = 10_000;
 
 const viewerLoginCache = new Map<string, { login: string; expiresAtMs: number }>();
 const viewerLoginPending = new Map<string, Promise<ResultType<string, GithubAuthFailed>>>();
 const githubViewerSchema = z.object({ login: z.string().min(1) });
 
 export class GithubAuthFailed extends TaggedError("GithubAuthFailed")<{
-  readonly operation: "read-user" | "read-app" | "mint-app-token" | "viewer" | "resolve";
+  readonly operation: "read-user" | "read-app" | "mint-app-token" | "viewer";
   readonly cause?: unknown;
   readonly message: string;
 }> {}
@@ -63,6 +64,7 @@ async function fetchViewerLoginFromGithub(input: {
     "GitHub authenticated user request failed",
     () =>
       fetch(`${input.apiBaseUrl.replace(/\/$/u, "")}/user`, {
+        signal: AbortSignal.timeout(GITHUB_LOGIN_TIMEOUT_MS),
         headers: {
           "User-Agent": "lilac",
           Accept: "application/vnd.github+json",
@@ -147,19 +149,6 @@ export async function getGithubViewerLoginResult(input: {
   });
 }
 
-export async function getGithubViewerLoginOrThrow(input: {
-  apiBaseUrl: string;
-  token: string;
-}): Promise<string> {
-  const resolved = await getGithubViewerLoginResult(input);
-  return resolved.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
-}
-
 export async function getGithubViewerLoginOrNull(input: {
   apiBaseUrl: string;
   token: string;
@@ -223,13 +212,6 @@ export async function getGithubUserAuthResult(params: {
     );
 }
 
-export async function getGithubAppAuthOrNull(params: {
-  dataDir: string;
-}): Promise<GithubResolvedAuth | null> {
-  const resolved = await getGithubAppAuthResult(params);
-  return resolved.match({ ok: (value) => value, err: () => null });
-}
-
 export async function getGithubAppAuthResult(params: {
   dataDir: string;
 }): Promise<ResultType<GithubResolvedAuth | null, GithubAuthFailed>> {
@@ -272,25 +254,6 @@ export async function getPreferredGithubAuthOrNull(params: {
 }): Promise<GithubResolvedAuth | null> {
   const resolved = await getPreferredGithubAuthResult(params);
   return resolved.match({ ok: (value) => value, err: () => null });
-}
-
-export async function getPreferredGithubAuthOrThrow(params: {
-  dataDir: string;
-}): Promise<GithubResolvedAuth> {
-  const resolved = await getPreferredGithubAuthResult(params);
-  return resolved.match({
-    err: (error) => () => {
-      throw error;
-    },
-    ok: (value) => () => {
-      if (value) return value;
-      throw new GithubAuthFailed({
-        operation: "resolve",
-        message:
-          "GitHub auth not configured. Configure outbound user auth (onboarding.github_user_token mode=configure) or GitHub App auth (onboarding.github_app mode=configure).",
-      });
-    },
-  })();
 }
 
 export async function getGithubUserLoginOrNull(params: {

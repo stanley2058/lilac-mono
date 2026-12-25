@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { describe, expect, test } from "bun:test";
-import { Panic, Result, type Result as ResultType } from "better-result";
+import { Panic, Result } from "better-result";
 
 import {
   BlobAdapterFailure,
@@ -18,7 +18,6 @@ import {
   BlobOperationAndCleanupFailed,
   BlobReadCancelled,
   BlobReadSourceFailure,
-  BlobStoreClosed,
   BlobUploadFailed,
   BlobUploadInterrupted,
   createLocalBlobStore,
@@ -30,24 +29,7 @@ import {
 import type { BlobSink } from "../src/backend";
 import { MemoryBlobBackend } from "../src/memory-backend";
 import { SupervisedBlobStore, createVerifiedRead } from "../src/store";
-
-function success<T, E>(result: ResultType<T, E>): T {
-  return result.match({
-    ok: (value) => value,
-    err: (error) => {
-      throw error;
-    },
-  });
-}
-
-function failure<T, E>(result: ResultType<T, E>): E {
-  return result.match({
-    ok: () => {
-      throw new Error("Expected an error Result");
-    },
-    err: (error) => error,
-  });
-}
+import { controlledStream, failure, success } from "./helpers/results";
 
 function adapterFailure(operation: string): BlobAdapterFailure {
   return new BlobAdapterFailure({
@@ -134,24 +116,6 @@ class ControlledMemoryBackend extends MemoryBlobBackend {
   }
 }
 
-function controlledStream(): {
-  readonly stream: ReadableStream<Uint8Array>;
-  readonly enqueue: (value: Uint8Array) => void;
-  readonly close: () => void;
-} {
-  let sourceController: ReadableStreamDefaultController<Uint8Array> | undefined;
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      sourceController = controller;
-    },
-  });
-  return {
-    stream,
-    enqueue: (value) => sourceController?.enqueue(value),
-    close: () => sourceController?.close(),
-  };
-}
-
 async function memoryStore(): Promise<BlobStore> {
   return success(await createMemoryBlobStore());
 }
@@ -195,11 +159,8 @@ describe("blob storage contract", () => {
     expect(failure(await failed.completion)).toBeInstanceOf(BlobUploadFailed);
 
     expect(debug.map((entry) => entry.message)).toEqual(["blob upload completed"]);
-    expect(errors.map((entry) => entry.message)).toEqual([
-      "blob upload length verification failed",
-      "blob upload failed",
-    ]);
-    expect(errors[1]).toMatchObject({
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({
       message: "blob upload failed",
       context: {
         adapter: "memory",
@@ -250,49 +211,6 @@ describe("blob storage contract", () => {
     controlled.close();
     const ref = success(await started.completion);
     expect(success(await resolving)).toEqual(ref);
-  });
-
-  test("delete fences a pending upload and is idempotent", async () => {
-    const store = await memoryStore();
-    const controlled = controlledStream();
-    const started = success(
-      await store.startUpload({
-        source: controlled.stream,
-        retention: { kind: "durable" },
-      }),
-    );
-
-    expect(success(await store.delete(started.handle))).toBe("deleted");
-    expect(failure(await started.completion)).toBeInstanceOf(BlobUploadFailed);
-    expect(success(await store.delete(started.handle))).toBe("absent");
-  });
-
-  test("close fences blocked uploads and is idempotent", async () => {
-    const store = await memoryStore();
-    const controlled = controlledStream();
-    const started = success(
-      await store.startUpload({
-        source: controlled.stream,
-        retention: { kind: "durable" },
-      }),
-    );
-    const firstClose = store.close({ deadlineAtMs: Date.now() + 1_000 });
-    const secondClose = store.close({ deadlineAtMs: Date.now() + 2_000 });
-
-    expect(secondClose).toBe(firstClose);
-    expect(success(await firstClose).interruptedUploads).toBe(1);
-    expect(failure(await started.completion)).toBeInstanceOf(BlobUploadInterrupted);
-    expect(failure(await store.resolve(started.handle, { timeoutMs: 0 }))).toBeInstanceOf(
-      BlobUploadInterrupted,
-    );
-    expect(
-      failure(
-        await store.startUpload({
-          source: new Uint8Array(),
-          retention: { kind: "durable" },
-        }),
-      ),
-    ).toBeInstanceOf(BlobStoreClosed);
   });
 
   test("close returns a deadline error when a mandatory fence cannot settle", async () => {
@@ -405,27 +323,10 @@ describe("blob storage contract", () => {
     expect(observedCompletionPanic).toBe(observedStreamPanic);
   });
 
-  test("expiry, bounded maintenance, and independent equal payload ownership", async () => {
+  test("open rejects an expired reference", async () => {
     const store = await memoryStore();
-    const bytes = new TextEncoder().encode("same");
-    const first = await upload(store, bytes);
-    const second = await upload(store, bytes);
-    expect(first.objectId).not.toBe(second.objectId);
-    expect(first.sha256).toBe(second.sha256);
-    expect(success(await store.delete(first))).toBe("deleted");
-    expect(success(await materializeBlobRead(success(await store.open(second))))).toEqual(bytes);
-
-    const expiresAt = Date.now() + 60_000;
-    const expiring = await upload(store, bytes, expiresAt);
-    const summary = success(await store.maintain({ now: expiresAt, limit: 100 }));
-    expect(summary.deleted).toBe(1);
-    expect(failure(await store.open(expiring))).not.toBeInstanceOf(BlobObjectExpired);
-
-    const expiredRef: BlobRefV1 = {
-      ...second,
-      objectId: "b1_11111111111111111111111111111111",
-      expiresAt: Date.now() - 1,
-    };
+    const ref = await upload(store, new Uint8Array([1]));
+    const expiredRef: BlobRefV1 = { ...ref, expiresAt: Date.now() - 1 };
     expect(failure(await store.open(expiredRef))).toBeInstanceOf(BlobObjectExpired);
   });
 

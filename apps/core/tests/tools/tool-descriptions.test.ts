@@ -260,7 +260,7 @@ describe("rendered tool descriptions and schemas", () => {
           reconcile: () => {},
           startAuthorization: async () => ({ status: "authorized" }),
         } as never,
-        configPath: path.join(dataDir, "mcp-config.yaml"),
+        files: new ConfigFiles({ dataDir }),
       }),
       new Discovery({ discovery: {} as never }),
       new ConversationThread({ service: {} as never }),

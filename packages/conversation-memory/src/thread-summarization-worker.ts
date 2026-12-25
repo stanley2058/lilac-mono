@@ -3,7 +3,6 @@ import {
   formatTaggedErrorForLog,
   getCoreConfig,
   isPanic,
-  opaqueErrorMessage,
 } from "@stanley2058/lilac-utils";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
@@ -31,23 +30,6 @@ import { DiscordSurfaceStore } from "@stanley2058/lilac-discord-store/discord-su
 const logger = createLogger({ module: "conversation-thread-worker-isolate" });
 logger.debug("conversation thread summarization worker isolate booted");
 
-export type ThreadSummarizationWorkerCleanup = {
-  readonly label: "thread-store" | "surface-store";
-  readonly close: () => void;
-};
-
-export type ThreadSummarizationWorkerCleanupFailure =
-  | {
-      readonly cleanup: ThreadSummarizationWorkerCleanup;
-      readonly kind: "ordinary";
-      readonly message: string;
-    }
-  | {
-      readonly cleanup: ThreadSummarizationWorkerCleanup;
-      readonly kind: "panic";
-      readonly panic: Panic;
-    };
-
 export class ThreadSummarizationWorkerOperationFailed extends TaggedError(
   "ThreadSummarizationWorkerOperationFailed",
 )<{ readonly message: string }> {}
@@ -65,45 +47,14 @@ export function captureThreadSummarizationWorkerOperationFailure<Cause>(
   });
 }
 
-export function captureThreadSummarizationWorkerCleanupFailure<Cause>(
-  cause: Cause,
-): ThreadSummarizationWorkerOperationFailed | Panic {
-  if (isPanic(cause)) return cause;
-  return new ThreadSummarizationWorkerOperationFailed({
-    message: `Conversation thread summarization worker cleanup failed: ${opaqueErrorMessage(cause, "unknown cause")}`,
-  });
-}
-
-export async function runThreadSummarizationWorkerOperation(params: {
-  readonly run: () => Promise<void>;
-  readonly cleanups: readonly ThreadSummarizationWorkerCleanup[];
-  readonly onCleanupFailure: (failure: ThreadSummarizationWorkerCleanupFailure) => void;
-}): Promise<ResultType<void, ThreadSummarizationWorkerOperationFailed>> {
-  const [operationSettled] = await Promise.allSettled([params.run()]);
-  const operationFailure =
-    operationSettled.status === "rejected"
-      ? captureThreadSummarizationWorkerOperationFailure(operationSettled.reason)
-      : null;
-  const operationPanic = operationFailure && Panic.is(operationFailure) ? operationFailure : null;
-  const operationError = operationFailure && !Panic.is(operationFailure) ? operationFailure : null;
-  let cleanupPanic: Panic | null = null;
-
-  for (const cleanup of params.cleanups) {
-    const [cleanupSettled] = await Promise.allSettled([Promise.resolve().then(cleanup.close)]);
-    if (cleanupSettled.status === "fulfilled") continue;
-    const failure = captureThreadSummarizationWorkerCleanupFailure(cleanupSettled.reason);
-    if (Panic.is(failure)) {
-      cleanupPanic ??= failure;
-      params.onCleanupFailure({ cleanup, kind: "panic", panic: failure });
-    } else {
-      params.onCleanupFailure({ cleanup, kind: "ordinary", message: failure.message });
-    }
-  }
-
-  if (operationPanic) throw operationPanic;
-  if (cleanupPanic) throw cleanupPanic;
-  if (operationError) return Result.err(operationError);
-  return Result.ok(undefined);
+export async function runThreadSummarizationWorkerOperation(
+  run: () => Promise<void>,
+): Promise<ResultType<void, ThreadSummarizationWorkerOperationFailed>> {
+  const [settled] = await Promise.allSettled([run()]);
+  if (settled.status === "fulfilled") return Result.ok(undefined);
+  const failure = captureThreadSummarizationWorkerOperationFailure(settled.reason);
+  if (Panic.is(failure)) throw failure;
+  return Result.err(failure);
 }
 
 function respond(response: ThreadSummarizationWorkerMessage): void {
@@ -176,54 +127,39 @@ async function runJob(request: ThreadSummarizationWorkerRequest): Promise<void> 
   const startedAt = Date.now();
   let store: ConversationThreadStore | null = null;
   let surfaceStore: DiscordSurfaceStore | null = null;
-  const operation = await runThreadSummarizationWorkerOperation({
-    async run() {
-      const cfg = await getCoreConfig({ forceReload: true });
-      const getEmbeddingAdapter = createConversationThreadEmbeddingAdapterResolver(() =>
-        getCoreConfig(),
-      );
+  const run = async () => {
+    const cfg = await getCoreConfig({ forceReload: true });
+    const getEmbeddingAdapter = createConversationThreadEmbeddingAdapterResolver(() =>
+      getCoreConfig(),
+    );
 
-      store = new ConversationThreadStore(request.searchDbPath, {
-        surfaceDbPath: request.surfaceDbPath,
-        nativeDbPath: request.nativeDbPath,
-        mainAgentUserNames: [cfg.surface.discord.botName],
-      });
-      const entityMapper = request.surfaceDbPath
-        ? (() => {
-            surfaceStore = new DiscordSurfaceStore(request.surfaceDbPath);
-            return createDiscordEntityMapper({ cfg, store: surfaceStore });
-          })()
-        : undefined;
-      const service = new ConversationThreadService({
-        store,
-        getConfig: () => getCoreConfig(),
-        getEmbeddingAdapter,
-        entityMapper,
-        attachmentHydrator: hydrateAttachments,
-      });
-      const result = await service.runSummarization({ ...request.input, jobId: request.id });
-      respond({ id: request.id, ok: true, result });
-    },
-    cleanups: [
-      { label: "thread-store", close: () => store?.close() },
-      { label: "surface-store", close: () => surfaceStore?.close() },
-    ],
-    onCleanupFailure(failure) {
-      if (failure.kind === "panic") {
-        logger.error("conversation thread summarization worker cleanup panicked", {
-          jobId: request.id,
-          cleanup: failure.cleanup.label,
-          ...formatTaggedErrorForLog(failure.panic),
-        });
-        return;
-      }
-      logger.error("conversation thread summarization worker cleanup failed", {
-        jobId: request.id,
-        cleanup: failure.cleanup.label,
-        errorMessage: failure.message,
-      });
-    },
-  });
+    store = new ConversationThreadStore(request.searchDbPath, {
+      surfaceDbPath: request.surfaceDbPath,
+      nativeDbPath: request.nativeDbPath,
+      mainAgentUserNames: [cfg.surface.discord.botName],
+    });
+    const entityMapper = request.surfaceDbPath
+      ? (() => {
+          surfaceStore = new DiscordSurfaceStore(request.surfaceDbPath);
+          return createDiscordEntityMapper({ cfg, store: surfaceStore });
+        })()
+      : undefined;
+    const service = new ConversationThreadService({
+      store,
+      getConfig: () => getCoreConfig(),
+      getEmbeddingAdapter,
+      entityMapper,
+      attachmentHydrator: hydrateAttachments,
+    });
+    const result = await service.runSummarization({ ...request.input, jobId: request.id });
+    respond({ id: request.id, ok: true, result });
+  };
+  const operation = await runThreadSummarizationWorkerOperation(() =>
+    run().finally(() => {
+      store?.close();
+      surfaceStore?.close();
+    }),
+  );
   operation.match({
     ok: () => () => undefined,
     err: (error) => () => {

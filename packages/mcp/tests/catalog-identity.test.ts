@@ -5,22 +5,20 @@ import {
   baseCatalogToolName,
   catalogToolStableId,
   MAX_MODEL_TOOL_NAME_LENGTH,
-  parseCatalogToolStableId,
   type CatalogToolIdentity,
 } from "../src";
 
 describe("source-neutral catalog identity", () => {
-  it("round-trips a versioned stable identity without delimiter characters", () => {
+  it("writes a versioned stable identity without delimiter characters", () => {
     const identity: CatalogToolIdentity = {
       source: "mcp",
       sourceId: "linear:team",
       rawToolName: "issue\u0000create",
     };
-    const stableId = catalogToolStableId(identity);
 
-    expect(stableId).not.toContain("\u0000");
-    expect(parseCatalogToolStableId(stableId)).toEqual({ ok: true, identity });
-    expect(parseCatalogToolStableId('["lilac.catalog-tool",2,"mcp","x","y"]').ok).toBe(false);
+    expect(catalogToolStableId(identity)).toBe(
+      '["lilac.catalog-tool",1,"mcp","linear:team","issue\\u0000create"]',
+    );
   });
 
   it("uses source-qualified underscore names for plugins and MCP servers", () => {

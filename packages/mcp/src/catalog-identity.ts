@@ -1,30 +1,13 @@
 import { createHash } from "node:crypto";
 
-import { Result } from "better-result";
-import { z } from "zod";
-
 export const CATALOG_TOOL_ID_VERSION = 1 as const;
 export const MAX_MODEL_TOOL_NAME_LENGTH = 64;
 
-export const catalogToolIdentitySchema = z.strictObject({
-  source: z.enum(["plugin", "mcp"]),
-  sourceId: z.string().min(1),
-  rawToolName: z.string().min(1),
-});
-
-export type CatalogToolIdentity = z.infer<typeof catalogToolIdentitySchema>;
-
-const stableIdSchema = z.tuple([
-  z.literal("lilac.catalog-tool"),
-  z.literal(CATALOG_TOOL_ID_VERSION),
-  z.enum(["plugin", "mcp"]),
-  z.string().min(1),
-  z.string().min(1),
-]);
-
-export type CatalogStableIdParseResult =
-  | { ok: true; identity: CatalogToolIdentity }
-  | { ok: false; error: string };
+export type CatalogToolIdentity = {
+  source: "plugin" | "mcp";
+  sourceId: string;
+  rawToolName: string;
+};
 
 /** A versioned, delimiter-safe persistence key. */
 export function catalogToolStableId(identity: CatalogToolIdentity): string {
@@ -35,21 +18,6 @@ export function catalogToolStableId(identity: CatalogToolIdentity): string {
     identity.sourceId,
     identity.rawToolName,
   ]);
-}
-
-export function parseCatalogToolStableId(stableId: string): CatalogStableIdParseResult {
-  const decoded = Result.try({ try: () => JSON.parse(stableId) as unknown, catch: () => null });
-
-  const parsed = decoded.match<() => ReturnType<typeof stableIdSchema.safeParse> | null>({
-    ok: (value) => () => stableIdSchema.safeParse(value),
-    err: () => () => null,
-  })();
-  if (!parsed) return { ok: false, error: "invalid catalog tool ID JSON" };
-  if (!parsed.success) return { ok: false, error: z.prettifyError(parsed.error) };
-  return {
-    ok: true,
-    identity: { source: parsed.data[2], sourceId: parsed.data[3], rawToolName: parsed.data[4] },
-  };
 }
 
 function compareText(left: string, right: string): number {

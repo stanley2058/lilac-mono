@@ -33,6 +33,7 @@ import {
   type WorkerMemoryDiagnostics,
   type WorkerMemoryUsage,
 } from "./worker-memory-watchdog";
+import type { WorkerPort } from "./worker-port";
 
 const CHECK_INTERVAL_MS = 10 * 60 * 1000;
 const INITIAL_CHECK_DELAY_MS = 10_000;
@@ -117,12 +118,8 @@ export type ConversationThreadSummarizationError =
   | ConversationThreadSummarizationWorkerError
   | ConversationThreadSummarizationRuntimeError;
 
-export type ConversationThreadSummarizationWorkerTransport = {
-  postMessage(request: ThreadSummarizationParentMessage): void;
-  terminate(): void;
-  onMessage(listener: (event: MessageEvent<unknown>) => void): void;
-  onError(listener: (panic: Panic) => void): void;
-};
+export type ConversationThreadSummarizationWorkerTransport =
+  WorkerPort<ThreadSummarizationParentMessage>;
 
 export function rethrowConversationThreadWorkerPanic(
   cause: Panic | null,
@@ -133,34 +130,10 @@ export function rethrowConversationThreadWorkerPanic(
   throw cause;
 }
 
-export function normalizeConversationThreadWorkerPanic(cause: Panic | string): Panic {
-  if (Panic.is(cause)) return cause;
-  return new Panic({
-    message: cause || "Conversation thread summarization worker failed with an opaque error",
-  });
-}
-
 function createSummarizationWorkerTransport(): ConversationThreadSummarizationWorkerTransport {
-  const worker = new Worker(new URL("./thread-summarization-worker.ts", import.meta.url), {
+  return new Worker(new URL("./thread-summarization-worker.ts", import.meta.url), {
     type: "module",
   });
-  return {
-    postMessage(request) {
-      worker.postMessage(request);
-    },
-    terminate() {
-      worker.terminate();
-    },
-    onMessage(listener) {
-      worker.onmessage = listener;
-    },
-    onError(listener) {
-      worker.onerror = (event) => {
-        const cause = Panic.is(event.error) ? event.error : event.message;
-        listener(normalizeConversationThreadWorkerPanic(cause));
-      };
-    },
-  };
 }
 
 function queuedResult(jobId: string): ThreadSummarizationResult {
@@ -548,7 +521,7 @@ export function startConversationThreadSummarizationWorker(params: {
   };
 
   function configureWorker(targetWorker: ConversationThreadSummarizationWorkerTransport): void {
-    targetWorker.onMessage((event) => {
+    targetWorker.onmessage = (event) => {
       if (stopped || terminalFailure || terminalPanic || activeWorker !== targetWorker) return;
       const decoded = decodeThreadSummarizationWorkerMessage(event.data);
       decoded.match({
@@ -563,12 +536,20 @@ export function startConversationThreadSummarizationWorker(params: {
         },
         ok: (response) => handleWorkerMessage(targetWorker, response),
       });
-    });
+    };
 
-    targetWorker.onError((panic) => {
+    targetWorker.onerror = (event) => {
       if (activeWorker !== targetWorker) return;
-      handleWorkerPanic(panic);
-    });
+      handleWorkerPanic(
+        Panic.is(event.error)
+          ? event.error
+          : new Panic({
+              message:
+                event.message ||
+                "Conversation thread summarization worker failed with an opaque error",
+            }),
+      );
+    };
   }
 
   return {
@@ -619,7 +600,6 @@ export function startConversationThreadSummarizationWorker(params: {
       return posted.map(() => queuedResult(jobId));
     },
     async stop() {
-      logger.debug("conversation thread summarization worker client stopping");
       stopped = true;
       settlePending(
         new ConversationThreadSummarizationTransportError({
@@ -628,7 +608,6 @@ export function startConversationThreadSummarizationWorker(params: {
         }),
       );
       terminateWorker();
-      logger.debug("conversation thread summarization worker client stopped");
     },
   };
 }
@@ -677,10 +656,7 @@ export function startConversationThreadWorker(params: {
       const operation = await Result.tryPromise({
         try: async () => {
           const cfg = await params.getConfig();
-          if (cfg.conversation.thread.summarization.enabled !== true) {
-            logger.debug("conversation thread summarization disabled");
-            return;
-          }
+          if (cfg.conversation.thread.summarization.enabled !== true) return;
 
           const run = await params.runner.runSummarization({
             wait: true,

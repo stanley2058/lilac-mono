@@ -3,72 +3,16 @@ import { describe, expect, it } from "bun:test";
 import {
   decodeThreadMaterializerWorkerRequest,
   decodeThreadMaterializerWorkerResponse,
-  type ThreadMaterializerWorkerRequest,
 } from "../src/thread-materializer-worker-protocol";
 import {
-  startConversationThreadMaterializer,
-  type ThreadMaterializerWorkerHost,
-} from "../src/thread-materializer-worker";
-
-class FakeMaterializerWorker implements ThreadMaterializerWorkerHost {
-  readonly requests: ThreadMaterializerWorkerRequest[] = [];
-  terminated = false;
-  postFailure: unknown;
-  private messageHandler: ((event: MessageEvent<unknown>) => void) | null = null;
-  private errorHandler: ((event: ErrorEvent) => void) | null = null;
-  private readonly requestWaiters = new Map<
-    number,
-    (request: ThreadMaterializerWorkerRequest) => void
-  >();
-
-  setMessageHandler(handler: (event: MessageEvent<unknown>) => void): void {
-    this.messageHandler = handler;
-  }
-
-  setErrorHandler(handler: (event: ErrorEvent) => void): void {
-    this.errorHandler = handler;
-  }
-
-  postMessage(request: Parameters<ThreadMaterializerWorkerHost["postMessage"]>[0]): void {
-    if (this.postFailure !== undefined) throw this.postFailure;
-    this.requests.push(request);
-    this.requestWaiters.get(this.requests.length - 1)?.(request);
-    this.requestWaiters.delete(this.requests.length - 1);
-  }
-
-  terminate(): void {
-    this.terminated = true;
-  }
-
-  emitMessage(data: unknown): void {
-    this.messageHandler?.(new MessageEvent("message", { data }));
-  }
-
-  crash(message: string): void {
-    this.errorHandler?.(new ErrorEvent("error", { message }));
-  }
-
-  waitForRequest(index: number): Promise<ThreadMaterializerWorkerRequest> {
-    const request = this.requests[index];
-    if (request) return Promise.resolve(request);
-    return new Promise((resolve) => this.requestWaiters.set(index, resolve));
-  }
-}
+  startFakeMaterializer,
+  type FakeMaterializerWorker,
+} from "./helpers/fake-materializer-worker";
 
 async function expectWorkerRestart(
   fail: (worker: FakeMaterializerWorker, requestId: string) => void,
 ): Promise<void> {
-  const workers: FakeMaterializerWorker[] = [];
-  const materializer = startConversationThreadMaterializer({
-    searchDbPath: "/tmp/search.db",
-    workerFactory: () => {
-      const worker = new FakeMaterializerWorker();
-      workers.push(worker);
-      return worker;
-    },
-  });
-  const first = workers[0];
-  if (!first) throw new Error("Initial materializer worker was not created");
+  const { materializer, worker: first, workers } = startFakeMaterializer();
   expect(first.requests).toEqual([]);
   materializer.markDirty({ channelId: "active", kind: "content", messageId: "m1" });
   const flushed = materializer.flush();
@@ -233,11 +177,7 @@ describe("thread materializer worker protocol", () => {
   });
 
   it("starts idle, repairs on first edit, and invalidates lazily", async () => {
-    const worker = new FakeMaterializerWorker();
-    const materializer = startConversationThreadMaterializer({
-      searchDbPath: "/tmp/search.db",
-      workerFactory: () => worker,
-    });
+    const { materializer, worker } = startFakeMaterializer();
     await materializer.flush();
     expect(worker.requests).toEqual([]);
     for (const [index, kind] of ["topology", "content", "topology"].entries()) {
@@ -257,11 +197,7 @@ describe("thread materializer worker protocol", () => {
   });
 
   it("does not let an in-flight repair acknowledge a later invalidation", async () => {
-    const worker = new FakeMaterializerWorker();
-    const materializer = startConversationThreadMaterializer({
-      searchDbPath: "/tmp/search.db",
-      workerFactory: () => worker,
-    });
+    const { materializer, worker } = startFakeMaterializer();
     materializer.markDirty({ channelId: "active", kind: "topology" });
     const flushed = materializer.flush();
     const first = await worker.waitForRequest(0);
@@ -276,11 +212,7 @@ describe("thread materializer worker protocol", () => {
   });
 
   it("leaves a failed channel for its next activity without sweeping history", async () => {
-    const worker = new FakeMaterializerWorker();
-    const materializer = startConversationThreadMaterializer({
-      searchDbPath: "/tmp/search.db",
-      workerFactory: () => worker,
-    });
+    const { materializer, worker } = startFakeMaterializer();
     materializer.markDirty({ channelId: "active", kind: "topology" });
     const failed = materializer.flush();
     const request = await worker.waitForRequest(0);
@@ -297,11 +229,7 @@ describe("thread materializer worker protocol", () => {
   });
 
   it("handles an Error thrown by postMessage as the original operation failure", async () => {
-    const worker = new FakeMaterializerWorker();
-    const materializer = startConversationThreadMaterializer({
-      searchDbPath: "/tmp/search.db",
-      workerFactory: () => worker,
-    });
+    const { materializer, worker } = startFakeMaterializer();
     const failure = new Error("post failed");
     worker.postFailure = failure;
     materializer.markDirty({ channelId: "channel-a", kind: "topology" });

@@ -26,7 +26,6 @@ import {
   supportsCoreModelFallback,
 } from "../../agent/agent-composition";
 import { createCoreClaudeComposition } from "../../agent/claude-composition";
-/* oxlint-disable eslint/no-control-regex */
 
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";

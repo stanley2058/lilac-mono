@@ -76,26 +76,6 @@ describe("conversation thread summary persistence codecs", () => {
     }
   });
 
-  it("classifies malformed JSON separately from valid JSON with corrupt fields", () => {
-    const malformed = decodeConversationThreadSummaryRow(
-      conversationThreadSummaryRowCodecCases["malformed-serialization"].input,
-    );
-    expect(malformed.status).toBe("error");
-    if (malformed.status === "error") {
-      expect(malformed.error._tag).toBe("MalformedSerialization");
-      expect(malformed.error.issueCode).toBe("malformed-json");
-    }
-
-    const corrupt = decodeConversationThreadSummaryRow(
-      conversationThreadSummaryRowCodecCases["corrupt-fields"].input,
-    );
-    expect(corrupt.status).toBe("error");
-    if (corrupt.status === "error") {
-      expect(corrupt.error._tag).toBe("CorruptPersistedFields");
-      expect(corrupt.error.issueCode).toBe("mixed-string-array");
-    }
-  });
-
   it("classifies invalid scalar importance as corruption, never malformed serialization", () => {
     for (const raw of ["urgent", "{"]) {
       const importance = decodeConversationThreadImportance({

@@ -42,7 +42,8 @@ export class ConfigFileError extends TaggedError("ConfigFileError")<{
 }> {}
 
 const MAX_CONFIG_BYTES = 1_048_576;
-const EMPTY_MCP_CONFIG = "configVersion: 1\nservers: {}\n";
+const EMPTY_MCP_CONFIG =
+  "# yaml-language-server: $schema=./.schemas/mcp-config.schema.json\nconfigVersion: 1\nservers: {}\n";
 
 function failure(
   code: ConfigFileError["code"],

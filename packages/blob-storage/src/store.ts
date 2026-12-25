@@ -33,7 +33,6 @@ import {
   temporaryKey,
   type BlobBackend,
   type BlobSink,
-  type ClassifiedAdapterCause,
 } from "./backend";
 import {
   BlobAdapterFailure,
@@ -183,17 +182,9 @@ function decodeReservation(
     try: () => JSON.parse(serialized) as unknown,
     catch: classifyAdapterCause,
   });
-  const decoded = parsedJson.match<
-    | { readonly kind: "value"; readonly value: unknown }
-    | { readonly kind: "failure"; readonly failure: ClassifiedAdapterCause }
-  >({
-    ok: (value) => ({ kind: "value", value }),
-    err: (failure) => ({ kind: "failure", failure }),
-  });
-  if (decoded.kind === "failure") {
-    if (decoded.failure.kind === "panic") {
-      signalRetainedBlobPanic(decoded.failure.panic);
-    }
+  if (parsedJson.isErr()) {
+    const failure = parsedJson.error;
+    if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
     return Result.err(
       new BlobIntegrityFailure({
         objectId,
@@ -202,7 +193,7 @@ function decodeReservation(
       }),
     );
   }
-  const reservation = reservationSchema.safeParse(decoded.value);
+  const reservation = reservationSchema.safeParse(parsedJson.value);
   if (!reservation.success || reservation.data.objectId !== objectId) {
     return Result.err(
       new BlobIntegrityFailure({
@@ -265,7 +256,6 @@ export class SupervisedBlobStore implements BlobStore {
   readonly #objectLocks = new Map<string, Promise<void>>();
   #closed = false;
   #closeResult?: Promise<ResultType<BlobCloseSummary, BlobCloseError>>;
-  #completedUploads = 0;
 
   constructor(backend: BlobBackend, logger?: BlobLifecycleLogger) {
     this.#backend = backend;
@@ -555,46 +545,34 @@ export class SupervisedBlobStore implements BlobStore {
     let delayMs = 5;
     while (true) {
       const observed = await this.#readReservation(handle.objectId);
-      const decision = observed.match<
-        | { readonly kind: "ready"; readonly ref: BlobRefV1 }
-        | { readonly kind: "wait" }
-        | { readonly kind: "error"; readonly error: BlobResolveError }
-      >({
-        ok: (reservation) => {
-          if (reservation === null || reservation.state === "deleted") {
-            return {
-              kind: "error",
-              error: new BlobObjectAbsent({
-                objectId: handle.objectId,
-                message: `Blob ${handle.objectId} is absent`,
-              }),
-            };
-          }
-          if (reservation.state === "ready") return { kind: "ready", ref: reservation.ref };
-          if (reservation.state === "pending" || reservation.state === "staged")
-            return { kind: "wait" };
-          if (reservation.state === "interrupted") {
-            return {
-              kind: "error",
-              error: new BlobUploadInterrupted({
-                objectId: handle.objectId,
-                message: `Blob upload ${handle.objectId} was interrupted during shutdown`,
-              }),
-            };
-          }
-          return {
-            kind: "error",
-            error: new BlobUploadFailed({
-              objectId: handle.objectId,
-              reason: reservation.reason,
-              message: `Blob upload ${handle.objectId} failed`,
-            }),
-          };
-        },
-        err: (error) => ({ kind: "error", error }),
-      });
-      if (decision.kind === "ready") return Result.ok(decision.ref);
-      if (decision.kind === "error") return Result.err(decision.error);
+      if (observed.isErr()) return Result.err(observed.error);
+      const reservation = observed.value;
+      if (reservation === null || reservation.state === "deleted") {
+        return Result.err(
+          new BlobObjectAbsent({
+            objectId: handle.objectId,
+            message: `Blob ${handle.objectId} is absent`,
+          }),
+        );
+      }
+      if (reservation.state === "ready") return Result.ok(reservation.ref);
+      if (reservation.state === "interrupted") {
+        return Result.err(
+          new BlobUploadInterrupted({
+            objectId: handle.objectId,
+            message: `Blob upload ${handle.objectId} was interrupted during shutdown`,
+          }),
+        );
+      }
+      if (reservation.state === "failed") {
+        return Result.err(
+          new BlobUploadFailed({
+            objectId: handle.objectId,
+            reason: reservation.reason,
+            message: `Blob upload ${handle.objectId} failed`,
+          }),
+        );
+      }
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
         return Result.err(
@@ -813,29 +791,12 @@ export class SupervisedBlobStore implements BlobStore {
         serializeReservation(reservation),
         serializeReservation(fenced),
       );
-      const outcome = persisted.match<
-        | { readonly kind: "applied"; readonly applied: boolean }
-        | { readonly kind: "failure"; readonly failure: BlobAdapterFailure }
-      >({
-        ok: (applied) => ({ kind: "applied", applied }),
-        err: (failure) => ({ kind: "failure", failure }),
-      });
-      if (outcome.kind === "failure") return Result.err(outcome.failure);
-      if (outcome.applied) return Result.ok(fenced);
+      if (persisted.isErr()) return Result.err(persisted.error);
+      if (persisted.value) return Result.ok(fenced);
       const observed = await this.#readReservation(reservation.objectId);
-      const current = observed.match<
-        | { readonly kind: "reservation"; readonly reservation: Reservation | null }
-        | {
-            readonly kind: "failure";
-            readonly failure: BlobAdapterFailure | BlobIntegrityFailure;
-          }
-      >({
-        ok: (value) => ({ kind: "reservation", reservation: value }),
-        err: (failure) => ({ kind: "failure", failure }),
-      });
-      if (current.kind === "failure") return Result.err(current.failure);
-      if (current.reservation === null) return Result.ok(fenced);
-      reservation = current.reservation;
+      if (observed.isErr()) return Result.err(observed.error);
+      if (observed.value === null) return Result.ok(fenced);
+      reservation = observed.value;
     }
     return Result.err(
       new BlobIntegrityFailure({
@@ -928,18 +889,11 @@ export class SupervisedBlobStore implements BlobStore {
         const maintained = await this.#withObjectLock(objectId, () =>
           this.#maintainReservation(objectId, now),
         );
-        const outcome = maintained.match<
-          | { readonly kind: "ok"; readonly deleted: boolean }
-          | { readonly kind: "error"; readonly error: BlobAdapterFailure | BlobIntegrityFailure }
-        >({
-          ok: (value) => ({ kind: "ok", deleted: value }),
-          err: (error) => ({ kind: "error", error }),
-        });
-        if (outcome.kind === "error") {
-          firstFailure ??= outcome.error;
+        if (maintained.isErr()) {
+          firstFailure ??= maintained.error;
           continue;
         }
-        if (outcome.deleted) deleted += 1;
+        if (maintained.value) deleted += 1;
       }
       if (firstFailure !== null)
         return Result.err(
@@ -1091,7 +1045,6 @@ export class SupervisedBlobStore implements BlobStore {
     }
     active.phase = settled.ok ? "completed" : active.phase;
     active.completion.resolve(settled.ok ? Result.ok(settled.value) : Result.err(settled.error));
-    if (settled.ok) this.#completedUploads += 1;
     this.#active.delete(active.reservation.objectId);
   }
 
@@ -1134,50 +1087,41 @@ export class SupervisedBlobStore implements BlobStore {
       try: async () => this.#runUpload(active),
       catch: classifyBlobDefect,
     });
-    const outcome = captured.match<
-      { readonly kind: "complete" } | { readonly kind: "panic"; readonly panic: Panic }
-    >({
-      ok: () => ({ kind: "complete" }),
-      err: (panic) => ({ kind: "panic", panic }),
-    });
-    if (outcome.kind === "complete") return;
-    this.#error("blob upload crashed", {
-      objectId: active.reservation.objectId,
-      errorClass: outcome.panic.name,
-      errorMessage: outcome.panic.message,
-      durationMs: Date.now() - active.reservation.createdAt,
-    });
-    active.phase = "interrupted";
-    active.abortController.abort();
-    const fenced = await this.#persistDefectFence(active);
-    if (fenced) this.#active.delete(active.reservation.objectId);
-    active.completion.reject(outcome.panic);
+    if (captured.isErr()) {
+      const panic = captured.error;
+      this.#error("blob upload crashed", {
+        objectId: active.reservation.objectId,
+        errorClass: panic.name,
+        errorMessage: panic.message,
+        durationMs: Date.now() - active.reservation.createdAt,
+      });
+      active.phase = "interrupted";
+      active.abortController.abort();
+      const fenced = await this.#persistDefectFence(active);
+      if (fenced) this.#active.delete(active.reservation.objectId);
+      active.completion.reject(panic);
+    }
   }
 
   async #persistDefectFence(active: ActiveUpload): Promise<boolean> {
     return this.#withObjectLock(active.reservation.objectId, async () => {
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const observed = await this.#readReservation(active.reservation.objectId);
-        const state = observed.match<
-          | { readonly kind: "reservation"; readonly reservation: Reservation | null }
-          | { readonly kind: "failure" }
-        >({
-          ok: (reservation) => ({ kind: "reservation", reservation }),
-          err: () => ({ kind: "failure" }),
-        });
-        if (state.kind === "failure" || state.reservation === null) return Result.ok(false);
+        if (observed.isErr()) return Result.ok(false);
+        const reservation = observed.value;
+        if (reservation === null) return Result.ok(false);
         if (
-          state.reservation.generation !== active.reservation.generation ||
-          state.reservation.state === "deleted" ||
-          state.reservation.state === "failed" ||
-          state.reservation.state === "interrupted"
+          reservation.generation !== active.reservation.generation ||
+          reservation.state === "deleted" ||
+          reservation.state === "failed" ||
+          reservation.state === "interrupted"
         ) {
-          return Result.ok(state.reservation.generation === active.reservation.generation);
+          return Result.ok(reservation.generation === active.reservation.generation);
         }
-        const interrupted = terminalReservation(state.reservation, "interrupted");
+        const interrupted = terminalReservation(reservation, "interrupted");
         const persisted = await this.#backend.compareAndSwapReservation(
-          state.reservation.objectId,
-          serializeReservation(state.reservation),
+          reservation.objectId,
+          serializeReservation(reservation),
           serializeReservation(interrupted),
         );
         const applied = persisted.match<boolean>({
@@ -1195,22 +1139,17 @@ export class SupervisedBlobStore implements BlobStore {
       active.reservation.objectId,
       active.reservation.generation,
     );
-    const sinkOutcome = sinkResult.match<
-      { readonly sink: BlobSink } | { readonly failure: BlobAdapterFailure }
-    >({
-      ok: (sink) => ({ sink }),
-      err: (failure) => ({ failure }),
-    });
-    if ("failure" in sinkOutcome) {
+    if (sinkResult.isErr()) {
       this.#error("blob upload sink open failed", {
         objectId: active.reservation.objectId,
-        operation: sinkOutcome.failure.operation,
-        failureKind: sinkOutcome.failure.kind,
-        errorMessage: sinkOutcome.failure.message,
+        operation: sinkResult.error.operation,
+        failureKind: sinkResult.error.kind,
+        errorMessage: sinkResult.error.message,
       });
-      return this.#recordUploadFailure(active, "write", sinkOutcome.failure);
+      return this.#recordUploadFailure(active, "write");
     }
-    active.sink = sinkOutcome.sink;
+    const sink = sinkResult.value;
+    active.sink = sink;
     const hash = createHash("sha256");
     let byteLength = 0;
     const writeChunk = async (chunk: Uint8Array): Promise<ResultType<void, BlobWriteError>> => {
@@ -1224,7 +1163,7 @@ export class SupervisedBlobStore implements BlobStore {
       }
       hash.update(chunk);
       byteLength += chunk.byteLength;
-      return (await sinkOutcome.sink.write(chunk)).mapError(
+      return (await sink.write(chunk)).mapError(
         () =>
           new BlobUploadFailed({
             objectId: active.reservation.objectId,
@@ -1238,61 +1177,48 @@ export class SupervisedBlobStore implements BlobStore {
       active.source instanceof Uint8Array
         ? await writeChunk(active.source)
         : await consumeUploadStream(active, active.source, writeChunk);
-    const consumeOutcome = consumed.match<
-      { readonly ok: true } | { readonly ok: false; readonly error: BlobWriteError }
-    >({
-      ok: () => ({ ok: true }),
-      err: (error) => ({ ok: false, error }),
-    });
-    if (!consumeOutcome.ok) {
-      const aborted = await sinkOutcome.sink.abort();
+    if (consumed.isErr()) {
+      const aborted = await sink.abort();
       const cleanupFailure = aborted.match<BlobAdapterFailure | null>({
         ok: () => null,
         err: (failure) => failure,
       });
-      if (consumeOutcome.error instanceof BlobUploadInterrupted)
+      if (consumed.error instanceof BlobUploadInterrupted)
         return cleanupFailure === null
-          ? Result.err(consumeOutcome.error)
+          ? Result.err(consumed.error)
           : Result.err(
               new BlobOperationAndCleanupFailed({
                 operation: "consume upload source",
-                primary: consumeOutcome.error,
+                primary: consumed.error,
                 cleanup: cleanupFailure,
                 message: `Blob upload ${active.reservation.objectId} was interrupted and its temporary content could not be cleaned up`,
               }),
             );
-      if (!(consumeOutcome.error instanceof BlobUploadFailed))
-        return Result.err(consumeOutcome.error);
+      if (!(consumed.error instanceof BlobUploadFailed)) return Result.err(consumed.error);
       const recorded = await this.#recordUploadFailure(
         active,
-        consumeOutcome.error.reason === "write" ? "write" : "source",
+        consumed.error.reason === "write" ? "write" : "source",
       );
       return cleanupFailure === null
         ? recorded
         : Result.err(
             new BlobOperationAndCleanupFailed({
               operation: "consume upload source",
-              primary: consumeOutcome.error,
+              primary: consumed.error,
               cleanup: cleanupFailure,
               message: `Blob upload ${active.reservation.objectId} failed and its temporary content could not be cleaned up`,
             }),
           );
     }
-    const finished = await sinkOutcome.sink.finish();
-    const finishOutcome = finished.match<
-      { readonly ok: true } | { readonly ok: false; readonly failure: BlobAdapterFailure }
-    >({
-      ok: () => ({ ok: true }),
-      err: (failure) => ({ ok: false, failure }),
-    });
-    if (!finishOutcome.ok) {
+    const finished = await sink.finish();
+    if (finished.isErr()) {
       this.#error("blob upload sink finish failed", {
         objectId: active.reservation.objectId,
-        operation: finishOutcome.failure.operation,
-        failureKind: finishOutcome.failure.kind,
-        errorMessage: finishOutcome.failure.message,
+        operation: finished.error.operation,
+        failureKind: finished.error.kind,
+        errorMessage: finished.error.message,
       });
-      const aborted = await sinkOutcome.sink.abort();
+      const aborted = await sink.abort();
       const cleanupFailure = aborted.match<BlobAdapterFailure | null>({
         ok: () => null,
         err: (failure) => failure,
@@ -1303,7 +1229,7 @@ export class SupervisedBlobStore implements BlobStore {
         : Result.err(
             new BlobOperationAndCleanupFailed({
               operation: "finish upload content",
-              primary: finishOutcome.failure,
+              primary: finished.error,
               cleanup: cleanupFailure,
               message: `Blob upload ${active.reservation.objectId} failed to finish and clean up temporary content`,
             }),
@@ -1325,12 +1251,6 @@ export class SupervisedBlobStore implements BlobStore {
       return this.#recordUploadFailure(active, "expected_sha256");
     }
     if (active.expectedByteLength !== undefined && active.expectedByteLength !== byteLength) {
-      this.#error("blob upload length verification failed", {
-        objectId: active.reservation.objectId,
-        failureReason: "expected_byte_length",
-        expectedByteLength: active.expectedByteLength,
-        observedByteLength: byteLength,
-      });
       await this.#backend.deleteKeys([
         temporaryKey(active.reservation.objectId, active.reservation.generation),
       ]);
@@ -1373,18 +1293,12 @@ export class SupervisedBlobStore implements BlobStore {
         `${JSON.stringify(ref)}\n`,
         { sha256, byteLength },
       );
-      const commitOutcome = committed.match<
-        { readonly ok: true } | { readonly ok: false; readonly failure: BlobAdapterFailure }
-      >({
-        ok: () => ({ ok: true }),
-        err: (failure) => ({ ok: false, failure }),
-      });
-      if (!commitOutcome.ok) {
+      if (committed.isErr()) {
         this.#error("blob upload content commit failed", {
           objectId: active.reservation.objectId,
-          operation: commitOutcome.failure.operation,
-          failureKind: commitOutcome.failure.kind,
-          errorMessage: commitOutcome.failure.message,
+          operation: committed.error.operation,
+          failureKind: committed.error.kind,
+          errorMessage: committed.error.message,
         });
         const cleaned = await this.#backend.deleteKeys([
           contentKey,
@@ -1401,7 +1315,7 @@ export class SupervisedBlobStore implements BlobStore {
           : Result.err(
               new BlobOperationAndCleanupFailed({
                 operation: "commit upload content",
-                primary: commitOutcome.failure,
+                primary: committed.error,
                 cleanup: cleanupFailure,
                 message: `Blob upload ${active.reservation.objectId} failed to commit and clean up content`,
               }),
@@ -1496,7 +1410,6 @@ export class SupervisedBlobStore implements BlobStore {
   async #recordUploadFailure(
     active: ActiveUpload,
     reason: "source" | "write" | "expected_sha256" | "expected_byte_length",
-    _failure?: BlobAdapterFailure,
   ): Promise<ResultType<BlobRefV1, BlobWriteError>> {
     return this.#withObjectLock(active.reservation.objectId, async () =>
       this.#recordUploadFailureUnlocked(active, reason),
@@ -1525,17 +1438,7 @@ export class SupervisedBlobStore implements BlobStore {
       );
     }
     const observed = await this.#readReservation(active.reservation.objectId);
-    const state = observed.match<
-      | {
-          readonly kind: "reservation";
-          readonly reservation: Reservation | null;
-        }
-      | { readonly kind: "failure" }
-    >({
-      ok: (reservation) => ({ kind: "reservation", reservation }),
-      err: () => ({ kind: "failure" }),
-    });
-    if (state.kind === "failure") {
+    if (observed.isErr()) {
       return Result.err(
         new BlobUploadFailed({
           objectId: active.reservation.objectId,
@@ -1544,7 +1447,7 @@ export class SupervisedBlobStore implements BlobStore {
         }),
       );
     }
-    const reservation = state.reservation;
+    const reservation = observed.value;
     if (
       reservation === null ||
       reservation.state !== "pending" ||
@@ -1599,20 +1502,7 @@ export class SupervisedBlobStore implements BlobStore {
 
   async #writeInterruptedFence(active: ActiveUpload): Promise<ResultType<void, BlobCloseError>> {
     const observed = await this.#readReservation(active.reservation.objectId);
-    const state = observed.match<
-      | {
-          readonly kind: "reservation";
-          readonly reservation: Reservation | null;
-        }
-      | {
-          readonly kind: "failure";
-          readonly failure: BlobAdapterFailure | BlobIntegrityFailure;
-        }
-    >({
-      ok: (reservation) => ({ kind: "reservation", reservation }),
-      err: (failure) => ({ kind: "failure", failure }),
-    });
-    if (state.kind === "failure") {
+    if (observed.isErr()) {
       active.completion.resolve(
         Result.err(
           new BlobUploadInterrupted({
@@ -1623,12 +1513,12 @@ export class SupervisedBlobStore implements BlobStore {
       );
       return Result.err(
         new BlobCloseFailed({
-          failure: state.failure,
+          failure: observed.error,
           message: `Could not inspect blob upload ${active.reservation.objectId} during shutdown`,
         }),
       );
     }
-    const reservation = state.reservation;
+    const reservation = observed.value;
     if (reservation === null) {
       active.completion.resolve(
         Result.err(
@@ -1724,7 +1614,6 @@ export class SupervisedBlobStore implements BlobStore {
   ): Promise<ResultType<BlobCloseSummary, BlobCloseError>> {
     if (fences.length === 0) {
       return Result.ok({
-        completedUploads: this.#completedUploads,
         interruptedUploads: 0,
       });
     }
@@ -1755,7 +1644,6 @@ export class SupervisedBlobStore implements BlobStore {
       if (failure !== null) return Result.err(failure);
     }
     return Result.ok({
-      completedUploads: this.#completedUploads,
       interruptedUploads: fences.length,
     });
   }
@@ -1815,8 +1703,7 @@ async function consumeUploadStream(
     once: true,
   });
   let failure: BlobWriteError | undefined;
-  let done = false;
-  while (!done && failure === undefined) {
+  while (failure === undefined) {
     if (active.abortController.signal.aborted) {
       failure = new BlobUploadInterrupted({
         objectId: active.reservation.objectId,
@@ -1828,35 +1715,22 @@ async function consumeUploadStream(
       try: async () => reader.read(),
       catch: classifyAdapterCause,
     });
-    const outcome = captured.match<
-      | {
-          readonly kind: "read";
-          readonly result: Awaited<ReturnType<typeof reader.read>>;
-        }
-      | {
-          readonly kind: "failure";
-          readonly failure: ClassifiedAdapterCause;
-        }
-    >({
-      ok: (result) => ({ kind: "read", result }),
-      err: (failure) => ({ kind: "failure", failure }),
-    });
-    if (outcome.kind === "failure") {
-      if (outcome.failure.kind === "panic") signalRetainedBlobPanic(outcome.failure.panic);
+    if (captured.isErr()) {
+      const cause = captured.error;
+      if (cause.kind === "panic") signalRetainedBlobPanic(cause.panic);
       failure = new BlobUploadFailed({
         objectId: active.reservation.objectId,
         reason: "source",
         message: `Blob upload ${active.reservation.objectId} source failed`,
       });
-    } else if (outcome.result.done) {
-      done = true;
-    } else {
-      const written = await writeChunk(outcome.result.value);
-      failure = written.match<BlobWriteError | undefined>({
-        ok: () => undefined,
-        err: (error) => error,
-      });
+      continue;
     }
+    if (captured.value.done) break;
+    const written = await writeChunk(captured.value.value);
+    failure = written.match<BlobWriteError | undefined>({
+      ok: () => undefined,
+      err: (error) => error,
+    });
   }
   active.abortController.signal.removeEventListener("abort", cancel);
   return failure === undefined ? Result.ok(undefined) : Result.err(failure);
@@ -1888,23 +1762,11 @@ export function createVerifiedRead(ref: BlobRefV1, source: ReadableStream<Uint8A
         try: async () => reader.read(),
         catch: classifyAdapterCause,
       });
-      const outcome = captured.match<
-        | {
-            readonly kind: "read";
-            readonly result: Awaited<ReturnType<typeof reader.read>>;
-          }
-        | {
-            readonly kind: "failure";
-            readonly failure: ClassifiedAdapterCause;
-          }
-      >({
-        ok: (result) => ({ kind: "read", result }),
-        err: (failure) => ({ kind: "failure", failure }),
-      });
-      if (outcome.kind === "failure") {
-        if (outcome.failure.kind === "panic") {
-          if (reject(outcome.failure.panic)) {
-            controller.error(outcome.failure.panic);
+      if (captured.isErr()) {
+        const cause = captured.error;
+        if (cause.kind === "panic") {
+          if (reject(cause.panic)) {
+            controller.error(cause.panic);
           }
           return;
         }
@@ -1916,7 +1778,7 @@ export function createVerifiedRead(ref: BlobRefV1, source: ReadableStream<Uint8A
         controller.error(new Error(failure.message));
         return;
       }
-      if (outcome.result.done) {
+      if (captured.value.done) {
         const sha256 = hash.digest("hex");
         if (byteLength !== ref.byteLength || sha256 !== ref.sha256) {
           settle(
@@ -1937,7 +1799,7 @@ export function createVerifiedRead(ref: BlobRefV1, source: ReadableStream<Uint8A
         controller.close();
         return;
       }
-      const value: unknown = outcome.result.value;
+      const value: unknown = captured.value.value;
       if (!(value instanceof Uint8Array)) {
         const panic = new Panic({
           message: `Blob ${ref.objectId} source produced a non-byte chunk`,
@@ -1989,31 +1851,15 @@ export async function materializeBlobRead(
   const reader = read.stream.getReader();
   const chunks: Uint8Array[] = [];
   let byteLength = 0;
-  let terminalReadFailure = false;
-  let done = false;
-  while (!done && !terminalReadFailure) {
+  while (true) {
     const captured = await Result.tryPromise({
       try: async () => reader.read(),
       catch: classifyAdapterCause,
     });
-    const outcome = captured.match<
-      | {
-          readonly kind: "read";
-          readonly result: Awaited<ReturnType<typeof reader.read>>;
-        }
-      | { readonly kind: "failure" }
-    >({
-      ok: (result) => ({ kind: "read", result }),
-      err: () => ({ kind: "failure" }),
-    });
-    if (outcome.kind === "failure") {
-      terminalReadFailure = true;
-    } else if (outcome.result.done) {
-      done = true;
-    } else {
-      chunks.push(outcome.result.value);
-      byteLength += outcome.result.value.byteLength;
-    }
+    if (captured.isErr()) break;
+    if (captured.value.done) break;
+    chunks.push(captured.value.value);
+    byteLength += captured.value.value.byteLength;
   }
   reader.releaseLock();
   const verified = await read.completion;

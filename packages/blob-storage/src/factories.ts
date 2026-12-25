@@ -11,11 +11,7 @@ import {
   BlobInvalidConfiguration,
   type BlobStoreCreateError,
 } from "./errors";
-import {
-  classifyLocalFileCause,
-  LocalBlobBackend,
-  type ClassifiedLocalFileCause,
-} from "./local-backend";
+import { classifyLocalFileCause, LocalBlobBackend } from "./local-backend";
 import { MemoryBlobBackend } from "./memory-backend";
 import { S3BlobBackend, type S3BackendOptions } from "./s3-backend";
 import { SupervisedBlobStore } from "./store";
@@ -78,36 +74,19 @@ export async function preflightLocalBlobStore(
   options: LocalBlobStoreOptions,
 ): Promise<ResultType<BlobStorePreflight, BlobStoreCreateError>> {
   const valid = validateLocalOptions(options);
-  const validation = valid.match<BlobInvalidConfiguration | null>({
-    ok: () => null,
-    err: (error) => error,
-  });
-  if (validation !== null) return Result.err(validation);
+  if (valid.isErr()) return Result.err(valid.error);
   const root = path.resolve(options.root);
   const safeComponents = await validateExistingLocalPathComponents(root);
-  const componentFailure = safeComponents.match<BlobStoreCreateError | null>({
-    ok: () => null,
-    err: (error) => error,
-  });
-  if (componentFailure !== null) return Result.err(componentFailure);
+  if (safeComponents.isErr()) return Result.err(safeComponents.error);
   const inspected = await Result.tryPromise({
     try: async () => fs.lstat(root),
     catch: classifyLocalFileCause,
   });
-  const rootState = inspected.match<
-    | {
-        readonly kind: "stats";
-        readonly stats: Awaited<ReturnType<typeof fs.lstat>>;
-      }
-    | { readonly kind: "failure"; readonly failure: ClassifiedLocalFileCause }
-  >({
-    ok: (stats) => ({ kind: "stats", stats }),
-    err: (failure) => ({ kind: "failure", failure }),
-  });
-  if (rootState.kind === "failure") {
-    if (rootState.failure.kind === "panic") signalRetainedBlobPanic(rootState.failure.panic);
-    if (rootState.failure.kind === "missing") return Result.ok({ status: "absent" });
-    if (rootState.failure.kind === "not-directory") {
+  if (inspected.isErr()) {
+    const failure = inspected.error;
+    if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
+    if (failure.kind === "missing") return Result.ok({ status: "absent" });
+    if (failure.kind === "not-directory") {
       return Result.err(
         new BlobAdapterLayoutInvalid({
           adapter: "local",
@@ -124,7 +103,7 @@ export async function preflightLocalBlobStore(
       }),
     );
   }
-  if (rootState.stats.isSymbolicLink() || !rootState.stats.isDirectory()) {
+  if (inspected.value.isSymbolicLink() || !inspected.value.isDirectory()) {
     return Result.err(
       new BlobAdapterLayoutInvalid({
         adapter: "local",
@@ -154,18 +133,9 @@ export async function preflightLocalBlobStore(
     try: async () => fs.lstat(path.join(root, "layout.json")),
     catch: classifyLocalFileCause,
   });
-  const markerState = markerInspection.match<
-    | {
-        readonly kind: "stats";
-        readonly stats: Awaited<ReturnType<typeof fs.lstat>>;
-      }
-    | { readonly kind: "failure"; readonly failure: ClassifiedLocalFileCause }
-  >({
-    ok: (stats) => ({ kind: "stats", stats }),
-    err: (failure) => ({ kind: "failure", failure }),
-  });
-  if (markerState.kind === "failure") {
-    if (markerState.failure.kind === "panic") signalRetainedBlobPanic(markerState.failure.panic);
+  if (markerInspection.isErr()) {
+    const failure = markerInspection.error;
+    if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
     return Result.err(
       new BlobAdapterFailure({
         adapter: "local",
@@ -175,7 +145,7 @@ export async function preflightLocalBlobStore(
       }),
     );
   }
-  if (markerState.stats.isSymbolicLink() || !markerState.stats.isFile()) {
+  if (markerInspection.value.isSymbolicLink() || !markerInspection.value.isFile()) {
     return Result.err(
       new BlobAdapterLayoutInvalid({
         adapter: "local",
@@ -188,14 +158,8 @@ export async function preflightLocalBlobStore(
     operation: "preflight layout marker",
     run: async () => fs.readFile(path.join(root, "layout.json"), "utf8"),
   });
-  const markerContents = markerRead.match<
-    { readonly value: string } | { readonly failure: BlobAdapterFailure }
-  >({
-    ok: (value) => ({ value }),
-    err: (failure) => ({ failure }),
-  });
-  if ("failure" in markerContents) return Result.err(markerContents.failure);
-  if (markerContents.value !== LAYOUT_MARKER) {
+  if (markerRead.isErr()) return Result.err(markerRead.error);
+  if (markerRead.value !== LAYOUT_MARKER) {
     return Result.err(
       new BlobAdapterLayoutInvalid({
         adapter: "local",
@@ -211,11 +175,7 @@ export async function preflightS3BlobStore(
   options: S3BlobStoreOptions,
 ): Promise<ResultType<BlobStorePreflight, BlobStoreCreateError>> {
   const valid = validateS3Options(options);
-  const validation = valid.match<BlobInvalidConfiguration | null>({
-    ok: () => null,
-    err: (error) => error,
-  });
-  if (validation !== null) return Result.err(validation);
+  if (valid.isErr()) return Result.err(valid.error);
   const prefix = (options.prefix ?? "").replace(/^\/+|\/+$/gu, "");
   const key = prefix === "" ? "layout.json" : `${prefix}/layout.json`;
   const client = new Bun.S3Client({
@@ -333,48 +293,35 @@ async function validateExistingLocalPathComponents(
       try: async () => fs.lstat(current),
       catch: classifyLocalFileCause,
     });
-    const state = inspected.match<
-      | {
-          readonly kind: "stats";
-          readonly stats: Awaited<ReturnType<typeof fs.lstat>>;
-        }
-      | {
-          readonly kind: "failure";
-          readonly failure: ClassifiedLocalFileCause;
-        }
-    >({
-      ok: (stats) => ({ kind: "stats", stats }),
-      err: (failure) => ({ kind: "failure", failure }),
-    });
-    if (state.kind === "stats") {
-      if (state.stats.isSymbolicLink() || !state.stats.isDirectory()) {
+    if (inspected.isErr()) {
+      const failure = inspected.error;
+      if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
+      if (failure.kind === "missing") return Result.ok(undefined);
+      if (failure.kind === "not-directory") {
         return Result.err(
           new BlobAdapterLayoutInvalid({
             adapter: "local",
-            message: "Local blob storage root traverses an unsafe existing path",
+            message: "Local blob storage root traverses a non-directory path",
           }),
         );
       }
-      continue;
-    }
-    if (state.failure.kind === "panic") signalRetainedBlobPanic(state.failure.panic);
-    if (state.failure.kind === "missing") return Result.ok(undefined);
-    if (state.failure.kind === "not-directory") {
       return Result.err(
-        new BlobAdapterLayoutInvalid({
+        new BlobAdapterFailure({
           adapter: "local",
-          message: "Local blob storage root traverses a non-directory path",
+          kind: "io",
+          operation: "preflight path components",
+          message: "Local blob storage preflight could not inspect path components",
         }),
       );
     }
-    return Result.err(
-      new BlobAdapterFailure({
-        adapter: "local",
-        kind: "io",
-        operation: "preflight path components",
-        message: "Local blob storage preflight could not inspect path components",
-      }),
-    );
+    if (inspected.value.isSymbolicLink() || !inspected.value.isDirectory()) {
+      return Result.err(
+        new BlobAdapterLayoutInvalid({
+          adapter: "local",
+          message: "Local blob storage root traverses an unsafe existing path",
+        }),
+      );
+    }
   }
   return Result.ok(undefined);
 }
@@ -394,22 +341,10 @@ async function validateExistingLocalLayout(
       try: async () => fs.lstat(path.join(root, relative)),
       catch: classifyLocalFileCause,
     });
-    const state = inspected.match<
-      | {
-          readonly kind: "stats";
-          readonly stats: Awaited<ReturnType<typeof fs.lstat>>;
-        }
-      | {
-          readonly kind: "failure";
-          readonly failure: ClassifiedLocalFileCause;
-        }
-    >({
-      ok: (stats) => ({ kind: "stats", stats }),
-      err: (failure) => ({ kind: "failure", failure }),
-    });
-    if (state.kind === "failure") {
-      if (state.failure.kind === "panic") signalRetainedBlobPanic(state.failure.panic);
-      if (state.failure.kind === "missing" || state.failure.kind === "not-directory") {
+    if (inspected.isErr()) {
+      const failure = inspected.error;
+      if (failure.kind === "panic") signalRetainedBlobPanic(failure.panic);
+      if (failure.kind === "missing" || failure.kind === "not-directory") {
         return Result.err(
           new BlobAdapterLayoutInvalid({
             adapter: "local",
@@ -426,7 +361,7 @@ async function validateExistingLocalLayout(
         }),
       );
     }
-    if (state.stats.isSymbolicLink() || !state.stats.isDirectory()) {
+    if (inspected.value.isSymbolicLink() || !inspected.value.isDirectory()) {
       return Result.err(
         new BlobAdapterLayoutInvalid({
           adapter: "local",

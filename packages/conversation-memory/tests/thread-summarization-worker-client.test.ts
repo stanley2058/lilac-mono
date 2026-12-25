@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { Panic } from "better-result";
 
 import {
-  normalizeConversationThreadWorkerPanic,
   startConversationThreadSummarizationWorker,
   type ConversationThreadWorkerFatalReporter,
   type ConversationThreadSummarizationWorkerTransport,
@@ -19,8 +18,8 @@ class FakeWorker implements ConversationThreadSummarizationWorkerTransport {
   terminated = false;
   postFailure: unknown;
   onPost: (message: ThreadSummarizationParentMessage) => void = () => {};
-  private messageListener: (event: MessageEvent<unknown>) => void = () => {};
-  private errorListener: (panic: Panic) => void = () => {};
+  onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+  onerror: ((event: ErrorEvent) => void) | null = null;
 
   postMessage(request: ThreadSummarizationParentMessage): void {
     this.requests.push(request);
@@ -32,20 +31,12 @@ class FakeWorker implements ConversationThreadSummarizationWorkerTransport {
     this.terminated = true;
   }
 
-  onMessage(listener: (event: MessageEvent<unknown>) => void): void {
-    this.messageListener = listener;
-  }
-
-  onError(listener: (panic: Panic) => void): void {
-    this.errorListener = listener;
-  }
-
   emitMessage(data: unknown): void {
-    this.messageListener(new MessageEvent("message", { data }));
+    this.onmessage?.(new MessageEvent("message", { data }));
   }
 
-  emitError(panic: Panic): void {
-    this.errorListener(panic);
+  emitError(init: ErrorEventInit): void {
+    this.onerror?.(new ErrorEvent("error", init));
   }
 
   lastRequest(): ThreadSummarizationWorkerRequest {
@@ -269,7 +260,7 @@ describe("conversation thread summarization worker client", () => {
     const first = client.runSummarization({ wait: true });
     const second = client.runSummarization({ wait: true });
 
-    worker.emitError(new Panic({ message: "worker crashed" }));
+    worker.emitError({ error: new Panic({ message: "worker crashed" }) });
     const [firstPanic, secondPanic] = await Promise.all([
       first.then(
         () => null,
@@ -299,7 +290,7 @@ describe("conversation thread summarization worker client", () => {
     worker.emitMessage({ id: worker.lastRequest().id, ok: true, result: resultFixture() });
     await initial;
 
-    worker.emitError(panic);
+    worker.emitError({ error: panic });
 
     expect(reported).toEqual([panic]);
     expect(worker.terminated).toBe(true);
@@ -315,15 +306,11 @@ describe("conversation thread summarization worker client", () => {
     worker.emitMessage({ id: worker.lastRequest().id, ok: true, result: resultFixture() });
     await initial;
 
-    const normalized = normalizeConversationThreadWorkerPanic(
-      "Conversation thread summarization worker failed with an opaque error",
-    );
-    worker.emitError(normalized);
+    worker.emitError({ message: "" });
 
-    expect(normalized.message).toBe(
+    expect(reported.map((panic) => panic.message)).toEqual([
       "Conversation thread summarization worker failed with an opaque error",
-    );
-    expect(reported).toEqual([normalized]);
+    ]);
     expect(worker.terminated).toBe(true);
     await client.stop();
   });
@@ -337,7 +324,7 @@ describe("conversation thread summarization worker client", () => {
     const queued = await client.runSummarization({ wait: false });
 
     expect(queued.status).toBe("ok");
-    worker.emitError(panic);
+    worker.emitError({ error: panic });
 
     expect(reported).toEqual([panic]);
     expect(worker.terminated).toBe(true);

@@ -13,7 +13,7 @@ import {
 import {
   decodeFirecrawlScrapeResponse,
   FirecrawlScrapeResponseInvalid,
-} from "@stanley2058/lilac-web-tools/web";
+} from "../../../packages/web-tools/src/web/provider-page-extraction";
 import { decodeToolInput, ToolInputValidationError } from "@stanley2058/lilac-plugin-runtime";
 import { BridgeFnResponse } from "../src/tool-server/schema";
 import { normalizeSuccessfulToolValue } from "../src/tool-server/create-tool-server";

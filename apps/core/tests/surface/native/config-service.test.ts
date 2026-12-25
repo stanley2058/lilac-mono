@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { randomUUID } from "node:crypto";
-import { mutateMcpConfigFile } from "@stanley2058/lilac-mcp/config-file";
+import { withMcpConfigMutationLock } from "@stanley2058/lilac-mcp/config-file";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -105,37 +104,28 @@ describe("native owner configuration", () => {
 it("serializes MCP tool mutation and owner saves through one path lock", async () => {
   const { service, dataDir } = await fixture();
   const current = (await service.read("owner", "mcp")).unwrap();
-  const renameEntered = Promise.withResolvers<void>();
-  const allowRename = Promise.withResolvers<void>();
-  const changed = mutateMcpConfigFile({
-    configPath: path.join(dataDir, "mcp-config.yaml"),
-    mutation: {
-      type: "upsert",
-      server: {
-        id: "tool-added",
-        allowSubagents: false,
-        transportConfig: { transport: "stdio", command: "echo", args: [], env: {} },
-      },
-    },
-    fileDependencies: {
-      mkdir: fs.mkdir,
-      open: fs.open,
-      rm: fs.rm,
-      randomUUID,
-      rename: async (from, to) => {
-        renameEntered.resolve();
-        await allowRename.promise;
-        await fs.rename(from, to);
-      },
-    },
+  const release = Promise.withResolvers<void>();
+  const held = withMcpConfigMutationLock(path.join(dataDir, "mcp-config.yaml"), async () => {
+    await release.promise;
+    return Result.ok();
   });
-  await renameEntered.promise;
+  const changed = new ConfigFiles({ dataDir }).patch({
+    kind: "mcp",
+    operations: [
+      {
+        op: "set",
+        path: ["servers", "tool-added"],
+        value: { transport: "stdio", command: "echo" },
+      },
+    ],
+  });
   const saved = service.save("owner", {
     kind: "mcp",
     expectedRevision: current.revision,
     text: "configVersion: 1\nservers: {}\n# stale owner change\n",
   });
-  allowRename.resolve();
+  release.resolve();
+  await held;
   expect((await changed).isOk()).toBe(true);
   expect((await saved).match({ ok: () => "", err: (error) => error.code })).toBe("conflict");
   expect((await service.read("owner", "mcp")).unwrap().text).toContain("tool-added");

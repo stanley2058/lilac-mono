@@ -5,8 +5,7 @@ import path from "node:path";
 import Ajv from "ajv";
 import { parseCoreConfigResult } from "@stanley2058/lilac-utils/core-config/parse";
 import { isRecord } from "@stanley2058/lilac-utils/runtime-utils";
-import { parseMcpConfigYaml, serializeMcpConfigYaml } from "@stanley2058/lilac-mcp/config";
-import { createEmptyMcpConfig } from "../../../../packages/mcp/src/config-types";
+import { parseMcpConfigYaml } from "@stanley2058/lilac-mcp/config";
 import { publishConfigSchemas } from "../../src/runtime/config-schemas";
 import coreSchema from "../../src/generated/config-schemas/core-config.schema.json";
 import mcpSchema from "../../src/generated/config-schemas/mcp-config.schema.json";
@@ -147,9 +146,6 @@ test("MCP schema validates transport-specific fields and credential source shape
     { configVersion: 1, servers: { bad: { transport: "sse", url: "https://example.com" } } },
   ])
     expect(validateMcp(invalid)).toBe(false);
-  expect(serializeMcpConfigYaml(createEmptyMcpConfig())).toStartWith(
-    "# yaml-language-server: $schema=./.schemas/mcp-config.schema.json\n",
-  );
 });
 
 test("publication replaces stale schemas, preserves unchanged files, and leaves config untouched", async () => {

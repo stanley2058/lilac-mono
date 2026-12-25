@@ -12,6 +12,7 @@ import { isPanic } from "@stanley2058/lilac-utils";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
+import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 import { mcpServerIdSchema } from "./config";
 
 const MCP_OAUTH_CREDENTIAL_VERSION = 1 as const;
@@ -398,31 +399,16 @@ export function updateMcpOAuthCredentialFileResult(options: {
               };
         const updated = Result.try({
           try: () => options.update(credential),
-          catch: (cause) =>
-            Panic.is(cause)
-              ? ({ kind: "panic", panic: cause } as const)
-              : ({
-                  kind: "failure",
-                  cause,
-                } as const),
-        }).match<
-          | { readonly kind: "success"; readonly credential: McpOAuthCredential | undefined }
-          | { readonly kind: "panic"; readonly panic: Panic }
-          | { readonly kind: "failure"; readonly cause: unknown }
-        >({
-          ok: (updatedCredential) => ({ kind: "success", credential: updatedCredential }),
-          err: (failure) => failure,
+          catch: captureError,
         });
-        if (updated.kind === "panic") {
-          throw updated.panic;
+        if (updated.isErr()) {
+          rethrowPanic(updated.error.cause);
+          return Result.err(credentialError(credentialPath, "update", updated.error.cause));
         }
-        if (updated.kind === "failure") {
-          return Result.err(credentialError(credentialPath, "update", updated.cause));
-        }
-        if (!updated.credential) return Result.ok(undefined);
+        if (!updated.value) return Result.ok(undefined);
         return writeMcpOAuthCredentialFileAtomicResult({
           ...options,
-          credential: updated.credential,
+          credential: updated.value,
         });
       });
       const settled = settleUpdate().then(() => undefined);

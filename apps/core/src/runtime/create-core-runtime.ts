@@ -2043,8 +2043,6 @@ export async function createCoreRuntime(
 
           requestMessageCache = createRequestMessageCache();
 
-          logger.debug("Request message cache initialized");
-
           stopWorkflowActionResolver = await startWorkflowActionResolver({
             bus: durableBus,
             store: activeDurableWorkflowStore,

@@ -1213,6 +1213,31 @@ describe("conversation thread store", () => {
     expect(second?.messages.map((item) => item.messageId)).toEqual(["b1", "b2"]);
   });
 
+  it("reports damaged stored data as internal and a blank thread id as usage", async () => {
+    using stores = await openStores();
+    const { searchStore, threadStore, dbPath } = stores;
+    searchStore.upsertMessages([
+      msg({ messageId: "m1", userId: "u1", text: "we discussed vector search for memory", ts: 1 }),
+      msg({ messageId: "m2", userId: "u2", text: "sqlite vec can back thread embeddings", ts: 2 }),
+    ]);
+    const service = threadService(threadStore, {
+      summarizer: async () => ({ title: "Title", brief: "Brief", topics: ["topic"] }),
+    });
+    const run = await service.runSummarization({ now: Date.now() + 2 * HOUR });
+    expect(run.summarized).toBe(1);
+    using database = new Database(dbPath, { strict: true });
+    database.run("UPDATE conversation_thread_summaries SET importance = 'bogus'");
+    const tool = new ConversationThread({ service: createConversationThreadToolService(service) });
+
+    expect(
+      await tool.call("conversation.thread.metadata", { threadIds: ["discord:channel:c1:m1"] }),
+    ).toMatchObject({ status: "error", error: { kind: "internal" } });
+    expect(await tool.call("conversation.thread.metadata", { threadIds: [" "] })).toMatchObject({
+      status: "error",
+      error: { kind: "usage", message: "conversation thread metadata requires threadIds" },
+    });
+  });
+
   it("summarizes, searches, and reads through conversation.thread tools", async () => {
     using stores = await openStores();
     const { searchStore, threadStore } = stores;
@@ -3033,99 +3058,6 @@ describe("conversation thread store", () => {
       afterTs: HOUR,
     });
     expect(timeFiltered.results.map((item) => item.title)).toEqual(["Dessert planning"]);
-  });
-
-  it("merges lexical and semantic auto-inject candidates even when a word matches", async () => {
-    using stores = await openStores();
-    const { searchStore, threadStore } = stores;
-    searchStore.upsertMessages([
-      msg({ messageId: "m1", userId: "u1", text: "sqlite storage", ts: 1 }),
-      msg({ messageId: "m2", userId: "u2", text: "database indexing", ts: 2 }),
-      msg({ messageId: "m3", userId: "u1", text: "later cooking discussion", ts: 2 + 2 * HOUR }),
-      msg({ messageId: "m4", userId: "u3", text: "banana dessert follow-up", ts: 3 + 2 * HOUR }),
-    ]);
-    const embeddedTexts: string[] = [];
-    const service = threadService(threadStore, {
-      getEmbeddingAdapter: async () => ({
-        ...fakeEmbeddingAdapter,
-        embed: async (input) => {
-          embeddedTexts.push(input.text);
-          return fakeEmbeddingAdapter.embed(input);
-        },
-      }),
-      summarizer: async ({ threadId }) =>
-        threadId.endsWith(":m3") ? dessertSummary : databaseSummary,
-    });
-    await service.runSummarization({ now: Date.now() + 2 * HOUR });
-    const shortlist = async (
-      input: Partial<
-        Parameters<RuntimeConversationThreadService["shortlistAutoInjectCandidates"]>[0]
-      >,
-    ) =>
-      okValue(
-        await service.shortlistAutoInjectCandidates({
-          text: "",
-          limit: 5,
-          semanticFallback: true,
-          ...input,
-        }),
-      );
-
-    // One matching word is enough; the planner-style search would require every token.
-    const lexical = await shortlist({ text: "what did we decide on sqlite pragmas last week?" });
-    expect(lexical.source).toBe("hybrid");
-    expect(lexical.results.map((result) => result.title)).toContain("Database storage");
-    expect(new Set(lexical.results.map((result) => result.threadId)).size).toBe(
-      lexical.results.length,
-    );
-    expect(lexical.results.length).toBeLessThanOrEqual(5);
-    expect(lexical.results[0]?.timeRange).toBeDefined();
-
-    const combined = await shortlist({ text: "sqlite yellow fruit", limit: 2 });
-    expect(combined.source).toBe("hybrid");
-    expect(combined.results.map((result) => result.title)).toEqual([
-      "Database storage",
-      "Dessert planning",
-    ]);
-    const oneSemantic = await shortlist({ text: "yellow fruit", limit: 1 });
-    expect(oneSemantic.source).toBe("semantic");
-    expect(oneSemantic.results.map((result) => result.title)).toEqual(["Dessert planning"]);
-    expect((await shortlist({ text: "sqlite yellow fruit", limit: 1 })).results).toHaveLength(1);
-    const lexicalOnly = await shortlist({ text: "sqlite yellow fruit", semanticFallback: false });
-    expect(lexicalOnly.results.map((result) => result.title)).toEqual(["Database storage"]);
-
-    const excluded = await shortlist({
-      text: "sqlite yellow fruit",
-      excludeThreadIds: [lexical.results[0]!.threadId],
-    });
-    expect(excluded.source).toBe("semantic");
-    expect(excluded.results[0]?.title).toBe("Dessert planning");
-    expect(excluded.results.map((result) => result.threadId)).not.toContain(
-      lexical.results[0]!.threadId,
-    );
-
-    for (const url of [
-      "https://example.test/banana",
-      "http://example.test/banana",
-      "www.example.test/banana",
-      "https://example.test/Banana_(fruit)",
-    ]) {
-      const withoutUrl = await shortlist({ text: `sqlite ${url}`, limit: 2 });
-      expect(embeddedTexts.at(-1)).toBe("sqlite");
-      expect(withoutUrl.results.map((result) => result.title)).toEqual(["Database storage"]);
-    }
-    const embeddingCount = embeddedTexts.length;
-    expect(await shortlist({ text: "https://example.test/banana" })).toEqual({
-      source: "none",
-      results: [],
-    });
-    expect(embeddedTexts).toHaveLength(embeddingCount);
-
-    const noFallback = await shortlist({ text: "黃色水果", semanticFallback: false });
-    expect(noFallback).toEqual({ source: "none", results: [] });
-
-    const stopwordsOnly = await shortlist({ text: "what was that about", semanticFallback: false });
-    expect(stopwordsOnly).toEqual({ source: "none", results: [] });
   });
 
   it("uses the latest embedding adapter on subsequent runs", async () => {

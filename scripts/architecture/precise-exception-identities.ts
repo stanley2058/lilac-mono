@@ -39,28 +39,8 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   ["packages/surface-github/src/github-api.ts", "captureGithubApiExternal", "signal"],
   ["packages/surface-github/src/github-app-token.ts", "captureGithubAppAuth", "signal"],
   ["packages/surface-github/src/github-app.ts", "captureGithubAppFs", "signal"],
-  [
-    "packages/surface-github/src/github-app.ts",
-    "readGithubAppPrivateKeyPem.err.<callback>",
-    "signal",
-  ],
   ["packages/surface-github/src/github-app.ts", "readGithubAppSecret.err.<callback>", "signal"],
   ["packages/surface-github/src/github-auth.ts", "captureGithubAuthExternal", "signal"],
-  [
-    "packages/surface-github/src/github-auth.ts",
-    "getGithubViewerLoginOrThrow.err.<callback>",
-    "signal",
-  ],
-  [
-    "packages/surface-github/src/github-auth.ts",
-    "getPreferredGithubAuthOrThrow.err.<callback>",
-    "signal",
-  ],
-  [
-    "packages/surface-github/src/github-auth.ts",
-    "getPreferredGithubAuthOrThrow.ok.<callback>",
-    "signal",
-  ],
   ["packages/surface-contracts/src/github/github-ids.ts", "parseGithubSessionId", "signal"],
   ["packages/surface-github/src/github-user-token.ts", "captureGithubUserTokenFs", "signal"],
   [
@@ -167,7 +147,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "superviseGithubWebhookHandler",
     "signal",
   ],
-  ["packages/mcp/src/config.ts", "serializeMcpConfigYaml.err.<callback>", "signal"],
   ["packages/mcp/src/credential-file.ts", "readMcpOAuthCredentialFile.err.<callback>", "signal"],
   [
     "packages/mcp/src/credential-file.ts",
@@ -184,11 +163,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
   [
     "packages/mcp/src/credential-file.ts",
     "writeMcpOAuthCredentialFileAtomicResult.ok.<callback>.finish",
-    "signal",
-  ],
-  [
-    "packages/mcp/src/credential-file.ts",
-    "updateMcpOAuthCredentialFileResult.ok.<callback>.then.<callback@1>@1",
     "signal",
   ],
   [

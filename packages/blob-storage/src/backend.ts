@@ -77,7 +77,9 @@ export function classifyAdapterErrorDetails(error: Error): AdapterErrorDetails {
 function failureKind(error: Error | null): BlobAdapterFailureKind {
   if (error !== null) {
     const { code, status } = classifyAdapterErrorDetails(error);
-    const text = `${error.name} ${code} ${error.message}`.toLowerCase();
+    // A file system message contains the object path, whose digits and names say nothing.
+    const message = "syscall" in error ? "" : error.message;
+    const text = `${error.name} ${code} ${message}`.toLowerCase();
     if (
       text.includes("credential") ||
       text.includes("signature") ||
@@ -154,10 +156,6 @@ export function signalRetainedBlobPanic(cause: Panic): never;
 export function signalRetainedBlobPanic(cause: unknown): void;
 export function signalRetainedBlobPanic(cause: unknown): void {
   if (Panic.is(cause)) throw cause;
-}
-
-export function signalBlobDefect(panic: Panic): never {
-  throw panic;
 }
 
 export function reservationKey(objectId: string): string {

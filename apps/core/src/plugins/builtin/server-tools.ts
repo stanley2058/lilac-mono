@@ -49,7 +49,7 @@ export function createBuiltinMcpPlugin(): CoreToolPlugin {
     meta: {
       id: "mcp",
     },
-    create({ runtime }) {
+    create({ runtime, dataDir }) {
       if (!runtime.mcpRegistry || !runtime.mcpOAuthProviders || !runtime.mcpConfigPath) {
         return signalBuiltinPluginSkip(
           "mcp requires registry, OAuth provider service, and config path",
@@ -61,7 +61,7 @@ export function createBuiltinMcpPlugin(): CoreToolPlugin {
             registry: runtime.mcpRegistry,
             providers: runtime.mcpOAuthProviders,
             callback: runtime.mcpOAuthCallback,
-            configPath: runtime.mcpConfigPath,
+            files: new ConfigFiles({ dataDir }),
           }),
         ],
       };

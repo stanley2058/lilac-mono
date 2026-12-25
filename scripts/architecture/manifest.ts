@@ -578,14 +578,6 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
     [
       {
         module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
-        exportName: "decodeThreadSummarizationWorkerRequest",
-      },
-      {
-        module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
-        exportName: "decodeThreadSummarizationWorkerResponse",
-      },
-      {
-        module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
         exportName: "decodeThreadSummarizationParentMessage",
       },
       {
@@ -1605,20 +1597,6 @@ const INTEGRATED_BOUNDARY_DECODERS = new Map<string, readonly BoundaryDecoder[]>
         },
         category: "wire" as const,
       })),
-      {
-        identity: {
-          module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
-          exportName: "decodeThreadSummarizationWorkerRequest",
-        },
-        category: "wire",
-      },
-      {
-        identity: {
-          module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
-          exportName: "decodeThreadSummarizationWorkerResponse",
-        },
-        category: "wire",
-      },
       {
         identity: {
           module: "packages/conversation-memory/src/thread-summarization-worker-protocol.ts",
@@ -2801,7 +2779,6 @@ const CORE_THREAD_PERSISTED_CONSUMERS = [
   "ConversationThreadStore.getSummary",
   "ConversationThreadStore.listSummaryEntries",
   "ConversationThreadStore.search",
-  "ConversationThreadStore.searchAnyTerm",
   "ConversationThreadStore.searchSemantic",
 ].map((exportName): PersistedStoreConsumerRegistration => ({
   identity: { module: "packages/conversation-memory/src/thread-store.ts", exportName },
@@ -4982,14 +4959,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           module: "packages/mcp/src/config-file.ts",
           exportName: "readMcpConfigFile",
         },
-        {
-          module: "packages/mcp/src/config-file.ts",
-          exportName: "writeMcpConfigFileAtomic",
-        },
-        {
-          module: "packages/mcp/src/config-file.ts",
-          exportName: "mutateMcpConfigFile",
-        },
         ...[
           "resolveMcpOAuthCredentialPathResult",
           "readMcpOAuthCredentialFileResult",
@@ -5221,7 +5190,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "2246be0bc5eb0e3701fceecb984c1f2279fef74f0a1db1135c84d1a5d4069702";
+  "e0ba964250a201d4e1418f4f267428dc1f4f196457ed9cdce8ef14d99e418a2d";
 
 export const architectureManifest = {
   version: 1,

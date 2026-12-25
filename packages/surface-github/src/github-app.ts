@@ -73,14 +73,13 @@ export function resolveGithubAppSecretPaths(dataDir: string): {
 }
 
 async function ensureSecretDir(dataDir: string): Promise<void> {
-  await fs.mkdir(path.join(dataDir, "secret"), { recursive: true });
+  await fs.mkdir(path.join(dataDir, "secret"), { recursive: true, mode: 0o700 });
 }
 
-async function chmod0600(p: string): Promise<void> {
-  await captureGithubAppFs(
-    () => fs.chmod(p, 0o600),
-    (cause) => cause,
-  );
+async function writePrivateFile(filePath: string, text: string): Promise<void> {
+  await fs.writeFile(filePath, text, { encoding: "utf8", mode: 0o600 });
+  // `mode` applies only to a new file.
+  await fs.chmod(filePath, 0o600);
 }
 
 export function deriveApiBaseUrl(input: { host?: string; apiBaseUrl?: string }): string {
@@ -134,8 +133,7 @@ export async function writeGithubAppSecret(params: {
   const { jsonPath, pemPath } = resolveGithubAppSecretPaths(params.dataDir);
   const existed = await Bun.file(jsonPath).exists();
 
-  await fs.writeFile(pemPath, params.privateKeyPem, "utf8");
-  await chmod0600(pemPath);
+  await writePrivateFile(pemPath, params.privateKeyPem);
 
   const secret: GithubAppSecret = {
     type: "github_app",
@@ -146,8 +144,7 @@ export async function writeGithubAppSecret(params: {
     privateKeyPath: pemPath,
   };
 
-  await fs.writeFile(jsonPath, JSON.stringify(secret, null, 2), "utf8");
-  await chmod0600(jsonPath);
+  await writePrivateFile(jsonPath, JSON.stringify(secret, null, 2));
 
   return { jsonPath, pemPath, overwritten: existed };
 }
@@ -192,14 +189,4 @@ export async function readGithubAppPrivateKeyPemResult(
     }
     return Result.ok(raw);
   });
-}
-
-export async function readGithubAppPrivateKeyPem(secret: GithubAppSecret): Promise<string> {
-  const loaded = await readGithubAppPrivateKeyPemResult(secret);
-  return loaded.match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
-  })();
 }

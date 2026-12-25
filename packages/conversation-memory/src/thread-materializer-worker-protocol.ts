@@ -5,8 +5,6 @@ import {
   workerMemoryWatchdogExceededMessageSchema,
 } from "./worker-memory-watchdog";
 
-export const threadMaterializerRepairKindSchema = z.enum(["content", "topology"]);
-
 const workerRequestBaseSchema = z
   .object({
     id: z.string().min(1),

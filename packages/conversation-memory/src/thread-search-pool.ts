@@ -22,47 +22,16 @@ import {
   type WorkerMemoryDiagnostics,
   type WorkerMemoryTracker,
 } from "./worker-memory-watchdog";
+import type { WorkerPort } from "./worker-port";
 
 const logger = createLogger({ module: "conversation-thread-search-pool" });
 
 export class ThreadSearchWorkerFailed extends TaggedError("ThreadSearchWorkerFailed")<{
   message: string;
 }> {}
-export interface ThreadSearchTransport {
-  postMessage(request: ThreadSearchRequest): void;
-  terminate(): void;
-  onMessage(listener: (event: MessageEvent<unknown>) => void): void;
-  onError(listener: (error: Error) => void): void;
-}
+export type ThreadSearchTransport = WorkerPort<ThreadSearchRequest>;
 export function createThreadSearchTransport(): ThreadSearchTransport {
-  const worker = new Worker(new URL("./thread-search-worker.ts", import.meta.url), {
-    type: "module",
-  });
-  return {
-    postMessage: (request) => worker.postMessage(request),
-    terminate: () => worker.terminate(),
-    onMessage: (listener) => {
-      worker.onmessage = (event: MessageEvent<unknown>) => listener(event);
-    },
-    onError: (listener) => {
-      worker.onerror = (event) => {
-        if (Panic.is(event.error)) {
-          listener(event.error);
-          return;
-        }
-        if (event.error instanceof Error) {
-          listener(event.error);
-          return;
-        }
-        listener(
-          new Panic({
-            message: event.message || "Thread search worker failed",
-            cause: event.error,
-          }),
-        );
-      };
-    },
-  };
+  return new Worker(new URL("./thread-search-worker.ts", import.meta.url), { type: "module" });
 }
 function responseHits(
   response: ThreadSearchResponse,
@@ -151,8 +120,15 @@ export class ConversationThreadSearchPool {
     if (remainingHealthySlots === 0) this.stop(terminalFailure);
   }
   private attachSlot(slot: SearchPoolSlot, transport: ThreadSearchTransport): void {
-    transport.onError((error) => {
+    transport.onerror = (event) => {
       if (slot.transport !== transport) return;
+      const error =
+        event.error instanceof Error
+          ? event.error
+          : new Panic({
+              message: event.message || "Thread search worker failed",
+              cause: event.error,
+            });
       if (slot.starting && !Panic.is(error)) {
         const failure = new ThreadSearchWorkerFailed({
           message: `Thread search worker startup failed: ${error.message}`,
@@ -161,8 +137,8 @@ export class ConversationThreadSearchPool {
         return;
       }
       this.stop(error);
-    });
-    transport.onMessage((event) => {
+    };
+    transport.onmessage = (event) => {
       if (slot.transport !== transport) return;
       const decoded = decodeThreadSearchResponse(event).match<
         { response: ThreadSearchResponse } | { error: Error }
@@ -202,7 +178,7 @@ export class ConversationThreadSearchPool {
         return;
       }
       pending.resolve(response);
-    });
+    };
   }
   private restartSlot(slot: SearchPoolSlot, reason: string): void {
     if (this.failure) return;

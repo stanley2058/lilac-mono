@@ -574,7 +574,7 @@ describe("classifyGithubSurfaceError", () => {
     expect(
       classifyGithubSurfaceError(
         "send-message",
-        new GithubAuthFailed({ operation: "resolve", message: "auth failed" }),
+        new GithubAuthFailed({ operation: "viewer", message: "auth failed" }),
       ),
     ).toBeInstanceOf(SurfaceUnavailable);
     expect(classifyGithubSurfaceError("send-message", new Error("unknown"))).toBeNull();

@@ -152,27 +152,12 @@ export function createMcpRegistryResult(
 class McpRegistryTransportConfigurationError extends TaggedError(
   "McpRegistryTransportConfigurationError",
 )<{
-  readonly serverId: string;
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-class McpRegistryAuthProviderCreateError extends TaggedError("McpRegistryAuthProviderCreateError")<{
-  readonly serverId: string;
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-class McpRegistryAuthTokensReadError extends TaggedError("McpRegistryAuthTokensReadError")<{
-  readonly serverId: string;
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
 type McpRegistryTransportError =
   | McpRegistryTransportConfigurationError
-  | McpRegistryAuthProviderCreateError
-  | McpRegistryAuthTokensReadError
   | McpAuthenticationRequiredError;
 
 class McpRegistryDeadlineError extends Error {
@@ -1243,155 +1228,96 @@ export class McpRegistry implements McpRegistryApi {
     const config = definition.transportConfig;
     if (config.transport === "stdio") {
       const resolved = await resolveMcpValueSourceMap(config.env, this.valueContext);
-      return resolved
-        .mapError(
-          (error) =>
-            new McpRegistryTransportConfigurationError({
-              serverId: definition.id,
-              cause: error,
-              message: `Failed to resolve stdio environment: ${error.message}`,
-            }),
-        )
-        .map<ResolvedTransport>((env) => ({
-          input: {
-            transport: "stdio",
-            command: config.command,
-            args: config.args,
-            ...(config.cwd === undefined ? {} : { cwd: config.cwd }),
-            env,
-          },
-          sensitiveValues: Object.freeze(Object.values(env)),
-        }));
+      if (resolved.isErr()) {
+        return Result.err(
+          new McpRegistryTransportConfigurationError({
+            cause: resolved.error,
+            message: `Failed to resolve stdio environment: ${resolved.error.message}`,
+          }),
+        );
+      }
+      const env = resolved.value;
+      return Result.ok({
+        input: {
+          transport: "stdio",
+          command: config.command,
+          args: config.args,
+          ...(config.cwd === undefined ? {} : { cwd: config.cwd }),
+          env,
+        },
+        sensitiveValues: Object.freeze(Object.values(env)),
+      });
     }
 
     const resolved = await resolveMcpValueSourceMap(config.headers, this.valueContext);
-    const headersResult = resolved.mapError(
-      (error) =>
+    if (resolved.isErr()) {
+      return Result.err(
         new McpRegistryTransportConfigurationError({
-          serverId: definition.id,
-          cause: error,
-          message: `Failed to resolve HTTP headers: ${error.message}`,
+          cause: resolved.error,
+          message: `Failed to resolve HTTP headers: ${resolved.error.message}`,
         }),
-    );
-    return headersResult.match({
-      err: (error) => async () => Result.err(error),
-      ok: (headers) => async () => {
-        const quotedServerId = JSON.stringify(definition.id);
-        const validHeaders = validateHttpHeaders(headers).mapError(
-          (error) =>
-            new McpRegistryTransportConfigurationError({
-              serverId: definition.id,
-              cause: error,
-              message: `Invalid HTTP headers: ${error.message}`,
-            }),
+      );
+    }
+    const headers = resolved.value;
+    const validHeaders = validateHttpHeaders(headers);
+    if (validHeaders.isErr()) {
+      return Result.err(
+        new McpRegistryTransportConfigurationError({
+          cause: validHeaders.error,
+          message: `Invalid HTTP headers: ${validHeaders.error.message}`,
+        }),
+      );
+    }
+
+    let authProvider;
+    if (config.auth) {
+      const quotedServerId = JSON.stringify(definition.id);
+      const created = await Result.tryPromise({
+        try: async () =>
+          await this.createAuthProvider?.({
+            server: definition,
+            configPath: this.configPath,
+            valueContext: this.valueContext,
+          }),
+        catch: captureError,
+      });
+      if (created.isErr()) {
+        rethrowPanic(created.error.cause);
+        return Result.err(
+          new McpRegistryTransportConfigurationError({
+            cause: created.error.cause,
+            message: `Failed to create OAuth provider for MCP server ${quotedServerId}`,
+          }),
         );
-        const headerFailure = validHeaders.match({
-          ok: () => null,
-          err: (error) => Result.err(error),
-        });
-        if (headerFailure) return headerFailure;
+      }
+      const provider = created.value;
+      if (!provider) return Result.err(new McpAuthenticationRequiredError(definition.id));
+      const tokens = await Result.tryPromise({
+        try: async () => await provider.tokens(),
+        catch: captureError,
+      });
+      if (tokens.isErr()) {
+        rethrowPanic(tokens.error.cause);
+        return Result.err(
+          new McpRegistryTransportConfigurationError({
+            cause: tokens.error.cause,
+            message: `Failed to read OAuth tokens for MCP server ${quotedServerId}`,
+          }),
+        );
+      }
+      if (!tokens.value) return Result.err(new McpAuthenticationRequiredError(definition.id));
+      authProvider = provider;
+    }
 
-        let authProvider;
-        if (config.auth) {
-          const providerResult = await Result.tryPromise({
-            try: async () =>
-              await this.createAuthProvider?.({
-                server: definition,
-                configPath: this.configPath,
-                valueContext: this.valueContext,
-              }),
-            catch: (cause) =>
-              Panic.is(cause)
-                ? ({ kind: "panic", panic: cause } as const)
-                : ({
-                    kind: "failure",
-                    error: new McpRegistryAuthProviderCreateError({
-                      serverId: definition.id,
-                      cause,
-                      message: `Failed to create OAuth provider for MCP server ${quotedServerId}`,
-                    }),
-                  } as const),
-          });
-          const providerOutcome = providerResult.match<
-            | {
-                readonly kind: "success";
-                readonly provider: import("better-result").InferOk<typeof providerResult>;
-              }
-            | { readonly kind: "panic"; readonly panic: Panic }
-            | { readonly kind: "failure"; readonly error: McpRegistryAuthProviderCreateError }
-          >({
-            ok: (provider) => ({ kind: "success", provider }),
-            err: (failure) => failure,
-          });
-          if (providerOutcome.kind === "panic") {
-            rethrowPanic(providerOutcome.panic);
-            return Result.err(
-              new McpRegistryAuthProviderCreateError({
-                serverId: definition.id,
-                cause: providerOutcome.panic,
-                message: `Failed to create OAuth provider for MCP server ${quotedServerId}`,
-              }),
-            );
-          }
-          if (providerOutcome.kind === "failure") return Result.err(providerOutcome.error);
-          authProvider = providerOutcome.provider;
-          if (!authProvider) {
-            return Result.err(new McpAuthenticationRequiredError(definition.id));
-          }
-          const provider = authProvider;
-          const tokensResult = await Result.tryPromise({
-            try: async () => await provider.tokens(),
-            catch: (cause) =>
-              Panic.is(cause)
-                ? ({ kind: "panic", panic: cause } as const)
-                : ({
-                    kind: "failure",
-                    error: new McpRegistryAuthTokensReadError({
-                      serverId: definition.id,
-                      cause,
-                      message: `Failed to read OAuth tokens for MCP server ${quotedServerId}`,
-                    }),
-                  } as const),
-          });
-          const tokensOutcome = tokensResult.match<
-            | {
-                readonly kind: "success";
-                readonly tokens: import("better-result").InferOk<typeof tokensResult>;
-              }
-            | { readonly kind: "panic"; readonly panic: Panic }
-            | { readonly kind: "failure"; readonly error: McpRegistryAuthTokensReadError }
-          >({
-            ok: (tokens) => ({ kind: "success", tokens }),
-            err: (failure) => failure,
-          });
-          if (tokensOutcome.kind === "panic") {
-            rethrowPanic(tokensOutcome.panic);
-            return Result.err(
-              new McpRegistryAuthTokensReadError({
-                serverId: definition.id,
-                cause: tokensOutcome.panic,
-                message: `Failed to read OAuth tokens for MCP server ${quotedServerId}`,
-              }),
-            );
-          }
-          if (tokensOutcome.kind === "failure") return Result.err(tokensOutcome.error);
-          const { tokens } = tokensOutcome;
-          if (!tokens) {
-            return Result.err(new McpAuthenticationRequiredError(definition.id));
-          }
-        }
-
-        return Result.ok<ResolvedTransport>({
-          input: {
-            transport: "http",
-            url: config.url,
-            headers,
-            ...(authProvider === undefined ? {} : { authProvider }),
-          },
-          sensitiveValues: Object.freeze(Object.values(headers)),
-        });
+    return Result.ok({
+      input: {
+        transport: "http",
+        url: config.url,
+        headers,
+        ...(authProvider === undefined ? {} : { authProvider }),
       },
-    })();
+      sensitiveValues: Object.freeze(Object.values(headers)),
+    });
   }
 
   private async listAllTools(
