@@ -15,9 +15,6 @@
     "@types/jsdom": "^28.0.3",
     "@types/turndown": "^5.0.6"
   },
-  "peerDependencies": {
-    "typescript": "^7.1.2"
-  },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
     "@stanley2058/lilac-plugin-runtime": "workspace:*",

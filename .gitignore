@@ -4,6 +4,7 @@ node_modules
 # output
 out
 apps/installer/dist/
+apps/tool-bridge/dist/
 apps/web/dist/
 apps/tui/dist/
 *.tgz
@@ -14,8 +15,6 @@ coverage
 
 # logs
 logs
-_.log
-report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
 # dotenv environment variable files
 .env
@@ -26,7 +25,6 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 secrets.env
 
 # caches
-.eslintcache
 .cache
 *.tsbuildinfo
 
@@ -38,5 +36,4 @@ secrets.env
 
 data/*
 !data/.gitkeep
-build/build-info.json
 scripts/publish-images.local.sh

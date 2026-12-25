@@ -1,13 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -35,23 +27,13 @@ afterEach(() => {
 });
 
 describe("owned test temp roots", () => {
-  test("creates separate data and temporary directories with an owner marker", () => {
+  test("creates separate data and temporary directories", () => {
     const baseDirectory = createSandbox();
     const owned = createOwnedTestTempRoot(baseDirectory);
 
     expect(path.basename(owned.rootDirectory)).toStartWith(TEST_TEMP_ROOT_PREFIX);
     expect(existsSync(owned.dataDirectory)).toBe(true);
     expect(existsSync(owned.tempDirectory)).toBe(true);
-    expect(
-      JSON.parse(readFileSync(path.join(owned.rootDirectory, ".lilac-test-owner.json"), "utf8")),
-    ).toEqual({
-      version: 5,
-      hostIdentity: expect.any(String),
-      ownership: "posix-flock",
-      pid: process.pid,
-      rootDirectory: owned.rootDirectory,
-      userId: process.getuid?.(),
-    });
 
     removeOwnedTestTempRoot(owned);
     expect(existsSync(owned.rootDirectory)).toBe(false);
@@ -65,29 +47,6 @@ describe("owned test temp roots", () => {
     expect(existsSync(owned.rootDirectory)).toBe(true);
   });
 
-  test("preserves a locked root regardless of marker age", () => {
-    const baseDirectory = createSandbox();
-    const owned = createOwnedTestTempRoot(baseDirectory);
-    const oldDate = new Date(1_000);
-    utimesSync(path.join(owned.rootDirectory, ".lilac-test-owner.json"), oldDate, oldDate);
-
-    expect(reapStaleTestTempRoots(baseDirectory)).toEqual([]);
-    expect(existsSync(owned.rootDirectory)).toBe(true);
-  });
-
-  test("preserves an active root when its marker cannot be read", () => {
-    const baseDirectory = createSandbox();
-    const owned = createOwnedTestTempRoot(baseDirectory);
-    writeFileSync(path.join(owned.rootDirectory, ".lilac-test-owner.json"), '{"version":999}\n');
-
-    expect(reapStaleTestTempRoots(baseDirectory)).toEqual([]);
-    expect(existsSync(owned.rootDirectory)).toBe(true);
-
-    owned.releaseOwnership();
-    expect(reapStaleTestTempRoots(baseDirectory)).toEqual([owned.rootDirectory]);
-    expect(existsSync(owned.rootDirectory)).toBe(false);
-  });
-
   test("removes a root after its ownership lock is released", () => {
     const baseDirectory = createSandbox();
     const owned = createOwnedTestTempRoot(baseDirectory);
@@ -95,18 +54,6 @@ describe("owned test temp roots", () => {
 
     expect(reapStaleTestTempRoots(baseDirectory)).toEqual([owned.rootDirectory]);
     expect(existsSync(owned.rootDirectory)).toBe(false);
-  });
-
-  test("preserves a released root owned by a different host", () => {
-    const baseDirectory = createSandbox();
-    const owned = createOwnedTestTempRoot(baseDirectory);
-    const markerFile = path.join(owned.rootDirectory, ".lilac-test-owner.json");
-    const marker = JSON.parse(readFileSync(markerFile, "utf8"));
-    writeFileSync(markerFile, `${JSON.stringify({ ...marker, hostIdentity: "foreign-host" })}\n`);
-    owned.releaseOwnership();
-
-    expect(reapStaleTestTempRoots(baseDirectory)).toEqual([]);
-    expect(existsSync(owned.rootDirectory)).toBe(true);
   });
 
   test("preserves a live child root and reaps it after the child is killed", async () => {
@@ -198,27 +145,22 @@ describe("owned test temp roots", () => {
     }
   });
 
-  test("removes roots left incomplete during initialization", () => {
+  test("removes a root left incomplete during initialization", () => {
     const baseDirectory = createSandbox();
     const seed = createOwnedTestTempRoot(baseDirectory);
     const scopedPrefix = seed.rootDirectory.slice(0, -6);
     removeOwnedTestTempRoot(seed);
-    const markerless = mkdtempSync(scopedPrefix);
-    const malformed = mkdtempSync(scopedPrefix);
-    writeFileSync(path.join(malformed, ".lilac-test-owner.json"), '{"version":1}\n');
+    const incomplete = mkdtempSync(scopedPrefix);
 
-    expect(reapStaleTestTempRoots(baseDirectory).sort()).toEqual([malformed, markerless].sort());
-    expect(existsSync(markerless)).toBe(false);
-    expect(existsSync(malformed)).toBe(false);
+    expect(reapStaleTestTempRoots(baseDirectory)).toEqual([incomplete]);
+    expect(existsSync(incomplete)).toBe(false);
   });
 
   test("preserves prefix matches without an exact mkdtemp suffix", () => {
     const baseDirectory = createSandbox();
     const directory = path.join(baseDirectory, `${TEST_TEMP_ROOT_PREFIX}named`);
     const owned = createOwnedTestTempRoot(baseDirectory);
-    const marker = readFileSync(path.join(owned.rootDirectory, ".lilac-test-owner.json"));
     mkdirSync(directory);
-    writeFileSync(path.join(directory, ".lilac-test-owner.json"), marker);
     owned.releaseOwnership();
 
     expect(reapStaleTestTempRoots(baseDirectory)).toEqual([owned.rootDirectory]);

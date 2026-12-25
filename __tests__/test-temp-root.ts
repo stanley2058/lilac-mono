@@ -26,7 +26,6 @@ export const TEST_TEMP_ROOT_BASE_ENV = "LILAC_TEST_TEMP_BASE";
 const LOCK_EXCLUSIVE = 2;
 const LOCK_NONBLOCKING = 4;
 const CREATION_LOCK_PREFIX = ".lilac-test-data-creation-";
-const OWNER_FILE = ".lilac-test-owner.json";
 const OWNER_LOCK_FILE = ".lilac-test-owner.lock";
 const TEST_TEMP_ROOT_SUFFIX = /^[A-Za-z0-9]{6}$/u;
 const TEST_TEMP_ROOT_SUFFIX_LENGTH = 6;
@@ -40,15 +39,6 @@ const POSIX_FILE_LOCK_SYMBOLS = {
     returns: FFIType.i32,
   },
 } as const;
-
-type TestTempRootMarker = {
-  readonly hostIdentity: string;
-  readonly ownership: "posix-flock";
-  readonly pid: number;
-  readonly rootDirectory: string;
-  readonly userId: number;
-  readonly version: 5;
-};
 
 type OwnershipLock = {
   release(): void;
@@ -66,10 +56,6 @@ type CreateOwnedTestTempRootOptions = {
 };
 
 let posixFileLockApi: ReturnType<typeof openPosixFileLockApi> | undefined;
-
-function ownerFile(rootDirectory: string): string {
-  return path.join(rootDirectory, OWNER_FILE);
-}
 
 function ownerLockFile(rootDirectory: string): string {
   return path.join(rootDirectory, OWNER_LOCK_FILE);
@@ -186,49 +172,18 @@ function currentUserId(): number {
 }
 
 function currentScope(): {
-  hostIdentity: string;
   rootPrefix: string;
   scopeName: string;
   userId: number;
 } {
-  const hostIdentity = currentHostIdentity();
   const userId = currentUserId();
-  const hostHash = createHash("sha256").update(hostIdentity).digest("hex").slice(0, 12);
+  const hostHash = createHash("sha256").update(currentHostIdentity()).digest("hex").slice(0, 12);
   const scopeName = `${userId}-${hostHash}`;
   return {
-    hostIdentity,
     rootPrefix: `${TEST_TEMP_ROOT_PREFIX}${scopeName}-`,
     scopeName,
     userId,
   };
-}
-
-function readOwner(rootDirectory: string): TestTempRootMarker | undefined {
-  try {
-    const value: unknown = JSON.parse(readFileSync(ownerFile(rootDirectory), "utf8"));
-    if (typeof value !== "object" || value === null) return undefined;
-
-    const record = value as Record<string, unknown>;
-    if (record["version"] !== 5) return undefined;
-    if (record["ownership"] !== "posix-flock") return undefined;
-    if (typeof record["hostIdentity"] !== "string" || record["hostIdentity"].length === 0) {
-      return undefined;
-    }
-    if (!Number.isSafeInteger(record["pid"]) || Number(record["pid"]) <= 0) return undefined;
-    if (!Number.isSafeInteger(record["userId"]) || Number(record["userId"]) < 0) return undefined;
-    if (record["rootDirectory"] !== rootDirectory) return undefined;
-
-    return {
-      version: 5,
-      hostIdentity: record["hostIdentity"],
-      ownership: "posix-flock",
-      pid: Number(record["pid"]),
-      rootDirectory,
-      userId: Number(record["userId"]),
-    };
-  } catch {
-    return undefined;
-  }
 }
 
 export function resolveTestTempBaseDirectory(candidate: string): string {
@@ -296,16 +251,6 @@ export function createOwnedTestTempRoot(
     ownershipLock = tryAcquireOwnershipLock(rootDirectory);
     if (!ownershipLock) throw new Error("Unable to acquire test temporary ownership lock");
 
-    const marker: TestTempRootMarker = {
-      version: 5,
-      hostIdentity: scope.hostIdentity,
-      ownership: "posix-flock",
-      pid: process.pid,
-      rootDirectory,
-      userId: scope.userId,
-    };
-    writeFileSync(ownerFile(rootDirectory), `${JSON.stringify(marker)}\n`, { mode: 0o600 });
-
     const dataDirectory = path.join(rootDirectory, "data");
     const tempDirectory = path.join(rootDirectory, "tmp");
     mkdirSync(dataDirectory);
@@ -355,36 +300,14 @@ export function reapStaleTestTempRoots(baseDirectory: string): string[] {
         continue;
       }
 
-      const owner = readOwner(rootDirectory);
-      if (!owner) {
-        const ownershipLock = tryAcquireOwnershipLock(rootDirectory);
-        if (existsSync(ownerLockFile(rootDirectory)) && !ownershipLock) continue;
-
-        try {
-          rmSync(rootDirectory, { recursive: true, force: true });
-          removed.push(rootDirectory);
-        } finally {
-          ownershipLock?.release();
-        }
-        continue;
-      }
-      if (owner.hostIdentity !== scope.hostIdentity || owner.userId !== scope.userId) continue;
-
       const ownershipLock = tryAcquireOwnershipLock(rootDirectory);
-      if (!ownershipLock) continue;
+      if (existsSync(ownerLockFile(rootDirectory)) && !ownershipLock) continue;
 
       try {
-        const verifiedOwner = readOwner(rootDirectory);
-        if (
-          !verifiedOwner ||
-          verifiedOwner.hostIdentity !== scope.hostIdentity ||
-          verifiedOwner.userId !== scope.userId
-        )
-          continue;
         rmSync(rootDirectory, { recursive: true, force: true });
         removed.push(rootDirectory);
       } finally {
-        ownershipLock.release();
+        ownershipLock?.release();
       }
     }
   } finally {

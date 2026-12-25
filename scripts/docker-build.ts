@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 
-import { buildMetadataEnv, collectBuildMetadata } from "./build-metadata";
+import { getBuildInfo, type BuildInfo } from "../packages/utils/build-info";
 
 type Mode = "build" | "compose-build";
 
@@ -9,6 +9,15 @@ function parseMode(value: string | undefined): Mode {
   throw new Error(
     "Usage: bun scripts/docker-build.ts <build|compose-build> [docker args...] [--dry-run]",
   );
+}
+
+function buildMetadataEnv(info: BuildInfo): Record<string, string> {
+  return {
+    LILAC_BUILD_VERSION: info.version,
+    LILAC_BUILD_COMMIT: info.commit,
+    ...(info.dirty === undefined ? {} : { LILAC_BUILD_DIRTY: String(info.dirty) }),
+    ...(info.builtAt ? { LILAC_BUILD_AT: info.builtAt } : {}),
+  };
 }
 
 function formatEnvPreview(env: Record<string, string>): string {
@@ -28,7 +37,7 @@ function main() {
   const dryRun = dryRunIndex >= 0;
   const passthroughArgs = dryRun ? rawArgs.filter((arg) => arg !== "--dry-run") : rawArgs;
 
-  const metadataEnv = buildMetadataEnv(collectBuildMetadata());
+  const metadataEnv = buildMetadataEnv(getBuildInfo());
   const dockerArgs =
     mode === "compose-build"
       ? ["compose", "build", ...passthroughArgs]

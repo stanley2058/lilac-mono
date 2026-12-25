@@ -32,7 +32,6 @@
     "test:isolated": "bun test --parallel=2"
   },
   "dependencies": {
-    "@stanley2058/lilac-agent": "workspace:*",
     "@stanley2058/lilac-fs": "workspace:*",
     "@stanley2058/lilac-utils": "workspace:*",
     "ai": "^7.0.130",
@@ -41,8 +40,5 @@
   },
   "devDependencies": {
     "@types/bun": "^1.5.0"
-  },
-  "peerDependencies": {
-    "typescript": "^7.1.2"
   }
 }

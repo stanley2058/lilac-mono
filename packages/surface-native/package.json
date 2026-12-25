@@ -27,9 +27,6 @@
     "@types/mdast": "^4.0.4",
     "@types/web-push": "^3.6.4"
   },
-  "peerDependencies": {
-    "typescript": "^7.1.2"
-  },
   "dependencies": {
     "@clerk/backend": "3.18.1",
     "@orpc/server": "1.15.1",
