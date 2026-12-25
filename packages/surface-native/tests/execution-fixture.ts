@@ -5,10 +5,13 @@ import {
   EventPublishContractInvalid,
   EventPublishTransportFailed,
   lilacEventTypes,
+  storedMessagesV1Schema,
   type CmdRequestMessageData,
   type LilacBus,
+  type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
 import { createNativeExecution } from "../src/execution";
+import { selectNativeRunMessages } from "../src/turn-transcript";
 import { TemporaryTranscriptStore } from "../../transcript/tests/helpers/migrated-transcript-db";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
@@ -150,6 +153,32 @@ export function fixture(
       raw: item.data.raw,
     };
   };
+  const sent = (index = published.length - 1) =>
+    storedMessagesV1Schema.parse(published[index]!.data.messages);
+  /** Completes a published run. Its transcript defaults to the messages it was sent plus an answer. */
+  const finish = async (
+    options: {
+      index?: number;
+      answer?: string;
+      messages?: readonly StoredMessageV1[];
+      /** Save only the messages of this turn, as native runs do. */
+      turnRow?: boolean;
+    } = {},
+  ) => {
+    const index = options.index ?? published.length - 1;
+    const run = request(index);
+    const history = sent(index);
+    const all = [...history, { role: "assistant" as const, content: options.answer ?? "answer" }];
+    const row = options.turnRow ? selectNativeRunMessages(all, run.requestId, history) : all;
+    value(
+      transcripts.saveRequestTranscript({
+        ...run,
+        requestClient: "native",
+        messages: options.messages ?? row,
+      }),
+    );
+    value(await execution.runnerLifecycle.settled(run, "completed"));
+  };
   return {
     store,
     surface,
@@ -160,6 +189,8 @@ export function fixture(
     warnings,
     submit,
     request,
+    sent,
+    finish,
     cancellations: () => cancellations,
     waitForCancellation: (wait?: () => Promise<void>) => {
       cancellationWait = wait;
