@@ -1,6 +1,6 @@
 import { randomBytes as nodeRandomBytes } from "node:crypto";
 
-import { blobRefV1Schema, type BlobRefV1 } from "@stanley2058/lilac-blob-storage";
+import { blobRefV1Schema } from "@stanley2058/lilac-blob-storage";
 import { Result, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
@@ -60,7 +60,6 @@ export const nativeResourceOriginV1Schema = z.strictObject({
   uploadId: z.string().min(1),
   uploaderId: z.string().min(1),
 });
-export type NativeResourceOriginV1 = z.infer<typeof nativeResourceOriginV1Schema>;
 
 export const resourceOriginV1Schema = z.discriminatedUnion("kind", [
   discordResourceOriginV1Schema,
@@ -172,5 +171,3 @@ export type ResourceReadComplete = {
   readonly sha256: string;
   readonly byteLength: number;
 };
-
-export type ResourceBlobReference = BlobRefV1;

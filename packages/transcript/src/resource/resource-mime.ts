@@ -24,19 +24,9 @@ export type ResourceClassification =
       readonly mediaType?: string;
     };
 
-export type ResourceMimeClassification = ResourceClassification;
-
 export type ResourceMimeClassifierOptions = {
   readonly declaredMediaType?: string;
   readonly filename?: string;
-  readonly maxPrefixBytes?: number;
-};
-
-export type ResourceMimeClassifier = {
-  /** Observe each byte chunk in order. The classifier retains only a bounded prefix. */
-  observe(chunk: Uint8Array): void;
-  /** Call this after the final chunk. */
-  finish(): Promise<ResourceClassification>;
 };
 
 export class ResourceUtf8ValidationError extends TaggedError("ResourceUtf8ValidationError")<{
@@ -155,16 +145,6 @@ export function inlineMediaType(
   return kind && normalized ? { kind, mediaType: normalized } : undefined;
 }
 
-function concatenatePrefix(parts: readonly Uint8Array[], byteLength: number): Uint8Array {
-  const prefix = new Uint8Array(byteLength);
-  let offset = 0;
-  for (const part of parts) {
-    prefix.set(part, offset);
-    offset += part.byteLength;
-  }
-  return prefix;
-}
-
 function fallbackSignatureMediaType(prefix: Uint8Array): string | undefined {
   const startsWith = (signature: readonly number[]): boolean =>
     signature.every((byte, index) => prefix[index] === byte);
@@ -262,11 +242,7 @@ export function createUtf8ResourceValidator(): Utf8ResourceValidator {
 export async function classifyResourcePrefix(
   options: ResourceMimeClassifierOptions & { readonly prefix: Uint8Array },
 ): Promise<ResourceClassification> {
-  const maxPrefixBytes = Math.max(
-    0,
-    Math.floor(options.maxPrefixBytes ?? RESOURCE_MIME_PREFIX_MAX_BYTES),
-  );
-  const prefix = options.prefix.subarray(0, maxPrefixBytes);
+  const prefix = options.prefix.subarray(0, RESOURCE_MIME_PREFIX_MAX_BYTES);
   const signatureMediaType = await detectSignatureMediaType(prefix);
   if (signatureMediaType) return classificationFromSignature(signatureMediaType);
   if (prefix.includes(0)) return { kind: "binary" };
@@ -280,63 +256,4 @@ export async function classifyResourcePrefix(
     ok: () => ({ kind: "text", mediaType: textHint, encoding: "utf-8" }),
     err: () => ({ kind: "binary" }),
   });
-}
-
-export function createResourceMimeClassifier(
-  options: ResourceMimeClassifierOptions = {},
-): ResourceMimeClassifier {
-  const configuredPrefixBytes = options.maxPrefixBytes ?? RESOURCE_MIME_PREFIX_MAX_BYTES;
-  const maxPrefixBytes = Math.max(0, Math.floor(configuredPrefixBytes));
-  const prefixParts: Uint8Array[] = [];
-  const utf8Validator = createUtf8ResourceValidator();
-  let prefixByteLength = 0;
-  let utf8Failure: ResourceUtf8ValidationError | undefined;
-  let finished = false;
-
-  return {
-    observe(chunk) {
-      if (finished) return;
-
-      if (!utf8Failure) {
-        utf8Failure = utf8Validator.observe(chunk).match({
-          ok: () => undefined,
-          err: (error) => error,
-        });
-      }
-
-      const remainingPrefixBytes = maxPrefixBytes - prefixByteLength;
-      if (remainingPrefixBytes <= 0 || chunk.byteLength === 0) return;
-
-      const retained = chunk.slice(0, remainingPrefixBytes);
-      prefixParts.push(retained);
-      prefixByteLength += retained.byteLength;
-    },
-
-    async finish() {
-      if (!finished) {
-        finished = true;
-        if (!utf8Failure) {
-          utf8Failure = utf8Validator.finish().match({
-            ok: () => undefined,
-            err: (error) => error,
-          });
-        }
-      }
-
-      const prefix = concatenatePrefix(prefixParts, prefixByteLength);
-      const prefixClassification = await classifyResourcePrefix({ ...options, prefix });
-      if (prefixClassification.kind !== "text" || !utf8Failure) return prefixClassification;
-      return { kind: "binary" };
-    },
-  };
-}
-
-export async function classifyResourceMime(
-  options: ResourceMimeClassifierOptions & {
-    readonly chunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
-  },
-): Promise<ResourceClassification> {
-  const classifier = createResourceMimeClassifier(options);
-  for await (const chunk of options.chunks) classifier.observe(chunk);
-  return classifier.finish();
 }
