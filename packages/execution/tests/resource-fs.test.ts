@@ -25,6 +25,7 @@ import type {
 } from "@stanley2058/lilac-transcript/resource/service";
 import type { ResourceClassification } from "@stanley2058/lilac-transcript/resource/resource-mime";
 import { fsTool } from "../src/fs/fs";
+import { resolveExecuteResult } from "./resolve-execute-result";
 
 const URI = "resource://r1_00000000000000000000000000000000";
 
@@ -32,23 +33,6 @@ type ResourceFixture = {
   readonly access: ResourceAccess;
   readonly opens: ResourceOpenOptions[];
 };
-
-function isAsyncIterable<T>(value: unknown): value is AsyncIterable<T> {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    Symbol.asyncIterator in value &&
-    typeof value[Symbol.asyncIterator] === "function"
-  );
-}
-
-async function resolveExecuteResult<T>(value: T | PromiseLike<T> | AsyncIterable<T>): Promise<T> {
-  if (!isAsyncIterable<T>(value)) return await value;
-  let last: T | undefined;
-  for await (const chunk of value) last = chunk;
-  if (last === undefined) throw new Error("AsyncIterable tool execute produced no values");
-  return last;
-}
 
 function resourceFixture(params: {
   readonly bytes: Uint8Array;

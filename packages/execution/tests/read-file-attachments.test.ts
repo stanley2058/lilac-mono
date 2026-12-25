@@ -7,30 +7,10 @@ import { asSchema } from "ai";
 import { Result } from "better-result";
 
 import { fsTool } from "../src/fs/fs";
+import { resolveExecuteResult } from "./resolve-execute-result";
 
 describe("read attachments", () => {
   let baseDir: string;
-
-  function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
-    return (
-      !!value &&
-      typeof value === "object" &&
-      Symbol.asyncIterator in value &&
-      typeof (value as any)[Symbol.asyncIterator] === "function"
-    );
-  }
-
-  async function resolveExecuteResult<T>(value: T | PromiseLike<T> | AsyncIterable<T>): Promise<T> {
-    if (isAsyncIterable(value)) {
-      let last: T | undefined;
-      for await (const chunk of value) last = chunk;
-      if (last === undefined) {
-        throw new Error("AsyncIterable tool execute produced no values");
-      }
-      return last;
-    }
-    return await value;
-  }
 
   function isAttachmentResult(output: unknown): output is { success: true; kind: "attachment" } {
     return (

@@ -4,30 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { localApplyPatchTool } from "../src/apply-patch/local-apply-patch-tool";
-
-function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
-  return (
-    !!value &&
-    typeof value === "object" &&
-    Symbol.asyncIterator in value &&
-    typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === "function"
-  );
-}
-
-async function resolveExecuteResult<T>(value: T | PromiseLike<T> | AsyncIterable<T>): Promise<T> {
-  if (isAsyncIterable(value)) {
-    let last: T | undefined;
-    for await (const chunk of value) {
-      last = chunk;
-    }
-    if (last === undefined) {
-      throw new Error("AsyncIterable tool execute produced no values");
-    }
-    return last;
-  }
-
-  return await value;
-}
+import { resolveExecuteResult } from "./resolve-execute-result";
 
 describe("apply_patch remote denylist", () => {
   it("rejects patching ~/.ssh when remote cwd is ~", async () => {

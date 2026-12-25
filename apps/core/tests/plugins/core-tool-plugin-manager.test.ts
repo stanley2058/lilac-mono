@@ -40,6 +40,7 @@ import {
 } from "@stanley2058/lilac-surface-github/github-user-token";
 import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
+import { resolveExecuteResult } from "../../../../packages/execution/tests/resolve-execute-result";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 function createCoreToolPluginManager(
@@ -70,27 +71,6 @@ const TEST_SURFACE_REGISTRY = SurfaceRuntimeRegistry.create([
 if (TEST_SURFACE_REGISTRY.status === "error") throw TEST_SURFACE_REGISTRY.error;
 const TEST_SURFACE_ADAPTER_RESOLVER = TEST_SURFACE_REGISTRY.value.adapterResolver();
 const TEST_RESOURCE_ACCESS = {} as ResourceAccess;
-
-function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
-  return (
-    !!value &&
-    typeof value === "object" &&
-    Symbol.asyncIterator in value &&
-    typeof (value as Record<PropertyKey, unknown>)[Symbol.asyncIterator] === "function"
-  );
-}
-
-async function resolveExecuteResult<T>(value: T | PromiseLike<T> | AsyncIterable<T>): Promise<T> {
-  if (isAsyncIterable(value)) {
-    let last: T | undefined;
-    for await (const chunk of value) last = chunk;
-    if (last === undefined) {
-      throw new Error("AsyncIterable tool execute produced no values");
-    }
-    return last;
-  }
-  return await value;
-}
 
 function getExecutableTool(
   tools: Record<string, unknown>,
