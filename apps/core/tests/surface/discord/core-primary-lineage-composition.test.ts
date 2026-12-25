@@ -506,6 +506,17 @@ describe("Core primary lineage composition", () => {
     expect(fetches).toBe(0);
     expect(JSON.stringify(first?.messages)).toContain("resource://r1_");
     expect(JSON.stringify(first?.messages)).not.toContain("owned text");
+    const projection = resultValue(
+      store.getCoreSurfaceProjection({
+        requestClient: "discord",
+        surfaceId: "discord:channel",
+        sessionId: "channel",
+        messageId: "m1",
+        projectionFormatVersion: 1,
+      }),
+    );
+    expect(projection?.ownedBlobs).toEqual([]);
+    expect(JSON.stringify(projection?.canonicalMessages)).toContain("resource://r1_");
 
     message.text = "edited text";
     message.userId = "edited-user";
@@ -610,69 +621,6 @@ describe("Core primary lineage composition", () => {
     });
 
     expect(composed?.corePrimaryLineage.state).toBe("complete");
-    store.close();
-  });
-
-  it("reuses an admitted origin-backed resource without a cache blob", async () => {
-    const { store } = await createStore();
-    const blobStore = await getTestBlobStore();
-    const resourceService = new CoreResourceService({
-      store,
-      blobStore,
-      originAdapters: new ResourceOriginAdapterRegistry([]),
-    });
-    const message = surfaceMessage({
-      id: "m1",
-      text: "image",
-      ts: 1,
-      raw: {
-        reference: {},
-        discord: {
-          attachments: [
-            {
-              url: "https://cdn.discordapp.com/attachments/1/image.png",
-              filename: "image.png",
-              mimeType: "image/png",
-            },
-          ],
-        },
-      },
-    });
-    const adapter = new MutableAdapter([message]);
-    // @ts-expect-error test fetch stub
-    globalThis.fetch = async () => new Response(new Uint8Array([1, 2, 3]));
-    await composeSingleMessageWithLineage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: message.ref,
-      transcriptStore: store,
-      blobStore,
-      resourceRegistry: resourceService,
-    });
-    const projection = resultValue(
-      store.getCoreSurfaceProjection({
-        requestClient: "discord",
-        surfaceId: "discord:channel",
-        sessionId: "channel",
-        messageId: "m1",
-        projectionFormatVersion: 1,
-      }),
-    );
-    expect(projection?.ownedBlobs).toEqual([]);
-    expect(JSON.stringify(projection?.canonicalMessages)).toContain("resource://r1_");
-
-    const second = await composeSingleMessageWithLineage(adapter, {
-      platform: "discord",
-      botUserId: "bot",
-      botName: "lilac",
-      msgRef: message.ref,
-      transcriptStore: store,
-      blobStore,
-      resourceRegistry: resourceService,
-    });
-    expect(JSON.stringify(second?.messages)).toContain("resource://r1_");
-    await resourceService.close();
     store.close();
   });
 
