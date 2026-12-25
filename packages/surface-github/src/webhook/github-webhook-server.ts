@@ -37,7 +37,10 @@ import {
 } from "../github-state";
 import { isMarkedGithubAgentComment, markGithubAgentComment } from "../github-comment-marker";
 import { parseGithubWorkflowActionReply } from "../github-actions";
-import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
+import {
+  acceptPendingPublication,
+  adaptEventPublishResultToHost,
+} from "@stanley2058/lilac-event-bus/event-bus-result";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import type { RequestDeliveryStoreError } from "@stanley2058/lilac-request-delivery/types";
 
@@ -1024,28 +1027,30 @@ async function onIssueCommentCreated(input: {
     });
 
     const publication = adaptEventPublishResultToHost(
-      await input.bus.publish(
-        lilacEventTypes.CmdRequestMessage,
-        {
-          requestDeliveryId: githubDeliveryId(input.deliveryId, "prompt"),
-          queue: "prompt",
-          messages,
-          raw: {
-            ...projectGithubAuthenticatedActor(typeof author === "string" ? author : undefined),
-            github: {
-              repoFullName: input.repoFullName,
-              issueNumber,
-              trigger: { kind: "comment", commentId },
+      acceptPendingPublication(
+        await input.bus.publish(
+          lilacEventTypes.CmdRequestMessage,
+          {
+            requestDeliveryId: githubDeliveryId(input.deliveryId, "prompt"),
+            queue: "prompt",
+            messages,
+            raw: {
+              ...projectGithubAuthenticatedActor(typeof author === "string" ? author : undefined),
+              github: {
+                repoFullName: input.repoFullName,
+                issueNumber,
+                trigger: { kind: "comment", commentId },
+              },
             },
           },
-        },
-        {
-          headers: {
-            request_id: requestId,
-            session_id: sessionId,
-            request_client: "github",
+          {
+            headers: {
+              request_id: requestId,
+              session_id: sessionId,
+              request_client: "github",
+            },
           },
-        },
+        ),
       ),
     );
 
@@ -1177,32 +1182,34 @@ async function onReviewRequested(input: {
       });
 
       const publication = adaptEventPublishResultToHost(
-        await input.bus.publish(
-          lilacEventTypes.CmdRequestMessage,
-          {
-            requestDeliveryId: githubDeliveryId(input.deliveryId, "prompt"),
-            queue: "prompt",
-            messages,
-            raw: {
-              ...projectGithubAuthenticatedActor(
-                typeof senderLogin === "string" ? senderLogin : undefined,
-              ),
-              github: {
-                repoFullName: input.repoFullName,
-                prNumber,
-                headSha,
-                trigger: { kind: "issue", issueNumber: prNumber },
-                mode: "review",
+        acceptPendingPublication(
+          await input.bus.publish(
+            lilacEventTypes.CmdRequestMessage,
+            {
+              requestDeliveryId: githubDeliveryId(input.deliveryId, "prompt"),
+              queue: "prompt",
+              messages,
+              raw: {
+                ...projectGithubAuthenticatedActor(
+                  typeof senderLogin === "string" ? senderLogin : undefined,
+                ),
+                github: {
+                  repoFullName: input.repoFullName,
+                  prNumber,
+                  headSha,
+                  trigger: { kind: "issue", issueNumber: prNumber },
+                  mode: "review",
+                },
               },
             },
-          },
-          {
-            headers: {
-              request_id: requestId,
-              session_id: sessionId,
-              request_client: "github",
+            {
+              headers: {
+                request_id: requestId,
+                session_id: sessionId,
+                request_client: "github",
+              },
             },
-          },
+          ),
         ),
       );
 
@@ -1229,27 +1236,29 @@ async function publishGithubReviewInterrupt(input: {
   requestDeliveryId: string;
 }): Promise<void> {
   adaptEventPublishResultToHost(
-    await input.bus.publish(
-      lilacEventTypes.CmdRequestMessage,
-      {
-        requestDeliveryId: input.requestDeliveryId,
-        queue: "interrupt",
-        messages: [
-          {
-            role: "user",
-            content:
-              "Branch updated (new commits pushed). Cancel the current review immediately and stop producing output.",
-          },
-        ],
-        raw: { cancel: true, requiresActive: true },
-      },
-      {
-        headers: {
-          request_id: input.requestId,
-          session_id: input.sessionId,
-          request_client: "github",
+    acceptPendingPublication(
+      await input.bus.publish(
+        lilacEventTypes.CmdRequestMessage,
+        {
+          requestDeliveryId: input.requestDeliveryId,
+          queue: "interrupt",
+          messages: [
+            {
+              role: "user",
+              content:
+                "Branch updated (new commits pushed). Cancel the current review immediately and stop producing output.",
+            },
+          ],
+          raw: { cancel: true, requiresActive: true },
         },
-      },
+        {
+          headers: {
+            request_id: input.requestId,
+            session_id: input.sessionId,
+            request_client: "github",
+          },
+        },
+      ),
     ),
   );
 }
@@ -1357,31 +1366,33 @@ async function onPullRequestSynchronize(input: {
       });
 
       const publication = adaptEventPublishResultToHost(
-        await input.bus.publish(
-          lilacEventTypes.CmdRequestMessage,
-          {
-            requestDeliveryId: githubDeliveryId(input.deliveryId, "prompt"),
-            queue: "prompt",
-            messages,
-            raw: {
-              ...projectGithubAuthenticatedActor(meta.actorLogin),
-              github: {
-                repoFullName: input.repoFullName,
-                prNumber,
-                headSha,
-                trigger: { kind: "issue", issueNumber: prNumber },
-                mode: "review",
-                restartedFrom: meta.requestId,
+        acceptPendingPublication(
+          await input.bus.publish(
+            lilacEventTypes.CmdRequestMessage,
+            {
+              requestDeliveryId: githubDeliveryId(input.deliveryId, "prompt"),
+              queue: "prompt",
+              messages,
+              raw: {
+                ...projectGithubAuthenticatedActor(meta.actorLogin),
+                github: {
+                  repoFullName: input.repoFullName,
+                  prNumber,
+                  headSha,
+                  trigger: { kind: "issue", issueNumber: prNumber },
+                  mode: "review",
+                  restartedFrom: meta.requestId,
+                },
               },
             },
-          },
-          {
-            headers: {
-              request_id: requestId,
-              session_id: sessionId,
-              request_client: "github",
+            {
+              headers: {
+                request_id: requestId,
+                session_id: sessionId,
+                request_client: "github",
+              },
             },
-          },
+          ),
         ),
       );
 

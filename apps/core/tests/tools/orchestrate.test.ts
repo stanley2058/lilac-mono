@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { asSchema } from "ai";
 import { Result } from "better-result";
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
-import type { LilacBus } from "@stanley2058/lilac-event-bus";
+import { EventPublishTransportFailed, type LilacBus } from "@stanley2058/lilac-event-bus";
 
 import { corePreparedRequestEnvelopeSchema } from "@stanley2058/lilac-request-delivery/core-integration";
 import { SurfaceUnavailable } from "@stanley2058/lilac-surface-contracts/adapter";
@@ -117,6 +117,28 @@ describe("orchestrate tool", () => {
         data: published[0]!.data,
       }).success,
     ).toBe(true);
+  });
+
+  it("reports a steer as sent when Core publishes it later", async () => {
+    const child = seedRun({ id: "steer", subagent: { parentSessionId: PARENT_SESSION } });
+    const failed = (pending?: true) =>
+      ({
+        publish: async () =>
+          Result.err(
+            new EventPublishTransportFailed({
+              cause: new Error("Synthetic outage"),
+              eventType: "cmd.request.message",
+              topic: "cmd.request",
+              message: "Synthetic outage",
+              ...(pending ? { pending } : {}),
+            }),
+          ),
+      }) as unknown as LilacBus;
+    const send = { action: "send", ref: child.runId, message: "Focus on auth" };
+    expect(await call(build({ bus: failed(true) }), send)).toMatchObject({
+      disposition: "steered",
+    });
+    await expect(call(build({ bus: failed() }), send)).rejects.toThrow("Synthetic outage");
   });
 
   it("delivers steering and cancellation through the real durable Redis bus", async () => {

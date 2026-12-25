@@ -3,6 +3,7 @@ import { type LilacMessageForTopic } from "@stanley2058/lilac-event-bus";
 import { createLogger } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 import { z } from "zod";
+import { RequestDeliverySqliteFailure } from "@stanley2058/lilac-request-delivery/types";
 import {
   createRealCoreBusFixture,
   requireBusOk,
@@ -253,8 +254,14 @@ describe("GitHub webhook real bus contracts", () => {
 
   it("cleans failed mention state and delivers a retry through the same prepared identity", async () => {
     const f = await fixture();
-    const publish = spyOn(f.core.raw, "publishClaimedRequest").mockRejectedValueOnce(
-      new Error("Synthetic transport interruption"),
+    const prepare = spyOn(f.core.coordinator, "prepareAndPublish").mockResolvedValueOnce(
+      Result.err(
+        new RequestDeliverySqliteFailure({
+          operation: "prepare",
+          code: "SQLITE_FULL",
+          message: "Synthetic storage failure",
+        }),
+      ),
     );
     const result = await superviseGithubWebhookHandler({
       reportFatalError: (error) => {
@@ -262,7 +269,7 @@ describe("GitHub webhook real bus contracts", () => {
       },
       run: () => f.run("issue_comment", f.comment, "retry-mention"),
     });
-    publish.mockRestore();
+    prepare.mockRestore();
     expect(result.isErr()).toBe(true);
     expect(await f.publishedCount()).toBe(0);
     expect(f.deleted).toEqual([43]);
@@ -273,58 +280,111 @@ describe("GitHub webhook real bus contracts", () => {
     expect(await f.publishedCount()).toBe(1);
   });
 
+  it("keeps the state of a mention that Core publishes later", async () => {
+    const f = await fixture();
+    const publish = spyOn(f.core.raw, "publishClaimedRequest").mockRejectedValueOnce(
+      new Error("Synthetic transport interruption"),
+    );
+    const { requestId } = await f.run("issue_comment", f.comment, "pending-mention");
+    publish.mockRestore();
+    expect(await f.publishedCount()).toBe(0);
+    expect(f.deleted).toEqual([]);
+    expect(getGithubLatestRequestForSession(f.session)).toBe(requestId!);
+    expect(getGithubAck(requestId!)?.reactionId).toBe(43);
+    requireBusOk(await f.core.coordinator.recoverPreparedPublications(f.core.publisher));
+    await f.waitReceived(1);
+    expect(f.received[0]!.headers?.request_id).toBe(requestId!);
+  });
+
+  async function replaceReview(f: Awaited<ReturnType<typeof fixture>>) {
+    const original = await f.run("pull_request", f.review, "review");
+    f.changeHead();
+    const sync = {
+      ...f.review,
+      action: "synchronize",
+      pull_request: { number: 1, head: { sha: "head-2" } },
+    };
+    return { original, synchronize: () => f.run("pull_request", sync, "synchronize") };
+  }
+
+  function expectOneCancellation(
+    f: Awaited<ReturnType<typeof fixture>>,
+    originalId: string | undefined,
+    replacementId: string,
+  ) {
+    expect(f.received.map((message) => message.data.queue)).toEqual([
+      "prompt",
+      "prompt",
+      "interrupt",
+    ]);
+    expect(f.received[2]!.headers?.request_id).toBe(originalId!);
+    expect(getGithubLatestRequestForSession(f.session)).toBe(replacementId);
+    expect(getGithubAck(replacementId)?.reactionId).toBe(42);
+  }
+
+  it("sends the cancellation of a replaced review again when it could not be stored", async () => {
+    const f = await fixture();
+    const { original, synchronize } = await replaceReview(f);
+    const prepareAndPublish = f.core.coordinator.prepareAndPublish.bind(f.core.coordinator);
+    const prepare = spyOn(f.core.coordinator, "prepareAndPublish").mockImplementation(
+      async (...args) =>
+        args[0].requestId === original.requestId
+          ? Result.err(
+              new RequestDeliverySqliteFailure({
+                operation: "prepare",
+                code: "SQLITE_FULL",
+                message: "Synthetic storage failure",
+              }),
+            )
+          : prepareAndPublish(...args),
+    );
+    const failed = await superviseGithubWebhookHandler({
+      reportFatalError: (error) => {
+        throw error;
+      },
+      run: synchronize,
+    });
+    prepare.mockRestore();
+    expect(failed.isErr()).toBe(true);
+    expect(await f.publishedCount()).toBe(2);
+    const replacementId = getGithubLatestRequestForSession(f.session)!;
+    cleanups.push(async () => clearGithubRequest(replacementId));
+    expect(getGithubRequestMeta(replacementId)?.pr?.pendingInterrupt).toBeDefined();
+    await synchronize();
+    await f.waitReceived(3);
+    expectOneCancellation(f, original.requestId, replacementId);
+    await synchronize();
+    expect(await f.publishedCount()).toBe(3);
+  });
+
   for (const failureStage of ["before-write", "after-write"] as const) {
-    it(`retries replacement cancellation after ${failureStage} failure without duplicate publication`, async () => {
+    it(`leaves a replacement cancellation to Core after a ${failureStage} failure without duplicate publication`, async () => {
       const f = await fixture();
-      const original = await f.run("pull_request", f.review, "review");
-      f.changeHead();
-      const sync = {
-        ...f.review,
-        action: "synchronize",
-        pull_request: { number: 1, head: { sha: "head-2" } },
-      };
+      const { original, synchronize } = await replaceReview(f);
+      const interrupts: string[] = [];
       const originalPublish = f.core.raw.publishClaimedRequest.bind(f.core.raw);
       const publish = spyOn(f.core.raw, "publishClaimedRequest").mockImplementation(
         async (...args) => {
           if (args[1].headers?.request_id !== original.requestId) return originalPublish(...args);
+          interrupts.push(args[2].requestDeliveryId);
           if (failureStage === "after-write") await originalPublish(...args);
           throw new Error("Synthetic interrupt failure");
         },
       );
-      const failed = await superviseGithubWebhookHandler({
-        reportFatalError: (error) => {
-          throw error;
-        },
-        run: () => f.run("pull_request", sync, "synchronize"),
-      });
+      const replacementId = (await synchronize()).requestId!;
       publish.mockRestore();
-      expect(failed.isErr()).toBe(true);
+      expect(replacementId).not.toBe(original.requestId!);
+      expect(getGithubRequestMeta(replacementId)?.pr?.pendingInterrupt).toBeUndefined();
       expect(await f.publishedCount()).toBe(failureStage === "before-write" ? 2 : 3);
-      const replacementId = getGithubLatestRequestForSession(f.session)!;
-      cleanups.push(async () => clearGithubRequest(replacementId));
-      expect(replacementId).not.toBe(original.requestId);
-      if (failureStage === "after-write") {
-        const pending = getGithubRequestMeta(replacementId)!.pr!.pendingInterrupt!;
-        // Model expiry of the interrupted producer's lease without waiting 30 seconds.
-        expect(
-          await f.core.redis.pexpire(
-            `${f.core.keyPrefix}:v2:request-publication-claim:${pending.requestDeliveryId}`,
-            0,
-          ),
-        ).toBe(1);
-      }
-      await f.run("pull_request", sync, "synchronize");
+      // Model expiry of the interrupted producer's lease without waiting 30 seconds.
+      await f.core.redis.pexpire(
+        `${f.core.keyPrefix}:v2:request-publication-claim:${interrupts[0]}`,
+        0,
+      );
+      requireBusOk(await f.core.coordinator.recoverPreparedPublications(f.core.publisher));
       await f.waitReceived(3);
-      expect(f.received.map((message) => message.data.queue)).toEqual([
-        "prompt",
-        "prompt",
-        "interrupt",
-      ]);
-      expect(await f.publishedCount()).toBe(3);
-      expect(f.received[2]!.headers?.request_id).toBe(original.requestId);
-      expect(getGithubLatestRequestForSession(f.session)).toBe(replacementId);
-      expect(getGithubAck(replacementId)?.reactionId).toBe(42);
-      await f.run("pull_request", sync, "synchronize");
+      expectOneCancellation(f, original.requestId, replacementId);
+      await synchronize();
       expect(await f.publishedCount()).toBe(3);
     });
   }

@@ -1,3 +1,4 @@
+import { acceptPendingPublication } from "@stanley2058/lilac-event-bus/event-bus-result";
 import { tool } from "ai";
 import { z } from "zod";
 import { lilacEventTypes, type LilacBus } from "@stanley2058/lilac-event-bus";
@@ -240,7 +241,7 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
               },
             },
           )
-          .then((published) => published.mapError(storeFailure)),
+          .then((published) => acceptPendingPublication(published).mapError(storeFailure)),
       );
       return Result.ok({
         kind: "subagent" as const,

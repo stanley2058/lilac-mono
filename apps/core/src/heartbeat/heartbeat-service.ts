@@ -27,7 +27,10 @@ import {
   resolveHeartbeatModelOverride,
 } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
-import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
+import {
+  acceptPendingPublication,
+  adaptEventPublishResultToHost,
+} from "@stanley2058/lilac-event-bus/event-bus-result";
 import { computeNextCronAtMs } from "@stanley2058/lilac-workflow/cron";
 
 type TimerHandle = ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>;
@@ -324,13 +327,15 @@ export async function startHeartbeatServiceResult(params: {
     let published = false;
     await (async () => {
       adaptEventPublishResultToHost(
-        await params.bus.publish(lilacEventTypes.CmdRequestMessage, data, {
-          headers: {
-            request_id: requestId,
-            session_id: HEARTBEAT_SESSION_ID,
-            request_client: "unknown",
-          },
-        }),
+        acceptPendingPublication(
+          await params.bus.publish(lilacEventTypes.CmdRequestMessage, data, {
+            headers: {
+              request_id: requestId,
+              session_id: HEARTBEAT_SESSION_ID,
+              request_client: "unknown",
+            },
+          }),
+        ),
       );
       published = true;
     })().finally(() => {
