@@ -552,16 +552,10 @@ export class DurableWorkflowStore {
     DurableWorkflowReadError | DurableWorkflowInvariantViolation
   > {
     return runWorkflowTransaction(this.db, "complete-workflow-artifact-publication", () => {
-      const publication = this.getWorkflowArtifactPublication(reference.blobRef.objectId).match<
-        | { readonly kind: "publication"; readonly reference: WorkflowArtifactReference | null }
-        | { readonly kind: "error"; readonly error: DurableWorkflowReadError }
-      >({
-        ok: (value) => ({ kind: "publication", reference: value }),
-        err: (error) => ({ kind: "error", error }),
-      });
-      if (publication.kind === "error") return Result.err(publication.error);
+      const publication = this.getWorkflowArtifactPublication(reference.blobRef.objectId);
+      if (publication.isErr()) return Result.err(publication.error);
       const expected = encodeWorkflowArtifactReference(reference);
-      if (publication.reference === null) {
+      if (publication.value === null) {
         return this.getWorkflowArtifact(reference.artifactId).andThen((canonical) => {
           if (canonical !== null && encodeWorkflowArtifactReference(canonical) === expected) {
             return Result.ok(canonical);
@@ -573,30 +567,21 @@ export class DurableWorkflowStore {
           );
         });
       }
-      if (encodeWorkflowArtifactReference(publication.reference) !== expected) {
+      if (encodeWorkflowArtifactReference(publication.value) !== expected) {
         return Result.err(
           new DurableWorkflowInvariantViolation({
             message: `Workflow artifact publication identity conflict: ${reference.blobRef.objectId}`,
           }),
         );
       }
-      const registered = this.registerWorkflowArtifact(reference, createdAt).match<
-        | { readonly kind: "registered"; readonly reference: WorkflowArtifactReference }
-        | {
-            readonly kind: "error";
-            readonly error: DurableWorkflowReadError | DurableWorkflowInvariantViolation;
-          }
-      >({
-        ok: (value) => ({ kind: "registered", reference: value }),
-        err: (error) => ({ kind: "error", error }),
-      });
-      if (registered.kind === "error") return Result.err(registered.error);
-      if (encodeWorkflowArtifactReference(registered.reference) === expected) {
+      const registered = this.registerWorkflowArtifact(reference, createdAt);
+      if (registered.isErr()) return Result.err(registered.error);
+      if (encodeWorkflowArtifactReference(registered.value) === expected) {
         this.db.run("DELETE FROM workflow_artifact_publications WHERE object_id = ?", [
           reference.blobRef.objectId,
         ]);
       }
-      return Result.ok(registered.reference);
+      return Result.ok(registered.value);
     });
   }
 
@@ -607,17 +592,11 @@ export class DurableWorkflowStore {
       this.db,
       "remove-workflow-artifact-publication",
       (): ResultType<void, DurableWorkflowReadError | DurableWorkflowInvariantViolation> => {
-        const publication = this.getWorkflowArtifactPublication(reference.blobRef.objectId).match<
-          | { readonly kind: "publication"; readonly reference: WorkflowArtifactReference | null }
-          | { readonly kind: "error"; readonly error: DurableWorkflowReadError }
-        >({
-          ok: (value) => ({ kind: "publication", reference: value }),
-          err: (error) => ({ kind: "error", error }),
-        });
-        if (publication.kind === "error") return Result.err(publication.error);
-        if (publication.reference === null) return Result.ok(undefined);
+        const publication = this.getWorkflowArtifactPublication(reference.blobRef.objectId);
+        if (publication.isErr()) return Result.err(publication.error);
+        if (publication.value === null) return Result.ok(undefined);
         if (
-          encodeWorkflowArtifactReference(publication.reference) !==
+          encodeWorkflowArtifactReference(publication.value) !==
           encodeWorkflowArtifactReference(reference)
         ) {
           return Result.err(

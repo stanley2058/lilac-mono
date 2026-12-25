@@ -506,22 +506,18 @@ export function recoverAgentRunCheckpointBlobReferences<
         ]
       : [],
   );
-  const reconciliationError = input
-    .reconcile({ checkpoints })
-    .match({ ok: () => null, err: (error) => error });
-  if (!reconciliationError) return { kind: "retained" };
+  const reconciled = input.reconcile({ checkpoints });
+  if (reconciled.isErr()) {
+    const reconciliationError = reconciled.error;
+    const reset = input.resetAll();
+    if (reset.isErr()) return { kind: "disabled", reconciliationError, resetError: reset.error };
 
-  const resetError = input.resetAll().match({ ok: () => null, err: (error) => error });
-  if (resetError) return { kind: "disabled", reconciliationError, resetError };
-
-  const cleanupError = input
-    .reconcile({ checkpoints: [] })
-    .match({ ok: () => undefined, err: (error) => error });
-  return {
-    kind: "reset",
-    reconciliationError,
-    ...(cleanupError ? { cleanupError } : {}),
-  };
+    const cleanupError = input
+      .reconcile({ checkpoints: [] })
+      .match({ ok: () => undefined, err: (error) => error });
+    return { kind: "reset", reconciliationError, ...(cleanupError ? { cleanupError } : {}) };
+  }
+  return { kind: "retained" };
 }
 
 export type AgentRunAcceptedRecoveryDecision =

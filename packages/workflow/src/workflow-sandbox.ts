@@ -253,14 +253,12 @@ export function startWorkflowSandbox(input: {
       try: () => respondToHostCall(message),
       catch: captureError,
     });
-    const failure = responded
-      .mapError(({ cause }) => cause)
-      .andThen((response) => response)
-      .match({ ok: () => null, err: (error) => error });
-    if (!failure) return;
-    firstHostDefect ??= failure;
-    if (Panic.is(failure)) hostPanic ??= failure;
-    await terminate(failure);
+    const captured = responded.mapError(({ cause }) => cause).andThen((response) => response);
+    if (captured.isErr()) {
+      firstHostDefect ??= captured.error;
+      if (Panic.is(captured.error)) hostPanic ??= captured.error;
+      await terminate(captured.error);
+    }
   };
 
   const executionResult = (async (): Promise<ResultType<JsonValue, WorkflowSandboxFailed>> => {

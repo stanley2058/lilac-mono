@@ -200,7 +200,7 @@ export class NativeResourceService {
       mediaType: input.mediaType,
       size: input.bytes.byteLength,
     });
-    const upload = reservation.match({ ok: (value) => value, err: () => null });
+    const upload = reservation.unwrapOr(null);
     if (!upload) return reservation;
     const bytes = input.bytes;
     return this.upload(
@@ -228,9 +228,7 @@ export class NativeResourceService {
     if (this.#stopped) return Result.err(nativeFailure("stale", "Uploads are shutting down"));
     if (this.#active.has(uploadId))
       return Result.err(nativeFailure("conflict", "This file is already uploading"));
-    const existing = this.dependencies.native
-      .getUpload(uploadId)
-      .match({ ok: (value) => value, err: () => null });
+    const existing = this.dependencies.native.getUpload(uploadId).unwrapOr(null);
     if (existing?.state === "ready") {
       if (existing.ownerId !== actorId)
         return Result.err(nativeFailure("forbidden", "Only the uploader can complete this file"));
@@ -239,7 +237,7 @@ export class NativeResourceService {
         .map(() => existing);
     }
     const claim = this.dependencies.native.claimUpload(actorId, uploadId);
-    const claimed = claim.match({ ok: (value) => value, err: () => null });
+    const claimed = claim.unwrapOr(null);
     if (claimed === null) return claim;
     const controller = new AbortController();
     const combinedSignal = signal
@@ -259,27 +257,32 @@ export class NativeResourceService {
     signal: AbortSignal,
   ): Promise<NativeResult<NativeUploadRecord>> {
     const operation = await this.#uploadClaimed(actorId, claimed, source, signal);
-    const uploadFailure = operation.match({ ok: () => null, err: (error) => error });
-    if (uploadFailure === null) return operation;
+    if (operation.isErr()) return Result.err(this.#settleFailedUpload(claimed, operation.error));
+    return operation;
+  }
+
+  #settleFailedUpload(
+    claimed: NativeUploadRecord,
+    uploadFailure: NativeResourceStateError,
+  ): NativeResourceError {
     const settlement = this.dependencies.native.settleUpload(claimed.id, {
       attempt: claimed.attempt,
       historyGeneration: claimed.historyGeneration,
       state: "failed",
     });
-    const settlementFailure = settlement.match({ ok: () => null, err: (error) => error });
-    if (settlementFailure === null) return operation;
-    if (
-      settlementFailure._tag === "NativeStoreFailure" &&
-      (settlementFailure.code === "stale" || settlementFailure.code === "not-found")
-    )
-      return operation;
-    return Result.err(
-      new NativeUploadSettlementFailed({
+    if (settlement.isErr()) {
+      if (
+        settlement.error._tag === "NativeStoreFailure" &&
+        (settlement.error.code === "stale" || settlement.error.code === "not-found")
+      )
+        return uploadFailure;
+      return new NativeUploadSettlementFailed({
         uploadFailure,
-        settlementFailure,
+        settlementFailure: settlement.error,
         message: "Upload failed and its failure state could not be persisted",
-      }),
-    );
+      });
+    }
+    return uploadFailure;
   }
 
   async stop(): Promise<NativeResult<void>> {
@@ -476,8 +479,7 @@ export class NativeResourceService {
     maxBytes = RESOURCE_MAX_BYTES,
   ): Promise<NativeResult<VerifiedResourceRead>> {
     const authorization = this.authorize(actorId, uri);
-    const error = authorization.match({ ok: () => null, err: (failure) => failure });
-    if (error) return Result.err(error);
+    if (authorization.isErr()) return Result.err(authorization.error);
     return (
       await this.dependencies.access.open(uri, {
         maxBytes,
@@ -516,14 +518,12 @@ export class NativeResourceService {
       },
       open: async (uri: string, options: ResourceOpenOptions) => {
         const authorization = verify(uri);
-        const error = authorization.match({ ok: () => null, err: (failure) => failure });
-        if (error) return Result.err(error);
+        if (authorization.isErr()) return Result.err(authorization.error);
         return this.dependencies.access.open(uri, options);
       },
       materialize: async (uri: string, options: ResourceMaterializeOptions) => {
         const authorization = verify(uri);
-        const error = authorization.match({ ok: () => null, err: (failure) => failure });
-        if (error) return Result.err(error);
+        if (authorization.isErr()) return Result.err(authorization.error);
         return this.dependencies.access.materialize(uri, options);
       },
     };
@@ -689,8 +689,7 @@ export class NativeResourceService {
         const changed = yield* update(actorId, { avatar: { blob, mediaType } });
         return Result.ok({ previous, changed });
       }, this);
-      const failure = persisted.match({ ok: () => null, err: (error) => error });
-      if (failure) {
+      if (persisted.isErr()) {
         yield* Result.await(
           this.dependencies.blobs
             .delete(blob)
@@ -698,7 +697,7 @@ export class NativeResourceService {
               value.mapError(() => nativeFailure("sqlite", "Unused avatar could not be removed")),
             ),
         );
-        return Result.err(failure);
+        return Result.err(persisted.error);
       }
       const { previous, changed } = yield* persisted;
       if (previous.avatar)
@@ -1017,8 +1016,8 @@ export class NativeResourceService {
           if (end > start) controller.enqueue(chunk.subarray(start, end));
         },
         async flush(controller) {
-          const failure = (await read.completion).match({ ok: () => null, err: (error) => error });
-          if (failure)
+          const captured = await read.completion;
+          if (captured.isErr())
             signalNativeResourceStreamFailure(
               controller,
               nativeFailure("invalid", "File integrity verification failed"),

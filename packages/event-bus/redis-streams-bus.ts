@@ -134,7 +134,7 @@ function isClosedRedisConnectionFailure(failure: RedisStreamsFailure): boolean {
   return Result.try({
     try: () => error.name === "Error" && error.message === "Connection is closed.",
     catch: () => false,
-  }).match({ ok: (closed) => closed, err: () => false });
+  }).unwrapOr(false);
 }
 
 const XADD_WITH_EXPIRY_SCRIPT = `

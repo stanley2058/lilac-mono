@@ -36,27 +36,21 @@ let pending: Promise<ResultType<InstallationToken, GithubAppTokenError>> | null 
 async function captureGithubAppAuth<T>(
   run: () => Promise<T>,
 ): Promise<ResultType<T, GithubAppTokenMintFailed>> {
-  const captured = (
-    await Result.tryPromise({
-      try: run,
-      catch: captureError,
-    })
-  ).match<
-    | { readonly kind: "success"; readonly value: T }
-    | { readonly kind: "failure"; readonly failure: Error }
-  >({
-    ok: (value) => ({ kind: "success", value }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
+  const captured = await Result.tryPromise({
+    try: run,
+    catch: captureError,
   });
-  if (captured.kind === "success") return Result.ok(captured.value);
-  const cause = captured.failure;
-  if (Panic.is(cause)) throw cause;
-  return Result.err(
-    new GithubAppTokenMintFailed({
-      cause,
-      message: "Failed to mint GitHub App installation token",
-    }),
-  );
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (Panic.is(cause)) throw cause;
+    return Result.err(
+      new GithubAppTokenMintFailed({
+        cause,
+        message: "Failed to mint GitHub App installation token",
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 const githubInstallationTokenSchema = z.object({ token: z.string(), expires_at: z.string() });

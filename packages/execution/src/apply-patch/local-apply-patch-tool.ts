@@ -91,10 +91,7 @@ async function executeApplyPatchResult(params: {
   const cwd = params.input.cwd ?? params.defaultCwd;
   const cwdTarget = parseSshCwdTarget(cwd);
   const parsed = parsePatchResult(params.input.patchText);
-  const hunks = parsed.match({
-    ok: (value) => value,
-    err: () => null,
-  });
+  const hunks = parsed.unwrapOr(null);
   if (!hunks) return parsed.map(() => ({ output: "", hunkCount: 0 }));
 
   if (cwdTarget.kind === "ssh") {

@@ -111,10 +111,7 @@ export function getServerToolCapabilitySnapshot(
 }
 
 export function isPluginPanic(value: unknown): value is Panic {
-  return Result.try({ try: () => Panic.is(value), catch: () => undefined }).match({
-    ok: (isValuePanic) => isValuePanic,
-    err: () => false,
-  });
+  return Result.try({ try: () => Panic.is(value), catch: () => undefined }).unwrapOr(false);
 }
 
 export function isFunctionCapability(value: unknown): value is PluginFunctionCapability {
@@ -392,7 +389,7 @@ function redactAndBoundPluginExceptionMessage(value: string): string {
 
 export function opaquePluginExceptionMessage(cause: unknown): string {
   const tagged = Result.try({ try: () => TaggedError.is(cause), catch: () => undefined });
-  const isTagged = tagged.match({ ok: (value) => value, err: () => undefined });
+  const isTagged = tagged.unwrapOr(undefined);
   if (isTagged === undefined) return "Unknown plugin exception";
   if (isTagged) return "External tagged error";
 
@@ -407,13 +404,13 @@ export function opaquePluginExceptionMessage(cause: unknown): string {
     },
     catch: () => undefined,
   });
-  const projected = errorMessage.match({ ok: (value) => value, err: () => null });
+  const projected = errorMessage.unwrapOr(null);
   if (projected === null) return "Unknown plugin exception";
   if (projected !== undefined) return projected;
   return Result.try({
     try: () => redactAndBoundPluginExceptionMessage(String(cause)),
     catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => "Unknown plugin exception" });
+  }).unwrapOr("Unknown plugin exception");
 }
 
 export function safePluginExceptionCause(cause: unknown): Error {
@@ -424,7 +421,7 @@ export function safePluginExceptionCause(cause: unknown): Error {
         ? "ToolInputValidationError"
         : safeCause.name,
     catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => "Error" });
+  }).unwrapOr("Error");
   safeCause.name = name;
   return safeCause;
 }
@@ -476,15 +473,11 @@ function capturePluginInspection<T, E>(params: {
   mapException: (cause: Error) => E;
 }): ResultType<T, E> {
   const captured = Result.try({ try: params.run, catch: (cause) => ({ cause }) });
-  const outcome = captured.match<
-    { readonly result: ResultType<T, E> } | { readonly cause: unknown }
-  >({
-    ok: (result) => ({ result }),
-    err: ({ cause }) => ({ cause }),
-  });
-  if ("result" in outcome) return outcome.result;
-  if (isPluginPanic(outcome.cause)) throw outcome.cause;
-  return Result.err(params.mapException(safePluginExceptionCause(outcome.cause)));
+  if (captured.isErr()) {
+    if (isPluginPanic(captured.error.cause)) throw captured.error.cause;
+    return Result.err(params.mapException(safePluginExceptionCause(captured.error.cause)));
+  }
+  return captured.value;
 }
 
 export function decodeDynamicToolPluginModule<TRuntimeContext>(

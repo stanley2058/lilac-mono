@@ -72,7 +72,7 @@ export class NativeSearchService {
   async linkedDiscordIds(userId: string): Promise<ResultType<readonly string[], NativeAuthError>> {
     const provider = this.params.profileProvider;
     if (!provider) return Result.ok([]);
-    const user = this.params.store.getUser(userId).match({ ok: (value) => value, err: () => null });
+    const user = this.params.store.getUser(userId).unwrapOr(null);
     if (!user) return Result.ok([]);
     return linkedDiscordIds(provider, user.providerId);
   }

@@ -424,15 +424,11 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
         headers: options?.headers,
         data,
       });
-      const validationError = validated.match({
-        ok: () => undefined,
-        err: (error) => error,
-      });
-      if (validationError !== undefined) {
+      if (validated.isErr()) {
         return Result.err(
           new EventPublishContractInvalid({
             eventType: type,
-            message: `publish(${type}) failed ${validationError.stage} validation`,
+            message: `publish(${type}) failed ${validated.error.stage} validation`,
           }),
         );
       }
@@ -518,15 +514,11 @@ export function createLilacBus(raw: RawBus, options: CreateLilacBusOptions = {})
         headers: options?.headers,
         data,
       });
-      const validationError = validated.match({
-        ok: () => undefined,
-        err: (error) => error,
-      });
-      if (validationError !== undefined) {
+      if (validated.isErr()) {
         return Result.err(
           new EventPublishContractInvalid({
             eventType: type,
-            message: `publishClaimedRequest failed ${validationError.stage} validation`,
+            message: `publishClaimedRequest failed ${validated.error.stage} validation`,
           }),
         );
       }

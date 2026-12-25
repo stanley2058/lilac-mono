@@ -633,7 +633,7 @@ export class SupervisedBlobStore implements BlobStore {
         const technicalMetadata = await this.#backend.readMetadata(reservation.contentKey);
         const current = await this.#readReservation(decoded.data.objectId);
         const absent = current.map((value) => value === null || value.state === "deleted");
-        const isAbsent = absent.match({ ok: (value) => value, err: () => false });
+        const isAbsent = absent.unwrapOr(false);
         if (isAbsent)
           return Result.err(
             new BlobObjectAbsent({
@@ -1001,13 +1001,6 @@ export class SupervisedBlobStore implements BlobStore {
     if (active.reservation.stagingExpiresAt !== undefined && active.contentWritesSettled === true) {
       await this.#retireSettledCleanup(active.reservation.objectId);
     }
-    const settled = upload.match<
-      | { readonly ok: true; readonly value: BlobRefV1 }
-      | { readonly ok: false; readonly error: BlobWriteError }
-    >({
-      ok: (value) => ({ ok: true, value }),
-      err: (error) => ({ ok: false, error }),
-    });
     if (
       active.phase === "interrupted" ||
       active.phase === "deleted" ||
@@ -1020,19 +1013,12 @@ export class SupervisedBlobStore implements BlobStore {
       });
       return;
     }
-    if (settled.ok) {
-      this.#debug("blob upload completed", {
-        objectId: active.reservation.objectId,
-        byteLength: settled.value.byteLength,
-        retention: active.reservation.retention.kind,
-        durationMs: Date.now() - active.reservation.createdAt,
-      });
-    } else {
-      const failureReason = uploadFailureReason(settled.error);
+    if (upload.isErr()) {
+      const failureReason = uploadFailureReason(upload.error);
       this.#error("blob upload failed", {
         objectId: active.reservation.objectId,
-        errorClass: settled.error.name,
-        errorMessage: settled.error.message,
+        errorClass: upload.error.name,
+        errorMessage: upload.error.message,
         ...(failureReason === undefined ? {} : { failureReason }),
         ...(active.expectedByteLength === undefined
           ? {}
@@ -1042,9 +1028,16 @@ export class SupervisedBlobStore implements BlobStore {
           : { observedByteLength: active.observedByteLength }),
         durationMs: Date.now() - active.reservation.createdAt,
       });
+    } else {
+      this.#debug("blob upload completed", {
+        objectId: active.reservation.objectId,
+        byteLength: upload.value.byteLength,
+        retention: active.reservation.retention.kind,
+        durationMs: Date.now() - active.reservation.createdAt,
+      });
+      active.phase = "completed";
     }
-    active.phase = settled.ok ? "completed" : active.phase;
-    active.completion.resolve(settled.ok ? Result.ok(settled.value) : Result.err(settled.error));
+    active.completion.resolve(upload);
     this.#active.delete(active.reservation.objectId);
   }
 
@@ -1124,14 +1117,11 @@ export class SupervisedBlobStore implements BlobStore {
           serializeReservation(reservation),
           serializeReservation(interrupted),
         );
-        const applied = persisted.match<boolean>({
-          ok: (value) => value,
-          err: () => false,
-        });
+        const applied = persisted.unwrapOr(false);
         if (applied) return Result.ok(true);
       }
       return Result.ok(false);
-    }).then((result) => result.match({ ok: (value) => value, err: () => false }));
+    }).then((result) => result.unwrapOr(false));
   }
 
   async #transfer(active: ActiveUpload): Promise<ResultType<BlobRefV1, BlobWriteError>> {
@@ -1219,21 +1209,17 @@ export class SupervisedBlobStore implements BlobStore {
         errorMessage: finished.error.message,
       });
       const aborted = await sink.abort();
-      const cleanupFailure = aborted.match<BlobAdapterFailure | null>({
-        ok: () => null,
-        err: (failure) => failure,
-      });
       const recorded = await this.#recordUploadFailure(active, "write");
-      return cleanupFailure === null
-        ? recorded
-        : Result.err(
-            new BlobOperationAndCleanupFailed({
-              operation: "finish upload content",
-              primary: finished.error,
-              cleanup: cleanupFailure,
-              message: `Blob upload ${active.reservation.objectId} failed to finish and clean up temporary content`,
-            }),
-          );
+      if (aborted.isErr())
+        return Result.err(
+          new BlobOperationAndCleanupFailed({
+            operation: "finish upload content",
+            primary: finished.error,
+            cleanup: aborted.error,
+            message: `Blob upload ${active.reservation.objectId} failed to finish and clean up temporary content`,
+          }),
+        );
+      return recorded;
     }
 
     active.contentWritesSettled = true;
@@ -1305,21 +1291,17 @@ export class SupervisedBlobStore implements BlobStore {
           metadataKey(contentKey),
           temporaryKey(active.reservation.objectId, active.reservation.generation),
         ]);
-        const cleanupFailure = cleaned.match<BlobAdapterFailure | null>({
-          ok: () => null,
-          err: (failure) => failure,
-        });
         const recorded = await this.#recordUploadFailureUnlocked(active, "write");
-        return cleanupFailure === null
-          ? recorded
-          : Result.err(
-              new BlobOperationAndCleanupFailed({
-                operation: "commit upload content",
-                primary: committed.error,
-                cleanup: cleanupFailure,
-                message: `Blob upload ${active.reservation.objectId} failed to commit and clean up content`,
-              }),
-            );
+        if (cleaned.isErr())
+          return Result.err(
+            new BlobOperationAndCleanupFailed({
+              operation: "commit upload content",
+              primary: committed.error,
+              cleanup: cleaned.error,
+              message: `Blob upload ${active.reservation.objectId} failed to commit and clean up content`,
+            }),
+          );
+        return recorded;
       }
       active.contentWritesSettled = true;
       const afterCommitPhase = this.#uploadPhase(active);

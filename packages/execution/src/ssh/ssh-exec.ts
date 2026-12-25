@@ -239,8 +239,7 @@ export async function sshCallRunner(params: {
   readonly maxOutputChars: number;
 }): Promise<SshRunnerCallOutcome> {
   const configured = await requireConfiguredSshHostResult(params.host);
-  const hostError = configured.match({ ok: () => null, err: (error) => error });
-  if (hostError) return { kind: "rejected", message: hostError.message };
+  if (configured.isErr()) return { kind: "rejected", message: configured.error.message };
   const startedAt = Date.now();
   if (params.signal?.aborted) {
     return { kind: "completed", result: emptyExecResult(startedAt, { aborted: true }) };

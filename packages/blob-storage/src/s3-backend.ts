@@ -256,31 +256,16 @@ export class S3BlobBackend implements BlobBackend {
         });
       },
     });
-    const [copied, metadataWritten] = await Promise.all([copiedOperation, metadataOperation]);
-    const copyState = copied.match<
-      | { readonly complete: true }
-      | { readonly complete: false; readonly failure: BlobAdapterFailure }
-    >({
-      ok: () => ({ complete: true }),
-      err: (failure) => ({ complete: false, failure }),
-    });
-    if (!copyState.complete) {
+    const settled = await Promise.all([copiedOperation, metadataOperation]);
+    const copied = settled[0];
+    const metadataWritten = settled[1];
+    if (copied.isErr()) {
       const inspected = await this.#inspectAmbiguousContent(destination, expected);
-      const recovered = inspected.match({
-        ok: (valid) => valid,
-        err: () => false,
-      });
-      if (!recovered) return Result.err(copyState.failure);
+      const recovered = inspected.unwrapOr(false);
+      if (!recovered) return Result.err(copied.error);
     }
 
-    const metadataState = metadataWritten.match<
-      | { readonly complete: true }
-      | { readonly complete: false; readonly failure: BlobAdapterFailure }
-    >({
-      ok: () => ({ complete: true }),
-      err: (failure) => ({ complete: false, failure }),
-    });
-    if (!metadataState.complete) {
+    if (metadataWritten.isErr()) {
       const inspected = await captureAdapterOperation({
         adapter: this.kind,
         operation: "inspect ambiguous metadata write",
@@ -288,11 +273,8 @@ export class S3BlobBackend implements BlobBackend {
           (await this.#client.exists(metadataPath)) &&
           (await this.#client.file(metadataPath).text()) === metadata,
       });
-      const recovered = inspected.match({
-        ok: (valid) => valid,
-        err: () => false,
-      });
-      if (!recovered) return Result.err(metadataState.failure);
+      const recovered = inspected.unwrapOr(false);
+      if (!recovered) return Result.err(metadataWritten.error);
     }
 
     return captureAdapterOperation({

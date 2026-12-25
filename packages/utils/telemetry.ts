@@ -486,10 +486,7 @@ let cachedWorkspaceRoot: string | null | undefined;
 
 function getWorkspaceRootCached(): string | null {
   if (cachedWorkspaceRoot !== undefined) return cachedWorkspaceRoot;
-  cachedWorkspaceRoot = findWorkspaceRootResult(process.cwd()).match({
-    ok: (root) => root,
-    err: () => null,
-  });
+  cachedWorkspaceRoot = findWorkspaceRootResult(process.cwd()).unwrapOr(null);
   return cachedWorkspaceRoot;
 }
 
@@ -515,7 +512,7 @@ function isVerifiedWorkspaceFile(relativePath: string): boolean {
   const exists = Result.try({
     try: () => fs.statSync(resolved).isFile(),
     catch: () => false,
-  }).match({ ok: (v) => v, err: () => false });
+  }).unwrapOr(false);
   if (verifiedRepoFileCache.size < 512) verifiedRepoFileCache.set(relativePath, exists);
   return exists;
 }
@@ -525,7 +522,7 @@ function sameWorkspaceRealpath(root: string, relA: string, relB: string): boolea
     try: () =>
       fs.realpathSync(path.resolve(root, relA)) === fs.realpathSync(path.resolve(root, relB)),
     catch: () => false,
-  }).match({ ok: (v) => v, err: () => false });
+  }).unwrapOr(false);
 }
 
 function isTestProcess(): boolean {
@@ -542,7 +539,7 @@ function detectDocker(): boolean {
   return Result.try({
     try: () => fs.existsSync("/.dockerenv"),
     catch: () => false,
-  }).match({ ok: (exists) => exists, err: () => false });
+  }).unwrapOr(false);
 }
 
 function defaultEnvSnapshot(): TelemetryEnvSnapshot {
@@ -654,7 +651,7 @@ function readValidSaltFile(saltPath: string): string | null {
     },
     catch: () => null,
   });
-  return outcome.match({ ok: (value) => value, err: () => null });
+  return outcome.unwrapOr(null);
 }
 
 function loadOrCreateSalt(dataDir: string): string | null {
@@ -667,7 +664,7 @@ function loadOrCreateSalt(dataDir: string): string | null {
   const existsAlready = Result.try({
     try: () => fs.existsSync(saltPath),
     catch: () => true,
-  }).match({ ok: (exists) => exists, err: () => true });
+  }).unwrapOr(true);
   if (existsAlready) return null;
 
   const generated = randomBytes(32).toString("hex");
@@ -684,7 +681,7 @@ function loadOrCreateSalt(dataDir: string): string | null {
       return true;
     },
     catch: () => false,
-  }).match({ ok: (ok) => ok, err: () => false });
+  }).unwrapOr(false);
 
   Result.try({
     try: () => {
@@ -1106,7 +1103,7 @@ export class TelemetryClient {
             hashExternalName: (domain, raw) => hashTelemetryIdentifier(salt, domain, raw),
           }),
         catch: () => undefined,
-      }).match({ ok: (value) => value, err: () => undefined });
+      }).unwrapOr(undefined);
     }
 
     const level = input.level ?? "error";
@@ -1599,7 +1596,7 @@ export class TelemetryClient {
     const serialized = Result.try({
       try: () => JSON.stringify(event),
       catch: () => undefined,
-    }).match({ ok: (json) => json, err: () => undefined });
+    }).unwrapOr(undefined);
     if (!serialized) {
       this.droppedEvents += 1;
       return;
@@ -1690,7 +1687,7 @@ export class TelemetryClient {
     const body = Result.try({
       try: () => JSON.stringify({ batch }),
       catch: () => undefined,
-    }).match({ ok: (text) => text, err: () => undefined });
+    }).unwrapOr(undefined);
     if (!body) return false;
 
     const controller = new AbortController();
@@ -1714,7 +1711,7 @@ export class TelemetryClient {
         return response.ok;
       },
       catch: () => false,
-    }).then((result) => result.match({ ok: (ok) => ok, err: () => false }));
+    }).then((result) => result.unwrapOr(false));
 
     const ok = await Promise.race([request, timeout]);
     if (timeoutId) clearTimeout(timeoutId);

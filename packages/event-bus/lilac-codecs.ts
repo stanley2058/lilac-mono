@@ -264,15 +264,8 @@ export function decodeLilacMessage(
     value: message,
     stage: "envelope",
   });
-  const resolved = envelopeResult.match<
-    | { readonly envelope: z.output<typeof envelopeSchema> }
-    | { readonly error: LilacEventDecodeError }
-  >({
-    ok: (envelope) => ({ envelope }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) return Result.err(resolved.error);
-  const envelope = resolved.envelope;
+  if (envelopeResult.isErr()) return Result.err(envelopeResult.error);
+  const envelope = envelopeResult.value;
   const codec = lilacEventCodecsByType.get(envelope.type);
   if (codec !== undefined) return decodeKnownMessage(codec, envelope);
 

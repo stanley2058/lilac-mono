@@ -131,10 +131,7 @@ export class ModelCapability {
   }
 
   private parseNestedModelSpecifier(model: string): { provider: string; model: string } | null {
-    return parseModelSpecifierResult(model).match({
-      ok: (value) => value,
-      err: () => null,
-    });
+    return parseModelSpecifierResult(model).unwrapOr(null);
   }
 
   private modelLookupCandidates(model: string): string[] {
@@ -492,10 +489,7 @@ export class ModelCapability {
     let base: ModelCapabilityInfo | null = null;
     if (!override.inherit) {
       const upstream = await this.resolveFromRegistryResult(spec);
-      base = upstream.match({
-        ok: (value) => value,
-        err: () => null,
-      });
+      base = upstream.unwrapOr(null);
     }
     if (override.inherit) {
       const inherited = await this.resolveWithOverridesResult(override.inherit, [...stack, spec]);

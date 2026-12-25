@@ -791,16 +791,16 @@ export function createNativeExecution(options: {
         if (!prepared) continue;
         const admitted = yield* store.settleInput(prepared.id, "admitted");
         const published = await publishInput(admitted);
-        const failure = published.match({ ok: () => null, err: (error) => error });
-        if (!failure) continue;
-        options.metrics?.handoffFailure("admission", admitted.threadId, admitted.requestId);
-        if (!isPermanentPublishFailure(failure)) {
-          // Later inputs wait too, but one that ended must settle before Core deletes its record.
-          unpublished = failure;
-          continue;
+        if (published.isErr()) {
+          options.metrics?.handoffFailure("admission", admitted.threadId, admitted.requestId);
+          if (!isPermanentPublishFailure(published.error)) {
+            // Later inputs wait too, but one that ended must settle before Core deletes its record.
+            unpublished = published.error;
+            continue;
+          }
+          options.warn?.("Native input failed before it reached the runner", published.error);
+          yield* failInput(admitted);
         }
-        options.warn?.("Native input failed before it reached the runner", failure);
-        yield* failInput(admitted);
       }
       return unpublished ? Result.err(unpublished) : Result.ok(undefined);
     });

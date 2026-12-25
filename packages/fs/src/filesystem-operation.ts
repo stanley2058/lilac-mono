@@ -34,24 +34,19 @@ export async function captureFilesystemOperation<T>(
     try: effect,
     catch: (cause) => ({ restoreCause: () => cause }),
   });
-  const decoded = captured.match<
-    | { readonly kind: "value"; readonly value: T }
-    | { readonly kind: "failure"; readonly restoreCause: () => unknown }
-  >({
-    ok: (value) => ({ kind: "value", value }),
-    err: ({ restoreCause }) => ({ kind: "failure", restoreCause }),
-  });
-  if (decoded.kind === "value") return Result.ok(decoded.value);
-  const failure = decodeFilesystemFailure(decoded.restoreCause());
-  if (failure.kind === "panic") throw failure.panic;
-  if (failure.kind === "unrecognized") throw failure.restoreCause();
-  return Result.err(
-    new FileSystemOperationFailed({
-      operation,
-      code: failure.code,
-      message: failure.message,
-    }),
-  );
+  if (captured.isErr()) {
+    const failure = decodeFilesystemFailure(captured.error.restoreCause());
+    if (failure.kind === "panic") throw failure.panic;
+    if (failure.kind === "unrecognized") throw failure.restoreCause();
+    return Result.err(
+      new FileSystemOperationFailed({
+        operation,
+        code: failure.code,
+        message: failure.message,
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 export function captureFilesystemOperationSync<T>(
@@ -62,22 +57,17 @@ export function captureFilesystemOperationSync<T>(
     try: () => ({ value: effect() }),
     catch: (cause) => ({ restoreCause: () => cause }),
   });
-  const outcome = captured.match<
-    | { readonly kind: "value"; readonly value: T }
-    | { readonly kind: "failure"; readonly restoreCause: () => unknown }
-  >({
-    ok: ({ value }) => ({ kind: "value", value }),
-    err: ({ restoreCause }) => ({ kind: "failure", restoreCause }),
-  });
-  if (outcome.kind === "value") return Result.ok(outcome.value);
-  const failure = decodeFilesystemFailure(outcome.restoreCause());
-  if (failure.kind === "panic") throw failure.panic;
-  if (failure.kind === "unrecognized") throw failure.restoreCause();
-  return Result.err(
-    new FileSystemOperationFailed({
-      operation,
-      code: failure.code,
-      message: failure.message,
-    }),
-  );
+  if (captured.isErr()) {
+    const failure = decodeFilesystemFailure(captured.error.restoreCause());
+    if (failure.kind === "panic") throw failure.panic;
+    if (failure.kind === "unrecognized") throw failure.restoreCause();
+    return Result.err(
+      new FileSystemOperationFailed({
+        operation,
+        code: failure.code,
+        message: failure.message,
+      }),
+    );
+  }
+  return Result.ok(captured.value.value);
 }

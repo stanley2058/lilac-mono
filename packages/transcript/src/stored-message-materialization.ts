@@ -306,16 +306,13 @@ async function persistProviderFile(input: {
       mediaType: input.part.mediaType,
       filename: defaultStoredBlobFilename({ blob, filename: input.part.filename }),
     };
-    const retentionError = input.retainUploadedFile(file).match({
-      ok: () => null,
-      err: (error) => error,
-    });
-    if (retentionError) {
+    const result = input.retainUploadedFile(file);
+    if (result.isErr()) {
       return Result.err(
         await settleUnretainedProviderFile({
           blobStore: input.blobStore,
           file,
-          retentionError,
+          retentionError: result.error,
         }),
       );
     }
@@ -373,8 +370,7 @@ async function persistProviderPart(input: {
 }): Promise<ResultType<object, StoredMessageProjectionError>> {
   if (input.part.type === "file") {
     const stored = await persistProviderFile({ ...input, part: input.part });
-    const failure = stored.match({ ok: () => null, err: (error) => error });
-    if (failure) return Result.err(failure);
+    if (stored.isErr()) return Result.err(stored.error);
     return stored.map((file) => {
       input.uploadedFiles.push(file);
       return file;
@@ -431,10 +427,7 @@ function observeStoredProviderResourceReads(input: {
   readonly pendingResourcesByToolCallId: PendingResourcesByToolCallId;
 }): void {
   if (!input.reconstructResourceReads) return;
-  const provider = decodeProviderMessageForPersistence(input.message).match({
-    ok: (message) => message,
-    err: () => null,
-  });
+  const provider = decodeProviderMessageForPersistence(input.message).unwrapOr(null);
   if (!provider || typeof provider.content === "string") return;
   for (const part of provider.content) {
     rememberResourceRead(part, input.pendingResourcesByToolCallId);

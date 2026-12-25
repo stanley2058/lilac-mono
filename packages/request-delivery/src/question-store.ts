@@ -79,20 +79,15 @@ function captureStoreOperation<T>(
     try: effect,
     catch: captureRuntimeError,
   });
-  const outcome = captured.match<
-    | { readonly kind: "ok"; readonly value: T }
-    | { readonly kind: "error"; readonly captured: ReturnType<typeof captureRuntimeError> }
-  >({
-    ok: (value) => ({ kind: "ok", value }),
-    err: (error) => ({ kind: "error", captured: error }),
-  });
-  if (outcome.kind === "ok") return Result.ok(outcome.value);
-  const cause = preserveToolPanic(
-    projectCapturedRuntimeError(outcome.captured, "Opaque question store failure"),
-  );
-  const failure = storeFailure(operation, cause);
-  if (failure) return Result.err(failure);
-  return adaptToolResultToHost(Result.err(cause));
+  if (captured.isErr()) {
+    const cause = preserveToolPanic(
+      projectCapturedRuntimeError(captured.error, "Opaque question store failure"),
+    );
+    const failure = storeFailure(operation, cause);
+    if (failure) return Result.err(failure);
+    return adaptToolResultToHost(Result.err(cause));
+  }
+  return Result.ok(captured.value);
 }
 
 function serializeQuestionAnswers(answers: readonly QuestionAnswer[]): string {
@@ -109,14 +104,8 @@ function parseStoredJson(value: string): ResultType<unknown, Error> {
 export function decodeQuestionCallRow(
   row: QuestionCallRow,
 ): ResultType<QuestionCall, QuestionStoreCorrupt> {
-  const inputJson = parseStoredJson(row.input_json).match({
-    ok: (value) => value,
-    err: () => null,
-  });
-  const answersJson = parseStoredJson(row.answers_json).match({
-    ok: (value) => value,
-    err: () => null,
-  });
+  const inputJson = parseStoredJson(row.input_json).unwrapOr(null);
+  const answersJson = parseStoredJson(row.answers_json).unwrapOr(null);
   const input = questionInputSchema.safeParse(inputJson);
   const answers = questionAnswersSchema.safeParse(answersJson);
   const state = questionCallStateSchema.safeParse(row.state);

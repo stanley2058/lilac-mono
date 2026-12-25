@@ -605,7 +605,7 @@ export class NativeExternalThreads {
 
   private async linkedDiscordIds(userId: string): Promise<readonly string[]> {
     if (!this.params.profileProvider) return [];
-    const user = this.params.getUser(userId).match({ ok: (value) => value, err: () => null });
+    const user = this.params.getUser(userId).unwrapOr(null);
     if (!user) return [];
     const linked = await linkedDiscordIds(this.params.profileProvider, user.providerId);
     return linked.unwrapOr([]);

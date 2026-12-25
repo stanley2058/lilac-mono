@@ -17,7 +17,7 @@ export function readToolBuildId(): string | undefined {
   const id = Result.try({
     try: () => readFileSync(artifactPath("tools-build-id"), "utf8").trim(),
     catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => undefined });
+  }).unwrapOr(undefined);
   return id && /^(?:[a-f0-9]{8}|dev)$/.test(id) ? id : undefined;
 }
 
@@ -27,7 +27,7 @@ export function readToolBuildInfo(): BuildInfo {
   const value = Result.try({
     try: () => JSON.parse(readFileSync(artifactPath("tools-build-info.json"), "utf8")),
     catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => undefined });
+  }).unwrapOr(undefined);
   const info = decodeBuildInfo(value);
   if (!info) return fallback;
   return {

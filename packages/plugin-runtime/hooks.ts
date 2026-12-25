@@ -116,22 +116,17 @@ function captureSyncHook<TInput, TOutput = TInput, E = never>(
     },
     catch: (cause) => ({ restoreCause: () => cause }),
   });
-  const outcome = captured.match<
-    | { readonly kind: "result"; readonly result: ResultType<TInput | TOutput, E> }
-    | { readonly kind: "failure"; readonly restoreCause: () => unknown }
-  >({
-    ok: (result) => ({ kind: "result", result }),
-    err: ({ restoreCause }) => ({ kind: "failure", restoreCause }),
-  });
-  if (outcome.kind === "result") return outcome.result;
-  const cause = outcome.restoreCause();
-  if (isPluginPanic(cause)) throw cause;
-  const skipped = Result.try({
-    try: () => cause instanceof ToolPluginSkipError,
-    catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => false });
-  const skipReason = skipped ? opaquePluginExceptionMessage(cause) : undefined;
-  return Result.err(mapPluginHookException(context, safePluginExceptionCause(cause), skipReason));
+  if (captured.isErr()) {
+    const cause = captured.error.restoreCause();
+    if (isPluginPanic(cause)) throw cause;
+    const skipped = Result.try({
+      try: () => cause instanceof ToolPluginSkipError,
+      catch: () => undefined,
+    }).unwrapOr(false);
+    const skipReason = skipped ? opaquePluginExceptionMessage(cause) : undefined;
+    return Result.err(mapPluginHookException(context, safePluginExceptionCause(cause), skipReason));
+  }
+  return captured.value;
 }
 
 async function captureAsyncHook<T>(
@@ -155,22 +150,17 @@ async function captureAsyncHook<TInput, TOutput = Awaited<TInput>, E = never>(
     },
     catch: (cause) => ({ restoreCause: () => cause }),
   });
-  const outcome = captured.match<
-    | { readonly kind: "result"; readonly result: ResultType<Awaited<TInput> | TOutput, E> }
-    | { readonly kind: "failure"; readonly restoreCause: () => unknown }
-  >({
-    ok: (result) => ({ kind: "result", result }),
-    err: ({ restoreCause }) => ({ kind: "failure", restoreCause }),
-  });
-  if (outcome.kind === "result") return outcome.result;
-  const cause = outcome.restoreCause();
-  if (isPluginPanic(cause)) throw cause;
-  const skipped = Result.try({
-    try: () => cause instanceof ToolPluginSkipError,
-    catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => false });
-  const skipReason = skipped ? opaquePluginExceptionMessage(cause) : undefined;
-  return Result.err(mapPluginHookException(context, safePluginExceptionCause(cause), skipReason));
+  if (captured.isErr()) {
+    const cause = captured.error.restoreCause();
+    if (isPluginPanic(cause)) throw cause;
+    const skipped = Result.try({
+      try: () => cause instanceof ToolPluginSkipError,
+      catch: () => undefined,
+    }).unwrapOr(false);
+    const skipReason = skipped ? opaquePluginExceptionMessage(cause) : undefined;
+    return Result.err(mapPluginHookException(context, safePluginExceptionCause(cause), skipReason));
+  }
+  return captured.value;
 }
 
 export async function invokeToolPluginCreate<TRuntimeContext>(params: {

@@ -2706,10 +2706,7 @@ export class DiscordAdapter
       });
       return updated;
     });
-    const disposition = handled.match<SurfaceQuestionAnswerDisposition | "failed">({
-      ok: (value) => value,
-      err: () => "failed",
-    });
+    const disposition = handled.unwrapOr("failed");
     return { disposition, interactionUpdate };
   }
 
@@ -2719,10 +2716,7 @@ export class DiscordAdapter
     const subscription = this.questionHandlers.values().next().value;
     if (!subscription) return "not-found";
     const handled = await subscription.activity(activity);
-    return handled.match<SurfaceQuestionAnswerDisposition | "failed">({
-      ok: (value) => value,
-      err: () => "failed",
-    });
+    return handled.unwrapOr("failed");
   }
 
   private async updateQuestionInteraction(
@@ -2801,10 +2795,7 @@ export class DiscordAdapter
       await interaction.deferUpdate();
       return true;
     });
-    return deferred.match({
-      ok: (acknowledged) => acknowledged,
-      err: () => false,
-    });
+    return deferred.unwrapOr(false);
   }
 
   private async admitComponentInteraction(
@@ -3216,8 +3207,7 @@ export class DiscordAdapter
         ...formatTaggedErrorForLog(fetchedGuilds.error),
       });
     }
-    const guilds = fetchedGuilds.unwrapOr(null);
-    const guildIds = guilds ? [...guilds.keys()] : [];
+    const guildIds = fetchedGuilds.map((guilds) => [...guilds.keys()]).unwrapOr([]);
     for (const guildId of guildIds) {
       const fetchedGuild = await captureExternalCall("client.guilds.fetch", () =>
         client.guilds.fetch(guildId),

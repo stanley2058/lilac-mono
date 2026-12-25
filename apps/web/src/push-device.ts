@@ -16,5 +16,5 @@ export async function currentPushDeviceId(): Promise<string | undefined> {
     },
     catch: () => undefined,
   });
-  return captured.match({ ok: (value) => value, err: () => undefined });
+  return captured.unwrapOr(undefined);
 }

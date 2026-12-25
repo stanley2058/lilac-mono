@@ -51,7 +51,7 @@ export async function resolveLinkPreview(
   const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
   for (let redirects = 0; redirects <= 3; redirects++) {
     const page = await readPage(url, deadline);
-    const reply = page.match({ ok: (value) => value, err: () => undefined });
+    const reply = page.unwrapOr(undefined);
     if (!reply) return {};
     if (reply.location) {
       url = linkPreviewUrl(reply.location, url.href);

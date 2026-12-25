@@ -231,9 +231,7 @@ export class DefaultProviderPageExtractor implements ProviderPageExtractor {
         try: () => response.json(),
         catch: () => new FirecrawlScrapeResponseInvalid({ message: "invalid JSON response" }),
       });
-      const payload = rawPayload
-        .andThen(decodeFirecrawlScrapeResponse)
-        .match({ ok: (value) => value, err: () => null });
+      const payload = rawPayload.andThen(decodeFirecrawlScrapeResponse).unwrapOr(null);
       if (!payload) {
         const invalidKind = rawPayload.match({
           ok: () => "invalid response contract",

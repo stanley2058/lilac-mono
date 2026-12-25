@@ -98,27 +98,15 @@ export function decodeToolInput<TSchema extends ZodType>(params: {
 export function adaptToolInputResultToServerToolHost<T>(
   result: ResultType<T, ToolInputValidationError>,
 ): T {
-  const resolved = result.match<
-    { readonly value: T } | { readonly error: ToolInputValidationError }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw resolved.error;
-  return resolved.value;
+  if (result.isErr()) throw result.error;
+  return result.value;
 }
 
 export function adaptToolInputResultToZodHost<T>(
   result: ResultType<T, ToolInputValidationError>,
 ): T {
-  const resolved = result.match<
-    { readonly value: T } | { readonly error: ToolInputValidationError }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw resolved.error.cause;
-  return resolved.value;
+  if (result.isErr()) throw result.error.cause;
+  return result.value;
 }
 
 export function parseToolInput<TSchema extends ZodType>(params: {

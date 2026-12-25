@@ -175,6 +175,27 @@ async function runDataHelper(
   );
 }
 
+function readProtectedDataFile(
+  dataDir: string,
+  relativePath: string,
+  image: string,
+): Promise<ResultType<string | undefined, InstallerDataFailed>> {
+  return Result.gen(async function* () {
+    yield* Result.await(prepareDataImage(image));
+    const { code, stdout } = yield* Result.await(
+      runDataHelper(dataDir, image, { action: "read", relativePath }),
+    );
+    if (code === 0) return Result.ok(stdout);
+    if (code === 44) return Result.ok(undefined);
+    return Result.err(
+      new InstallerDataFailed({
+        message:
+          "Could not read the existing Lilac data. Check Docker access to the data directory and the installed Core image.",
+      }),
+    );
+  });
+}
+
 export async function readDataFileResult(
   dataDir: string,
   relativePath: string,
@@ -193,28 +214,11 @@ export async function readDataFileResult(
       return "protected" as const;
     },
   });
-  const decision = captured.match<
-    { kind: "found"; content: string } | { kind: "missing" | "protected" }
-  >({
-    ok: (content) => ({ kind: "found", content }),
-    err: (kind) => ({ kind }),
-  });
-  if (decision.kind === "found") return Result.ok(decision.content);
-  if (decision.kind === "missing") return Result.ok(undefined);
-  return Result.gen(async function* () {
-    yield* Result.await(prepareDataImage(image));
-    const { code, stdout } = yield* Result.await(
-      runDataHelper(dataDir, image, { action: "read", relativePath }),
-    );
-    if (code === 0) return Result.ok(stdout);
-    if (code === 44) return Result.ok(undefined);
-    return Result.err(
-      new InstallerDataFailed({
-        message:
-          "Could not read the existing Lilac data. Check Docker access to the data directory and the installed Core image.",
-      }),
-    );
-  });
+  if (captured.isErr()) {
+    if (captured.error === "missing") return Result.ok(undefined);
+    return readProtectedDataFile(dataDir, relativePath, image);
+  }
+  return Result.ok(captured.value);
 }
 
 export async function readSetupFiles(

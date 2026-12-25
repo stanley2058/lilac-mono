@@ -127,9 +127,7 @@ export class NativePush {
       .query<{ id: string }, []>("SELECT id FROM native_records WHERE kind='thread'")
       .all();
     for (const record of records) {
-      const thread = this.store
-        .getThread(userId, record.id)
-        .match({ ok: (value) => value, err: () => undefined });
+      const thread = this.store.getThread(userId, record.id).unwrapOr(undefined);
       if (!thread || thread.archived || !thread.capabilities.read) continue;
       if (thread.displayStatus === "working") this.working.set(`${userId}:${thread.id}`, thread);
       if (needsInput(thread)) this.awaitingInput.add(`${userId}:${thread.id}`);
@@ -188,9 +186,7 @@ export class NativePush {
   posted(threadId: string) {
     const subscriptions = this.subscriptions();
     for (const userId of new Set(subscriptions.map((entry) => entry.user_id))) {
-      const thread = this.store
-        .getThread(userId, threadId)
-        .match({ ok: (value) => value, err: () => undefined });
+      const thread = this.store.getThread(userId, threadId).unwrapOr(undefined);
       if (!thread || thread.archived || !thread.capabilities.read) continue;
       this.notify(userId, threadId, "completion", subscriptions);
     }
@@ -205,9 +201,7 @@ export class NativePush {
     const subscriptions = this.subscriptions();
     for (const userId of new Set(subscriptions.map((entry) => entry.user_id))) {
       const key = `${userId}:${threadId}`;
-      const thread = this.store
-        .getThread(userId, threadId)
-        .match({ ok: (value) => value, err: () => undefined });
+      const thread = this.store.getThread(userId, threadId).unwrapOr(undefined);
       if (!thread || thread.archived || !thread.capabilities.read) {
         this.working.delete(key);
         this.awaitingInput.delete(key);
@@ -254,9 +248,7 @@ export class NativePush {
       )
     )
       return;
-    const payload = this.store
-      .notificationContent(userId, threadId)
-      .match({ ok: (value) => value, err: () => undefined });
+    const payload = this.store.notificationContent(userId, threadId).unwrapOr(undefined);
     const keys = this.keys();
     if (!payload || !keys) return;
     const eligible = subscriptions.filter((entry) => entry.user_id === userId && entry[kind]);
@@ -277,9 +269,7 @@ export class NativePush {
     payload: string,
     keys: Keys,
   ): boolean {
-    const origin = this.store
-      .notificationOrigin(userId, threadId)
-      .match({ ok: (value) => value, err: () => undefined });
+    const origin = this.store.notificationOrigin(userId, threadId).unwrapOr(undefined);
     if (!origin || origin.userId !== userId || !origin.deviceId) return false;
     const primary = eligible.find(
       (entry) => createHash("sha256").update(entry.endpoint).digest("hex") === origin.deviceId,
@@ -307,9 +297,7 @@ export class NativePush {
   }
 
   private unreadCompletion(escalation: Omit<Escalation, "timer" | "endpoint">) {
-    const thread = this.store
-      .getThread(escalation.userId, escalation.threadId)
-      .match({ ok: (value) => value, err: () => undefined });
+    const thread = this.store.getThread(escalation.userId, escalation.threadId).unwrapOr(undefined);
     if (
       !thread ||
       thread.archived ||
@@ -319,7 +307,7 @@ export class NativePush {
       return false;
     const origin = this.store
       .notificationOrigin(escalation.userId, escalation.threadId)
-      .match({ ok: (value) => value, err: () => undefined });
+      .unwrapOr(undefined);
     return origin?.turnId === escalation.turnId && origin.generation === escalation.generation;
   }
 

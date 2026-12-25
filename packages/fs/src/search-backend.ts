@@ -96,16 +96,11 @@ async function captureFffOperation<T>(
             }),
           },
   });
-  const outcome = captured.match<
-    | { readonly kind: "value"; readonly value: T }
-    | { readonly kind: "panic"; readonly panic: Panic }
-    | { readonly kind: "error"; readonly error: SearchBackendUnavailable }
-  >({
-    ok: (value) => ({ kind: "value", value }),
-    err: (failure) => failure,
-  });
-  if (outcome.kind === "panic") throw outcome.panic;
-  return outcome.kind === "value" ? Result.ok(outcome.value) : Result.err(outcome.error);
+  if (captured.isErr()) {
+    if (captured.error.kind === "panic") throw captured.error.panic;
+    return Result.err(captured.error.error);
+  }
+  return Result.ok(captured.value);
 }
 
 function captureFffSyncOperation<T>(effect: () => T): ResultType<T, SearchBackendUnavailable> {
@@ -113,21 +108,19 @@ function captureFffSyncOperation<T>(effect: () => T): ResultType<T, SearchBacken
     try: () => ({ value: effect() }),
     catch: (cause) => ({ cause }),
   });
-  const outcome = captured.match<{ readonly value: T } | { readonly cause: unknown }>({
-    ok: ({ value }) => ({ value }),
-    err: ({ cause }) => ({ cause }),
-  });
-  if ("value" in outcome) return Result.ok(outcome.value);
-  if (Panic.is(outcome.cause)) throw outcome.cause;
-  return Result.err(
-    new SearchBackendUnavailable({
-      backend: "fff",
-      message:
-        outcome.cause instanceof Error
-          ? outcome.cause.message
-          : "FFF search backend is unavailable",
-    }),
-  );
+  if (captured.isErr()) {
+    if (Panic.is(captured.error.cause)) throw captured.error.cause;
+    return Result.err(
+      new SearchBackendUnavailable({
+        backend: "fff",
+        message:
+          captured.error.cause instanceof Error
+            ? captured.error.cause.message
+            : "FFF search backend is unavailable",
+      }),
+    );
+  }
+  return Result.ok(captured.value.value);
 }
 
 export const nodeRgBackend: SearchBackend = { grep: ripgrep, glob: fdGlob };
@@ -255,7 +248,7 @@ async function getFffFinder(basePath: string, cacheDir?: string): Promise<FileFi
     await ready;
     return finder;
   });
-  return loaded.match({ ok: (value) => value, err: () => null });
+  return loaded.unwrapOr(null);
 }
 
 async function isDirectory(path: string): Promise<boolean> {

@@ -2276,11 +2276,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
             );
           }
           const resourceReferences = this.insertProjectionResourceReferences(key, resourceIds);
-          const referenceFailure = resourceReferences.match({
-            ok: () => null,
-            err: (error) => error,
-          });
-          if (referenceFailure) return Result.err(referenceFailure);
+          if (resourceReferences.isErr()) return Result.err(resourceReferences.error);
           const stored = this.db
             .query<{ request_client: string }, [AdapterPlatform, string, string, string, number]>(
               `SELECT request_client FROM core_surface_projections

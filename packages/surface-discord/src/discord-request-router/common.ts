@@ -282,15 +282,11 @@ export function getDiscordFlags(raw: unknown): DiscordFlags {
       return parsed.success ? parsed.data : {};
     },
     catch: captureError,
-  }).match<
-    | { readonly kind: "success"; readonly flags: DiscordFlags }
-    | { readonly kind: "failure"; readonly failure: { readonly cause: unknown } }
-  >({
-    ok: (flags) => ({ kind: "success", flags }),
-    err: (failure) => ({ kind: "failure", failure }),
   });
-  if (captured.kind === "success") return captured.flags;
-  const cause = captured.failure.cause;
-  if (isPanic(cause)) throw cause;
-  return {};
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (isPanic(cause)) throw cause;
+    return {};
+  }
+  return captured.value;
 }

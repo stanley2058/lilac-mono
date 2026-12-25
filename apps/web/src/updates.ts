@@ -37,7 +37,7 @@ export async function watchAppUpdates(
     try: () => workers.register("/sw.js", { updateViaCache: "none" }),
     catch: () => new Error("App cache is unavailable"),
   });
-  const worker = registration.match({ ok: (value) => value, err: () => undefined });
+  const worker = registration.unwrapOr(undefined);
   if (!worker) return cleanupPreload;
   let requestedReload = false;
   let watched: ServiceWorker | null = null;

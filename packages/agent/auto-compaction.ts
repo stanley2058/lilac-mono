@@ -1329,14 +1329,8 @@ async function compactRepairedMessages(
     onActivity: options.onActivity,
     abortSignal: options.abortSignal,
   });
-  const summarizedOutcome = summarizedResult.match<
-    { type: "ok"; value: string } | { type: "error"; error: AutoCompactionFailed }
-  >({
-    ok: (value) => ({ type: "ok" as const, value }),
-    err: (error) => ({ type: "error" as const, error }),
-  });
-  if (summarizedOutcome.type === "error") return Result.err(summarizedOutcome.error);
-  const finalSummary = summarizedOutcome.value.trim();
+  if (summarizedResult.isErr()) return Result.err(summarizedResult.error);
+  const finalSummary = summarizedResult.value.trim();
   if (!finalSummary) {
     return Result.err(
       autoCompactionFailure(

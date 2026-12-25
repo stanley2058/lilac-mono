@@ -429,8 +429,7 @@ export function toIdleRetryDecision(
 export function settleStoredMessageIdentityRemember(
   result: ResultType<void, StoredMessageProjectionError>,
 ): void {
-  const failure = result.match({ ok: () => null, err: (error) => error });
-  if (failure) signalBusAgentRunnerHostFailure(failure);
+  if (result.isErr()) signalBusAgentRunnerHostFailure(result.error);
 }
 
 export async function projectTranscriptMessagesForPersistence(input: {
@@ -1581,11 +1580,7 @@ export async function startBusAgentRunner(params: {
         try: () => drainSessionQueue(sessionId, state),
         catch: captureError,
       });
-      const failure = drained.match({
-        ok: () => null,
-        err: ({ cause }) => ({ cause }),
-      });
-      if (failure) superviseDetachedDrain(failure.cause);
+      if (drained.isErr()) superviseDetachedDrain(drained.error.cause);
     }
   }
 
@@ -1714,10 +1709,7 @@ export async function startBusAgentRunner(params: {
     };
     const storedMessages = acceptedRecord
       ? [...acceptedRecord.work.data.messages]
-      : projectStoredMessagesV1(msg.data.messages).match({
-          ok: (messages) => messages,
-          err: () => null,
-        });
+      : projectStoredMessagesV1(msg.data.messages).unwrapOr(null);
     if (storedMessages === null) {
       return Result.err(
         new BusAgentRunnerIntakeFailed({
@@ -2743,11 +2735,7 @@ export async function startBusAgentRunner(params: {
           try: () => subscriptionDone,
           catch: captureError,
         });
-        const failure = completed.match({
-          ok: () => null,
-          err: ({ cause }) => ({ cause }),
-        });
-        if (failure) superviseAgentRunnerBackgroundFailure(failure.cause);
+        if (completed.isErr()) superviseAgentRunnerBackgroundFailure(completed.error.cause);
       }
       stopStartedSubscription = async () => {
         const stopped = await sub.stop();
@@ -2817,10 +2805,7 @@ export async function startBusAgentRunner(params: {
     // The map keeps arrival order across steers and follow-ups.
     return [...run.queuedControlEntries].flatMap(([inputId, entry]) => {
       if (!unconsumedInputIds.has(inputId)) return [];
-      const owner = requestMessageCache.acquireOwner(entry.requestId).match({
-        ok: (identityOwner) => identityOwner,
-        err: () => null,
-      });
+      const owner = requestMessageCache.acquireOwner(entry.requestId).unwrapOr(null);
       return [{ ...entry, ...(owner ? { identityOwner: owner } : {}) }];
     });
   }
@@ -8016,15 +8001,15 @@ export async function startBusAgentRunner(params: {
         unwrapOrSignalHostFailure(terminal);
       },
     );
-    const failure = published.match({ ok: () => null, err: (error) => error });
-    if (!failure) return;
-    logger.error(
-      "native request intake failure notice failed",
-      formatBridgeTaggedErrorForLog(failure, {
-        requestId: request.requestId,
-        sessionId: request.sessionId,
-      }),
-    );
+    if (published.isErr()) {
+      logger.error(
+        "native request intake failure notice failed",
+        formatBridgeTaggedErrorForLog(published.error, {
+          requestId: request.requestId,
+          sessionId: request.sessionId,
+        }),
+      );
+    }
   }
 
   /** Lets the session queue continue. */
@@ -8064,13 +8049,16 @@ export async function startBusAgentRunner(params: {
         outcome,
         transportCommitRequired: true,
       });
-      const failure = result.match({ ok: () => null, err: (error) => error });
-      if (!failure) continue;
-      terminalized = false;
-      logger.error(
-        "request delivery terminalization failed",
-        formatBridgeTaggedErrorForLog(failure, { ...context, requestDeliveryId: deliveryId }),
-      );
+      if (result.isErr()) {
+        terminalized = false;
+        logger.error(
+          "request delivery terminalization failed",
+          formatBridgeTaggedErrorForLog(result.error, {
+            ...context,
+            requestDeliveryId: deliveryId,
+          }),
+        );
+      }
     }
     if (!terminalized) return;
     const removed = runCheckpointWriter.journal()?.removeReconciled(requestDeliveryId);

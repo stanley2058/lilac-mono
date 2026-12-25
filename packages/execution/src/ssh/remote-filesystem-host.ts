@@ -174,15 +174,8 @@ export function decodeRemoteRunnerEnvelope<T>(
     try: (): unknown => JSON.parse(text),
     catch: () => failure(operation, "EREMOTE", `remote ${operation} returned malformed JSON`),
   });
-  const outcome = parsed.match<
-    | { readonly kind: "json"; readonly value: unknown }
-    | { readonly kind: "failure"; readonly error: FileSystemOperationFailed }
-  >({
-    ok: (value) => ({ kind: "json", value }),
-    err: (error) => ({ kind: "failure", error }),
-  });
-  if (outcome.kind === "failure") return Result.err(outcome.error);
-  const envelope = envelopeSchema.safeParse(outcome.value);
+  if (parsed.isErr()) return Result.err(parsed.error);
+  const envelope = envelopeSchema.safeParse(parsed.value);
   if (!envelope.success) {
     return Result.err(failure(operation, "EREMOTE", `remote ${operation} returned a bad envelope`));
   }
@@ -232,7 +225,7 @@ function remoteSearchBackend(context: CallContext): SearchBackend {
         },
         globSchema,
       );
-      const value = globbed.match({ ok: (output) => output, err: () => null });
+      const value = globbed.unwrapOr(null);
       if (!value) return null;
       // globset and Node's matcher can disagree, so keep only what Node's matcher accepts.
       const includes = options.patterns.filter((pattern) => pattern && !pattern.startsWith("!"));
@@ -452,7 +445,7 @@ function remoteHost(context: CallContext, env: RemoteEnv): FileSystemHost {
         },
         fuzzySchema,
       );
-      const candidates = walked.match({ ok: (value) => value, err: () => null });
+      const candidates = walked.unwrapOr(null);
       if (!candidates) return null;
       const sizes = new Map(candidates.files.map((file) => [file.path, file.size]));
       return await rankFuzzyCandidates({

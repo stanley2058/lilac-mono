@@ -403,7 +403,7 @@ async function assertAllowed(
   if (!isDeniedPath(resolvedPath, denyAbs)) {
     const canonicalPath = await canonicalizeApplyPatchPath(host, resolvedPath);
     const allowed = canonicalPath.map((value) => !isDeniedPath(value, denyAbs));
-    const allowedValue = allowed.match({ ok: (value) => value, err: () => null });
+    const allowedValue = allowed.unwrapOr(null);
     if (allowedValue === null) return canonicalPath.map(() => undefined);
     if (allowedValue) return Result.ok();
   }
@@ -651,18 +651,13 @@ export async function applyHunksResult(
 ): Promise<ResultType<string, ApplyPatchError>> {
   const host = options?.host ?? nodeFileSystemHost;
   const initialCancellation = checkApplyPatchCancellation(options?.signal);
-  const initialCancellationError = initialCancellation.match({
-    ok: () => null,
-    err: (error) => error,
-  });
-  if (initialCancellationError) return Result.err(initialCancellationError);
+  if (initialCancellation.isErr()) return Result.err(initialCancellation.error);
   const baseResolved = path.resolve(expandTilde(baseDir, host.homeDir));
   const denyAbs: string[] = [];
   for (const deniedPath of options?.denyPaths ?? []) {
     const resolvedPath = path.resolve(expandTilde(deniedPath, host.homeDir));
     const canonical = await canonicalizeApplyPatchPath(host, resolvedPath);
-    const canonicalError = canonical.match({ ok: () => null, err: (error) => error });
-    if (canonicalError) return Result.err(canonicalError);
+    if (canonical.isErr()) return Result.err(canonical.error);
     const canonicalPath = selectResultValue(canonical);
     denyAbs.push(resolvedPath);
     if (canonicalPath !== resolvedPath) denyAbs.push(canonicalPath);

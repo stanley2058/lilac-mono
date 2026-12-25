@@ -41,7 +41,7 @@ function parseJson(value: string): unknown {
   return Result.try({
     try: (): unknown => JSON.parse(value),
     catch: () => new Error("Invalid metric frame"),
-  }).match({ ok: (parsed) => parsed, err: () => undefined });
+  }).unwrapOr(undefined);
 }
 
 function decodeMetricRequest(message: string) {

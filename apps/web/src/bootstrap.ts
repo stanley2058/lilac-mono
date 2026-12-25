@@ -94,7 +94,7 @@ function createSessionChannel(): BroadcastChannel | undefined {
   return Result.try({
     try: () => new BroadcastChannel("lilac-session"),
     catch: () => undefined,
-  }).match({ ok: (channel) => channel, err: () => undefined });
+  }).unwrapOr(undefined);
 }
 
 export class WebSessionController {
@@ -171,9 +171,9 @@ export class WebSessionController {
       catch: requestError,
     });
     if (epoch !== this.epoch) return;
-    const failure = result.match({ ok: () => undefined, err: (state) => state });
-    if (!failure) return;
-    await this.settleStartFailure(failure);
+    if (result.isErr()) {
+      await this.settleStartFailure(result.error);
+    }
   }
   private async settleStartFailure(failure: WebState): Promise<void> {
     this.stopEvents?.();

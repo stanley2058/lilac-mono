@@ -110,18 +110,16 @@ function compileEditRegex(pattern: string): ResultType<RegExp, EditOperationFail
     try: () => new RegExp(pattern, "gm"),
     catch: (cause) => ({ cause }),
   });
-  const outcome = captured.match<{ readonly value: RegExp } | { readonly cause: unknown }>({
-    ok: (value) => ({ value }),
-    err: ({ cause }) => ({ cause }),
-  });
-  if ("value" in outcome) return Result.ok(outcome.value);
-  if (Panic.is(outcome.cause)) throw outcome.cause;
-  return Result.err(
-    new EditOperationFailed({
-      code: "INVALID_REGEX",
-      message: `Invalid regex: ${outcome.cause instanceof Error ? outcome.cause.message : "unknown error"}`,
-    }),
-  );
+  if (captured.isErr()) {
+    if (Panic.is(captured.error.cause)) throw captured.error.cause;
+    return Result.err(
+      new EditOperationFailed({
+        code: "INVALID_REGEX",
+        message: `Invalid regex: ${captured.error.cause instanceof Error ? captured.error.cause.message : "unknown error"}`,
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 export type ReadFileSuccessBase = {

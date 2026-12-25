@@ -94,25 +94,20 @@ async function captureFileOperation<T>(params: {
     try: params.run,
     catch: (cause) => ({ restoreCause: () => cause }),
   });
-  const outcome = captured.match<
-    | { readonly kind: "value"; readonly value: T }
-    | { readonly kind: "failure"; readonly restoreCause: () => unknown }
-  >({
-    ok: (value) => ({ kind: "value", value }),
-    err: ({ restoreCause }) => ({ kind: "failure", restoreCause }),
-  });
-  if (outcome.kind === "value") return Result.ok(outcome.value);
-  const cause = outcome.restoreCause();
-  if (isPluginPanic(cause)) throw cause;
-  return Result.err(
-    new ToolPluginDiscoveryError({
-      operation: params.operation,
-      path: params.filePath,
-      code: decodePluginFilesystemErrorCode(cause),
-      cause: safePluginExceptionCause(cause),
-      message: `Failed to ${params.operation.replaceAll("_", " ")} at ${params.filePath}: ${opaquePluginDiscoveryExceptionMessage(cause)}`,
-    }),
-  );
+  if (captured.isErr()) {
+    const cause = captured.error.restoreCause();
+    if (isPluginPanic(cause)) throw cause;
+    return Result.err(
+      new ToolPluginDiscoveryError({
+        operation: params.operation,
+        path: params.filePath,
+        code: decodePluginFilesystemErrorCode(cause),
+        cause: safePluginExceptionCause(cause),
+        message: `Failed to ${params.operation.replaceAll("_", " ")} at ${params.filePath}: ${opaquePluginDiscoveryExceptionMessage(cause)}`,
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 async function statMtimeMs(filePath: string): Promise<number> {
@@ -214,17 +209,14 @@ export function decodePluginPackageJsonText(raw: string): ResultType<PluginPacka
     try: () => JSON.parse(raw) as unknown,
     catch: (cause) => ({ cause }),
   });
-  const json = decoded.match<{ readonly parsed: unknown } | { readonly cause: unknown }>({
-    ok: (value) => ({ parsed: value }),
-    err: ({ cause }) => ({ cause }),
-  });
-  if ("cause" in json && isPluginPanic(json.cause)) throw json.cause;
-  if ("cause" in json) {
+  if (decoded.isErr()) {
+    const { cause } = decoded.error;
+    if (isPluginPanic(cause)) throw cause;
     return Result.err(
-      `Failed to parse package.json: ${opaquePluginDiscoveryExceptionMessage(json.cause)}`,
+      `Failed to parse package.json: ${opaquePluginDiscoveryExceptionMessage(cause)}`,
     );
   }
-  const parsed = packageJsonSchema.safeParse(json.parsed);
+  const parsed = packageJsonSchema.safeParse(decoded.value);
   if (parsed.success) return Result.ok(parsed.data);
   return Result.err(`Invalid package.json: ${parsed.error.message}`);
 }

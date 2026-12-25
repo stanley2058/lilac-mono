@@ -1177,20 +1177,8 @@ export async function startDiscordRequestRouter(
       try: () => shouldSuppressAdapterEvent({ evt }),
       catch: (cause) => ({ restoreCause: () => cause }),
     });
-    const outcome = captured.match<
-      | {
-          readonly kind: "success";
-          readonly decision: Awaited<
-            ReturnType<NonNullable<typeof params.shouldSuppressAdapterEvent>>
-          >;
-        }
-      | { readonly kind: "failure"; readonly restoreCause: () => unknown }
-    >({
-      ok: (decision) => ({ kind: "success", decision }),
-      err: ({ restoreCause }) => ({ kind: "failure", restoreCause }),
-    });
-    if (outcome.kind === "failure") {
-      const cause = outcome.restoreCause();
+    if (captured.isErr()) {
+      const cause = captured.error.restoreCause();
       if (isPanic(cause)) throw cause;
       const error = new BusRequestRouterSuppressionFailed({
         cause,
@@ -1202,7 +1190,7 @@ export async function startDiscordRequestRouter(
       );
       return { suppress: false };
     }
-    return outcome.decision;
+    return captured.value;
   }
 
   async function evaluateDirectReplyRouterGate(input: {

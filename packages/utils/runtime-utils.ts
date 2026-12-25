@@ -85,10 +85,7 @@ export function opaqueErrorCause(error: unknown, fallback: string): unknown {
 }
 
 export function isPanic(value: unknown): value is Panic {
-  return Result.try({ try: () => Panic.is(value), catch: () => undefined }).match({
-    ok: (isValuePanic) => isValuePanic,
-    err: () => false,
-  });
+  return Result.try({ try: () => Panic.is(value), catch: () => undefined }).unwrapOr(false);
 }
 
 export function errorCode(error: unknown): string | undefined {

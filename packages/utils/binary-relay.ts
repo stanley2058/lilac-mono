@@ -111,7 +111,7 @@ export async function connectBinaryWebSocket(
     },
     catch: () => new BinaryRelayError({ message: "Viewer transport unavailable" }),
   });
-  const socket = created.match({ ok: (value) => value, err: () => null });
+  const socket = created.unwrapOr(null);
   if (!socket) return Result.err(new BinaryRelayError({ message: "Viewer transport unavailable" }));
   socket.binaryType = "arraybuffer";
   const relay = new BinaryRelay(

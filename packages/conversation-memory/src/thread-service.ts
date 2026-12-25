@@ -1145,7 +1145,7 @@ async function resolveUtilityModelCapability(
     overrides: config?.overrides ?? {},
   });
   const resolved = await capability.resolveResult(modelSpec);
-  return resolved.match({ ok: (value) => value, err: () => null });
+  return resolved.unwrapOr(null);
 }
 
 function stableHash(input: string): string {

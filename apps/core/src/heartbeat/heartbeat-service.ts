@@ -522,11 +522,8 @@ export async function startHeartbeatServiceResult(params: {
         ),
       };
     }
-    const lifecycleStopError = lifecycleStop.value.match({
-      err: (error) => error,
-      ok: () => null,
-    });
-    if (lifecycleStopError) return { kind: "result", result: Result.err(lifecycleStopError) };
+    const captured = lifecycleStop.value;
+    if (captured.isErr()) return { kind: "result", result: Result.err(captured.error) };
     if (tickSettled.status === "rejected") {
       return {
         kind: "result",

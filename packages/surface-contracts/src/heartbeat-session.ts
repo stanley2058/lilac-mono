@@ -232,18 +232,14 @@ function createQuietHoursFormatter(timezone: string | undefined): Intl.DateTimeF
         ...(timezone ? { timeZone: timezone } : {}),
       }),
     catch: captureError,
-  }).match<
-    | { readonly kind: "success"; readonly formatter: Intl.DateTimeFormat }
-    | { readonly kind: "failure"; readonly failure: Error }
-  >({
-    ok: (formatter) => ({ kind: "success", formatter }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
   });
-  if (created.kind === "success") return created.formatter;
-  if (isPanic(created.failure)) preserveToolPanic(created.failure);
-  return new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  if (created.isErr()) {
+    if (isPanic(created.error.cause)) preserveToolPanic(created.error.cause);
+    return new Intl.DateTimeFormat("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  }
+  return created.value;
 }

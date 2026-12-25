@@ -308,9 +308,8 @@ class RestrictedReadFs implements IFileSystem {
   async exists(pathName: string) {
     if (this.denyOutsideMount && normalizeVirtualPath(pathName) !== "/") return false;
     const readable = await captureRestrictedHostPromise(() => this.assertReadable(pathName));
-    const readError = readable.match({ ok: () => null, err: (error) => error });
-    if (readError) {
-      const cause = preserveToolPanic(readError);
+    if (readable.isErr()) {
+      const cause = preserveToolPanic(readable.error);
       const message = opaqueErrorMessage(cause, "Restricted path is unavailable");
       if (message.startsWith("Access denied in restricted mode:")) return false;
       signalRestrictedBashFailure("authorize_exists", message);

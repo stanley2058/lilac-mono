@@ -367,11 +367,7 @@ async function ensurePlaywrightChromiumInstalled(options: {
       ? $`bunx playwright install chromium --with-deps`.then(() => undefined)
       : $`bunx playwright install chromium`.then(() => undefined),
   );
-  const installFailure = installed.match({
-    ok: () => undefined,
-    err: (failure) => failure,
-  });
-  if (installFailure) return Result.err(installFailure);
+  if (installed.isErr()) return Result.err(installed.error);
 
   const nowExists = await Bun.file(pwPath).exists();
   if (!nowExists) {
@@ -1722,10 +1718,7 @@ export class Onboarding extends DefinedServerTool {
           const loginAttempt = await captureOperation(() =>
             this.dependencies.getGithubViewerLogin({ apiBaseUrl, token }),
           );
-          const login = loginAttempt.match({
-            ok: (value) => value,
-            err: () => null,
-          });
+          const login = loginAttempt.unwrapOr(null);
 
           const wrote = yield* Result.await(
             captureOperation(() =>

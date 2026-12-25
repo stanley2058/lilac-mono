@@ -73,7 +73,7 @@ function captureConfigReadFailure(cause: unknown): ConfigReadFailureSettlement {
       try: (): Panic | undefined => (Panic.is(cause) ? cause : undefined),
       catch: () => undefined,
     });
-    const panic = inspected.match({ ok: (value) => value, err: () => undefined });
+    const panic = inspected.unwrapOr(undefined);
     return panic === undefined ? { kind: "ordinary" } : { kind: "panic", panic };
   };
 }

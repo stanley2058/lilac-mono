@@ -139,15 +139,11 @@ function defaultErrorSummary(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
   const serialized = captureAgentOperation(() => JSON.stringify(error));
-  const outcome = serialized.match<
-    { readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: unknown }
-  >({
-    ok: (value) => ({ ok: true, value }),
-    err: (cause) => ({ ok: false, error: cause }),
-  });
-  if (outcome.ok) return outcome.value;
-  rethrowAgentPanic(outcome.error);
-  return String(error);
+  if (serialized.isErr()) {
+    rethrowAgentPanic(serialized.error);
+    return String(error);
+  }
+  return serialized.value;
 }
 
 export function createTransientModelRetryController(params: {
@@ -287,10 +283,9 @@ export function createTransientModelRetryController(params: {
         const delayed = await captureAgentPromise(() =>
           sleep(delayMs, undefined, { signal: context.abortSignal }),
         );
-        const delayError = delayed.match({ ok: () => undefined, err: (cause) => cause });
-        if (delayError !== undefined) {
-          rethrowAgentPanic(delayError);
-          if (!context.abortSignal?.aborted) throw delayError;
+        if (delayed.isErr()) {
+          rethrowAgentPanic(delayed.error);
+          if (!context.abortSignal?.aborted) throw delayed.error;
           logSkipped("aborted-during-backoff");
           return "fail";
         }

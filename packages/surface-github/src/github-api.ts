@@ -132,7 +132,7 @@ export async function decodeGithubApiErrorResponse(
       status: response.status,
       statusText: response.statusText,
       path,
-      body: body.match({ ok: (value) => value, err: () => "" }),
+      body: body.unwrapOr(""),
       headers: response.headers,
     }),
   );
@@ -179,22 +179,16 @@ async function captureGithubApiExternal<T, E>(
   run: () => Promise<T>,
   mapError: (cause: Error) => E,
 ): Promise<ResultType<T, E>> {
-  const captured = (
-    await Result.tryPromise({
-      try: run,
-      catch: captureError,
-    })
-  ).match<
-    | { readonly kind: "success"; readonly value: T }
-    | { readonly kind: "failure"; readonly failure: Error }
-  >({
-    ok: (value) => ({ kind: "success", value }),
-    err: ({ cause }) => ({ kind: "failure", failure: cause }),
+  const captured = await Result.tryPromise({
+    try: run,
+    catch: captureError,
   });
-  if (captured.kind === "success") return Result.ok(captured.value);
-  const cause = captured.failure;
-  if (Panic.is(cause)) throw cause;
-  return Result.err(mapError(cause));
+  if (captured.isErr()) {
+    const cause = captured.error.cause;
+    if (Panic.is(cause)) throw cause;
+    return Result.err(mapError(cause));
+  }
+  return Result.ok(captured.value);
 }
 
 async function captureGithubResponseText(response: Response): Promise<ResultType<string, Error>> {
@@ -582,7 +576,7 @@ export async function getPreferredGithubActorLoginOrNull(): Promise<string | nul
  */
 export async function getGithubWebBaseUrl(): Promise<string> {
   const user = await readGithubUserTokenSecretResult(env.dataDir);
-  const userSecret = user.match({ ok: (value) => value, err: () => null });
+  const userSecret = user.unwrapOr(null);
   const app = userSecret ? null : await readGithubAppSecretResult(env.dataDir);
   const secret = userSecret ?? app?.match({ ok: (value) => value, err: () => null });
   return githubWebBaseUrl({ host: secret?.host, apiBaseUrl: secret?.apiBaseUrl });

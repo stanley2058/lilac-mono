@@ -216,7 +216,7 @@ function slotKey(key: string, slotId: string): string {
 const draftKeySchema = z.tuple([z.string(), z.string()]);
 function localDraftId(key: string, scopeKey: string): string | undefined {
   const decoded = Result.try({ try: () => JSON.parse(key), catch: () => undefined });
-  const value = decoded.match({ ok: (value) => value, err: () => undefined });
+  const value = decoded.unwrapOr(undefined);
   const parsed = draftKeySchema.safeParse(value);
   if (!parsed.success || parsed.data[0] !== scopeKey) return undefined;
   return parsed.data[1];
@@ -372,7 +372,7 @@ export class WebNativeCache implements NativeCache {
         }),
       catch: () => undefined,
     });
-    const db = result.match({ ok: (value) => value, err: () => undefined });
+    const db = result.unwrapOr(undefined);
     if (!db) return undefined;
     this.database = db;
     this.hasOpened = true;
@@ -393,15 +393,13 @@ export class WebNativeCache implements NativeCache {
       try: () => operation(db),
       catch: (cause) => ({ closed: connectionClosed(cause) }),
     });
-    const outcome = result.match<{ value: T } | { closed: boolean }>({
-      ok: (value) => ({ value }),
-      err: (failure) => failure,
-    });
-    if ("value" in outcome) return outcome;
-    if (!outcome.closed || reopened) return { failed: true };
-    // Browsers close idle connections on their own, for example to free storage.
-    if (this.database === db) this.close();
-    return this.run(operation, true);
+    if (result.isErr()) {
+      if (!result.error.closed || reopened) return { failed: true };
+      // Browsers close idle connections on their own, for example to free storage.
+      if (this.database === db) this.close();
+      return this.run(operation, true);
+    }
+    return { value: result.value };
   }
   private async attempt<T>(
     operation: (database: IDBDatabase) => Promise<T>,
@@ -450,7 +448,7 @@ export class WebNativeCache implements NativeCache {
         }),
       catch: () => undefined,
     });
-    return deleted.match({ ok: (value) => value, err: () => false });
+    return deleted.unwrapOr(false);
   }
   async read(scope: CacheScope, threadId: string): Promise<ThreadCheckpoint | undefined> {
     const epoch = this.epoch;

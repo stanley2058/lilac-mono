@@ -113,11 +113,8 @@ async function runWorker(socketPath: string): Promise<void> {
           try: () => request.json(),
           catch: () => undefined,
         })
-      ).match({ ok: (value) => value, err: () => undefined });
-      const invocation = decodeInvocationRequest(requestPayload).match({
-        ok: (value) => value,
-        err: () => undefined,
-      });
+      ).unwrapOr(undefined);
+      const invocation = decodeInvocationRequest(requestPayload).unwrapOr(undefined);
       if (!invocation) return new Response("Invalid invocation", { status: 400 });
       const response = await runCapturedCliInvocation(invocation, request.signal);
       return new Response(new Blob([response.stdout, response.stderr]), {
@@ -137,10 +134,7 @@ async function runWorker(socketPath: string): Promise<void> {
 
 async function runCapturedEntrypoint(): Promise<void> {
   const requestPayload = await Bun.stdin.json();
-  const request = decodeInvocationRequest(requestPayload).match({
-    ok: (value) => value,
-    err: () => undefined,
-  });
+  const request = decodeInvocationRequest(requestPayload).unwrapOr(undefined);
   if (!request) {
     reportLauncherDefect();
     return;

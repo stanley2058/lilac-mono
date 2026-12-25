@@ -1274,10 +1274,7 @@ export async function createCoreRuntime(
           const version = readCoreConfigVersionResult(
             Bun.YAML.parse(await fs.readFile(configPath, "utf8")),
           );
-          return version.match<number | "unknown">({
-            ok: (value) => value,
-            err: () => "unknown",
-          });
+          return version.unwrapOr("unknown");
         },
         catch: captureRuntimeError,
       })

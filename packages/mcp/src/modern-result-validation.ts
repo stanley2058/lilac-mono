@@ -107,10 +107,7 @@ function decodeJsonRpcPayload(
     },
     catch: captureError,
   });
-  return decoded.match({
-    ok: (value) => value,
-    err: () => undefined,
-  });
+  return decoded.unwrapOr(undefined);
 }
 
 function invalidModernResultMessage(
@@ -317,10 +314,7 @@ async function enforceModernJsonResponse(
     try: () => response.clone().text(),
     catch: captureError,
   });
-  const text = read.match({
-    ok: (value) => value,
-    err: () => undefined,
-  });
+  const text = read.unwrapOr(undefined);
   if (text === undefined) {
     return {
       discoveryState: request.method === "server/discover" ? "blocked" : undefined,
@@ -413,22 +407,16 @@ async function fetchModernDiscovery(
     try: () => fetchFn(...args),
     catch: captureError,
   });
-  const decision = fetched.match<
-    | { readonly kind: "response"; readonly response: Response }
-    | { readonly kind: "failure"; readonly failure: ReturnType<typeof captureError> }
-  >({
-    ok: (response) => ({ kind: "response", response }),
-    err: (failure) => ({ kind: "failure", failure }),
-  });
-  if (decision.kind === "response") return decision.response;
-
-  signalTransportCancellation(args[1]?.signal);
-  retainTransportPanic(decision.failure.cause, panicHolder);
-  preserveTransportPanic(decision.failure.cause);
-  return new Response(
-    JSON.stringify(invalidModernResultMessage(request.id, "Modern MCP discovery request failed")),
-    { status: 200, headers: { "content-type": "application/json" } },
-  );
+  if (fetched.isErr()) {
+    signalTransportCancellation(args[1]?.signal);
+    retainTransportPanic(fetched.error.cause, panicHolder);
+    preserveTransportPanic(fetched.error.cause);
+    return new Response(
+      JSON.stringify(invalidModernResultMessage(request.id, "Modern MCP discovery request failed")),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }
+  return fetched.value;
 }
 
 interface EventDelimiterSearch {
@@ -712,23 +700,16 @@ function wrapCustomTransport(transport: MCPTransport): MCPTransport {
         try: () => transport.send(message, options),
         catch: captureError,
       });
-      const decision = sent.match<
-        | { readonly kind: "sent" }
-        | { readonly kind: "failure"; readonly failure: ReturnType<typeof captureError> }
-      >({
-        ok: () => ({ kind: "sent" }),
-        err: (failure) => ({ kind: "failure", failure }),
-      });
-      if (decision.kind === "sent") return;
-
-      signalTransportCancellation(options?.signal);
-      retainTransportPanic(decision.failure.cause, discoveryPanic);
-      preserveTransportPanic(decision.failure.cause);
-      requestMethods.delete(message.id);
-      discoveryState = "blocked";
-      wrapped.onmessage?.(
-        invalidModernResultMessage(message.id, "Modern MCP discovery request failed"),
-      );
+      if (sent.isErr()) {
+        signalTransportCancellation(options?.signal);
+        retainTransportPanic(sent.error.cause, discoveryPanic);
+        preserveTransportPanic(sent.error.cause);
+        requestMethods.delete(message.id);
+        discoveryState = "blocked";
+        wrapped.onmessage?.(
+          invalidModernResultMessage(message.id, "Modern MCP discovery request failed"),
+        );
+      }
     },
     close: (options) => {
       requestMethods.clear();

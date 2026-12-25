@@ -623,7 +623,7 @@ export function Chat(props: ChatProps) {
       catch: () => undefined,
     });
     // Without a fresh list the server still rejects a stale token, so let it decide.
-    const questions = fetched.match({ ok: (value) => value, err: () => undefined });
+    const questions = fetched.unwrapOr(undefined);
     if (!questions) return true;
     return questions.some(
       (question) =>

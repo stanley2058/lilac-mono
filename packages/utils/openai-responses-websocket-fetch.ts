@@ -201,10 +201,7 @@ export function createOpenAIResponsesWebSocketFetch(
     }
 
     const decodedBody = decodeResponsesRequestBody(encodedBody);
-    const parsedBody = decodedBody.match({
-      ok: (value) => value,
-      err: () => undefined,
-    });
+    const parsedBody = decodedBody.unwrapOr(undefined);
     if (parsedBody === undefined) return forwardWithSseNormalization();
 
     if (parsedBody.stream !== true) {
@@ -1137,7 +1134,7 @@ function normalizeSseFrame(
     try: () => JSON.parse(data) as unknown,
     catch: () => undefined,
   });
-  const parsed = decoded.match({ ok: (value) => value, err: () => undefined });
+  const parsed = decoded.unwrapOr(undefined);
   if (parsed === undefined) return { frame: `${normalizedFrame}\n\n`, type: "" };
 
   const event = asRecord(parsed);
@@ -1369,7 +1366,7 @@ async function decodeRequestBody(input: FetchInput, init?: FetchInit): Promise<s
       try: () => input.clone().text(),
       catch: () => undefined,
     });
-    return captured.match({ ok: (value) => value, err: () => undefined });
+    return captured.unwrapOr(undefined);
   }
 
   return undefined;

@@ -247,7 +247,7 @@ export function createCoreToolPluginManager(params: {
       assembleLevel1ToolsetResult(buildParams, generation, mcpRun),
     ]);
     if (built.status === "fulfilled") {
-      const toolset = built.value.match({ ok: (value) => value, err: () => null });
+      const toolset = built.value.unwrapOr(null);
       if (toolset) return Result.ok({ ...toolset, release });
     }
     const [cleanup] = await Promise.allSettled([release()]);

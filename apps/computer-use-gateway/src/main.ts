@@ -16,10 +16,9 @@ async function main() {
     const store = yield* RunnerStore.open(config.database);
     const lifecycle = new ComputerLifecycle(store, docker, config);
     const reconciled = await lifecycle.reconcile();
-    const error = reconciled.match({ ok: () => null, err: (value) => value });
-    if (error) {
+    if (reconciled.isErr()) {
       store.close();
-      return Result.err(error);
+      return Result.err(reconciled.error);
     }
     const handler = createComputerGatewayServer(lifecycle, config.bearer);
     const listening = Result.try({
@@ -34,7 +33,7 @@ async function main() {
         }),
       catch: () => failure("unavailable", "Cannot listen on gateway port 8080"),
     });
-    const server = listening.match({ ok: (value) => value, err: () => null });
+    const server = listening.unwrapOr(null);
     if (!server) {
       store.close();
       return Result.err(failure("unavailable", "Cannot listen on gateway port 8080"));

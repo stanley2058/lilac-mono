@@ -1786,12 +1786,11 @@ export function fsTool(
                 denyPaths: remoteDenyPaths,
                 signal: options.abortSignal,
               });
-              const remoteError = remoteRes.match({ ok: () => null, err: (error) => error });
-              if (remoteError) {
+              if (remoteRes.isErr()) {
                 return {
                   success: false,
                   resolvedPath: input.path,
-                  error: { code: "UNKNOWN", message: remoteError.message },
+                  error: { code: "UNKNOWN", message: remoteRes.error.message },
                 };
               }
               const remoteOutput = selectResultValue(remoteRes);
@@ -2192,9 +2191,8 @@ export function fsTool(
             maxMatches: input.maxResults ?? 100,
             signal: options.abortSignal,
           });
-          const searchError = searched.match({ ok: () => null, err: (error) => error });
-          if (searchError) {
-            return boundGrepOutput(grepFailure(mode, searchError.message), maxOutputBytes);
+          if (searched.isErr()) {
+            return boundGrepOutput(grepFailure(mode, searched.error.message), maxOutputBytes);
           }
           const searchValue = selectResultValue(searched);
           if (mode === "default") {
@@ -2365,12 +2363,11 @@ export function fsTool(
             denyPaths: remoteDenyPaths,
             signal: options.abortSignal,
           });
-          const remoteError = remoteRes.match({ ok: () => null, err: (error) => error });
-          if (remoteError) {
+          if (remoteRes.isErr()) {
             return normalizeEditOutput({
               success: false,
               resolvedPath: debugPath,
-              error: { code: "UNKNOWN", message: remoteError.message },
+              error: { code: "UNKNOWN", message: remoteRes.error.message },
             });
           }
           const remoteOutput = selectResultValue(remoteRes);

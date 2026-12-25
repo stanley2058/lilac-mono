@@ -186,7 +186,7 @@ function readProcessStartTicks(pid: number): string | null {
       return fields[19] ?? null;
     },
     catch: () => null,
-  }).match({ ok: (value) => value, err: () => null });
+  }).unwrapOr(null);
 }
 
 function signalProcessGroup(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
@@ -339,7 +339,7 @@ export class JobService {
           try: () => open(pendingLogPath, "a", 0o600),
           catch: captureRuntimeError,
         });
-        handle = opened.match<FileHandle | null>({ ok: (value) => value, err: () => null });
+        handle = opened.unwrapOr(null);
         if (handle) return this.#openLog(handle);
         logger.warn("pending job output could not be stored", { jobId });
         return null;

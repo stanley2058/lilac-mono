@@ -49,10 +49,9 @@ type ToolArgs = z.infer<typeof toolArgsSchema>;
 /** Native labels carry JSON arguments; older labels carry arguments already formatted by Core. */
 export function decodeToolLabelArgs(args: string): ToolArgs | undefined {
   if (!args.startsWith("{")) return undefined;
-  const value = Result.try({ try: () => JSON.parse(args), catch: () => undefined }).match({
-    ok: (value) => value,
-    err: () => undefined,
-  });
+  const value = Result.try({ try: () => JSON.parse(args), catch: () => undefined }).unwrapOr(
+    undefined,
+  );
   const parsed = toolArgsSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 }

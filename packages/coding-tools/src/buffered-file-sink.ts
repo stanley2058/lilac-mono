@@ -32,7 +32,7 @@ function captureBufferedSinkFailure(cause: unknown): BufferedSinkFailureSettleme
       try: (): Panic | undefined => (Panic.is(cause) ? cause : undefined),
       catch: () => undefined,
     });
-    const panic = inspected.match({ ok: (value) => value, err: () => undefined });
+    const panic = inspected.unwrapOr(undefined);
     if (panic) return { kind: "panic", panic };
     const error = Result.try({
       try: () => (cause instanceof Error ? cause : new Error("Opaque buffered file sink failure")),
@@ -147,13 +147,11 @@ export class BufferedFileSink {
           catch: captureBufferedSinkFailure,
         }),
       );
-      const closeFailure = closed.match({ ok: () => undefined, err: (failure) => failure });
-      if (closeFailure) {
-        return signalBufferedFileSinkHost(bufferedSinkError(closeFailure));
+      if (closed.isErr()) {
+        return signalBufferedFileSinkHost(bufferedSinkError(closed.error));
       }
-      const flushFailure = flushed.match({ ok: () => undefined, err: (failure) => failure });
-      if (flushFailure) {
-        return signalBufferedFileSinkHost(bufferedSinkError(flushFailure));
+      if (flushed.isErr()) {
+        return signalBufferedFileSinkHost(bufferedSinkError(flushed.error));
       }
     });
     this.terminalPromise = operation;

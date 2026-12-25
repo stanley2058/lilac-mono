@@ -98,7 +98,7 @@ async function readCheckpointImage(reference: McpImageCheckpointReference): Prom
     },
     catch: () => null,
   });
-  const data = read.match({ ok: (value) => value, err: () => null });
+  const data = read.unwrapOr(null);
   if (data === null) return { type: "text", text: unavailableImageMarker(reference) };
   return {
     type: "file",

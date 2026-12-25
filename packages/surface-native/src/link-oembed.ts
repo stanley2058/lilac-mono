@@ -70,7 +70,7 @@ function decodeOembedReply(body: string): OembedReply | undefined {
   const json = Result.try({
     try: (): unknown => JSON.parse(body),
     catch: () => undefined,
-  }).match({ ok: (value) => value, err: () => undefined });
+  }).unwrapOr(undefined);
   return oembedSchema.safeParse(json).data;
 }
 

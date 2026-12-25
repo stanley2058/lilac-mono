@@ -162,7 +162,7 @@ export class WorkflowTriggerScheduler {
         },
         (trigger.schedulingPolicy.skipMissed ? now : fireAt) + 1,
       );
-      nextFireAt = computed.match({ ok: (value) => value, err: () => null });
+      nextFireAt = computed.unwrapOr(null);
       if (nextFireAt === null) return;
     }
     const runId = `wfrun:${sha256(`${trigger.triggerId}:${fireAt}`)}`;

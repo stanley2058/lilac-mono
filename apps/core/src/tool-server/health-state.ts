@@ -804,8 +804,7 @@ export function createToolServerHealthState(options: ToolServerHealthStateOption
         try: runWatchdog,
         catch: captureError,
       });
-      const failure = watched.match({ ok: () => null, err: ({ cause }) => cause });
-      if (failure) reportWatchdogDefect(failure);
+      if (watched.isErr()) reportWatchdogDefect(watched.error.cause);
     }
   }
 

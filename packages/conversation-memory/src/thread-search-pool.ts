@@ -140,17 +140,12 @@ export class ConversationThreadSearchPool {
     };
     transport.onmessage = (event) => {
       if (slot.transport !== transport) return;
-      const decoded = decodeThreadSearchResponse(event).match<
-        { response: ThreadSearchResponse } | { error: Error }
-      >({
-        ok: (response) => ({ response }),
-        err: (error) => ({ error }),
-      });
-      if ("error" in decoded) {
+      const decoded = decodeThreadSearchResponse(event);
+      if (decoded.isErr()) {
         this.stop(decoded.error);
         return;
       }
-      const response = decoded.response;
+      const response = decoded.value;
       if (response.type === "worker-memory") {
         slot.memory.recordSample(response);
         return;

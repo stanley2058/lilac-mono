@@ -67,7 +67,7 @@ export async function resolveDiscordReferencedMessage<E>(input: {
           channelId: refChannelId,
           messageId: ref.messageId,
         })
-        .then((result) => result.match({ ok: (value) => value, err: () => null }));
+        .then((result) => result.unwrapOr(null));
       input.fetchedReferenceByKey?.set(targetKey, referencedPromise);
     }
 

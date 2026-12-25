@@ -177,14 +177,7 @@ export function startConversationThreadMaterializer(params: {
     target.onmessage = (event) => {
       if (target !== worker) return;
       const decoded = decodeThreadMaterializerWorkerResponse(event.data);
-      const outcome = decoded.match<
-        | { readonly ok: true; readonly response: ThreadMaterializerWorkerResponse }
-        | { readonly ok: false }
-      >({
-        ok: (response) => ({ ok: true, response }),
-        err: () => ({ ok: false }),
-      });
-      if (!outcome.ok) {
+      if (decoded.isErr()) {
         const error = new ThreadMaterializerOperationFailed({
           operation: "worker-protocol",
           message: "conversation thread materializer worker sent an invalid response",
@@ -196,7 +189,7 @@ export function startConversationThreadMaterializer(params: {
         restartWorker(error);
         return;
       }
-      handleWorkerResponse(outcome.response);
+      handleWorkerResponse(decoded.value);
     };
 
     target.onerror = (event) => {

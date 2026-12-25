@@ -1313,20 +1313,16 @@ export class DiscoveryService {
       try: () => this.store.close(),
       catch: (cause) => captureError(cause, "Discovery search failed"),
     });
-    const outcome = closed.match<
-      { readonly kind: "success" } | { readonly kind: "failure"; readonly cause: unknown }
-    >({
-      ok: () => ({ kind: "success" }),
-      err: ({ cause }) => ({ kind: "failure", cause }),
-    });
-    if (outcome.kind === "success") return Result.ok();
-    rethrowPanic(outcome.cause);
-    return Result.err(
-      new DiscoveryCloseError({
-        cause: opaqueErrorCause(outcome.cause, "Opaque discovery close failure"),
-        message: "Failed to close discovery storage",
-      }),
-    );
+    if (closed.isErr()) {
+      rethrowPanic(closed.error.cause);
+      return Result.err(
+        new DiscoveryCloseError({
+          cause: opaqueErrorCause(closed.error.cause, "Opaque discovery close failure"),
+          message: "Failed to close discovery storage",
+        }),
+      );
+    }
+    return Result.ok();
   }
 
   close(): void {
@@ -1969,30 +1965,26 @@ export class DiscoveryService {
       try: () => pending,
       catch: (cause) => captureError(cause, "Discovery search failed"),
     });
-    const outcome = searched.match<
-      | { readonly kind: "success"; readonly value: DiscoverySearchResult }
-      | { readonly kind: "failure"; readonly cause: Error }
-    >({
-      ok: (value) => ({ kind: "success", value }),
-      err: ({ cause }) => ({ kind: "failure", cause }),
-    });
-    if (outcome.kind === "success") return Result.ok(outcome.value);
-    if (isPanic(outcome.cause)) {
-      await pending;
+    if (searched.isErr()) {
+      if (isPanic(searched.error.cause)) {
+        await pending;
+        return Result.err(
+          new DiscoverySearchOperationError({
+            cause: opaqueErrorCause(searched.error.cause, "Opaque discovery search failure"),
+            message: "Discovery search failed",
+          }),
+        );
+      }
+      if (DiscoverySearchInputError.is(searched.error.cause))
+        return Result.err(searched.error.cause);
       return Result.err(
         new DiscoverySearchOperationError({
-          cause: opaqueErrorCause(outcome.cause, "Opaque discovery search failure"),
+          cause: opaqueErrorCause(searched.error.cause, "Opaque discovery search failure"),
           message: "Discovery search failed",
         }),
       );
     }
-    if (DiscoverySearchInputError.is(outcome.cause)) return Result.err(outcome.cause);
-    return Result.err(
-      new DiscoverySearchOperationError({
-        cause: opaqueErrorCause(outcome.cause, "Opaque discovery search failure"),
-        message: "Discovery search failed",
-      }),
-    );
+    return Result.ok(searched.value);
   }
 
   async search(input: DiscoverySearchInput): Promise<DiscoverySearchResult> {

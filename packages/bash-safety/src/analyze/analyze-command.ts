@@ -17,19 +17,17 @@ function parseBashCommand(command: string): ResultType<ScriptNode, BashCommandPa
     try: () => parse(command),
     catch: (cause) => ({ cause }),
   });
-  const outcome = captured.match<{ readonly value: ScriptNode } | { readonly cause: unknown }>({
-    ok: (value) => ({ value }),
-    err: ({ cause }) => ({ cause }),
-  });
-  if ("value" in outcome) return Result.ok(outcome.value);
-  if (Panic.is(outcome.cause)) throw outcome.cause;
-  return Result.err(
-    new BashCommandParseFailed({
-      command,
-      cause: outcome.cause,
-      message: "Bash command could not be parsed",
-    }),
-  );
+  if (captured.isErr()) {
+    if (Panic.is(captured.error.cause)) throw captured.error.cause;
+    return Result.err(
+      new BashCommandParseFailed({
+        command,
+        cause: captured.error.cause,
+        message: "Bash command could not be parsed",
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 export function analyzeCommandInternal(

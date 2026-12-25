@@ -409,10 +409,7 @@ function appendPersistedSyntheticSuffix(input: {
     requestId: input.requestId,
   });
   if (!manifest) return true;
-  const manifestValue = manifest.match({
-    ok: (value) => value,
-    err: () => null,
-  });
+  const manifestValue = manifest.unwrapOr(null);
   if (
     !manifestValue ||
     !manifestValue.segments.some((segment) => segment.atoms[0]?.kind === "synthetic")
@@ -761,10 +758,7 @@ async function composeSelectedDiscordChain(input: {
           },
           ownedBlobs: [],
         });
-        const admittedValue = admitted.match({
-          ok: (value) => value,
-          err: () => null,
-        });
+        const admittedValue = admitted.unwrapOr(null);
         if (!admittedValue) {
           lineageComplete = false;
           continue;
@@ -1039,7 +1033,7 @@ function resolveTranscriptSnapshot(input: {
     channelId: input.channelId,
     messageId: input.messageId,
   });
-  return transcript.match({ ok: (value) => value, err: () => null });
+  return transcript.unwrapOr(null);
 }
 
 function shouldIncludeInModelContext(msg: SurfaceMessage): boolean {
@@ -1794,10 +1788,7 @@ export async function composeRecentChannelMessages(
                 : undefined,
             })
           : Result.ok(null);
-        const divider = dividerResult.match({
-          ok: (value) => value,
-          err: () => null,
-        });
+        const divider = dividerResult.unwrapOr(null);
         const anchoredAfterDivider = divider
           ? anchored.filter(
               (message) =>

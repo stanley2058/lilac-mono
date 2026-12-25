@@ -256,9 +256,7 @@ export class RequestDeliveryCoordinator<
     readonly publicationError: Error;
   }): Promise<ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>> {
     const { claim, publisher, record, publicationError } = input;
-    const reconciled = this.#store
-      .load(record.requestDeliveryId)
-      .match({ err: () => null, ok: (latest) => latest });
+    const reconciled = this.#store.load(record.requestDeliveryId).unwrapOr(null);
     if (reconciled?.publication) {
       return this.#confirmRecordedPublication({
         claim,

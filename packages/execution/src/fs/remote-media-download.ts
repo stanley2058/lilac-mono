@@ -16,30 +16,26 @@ class RemoteMediaDownloadFailed extends TaggedError("RemoteMediaDownloadFailed")
 }> {}
 
 export const readRemoteMedia: ReadRemoteMedia = async ({ url, abortSignal, maxBytes }) => {
-  const captured = (
-    await Result.tryPromise({
-      try: () => createDownload({ maxBytes })({ url, abortSignal }),
-      catch: captureError,
-    })
-  ).match<
-    | { readonly kind: "success"; readonly data: Uint8Array }
-    | { readonly kind: "failure"; readonly cause: Error }
-  >({
-    ok: ({ data }) => ({ kind: "success", data }),
-    err: ({ cause }) => ({ kind: "failure", cause }),
+  const captured = await Result.tryPromise({
+    try: () => createDownload({ maxBytes })({ url, abortSignal }),
+    catch: captureError,
   });
-  if (captured.kind === "success") return Result.ok({ data: captured.data });
-  if (Panic.is(captured.cause)) throw captured.cause;
-  // The SDK exposes size failures only through its download error message.
-  if (/too large|media limit|maximum \d+ bytes|exceeded.*bytes/i.test(captured.cause.message)) {
-    return Result.err(new RemoteMediaTooLarge({ message: captured.cause.message }));
+  if (captured.isErr()) {
+    if (Panic.is(captured.error.cause)) throw captured.error.cause;
+    // The SDK exposes size failures only through its download error message.
+    if (
+      /too large|media limit|maximum \d+ bytes|exceeded.*bytes/i.test(captured.error.cause.message)
+    ) {
+      return Result.err(new RemoteMediaTooLarge({ message: captured.error.cause.message }));
+    }
+    return Result.err(
+      new RemoteMediaDownloadFailed({
+        cause: captured.error.cause,
+        message: opaqueErrorMessage(captured.error.cause, "Remote media download failed"),
+      }),
+    );
   }
-  return Result.err(
-    new RemoteMediaDownloadFailed({
-      cause: captured.cause,
-      message: opaqueErrorMessage(captured.cause, "Remote media download failed"),
-    }),
-  );
+  return Result.ok({ data: captured.value.data });
 };
 
 /** The SDK download checks IP literals but not resolved names, so restricted reads use this one. */

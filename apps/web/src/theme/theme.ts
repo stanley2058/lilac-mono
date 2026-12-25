@@ -203,7 +203,7 @@ export async function loadSavedTheme() {
     Result.try({
       try: () => localStorage.getItem(key),
       catch: () => "Storage unavailable",
-    }).match({ ok: (value) => value, err: () => null });
+    }).unwrapOr(null);
   themeStore.setState({
     selection: decodeThemeSelection(read(selectionKey)),
     style: decodeStyleSelection(read(styleKey)),

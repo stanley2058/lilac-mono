@@ -1433,43 +1433,38 @@ export class McpRegistry implements McpRegistryApi {
             try: () => result,
             catch: captureError,
           });
-          const outcome = captured.match<
-            | { readonly kind: "success"; readonly value: T }
-            | { readonly kind: "failure"; readonly failure: { readonly cause: unknown } }
-          >({
-            ok: (value) => ({ kind: "success", value }),
-            err: (failure) => ({ kind: "failure", failure }),
-          });
-          if (outcome.kind === "success") return outcome.value;
-          const cause = outcome.failure.cause;
-          rethrowPanic(cause);
-          if (
-            !args[1]?.abortSignal?.aborted &&
-            !mcpNonTerminalExecutionErrorSchema.safeParse(cause).success
-          ) {
-            const current = this.entries.get(serverId);
-            if (current?.client === client) {
-              this.handleTerminalFailure(
-                serverId,
-                client,
-                new McpRegistryTerminalFailure({
-                  status: this.failureStatus(current.definition, cause),
-                  message: safeErrorText(cause, current.sensitiveValues),
-                }),
-              );
+          if (captured.isErr()) {
+            const cause = captured.error.cause;
+            rethrowPanic(cause);
+            if (
+              !args[1]?.abortSignal?.aborted &&
+              !mcpNonTerminalExecutionErrorSchema.safeParse(cause).success
+            ) {
+              const current = this.entries.get(serverId);
+              if (current?.client === client) {
+                this.handleTerminalFailure(
+                  serverId,
+                  client,
+                  new McpRegistryTerminalFailure({
+                    status: this.failureStatus(current.definition, cause),
+                    message: safeErrorText(cause, current.sensitiveValues),
+                  }),
+                );
+              }
             }
-          }
-          const recovery = this.recoveries.get(serverId);
-          if (recovery) {
-            await this.waitForRecovery(recovery.promise, args[1]?.abortSignal);
-            const status = this.entries.get(serverId)?.status;
-            if (status && status.status !== "available") {
-              return executionUnavailable(
-                `${safeErrorText(cause)}. ${status.error}. The tool call was not replayed; its outcome may be unknown.`,
-              );
+            const recovery = this.recoveries.get(serverId);
+            if (recovery) {
+              await this.waitForRecovery(recovery.promise, args[1]?.abortSignal);
+              const status = this.entries.get(serverId)?.status;
+              if (status && status.status !== "available") {
+                return executionUnavailable(
+                  `${safeErrorText(cause)}. ${status.error}. The tool call was not replayed; its outcome may be unknown.`,
+                );
+              }
             }
+            return await result;
           }
-          return await result;
+          return captured.value;
         };
         {
           const captured = Result.try({
@@ -1644,22 +1639,22 @@ export class McpRegistry implements McpRegistryApi {
         try: () => this.closeClientOnce(client),
         catch: captureError,
       });
-      const failure = closed.match({ ok: () => null, err: ({ cause }) => cause });
-      if (!failure) return;
-      if (Panic.is(failure)) {
-        this.reportCleanupPanic(failure);
-        return;
+      if (closed.isErr()) {
+        if (Panic.is(closed.error.cause)) {
+          this.reportCleanupPanic(closed.error.cause);
+          return;
+        }
+        const latest = this.entries.get(serverId);
+        if (!latest || latest.client !== client || latest.status.status === "available") return;
+        this.entries.set(serverId, {
+          ...latest,
+          status: Object.freeze({
+            ...latest.status,
+            error: `${latest.status.error}; cleanup failed: ${safeErrorText(closed.error.cause, latest.sensitiveValues)}`,
+          }),
+        });
+        this.publishSnapshots();
       }
-      const latest = this.entries.get(serverId);
-      if (!latest || latest.client !== client || latest.status.status === "available") return;
-      this.entries.set(serverId, {
-        ...latest,
-        status: Object.freeze({
-          ...latest.status,
-          error: `${latest.status.error}; cleanup failed: ${safeErrorText(failure, latest.sensitiveValues)}`,
-        }),
-      });
-      this.publishSnapshots();
     };
     void observeClose();
   }

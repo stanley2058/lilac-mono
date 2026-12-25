@@ -1678,7 +1678,7 @@ export function createToolServer(options: ToolServerOptions) {
       },
       catch: captureError,
     });
-    return probe.match({ ok: (ok) => ok, err: () => false });
+    return probe.unwrapOr(false);
   }
 
   function recordCleanupResult(

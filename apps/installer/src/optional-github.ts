@@ -64,7 +64,7 @@ async function privateKey(prompt: Prompt): Promise<string> {
         try: () => Bun.file(absolutePath).text(),
         catch: () => "unreadable-key" as const,
       })
-    ).match({ ok: (value) => value, err: () => undefined });
+    ).unwrapOr(undefined);
     if (!content) {
       prompt.note(
         "The private key file could not be read. Choose the PEM downloaded from your GitHub App settings.",
@@ -74,7 +74,7 @@ async function privateKey(prompt: Prompt): Promise<string> {
     const valid = Result.try({
       try: () => createPrivateKey(content).asymmetricKeyType === "rsa",
       catch: () => "invalid-key" as const,
-    }).match({ ok: (value) => value, err: () => false });
+    }).unwrapOr(false);
     if (!valid) {
       prompt.note("The file must contain an unencrypted RSA private key in PEM format.");
       continue;

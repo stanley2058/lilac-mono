@@ -45,36 +45,23 @@ export function normalizeNodeFileReadableStream(
         try: async () => reader.read(),
         catch: classifyLocalFileCause,
       });
-      const outcome = captured.match<
-        | {
-            readonly kind: "read";
-            readonly result: Awaited<ReturnType<typeof reader.read>>;
-          }
-        | {
-            readonly kind: "failure";
-            readonly failure: ClassifiedLocalFileCause;
-          }
-      >({
-        ok: (result) => ({ kind: "read", result }),
-        err: (failure) => ({ kind: "failure", failure }),
-      });
-      if (outcome.kind === "failure") {
+      if (captured.isErr()) {
         controller.error(
-          outcome.failure.kind === "panic"
-            ? outcome.failure.panic
+          captured.error.kind === "panic"
+            ? captured.error.panic
             : new Error("Local blob content stream failed"),
         );
         return;
       }
-      if (outcome.result.done) {
+      if (captured.value.done) {
         controller.close();
         return;
       }
-      if (!(outcome.result.value instanceof Uint8Array)) {
+      if (!(captured.value.value instanceof Uint8Array)) {
         controller.error(new Error("Local blob content stream returned non-byte data"));
         return;
       }
-      controller.enqueue(new Uint8Array(outcome.result.value));
+      controller.enqueue(new Uint8Array(captured.value.value));
     },
     async cancel() {
       await reader.cancel();
@@ -342,19 +329,14 @@ export class LocalBlobBackend implements BlobBackend {
         return normalizeNodeFileReadableStream(handle.readableWebStream({ autoClose: true }));
       },
     });
-    const state = opened.match<
-      | { readonly kind: "stream"; readonly stream: ReadableStream<Uint8Array> }
-      | { readonly kind: "failure"; readonly failure: BlobAdapterFailure }
-    >({
-      ok: (stream) => ({ kind: "stream", stream }),
-      err: (failure) => ({ kind: "failure", failure }),
-    });
-    if (state.kind === "stream") return Result.ok(state.stream);
-    const present = await this.#inspectOptionalFile(contentKey, "inspect blob content");
-    return present.match<ResultType<ReadableStream<Uint8Array> | null, BlobAdapterFailure>>({
-      ok: (exists) => (exists ? Result.err(state.failure) : Result.ok(null)),
-      err: () => Result.err(state.failure),
-    });
+    if (opened.isErr()) {
+      const present = await this.#inspectOptionalFile(contentKey, "inspect blob content");
+      return present.match<ResultType<ReadableStream<Uint8Array> | null, BlobAdapterFailure>>({
+        ok: (exists) => (exists ? Result.err(opened.error) : Result.ok(null)),
+        err: () => Result.err(opened.error),
+      });
+    }
+    return Result.ok(opened.value);
   }
 
   async readMetadata(contentKey: string): Promise<ResultType<string | null, BlobAdapterFailure>> {

@@ -186,10 +186,7 @@ async function reportDetached(
   job: JobRecord,
   afterMs: number,
 ): Promise<BashToolOutput> {
-  const read = (await service.read(job.sessionId, job.jobId, {})).match({
-    ok: (value) => value,
-    err: () => null,
-  });
+  const read = (await service.read(job.sessionId, job.jobId, {})).unwrapOr(null);
   const notices = [
     `Still running after ${Math.round(afterMs / 1000)} s, so it moved to the background as job ${job.jobId} (${job.mode}). stdout has the output of both streams so far, but the newest part can be missing while it is checked for secrets. A job_event reports when the command ends.`,
     ...(read && read.output.returnedFromByte > 0

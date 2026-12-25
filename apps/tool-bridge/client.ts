@@ -431,13 +431,10 @@ async function listCallableIdsBestEffort(): Promise<string[]> {
   const response = await fetchRequest(`${backendUrl()}/list`, "fetch tools list", {
     headers: lilacRequestHeaders(),
   });
-  const res = response.match({ ok: (value) => value, err: () => undefined });
+  const res = response.unwrapOr(undefined);
   if (!res?.ok) return [];
 
-  const payload = (await readResponseJson(res, "tool list")).match({
-    ok: (value) => value,
-    err: () => undefined,
-  });
+  const payload = (await readResponseJson(res, "tool list")).unwrapOr(undefined);
   if (payload === undefined) return [];
   return (await decodeCallableIdListPayload(payload)).match({
     ok: (value) => [...value],
@@ -654,18 +651,12 @@ async function listTools(): Promise<
 async function getBackendVersionInfoBestEffort(): Promise<BackendVersionInfo | null> {
   const response = (
     await fetchWithTimeout(`${backendUrl()}/versionz`, VERSION_FETCH_TIMEOUT_MS)
-  ).match({ ok: (value) => value, err: () => undefined });
+  ).unwrapOr(undefined);
   if (!response?.ok) return null;
 
-  const payload = (await readResponseJson(response, "version")).match({
-    ok: (value) => value,
-    err: () => undefined,
-  });
+  const payload = (await readResponseJson(response, "version")).unwrapOr(undefined);
   if (payload === undefined) return null;
-  return (await decodeBackendVersionPayload(payload)).match({
-    ok: (value) => value,
-    err: () => null,
-  });
+  return (await decodeBackendVersionPayload(payload)).unwrapOr(null);
 }
 
 async function toolHelp(

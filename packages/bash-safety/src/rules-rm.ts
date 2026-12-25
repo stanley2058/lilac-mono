@@ -52,22 +52,18 @@ function resolveRmPaths(
     try: () => ({ cwd: realpathSync(cwd), target: realpathSync(resolve(cwd, target)) }),
     catch: (cause) => ({ cause }),
   });
-  const outcome = captured.match<{ readonly value: ResolvedRmPaths } | { readonly cause: unknown }>(
-    {
-      ok: (value) => ({ value }),
-      err: ({ cause }) => ({ cause }),
-    },
-  );
-  if ("value" in outcome) return Result.ok(outcome.value);
-  if (Panic.is(outcome.cause)) throw outcome.cause;
-  return Result.err(
-    new RmPathResolutionFailed({
-      cwd,
-      target,
-      cause: outcome.cause,
-      message: "rm target paths could not be resolved",
-    }),
-  );
+  if (captured.isErr()) {
+    if (Panic.is(captured.error.cause)) throw captured.error.cause;
+    return Result.err(
+      new RmPathResolutionFailed({
+        cwd,
+        target,
+        cause: captured.error.cause,
+        message: "rm target paths could not be resolved",
+      }),
+    );
+  }
+  return Result.ok(captured.value);
 }
 
 /** Expects a command that already has a recursive flag. */

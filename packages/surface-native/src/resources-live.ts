@@ -448,7 +448,7 @@ function publishedFilesystemPath(url: string): string | null {
   const parsed = new URL(url);
   if (parsed.hostname && parsed.hostname !== "localhost") return null;
   const decoded = Result.try({ try: () => decodeURIComponent(parsed.pathname), catch: () => null });
-  return decoded.match({ ok: (path) => path, err: () => null });
+  return decoded.unwrapOr(null);
 }
 
 function previewErrorStatus(error: NativeFileError): number {

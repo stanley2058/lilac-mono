@@ -75,8 +75,7 @@ export class TuiController {
       try: () => task,
       catch: captureTuiException,
     });
-    const failure = captured.match({ ok: () => undefined, err: (error) => error });
-    if (failure) this.onDefect(failure);
+    if (captured.isErr()) this.onDefect(captured.error);
   }
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -101,14 +100,12 @@ export class TuiController {
       try: operation,
       catch: captureTuiException,
     });
-    const outcome = captured.match<{ value: T } | { error: Error }>({
-      ok: (value) => ({ value }),
-      err: (error) => ({ error }),
-    });
-    if ("value" in outcome) return outcome.value;
-    if (Panic.is(outcome.error)) rethrowTuiDefect(outcome.error);
-    this.update({ error: safeText(outcome.error.message) });
-    return undefined;
+    if (captured.isErr()) {
+      if (Panic.is(captured.error)) rethrowTuiDefect(captured.error);
+      this.update({ error: safeText(captured.error.message) });
+      return undefined;
+    }
+    return captured.value;
   }
   private event(event: ClientEvent): void {
     switch (event.kind) {
@@ -307,11 +304,10 @@ export class TuiController {
         ),
       catch: captureTuiException,
     });
-    const failure = result.match({ ok: () => undefined, err: (error) => error });
     this.uploads.delete(attachment.id);
-    if (failure && Panic.is(failure)) rethrowTuiDefect(failure);
-    if (failure) {
-      this.patchAttachment(attachment, { state: "failed", error: safeText(failure.message) });
+    if (result.isErr()) {
+      if (Panic.is(result.error)) rethrowTuiDefect(result.error);
+      this.patchAttachment(attachment, { state: "failed", error: safeText(result.error.message) });
       return;
     }
     this.patchAttachment(attachment, { state: "ready", progress: 1 });
