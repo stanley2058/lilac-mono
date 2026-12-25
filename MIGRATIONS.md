@@ -59,13 +59,34 @@ Core no longer contains the upgrades that release `build-36f8bfddc577-4638357374
 already run. Data that this release or a later one has opened needs no action. For older data:
 
 1. Back up as in [Plan the cutover](#plan-the-cutover), then follow that release's `MIGRATIONS.md`.
-2. Start that release once with the data and wait until it is healthy. It upgrades every store in the table.
-3. If an older Core left its workflow reply consumer group in Redis, that release does not start, and logs
-   that the consumer-group retirement failed. Stop every older Core, then start that release with
-   `LILAC_CONFIRM_SINGLE_VERSION_WORKFLOW_WAIT_RESOLVER=1`. With that release's Compose file, run
-   `docker compose run --rm --service-ports -e LILAC_CONFIRM_SINGLE_VERSION_WORKFLOW_WAIT_RESOLVER=1 lilac`
-   and wait for Core to become healthy. Current Core ignores this variable.
-4. Stop it, then start current Core.
+2. Start that release once with the existing data and Redis instance. Wait until Core is healthy.
+3. If Core logs that workflow consumer-group retirement failed because an older group exists, stop every
+   older Core before retrying with `LILAC_CONFIRM_SINGLE_VERSION_WORKFLOW_WAIT_RESOLVER=1`. Current Core
+   ignores this variable.
+4. Stop the bridge release, then start current Core.
+
+For Compose, work in the existing deployment directory. Keep its project name, environment file and
+override files, so `./data` and the project's Redis volume still point to the installation you backed up.
+Keep Redis running. Save this temporary override as `bridge.yaml`:
+
+```yaml
+services:
+  lilac:
+    image: ghcr.io/stanley2058/lilac-mono:build-36f8bfddc577-46383573740-1
+```
+
+These commands assume the default project name and a single deployment file. Include your usual
+`-p`, `--env-file` and extra `-f` options if applicable, with `-f bridge.yaml` last. Before starting Core,
+check the resolved image, data mount and Redis connection locally with `docker compose config` using
+the same options. Its output can include credentials.
+
+```sh
+docker compose -f compose.yaml -f bridge.yaml pull lilac
+docker compose -f compose.yaml -f bridge.yaml run --rm --no-deps --service-ports lilac
+```
+
+Only for the retry in step 3, insert `-e LILAC_CONFIRM_SINGLE_VERSION_WORKFLOW_WAIT_RESOLVER=1` before
+the final `lilac` in the run command. Omit the bridge override when starting current Core.
 
 | Store | Oldest supported version | If the data is older |
 | --- | --- | --- |
@@ -83,8 +104,10 @@ When Core refuses a file, it keeps the data in it. The message names the file an
 database below schema 26, it names the offline blob migration instead. Do not delete the file to get past the
 message.
 
-Core also no longer recognizes `subagent_result` tool calls in stored run checkpoints, and no longer deletes the
-message cache tables that Core used in `discord-surface.db` until February 2026.
+Core still recognizes `subagent_result` in stored run checkpoints. It skips results the model already saw
+and closes an unfinished tool call before delivering a late completion as a generated message.
+
+Core no longer deletes the message cache tables it used in `discord-surface.db` until February 2026.
 
 ### Shorter transcript retention
 
