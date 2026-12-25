@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { settleSyncResult } from "@stanley2058/lilac-utils";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
 import {
@@ -405,27 +406,13 @@ function invalidLineage(
   );
 }
 
-type CapturedLineageFailure =
-  | { readonly kind: "panic"; readonly panic: Panic }
-  | { readonly kind: "ordinary" };
-
-function captureLineageFailure(cause: unknown): () => CapturedLineageFailure {
-  return () => {
-    const inspected = Result.try({
-      try: (): Panic | undefined => (Panic.is(cause) ? cause : undefined),
-      catch: () => undefined,
-    });
-    const panic = inspected.match({ ok: (value) => value, err: () => undefined });
-    return panic ? { kind: "panic", panic } : { kind: "ordinary" };
-  };
-}
-
 export function decodeCorePrimaryLineageV2(
   value: unknown,
   canonicalMessages: unknown,
 ): ResultType<CorePrimaryLineageV2, CorePrimaryLineageInvalid> {
-  const captured = Result.try({
-    try: () => {
+  // Zod throws for some hostile values, such as cyclic JSON.
+  const outcome = settleSyncResult(
+    (): ResultType<CorePrimaryLineageV2, CorePrimaryLineageInvalid> => {
       const decodedLineage = corePrimaryLineageV2Schema.safeParse(value);
       if (!decodedLineage.success) {
         return invalidLineage(
@@ -478,22 +465,9 @@ export function decodeCorePrimaryLineageV2(
       }
       return Result.ok(lineage);
     },
-    catch: captureLineageFailure,
-  });
-  const outcome = captured
-    .mapError((settle) => settle())
-    .match<
-      | {
-          readonly kind: "result";
-          readonly result: ResultType<CorePrimaryLineageV2, CorePrimaryLineageInvalid>;
-        }
-      | { readonly kind: "failed"; readonly failure: CapturedLineageFailure }
-    >({
-      ok: (result) => ({ kind: "result", result }),
-      err: (failure) => ({ kind: "failed", failure }),
-    });
-  if (outcome.kind === "result") return outcome.result;
-  if (outcome.failure.kind === "panic") return signalEventBusPanic(outcome.failure.panic);
+  );
+  if (outcome.kind === "value") return outcome.value;
+  if (outcome.kind === "panic") return signalEventBusPanic(outcome.panic);
   return Result.err(
     new CorePrimaryLineageInvalid({
       cause: undefined,

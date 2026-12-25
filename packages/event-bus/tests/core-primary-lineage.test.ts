@@ -366,4 +366,20 @@ describe("Core primary lineage v2", () => {
     changedToolResultUri[1]!.content[0]!.output.value[0]!.uri = `resource://r1_${"cd".repeat(16)}`;
     expect(decodeCorePrimaryLineageV2(lineage, changedToolResultUri).status).toBe("error");
   });
+
+  it("returns an invalid lineage when the message schema throws on cyclic tool input", () => {
+    const input: Record<string, unknown> = {};
+    input.self = input;
+    const decoded = decodeCorePrimaryLineageV2(
+      requireOk(createCorePrimaryLineageFreshOnlyV2("no-canonical-history")),
+      [
+        {
+          role: "assistant",
+          content: [{ type: "tool-call", toolCallId: "call-1", toolName: "read", input }],
+        },
+      ],
+    );
+    expect(decoded.status).toBe("error");
+    if (decoded.status === "error") expect(decoded.error._tag).toBe("CorePrimaryLineageInvalid");
+  });
 });

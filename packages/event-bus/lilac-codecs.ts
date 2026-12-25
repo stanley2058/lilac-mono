@@ -1,4 +1,5 @@
-import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { settleSyncResult } from "@stanley2058/lilac-utils";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
 import {
@@ -20,21 +21,6 @@ import type { DecodedMessage, Message } from "./types";
 
 const nonemptyStringSchema = z.string().min(1);
 const finiteNumberSchema = z.number();
-
-type CapturedCodecFailure =
-  | { readonly kind: "panic"; readonly panic: Panic }
-  | { readonly kind: "ordinary"; readonly cause: unknown };
-
-function captureCodecFailure(cause: unknown): () => CapturedCodecFailure {
-  return () => {
-    const inspected = Result.try({
-      try: (): Panic | undefined => (Panic.is(cause) ? cause : undefined),
-      catch: () => undefined,
-    });
-    const panic = inspected.match({ ok: (value) => value, err: () => undefined });
-    return panic ? { kind: "panic", panic } : { kind: "ordinary", cause };
-  };
-}
 
 type CatalogDefinitionForType<TType extends LilacEventType> = LilacEventDefinitionForType<
   typeof LILAC_EVENTS,
@@ -134,28 +120,16 @@ function decodeSchema<T>(options: {
   readonly stage: LilacEventDecodeStage;
   readonly eventType?: string;
 }): ResultType<T, LilacEventDecodeError> {
-  const captured = Result.try({
-    try: () => options.schema.safeParse(options.value),
-    catch: captureCodecFailure,
-  });
-  const outcome = captured
-    .mapError((settle) => settle())
-    .match<
-      | { readonly kind: "parsed"; readonly value: z.ZodSafeParseResult<T> }
-      | { readonly kind: "failed"; readonly failure: CapturedCodecFailure }
-    >({
-      ok: (value) => ({ kind: "parsed", value }),
-      err: (failure) => ({ kind: "failed", failure }),
-    });
-  if (outcome.kind === "failed") {
-    if (outcome.failure.kind === "panic") return signalEventBusPanic(outcome.failure.panic);
+  // Zod throws for some hostile values, such as cyclic JSON.
+  const outcome = settleSyncResult(() => options.schema.safeParse(options.value));
+  if (outcome.kind === "panic") return signalEventBusPanic(outcome.panic);
+  if (outcome.kind === "failure") {
+    const cause = outcome.restoreCause();
     return Result.err(
       new LilacEventDecodeError({
         stage: options.stage,
         eventType: options.eventType,
-        issues: [
-          outcome.failure.cause instanceof Error ? outcome.failure.cause.message : "Decoder failed",
-        ],
+        issues: [cause instanceof Error ? cause.message : "Decoder failed"],
         message: `Invalid Lilac event ${options.stage}`,
       }),
     );

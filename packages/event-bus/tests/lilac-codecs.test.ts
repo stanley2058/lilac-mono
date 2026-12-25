@@ -258,6 +258,27 @@ describe("canonical Lilac event codecs", () => {
     );
   });
 
+  it("returns a payload error when the schema itself throws on cyclic tool input", () => {
+    const input: Record<string, unknown> = {};
+    input.self = input;
+    expectDecodeError(
+      {
+        ...compatibilityFixtureFor(lilacEventTypes.CmdRequestMessage).message,
+        data: {
+          requestDeliveryId: crypto.randomUUID(),
+          queue: "prompt",
+          messages: [
+            {
+              role: "assistant",
+              content: [{ type: "tool-call", toolCallId: "call-1", toolName: "read", input }],
+            },
+          ],
+        },
+      },
+      "payload",
+    );
+  });
+
   it("accepts only handle-bearing request and binary-output content", async () => {
     const request = compatibilityFixtureFor(lilacEventTypes.CmdRequestMessage).message;
     for (const content of [
