@@ -18,11 +18,47 @@ function value<T, E>(result: Result<T, E>): T {
   });
 }
 const directories: string[] = [];
+const stores: NativeStore[] = [];
 afterEach(async () => {
+  for (const store of stores.splice(0)) store.close();
   await Promise.all(
     directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
   );
 });
+
+/** Serves a temporary root to the full-access owner of one thread. */
+async function liveFixture(
+  options: {
+    participants?: Record<string, "full" | "restricted">;
+    denyPaths?: readonly string[];
+  } = {},
+) {
+  const root = await mkdtemp(join(tmpdir(), "lilac-native-files-"));
+  directories.push(root);
+  const native = new NativeStore(new Database(":memory:"));
+  stores.push(native);
+  value(native.initialize());
+  for (const [id, toolMode] of Object.entries({ owner: "full" as const, ...options.participants }))
+    value(
+      native.upsertUser({
+        id,
+        providerId: id,
+        role: id === "owner" ? "owner" : "participant",
+        toolMode,
+        displayName: id,
+      }),
+    );
+  const thread = value(native.createThread("owner", { commandId: "thread" }));
+  const service = new NativeLiveFileService({
+    native,
+    filesystem: new FileSystem(root, {
+      denyPaths: (options.denyPaths ?? []).map((path) => join(root, path)),
+    }),
+    toolRoot: root,
+    remoteDenyPaths: [],
+  });
+  return { root, native, thread, service };
+}
 
 test("a reply too costly to parse keeps its links as written", () => {
   const text = `${">".repeat(32_000)}[Notes](/tmp/notes.txt)`;
@@ -64,38 +100,13 @@ test("conversation reference links stay as written", () => {
 });
 
 test("published paths read latest bytes, reject unpublished IDs, and honor filesystem deny paths", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lilac-native-files-"));
-  directories.push(root);
-  const native = new NativeStore(new Database(":memory:"));
-  value(native.initialize());
-  value(
-    native.upsertUser({
-      id: "owner",
-      providerId: "owner",
-      role: "owner",
-      toolMode: "full",
-      displayName: "Owner",
-    }),
-  );
-  value(
-    native.upsertUser({
-      id: "outsider",
-      providerId: "outsider",
-      role: "participant",
-      toolMode: "full",
-      displayName: "Other",
-    }),
-  );
-  const thread = value(native.createThread("owner", { commandId: "thread" }));
+  const { root, native, thread, service } = await liveFixture({
+    participants: { outsider: "full" },
+    denyPaths: ["private.txt"],
+  });
   const file = join(root, "notes.txt");
   await writeFile(file, "before");
   const reference = value(native.registerPublishedPath("owner", thread.id, file, root));
-  const service = new NativeLiveFileService({
-    native,
-    filesystem: new FileSystem(root, { denyPaths: [join(root, "private.txt")] }),
-    toolRoot: root,
-    remoteDenyPaths: [],
-  });
   expect(new TextDecoder().decode(value(await service.read("owner", reference.id)).bytes)).toBe(
     "before",
   );
@@ -112,24 +123,10 @@ test("published paths read latest bytes, reject unpublished IDs, and honor files
   expect((await service.read("owner", denied.id)).status).toBe("error");
   await rm(file);
   expect((await service.read("owner", reference.id)).status).toBe("error");
-  native.close();
 });
 
 test("assistant file links publish stable authorized live previews without rewriting web URLs or code", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lilac-native-links-"));
-  directories.push(root);
-  const native = new NativeStore(new Database(":memory:"));
-  value(native.initialize());
-  value(
-    native.upsertUser({
-      id: "owner",
-      providerId: "owner",
-      role: "owner",
-      toolMode: "full",
-      displayName: "Owner",
-    }),
-  );
-  const thread = value(native.createThread("owner", { commandId: "thread" }));
+  const { root, native, thread, service } = await liveFixture();
   const path = join(root, "notes.txt");
   await writeFile(path, "latest");
   const original = `[Notes](${path}) [Site](https://example.com) \`[Code](/not-a-file)\``;
@@ -149,44 +146,18 @@ test("assistant file links publish stable authorized live previews without rewri
   expect(rewritten).toContain("`[Code](/not-a-file)`");
   const fileUrl = /\[Notes\]\(([^)]+)\)/u.exec(rewritten)?.[1];
   expect(fileUrl).toStartWith("/api/files/");
-  const live = new NativeLiveFileService({
-    native,
-    filesystem: new FileSystem(root),
-    toolRoot: root,
-    remoteDenyPaths: [],
-  });
-  const response = await live.handle(new Request(`http://local${fileUrl}`), "owner");
+  const response = await service.handle(new Request(`http://local${fileUrl}`), "owner");
   expect(await response?.text()).toBe("latest");
   expect(response?.headers.get("content-disposition")).toStartWith("inline;");
-  native.close();
 });
 
 test("text preview reads only a bounded prefix of a published file above the download limit", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lilac-native-large-preview-"));
-  directories.push(root);
-  const native = new NativeStore(new Database(":memory:"));
-  value(native.initialize());
-  value(
-    native.upsertUser({
-      id: "owner",
-      providerId: "owner",
-      role: "owner",
-      toolMode: "full",
-      displayName: "Owner",
-    }),
-  );
-  const thread = value(native.createThread("owner", { commandId: "large" }));
+  const { root, native, thread, service } = await liveFixture();
   const path = join(root, "large.txt");
   await using file = await open(path, "w");
   await file.write(Buffer.alloc(65_536, 97));
   await file.truncate(1_073_741_824);
   const reference = value(native.registerPublishedPath("owner", thread.id, path, root));
-  const service = new NativeLiveFileService({
-    native,
-    filesystem: new FileSystem(root),
-    toolRoot: root,
-    remoteDenyPaths: [],
-  });
   const response = await service.handle(
     new Request(`http://native/api/files/${reference.id}/preview`),
     "owner",
@@ -210,35 +181,17 @@ test("text preview reads only a bounded prefix of a published file above the dow
     (await service.handle(new Request(`http://native/api/files/${reference.id}/preview`), "owner"))
       ?.status,
   ).toBe(404);
-  native.close();
 });
 
 test("inline path resolution expands paths and enforces thread and filesystem permissions", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lilac-native-resolver-"));
-  directories.push(root);
-  const native = new NativeStore(new Database(":memory:"));
-  value(native.initialize());
-  for (const id of ["owner", "reader", "outsider", "restricted"])
-    value(
-      native.upsertUser({
-        id,
-        providerId: id,
-        role: id === "owner" ? "owner" : "participant",
-        toolMode: id === "restricted" ? "restricted" : "full",
-        displayName: id,
-      }),
-    );
-  const thread = value(native.createThread("owner", { commandId: "resolve" }));
+  const { root, native, thread, service } = await liveFixture({
+    participants: { reader: "full", outsider: "full", restricted: "restricted" },
+    denyPaths: ["private.txt"],
+  });
   value(native.shareThread("owner", { threadId: thread.id, userId: "reader", grant: "read" }));
   value(native.shareThread("owner", { threadId: thread.id, userId: "restricted", grant: "edit" }));
   await writeFile(join(root, "example.md"), "# Example");
   await writeFile(join(root, "private.txt"), "denied");
-  const service = new NativeLiveFileService({
-    native,
-    filesystem: new FileSystem(root, { denyPaths: [join(root, "private.txt")] }),
-    toolRoot: root,
-    remoteDenyPaths: [],
-  });
   const relative = value(await service.resolve("owner", thread.id, "./example.md"));
   expect(relative.path).toBe(join(root, "example.md"));
   expect(relative.name).toBe("example.md");
@@ -255,7 +208,6 @@ test("inline path resolution expands paths and enforces thread and filesystem pe
     expect((await service.resolve("owner", thread.id, path)).status).toBe("error");
   const homeRelative = `~/${relativePath(homedir(), join(root, "example.md"))}`;
   expect(value(await service.resolve("owner", thread.id, homeRelative))).toEqual(relative);
-  native.close();
 });
 
 test("restricted file resolution uses the thread's virtual tmp directory exactly once", async () => {
@@ -291,33 +243,16 @@ test("restricted file resolution uses the thread's virtual tmp directory exactly
 });
 
 test("workspace editing reads whole UTF-8 files, checks revisions, and preserves access boundaries", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lilac-editor-"));
-  directories.push(root);
-  const native = new NativeStore(new Database(":memory:"));
-  value(native.initialize());
-  for (const id of ["owner", "outsider"])
-    value(
-      native.upsertUser({
-        id,
-        providerId: id,
-        role: id === "owner" ? "owner" : "participant",
-        toolMode: "full",
-        displayName: id,
-      }),
-    );
-  const thread = value(native.createThread("owner", { commandId: "editor-test", title: "Editor" }));
+  const { root, thread, service } = await liveFixture({
+    participants: { outsider: "full" },
+    denyPaths: ["secret.txt"],
+  });
   const file = join(root, "config.yaml");
   const secret = join(root, "secret.txt");
   const initial = "# long file\n".repeat(7000);
   await writeFile(file, initial);
   await writeFile(secret, "secret");
   await writeFile(join(root, "binary.bin"), new Uint8Array([0, 255]));
-  const service = new NativeLiveFileService({
-    native,
-    filesystem: new FileSystem(root, { denyPaths: [secret] }),
-    toolRoot: root,
-    remoteDenyPaths: [],
-  });
   const tree = value(await service.tree("owner", thread.id));
   expect(tree.paths).toContain("config.yaml");
   expect(tree.paths).not.toContain("secret.txt");
@@ -385,28 +320,9 @@ test("workspace editing reads whole UTF-8 files, checks revisions, and preserves
 });
 
 test("competing saves against one revision let exactly one write land", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lilac-editor-race-"));
-  directories.push(root);
-  const native = new NativeStore(new Database(":memory:"));
-  value(native.initialize());
-  value(
-    native.upsertUser({
-      id: "owner",
-      providerId: "owner",
-      role: "owner",
-      toolMode: "full",
-      displayName: "owner",
-    }),
-  );
-  const thread = value(native.createThread("owner", { commandId: "editor-race" }));
+  const { root, thread, service } = await liveFixture();
   const file = join(root, "notes.txt");
   await writeFile(file, "start\n");
-  const service = new NativeLiveFileService({
-    native,
-    filesystem: new FileSystem(root),
-    toolRoot: root,
-    remoteDenyPaths: [],
-  });
   const { revision } = value(await service.document("owner", thread.id, file));
   const results = await Promise.all(
     ["first\n", "second\n"].map((text) =>
@@ -424,7 +340,6 @@ test("competing saves against one revision let exactly one write land", async ()
   expect(conflicts).toHaveLength(1);
   expect(conflicts[0]?.error).toMatchObject({ code: "conflict" });
   expect(saved.map((result) => result.value.text)).toEqual([await readFile(file, "utf8")]);
-  native.close();
 });
 
 test("restricted editing rejects symlinks that leave the session directory", async () => {
@@ -474,32 +389,14 @@ test("restricted editing rejects symlinks that leave the session directory", asy
 });
 
 test("editing keeps deny paths for symlinks inside denied directories", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lilac-editor-deny-"));
+  const { root, thread, service } = await liveFixture({ denyPaths: ["private"] });
   const outside = await mkdtemp(join(tmpdir(), "lilac-editor-deny-target-"));
-  directories.push(root, outside);
+  directories.push(outside);
   const target = join(outside, "target.txt");
   await writeFile(target, "outside");
   await mkdir(join(root, "private"));
   const link = join(root, "private", "link.txt");
   await symlink(target, link);
-  const native = new NativeStore(new Database(":memory:"));
-  value(native.initialize());
-  value(
-    native.upsertUser({
-      id: "owner",
-      providerId: "owner",
-      role: "owner",
-      toolMode: "full",
-      displayName: "owner",
-    }),
-  );
-  const thread = value(native.createThread("owner", { commandId: "editor-deny" }));
-  const service = new NativeLiveFileService({
-    native,
-    filesystem: new FileSystem(root, { denyPaths: [join(root, "private")] }),
-    toolRoot: root,
-    remoteDenyPaths: [],
-  });
   const { revision } = value(await service.document("owner", thread.id, target));
   expect((await service.document("owner", thread.id, link)).isErr()).toBe(true);
   expect(
@@ -513,37 +410,17 @@ test("editing keeps deny paths for symlinks inside denied directories", async ()
     ).isErr(),
   ).toBe(true);
   expect(await readFile(target, "utf8")).toBe("outside");
-  native.close();
 });
 
 test("run file reads use the run's access, not the thread starter's", async () => {
-  const workspace = await mkdtemp(join(tmpdir(), "lilac-run-file-"));
-  directories.push(workspace);
+  const { root: workspace, thread, service } = await liveFixture();
   await writeFile(join(workspace, "page.html"), "<p>workspace</p>");
-  const native = new NativeStore(new Database(":memory:"));
-  value(native.initialize());
-  value(
-    native.upsertUser({
-      id: "owner",
-      providerId: "owner",
-      role: "owner",
-      toolMode: "full",
-      displayName: "Owner",
-    }),
-  );
-  const thread = value(native.createThread("owner", { commandId: "run-file" }));
   const sessionId = `run-file-${crypto.randomUUID()}`;
   const sessionRoot = resolveRestrictedSessionTmpDir(sessionId);
   directories.push(sessionRoot);
   await mkdir(sessionRoot, { recursive: true });
   await writeFile(join(sessionRoot, "page.html"), "<p>session</p>");
   await symlink(join(workspace, "page.html"), join(sessionRoot, "link.html"));
-  const service = new NativeLiveFileService({
-    native,
-    filesystem: new FileSystem(workspace),
-    toolRoot: workspace,
-    remoteDenyPaths: [],
-  });
   const read = (path: string, safetyMode: "trusted" | "restricted", maxBytes = 1024) =>
     service.readRunFile("owner", thread.id, path, { sessionId, safetyMode }, maxBytes);
   const text = async (result: ReturnType<typeof read>) =>
@@ -558,32 +435,15 @@ test("run file reads use the run's access, not the thread starter's", async () =
   expect(oversized.match({ ok: () => "", err: (error) => error.message })).toBe(
     "File exceeds the preview size limit",
   );
-  native.close();
 });
 
 test("without a thread, trusted users browse and edit the workspace and restricted users cannot", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lilac-draft-files-"));
-  directories.push(root);
-  const native = new NativeStore(new Database(":memory:"));
-  value(native.initialize());
-  for (const id of ["owner", "member", "restricted"])
-    value(
-      native.upsertUser({
-        id,
-        providerId: id,
-        role: id === "owner" ? "owner" : "participant",
-        toolMode: id === "restricted" ? "restricted" : "full",
-        displayName: id,
-      }),
-    );
+  const { root, service } = await liveFixture({
+    participants: { member: "full", restricted: "restricted" },
+    denyPaths: ["secret.txt"],
+  });
   await writeFile(join(root, "notes.txt"), "before");
   await writeFile(join(root, "secret.txt"), "secret");
-  const service = new NativeLiveFileService({
-    native,
-    filesystem: new FileSystem(root, { denyPaths: [join(root, "secret.txt")] }),
-    toolRoot: root,
-    remoteDenyPaths: [],
-  });
   const tree = value(await service.tree("owner", undefined));
   expect(tree).toEqual({ root, paths: ["notes.txt"], truncated: false });
   const document = value(await service.document("owner", undefined, "notes.txt"));
@@ -612,5 +472,4 @@ test("without a thread, trusted users browse and edit the workspace and restrict
   ])
     expect(denied.isErr() ? denied.error : undefined).toMatchObject({ code: "forbidden" });
   expect(await readFile(join(root, "notes.txt"), "utf8")).toBe("after");
-  native.close();
 });

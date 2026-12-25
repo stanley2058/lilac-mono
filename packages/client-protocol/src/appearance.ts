@@ -86,4 +86,3 @@ export const themeCatalogSchema = z.strictObject({
 });
 export type ThemeVariant = z.infer<typeof themeVariantSchema>;
 export type ThemeEntry = z.infer<typeof themeEntrySchema>;
-export type ThemeCatalog = z.infer<typeof themeCatalogSchema>;

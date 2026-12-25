@@ -583,8 +583,6 @@ function Workspace(props: AppProps) {
           case "error":
             setError(event.error.message);
             return;
-          case "checkpoint":
-            return;
           case "input":
             return;
         }

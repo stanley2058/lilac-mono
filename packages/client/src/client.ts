@@ -44,7 +44,6 @@ export type ClientEvent =
   | { kind: "removed"; threadId: string }
   | { kind: "input"; threadId: string; receipt: NativeInputReceipt }
   | { kind: "catalog" }
-  | { kind: "checkpoint"; threadId: string; checkpoint: ReplayCheckpoint }
   | { kind: "error"; error: ClientFailure };
 export type NativeClientOptions = {
   scope: CacheScope;
@@ -242,7 +241,6 @@ export class NativeClient {
     const store = new NativeThreadStore(() => this.trimStores());
     store.subscribe(({ patch }) => {
       if (!patch || this.stopped || this.stores.get(threadId) !== store) return;
-      this.emit({ kind: "checkpoint", threadId, checkpoint: patch.checkpoint });
       this.pendingCachePatches.set(
         threadId,
         mergeCachePatches(this.pendingCachePatches.get(threadId), patch),

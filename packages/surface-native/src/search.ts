@@ -1,4 +1,4 @@
-import { Result } from "better-result";
+import { Result, type Result as ResultType } from "better-result";
 import type { ConversationThreadToolService } from "@stanley2058/lilac-conversation-memory/thread-service";
 import {
   resolveTimeWindow,
@@ -9,6 +9,7 @@ import {
   type DiscoverySearchResult,
 } from "@stanley2058/lilac-conversation-memory/discovery-service";
 import type { RequestContext } from "@stanley2058/lilac-surface-contracts/server-tool";
+import type { NativeAuthError } from "./auth";
 import { linkedDiscordIds, type NativeClerkAuthenticator } from "./auth-clerk";
 import {
   NativeStore,
@@ -22,14 +23,6 @@ import {
 } from "@stanley2058/lilac-native-store/store-search";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
-
-type SearchHit = {
-  threadId: string;
-  turnId?: string;
-  title: string;
-  excerpt: string;
-  surface: "native";
-};
 
 export type NativeThreadListing = {
   readonly id: string;
@@ -51,14 +44,6 @@ function excerpt(text: string, query = ""): string {
   const index = text.toLowerCase().indexOf(query.toLowerCase().split(/\s+/u)[0] ?? "");
   const start = Math.max(0, index - 100);
   return `${start > 0 ? "…" : ""}${text.slice(start, start + 1800)}${text.length > start + 1800 ? "…" : ""}`;
-}
-
-function offsetCursor(cursor?: string): NativeStoreResult<number> {
-  if (!cursor) return Result.ok(0);
-  const offset = Number(cursor);
-  if (!/^\d+$/.test(cursor) || !Number.isSafeInteger(offset) || offset < 0)
-    return Result.err(nativeFailure("invalid", "Invalid search cursor"));
-  return Result.ok(offset);
 }
 
 export function nativeSearchFailureToHost(error: NativeStoreError): never {
@@ -84,11 +69,11 @@ export class NativeSearchService {
     },
   ) {}
 
-  async linkedDiscordIds(userId: string): Promise<readonly string[]> {
+  async linkedDiscordIds(userId: string): Promise<ResultType<readonly string[], NativeAuthError>> {
     const provider = this.params.profileProvider;
-    if (!provider) return [];
+    if (!provider) return Result.ok([]);
     const user = this.params.store.getUser(userId).match({ ok: (value) => value, err: () => null });
-    if (!user) return [];
+    if (!user) return Result.ok([]);
     return linkedDiscordIds(provider, user.providerId);
   }
 
@@ -164,31 +149,6 @@ export class NativeSearchService {
     );
   }
 
-  query(
-    userId: string,
-    input: { query: string; threadId?: string; cursor?: string; limit?: number },
-  ): NativeStoreResult<{ items: SearchHit[]; nextCursor?: string }> {
-    return Result.gen(function* () {
-      const offset = yield* offsetCursor(input.cursor);
-      const limit = Math.min(100, Math.max(1, input.limit ?? 30));
-      const rows = yield* this.params.searchStore.searchMessages(userId, {
-        ...input,
-        limit: limit + 1,
-        offset,
-      });
-      return Result.ok({
-        items: rows.slice(0, limit).map((row) => ({
-          threadId: row.threadId,
-          turnId: row.turnId,
-          title: row.title.slice(0, 512),
-          excerpt: excerpt(row.text, input.query),
-          surface: "native" as const,
-        })),
-        ...(rows.length > limit ? { nextCursor: String(offset + limit) } : {}),
-      });
-    }, this);
-  }
-
   starter(threadId: string): NativeStoreResult<string> {
     return Result.gen(function* () {
       const thread = yield* this.params.store.getThreadRecord(threadId);
@@ -255,17 +215,12 @@ export class NativeSearchService {
           };
           const context =
             groupBy === "origin" && surrounding > 0
-              ? (yield* this.params.searchStore.readThread(userId, row.threadId, {
-                  offset: Math.max(0, row.ordinal - surrounding),
-                  limit: surrounding * 2 + 1,
-                  around: {
-                    turnId: row.turnId,
-                    messageId: row.messageId,
-                    ordinal: row.ordinal,
-                    surrounding,
-                  },
-                  skipBounds: true,
-                })).messages
+              ? yield* this.params.searchStore.readThread(userId, row.threadId, {
+                  turnId: row.turnId,
+                  messageId: row.messageId,
+                  ordinal: row.ordinal,
+                  surrounding,
+                })
               : [row];
           const entries: DiscoverySearchResult["groups"][number]["entries"][number] = [];
           for (const message of context) {

@@ -359,29 +359,37 @@ export function createContextTool(options: ContextToolOptions) {
     );
   }
 
-  async function nativeReader(threadId: string): Promise<ThreadReader | null> {
+  async function nativeReader(
+    threadId: string,
+  ): Promise<ResultType<ThreadReader | null, TargetError>> {
     const { native } = directory;
     const relayed = targets.relayedThreadAccess(threadId);
-    if (relayed) return { ...relayed, activity: true };
-    const own = await targets.threadAccess("native");
-    if (own && (!native || native.canRead(own.caller.userId, threadId)))
-      return { ...own, activity: true };
-    const port = options.threadControl?.resolve("native");
-    return readsMemory && port ? { port, caller: null, activity: false } : null;
+    if (relayed) return Result.ok({ ...relayed, activity: true });
+    return (await targets.threadAccess("native")).map((own) => {
+      if (own && (!native || native.canRead(own.caller.userId, threadId)))
+        return { ...own, activity: true };
+      const port = options.threadControl?.resolve("native");
+      return readsMemory && port ? { port, caller: null, activity: false } : null;
+    });
   }
 
   /** Any run that works for Discord may read the channels Lilac is allowed in. */
-  async function discordReader(): Promise<ThreadReader | null> {
-    const own = await targets.threadAccess("discord");
-    if (own) return { ...own, activity: true };
+  async function discordReader(): Promise<ResultType<ThreadReader | null, TargetError>> {
     const port = options.threadControl?.resolve("discord");
-    if (!port || !(readsMemory || runSurface() === "discord")) return null;
-    return { port, caller: null, activity: false };
+    const shared =
+      port && (readsMemory || runSurface() === "discord")
+        ? { port, caller: null, activity: false }
+        : null;
+    const own = await targets.threadAccess("discord");
+    if (own.isErr()) return shared ? Result.ok(shared) : Result.err(own.error);
+    return Result.ok(own.value ? { ...own.value, activity: true } : shared);
   }
 
   async function readThread(ref: SurfaceThreadRef, read: ThreadReadInput) {
     return Result.gen(async function* () {
-      const reader = ref.kind === "native" ? await nativeReader(ref.id) : await discordReader();
+      const reader = yield* Result.await(
+        ref.kind === "native" ? nativeReader(ref.id) : discordReader(),
+      );
       if (!reader) return denied(`This run cannot read ${formatThreadRef(ref.kind, ref.id)}`);
       const namesActivity = read.item && timelineItemMessageId(read.item.id) !== read.item.id;
       if ((restricted || !reader.activity) && (read.view === "activity" || namesActivity))
@@ -714,7 +722,7 @@ export function createContextTool(options: ContextToolOptions) {
     return Result.gen(async function* () {
       const known = yield* requireIdentity();
       const client = input.client ?? known.platform;
-      const userIds = await targets.userIdsOn(known, client);
+      const userIds = yield* Result.await(targets.userIdsOn(known, client));
       if (userIds.length === 0) return denied(`This run's user has no linked ${client} account`);
       const kind = input.kind ?? "thread";
       if (kind !== "thread")
@@ -745,7 +753,7 @@ export function createContextTool(options: ContextToolOptions) {
     within: SurfaceThreadRef | null,
   ): Promise<Pick<ContextSearchInput, "topics" | "native" | "discord">> {
     const known = targets.identity();
-    const linked = known ? await targets.userIdsOn(known, "discord") : [];
+    const linked = known ? (await targets.userIdsOn(known, "discord")).unwrapOr([]) : [];
     return {
       // Summaries come only from memory. A restricted run keeps those of its own conversation.
       topics: readsMemory || within !== null,

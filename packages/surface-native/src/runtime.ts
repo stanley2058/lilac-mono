@@ -7,11 +7,7 @@ import { reconcileNativeDeferredSends, subscribeNativeDeferredSends } from "./de
 import { NativePush } from "./push";
 import { NativeComputer } from "./computer";
 import { NativeReferences } from "./references";
-import {
-  nativeStoreTransaction,
-  type NativeMessageLink,
-  type NativeStoreError,
-} from "@stanley2058/lilac-native-store/store";
+import type { NativeMessageLink, NativeStoreError } from "@stanley2058/lilac-native-store/store";
 import { serverToolFailure } from "@stanley2058/lilac-plugin-runtime";
 import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import type { NativeOutputPublisher } from "./output";
@@ -52,7 +48,7 @@ import type { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transc
 import type { SurfaceAdapterResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { parseNativeRequestEnvelope } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { NativeSurfaceAdapter, nativeSurfaceError } from "./adapter";
-import { agentIdentity } from "@stanley2058/lilac-native-store/identity";
+import { agentIdentity, nativeUserDisplay } from "@stanley2058/lilac-native-store/identity";
 import { NativeCatalogService } from "./catalogs";
 import { NativeConfigService, type NativeConfigFiles } from "./config-service";
 import type { McpOAuthControl } from "@stanley2058/lilac-mcp/oauth-control";
@@ -74,7 +70,7 @@ import { projectNativeOutput } from "./output-projection";
 import { HtmlPreviewReply, NativeHtmlPreviews } from "./html-preview";
 import { NativeResourceService } from "./resources";
 import { NativeLiveFileService, rewriteNativePublishedFileLinks } from "./resources-live";
-import { createNativeRpcServices, nativeViewer } from "./rpc-services";
+import { createNativeRpcServices } from "./rpc-services";
 import { createNativeSurfaceRuntimeDescriptor } from "./runtime-descriptor";
 import { createNativeThreadControl } from "./thread-control";
 import type { NativeRunnerRequest, ResolveNativeRunModel } from "./runner-port";
@@ -315,7 +311,6 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     resources,
     resolveModel,
     shouldTriggerRun: () => deployment().crossThreadSend.triggerRun,
-    streamingMode: () => deployment().outputStreaming,
     kick,
     notifyPostedMessage: (threadId) => push.posted(threadId),
   });
@@ -350,12 +345,6 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   });
   const voice = createNativeVoice({ getConfig: options.getConfig, warn: options.warn });
   const searchStore = new NativeSearchStore({ db: database, store });
-  const retiredSummaries = nativeStoreTransaction(database, () => {
-    database.run("DROP TABLE IF EXISTS native_thread_summaries");
-    return Result.ok(undefined);
-  });
-  const retirementError = retiredSummaries.match({ ok: () => null, err: (error) => error });
-  if (retirementError) return Result.err(retirementError);
   const search = new NativeSearchService({
     store,
     searchStore,
@@ -431,7 +420,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     ...(webSessions ? { webSessions } : {}),
     ...(options.mcpOAuthCallback ? { mcpOAuthCallback: options.mcpOAuthCallback } : {}),
     services,
-    getViewer: (id) => store.getUser(id).map(nativeViewer),
+    getViewer: (id) => store.getUser(id).map(nativeUserDisplay),
     resources: {
       async handle(request, actorId) {
         return (
@@ -454,7 +443,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
         publicAuth: { provider: "local" },
         operatorSession: operator.handle,
         services,
-        getViewer: (id) => store.getUser(id).map(nativeViewer),
+        getViewer: (id) => store.getUser(id).map(nativeUserDisplay),
         resources: { handle: (request, actorId) => resources.handle(request, actorId) },
       })
     : undefined;
@@ -585,7 +574,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
         if (!failure) continue;
         if (failure._tag === "NativeStoreFailure" && failure.code === "sqlite")
           return Result.err(failure);
-        options.warn?.(
+        options.warn(
           "Native deferred send was not linked to its request",
           nativeFailure("invalid", `Deferred send ${id}: ${failure.message}`),
         );
@@ -916,15 +905,6 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     };
   }
 
-  async function recover() {
-    return Result.gen(async function* () {
-      yield* Result.await(execution.recoverMutations());
-      yield* Result.await(execution.kick());
-      yield* flushSurfaceSends();
-      return Result.ok(undefined);
-    });
-  }
-
   function startIngress() {
     return Result.gen(function* () {
       const publicAddress = nativeConfig.enabled ? yield* gateway.start() : undefined;
@@ -1006,6 +986,11 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   function scopedThreads(request: NativeRunnerRequest) {
     return search.forThread(parseNativeRequestEnvelope(request)?.threadId ?? "");
   }
+  function wakeLookupFailure(error: NativeStoreError): ResultType<JobWakeDelivery, Error> {
+    if (error._tag !== "NativeStoreFailure") return Result.err(error);
+    if (error.code === "not-found" || error.code === "forbidden") return Result.ok("abandon");
+    return Result.err(error);
+  }
   /** The turn stays hidden unless the agent writes a reply. */
   function deliverJobWake(input: {
     readonly wakeId: string;
@@ -1013,16 +998,14 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     readonly userId: string | null;
     readonly text: string;
   }): ResultType<JobWakeDelivery, Error> {
-    const threadResult = store.getThreadRecord(input.threadId);
-    const thread = threadResult.match({ ok: (value) => value, err: () => null });
-    if (!thread || thread.deleted || thread.archived) return Result.ok("abandon");
+    const found = store.getThreadRecord(input.threadId);
+    if (found.isErr()) return wakeLookupFailure(found.error);
+    const thread = found.value;
+    if (thread.deleted || thread.archived) return Result.ok("abandon");
     if (thread.mutationPending) return Result.ok("unavailable");
     const actorId = input.userId ?? thread.starterId;
-    const authorized = store.authorizeThread(actorId, thread.id, true).match({
-      ok: () => true,
-      err: () => false,
-    });
-    if (!authorized) return Result.ok("abandon");
+    const authorized = store.authorizeThread(actorId, thread.id, true);
+    if (authorized.isErr()) return wakeLookupFailure(authorized.error);
     const model = resolveModel(thread.modelId).match({ ok: (value) => value, err: () => null });
     if (!model) return Result.ok("unavailable");
     return store
@@ -1069,7 +1052,6 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     startIngress,
     stopIngress,
     stopOutput,
-    recover,
     recoverOperator,
     maintain,
     listDirectSessionIds,

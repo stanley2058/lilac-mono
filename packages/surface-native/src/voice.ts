@@ -216,7 +216,6 @@ export function createNativeVoice(options: NativeVoiceOptions) {
     });
     if (result.isErr()) {
       if (!signal?.aborted) options.warn("Voice transcript cleanup failed", result.error);
-      return result;
     }
     return result;
   }

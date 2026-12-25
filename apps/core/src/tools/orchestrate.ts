@@ -506,7 +506,7 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
         return denied("Only a native primary run can start a thread");
     }
     return Result.gen(async function* () {
-      const access = await targets.threadAccess("native");
+      const access = yield* Result.await(targets.threadAccess("native"));
       const create = access?.port.create?.bind(access.port);
       if (!access || !create) return unavailable("This run cannot start native threads");
       const created = yield* Result.await(

@@ -129,12 +129,6 @@ export interface NativeResourceReferences {
   >;
 }
 
-export type NativeResourceProgress = {
-  uploadId: string;
-  threadId: string;
-  transferred: number;
-  size: number;
-};
 export type NativeModelAttachment =
   | { type: "resource"; uri: string; filename: string; mediaType: string }
   | { type: "image"; image: Uint8Array; mediaType: string }
@@ -159,7 +153,6 @@ export class NativeResourceService {
       blobs: BlobStore;
       externalFile?: (actorId: string, id: string) => NativeStateResult<ExternalFile>;
       now?: () => number;
-      onProgress?: (progress: NativeResourceProgress) => void;
       reportFatalError: (error: Error) => void;
     },
   ) {
@@ -418,9 +411,6 @@ export class NativeResourceService {
     signal?: AbortSignal,
   ): ReadableStream<Uint8Array> {
     let transferred = 0;
-    let lastReportedAt = 0;
-    const now = this.#now;
-    const onProgress = this.dependencies.onProgress;
     return source.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
@@ -438,16 +428,6 @@ export class NativeResourceService {
               nativeFailure("invalid", "Upload exceeds its declared size"),
             );
             return;
-          }
-          const at = now();
-          if (at - lastReportedAt >= 250 || transferred === upload.size) {
-            lastReportedAt = at;
-            onProgress?.({
-              uploadId: upload.id,
-              threadId: upload.threadId,
-              transferred,
-              size: upload.size,
-            });
           }
           controller.enqueue(chunk);
         },
@@ -964,7 +944,6 @@ export class NativeResourceService {
     const result = await this.openHttpResource(actorId, resourceId, request.signal);
     if (result.isErr()) return resourceFailureResponse(result.error);
     const read = result.value;
-    if (!read) return new Response(null, { status: 404 });
     if (resourceMatch?.[2] === "/preview") {
       const preview = await readPreviewPrefix(read.stream);
       return preview

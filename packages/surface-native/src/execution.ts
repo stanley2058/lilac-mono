@@ -1087,7 +1087,7 @@ export function createNativeExecution(options: {
         firstTurnPosition,
         hasSummary,
         summarizedBeforePosition,
-        expiresAt: active ? undefined : contextExpiry(thread, first, latest, evaluatedAt),
+        expiresAt: active ? undefined : contextExpiry(first, evaluatedAt),
       });
     });
   }
@@ -1118,18 +1118,7 @@ export function createNativeExecution(options: {
     });
   }
 
-  function dmContextExpiry(latest: NativeInputRecord, evaluatedAt: number): number {
-    const gapMs = options.getDmContextGapMs?.() ?? DEFAULT_DM_CONTEXT_GAP_MS;
-    return Math.max(evaluatedAt + 1, (latest.completedAt ?? evaluatedAt) + gapMs + 1);
-  }
-
-  function contextExpiry(
-    thread: NativeThreadRecord,
-    first: NativeInputRecord,
-    latest: NativeInputRecord,
-    evaluatedAt: number,
-  ): number | undefined {
-    if (thread.kind === "dm") return dmContextExpiry(latest, evaluatedAt);
+  function contextExpiry(first: NativeInputRecord, evaluatedAt: number): number | undefined {
     const maxAgeMs = options.getOldMessageSelectionMaxAgeMs?.();
     if (maxAgeMs === undefined) return undefined;
     return Math.max(evaluatedAt + 1, first.createdAt + maxAgeMs + 1);

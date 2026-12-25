@@ -13,21 +13,17 @@ import type { DurableResolvedModelRequest } from "@stanley2058/lilac-utils";
 import {
   SurfaceInvalidInput,
   SurfaceMessageNotFound,
+  SurfaceOperationUnsupported,
   SurfacePermissionDenied,
   SurfacePlatformMismatch,
   SurfaceSessionMismatch,
   SurfaceUnavailable,
   type SurfaceToolSendResult,
-  type StartOutputOpts,
-  type StartTypingOpts,
   type SurfaceAdapter,
   type SurfaceMergeBlockPlanOptions,
   type SurfaceOperation,
   type SurfaceOperationError,
   type SurfaceOperationResult,
-  type SurfaceOutputPart,
-  type SurfaceOutputPartDisposition,
-  type SurfaceOutputResult,
   type SurfaceOutputStream,
   type SurfaceReplyChainPlanOptions,
   type SurfaceSendPreparationInput,
@@ -69,7 +65,6 @@ export type NativeAdapterDependencies = {
   readonly serviceUserId?: string;
   readonly shouldTriggerRun: () => boolean;
   readonly resolveModel?: (modelId?: string) => Result<DurableResolvedModelRequest, Error>;
-  readonly streamingMode?: () => "paragraph" | "complete";
   readonly kick: (threadId: string) => void;
   readonly notifyPostedMessage?: (threadId: string) => void;
   readonly now?: () => number;
@@ -108,6 +103,10 @@ export function nativeSurfaceError(
     case "sqlite":
       return new SurfaceUnavailable({ platform: "native", operation, message: error.message });
   }
+}
+
+function unsupported(operation: SurfaceOperation, message: string): SurfaceOperationUnsupported {
+  return new SurfaceOperationUnsupported({ platform: "native", operation, message });
 }
 
 function nativeSession(
@@ -846,303 +845,16 @@ export class NativeSurfaceAdapter implements SurfaceAdapter {
         .mapError((error) => nativeSurfaceError("mark-read", error));
     }, this);
   }
-  async startOutput(
-    sessionRef: SessionRef,
-    opts?: StartOutputOpts,
-  ): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
-    return Result.gen(async function* () {
-      const ref = yield* nativeSession("start-output", sessionRef);
-      const request = yield* this.principal("start-output");
-      yield* this.dependencies.store
-        .authorizeThread(request.principalId, ref.channelId, true)
-        .mapError((error) => nativeSurfaceError("start-output", error));
-      let initialParts: DisplayMessage["parts"] = [];
-      if (opts?.replyTo) {
-        yield* Result.await(
-          this.prepareSendMsg(
-            ref,
-            { text: "output", attachmentCount: 0, actionCount: 0 },
-            { replyTo: opts.replyTo },
-          ),
-        );
-      }
-      if (opts?.resumeAt) {
-        const resume = yield* nativeMessage("start-output", opts.resumeAt);
-        if (resume.channelId !== ref.channelId)
-          return Result.err(
-            new SurfaceSessionMismatch({
-              operation: "start-output",
-              refRole: "resumeAt",
-              expectedSessionId: ref.channelId,
-              receivedSessionId: resume.channelId,
-              message: "Output resume belongs to another thread",
-            }),
-          );
-        const existing = yield* this.dependencies.surface
-          .readMessage(request.principalId, ref.channelId, opts.resumeAt.messageId)
-          .mapError((error) => nativeSurfaceError("start-output", error));
-        if (!existing || !isNativeServiceMessage(existing.message, this.serviceUserId))
-          return Result.err(
-            new SurfacePermissionDenied({
-              platform: "native",
-              operation: "start-output",
-              message: "Cannot resume another author's output",
-            }),
-          );
-        initialParts = existing.message.parts;
-      }
-      const persist = (
-        messageId: string | undefined,
-        parts: DisplayMessage["parts"],
-      ): SurfaceOperationResult<MsgRef> =>
-        Result.gen(function* () {
-          yield* this.principal("push-output");
-          if (messageId) {
-            const found = yield* this.dependencies.surface
-              .readMessage(request.principalId, ref.channelId, messageId)
-              .mapError((error) => nativeSurfaceError("push-output", error));
-            if (!found)
-              return Result.err(
-                new SurfaceMessageNotFound({
-                  platform: "native",
-                  operation: "push-output",
-                  message: "Output message is unavailable",
-                }),
-              );
-            if (!isNativeServiceMessage(found.message, this.serviceUserId))
-              return Result.err(
-                new SurfacePermissionDenied({
-                  platform: "native",
-                  operation: "push-output",
-                  message: "Output can only resume Lilac messages",
-                }),
-              );
-            if (!isValidNativeDisplayMessage({ ...found.message, parts }))
-              return Result.err(
-                invalid("push-output", "content", "Output exceeds native display limits"),
-              );
-            yield* this.dependencies.store
-              .updateSurfaceMessage(request.principalId, ref.channelId, messageId, {
-                ...found.message,
-                parts,
-              })
-              .mapError((error) => nativeSurfaceError("push-output", error));
-            return Result.ok({ platform: "native" as const, channelId: ref.channelId, messageId });
-          }
-          const id = randomUUID();
-          const message: DisplayMessage = {
-            id,
-            role: "assistant",
-            metadata: {
-              authorId: this.serviceUserId,
-              createdAt: (this.dependencies.now ?? Date.now)(),
-              ...(opts?.replyTo ? { replyToMessageId: opts.replyTo.messageId } : {}),
-            },
-            parts,
-          };
-          if (!isValidNativeDisplayMessage(message))
-            return Result.err(
-              invalid("push-output", "content", "Output exceeds native display limits"),
-            );
-          yield* this.dependencies.store
-            .postMessage(request.principalId, ref.channelId, message)
-            .mapError((error) => nativeSurfaceError("push-output", error));
-          return Result.ok({
-            platform: "native" as const,
-            channelId: ref.channelId,
-            messageId: id,
-          });
-        }, this);
-      return Result.ok(
-        new NativeOutputStream(
-          persist,
-          async (attachment) => {
-            const resources = this.dependencies.resources;
-            if (!resources)
-              return Result.err(
-                new SurfaceUnavailable({
-                  platform: "native",
-                  operation: "push-output",
-                  message: "Native resources are unavailable",
-                }),
-              );
-            return (
-              await resources.ingest(request.principalId, ref.channelId, {
-                filename: attachment.filename,
-                mediaType: attachment.mimeType,
-                bytes: attachment.bytes,
-              })
-            )
-              .mapError((error) => nativeSurfaceError("push-output", error))
-              .map((upload) => ({
-                type: "data-resource" as const,
-                id: upload.id,
-                data: {
-                  resourceId: upload.id,
-                  name: upload.filename,
-                  mediaType: upload.mediaType,
-                  size: upload.size,
-                  state: "ready" as const,
-                },
-              }));
-          },
-          opts,
-          this.dependencies.streamingMode?.() ?? "complete",
-          initialParts,
-        ),
-      );
-    }, this);
+  async startOutput(sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
+    return nativeSession("start-output", sessionRef).andThen(() =>
+      Result.err(unsupported("start-output", "Native output is published by the native runtime")),
+    );
   }
   async startTyping(
     sessionRef: SessionRef,
-    opts?: StartTypingOpts,
   ): Promise<SurfaceOperationResult<TypingIndicatorSubscription>> {
-    return Result.gen(async function* () {
-      const stream = yield* Result.await(this.startOutput(sessionRef));
-      yield* Result.await(
-        stream.push({
-          type: "reasoning.status",
-          update: { startedAtMs: (this.dependencies.now ?? Date.now)() },
-        }),
-      );
-      opts?.onStarted?.();
-      return Result.ok({ stop: async () => (await stream.finish()).map(() => undefined) });
-    }, this);
-  }
-}
-
-class NativeOutputStream implements SurfaceOutputStream {
-  private text = "";
-  private publishedText = "";
-  private parts: DisplayMessage["parts"] = [];
-  private ref?: MsgRef;
-  private closed = false;
-  constructor(
-    private readonly persist: (
-      messageId: string | undefined,
-      parts: DisplayMessage["parts"],
-    ) => SurfaceOperationResult<MsgRef>,
-    private readonly attach: (
-      attachment: import("@stanley2058/lilac-surface-contracts/types").SurfaceAttachment,
-    ) => Promise<SurfaceOperationResult<DisplayMessage["parts"][number]>>,
-    private readonly options: StartOutputOpts | undefined,
-    private readonly mode: "paragraph" | "complete",
-    initialParts: DisplayMessage["parts"] = [],
-  ) {
-    this.ref = options?.resumeAt;
-    this.parts = initialParts;
-    this.text = initialParts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
-    this.publishedText = this.text;
-  }
-
-  private flush(): SurfaceOperationResult<void> {
-    const content: DisplayMessage["parts"] = this.parts.filter((part) => part.type !== "text");
-    const paragraphs = this.publishedText.split("\n\n");
-    const textParts: DisplayMessage["parts"] = [];
-    for (const [index, paragraph] of paragraphs.entries()) {
-      const text = index < paragraphs.length - 1 ? `${paragraph}\n\n` : paragraph;
-      for (let offset = 0; offset < text.length; offset += 65_536)
-        textParts.push({ type: "text", text: text.slice(offset, offset + 65_536) });
-    }
-    content.unshift(...textParts);
-    if (!content.length) return Result.ok(undefined);
-    return this.persist(this.ref?.messageId, content).map((ref) => {
-      const created = !this.ref;
-      this.ref = ref;
-      if (created) this.options?.onMessageCreated?.(ref);
-    });
-  }
-
-  async push(
-    part: SurfaceOutputPart,
-  ): Promise<SurfaceOperationResult<SurfaceOutputPartDisposition>> {
-    if (this.closed) return Result.ok("terminal");
-    switch (part.type) {
-      case "text.delta": {
-        this.text += part.delta;
-        if (this.mode === "complete") return Result.ok("visible");
-        const normalized = this.text.replace(/\r\n/g, "\n");
-        const boundary = normalized.lastIndexOf("\n\n");
-        if (boundary < 0) return Result.ok("visible");
-        const prefix = normalized.slice(0, boundary + 2);
-        if (prefix === this.publishedText) return Result.ok("visible");
-        this.publishedText = prefix;
-        return this.flush().map(() => "visible" as const);
-      }
-      case "text.set": {
-        this.text = part.text;
-        this.publishedText = part.text;
-        return this.flush().map(() => "visible" as const);
-      }
-      case "attachment.add": {
-        return Result.gen(async function* () {
-          const attachment = yield* Result.await(this.attach(part.attachment));
-          this.parts.push(attachment);
-          return this.flush().map(() => "visible" as const);
-        }, this);
-      }
-      case "reasoning.status": {
-        this.parts = this.parts.filter(
-          (item) => item.type !== "data-activity" || item.id !== "thinking",
-        );
-        this.parts.push({
-          type: "data-activity",
-          id: "thinking",
-          data: {
-            kind: "thinking",
-            label: "Thinking",
-            state: part.update.frozenAtMs === undefined ? "running" : "complete",
-          },
-        });
-        return this.flush().map(() => "visible" as const);
-      }
-      case "tool.status": {
-        this.parts = this.parts.filter(
-          (item) => item.type !== "data-activity" || item.id !== part.update.toolCallId,
-        );
-        const state = part.update.status === "end" ? "complete" : "running";
-        const settledState = part.update.ok === false ? "failed" : state;
-        this.parts.push({
-          type: "data-activity",
-          id: part.update.toolCallId,
-          data: { kind: "tool", label: part.update.display.slice(0, 256), state: settledState },
-        });
-        return this.flush().map(() => "visible" as const);
-      }
-      case "meta.stats":
-        return Result.ok("ignored");
-    }
-  }
-  async finish(): Promise<SurfaceOperationResult<SurfaceOutputResult>> {
-    if (this.closed && this.ref) return Result.ok({ created: [this.ref], last: this.ref });
-    if (this.closed)
-      return Result.err(invalid("finish-output", "stream", "Output stream was aborted"));
-    this.publishedText = this.text.replace(/\r\n/g, "\n");
-    this.parts = this.parts.map((part) =>
-      part.type === "data-activity" && part.data.state === "running"
-        ? { ...part, data: { ...part.data, state: "complete" } }
-        : part,
+    return nativeSession("start-typing", sessionRef).andThen(() =>
+      Result.err(unsupported("start-typing", "Native typing indicators are not supported")),
     );
-
-    return Result.gen(function* () {
-      yield* this.flush();
-      if (!this.ref)
-        return Result.err(
-          invalid("finish-output", "content", "Cannot finish an empty output stream"),
-        );
-      this.closed = true;
-      return Result.ok({ created: [this.ref], last: this.ref });
-    }, this);
-  }
-  async abort(): Promise<SurfaceOperationResult<void>> {
-    if (this.closed) return Result.ok(undefined);
-    this.parts = this.parts.map((part) =>
-      part.type === "data-activity" && part.data.state === "running"
-        ? { ...part, data: { ...part.data, state: "failed" } }
-        : part,
-    );
-    return this.flush().map(() => {
-      this.closed = true;
-    });
   }
 }

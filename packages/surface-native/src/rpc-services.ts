@@ -16,7 +16,6 @@ import type {
   LiveUpdate,
   CatalogEvent,
   NativeRpcInputs,
-  NativeUser,
   NativeThread,
   ResourceDisplay,
   ThreadEvent,
@@ -27,10 +26,7 @@ import type { ModelReasoningEffort, DurableResolvedModelRequest } from "@stanley
 import type { NativeAuthenticator, NativePrincipal } from "./auth";
 import type { NativeClerkAuthenticator } from "./auth-clerk";
 import type { NativeCatalogService } from "./catalogs";
-import type {
-  NativeUploadRecord,
-  NativeUser as StoredUser,
-} from "@stanley2058/lilac-native-store/codec";
+import type { NativeUploadRecord } from "@stanley2058/lilac-native-store/codec";
 import { agentIdentity, nativeUserDisplay } from "@stanley2058/lilac-native-store/identity";
 import type { NativeConfigService } from "./config-service";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
@@ -110,10 +106,6 @@ export type NativeRpcServiceOptions = {
     reasoning?: ModelReasoningEffort,
   ) => Result<DurableResolvedModelRequest, Error>;
 };
-
-export function nativeViewer(user: StoredUser): NativeUser {
-  return nativeUserDisplay(user);
-}
 
 function displayResource(upload: NativeUploadRecord): ResourceDisplay {
   return {
@@ -823,7 +815,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
           return Result.ok({
             installationId: options.installationId,
             transport: (yield* store.getDeployment()).settings.transport,
-            viewer: nativeViewer(viewer),
+            viewer: nativeUserDisplay(viewer),
             threads: { items, ...(nextCursor ? { nextCursor } : {}) },
             catalog: displayCatalog,
             ...selected,
@@ -1000,7 +992,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
       async get(principal) {
         return Result.gen(async function* () {
           const user = yield* store.getUser(principal.userId);
-          if (principal.provider !== "clerk") return Result.ok(nativeViewer(user));
+          if (principal.provider !== "clerk") return Result.ok(nativeUserDisplay(user));
           if (!options.profileProvider)
             return Result.err(nativeFailure("invalid", "Profile provider is unavailable"));
           const profile = yield* Result.await(options.profileProvider.lookupUser(user.providerId));
@@ -1010,19 +1002,19 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
             current.providerAvatarUrl !== user.providerAvatarUrl ||
             current.avatar?.blob.sha256 !== user.avatar?.blob.sha256
           )
-            return Result.ok(nativeViewer(current));
+            return Result.ok(nativeUserDisplay(current));
           const updated = yield* store.setUserProfile(user.id, {
             displayName: profile.displayName,
             providerAvatarUrl: profile.avatarUrl ?? null,
           });
-          return Result.ok(nativeViewer(updated));
+          return Result.ok(nativeUserDisplay(updated));
         });
       },
       async update(principal, input) {
         return Result.gen(async function* () {
           const user = yield* store.getUser(principal.userId);
           if (principal.provider !== "clerk")
-            return store.setUserProfile(user.id, input).map(nativeViewer);
+            return store.setUserProfile(user.id, input).map(nativeUserDisplay);
           if (!options.profileProvider)
             return Result.err(nativeFailure("invalid", "Profile provider is unavailable"));
           const profile = yield* Result.await(
@@ -1031,7 +1023,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
           const updated = yield* store.setUserProfile(user.id, {
             displayName: profile.displayName,
           });
-          return Result.ok(nativeViewer(updated));
+          return Result.ok(nativeUserDisplay(updated));
         });
       },
     },
@@ -1053,7 +1045,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
             );
           const provider = yield* Result.await(options.lookupUser(input.providerUserId));
           const existing = yield* store.findUserByProviderId(provider.providerUserId);
-          if (existing) return Result.ok(nativeViewer(existing));
+          if (existing) return Result.ok(nativeUserDisplay(existing));
           const created = yield* store.upsertUser({
             id: randomUUID(),
             providerId: provider.providerUserId,
@@ -1061,11 +1053,13 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
             role: "participant",
             toolMode: input.toolMode,
           });
-          return Result.ok(nativeViewer(created));
+          return Result.ok(nativeUserDisplay(created));
         });
       },
       setToolMode(principal, input) {
-        return store.setToolMode(principal.userId, input.userId, input.toolMode).map(nativeViewer);
+        return store
+          .setToolMode(principal.userId, input.userId, input.toolMode)
+          .map(nativeUserDisplay);
       },
     },
     inputs: {

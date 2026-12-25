@@ -58,16 +58,14 @@ export function providerProfile(user: {
   };
 }
 
-/** Returns none when the lookup fails. */
 export async function linkedDiscordIds(
   provider: Pick<NativeClerkAuthenticator, "lookupUser">,
   providerUserId: string,
-): Promise<readonly string[]> {
+): Promise<Result<readonly string[], NativeAuthError>> {
   const profile = await provider.lookupUser(providerUserId);
-  return profile.match({
-    ok: (value) => (value.providerUserId === providerUserId ? (value.discordUserIds ?? []) : []),
-    err: () => [],
-  });
+  return profile.map((value) =>
+    value.providerUserId === providerUserId ? (value.discordUserIds ?? []) : [],
+  );
 }
 
 export interface NativeClerkAuthenticator extends NativeAuthenticator {
@@ -79,7 +77,6 @@ export interface NativeClerkAuthenticator extends NativeAuthenticator {
     providerUserId: string,
     file: File | null,
   ): Promise<Result<NativeProviderUser, NativeAuthError>>;
-  lookupUsers(query: string): Promise<Result<NativeProviderUser[], NativeAuthError>>;
   lookupUser(providerUserId: string): Promise<Result<NativeProviderUser, NativeAuthError>>;
   isUserActive(providerUserId: string): Promise<Result<boolean, NativeAuthError>>;
   isSessionActive(sessionId: string): Promise<Result<boolean, NativeAuthError>>;
@@ -148,18 +145,6 @@ export async function createNativeClerkAuthenticator(
       catch: () => authFailure("unavailable", "Authentication provider is not configured"),
     });
     const revoked = new Map<string, number>();
-
-    async function lookupUsers(
-      query: string,
-    ): Promise<Result<NativeProviderUser[], NativeAuthError>> {
-      if (query.length > 256)
-        return Result.err(authFailure("forbidden", "User search is too long"));
-      const users = await Result.tryPromise({
-        try: () => client.users.getUserList({ query, limit: 25, orderBy: "+first_name" }),
-        catch: () => authFailure("unavailable", "Provider user directory is unavailable"),
-      });
-      return users.map(({ data }) => data.map(providerProfile));
-    }
 
     async function lookupUser(
       providerUserId: string,
@@ -398,7 +383,6 @@ export async function createNativeClerkAuthenticator(
       logout,
       updateDisplayName,
       updateAvatar,
-      lookupUsers,
       lookupUser,
       isUserActive,
       isSessionActive,

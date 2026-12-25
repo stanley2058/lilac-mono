@@ -1003,7 +1003,10 @@ test("a load keeps the open streams, which send what changes meanwhile", async (
   });
   client.subscribe((event) => {
     if (event.kind === "removed") listed.resolve();
-    if (event.kind === "checkpoint" && event.checkpoint.projectionRevision === 2) applied.resolve();
+  });
+  const store = client.thread("thread");
+  store.subscribe(() => {
+    if (store.checkpoint?.projectionRevision === 2) applied.resolve();
   });
   await client.start("thread");
   await loading.promise;

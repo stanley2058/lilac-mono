@@ -145,7 +145,7 @@ export function createNativeTitleGeneration(options: {
     const generated = result.value;
     if (!settle(generated)) return;
     // The first turn may have finished while the initial title was being generated.
-    if (job.phase === "initial" && generated?.needsRefinement) await run(threadId);
+    if (job.phase === "initial" && generated.needsRefinement) await run(threadId);
   }
 
   function kick(threadId: string) {

@@ -3865,10 +3865,13 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           identity: { module: "packages/native-store/src/conversation-source.ts", exportName },
           category: "projection" as const,
         })),
-        ...["decodeSearchRows", "decodeSearchCount"].map((exportName) => ({
-          identity: { module: "packages/native-store/src/store-search.ts", exportName },
+        {
+          identity: {
+            module: "packages/native-store/src/store-search.ts",
+            exportName: "decodeSearchRows",
+          },
           category: "projection" as const,
-        })),
+        },
         ...["decodeMetricRequest", "decodeMetricResponse"].map((exportName) => ({
           identity: { module: "packages/surface-native/src/metrics.ts", exportName },
           category: "wire" as const,
@@ -4495,7 +4498,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "createNativeRuntime",
           "createNativeRuntime.startOutput",
           "createNativeRuntime.startIngress",
-          "createNativeRuntime.recover",
           "createNativeRuntime.maintain",
           "createNativeRuntime.listDirectSessionIds",
         ].map((exportName) => ({ module: "packages/surface-native/src/runtime.ts", exportName })),
@@ -4600,8 +4602,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           exportName: "withMcpConfigMutationLock",
         },
         ...[
-          "offsetCursor",
-          "NativeSearchService.query",
           "NativeSearchService.starter",
           "NativeSearchService.principal",
           "NativeSearchService.discovery",
@@ -4648,7 +4648,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "NativeStore.listUsers",
           "NativeStore.listParticipants",
           "NativeStore.listQueuedInputs",
-          "NativeStore.removeQueuedInput",
           "NativeStore.beginOutputAttempt",
           "NativeStore.ensureAgentStream",
           "NativeStore.findAgentStream",
@@ -4730,7 +4729,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
         })),
         ...[
           "decodeSearchRows",
-          "decodeSearchCount",
           "NativeSearchStore.searchMessages",
           "NativeSearchStore.readThread",
         ].map((exportName) => ({
@@ -4801,7 +4799,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
             "authenticate",
             "reauthenticate",
             "logout",
-            "lookupUsers",
             "lookupUser",
             "updateDisplayName",
             "updateAvatar",

@@ -2,7 +2,7 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
 import { isRecord } from "@stanley2058/lilac-utils/runtime-utils";
-import { baselineDirectory } from "../../scripts/generate-client-protocol-compat";
+import { aliasesPath, baselineDirectory } from "../../scripts/generate-client-protocol-compat";
 
 /**
  * Payloads that released clients decode with their strict Zod schemas: the bootstrap reply (web
@@ -108,26 +108,22 @@ function createSharedCompiler() {
 export async function loadCompatValidators(): Promise<Map<string, CompatValidator>> {
   const { ajv, compile } = createSharedCompiler();
   const validators = new Map<string, CompatValidator>();
-  const compiled = new Map<string, CompatValidator>();
   for (const file of (await readdir(baselineDirectory)).sort()) {
     if (!file.endsWith(".schema.json")) continue;
     const name = file.replace(/\.schema\.json$/u, "");
-    const source = await Bun.file(path.join(baselineDirectory, file)).text();
-    // An RPC output and the named schema it uses are exported as identical files.
-    const identical = compiled.get(source);
-    if (identical) {
-      validators.set(name, identical);
-      continue;
-    }
-    const schema = JSON.parse(source);
+    const schema = await Bun.file(path.join(baselineDirectory, file)).json();
     if (!ajv.validateSchema(schema)) throw new Error(`${file}: ${ajv.errorsText()}`);
     // Only whole documents name their dialect. Without it they share nested copies of themselves.
     const { $schema: _dialect, ...root } = schema;
-    const validator = {
+    validators.set(name, {
       strict: compile(root),
       lenient: compile(allowAdditions(root) as Record<string, unknown>),
-    };
-    compiled.set(source, validator);
+    });
+  }
+  const aliases: Record<string, string> = await Bun.file(aliasesPath).json();
+  for (const [name, stored] of Object.entries(aliases)) {
+    const validator = validators.get(stored);
+    if (!validator) throw new Error(`Missing previous-release schema: ${stored}`);
     validators.set(name, validator);
   }
   for (const required of [

@@ -4,7 +4,7 @@ import { createToolServer } from "../../../src/tool-server/create-tool-server";
 import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { projectNativeOutput } from "@stanley2058/lilac-surface-native/output-projection";
-import { afterEach, describe, expect, test, spyOn } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { Result } from "better-result";
 import type { WorkflowCard } from "@stanley2058/lilac-client-protocol";
@@ -55,7 +55,6 @@ function fixture() {
       kicks.push(threadId);
     },
     now: () => 100,
-    streamingMode: () => "paragraph",
   });
   const scoped = adapter.forRequest({
     principalId: "owner",
@@ -281,35 +280,6 @@ describe("native surface adapter", () => {
     expect((await f.scoped.deleteMsg({ ...ref, messageId: "user-message" })).isErr()).toBe(true);
     (await f.scoped.deleteMsg(ref)).unwrap();
     expect((await f.scoped.readMsg(ref)).unwrap()).toBeNull();
-  });
-
-  test("output buffers text to paragraphs and finishes activity without admitting runs", async () => {
-    const f = fixture();
-    const output = (await f.scoped.startOutput(f.ref)).unwrap();
-    (await output.push({ type: "text.delta", delta: "first" })).unwrap();
-    expect((await f.scoped.listMsg(f.ref)).unwrap()).toEqual([]);
-    (await output.push({ type: "text.delta", delta: "\r\n\r\ntail" })).unwrap();
-    expect((await f.scoped.listMsg(f.ref)).unwrap()[0]?.text).toBe("first\n\n");
-    const checkpoint = f.store.sync("owner", f.source.id).unwrap().checkpoint;
-    const update = spyOn(f.store, "updateSurfaceMessage");
-    (await output.push({ type: "text.delta", delta: " more" })).unwrap();
-    expect(update).not.toHaveBeenCalled();
-    update.mockRestore();
-    expect(f.store.sync("owner", f.source.id).unwrap().checkpoint).toEqual(checkpoint);
-    (
-      await output.push({
-        type: "reasoning.status",
-        update: { startedAtMs: 1, detailText: "private reasoning" },
-      })
-    ).unwrap();
-    const finished = (await output.finish()).unwrap();
-    expect((await f.scoped.readMsg(finished.last)).unwrap()?.text).toBe("first\n\ntail more");
-    expect(JSON.stringify(f.store.sync("owner", f.source.id).unwrap())).not.toContain(
-      "private reasoning",
-    );
-    expect(f.store.listPendingInputs().unwrap()).toEqual([]);
-    expect(f.kicks).toEqual([]);
-    expect((await output.push({ type: "text.delta", delta: "late" })).unwrap()).toBe("terminal");
   });
 
   test("workflow progress uses per-target starter scope and native exposes no question or relay", async () => {
@@ -551,25 +521,6 @@ describe("native surface adapter", () => {
     expect((await destination.readMsg(ref)).unwrap()?.attachments).toBeUndefined();
   });
 
-  test("resumed output preserves existing text and forbids user-message takeover", async () => {
-    const f = fixture();
-    const ref = (await f.scoped.sendMsg(f.ref, { text: "before" })).unwrap();
-    const stream = (await f.scoped.startOutput(f.ref, { resumeAt: ref })).unwrap();
-    (await stream.push({ type: "text.delta", delta: " after" })).unwrap();
-    (await stream.finish()).unwrap();
-    expect((await f.scoped.readMsg(ref)).unwrap()?.text).toBe("before after");
-    f.store
-      .postMessage("owner", f.source.id, {
-        id: "human",
-        role: "user",
-        metadata: { authorId: "owner" },
-        parts: [{ type: "text", text: "mine" }],
-      })
-      .unwrap();
-    expect(
-      (await f.scoped.startOutput(f.ref, { resumeAt: { ...ref, messageId: "human" } })).isErr(),
-    ).toBe(true);
-  });
   test("deleted-thread maintenance drops reactions and read positions only for deleted threads", async () => {
     const f = fixture();
     const one = (await f.scoped.sendMsg(f.ref, { text: "remove with thread" })).unwrap();
@@ -591,7 +542,7 @@ describe("native surface adapter", () => {
   });
 });
 
-test("projected replies, including legacy replies, support edit, resume, and delete", async () => {
+test("projected replies, including legacy replies, support edit and delete", async () => {
   const f = fixture();
   for (const legacy of [false, true]) {
     const projected = projectNativeOutput(
@@ -634,8 +585,6 @@ test("projected replies, including legacy replies, support edit, resume, and del
       text: "Answer",
     });
     (await f.scoped.editMsg(ref, { text: "Corrected" })).unwrap();
-    const output = (await f.scoped.startOutput(f.ref, { resumeAt: ref })).unwrap();
-    (await output.finish()).unwrap();
     (await f.scoped.deleteMsg(ref)).unwrap();
     expect((await f.scoped.readMsg(ref)).unwrap()).toBeNull();
   }

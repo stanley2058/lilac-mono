@@ -145,7 +145,7 @@ export async function renderReferencePreview(
       "[Preview truncated: older messages or the beginning of the oldest included message omitted.]\n";
     if (header.length + footer.length + warning.length + 128 > budget)
       return Result.ok("[Preview omitted: insufficient shared character budget.]");
-    const available = Math.max(0, budget - header.length - footer.length - warning.length);
+    const available = budget - header.length - footer.length - warning.length;
     const messages: string[] = [];
     let remaining = available;
     let truncated = false;

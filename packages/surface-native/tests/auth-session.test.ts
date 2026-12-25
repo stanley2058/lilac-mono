@@ -12,7 +12,7 @@ import { createNativeSessionAuthenticator } from "../src/auth-session";
 import { createNativeGateway } from "../src/gateway";
 import { NativePush } from "../src/push";
 import type { NativeRpcServices } from "../src/rpc";
-import { nativeViewer } from "../src/rpc-services";
+import { nativeUserDisplay } from "@stanley2058/lilac-native-store/identity";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 
 const origin = "http://localhost";
@@ -364,7 +364,7 @@ describe("Lilac web sessions", () => {
     expect(code(await auth.establish(request(desktop)))).toBe("ok");
   });
 
-  test("a tab still on its provider session keeps the device's push link", async () => {
+  test("a tab still on its provider session keeps the device's push link until the session expires", async () => {
     const { auth, database, store, request, signIn, advance } = setup();
     const { cookie } = await signIn();
     const { sessionId } = (await auth.authenticate(request({ cookie }))).unwrap();
@@ -434,16 +434,6 @@ describe("Lilac web sessions", () => {
     const live = await signIn("user_alice", "sess_new");
     (await auth.logout(request({ cookie: live.cookie }))).unwrap();
     expect([...state.ended]).toEqual(["sess_new"]);
-  });
-
-  test("an expired session's push subscription goes with it", async () => {
-    const { auth, database, store, request, signIn, advance } = setup();
-    const { cookie } = await signIn();
-    const { sessionId } = (await auth.authenticate(request({ cookie }))).unwrap();
-    new NativePush(database, store).subscribe("alice", pushTo("phone"), sessionId).unwrap();
-    advance(90 * DAY);
-    await signIn("user_alice", "sess_user_alice_2");
-    expect(database.query("SELECT endpoint FROM native_push_subscriptions").all()).toEqual([]);
   });
 
   test("the current device is known before its Lilac cookie arrives", async () => {
@@ -577,7 +567,7 @@ test("the gateway sets the cookie, opens sockets with it, and closes them all on
     webSessions: auth,
     publicAuth: { provider: "clerk" },
     services: {} as NativeRpcServices,
-    getViewer: (id) => store.getUser(id).map(nativeViewer),
+    getViewer: (id) => store.getUser(id).map(nativeUserDisplay),
     reportFatalError: (error) => {
       throw error;
     },

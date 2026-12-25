@@ -607,7 +607,8 @@ export class NativeExternalThreads {
     if (!this.params.profileProvider) return [];
     const user = this.params.getUser(userId).match({ ok: (value) => value, err: () => null });
     if (!user) return [];
-    return linkedDiscordIds(this.params.profileProvider, user.providerId);
+    const linked = await linkedDiscordIds(this.params.profileProvider, user.providerId);
+    return linked.unwrapOr([]);
   }
 
   file(userId: string, resourceId: string): ResultType<ExternalFile, NativeStoreError> {

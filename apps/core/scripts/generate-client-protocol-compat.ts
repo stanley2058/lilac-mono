@@ -8,6 +8,9 @@ export const baselineDirectory = path.resolve(
   "../../../packages/client-protocol/compat/previous-release",
 );
 
+/** Maps a schema name to the name of the snapshot file with the same content. */
+export const aliasesPath = path.join(baselineDirectory, "aliases.json");
+
 const EXPORT_OPTIONS = { target: "draft-2020-12", io: "input" } as const;
 
 if (import.meta.main) {
@@ -31,8 +34,29 @@ if (import.meta.main) {
     } else if (!(await exportPreviousRelease())) {
       process.exitCode = 1;
     }
+    if (!process.exitCode) await mergeIdenticalSnapshots();
     if (!process.exitCode && !(await formatBaseline())) process.exitCode = 1;
   }
+}
+
+/** An RPC output and the named schema it uses export the same content, so keep it once. */
+async function mergeIdenticalSnapshots(): Promise<void> {
+  const stored = new Map<string, string>();
+  const aliases: Record<string, string> = {};
+  for (const file of (await readdir(baselineDirectory)).sort()) {
+    if (!file.endsWith(".schema.json")) continue;
+    const name = file.slice(0, -".schema.json".length);
+    const snapshotPath = path.join(baselineDirectory, file);
+    const source = await Bun.file(snapshotPath).text();
+    const identical = stored.get(source);
+    if (!identical) {
+      stored.set(source, name);
+      continue;
+    }
+    aliases[name] = identical;
+    await rm(snapshotPath);
+  }
+  await Bun.write(aliasesPath, `${JSON.stringify(aliases, null, 2)}\n`);
 }
 
 /** So fmt:check accepts the generated files. */

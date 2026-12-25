@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test, jest } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { nativeContract, replayReplySchema } from "@stanley2058/lilac-client-protocol";
+import { replayReplySchema } from "@stanley2058/lilac-client-protocol";
 import { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import { SqliteQuestionStore } from "@stanley2058/lilac-request-delivery/question-store";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
@@ -158,7 +158,6 @@ describe("native question wire", () => {
     expect(
       replayReplySchema.safeParse(reopened.store.sync("alice", f.thread.id).unwrap()).success,
     ).toBe(true);
-    expect(nativeContract.questions.pending).toBeDefined();
   });
 
   test("the sidebar shows needs input only to the respondent until the question is answered", async () => {

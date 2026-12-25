@@ -406,4 +406,3 @@ export type LiveUpdate = z.infer<typeof liveUpdateSchema>;
 
 export type DisplayPart = z.infer<typeof displayPartSchema>;
 export type WorkflowCard = z.infer<typeof workflowCardSchema>;
-export type MessageMetadata = z.infer<typeof messageMetadataSchema>;
