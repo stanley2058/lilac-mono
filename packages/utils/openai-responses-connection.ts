@@ -56,31 +56,22 @@ export function resolveOpenAIResponsesConnectionOptions(settings: {
       }),
     );
   }
-  return parsed
-    .mapError(
-      () =>
-        new OpenAIResponsesConfigurationInvalid({
-          reason: "invalid-base-url",
-          message: "OpenAI base URL is invalid",
-        }),
-    )
-    .andThen((requestUrl) => {
-      if (requestUrl.protocol !== "http:" && requestUrl.protocol !== "https:") {
-        return Result.err(
-          new OpenAIResponsesConfigurationInvalid({
-            reason: "invalid-base-url",
-            message: "OpenAI base URL must use HTTP or HTTPS",
-          }),
-        );
-      }
-      return Result.ok({
-        baseUrl,
-        requestUrl,
-        websocketUrl: openAIResponsesWebSocketUrl(requestUrl),
-        headers: { Authorization: `Bearer ${settings.apiKey}` },
-        mode: settings.responsesTransport,
-      });
-    });
+  const requestUrl = parsed.value;
+  if (requestUrl.protocol !== "http:" && requestUrl.protocol !== "https:") {
+    return Result.err(
+      new OpenAIResponsesConfigurationInvalid({
+        reason: "invalid-base-url",
+        message: "OpenAI base URL must use HTTP or HTTPS",
+      }),
+    );
+  }
+  return Result.ok({
+    baseUrl,
+    requestUrl,
+    websocketUrl: openAIResponsesWebSocketUrl(requestUrl),
+    headers: { Authorization: `Bearer ${settings.apiKey}` },
+    mode: settings.responsesTransport,
+  });
 }
 
 export function openAIResponsesWebSocketUrl(requestUrl: URL): string {
@@ -190,9 +181,9 @@ export function connectOpenAIResponsesWebSocket(options: {
       );
       return;
     }
-    socket = created.match({ ok: (value) => value, err: () => undefined });
-    socket?.addEventListener("open", onOpen, { once: true });
-    socket?.addEventListener("error", onError, { once: true });
+    socket = created.value;
+    socket.addEventListener("open", onOpen, { once: true });
+    socket.addEventListener("error", onError, { once: true });
     if (options.signal?.aborted) onAbort();
     else options.signal?.addEventListener("abort", onAbort, { once: true });
   });
