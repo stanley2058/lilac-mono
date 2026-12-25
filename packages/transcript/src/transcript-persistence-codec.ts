@@ -319,12 +319,9 @@ export type DecodedCorePrimaryClaudeAttemptRow = {
 };
 
 export type DecodedTranscriptMigrationVersionRow = { readonly version: number };
-export type DecodedTranscriptForeignKeyFailureRow = {
-  readonly table: string;
-  readonly rowid: number | null;
-  readonly parent: string;
-  readonly fkid: number;
-};
+export type DecodedTranscriptForeignKeyFailureRow = Readonly<
+  z.output<typeof transcriptForeignKeyFailureRowSchema>
+>;
 export type DecodedTranscriptCountRow = { readonly count: number };
 export type DecodedTranscriptBlobMetricsRow = {
   readonly ownedBytes: number;

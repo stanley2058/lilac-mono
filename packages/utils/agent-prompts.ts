@@ -64,11 +64,7 @@ type EnsureResult = {
   }[];
 };
 
-type PromptTemplateStateEntry = {
-  status: "managed" | "customized";
-  templateHash: string;
-  appliedHash?: string;
-};
+type PromptTemplateStateEntry = z.infer<typeof promptTemplateStateEntrySchema>;
 
 type PromptTemplateState = {
   schemaVersion: typeof PROMPT_TEMPLATE_STATE_SCHEMA_VERSION;

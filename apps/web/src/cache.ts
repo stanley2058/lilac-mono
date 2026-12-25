@@ -55,14 +55,7 @@ type PendingDraft = {
   settled: PromiseWithResolvers<void>;
 };
 type CacheOutcome<T> = { value: T } | { failed: true };
-type ThreadRow = {
-  key: string;
-  scopeKey: string;
-  threadId: string;
-  checkpoint: ThreadCheckpoint["checkpoint"];
-  updatedAt: number;
-  bytes: number;
-};
+type ThreadRow = z.infer<typeof threadRowSchema>;
 type SlotRow = {
   key: string;
   threadKey: string;

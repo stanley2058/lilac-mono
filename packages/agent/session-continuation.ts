@@ -20,15 +20,11 @@ const EXECUTION_SCOPE_HASH_DOMAIN = "lilac:execution-scope:v1" as const;
 export const historyProviderFamilySchema = z.enum(["claude-code", "ai-sdk"]);
 export type HistoryProviderFamily = z.infer<typeof historyProviderFamilySchema>;
 
-export type HistoryProviderState = {
-  readonly lastFamily: HistoryProviderFamily;
-  readonly containsCrossFamilyTurns: boolean;
-};
-
-export const historyProviderStateSchema: z.ZodType<HistoryProviderState> = z.strictObject({
+export const historyProviderStateSchema = z.strictObject({
   lastFamily: historyProviderFamilySchema,
   containsCrossFamilyTurns: z.boolean(),
 });
+export type HistoryProviderState = Readonly<z.infer<typeof historyProviderStateSchema>>;
 
 export type PreviousHistoryProviderState =
   | HistoryProviderState
@@ -137,31 +133,18 @@ export type CanonicalHeadHashV1Result = {
   readonly projection: CanonicalHeadProjectionV1;
 };
 
-export type ExecutionScopeHashInputV1 = {
-  readonly canonicalCwd: string;
-  readonly providerIdentity: string;
-  readonly nativeStorageNamespaceIdentity: string;
-  readonly nativeExecutableConfigIdentity: string;
-  readonly profile: string;
-  readonly safetyMode: string;
-  readonly effectiveAuthorityFingerprint: string;
-  readonly systemPolicyFingerprint: string;
-  readonly effectiveToolMcpAuthorityFingerprint: string;
-};
-
-export const executionScopeHashInputV1Schema: z.ZodType<ExecutionScopeHashInputV1> = z.strictObject(
-  {
-    canonicalCwd: z.string().min(1),
-    providerIdentity: z.string().min(1),
-    nativeStorageNamespaceIdentity: z.string().min(1),
-    nativeExecutableConfigIdentity: z.string().min(1),
-    profile: z.string().min(1),
-    safetyMode: z.string().min(1),
-    effectiveAuthorityFingerprint: z.string().min(1),
-    systemPolicyFingerprint: z.string().min(1),
-    effectiveToolMcpAuthorityFingerprint: z.string().min(1),
-  },
-);
+export const executionScopeHashInputV1Schema = z.strictObject({
+  canonicalCwd: z.string().min(1),
+  providerIdentity: z.string().min(1),
+  nativeStorageNamespaceIdentity: z.string().min(1),
+  nativeExecutableConfigIdentity: z.string().min(1),
+  profile: z.string().min(1),
+  safetyMode: z.string().min(1),
+  effectiveAuthorityFingerprint: z.string().min(1),
+  systemPolicyFingerprint: z.string().min(1),
+  effectiveToolMcpAuthorityFingerprint: z.string().min(1),
+});
+export type ExecutionScopeHashInputV1 = Readonly<z.infer<typeof executionScopeHashInputV1Schema>>;
 
 export type ExecutionScopeProjectionV1 = {
   readonly version: typeof EXECUTION_SCOPE_HASH_VERSION;
@@ -176,19 +159,13 @@ export type ExecutionScopeHashV1Result = {
   readonly projection: ExecutionScopeProjectionV1;
 };
 
-export type TextReplayTarget = {
-  readonly providerFamily: HistoryProviderFamily;
-  readonly modelSpecifier: string;
-  readonly maxToolInputChars: number;
-  readonly maxToolResultChars: number;
-};
-
-export const textReplayTargetSchema: z.ZodType<TextReplayTarget> = z.strictObject({
+export const textReplayTargetSchema = z.strictObject({
   providerFamily: historyProviderFamilySchema,
   modelSpecifier: z.string().min(1),
   maxToolInputChars: z.number().int().nonnegative(),
   maxToolResultChars: z.number().int().nonnegative(),
 });
+export type TextReplayTarget = Readonly<z.infer<typeof textReplayTargetSchema>>;
 
 export type HistoricalToolOutcome = "success" | "error" | "denied" | "unknown";
 

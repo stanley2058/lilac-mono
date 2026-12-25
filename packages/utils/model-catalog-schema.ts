@@ -52,6 +52,9 @@ const modelsDevProviderSchema = z.object({
 const modelsDevProviderInfoSchema = modelsDevProviderSchema.omit({ models: true });
 const modelsDevRegistrySchema = z.record(z.string(), modelsDevProviderSchema);
 
+/** Prices are in USD per 1M tokens. */
+export type ModelCost = z.output<typeof modelCostSchema>;
+export type ModelLimits = z.output<typeof modelLimitsSchema>;
 export type ModelsDevRegistry = z.output<typeof modelsDevRegistrySchema>;
 export type ModelsDevProviderInfo = z.output<typeof modelsDevProviderInfoSchema>;
 export type ModelsDevModel = z.output<typeof modelsDevModelSchema>;

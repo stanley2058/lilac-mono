@@ -24,7 +24,7 @@ const layoutSchema = (side: keyof typeof panelSizes) =>
       width: z.number().int().min(panelSizes[side].min).max(panelSizes[side].max),
     })
     .strict();
-const fileTargetSchema = z.discriminatedUnion("type", [
+export const fileTargetSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("path"),

@@ -44,15 +44,12 @@ export type RouterGateInput = {
   };
 };
 
-export type RouterGateDecision = {
-  forward: boolean;
-  reason: string | null;
-};
-
 const gateSchema = z.object({
   forward: z.boolean(),
   reason: z.string().nullable(),
 });
+
+export type RouterGateDecision = z.infer<typeof gateSchema>;
 
 class RouterGateExecutionFailed extends TaggedError("RouterGateExecutionFailed")<{
   readonly cause: unknown;

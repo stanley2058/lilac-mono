@@ -48,13 +48,13 @@ export const mcpValueSourceSchema = z
   ])
   .meta(configUi({ kind: "valueSource" }));
 
-const staticOAuthClientSchema = z.strictObject({
+export const staticOAuthClientSchema = z.strictObject({
   type: z.literal("static"),
   clientId: mcpValueSourceSchema.describe("OAuth client ID."),
   clientSecret: mcpValueSourceSchema.optional().describe("OAuth client secret."),
 });
 
-const dynamicOAuthClientSchema = z.strictObject({ type: z.literal("dynamic") });
+export const dynamicOAuthClientSchema = z.strictObject({ type: z.literal("dynamic") });
 
 const authorizationCodeAuthSchema = z.strictObject({
   type: z.literal("oauth"),

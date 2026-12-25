@@ -20,6 +20,12 @@ import {
   type ToolPrimaryPositional as PrimaryPositional,
 } from "@stanley2058/lilac-plugin-runtime/tool-server-client-arguments";
 
+import type {
+  ToolClientJsonObject as JsonObject,
+  ToolClientJsonValue as JsonValue,
+} from "@stanley2058/lilac-plugin-runtime/tool-server-client-protocol";
+import type { BuildInfo } from "@stanley2058/lilac-utils/build-info";
+
 import { readToolBuildId, readToolBuildInfo } from "./build-artifacts";
 
 import {
@@ -45,44 +51,17 @@ import {
 const DEFAULT_BACKEND_URL = "http://localhost:8080";
 const VERSION_FETCH_TIMEOUT_MS = 1_500;
 const DEFAULT_OPERATOR_TOKEN_FILE = "/run/lilac/operator-token";
-let wireCodecsPromise: Promise<typeof import("./wire-codecs")> | undefined;
+type WireCodecs = typeof import("./wire-codecs");
+let wireCodecsPromise: Promise<WireCodecs> | undefined;
 
-type ToolOutputFull = {
-  callableId: string;
-  name: string;
-  description: string;
-  shortInput: string[];
-  input: string[];
-  primaryPositional?: PrimaryPositional;
-  hidden?: boolean;
-};
-
-type BuildInfo = {
-  version: string;
-  commit: string;
-  dirty?: boolean;
-  builtAt?: string;
-};
+type ToolOutputFull = z.infer<WireCodecs["toolOutputFullSchema"]>;
 
 type LocalVersionInfo = BuildInfo & {
   build: string;
 };
 
-type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
-type JsonObject = { [key: string]: JsonValue };
-
-type BackendVersionInfo = {
-  readonly ok: true;
-  readonly version: string;
-  readonly commit: string;
-  readonly dirty?: boolean;
-  readonly builtAt?: string;
-  readonly plugins?: { readonly loadedExternal: number };
-};
-
-type ToolCallPayload =
-  | { readonly status: "ok"; readonly value: JsonValue }
-  | { readonly status: "error"; readonly error: ServerToolFailure };
+type BackendVersionInfo = Readonly<z.infer<WireCodecs["backendVersionPayloadSchema"]>>;
+type ToolCallPayload = Readonly<z.infer<WireCodecs["toolCallPayloadSchema"]>>;
 
 export class BridgeArgumentInvalid extends TaggedError("BridgeArgumentInvalid")<{
   readonly message: string;
