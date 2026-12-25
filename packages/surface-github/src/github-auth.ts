@@ -15,6 +15,7 @@ export type GithubResolvedAuth = {
 };
 
 const VIEWER_LOGIN_TTL_MS = 5 * 60 * 1000;
+export const GITHUB_LOGIN_TIMEOUT_MS = 10_000;
 
 const viewerLoginCache = new Map<string, { login: string; expiresAtMs: number }>();
 const viewerLoginPending = new Map<string, Promise<ResultType<string, GithubAuthFailed>>>();
@@ -63,6 +64,7 @@ async function fetchViewerLoginFromGithub(input: {
     "GitHub authenticated user request failed",
     () =>
       fetch(`${input.apiBaseUrl.replace(/\/$/u, "")}/user`, {
+        signal: AbortSignal.timeout(GITHUB_LOGIN_TIMEOUT_MS),
         headers: {
           "User-Agent": "lilac",
           Accept: "application/vnd.github+json",

@@ -13,6 +13,7 @@ import {
   readGithubAppSecretResult,
 } from "./github-app";
 import {
+  GITHUB_LOGIN_TIMEOUT_MS,
   getGithubUserLoginOrNull as getGithubUserLoginFromAuth,
   getGithubViewerLoginOrNull as getGithubViewerLoginByTokenOrNull,
   getGithubAppAuthResult,
@@ -649,6 +650,7 @@ export async function getGithubAppSlugOrNull(): Promise<string | null> {
   const fetched = await captureGithubApiExternal(
     () =>
       fetch(`${apiBaseUrl.replace(/\/$/u, "")}/app`, {
+        signal: AbortSignal.timeout(GITHUB_LOGIN_TIMEOUT_MS),
         headers: {
           "User-Agent": "lilac",
           Accept: "application/vnd.github+json",
