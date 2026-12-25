@@ -73,48 +73,6 @@ async function pathExists(p: string): Promise<boolean> {
   return settlement.kind === "value";
 }
 
-async function scanSkillPathsBounded(
-  root: SkillScanRoot,
-  baseDir: string,
-  maxEntries: number,
-): Promise<{ paths: string[]; scannedEntries: number; truncated: boolean }> {
-  const absoluteBaseDir = path.resolve(baseDir);
-  const relativePattern = path
-    .relative(absoluteBaseDir, path.resolve(root.pattern))
-    .split(path.sep)
-    .join("/");
-  const matcher = new Bun.Glob(relativePattern);
-  const pending = [absoluteBaseDir];
-  const paths: string[] = [];
-  let scannedEntries = 0;
-
-  while (pending.length > 0) {
-    const currentDirectory = pending.shift();
-    if (currentDirectory === undefined) break;
-    const opened = await settlePromiseResult(() => fs.opendir(currentDirectory));
-    if (opened.kind === "panic") throw opened.panic;
-    if (opened.kind === "failure") continue;
-    const directory = opened.value;
-    for await (const entry of directory) {
-      scannedEntries += 1;
-      if (scannedEntries > maxEntries) {
-        return { paths, scannedEntries: maxEntries, truncated: true };
-      }
-      if (entry.isSymbolicLink()) continue;
-      const entryPath = path.join(currentDirectory, entry.name);
-      const relativeEntryPath = path.relative(absoluteBaseDir, entryPath).split(path.sep).join("/");
-      if (entry.isFile() && matcher.match(relativeEntryPath)) {
-        paths.push(entryPath);
-        continue;
-      }
-      if (entry.isDirectory() && entry.name !== "node_modules" && !entry.name.startsWith(".")) {
-        pending.push(entryPath);
-      }
-    }
-  }
-  return { paths, scannedEntries, truncated: false };
-}
-
 export async function readTextPrefixResult(
   filePath: string,
   maxBytes: number,
@@ -292,12 +250,12 @@ export function parseSkillMarkdown(raw: string): ParsedSkillFile {
   return resolved.value;
 }
 
-export type SkillScanRoot = {
+type SkillScanRoot = {
   pattern: string;
   source: SkillSource;
 };
 
-export function defaultSkillScanRoots(params: {
+function defaultSkillScanRoots(params: {
   workspaceRoot: string;
   dataDir: string;
   homeDir?: string;
@@ -481,21 +439,10 @@ export async function discoverSkills(params: {
   workspaceRoot: string;
   dataDir: string;
   homeDir?: string;
-  roots?: SkillScanRoot[];
-  maxSkills?: number;
-  maxScanEntries?: number;
 }): Promise<DiscoverSkillsResult> {
-  const rootsInput =
-    params.roots ??
-    defaultSkillScanRoots({
-      workspaceRoot: params.workspaceRoot,
-      dataDir: params.dataDir,
-      homeDir: params.homeDir,
-    });
-
   const roots: SkillScanRoot[] = [];
   const seenRootPatterns = new Set<string>();
-  for (const r of rootsInput) {
+  for (const r of defaultSkillScanRoots(params)) {
     const key = path.normalize(r.pattern);
     if (seenRootPatterns.has(key)) continue;
     seenRootPatterns.add(key);
@@ -505,9 +452,8 @@ export async function discoverSkills(params: {
   const warnings: SkillWarning[] = [];
   const byName = new Map<string, DiscoveredSkill>();
   const seenSkillPaths = new Set<string>();
-  let scannedEntries = 0;
 
-  scanRoots: for (const root of roots) {
+  for (const root of roots) {
     const rootBaseDir = globBaseDir(root.pattern);
 
     // Bun.Glob currently throws in some cases when scanning missing roots.
@@ -515,25 +461,11 @@ export async function discoverSkills(params: {
       continue;
     }
 
-    const boundedScan =
-      params.maxScanEntries === undefined
-        ? undefined
-        : await scanSkillPathsBounded(root, rootBaseDir, params.maxScanEntries - scannedEntries);
-    const skillPaths =
-      boundedScan?.paths ??
-      new Bun.Glob(root.pattern).scan({
-        onlyFiles: true,
-        absolute: true,
-        followSymlinks: true,
-      });
-    scannedEntries += boundedScan?.scannedEntries ?? 0;
-    if (boundedScan?.truncated) {
-      warnings.push({
-        location: rootBaseDir,
-        message: `skill filesystem scan capped at ${params.maxScanEntries} entries`,
-      });
-    }
-
+    const skillPaths = new Bun.Glob(root.pattern).scan({
+      onlyFiles: true,
+      absolute: true,
+      followSymlinks: true,
+    });
     for await (const skillPath of skillPaths) {
       const normalizedSkillPath = path.normalize(skillPath);
       if (seenSkillPaths.has(normalizedSkillPath)) continue;
@@ -605,15 +537,7 @@ export async function discoverSkills(params: {
         disableModelInvocation: parsed.disableModelInvocation,
         ...(parsed.surfaces ? { surfaces: parsed.surfaces } : {}),
       });
-      if (params.maxSkills !== undefined && byName.size >= params.maxSkills) {
-        warnings.push({
-          location: rootBaseDir,
-          message: `skill discovery capped at ${params.maxSkills} entries`,
-        });
-        break scanRoots;
-      }
     }
-    if (boundedScan?.truncated) break scanRoots;
   }
 
   const skills = Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));

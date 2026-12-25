@@ -781,6 +781,5 @@ export const PRECISE_EXCEPTION_IDENTITIES: Readonly<
     ["skills.ts", "parseSkillMarkdownResult", "signal"],
     ["skills.ts", "pathExists", "signal"],
     ["skills.ts", "readTextPrefixResult", "signal"],
-    ["skills.ts", "scanSkillPathsBounded", "signal"],
   ],
 };
