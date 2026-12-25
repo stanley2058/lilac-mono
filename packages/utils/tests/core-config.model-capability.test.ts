@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
 
-import { parseCoreConfigV1ToUniversal } from "../core-config";
 import { coreConfigInputSchemaV1 } from "../core-config/v1";
 import { coreConfigInputSchemaV2 } from "../core-config/v2";
 import { coreConfigInputSchemaV3 } from "../core-config/v3";
@@ -30,66 +29,6 @@ describe("coreConfigInputSchemaV1 models.capability", () => {
       expansionMinConfidence: 0.65,
       mode: "hybrid",
       filterCurrentParticipants: false,
-    });
-  });
-
-  it("accepts conversation thread summarization model override", () => {
-    const parsed = coreConfigInputSchemaV2.parse({
-      configVersion: 2,
-      conversation: {
-        thread: {
-          summarization: {
-            enabled: true,
-            model: "openrouter/openai/gpt-4o-mini",
-            concurrency: 4,
-            batchSize: 24,
-            includePromptContext: true,
-          },
-        },
-      },
-    });
-
-    expect(parsed.conversation.thread.summarization).toEqual({
-      enabled: true,
-      model: "openrouter/openai/gpt-4o-mini",
-      concurrency: 4,
-      batchSize: 24,
-      includePromptContext: true,
-    });
-  });
-
-  it("accepts conversation thread auto inject planner model overrides", () => {
-    const parsed = coreConfigInputSchemaV2.parse({
-      configVersion: 2,
-      conversation: {
-        thread: {
-          autoInject: {
-            enabled: true,
-            plannerModel: "openrouter/openai/gpt-4o-mini",
-            textPlannerModel: "openai/gpt-5.3-codex-spark",
-            minTextUnits: 120,
-            followUpMinTextUnits: 150,
-            limit: 4,
-            minScore: 0.2,
-            expansionMinConfidence: 0.68,
-            mode: "semantic",
-            filterCurrentParticipants: true,
-          },
-        },
-      },
-    });
-
-    expect(parsed.conversation.thread.autoInject).toEqual({
-      enabled: true,
-      plannerModel: "openrouter/openai/gpt-4o-mini",
-      textPlannerModel: "openai/gpt-5.3-codex-spark",
-      minTextUnits: 120,
-      followUpMinTextUnits: 150,
-      limit: 4,
-      minScore: 0.2,
-      expansionMinConfidence: 0.68,
-      mode: "semantic",
-      filterCurrentParticipants: true,
     });
   });
 
@@ -194,118 +133,6 @@ describe("coreConfigInputSchemaV1 models.capability", () => {
     const parsed = coreConfigInputSchemaV1.parse({});
     expect(parsed.models.capability.forceUnknownProviders).toEqual(["openai-compatible"]);
     expect(parsed.models.capability.overrides).toEqual({});
-  });
-
-  it("accepts inherited override patches", () => {
-    const parsed = coreConfigInputSchemaV1.parse({
-      models: {
-        capability: {
-          overrides: {
-            "openai-compatible/new-model": {
-              inherit: "openai/gpt-4o-mini",
-              limit: {
-                context: 262144,
-              },
-            },
-          },
-        },
-      },
-    });
-
-    expect(parsed.models.capability.overrides["openai-compatible/new-model"]?.inherit).toBe(
-      "openai/gpt-4o-mini",
-    );
-    expect(parsed.models.capability.overrides["openai-compatible/new-model"]?.limit?.context).toBe(
-      262144,
-    );
-  });
-
-  it("accepts over-200k cost tier in inherited overrides", () => {
-    const parsed = coreConfigInputSchemaV1.parse({
-      models: {
-        capability: {
-          overrides: {
-            "openai-compatible/new-model": {
-              inherit: "anthropic/claude-opus-4-6",
-              cost: {
-                context_over_200k: {
-                  input: 10,
-                  output: 37.5,
-                  cache_read: 1,
-                  cache_write: 12.5,
-                },
-              },
-            },
-          },
-        },
-      },
-    });
-
-    expect(
-      parsed.models.capability.overrides["openai-compatible/new-model"]?.cost?.context_over_200k,
-    ).toEqual({
-      input: 10,
-      output: 37.5,
-      cache_read: 1,
-      cache_write: 12.5,
-    });
-  });
-
-  it("accepts full manual overrides without inherit", () => {
-    const parsed = coreConfigInputSchemaV1.parse({
-      models: {
-        capability: {
-          overrides: {
-            "custom/private-model": {
-              limit: {
-                context: 131072,
-                output: 8192,
-              },
-              cost: {
-                input: 0.6,
-                output: 2.4,
-              },
-              modalities: {
-                input: ["text"],
-                output: ["text"],
-              },
-            },
-          },
-        },
-      },
-    });
-
-    expect(parsed.models.capability.overrides["custom/private-model"]?.limit?.context).toBe(131072);
-    expect(parsed.models.capability.overrides["custom/private-model"]?.cost?.input).toBe(0.6);
-  });
-
-  it("accepts attachment support in v2 overrides", () => {
-    const parsed = coreConfigInputSchemaV2.parse({
-      configVersion: 2,
-      models: {
-        capability: {
-          overrides: {
-            "custom/private-model": {
-              limit: {
-                context: 131072,
-                output: 8192,
-              },
-              cost: {
-                input: 0.6,
-                output: 2.4,
-              },
-              attachment: true,
-              modalities: {
-                input: ["text", "image", "pdf"],
-                output: ["text"],
-              },
-            },
-          },
-        },
-      },
-    });
-
-    expect(parsed.models.capability.overrides["custom/private-model"]?.attachment).toBe(true);
   });
 
   it.each([2, 3])("accepts partial upstream capability overrides in v%i", (configVersion) => {

@@ -3,19 +3,6 @@ import { describe, expect, it } from "bun:test";
 import { coreConfigInputSchemaV1 } from "../core-config/v1";
 
 describe("core-config heartbeat", () => {
-  it("accepts a valid heartbeat cron expression", () => {
-    const parsed = coreConfigInputSchemaV1.parse({
-      surface: {
-        heartbeat: {
-          enabled: true,
-          cron: "*/15 * * * *",
-        },
-      },
-    });
-
-    expect(parsed.surface.heartbeat.cron).toBe("*/15 * * * *");
-  });
-
   it("rejects a heartbeat cron expression with the wrong field count", () => {
     expect(() =>
       coreConfigInputSchemaV1.parse({

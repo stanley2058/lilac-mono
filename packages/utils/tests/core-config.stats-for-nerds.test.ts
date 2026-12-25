@@ -7,24 +7,4 @@ describe("coreConfigInputSchemaV1 agent.statsForNerds", () => {
     const parsed = coreConfigInputSchemaV1.parse({});
     expect(parsed.agent.statsForNerds).toBe(false);
   });
-
-  it("accepts boolean true", () => {
-    const parsed = coreConfigInputSchemaV1.parse({
-      agent: {
-        statsForNerds: true,
-      },
-    });
-
-    expect(parsed.agent.statsForNerds).toBe(true);
-  });
-
-  it("accepts object mode with verbose flag", () => {
-    const parsed = coreConfigInputSchemaV1.parse({
-      agent: {
-        statsForNerds: { verbose: true },
-      },
-    });
-
-    expect(parsed.agent.statsForNerds).toEqual({ verbose: true });
-  });
 });

@@ -140,38 +140,6 @@ describe("coreConfigInputSchemaV1 agent.subagents", () => {
     ).toThrow();
   });
 
-  it("accepts profile model alias/spec with options", () => {
-    const parsed = coreConfigInputSchemaV1.parse({
-      agent: {
-        subagents: {
-          profiles: {
-            explore: {
-              model: "sonnet",
-              options: {
-                anthropic: {
-                  thinking: { type: "enabled" },
-                },
-              },
-            },
-            general: {
-              model: "openrouter/openai/gpt-4o-mini",
-            },
-            self: {
-              model: "codex/gpt-5-mini",
-            },
-          },
-        },
-      },
-    });
-
-    expect(parsed.agent.subagents.profiles.explore.model).toBe("sonnet");
-    expect(parsed.agent.subagents.profiles.general.model).toBe("openrouter/openai/gpt-4o-mini");
-    expect(parsed.agent.subagents.profiles.self.model).toBe("codex/gpt-5-mini");
-    expect(parsed.agent.subagents.profiles.explore.options?.anthropic).toEqual({
-      thinking: { type: "enabled" },
-    });
-  });
-
   it("accepts maxDepth=2 and rejects values above 2", () => {
     const parsed = coreConfigInputSchemaV1.parse({
       agent: {

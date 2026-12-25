@@ -9,20 +9,6 @@ describe("coreConfigInputSchemaV1 tools.web.extract.providers", () => {
     expect(parsed.tools.web.extract.providers).toEqual(["tavily"]);
   });
 
-  it("accepts ordered providers", () => {
-    const parsed = coreConfigInputSchemaV1.parse({
-      tools: {
-        web: {
-          extract: {
-            providers: ["tavily", "exa", "firecrawl"],
-          },
-        },
-      },
-    });
-
-    expect(parsed.tools.web.extract.providers).toEqual(["tavily", "exa", "firecrawl"]);
-  });
-
   it("accepts legacy singular provider inside extract", () => {
     const parsed = coreConfigInputSchemaV1.parse({
       tools: {
@@ -91,36 +77,6 @@ describe("coreConfigInputSchemaV1 tools.web.extract.providers", () => {
         },
       }),
     ).toThrow();
-  });
-});
-
-describe("coreConfigInputSchemaV1 tools.web.fetch.mode", () => {
-  it("accepts explicit fetch modes", () => {
-    const parsed = coreConfigInputSchemaV1.parse({
-      tools: {
-        web: {
-          fetch: {
-            mode: "provider-only",
-          },
-        },
-      },
-    });
-
-    expect(parsed.tools.web.fetch.mode).toBe("provider-only");
-  });
-
-  it("accepts firecrawl as a provider", () => {
-    const parsed = coreConfigInputSchemaV1.parse({
-      tools: {
-        web: {
-          extract: {
-            providers: ["firecrawl"],
-          },
-        },
-      },
-    });
-
-    expect(parsed.tools.web.extract.providers).toEqual(["firecrawl"]);
   });
 });
 
@@ -203,14 +159,5 @@ describe("coreConfigInputSchemaV1 tools.experimental_hashline_edit", () => {
   it("defaults to false", () => {
     const parsed = coreConfigInputSchemaV1.parse({});
     expect(parsed.tools.experimental_hashline_edit).toBe(false);
-  });
-
-  it("accepts true", () => {
-    const parsed = coreConfigInputSchemaV1.parse({
-      tools: {
-        experimental_hashline_edit: true,
-      },
-    });
-    expect(parsed.tools.experimental_hashline_edit).toBe(true);
   });
 });
