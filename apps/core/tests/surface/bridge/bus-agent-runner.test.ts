@@ -803,16 +803,13 @@ describe("subagent model selection", () => {
     expect(crossFamily("claude-code")).toBe(true);
   });
 
-  it("marks queue, follow-up, steering, recovery, and synthetic transforms fresh-only", () => {
+  it("marks queue, recovery, compaction, and synthetic transforms fresh-only", () => {
     for (const reason of [
       "queued-request-coalesced",
       "queued-buffer-absorbed-into-steering",
-      "follow-up-transform",
-      "steering-transform",
       "restart-recovery-checkpoint",
       "compaction-checkpoint-transform",
       "synthetic-thread-search-insertion",
-      "deferred-result-insertion",
     ]) {
       expect(degradeCorePrimaryLineageForMutation(reason)).toEqual({
         state: "fresh-only",

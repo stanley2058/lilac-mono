@@ -60,6 +60,7 @@ import {
   type RunnerParams,
   scriptedAgent,
   startScriptedRunner,
+  temporaryTranscriptStore,
   throwPanic,
   scriptedModelConfig,
   FICTIONAL_OPENAI_MODELS,
@@ -1408,6 +1409,106 @@ describe("durable accepted runner recovery", () => {
       await bus.close();
       await rm(dataDir, { recursive: true, force: true });
     }
+  });
+
+  it("hands the work before a restart to the next request in full", async () => {
+    await using transcripts = await temporaryTranscriptStore();
+    const { store } = transcripts;
+    const sessionId = "recovered-history";
+    const requestId = `discord:${sessionId}:first`;
+    const request = `Compare the designs. ${"requirement ".repeat(60)}end-of-request`;
+    const result = `${"finding ".repeat(60)}end-of-result`;
+    const lineage = buildCoreLineageManifestV2([
+      admitPrimarySurface(store, sessionId, "input-first", [{ role: "user", content: request }]),
+    ]);
+    const prompts: string[] = [];
+    await using harness = await startScriptedRunner({
+      startPaused: true,
+      transcriptStore: store,
+      agentRunJournal: testJournal(),
+      doStream: async ({ prompt }) => {
+        prompts.push(JSON.stringify(prompt));
+        return level1TextStep(`answer ${prompts.length}`);
+      },
+    });
+    const work = (queue: "prompt" | "steer", messageId: string, text: string) =>
+      acceptedRunnerDelivery({
+        requestDeliveryId: crypto.randomUUID(),
+        requestId,
+        sessionId,
+        requestClient: "discord",
+        queue,
+        messages: [{ role: "user", content: text }],
+        corePrimaryLineage: buildCoreLineageManifestV2([
+          admitPrimarySurface(store, sessionId, messageId, [{ role: "user", content: text }]),
+        ]),
+      });
+    const accepted = work("prompt", "input-first", request);
+    const lifecycle = await harness.observe(requestId);
+    transcriptResultValue(
+      await harness.runner.resumeAcceptedDelivery(
+        accepted,
+        activeRecoveryHead(accepted, 2, {
+          checkpoint: {
+            version: 1,
+            messages: [
+              { role: "user", content: request },
+              {
+                role: "assistant",
+                content: [
+                  { type: "tool-call", toolCallId: "lookup", toolName: "builtin", input: {} },
+                ],
+              },
+              {
+                role: "tool",
+                content: [
+                  {
+                    type: "tool-result",
+                    toolCallId: "lookup",
+                    toolName: "builtin",
+                    output: { type: "text", value: result },
+                  },
+                ],
+              },
+            ],
+            corePrimaryLineage: lineage,
+            retainedRequestDeliveries: [],
+          },
+        }),
+      ),
+    );
+    transcriptResultValue(
+      await harness.runner.resumeAcceptedDelivery(work("steer", "input-steer", "a late steer")),
+    );
+    harness.runner.activate();
+    await expect(lifecycle.terminal).resolves.toBe("resolved");
+
+    const next = extendPrimaryManifest({
+      store,
+      sessionId,
+      previous: lineage,
+      completedRequestId: requestId,
+      outputMessageId: "output-first",
+      currentMessageId: "input-next",
+      currentMessages: [{ role: "user", content: "next request" }],
+    });
+    await harness.publish({
+      requestId: `discord:${sessionId}:next`,
+      sessionId,
+      requestClient: "discord",
+      text: "next request",
+      messages: next.segments.flatMap((segment) => segment.canonicalMessages),
+      corePrimaryLineage: next,
+    });
+    await harness.runner.waitForIdle();
+
+    expect(prompts).toHaveLength(2);
+    for (const prompt of prompts) {
+      expect(prompt).toContain(request);
+      expect(prompt).toContain(result);
+      expect(prompt).toContain("a late steer");
+    }
+    expect(prompts[1]).toContain("next request");
   });
 
   it.each(["delivery", "restart"] as const)(

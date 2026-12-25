@@ -6,6 +6,7 @@ import {
 } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { type ModelMessage } from "ai";
 import {
+  buildCoreLineageManifestV2,
   corePrimaryLineageV2Schema,
   decodeCorePrimaryLineageV2,
   extendCoreLineagePrefixDigestV2,
@@ -104,6 +105,47 @@ function verifyRegroupedHistory(lineage: CoreLineageManifestV2, transcriptStore:
     ),
     loadedCatalogIds: resolveCorePrimaryLoadedCatalogIds({ lineage, transcriptStore }),
   };
+}
+
+/**
+ * The end of the run's input in its transcript. The manifest and the saved response slice must
+ * together hold every canonical message, so the slice has to start there.
+ */
+export function corePrimaryLineageInputEnd(lineage: RunCorePrimaryLineage | undefined) {
+  return lineage?.state === "complete" ? lineage.segments.at(-1)?.canonicalEnd : undefined;
+}
+
+/** A restarted run keeps its lineage while its checkpoint still begins with the lineage's input. */
+export function recoverCorePrimaryLineage(input: {
+  lineage: RunCorePrimaryLineage | undefined;
+  checkpoint: readonly StoredMessageV1[];
+}): RunCorePrimaryLineage {
+  const degraded = degradeCorePrimaryLineageForMutation("restart-recovery-checkpoint");
+  const inputEnd = corePrimaryLineageInputEnd(input.lineage);
+  if (inputEnd === undefined) return degraded;
+  return decodeCorePrimaryLineageV2(input.lineage, input.checkpoint.slice(0, inputEnd)).unwrapOr(
+    degraded,
+  );
+}
+
+/** Joins the lineages of entries whose messages were joined in the same order. */
+export function joinCorePrimaryLineages(
+  first: RunCorePrimaryLineage | undefined,
+  rest: readonly (RunCorePrimaryLineage | undefined)[],
+): RunCorePrimaryLineage {
+  const degraded = () =>
+    degradeCorePrimaryLineageForMutation("queued-request-coalesced", first?.currentCanonicalStart);
+  if (first?.state !== "complete") return degraded();
+  const segments: CoreLineageManifestV2["segments"] = [...first.segments];
+  for (const lineage of rest) {
+    if (lineage?.state !== "complete") return degraded();
+    segments.push(...lineage.segments);
+  }
+  return buildCoreLineageManifestV2(segments, {
+    currentSegmentIndex: first.segments.findIndex(
+      ({ canonicalStart }) => canonicalStart === first.currentCanonicalStart,
+    ),
+  }).unwrapOr(degraded());
 }
 
 /** Recovery discards verified history, and the checkpoint schema rejects it. */

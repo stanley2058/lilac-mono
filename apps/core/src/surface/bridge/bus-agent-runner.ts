@@ -340,9 +340,11 @@ import { maybeBuildAutoInjectedThreadSearchMessages } from "./bus-agent-runner/a
 import {
   appendGeneratedContextLineage,
   corePrimaryLineageHasCompactionCheckpoint,
+  corePrimaryLineageInputEnd,
   degradeCorePrimaryLineageForMutation,
   mapCorePrimaryCompactionCurrentCanonicalStart,
   persistedCompleteLineage,
+  recoverCorePrimaryLineage,
   requireStoredMessageHash,
   resolveCorePrimaryTranscriptProviderState,
   validateCorePrimaryLineageAtRunnerIntake,
@@ -3458,8 +3460,17 @@ export async function startBusAgentRunner(params: {
     const subagentMeta = parseSubagentMetaFromRaw(next.raw);
     const runProfile = subagentMeta.profile;
     if (next.recovery && runProfile === "primary" && next.requestClient === "discord") {
-      next.corePrimaryLineage = degradeCorePrimaryLineageForMutation("restart-recovery-checkpoint");
+      // A heartbeat run replaces its context message on restart, which is part of its input.
+      next.corePrimaryLineage = isHeartbeatSessionId(sessionId)
+        ? degradeCorePrimaryLineageForMutation("restart-recovery-checkpoint")
+        : recoverCorePrimaryLineage({
+            lineage: next.corePrimaryLineage,
+            checkpoint: next.storedRecoveryCheckpoint ?? [],
+          });
     }
+    const recoveredInputEnd = next.recovery
+      ? corePrimaryLineageInputEnd(next.corePrimaryLineage)
+      : undefined;
     const workflowHint = parseWorkflowRequestHintFromRaw(next.raw);
     let workflowDispatchEpoch = workflowHint?.dispatchEpoch;
     let workflowPolicy: WorkflowRequestPolicy | null = null;
@@ -5811,17 +5822,6 @@ export async function startBusAgentRunner(params: {
                 parentSession.isPending(completion.runId),
               ),
             });
-            if (
-              finalPlan.append.length > 0 &&
-              runProfile === "primary" &&
-              next.requestClient === "discord"
-            ) {
-              next.corePrimaryLineage = degradeCorePrimaryLineageForMutation(
-                "deferred-result-insertion",
-                agent.state.messages.length,
-              );
-              if (state.activeRun) state.activeRun.corePrimaryLineage = next.corePrimaryLineage;
-            }
 
             return Result.ok({
               append: finalPlan.append,
@@ -5852,17 +5852,6 @@ export async function startBusAgentRunner(params: {
               events: await jobs.pendingEvents(next.sessionId),
             });
             jobs.acknowledgeEvents(plan.consumedJobIds);
-            if (
-              plan.append.length > 0 &&
-              runProfile === "primary" &&
-              next.requestClient === "discord"
-            ) {
-              next.corePrimaryLineage = degradeCorePrimaryLineageForMutation(
-                "deferred-result-insertion",
-                agent.state.messages.length,
-              );
-              if (state.activeRun) state.activeRun.corePrimaryLineage = next.corePrimaryLineage;
-            }
             return { append: plan.append, forceNextTurn: plan.forceNextTurn };
           };
           let pendingSilentTurnStartIndex: number | null = null;
@@ -5880,17 +5869,6 @@ export async function startBusAgentRunner(params: {
               startIndex,
               messageCount: agent.state.messages.length - startIndex,
             });
-            if (runProfile === "primary" && next.requestClient === "discord") {
-              const currentCanonicalStart =
-                state.activeRun?.corePrimaryLineage?.currentCanonicalStart ??
-                next.corePrimaryLineage?.currentCanonicalStart ??
-                startIndex;
-              next.corePrimaryLineage = degradeCorePrimaryLineageForMutation(
-                "silent-turn-removal",
-                currentCanonicalStart,
-              );
-              if (state.activeRun) state.activeRun.corePrimaryLineage = next.corePrimaryLineage;
-            }
             agent.replaceMessages(messages);
           };
 
@@ -6739,7 +6717,9 @@ export async function startBusAgentRunner(params: {
                 ? [buildResumePrompt(next.recovery.partialText), ...recoveredQueuedControls]
                 : recoveredQueuedControls;
             responseStartIndex =
-              settledReplyStart ?? agent.state.messages.length + initialMessages.length;
+              recoveredInputEnd ??
+              settledReplyStart ??
+              agent.state.messages.length + initialMessages.length;
           } else if (parsedCustomCommand) {
             initialMessages = [...next.messages];
             agent.appendMessages(initialMessages);
@@ -6946,10 +6926,11 @@ export async function startBusAgentRunner(params: {
             );
             if (alreadyPresent) return refreshHeartbeatContext();
             if (!asksModel) return;
-            recordHeartbeatLineage(heartbeatContext);
+            if (recoveredInputEnd === undefined) recordHeartbeatLineage(heartbeatContext);
             initialMessages = [...initialMessages, heartbeatContext];
             initialMessagesEndWithGeneratedContext = true;
-            if (settledReplyStart === undefined) responseStartIndex += 1;
+            if (recoveredInputEnd === undefined && settledReplyStart === undefined)
+              responseStartIndex += 1;
           };
 
           // Events waiting since the last run reach the model with this run's first turn.
@@ -6966,7 +6947,6 @@ export async function startBusAgentRunner(params: {
             } else {
               initialMessages = [...initialMessages, ...startingJobEvents];
               initialMessagesEndWithGeneratedContext = true;
-              if (settledReplyStart === undefined) responseStartIndex += startingJobEvents.length;
             }
           }
 

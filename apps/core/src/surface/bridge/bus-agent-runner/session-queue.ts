@@ -43,7 +43,7 @@ import type {
   NativeOutputPublisher,
   NativeOutputPublication,
 } from "@stanley2058/lilac-surface-native/output";
-import { degradeCorePrimaryLineageForMutation } from "./lineage";
+import { joinCorePrimaryLineages } from "./lineage";
 
 export type AgentRunnerRetainedRequestDelivery = {
   readonly requestDeliveryId: string;
@@ -361,13 +361,6 @@ export function mergeQueuedControlsForRecovery(
     queue.splice(index, 1);
   }
 
-  if (reapplied.length > 0) {
-    first.corePrimaryLineage = degradeCorePrimaryLineageForMutation(
-      "queued-request-coalesced",
-      first.corePrimaryLineage?.currentCanonicalStart,
-    );
-  }
-
   return { storedMessages, reapplied, discarded };
 }
 
@@ -400,9 +393,9 @@ export function mergeQueuedForSameRequest(
   }
 
   if (discarded.length > 0) {
-    first.corePrimaryLineage = degradeCorePrimaryLineageForMutation(
-      "queued-request-coalesced",
-      first.corePrimaryLineage?.currentCanonicalStart,
+    first.corePrimaryLineage = joinCorePrimaryLineages(
+      first.corePrimaryLineage,
+      discarded.map(({ corePrimaryLineage }) => corePrimaryLineage),
     );
   }
 
