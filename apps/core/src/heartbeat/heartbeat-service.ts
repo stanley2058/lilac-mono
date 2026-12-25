@@ -2,7 +2,6 @@ import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import {
   lilacEventTypes,
   type CmdRequestMessageData,
-  type DeliveryDisposition,
   type EventDeliveryDoneError,
   type EventDeliveryStartFailed,
   type EventDeliveryStopFailed,
@@ -49,18 +48,6 @@ export class HeartbeatLifecycleEventInvalid extends TaggedError("HeartbeatLifecy
   readonly missingHeaders: readonly ("request_id" | "session_id")[];
   readonly message: string;
 }> {}
-
-export class HeartbeatLifecycleDependencyUnavailable extends TaggedError(
-  "HeartbeatLifecycleDependencyUnavailable",
-)<{
-  readonly dependency: string;
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-export type HeartbeatLifecycleDeliveryError =
-  | HeartbeatLifecycleEventInvalid
-  | HeartbeatLifecycleDependencyUnavailable;
 
 class HeartbeatConfigReloadError extends TaggedError("HeartbeatConfigReloadError")<{
   readonly cause: unknown;
@@ -139,17 +126,6 @@ function computeHeartbeatCronAtMs(
     );
   }
   return captured.value;
-}
-
-export function applyHeartbeatLifecycleDeliveryPolicy(
-  error: HeartbeatLifecycleDeliveryError,
-): DeliveryDisposition {
-  switch (error._tag) {
-    case "HeartbeatLifecycleEventInvalid":
-      return "dead-letter";
-    case "HeartbeatLifecycleDependencyUnavailable":
-      return "park-pending";
-  }
 }
 
 export async function startHeartbeatServiceResult(params: {
@@ -396,7 +372,7 @@ export async function startHeartbeatServiceResult(params: {
         consumerId: consumerId(`${params.subscriptionId}:lifecycle`),
         batch: { maxWaitMs: 1000 },
       },
-      async (msg): Promise<ResultType<void, HeartbeatLifecycleDeliveryError>> => {
+      async (msg): Promise<ResultType<void, HeartbeatLifecycleEventInvalid>> => {
         if (msg.type !== lilacEventTypes.EvtRequestLifecycleChanged) {
           return Result.ok(undefined);
         }
@@ -451,7 +427,7 @@ export async function startHeartbeatServiceResult(params: {
 
         return Result.ok(undefined);
       },
-      applyHeartbeatLifecycleDeliveryPolicy,
+      () => "dead-letter",
     );
   }
 

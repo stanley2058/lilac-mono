@@ -378,20 +378,6 @@ export class DiscordAdapterUnavailable extends TaggedError("DiscordAdapterUnavai
   readonly message: string;
 }> {}
 
-export class DiscordPlatformUnsupported extends TaggedError("DiscordPlatformUnsupported")<{
-  readonly platform: string;
-  readonly message: string;
-}> {}
-
-export class DiscordChannelUnavailable extends TaggedError("DiscordChannelUnavailable")<{
-  readonly channelId: string;
-  readonly message: string;
-}> {}
-
-export class DiscordInvariantViolation extends TaggedError("DiscordInvariantViolation")<{
-  readonly message: string;
-}> {}
-
 function discordSessionRefResult(
   operation: SurfaceOperation,
   sessionRef: SessionRef,

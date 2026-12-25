@@ -4,25 +4,25 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { loadToolEnv, parseToolEnv } from "../src/tool-env";
+import { loadToolEnv, parseToolEnvResult } from "../src/tool-env";
 
 describe("tool env", () => {
   it("parses strings and unexpired entries", () => {
     expect(
-      parseToolEnv(
+      parseToolEnvResult(
         {
           SIMPLE: "value",
           ACTIVE: { value: "token", expiresAt: "2026-07-11T07:00:00.000Z" },
           EXPIRED: { value: "old", expiresAt: 1 },
         },
         new Date("2026-07-11T06:00:00.000Z").getTime(),
-      ),
+      ).unwrap(),
     ).toEqual({ SIMPLE: "value", ACTIVE: "token" });
   });
 
   it("ignores invalid and reserved entries", () => {
     expect(
-      parseToolEnv({
+      parseToolEnvResult({
         "BAD-NAME": "value",
         LILAC_REQUEST_ID: "override",
         PATH: "/surprise",
@@ -37,7 +37,7 @@ describe("tool env", () => {
         EXTRA_PROPERTY: { value: "token", surprise: true },
         NULL_VALUE: "bad\0value",
         OK: "yes",
-      }),
+      }).unwrap(),
     ).toEqual({ OK: "yes" });
   });
 

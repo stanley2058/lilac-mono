@@ -169,7 +169,6 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
   ["packages/execution/src/fs/read-video.ts", "videoFailure"],
   ["packages/execution/src/tool-env.ts", "decodeToolEnvEntry"],
   ["packages/execution/src/tool-env.ts", "parseToolEnvResult"],
-  ["packages/execution/src/tool-env.ts", "parseToolEnv"],
   ["packages/execution/src/tool-env.ts", "loadToolEnv"],
   ["packages/execution/src/restricted-bash.ts", "captureRestrictedHostPromise.then.<callback@2>"],
   ["packages/execution/src/restricted-bash.ts", "RestrictedReadFs.assertReadable"],

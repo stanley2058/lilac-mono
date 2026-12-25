@@ -14,7 +14,6 @@ import {
   formatResourceUri,
   parseResourceUri,
   RESOURCE_MAX_BYTES,
-  RESOURCE_MODEL_INLINE_MAX_BYTES,
   type ResourceId,
   type ResourceRecordV1,
 } from "@stanley2058/lilac-transcript/resource/contracts";
@@ -128,11 +127,6 @@ export interface NativeResourceReferences {
     ResourceStoreFailure
   >;
 }
-
-export type NativeModelAttachment =
-  | { type: "resource"; uri: string; filename: string; mediaType: string }
-  | { type: "image"; image: Uint8Array; mediaType: string }
-  | { type: "file"; data: Uint8Array; mediaType: string; filename: string };
 
 export class NativeResourceService {
   readonly #active = new Map<
@@ -461,14 +455,6 @@ export class NativeResourceService {
     }, this);
   }
 
-  validateReference(actorId: string, destinationThreadId: string, uri: string): NativeResult<void> {
-    return Result.gen(function* () {
-      yield* this.dependencies.native.authorizeThread(actorId, destinationThreadId, true);
-      yield* this.authorize(actorId, uri);
-      return Result.ok(undefined);
-    }, this);
-  }
-
   async open(
     actorId: string,
     uri: string,
@@ -527,44 +513,6 @@ export class NativeResourceService {
         return this.dependencies.access.materialize(uri, options);
       },
     };
-  }
-
-  async modelAttachment(
-    actorId: string,
-    uri: string,
-    supports: (mediaType: string) => boolean,
-  ): Promise<NativeResult<NativeModelAttachment>> {
-    return Result.gen(async function* () {
-      const record = yield* this.authorize(actorId, uri);
-      const fallback: NativeModelAttachment = {
-        type: "resource",
-        uri,
-        filename: record.filename ?? "attachment",
-        mediaType:
-          record.detectedMediaType ?? record.declaredMediaType ?? "application/octet-stream",
-      };
-      if (
-        (record.cache?.blob.byteLength ?? Infinity) > RESOURCE_MODEL_INLINE_MAX_BYTES ||
-        !supports(fallback.mediaType)
-      )
-        return Result.ok(fallback);
-      const read = yield* Result.await(this.open(actorId, uri));
-      const bytes = yield* Result.await(
-        consumeVerifiedResourceRead(read).then((result) =>
-          result.mapError(() => nativeFailure("invalid", "File verification failed")),
-        ),
-      );
-      const mediaType = read.classification.mediaType ?? "application/octet-stream";
-      if (!supports(mediaType)) return Result.ok(fallback);
-      if (read.classification.kind === "image")
-        return Result.ok<NativeModelAttachment>({ type: "image", image: bytes, mediaType });
-      return Result.ok<NativeModelAttachment>({
-        type: "file",
-        data: bytes,
-        mediaType,
-        filename: fallback.filename,
-      });
-    }, this);
   }
 
   async handleAvatar(request: Request, actorId: string, targetId = "lilac"): Promise<Response> {

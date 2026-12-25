@@ -82,7 +82,6 @@ export const questionToolInputSchema = questionInputSchema.safeExtend({
 export type QuestionPlatform = "discord" | "native";
 
 export type QuestionInput = z.output<typeof questionInputSchema>;
-export type QuestionDefinition = QuestionInput["questions"][number];
 
 export const questionAnswerSchema = z.strictObject({
   questionId: z.string().min(1),

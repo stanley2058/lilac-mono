@@ -257,11 +257,6 @@ export const subagentDelegateOutputSchema = z.discriminatedUnion("mode", [
   }),
 ]);
 
-export type ReadFileInput = z.infer<typeof readFileInputSchema>;
-export type GlobInput = z.infer<typeof globInputSchema>;
-export type GrepInput = z.infer<typeof grepInputSchema>;
-export type FuzzySearchInput = z.infer<typeof fuzzySearchInputSchema>;
-export type EditFileInput = z.infer<typeof editFileInputSchema>;
 export type ApplyPatchInput = z.infer<typeof applyPatchInputSchema>;
 export type SubagentDelegateOutput = z.output<typeof subagentDelegateOutputSchema>;
 export type SubagentProfile = z.infer<typeof subagentProfileSchema>;

@@ -16,12 +16,7 @@ import {
   type RawBus,
 } from "@stanley2058/lilac-event-bus";
 
-import {
-  applyHeartbeatLifecycleDeliveryPolicy,
-  HeartbeatLifecycleDependencyUnavailable,
-  HeartbeatLifecycleEventInvalid,
-  startHeartbeatServiceResult,
-} from "../../src/heartbeat/heartbeat-service";
+import { startHeartbeatServiceResult } from "../../src/heartbeat/heartbeat-service";
 import { getHeartbeatQuietState } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import {
   startResultForTest,
@@ -230,26 +225,6 @@ describe("heartbeat service", () => {
     });
 
     expect(quietState.label).toBe("outside");
-  });
-
-  it("dead-letters invalid lifecycle events and parks transient dependency failures", () => {
-    expect(
-      applyHeartbeatLifecycleDeliveryPolicy(
-        new HeartbeatLifecycleEventInvalid({
-          missingHeaders: ["request_id", "session_id"],
-          message: "required identifiers missing",
-        }),
-      ),
-    ).toBe("dead-letter");
-    expect(
-      applyHeartbeatLifecycleDeliveryPolicy(
-        new HeartbeatLifecycleDependencyUnavailable({
-          dependency: "heartbeat lifecycle state",
-          cause: new Error("temporarily unavailable"),
-          message: "lifecycle dependency unavailable",
-        }),
-      ),
-    ).toBe("park-pending");
   });
 
   it("commits unrelated and valid events while dead-lettering lifecycle events without IDs", async () => {

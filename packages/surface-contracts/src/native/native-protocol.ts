@@ -17,10 +17,6 @@ export function nativeThreadId(sessionId: string): string {
   return sessionId.startsWith("native:") ? sessionId.slice(7) : sessionId;
 }
 
-export function nativeRequestId(threadId: string, messageId: string): string {
-  return `native:${threadId}:${messageId}`;
-}
-
 export function parseNativeRequestId(
   requestId: string,
 ): { threadId: string; messageId: string } | null {

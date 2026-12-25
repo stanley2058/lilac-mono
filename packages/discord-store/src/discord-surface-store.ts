@@ -26,13 +26,6 @@ export type DbDiscordChannelName = {
   updated_ts: number;
 };
 
-export type DbDiscordRoleName = {
-  guild_id: string;
-  role_id: string;
-  name: string | null;
-  updated_ts: number;
-};
-
 export type DbDiscordMessageRelation = {
   channel_id: string;
   message_id: string;
@@ -490,14 +483,6 @@ export class DiscordSurfaceStore {
       `,
       [input.guildId, input.roleId, input.name ?? null, input.updatedTs],
     );
-  }
-
-  getRoleName(guildId: string, roleId: string): DbDiscordRoleName | null {
-    return this.db
-      .query<DbDiscordRoleName, [string, string]>(
-        "SELECT * FROM discord_role_names WHERE guild_id = ? AND role_id = ?",
-      )
-      .get(guildId, roleId);
   }
 
   upsertMessageRelation(input: {

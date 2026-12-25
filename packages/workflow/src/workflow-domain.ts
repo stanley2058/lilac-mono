@@ -220,12 +220,10 @@ export const workflowOriginSessionSchema = z.strictObject({
   client: platformSchema.nullable(),
   userId: idSchema.nullable(),
 });
-export type WorkflowOriginSession = z.infer<typeof workflowOriginSessionSchema>;
 
 export const workflowRunOriginSchema = workflowOriginSessionSchema.extend({
   projectCwd: z.string().min(1).max(4_096),
 });
-export type WorkflowRunOrigin = z.infer<typeof workflowRunOriginSchema>;
 
 export const workflowProgressTargetSchema = z.strictObject({
   platform: platformSchema,
