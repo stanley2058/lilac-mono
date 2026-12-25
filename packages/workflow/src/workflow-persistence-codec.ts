@@ -355,71 +355,45 @@ function decodeSchemaVersion(
   });
 }
 
-function decodeJson(input: {
-  readonly raw: string;
-  readonly table: string;
-  readonly field: string;
-  readonly version: number;
-  readonly recordId: string;
-}): ResultType<unknown, MalformedSerialization | Panic> {
-  const parsed = Result.try({
-    try: () => JSON.parse(input.raw),
-    catch: (cause): { kind: "panic"; panic: Panic } | { kind: "error" } =>
-      Panic.is(cause) ? { kind: "panic", panic: cause } : { kind: "error" },
+type JsonFieldLocation = Omit<WorkflowPersistenceDiagnostic, "issueCode">;
+
+function parseJsonField(
+  raw: string,
+  location: JsonFieldLocation,
+): ResultType<unknown, MalformedSerialization | Panic> {
+  return Result.try({
+    try: () => JSON.parse(raw),
+    catch: (cause) =>
+      Panic.is(cause)
+        ? cause
+        : new MalformedSerialization(diagnostic({ ...location, issueCode: "malformed-json" })),
   });
-  const finish = parsed.match<() => ResultType<unknown, MalformedSerialization | Panic>>({
-    ok: (value) => () => Result.ok(value),
-    err: (captured) => () => {
-      if (captured.kind === "panic") return Result.err(captured.panic);
-      return Result.err(
-        new MalformedSerialization(
-          diagnostic({
-            table: input.table,
-            field: input.field,
-            version: input.version,
-            issueCode: "malformed-json",
-            recordId: input.recordId,
-          }),
-        ),
-      );
-    },
-  });
-  return finish();
 }
 
-function decodeJsonField<T>(input: {
-  readonly raw: string;
-  readonly schema: z.ZodType<T>;
-  readonly table: string;
-  readonly field: string;
-  readonly version: number;
-  readonly recordId: string;
-}): ResultType<T, MalformedSerialization | CorruptPersistedFields | Panic> {
-  return decodeJson(input).andThen((parsed) => {
-    const decoded = input.schema.safeParse(parsed);
+function decodeJsonField<T>(
+  raw: string,
+  schema: z.ZodType<T>,
+  location: JsonFieldLocation,
+): ResultType<T, MalformedSerialization | CorruptPersistedFields | Panic> {
+  return parseJsonField(raw, location).andThen((parsed) => {
+    const decoded = schema.safeParse(parsed);
     if (decoded.success) return Result.ok(decoded.data);
-    return Result.err(
-      corrupt({
-        table: input.table,
-        field: input.field,
-        version: input.version,
-        issueCode: "invalid-row-field",
-        recordId: input.recordId,
-      }),
-    );
+    return Result.err(corrupt({ ...location, issueCode: "invalid-row-field" }));
   });
 }
 
-function decodeNullableJsonField<T>(input: {
-  readonly raw: string | null;
-  readonly schema: z.ZodType<T>;
-  readonly table: string;
-  readonly field: string;
-  readonly version: number;
-  readonly recordId: string;
-}): ResultType<T | null, MalformedSerialization | CorruptPersistedFields | Panic> {
-  if (input.raw === null) return Result.ok(null);
-  return decodeJsonField({ ...input, raw: input.raw });
+function jsonFields(table: string, version: number, recordId: string) {
+  return {
+    /** Only for a field that the domain schema of the row validates afterwards. */
+    parse: (field: string, raw: string | null) =>
+      raw === null ? Result.ok(null) : parseJsonField(raw, { table, field, version, recordId }),
+    decode: <T>(field: string, raw: string, schema: z.ZodType<T>) =>
+      decodeJsonField(raw, schema, { table, field, version, recordId }),
+    decodeNullable: <T>(field: string, raw: string | null, schema: z.ZodType<T>) =>
+      raw === null
+        ? Result.ok(null)
+        : decodeJsonField(raw, schema, { table, field, version, recordId }),
+  };
 }
 
 function invalidRow(table: string, version: number, recordId: string): CorruptPersistedFields {
@@ -461,32 +435,16 @@ function decodeWorkflowRevisionRow(input: {
     const version = yield* decodeSchemaVersion(input.schemaVersion, table, recordId);
     const row = revisionRowSchema.safeParse(input.row);
     if (!row.success) return Result.err(invalidRow(table, version.version, recordId));
-    const fields = [
-      ["metadata_json", row.data.metadata_json],
-      ["input_schema_json", row.data.input_schema_json],
-      ["capabilities_json", row.data.capabilities_json],
-      ["limits_json", row.data.limits_json],
-    ] as const;
-    const decoded: JsonValue[] = [];
-    for (const [field, raw] of fields) {
-      const value = yield* decodeJsonField({
-        raw,
-        schema: jsonValueSchema,
-        table,
-        field,
-        version: version.version,
-        recordId,
-      });
-      decoded.push(value);
-    }
-    const snapshotArtifact = yield* decodeJsonField({
-      raw: row.data.snapshot_artifact_id,
-      schema: workflowArtifactReferenceSchema,
-      table,
-      field: "snapshot_artifact_id",
-      version: version.version,
-      recordId,
-    });
+    const json = jsonFields(table, version.version, recordId);
+    const metadata = yield* json.parse("metadata_json", row.data.metadata_json);
+    const inputSchema = yield* json.parse("input_schema_json", row.data.input_schema_json);
+    const resources = yield* json.parse("capabilities_json", row.data.capabilities_json);
+    const limits = yield* json.parse("limits_json", row.data.limits_json);
+    const snapshotArtifact = yield* json.decode(
+      "snapshot_artifact_id",
+      row.data.snapshot_artifact_id,
+      workflowArtifactReferenceSchema,
+    );
     const value = workflowRevisionSchema.safeParse({
       revisionId: row.data.revision_id,
       canonicalProjectId: row.data.canonical_project_id,
@@ -498,10 +456,10 @@ function decodeWorkflowRevisionRow(input: {
       sourceSha256: row.data.source_sha256,
       inputSchemaSha256: row.data.input_schema_sha256,
       resourcePolicySha256: row.data.capability_sha256,
-      metadata: decoded[0],
-      inputSchema: decoded[1],
-      resources: decoded[2],
-      limits: decoded[3],
+      metadata,
+      inputSchema,
+      resources,
+      limits,
       runtimeVersion: row.data.runtime_version,
       createdAt: row.data.created_at,
     });
@@ -520,53 +478,26 @@ function decodeWorkflowRunRow(input: {
     const version = yield* decodeSchemaVersion(input.schemaVersion, table, recordId);
     const row = runRowSchema.safeParse(input.row);
     if (!row.success) return Result.err(invalidRow(table, version.version, recordId));
-    const required = [
-      ["input_schema_json", row.data.input_schema_json],
-      ["args_json", row.data.args_json],
-      ["completion_target_json", row.data.completion_target_json],
-    ] as const;
-    const decoded: JsonValue[] = [];
-    for (const [field, raw] of required) {
-      const value = yield* decodeJsonField({
-        raw,
-        schema: jsonValueSchema,
-        table,
-        field,
-        version: version.version,
-        recordId,
-      });
-      decoded.push(value);
-    }
-    const progressTarget = yield* decodeNullableJsonField({
-      raw: row.data.progress_target_json,
-      schema: jsonValueSchema,
-      table,
-      field: "progress_target_json",
-      version: version.version,
-      recordId,
-    });
-    const result = yield* decodeNullableJsonField({
-      raw: row.data.result_json,
-      schema: jsonValueSchema,
-      table,
-      field: "result_json",
-      version: version.version,
-      recordId,
-    });
-    const resultArtifact = yield* decodeNullableJsonField({
-      raw: row.data.result_artifact_id,
-      schema: workflowArtifactReferenceSchema,
-      table,
-      field: "result_artifact_id",
-      version: version.version,
-      recordId,
-    });
+    const json = jsonFields(table, version.version, recordId);
+    const inputSchema = yield* json.parse("input_schema_json", row.data.input_schema_json);
+    const args = yield* json.parse("args_json", row.data.args_json);
+    const completionTarget = yield* json.parse(
+      "completion_target_json",
+      row.data.completion_target_json,
+    );
+    const progressTarget = yield* json.parse("progress_target_json", row.data.progress_target_json);
+    const result = yield* json.parse("result_json", row.data.result_json);
+    const resultArtifact = yield* json.decodeNullable(
+      "result_artifact_id",
+      row.data.result_artifact_id,
+      workflowArtifactReferenceSchema,
+    );
     const value = workflowRunSchema.safeParse({
       runId: row.data.run_id,
       revisionId: row.data.revision_id,
       state: row.data.state,
-      inputSchemaSnapshot: decoded[0],
-      args: decoded[1],
+      inputSchemaSnapshot: inputSchema,
+      args,
       argsSha256: row.data.args_sha256,
       origin: {
         requestId: row.data.origin_request_id,
@@ -575,7 +506,7 @@ function decodeWorkflowRunRow(input: {
         userId: row.data.origin_user_id,
         projectCwd: row.data.origin_project_cwd,
       },
-      completionTarget: decoded[2],
+      completionTarget,
       progressTarget,
       terminalDetail: row.data.terminal_detail,
       result,
@@ -604,38 +535,19 @@ function decodeWorkflowOperationRow(input: {
     const version = yield* decodeSchemaVersion(input.schemaVersion, table, recordId);
     const row = operationRowSchema.safeParse(input.row);
     if (!row.success) return Result.err(invalidRow(table, version.version, recordId));
-    const operationInput = yield* decodeJsonField({
-      raw: row.data.input_json,
-      schema: jsonValueSchema,
-      table,
-      field: "input_json",
-      version: version.version,
-      recordId,
-    });
-    const output = yield* decodeNullableJsonField({
-      raw: row.data.output_json,
-      schema: jsonValueSchema,
-      table,
-      field: "output_json",
-      version: version.version,
-      recordId,
-    });
-    const usage = yield* decodeNullableJsonField({
-      raw: row.data.usage_json,
-      schema: workflowUsageSchema,
-      table,
-      field: "usage_json",
-      version: version.version,
-      recordId,
-    });
-    const resultArtifact = yield* decodeNullableJsonField({
-      raw: row.data.result_artifact_id,
-      schema: workflowArtifactReferenceSchema,
-      table,
-      field: "result_artifact_id",
-      version: version.version,
-      recordId,
-    });
+    const json = jsonFields(table, version.version, recordId);
+    const operationInput = yield* json.parse("input_json", row.data.input_json);
+    const output = yield* json.parse("output_json", row.data.output_json);
+    const usage = yield* json.decodeNullable(
+      "usage_json",
+      row.data.usage_json,
+      workflowUsageSchema,
+    );
+    const resultArtifact = yield* json.decodeNullable(
+      "result_artifact_id",
+      row.data.result_artifact_id,
+      workflowArtifactReferenceSchema,
+    );
     const value = workflowOperationSchema.safeParse({
       runId: row.data.run_id,
       operationId: row.data.operation_id,
@@ -679,22 +591,9 @@ function decodeWorkflowWaitRow(input: {
     const version = yield* decodeSchemaVersion(input.schemaVersion, table, recordId);
     const row = waitRowSchema.safeParse(input.row);
     if (!row.success) return Result.err(invalidRow(table, version.version, recordId));
-    const match = yield* decodeJsonField({
-      raw: row.data.match_json,
-      schema: jsonValueSchema,
-      table,
-      field: "match_json",
-      version: version.version,
-      recordId,
-    });
-    const result = yield* decodeNullableJsonField({
-      raw: row.data.result_json,
-      schema: jsonValueSchema,
-      table,
-      field: "result_json",
-      version: version.version,
-      recordId,
-    });
+    const json = jsonFields(table, version.version, recordId);
+    const match = yield* json.parse("match_json", row.data.match_json);
+    const result = yield* json.parse("result_json", row.data.result_json);
     const value = workflowWaitSchema.safeParse({
       runId: row.data.run_id,
       operationId: row.data.operation_id,
@@ -730,43 +629,29 @@ function decodeWorkflowTriggerRow(input: {
     const version = yield* decodeSchemaVersion(input.schemaVersion, table, recordId);
     const row = triggerRowSchema.safeParse(input.row);
     if (!row.success) return Result.err(invalidRow(table, version.version, recordId));
-    const required = [
-      ["definition_json", row.data.definition_json],
-      ["args_json", row.data.args_json],
-      ["scheduling_policy_json", row.data.scheduling_policy_json],
-      ["origin_json", row.data.origin_json],
-      ["completion_target_json", row.data.completion_target_json],
-    ] as const;
-    const decoded: JsonValue[] = [];
-    for (const [field, raw] of required) {
-      const value = yield* decodeJsonField({
-        raw,
-        schema: jsonValueSchema,
-        table,
-        field,
-        version: version.version,
-        recordId,
-      });
-      decoded.push(value);
-    }
-    const progressTarget = yield* decodeNullableJsonField({
-      raw: row.data.progress_target_json,
-      schema: jsonValueSchema,
-      table,
-      field: "progress_target_json",
-      version: version.version,
-      recordId,
-    });
+    const json = jsonFields(table, version.version, recordId);
+    const definition = yield* json.parse("definition_json", row.data.definition_json);
+    const args = yield* json.parse("args_json", row.data.args_json);
+    const schedulingPolicy = yield* json.parse(
+      "scheduling_policy_json",
+      row.data.scheduling_policy_json,
+    );
+    const origin = yield* json.parse("origin_json", row.data.origin_json);
+    const completionTarget = yield* json.parse(
+      "completion_target_json",
+      row.data.completion_target_json,
+    );
+    const progressTarget = yield* json.parse("progress_target_json", row.data.progress_target_json);
     const value = workflowTriggerSchema.safeParse({
       triggerId: row.data.trigger_id,
       revisionId: row.data.revision_id,
       state: row.data.state,
-      definition: decoded[0],
-      args: decoded[1],
+      definition,
+      args,
       argsSha256: row.data.args_sha256,
-      schedulingPolicy: decoded[2],
-      origin: decoded[3],
-      completionTarget: decoded[4],
+      schedulingPolicy,
+      origin,
+      completionTarget,
       progressTarget,
       nextFireAt: row.data.next_fire_at,
       lastFireAt: row.data.last_fire_at,
@@ -794,33 +679,17 @@ function decodeWorkflowSurfaceBindingRow(input: {
     const version = yield* decodeSchemaVersion(input.schemaVersion, table, recordId);
     const row = bindingRowSchema.safeParse(input.row);
     if (!row.success) return Result.err(invalidRow(table, version.version, recordId));
-    const target = yield* decodeJsonField({
-      raw: row.data.target_json,
-      schema: jsonValueSchema,
-      table,
-      field: "target_json",
-      version: version.version,
-      recordId,
-    });
-    const messageRef = yield* decodeNullableJsonField({
-      raw: row.data.message_ref_json,
-      schema: jsonValueSchema,
-      table,
-      field: "message_ref_json",
-      version: version.version,
-      recordId,
-    });
+    const json = jsonFields(table, version.version, recordId);
+    const target = yield* json.parse("target_json", row.data.target_json);
+    const messageRef = yield* json.parse("message_ref_json", row.data.message_ref_json);
     if (version.version >= 25 && row.data.permanent_failure_json === undefined) {
       return Result.err(invalidRow(table, version.version, recordId));
     }
-    const permanentFailure = yield* decodeNullableJsonField({
-      raw: row.data.permanent_failure_json ?? null,
-      schema: workflowProgressPermanentFailureSchema,
-      table,
-      field: "permanent_failure_json",
-      version: version.version,
-      recordId,
-    });
+    const permanentFailure = yield* json.decodeNullable(
+      "permanent_failure_json",
+      row.data.permanent_failure_json ?? null,
+      workflowProgressPermanentFailureSchema,
+    );
     const value = workflowSurfaceBindingSchema.safeParse({
       runId: row.data.run_id,
       target,
@@ -848,14 +717,11 @@ function decodeWorkflowSurfaceActionRow(input: {
     const version = yield* decodeSchemaVersion(input.schemaVersion, table, recordId);
     const row = actionRowSchema.safeParse(input.row);
     if (!row.success) return Result.err(invalidRow(table, version.version, recordId));
-    const messageRef = yield* decodeNullableJsonField({
-      raw: row.data.expected_message_ref_json,
-      schema: jsonValueSchema,
-      table,
-      field: "expected_message_ref_json",
-      version: version.version,
-      recordId,
-    });
+    const json = jsonFields(table, version.version, recordId);
+    const messageRef = yield* json.parse(
+      "expected_message_ref_json",
+      row.data.expected_message_ref_json,
+    );
     const value = workflowSurfaceActionSchema.safeParse({
       actionId: row.data.action_id,
       tokenSha256: row.data.token_sha256,
@@ -894,14 +760,12 @@ function decodeWorkflowRequestDispatchRow(input: {
     if (!row.success || (row.success && row.data.active !== 0 && row.data.active !== 1)) {
       return Result.err(invalidRow(table, version.version, recordId));
     }
-    const policy = yield* decodeJsonField({
-      raw: row.data.policy_json,
-      schema: workflowRequestPolicySchema,
-      table,
-      field: "policy_json",
-      version: version.version,
-      recordId,
-    });
+    const json = jsonFields(table, version.version, recordId);
+    const policy = yield* json.decode(
+      "policy_json",
+      row.data.policy_json,
+      workflowRequestPolicySchema,
+    );
     return Result.ok(
       provenance(
         {
@@ -938,30 +802,18 @@ function decodeWorkflowRequestTerminalReceiptRow(input: {
     const version = yield* decodeSchemaVersion(input.schemaVersion, table, recordId);
     const row = requestTerminalReceiptRowSchema.safeParse(input.row);
     if (!row.success) return Result.err(invalidRow(table, version.version, recordId));
-    const output = yield* decodeNullableJsonField({
-      raw: row.data.output_json,
-      schema: jsonValueSchema,
-      table,
-      field: "output_json",
-      version: version.version,
-      recordId,
-    });
-    const usage = yield* decodeNullableJsonField({
-      raw: row.data.usage_json,
-      schema: workflowUsageSchema,
-      table,
-      field: "usage_json",
-      version: version.version,
-      recordId,
-    });
-    const resultArtifact = yield* decodeNullableJsonField({
-      raw: row.data.result_artifact_id,
-      schema: workflowArtifactReferenceSchema,
-      table,
-      field: "result_artifact_id",
-      version: version.version,
-      recordId,
-    });
+    const json = jsonFields(table, version.version, recordId);
+    const output = yield* json.decodeNullable("output_json", row.data.output_json, jsonValueSchema);
+    const usage = yield* json.decodeNullable(
+      "usage_json",
+      row.data.usage_json,
+      workflowUsageSchema,
+    );
+    const resultArtifact = yield* json.decodeNullable(
+      "result_artifact_id",
+      row.data.result_artifact_id,
+      workflowArtifactReferenceSchema,
+    );
     if (row.data.state === "resolved" && output === null && resultArtifact === null) {
       return Result.err(invalidRow(table, version.version, recordId));
     }
@@ -998,14 +850,8 @@ function decodeWorkflowActionOutboxRow(input: {
     const version = yield* decodeSchemaVersion(input.schemaVersion, table, recordId);
     const row = actionOutboxRowSchema.safeParse(input.row);
     if (!row.success) return Result.err(invalidRow(table, version.version, recordId));
-    const payload = yield* decodeJsonField({
-      raw: row.data.payload_json,
-      schema: jsonValueSchema,
-      table,
-      field: "payload_json",
-      version: version.version,
-      recordId,
-    });
+    const json = jsonFields(table, version.version, recordId);
+    const payload = yield* json.decode("payload_json", row.data.payload_json, jsonValueSchema);
     return Result.ok(
       provenance(
         {
@@ -1038,14 +884,12 @@ function decodeWorkflowArtifactRow(input: {
     const version = yield* decodeSchemaVersion(input.schemaVersion, table, recordId);
     const row = workflowArtifactRowSchema.safeParse(input.row);
     if (!row.success) return Result.err(invalidRow(table, version.version, recordId));
-    const blobRef = yield* decodeJsonField({
-      raw: row.data.blob_ref_json,
-      schema: workflowArtifactReferenceSchema.shape.blobRef,
-      table,
-      field: "blob_ref_json",
-      version: version.version,
-      recordId,
-    });
+    const json = jsonFields(table, version.version, recordId);
+    const blobRef = yield* json.decode(
+      "blob_ref_json",
+      row.data.blob_ref_json,
+      workflowArtifactReferenceSchema.shape.blobRef,
+    );
     const reference: WorkflowArtifactReference = {
       artifactId: row.data.artifact_id,
       blobRef,
