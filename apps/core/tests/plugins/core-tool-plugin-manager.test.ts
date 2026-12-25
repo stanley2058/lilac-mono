@@ -93,10 +93,10 @@ async function resolveExecuteResult<T>(value: T | PromiseLike<T> | AsyncIterable
 }
 
 function getExecutableTool(
-  tools: Record<string, { execute?: (...args: readonly unknown[]) => unknown }>,
+  tools: Record<string, unknown>,
   name: string,
 ): { execute: (...args: readonly unknown[]) => unknown } {
-  const tool = tools[name];
+  const tool = tools[name] as { execute?: (...args: readonly unknown[]) => unknown } | undefined;
   if (!tool || typeof tool.execute !== "function") {
     throw new Error(`missing executable tool: ${name}`);
   }
@@ -219,10 +219,66 @@ async function writeExternalPlugin(params: {
   await fs.writeFile(path.join(pluginDir, "index.js"), params.entryBody, "utf8");
 }
 
+let tmpRoot: string | null = null;
+let workflowStore: DurableWorkflowStore | null = null;
+
+afterEach(async () => {
+  workflowStore?.close();
+  workflowStore = null;
+  if (!tmpRoot) return;
+  await fs.rm(tmpRoot, { recursive: true, force: true });
+  tmpRoot = null;
+});
+
+async function temporaryDataDir(): Promise<string> {
+  tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
+  const dataDir = path.join(tmpRoot, "data");
+  await fs.mkdir(dataDir);
+  return dataDir;
+}
+
+async function initializedManager(params: {
+  cfg: CoreConfig;
+  dataDir: string;
+  runtime?: Partial<CoreToolPluginRuntime>;
+}) {
+  const manager = createCoreToolPluginManager({
+    runtime: {
+      bus: {} as LilacBus,
+      surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
+      discovery: {} as DiscoveryService,
+      conversationThreads: {} as ConversationThreadToolService,
+      config: params.cfg,
+      ...params.runtime,
+    },
+    dataDir: params.dataDir,
+  });
+  await manager.init();
+  return manager;
+}
+
+type TestManager = ReturnType<typeof createCoreToolPluginManager>;
+
+function buildToolset(
+  manager: TestManager,
+  cfg: CoreConfig,
+  cwd: string,
+  overrides: Partial<Parameters<TestManager["buildLevel1Toolset"]>[0]> = {},
+) {
+  const runProfile = overrides.runProfile ?? "primary";
+  return manager.buildLevel1Toolset({
+    cwd,
+    runProfile,
+    editingToolMode: "none",
+    subagentDepth: runProfile === "primary" ? 0 : 1,
+    subagentConfig: cfg.agent.subagents,
+    ...overrides,
+  });
+}
+
 describe("core tool plugin manager", () => {
   it("keeps active toolsets alive across reload and releases a failed concurrent build", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-generation-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     await writeExternalPlugin({
       dataDir,
       pluginId: "connection",
@@ -259,32 +315,12 @@ describe("core tool plugin manager", () => {
       },
       dataDir,
     });
-    const toolset = await manager.buildLevel1Toolset({
-      cwd: dataDir,
-      runProfile: "primary",
-      editingToolMode: "none",
-      subagentDepth: 0,
-      subagentConfig: cfg.agent.subagents,
-    });
+    const toolset = await buildToolset(manager, cfg, dataDir);
     const name = toolset.catalog.find((entry) => entry.sourceId === "connection")!.modelName;
-    const executable = getExecutableTool(
-      toolset.tools as Record<
-        string,
-        {
-          execute?: (...args: readonly unknown[]) => unknown;
-        }
-      >,
-      name,
-    );
+    const executable = getExecutableTool(toolset.tools, name);
     expect(await executable.execute({})).toEqual({ closed: false });
     blockNextConfigRead = true;
-    const failedBuild = manager.buildLevel1Toolset({
-      cwd: dataDir,
-      runProfile: "primary",
-      editingToolMode: "none",
-      subagentDepth: 0,
-      subagentConfig: cfg.agent.subagents,
-    });
+    const failedBuild = buildToolset(manager, cfg, dataDir);
     await configReadStarted.promise;
     expect((await manager.reload()).status).toBe("ok");
     expect(await executable.execute({})).toEqual({ closed: false });
@@ -296,20 +332,8 @@ describe("core tool plugin manager", () => {
     expect((await manager.destroy()).status).toBe("ok");
   });
 
-  let tmpRoot: string | null = null;
-  let workflowStore: DurableWorkflowStore | null = null;
-
-  afterEach(async () => {
-    workflowStore?.close();
-    workflowStore = null;
-    if (!tmpRoot) return;
-    await fs.rm(tmpRoot, { recursive: true, force: true });
-    tmpRoot = null;
-  });
-
   it("preserves built-in Level 1 tool exposure across profiles and edit modes", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const baseCfg = testConfig({});
     const cfg: CoreConfig = {
       ...baseCfg,
@@ -332,25 +356,10 @@ describe("core tool plugin manager", () => {
       },
     };
 
-    const manager = createCoreToolPluginManager({
-      runtime: {
-        bus: {} as LilacBus,
-        surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
-        discovery: {} as DiscoveryService,
-        conversationThreads: {} as ConversationThreadToolService,
-        config: cfg,
-      },
-      dataDir,
-    });
+    const manager = await initializedManager({ cfg, dataDir });
 
-    await manager.init();
-
-    const applyPatchTools = await manager.buildLevel1Toolset({
-      cwd: dataDir,
-      runProfile: "primary",
+    const applyPatchTools = await buildToolset(manager, cfg, dataDir, {
       editingToolMode: "apply_patch",
-      subagentDepth: 0,
-      subagentConfig: cfg.agent.subagents!,
     });
     expect([...applyPatchTools.specs.keys()].sort()).toEqual([
       "bash",
@@ -388,12 +397,8 @@ describe("core tool plugin manager", () => {
     ]);
     expect(applyPatchTools.tools).not.toHaveProperty("find_tools");
 
-    const editFileTools = await manager.buildLevel1Toolset({
-      cwd: dataDir,
-      runProfile: "primary",
+    const editFileTools = await buildToolset(manager, cfg, dataDir, {
       editingToolMode: "edit_file",
-      subagentDepth: 0,
-      subagentConfig: cfg.agent.subagents!,
     });
     expect([...editFileTools.specs.keys()].sort()).toEqual([
       "bash",
@@ -406,30 +411,19 @@ describe("core tool plugin manager", () => {
       "subagent_delegate",
     ]);
 
-    const restrictedTools = await manager.buildLevel1Toolset({
-      cwd: dataDir,
+    const restrictedTools = await buildToolset(manager, cfg, dataDir, {
       runProfile: "restricted",
-      editingToolMode: "none",
-      subagentDepth: 1,
-      subagentConfig: cfg.agent.subagents!,
     });
     expect([...restrictedTools.specs.keys()].sort()).toEqual(["bash", "glob", "grep", "read"]);
 
-    const legacyExploreTools = await manager.buildLevel1Toolset({
-      cwd: dataDir,
+    const legacyExploreTools = await buildToolset(manager, cfg, dataDir, {
       runProfile: "explore",
-      editingToolMode: "none",
-      subagentDepth: 1,
-      subagentConfig: cfg.agent.subagents!,
     });
     expect([...legacyExploreTools.specs.keys()].sort()).toEqual(["bash", "glob", "grep", "read"]);
 
-    const fullTools = await manager.buildLevel1Toolset({
-      cwd: dataDir,
+    const fullTools = await buildToolset(manager, cfg, dataDir, {
       runProfile: "full",
       editingToolMode: "apply_patch",
-      subagentDepth: 1,
-      subagentConfig: cfg.agent.subagents!,
     });
     expect(Object.keys(fullTools.tools).sort()).toEqual([
       "bash",
@@ -442,41 +436,23 @@ describe("core tool plugin manager", () => {
       "subagent_delegate",
     ]);
 
-    const unknownTools = await manager.buildLevel1Toolset({
-      cwd: dataDir,
+    const unknownTools = await buildToolset(manager, cfg, dataDir, {
       runProfile: "removed-profile",
       editingToolMode: "apply_patch",
-      subagentDepth: 1,
-      subagentConfig: cfg.agent.subagents!,
     });
     expect(Object.keys(unknownTools.tools)).toEqual([]);
   });
 
   it("omits Bash when a profile disables execution", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfigV2({
       configVersion: 2,
       agent: { subagents: { profiles: { explore: { execution: false } } } },
     });
-    const manager = createCoreToolPluginManager({
-      runtime: {
-        bus: {} as LilacBus,
-        surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
-        discovery: {} as DiscoveryService,
-        conversationThreads: {} as ConversationThreadToolService,
-        config: cfg,
-      },
-      dataDir,
-    });
-    await manager.init();
+    const manager = await initializedManager({ cfg, dataDir });
 
-    const exploreTools = await manager.buildLevel1Toolset({
-      cwd: dataDir,
+    const exploreTools = await buildToolset(manager, cfg, dataDir, {
       runProfile: "explore",
-      editingToolMode: "none",
-      subagentDepth: 1,
-      subagentConfig: cfg.agent.subagents,
     });
 
     expect(exploreTools.specs.has("bash")).toBe(false);
@@ -484,28 +460,12 @@ describe("core tool plugin manager", () => {
   });
 
   it("hides unsandboxed local tools in restricted mode", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfig({});
-    const manager = createCoreToolPluginManager({
-      runtime: {
-        bus: {} as LilacBus,
-        surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
-        discovery: {} as DiscoveryService,
-        conversationThreads: {} as ConversationThreadToolService,
-        config: cfg,
-      },
-      dataDir,
-    });
+    const manager = await initializedManager({ cfg, dataDir });
 
-    await manager.init();
-
-    const restrictedTools = await manager.buildLevel1Toolset({
-      cwd: dataDir,
-      runProfile: "primary",
+    const restrictedTools = await buildToolset(manager, cfg, dataDir, {
       editingToolMode: "apply_patch",
-      subagentDepth: 0,
-      subagentConfig: cfg.agent.subagents!,
       requestContext: {
         requestId: "req:restricted-tools",
         sessionId: "public-channel",
@@ -529,8 +489,7 @@ describe("core tool plugin manager", () => {
   });
 
   it("lets job and bash background follow bash and the surface's wake support", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfigV3({
       configVersion: 3,
       agent: { subagents: { permissions: { noexec: { execution: false } } } },
@@ -538,30 +497,21 @@ describe("core tool plugin manager", () => {
     const jobs = {
       supports: (platform: string) => ["discord", "native", "github", "unknown"].includes(platform),
     } as unknown as JobService;
-    const manager = createCoreToolPluginManager({
+    const manager = await initializedManager({
+      cfg,
+      dataDir,
       runtime: {
-        bus: {} as LilacBus,
-        surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
-        discovery: {} as DiscoveryService,
-        conversationThreads: {} as ConversationThreadToolService,
-        config: cfg,
         jobs,
       },
-      dataDir,
     });
-    await manager.init();
 
     const build = (input: {
       runProfile: string;
       requestClient?: string;
       safetyMode?: "trusted" | "restricted";
     }) =>
-      manager.buildLevel1Toolset({
-        cwd: dataDir,
+      buildToolset(manager, cfg, dataDir, {
         runProfile: input.runProfile,
-        editingToolMode: "none",
-        subagentDepth: input.runProfile === "primary" ? 0 : 1,
-        subagentConfig: cfg.agent.subagents,
         requestContext: {
           requestId: "req:jobs",
           requestDeliveryId: "delivery:jobs",
@@ -602,13 +552,11 @@ describe("core tool plugin manager", () => {
   });
 
   it("gives foreground and background Bash the configured GitHub credentials", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
-    await fs.mkdir(dataDir, { recursive: true });
+    const dataDir = await temporaryDataDir();
     const cfg = testConfig({});
     const token = "github_pat_bashwiring1234567890";
-    const store = new SqliteJobStore({ dbPath: path.join(tmpRoot, "jobs.db") });
-    const jobs = new JobService({ store, logDir: path.join(tmpRoot, "logs") });
+    const store = new SqliteJobStore({ dbPath: path.join(dataDir, "jobs.db") });
+    const jobs = new JobService({ store, logDir: path.join(dataDir, "logs") });
     await writeGithubUserTokenSecret({
       dataDir: env.dataDir,
       token,
@@ -631,18 +579,10 @@ describe("core tool plugin manager", () => {
         subagentProfile: "primary" as const,
         safetyMode: "trusted" as const,
       };
-      const toolset = await manager.buildLevel1Toolset({
-        cwd: dataDir,
-        runProfile: "primary",
-        editingToolMode: "none",
-        subagentDepth: 0,
-        subagentConfig: cfg.agent.subagents,
+      const toolset = await buildToolset(manager, cfg, dataDir, {
         requestContext,
       });
-      const bash = getExecutableTool(
-        toolset.tools as Record<string, { execute?: (...args: readonly unknown[]) => unknown }>,
-        "bash",
-      );
+      const bash = getExecutableTool(toolset.tools, "bash");
       const command = `test "$GH_TOKEN|$GITHUB_TOKEN|$LILAC_GITHUB_USER_TOKEN" = "${token}|${token}|${token}" && printf "%s token=<%s>" "$GH_HOST" "$GH_TOKEN"`;
 
       const foreground = (await resolveExecuteResult(
@@ -678,28 +618,13 @@ describe("core tool plugin manager", () => {
   });
 
   it("threads direct attachment support metadata into read description", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfig({});
 
-    const manager = createCoreToolPluginManager({
-      runtime: {
-        bus: {} as LilacBus,
-        surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
-        discovery: {} as DiscoveryService,
-        config: cfg,
-      },
-      dataDir,
-    });
+    const manager = await initializedManager({ cfg, dataDir });
 
-    await manager.init();
-
-    const toolset = await manager.buildLevel1Toolset({
-      cwd: dataDir,
-      runProfile: "primary",
+    const toolset = await buildToolset(manager, cfg, dataDir, {
       editingToolMode: "apply_patch",
-      subagentDepth: 0,
-      subagentConfig: cfg.agent.subagents!,
       requestContext: {
         requestId: "req:read-file-attachments",
         sessionId: "test-session",
@@ -721,8 +646,7 @@ describe("core tool plugin manager", () => {
   });
 
   it("gates URL reads with the web.fetch native-profile authority", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfigV3({
       configVersion: 3,
       agent: {
@@ -737,24 +661,11 @@ describe("core tool plugin manager", () => {
         },
       },
     });
-    const manager = createCoreToolPluginManager({
-      runtime: {
-        bus: {} as LilacBus,
-        surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
-        discovery: {} as DiscoveryService,
-        config: cfg,
-      },
-      dataDir,
-    });
-    await manager.init();
+    const manager = await initializedManager({ cfg, dataDir });
 
     const build = (runProfile: "primary" | "restricted" | "offline") =>
-      manager.buildLevel1Toolset({
-        cwd: dataDir,
+      buildToolset(manager, cfg, dataDir, {
         runProfile,
-        editingToolMode: "none",
-        subagentDepth: runProfile === "primary" ? 0 : 1,
-        subagentConfig: cfg.agent.subagents,
         requestContext: {
           requestId: `req:url-read-${runProfile}`,
           sessionId: "test-session",
@@ -777,22 +688,11 @@ describe("core tool plugin manager", () => {
       ...cfg,
       plugins: { ...cfg.plugins, disabled: [...cfg.plugins.disabled, "web"] },
     };
-    const webDisabledManager = createCoreToolPluginManager({
-      runtime: {
-        bus: {} as LilacBus,
-        surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
-        discovery: {} as DiscoveryService,
-        config: webDisabledCfg,
-      },
+    const webDisabledManager = await initializedManager({
+      cfg: webDisabledCfg,
       dataDir: path.join(dataDir, "web-disabled"),
     });
-    await webDisabledManager.init();
-    const webDisabled = await webDisabledManager.buildLevel1Toolset({
-      cwd: dataDir,
-      runProfile: "primary",
-      editingToolMode: "none",
-      subagentDepth: 0,
-      subagentConfig: webDisabledCfg.agent.subagents,
+    const webDisabled = await buildToolset(webDisabledManager, webDisabledCfg, dataDir, {
       requestContext: {
         requestId: "req:url-read-web-disabled",
         sessionId: "test-session",
@@ -806,8 +706,7 @@ describe("core tool plugin manager", () => {
   });
 
   it("retains delegation and Level 2 metadata when direct attachment support is false", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfig({});
     let delegationCount = 0;
     const activitySources: string[] = [];
@@ -843,19 +742,10 @@ describe("core tool plugin manager", () => {
     });
 
     await manager.init();
-    await fs.mkdir(dataDir, { recursive: true });
-    const toolset = await manager.buildLevel1Toolset({
-      cwd: dataDir,
-      runProfile: "primary",
-      editingToolMode: "none",
-      subagentDepth: 0,
-      subagentConfig: cfg.agent.subagents!,
+    const toolset = await buildToolset(manager, cfg, dataDir, {
       requestContext,
     });
-    const executableTools = toolset.tools as Record<
-      string,
-      { execute?: (...args: readonly unknown[]) => unknown }
-    >;
+    const executableTools = toolset.tools;
 
     const bashResult = await resolveExecuteResult(
       getExecutableTool(executableTools, "bash").execute(
@@ -885,34 +775,25 @@ describe("core tool plugin manager", () => {
   });
 
   it("passes a child run's profile and root thread to resource access", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfig({});
     const contexts: Parameters<
       NonNullable<CoreToolPluginRuntime["resourceAccessForContext"]>
     >[0][] = [];
-    const manager = createCoreToolPluginManager({
+    const manager = await initializedManager({
+      cfg,
+      dataDir,
       runtime: {
-        bus: {} as LilacBus,
-        surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
-        discovery: {} as DiscoveryService,
-        config: cfg,
         resourceAccessForContext: (context) => {
           contexts.push(context);
           return undefined;
         },
       },
-      dataDir,
     });
-    await manager.init();
 
     for (const runProfile of ["primary", "full"] as const) {
-      const toolset = await manager.buildLevel1Toolset({
-        cwd: dataDir,
+      const toolset = await buildToolset(manager, cfg, dataDir, {
         runProfile,
-        editingToolMode: "none",
-        subagentDepth: runProfile === "primary" ? 0 : 1,
-        subagentConfig: cfg.agent.subagents!,
         requestContext: {
           requestId: `req:resource-${runProfile}`,
           sessionId: runProfile === "primary" ? "native:thread-1" : "sub:native:thread-1:named:a",
@@ -923,10 +804,7 @@ describe("core tool plugin manager", () => {
           requestInitiatorSessionId: "thread-1",
         },
       });
-      const tools = toolset.tools as Record<
-        string,
-        { execute?: (...args: readonly unknown[]) => unknown }
-      >;
+      const tools = toolset.tools;
       await resolveExecuteResult(
         getExecutableTool(tools, "read").execute(
           { path: "resource://r1_00000000000000000000000000000000" },
@@ -943,36 +821,17 @@ describe("core tool plugin manager", () => {
   });
 
   it("shares local read state between read and edit within one toolset", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfig({});
 
-    const manager = createCoreToolPluginManager({
-      runtime: {
-        bus: {} as LilacBus,
-        surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
-        discovery: {} as DiscoveryService,
-        config: cfg,
-      },
-      dataDir,
-    });
-
-    await manager.init();
-    await fs.mkdir(dataDir, { recursive: true });
+    const manager = await initializedManager({ cfg, dataDir });
     await fs.writeFile(path.join(dataDir, "note.txt"), "before\n", "utf8");
 
-    const toolset = await manager.buildLevel1Toolset({
-      cwd: dataDir,
-      runProfile: "primary",
+    const toolset = await buildToolset(manager, cfg, dataDir, {
       editingToolMode: "edit_file",
-      subagentDepth: 0,
-      subagentConfig: cfg.agent.subagents!,
     });
 
-    const tools = toolset.tools as Record<
-      string,
-      { execute?: (...args: readonly unknown[]) => unknown }
-    >;
+    const tools = toolset.tools;
     const readFile = getExecutableTool(tools, "read");
     const editFile = getExecutableTool(tools, "edit");
 
@@ -997,37 +856,18 @@ describe("core tool plugin manager", () => {
   });
 
   it("rejects hashline edits when the file changed after the read", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfig({});
     cfg.tools.editFile.hashline = true;
 
-    const manager = createCoreToolPluginManager({
-      runtime: {
-        bus: {} as LilacBus,
-        surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
-        discovery: {} as DiscoveryService,
-        config: cfg,
-      },
-      dataDir,
-    });
-
-    await manager.init();
-    await fs.mkdir(dataDir, { recursive: true });
+    const manager = await initializedManager({ cfg, dataDir });
     await fs.writeFile(path.join(dataDir, "note.txt"), "before\nafter\n", "utf8");
 
-    const toolset = await manager.buildLevel1Toolset({
-      cwd: dataDir,
-      runProfile: "primary",
+    const toolset = await buildToolset(manager, cfg, dataDir, {
       editingToolMode: "edit_file",
-      subagentDepth: 0,
-      subagentConfig: cfg.agent.subagents!,
     });
 
-    const tools = toolset.tools as Record<
-      string,
-      { execute?: (...args: readonly unknown[]) => unknown }
-    >;
+    const tools = toolset.tools;
     const readFile = getExecutableTool(tools, "read");
     const editFile = getExecutableTool(tools, "edit");
 
@@ -1059,11 +899,9 @@ describe("core tool plugin manager", () => {
   });
 
   it("preserves built-in Level 2, discovery, and conversation-thread callables", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfig({});
     const blobStore = await getTestBlobStore();
-    await fs.mkdir(dataDir, { recursive: true });
     workflowStore = new DurableWorkflowStore(
       migratedWorkflowDb(path.join(dataDir, "workflow.sqlite")),
     );
@@ -1111,8 +949,7 @@ describe("core tool plugin manager", () => {
   });
 
   it("skips capability-dependent plugins in dev mode", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfig({});
 
     const manager = createCoreToolPluginManager({
@@ -1135,8 +972,7 @@ describe("core tool plugin manager", () => {
   });
 
   it("keeps an external tool named job behind its own plugin allowlist", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfigV3({ configVersion: 3 });
     await writeExternalPlugin({
       dataDir,
@@ -1155,41 +991,21 @@ describe("core tool plugin manager", () => {
   },
 };`,
     });
-    const manager = createCoreToolPluginManager({
-      runtime: {
-        bus: {} as LilacBus,
-        surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
-        discovery: {} as DiscoveryService,
-        config: cfg,
-      },
-      dataDir,
-    });
-    await manager.init();
+    const manager = await initializedManager({ cfg, dataDir });
 
-    const primary = await manager.buildLevel1Toolset({
-      cwd: dataDir,
-      runProfile: "primary",
-      editingToolMode: "none",
-      subagentDepth: 0,
-      subagentConfig: cfg.agent.subagents,
-    });
+    const primary = await buildToolset(manager, cfg, dataDir);
     expect([...primary.specs.keys()].filter((name) => name.includes("job"))).toHaveLength(1);
 
     // The built-in restricted profile allows bash but not the fixture plugin.
-    const restricted = await manager.buildLevel1Toolset({
-      cwd: dataDir,
+    const restricted = await buildToolset(manager, cfg, dataDir, {
       runProfile: "restricted",
-      editingToolMode: "none",
-      subagentDepth: 1,
-      subagentConfig: cfg.agent.subagents,
     });
     expect(restricted.specs.has("bash")).toBe(true);
     expect([...restricted.specs.keys()].filter((name) => name.includes("job"))).toEqual([]);
   });
 
   it("loads an external plugin that contributes both Level 1 and Level 2 tools", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfig({});
 
     await writeExternalPlugin({
@@ -1225,25 +1041,9 @@ export default {
 };`,
     });
 
-    const manager = createCoreToolPluginManager({
-      runtime: {
-        bus: {} as LilacBus,
-        surfaceAdapterResolver: TEST_SURFACE_ADAPTER_RESOLVER,
-        discovery: {} as DiscoveryService,
-        config: cfg,
-      },
-      dataDir,
-    });
+    const manager = await initializedManager({ cfg, dataDir });
 
-    await manager.init();
-
-    const level1 = await manager.buildLevel1Toolset({
-      cwd: dataDir,
-      runProfile: "primary",
-      editingToolMode: "none",
-      subagentDepth: 0,
-      subagentConfig: cfg.agent.subagents!,
-    });
+    const level1 = await buildToolset(manager, cfg, dataDir);
     expect(level1.specs.has("plugin_fixture_plugin_fixture_level1")).toBe(true);
     expect(level1.specs.has("fixture_level1")).toBe(false);
     expect(level1.tools).toHaveProperty("plugin_fixture_plugin_fixture_level1");
@@ -1296,8 +1096,7 @@ export default {
   });
 
   it("qualifies external registration keys by plugin while preserving raw status names", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const pluginBody = (pluginId: string, names: readonly string[]) => `export default {
   meta: { id: ${JSON.stringify(pluginId)} },
   create() { return { level1: [${names
@@ -1352,13 +1151,7 @@ export default {
         expect.objectContaining({ pluginId: "duplicate-own", state: "failed" }),
       ]),
     );
-    const toolset = await manager.buildLevel1Toolset({
-      cwd: dataDir,
-      runProfile: "primary",
-      editingToolMode: "none",
-      subagentDepth: 0,
-      subagentConfig: cfg.agent.subagents,
-    });
+    const toolset = await buildToolset(manager, cfg, dataDir);
     expect(
       toolset.catalog
         .filter((entry) => entry.rawName === "shared_raw")
@@ -1373,8 +1166,7 @@ export default {
   });
 
   it("applies native profile plugin and tool gates to the MCP catalog", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const base = testConfig({});
     const cfg: CoreConfig = {
       ...base,
@@ -1443,12 +1235,8 @@ export default {
     });
     await manager.init();
     const build = (runProfile: "primary" | "full") =>
-      manager.buildLevel1Toolset({
-        cwd: dataDir,
+      buildToolset(manager, cfg, dataDir, {
         runProfile,
-        editingToolMode: "none",
-        subagentDepth: runProfile === "primary" ? 0 : 1,
-        subagentConfig: cfg.agent.subagents,
         requestContext: {
           requestId: "native:request",
           sessionId: "native:session",
@@ -1482,8 +1270,7 @@ export default {
   });
 
   it("requires server opt-in for every subagent profile, including saved tool selections", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfig({});
     const client = new FakeMcpClient({ first: { tools: [mcpToolDefinition("lookup")] } });
     let config = mcpConfig([stdioDefinition("docs")]);
@@ -1508,21 +1295,14 @@ export default {
     });
     await manager.init();
     const build = (runProfile: "primary" | "full" | "restricted") =>
-      manager.buildLevel1Toolset({
-        cwd: dataDir,
+      buildToolset(manager, cfg, dataDir, {
         runProfile,
-        editingToolMode: "none",
-        subagentDepth: runProfile === "primary" ? 0 : 1,
-        subagentConfig: cfg.agent.subagents,
       });
     const expectMcpExecution = async (
       toolset: Awaited<ReturnType<typeof build>>,
       modelName: string,
     ) => {
-      const tools = toolset.tools as Record<
-        string,
-        { execute?: (...args: readonly unknown[]) => unknown }
-      >;
+      const tools = toolset.tools;
       const result = await getExecutableTool(tools, modelName).execute(
         {},
         { toolCallId: "lookup", messages: [] },
@@ -1559,8 +1339,7 @@ export default {
   });
 
   it("reuses one registry client while creating run-scoped MCP model projections", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     const cfg = testConfig({});
     const client = new FakeMcpClient({
       first: { tools: [mcpToolDefinition("shared-wrapper")] },
@@ -1609,12 +1388,7 @@ export default {
     });
     await manager.init();
     const buildSession = (sessionId: string) =>
-      manager.buildLevel1Toolset({
-        cwd: dataDir,
-        runProfile: "primary",
-        editingToolMode: "none",
-        subagentDepth: 0,
-        subagentConfig: cfg.agent.subagents,
+      buildToolset(manager, cfg, dataDir, {
         requestContext: {
           requestId: `request:${sessionId}`,
           sessionId,
@@ -1656,8 +1430,7 @@ export default {
   });
 
   it("uses the same native profile plugin gates with and without a request context", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     await writeExternalPlugin({
       dataDir,
       pluginId: "profile-fixture",
@@ -1717,12 +1490,8 @@ export default {
     await denied.init();
     expect(
       (
-        await denied.buildLevel1Toolset({
-          cwd: dataDir,
+        await buildToolset(denied, base, dataDir, {
           runProfile: "full",
-          editingToolMode: "none",
-          subagentDepth: 1,
-          subagentConfig: base.agent.subagents!,
           requestContext,
         })
       ).specs.has("plugin_profile_fixture_fixture_write"),
@@ -1733,30 +1502,21 @@ export default {
     await enabled.init();
     expect(
       (
-        await enabled.buildLevel1Toolset({
-          cwd: dataDir,
+        await buildToolset(enabled, base, dataDir, {
           runProfile: "full",
-          editingToolMode: "none",
-          subagentDepth: 1,
-          subagentConfig: base.agent.subagents!,
           requestContext,
         })
       ).specs.has("plugin_profile_fixture_fixture_write"),
     ).toBe(true);
-    const direct = await enabled.buildLevel1Toolset({
-      cwd: dataDir,
+    const direct = await buildToolset(enabled, base, dataDir, {
       runProfile: "full",
-      editingToolMode: "none",
-      subagentDepth: 1,
-      subagentConfig: base.agent.subagents,
     });
     expect(direct.specs.has("plugin_profile_fixture_fixture_write")).toBe(true);
     await enabled.destroy();
   });
 
   it("turns malformed Level 1 hook results into a plain Core boundary failure", async () => {
-    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-core-plugin-manager-"));
-    const dataDir = path.join(tmpRoot, "data");
+    const dataDir = await temporaryDataDir();
     await writeExternalPlugin({
       dataDir,
       pluginId: "malformed-level1",
@@ -1774,14 +1534,8 @@ export default {
     const initialized = await manager.init();
     expect(initialized.status).toBe("ok");
 
-    await expect(
-      manager.buildLevel1Toolset({
-        cwd: dataDir,
-        runProfile: "primary",
-        editingToolMode: "none",
-        subagentDepth: 0,
-        subagentConfig: cfg.agent.subagents,
-      }),
-    ).rejects.toThrow("Invalid hook result for plugin 'malformed-level1'");
+    await expect(buildToolset(manager, cfg, dataDir)).rejects.toThrow(
+      "Invalid hook result for plugin 'malformed-level1'",
+    );
   });
 });
