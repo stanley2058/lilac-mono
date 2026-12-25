@@ -311,7 +311,6 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     resources,
     resolveModel,
     shouldTriggerRun: () => deployment().crossThreadSend.triggerRun,
-    streamingMode: () => deployment().outputStreaming,
     kick,
     notifyPostedMessage: (threadId) => push.posted(threadId),
   });
