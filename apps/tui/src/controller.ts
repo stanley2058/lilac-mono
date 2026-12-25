@@ -158,8 +158,6 @@ export class TuiController {
       case "input":
         if (this.state.selected === event.threadId) this.run(this.refreshQueue());
         return;
-      case "checkpoint":
-        return;
     }
   }
   async start(threadId?: string): Promise<void> {
