@@ -468,7 +468,9 @@ export async function createNativeIntegrationFixture(
       }),
   });
   await options.seed?.(store, transcript, installation.database);
-  integrationValue(await runtime.recover());
+  integrationValue(await runtime.execution.recoverMutations());
+  integrationValue(await runtime.execution.kick());
+  integrationValue(runtime.flushSurfaceSends());
   await questions?.finishStartupRecovery();
   runner.activate();
   const address = integrationValue(runtime.startIngress());

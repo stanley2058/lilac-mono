@@ -4586,7 +4586,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "createNativeRuntime",
           "createNativeRuntime.startOutput",
           "createNativeRuntime.startIngress",
-          "createNativeRuntime.recover",
           "createNativeRuntime.maintain",
           "createNativeRuntime.listDirectSessionIds",
         ].map((exportName) => ({ module: "packages/surface-native/src/runtime.ts", exportName })),

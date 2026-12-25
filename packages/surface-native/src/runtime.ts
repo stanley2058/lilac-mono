@@ -916,15 +916,6 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     };
   }
 
-  async function recover() {
-    return Result.gen(async function* () {
-      yield* Result.await(execution.recoverMutations());
-      yield* Result.await(execution.kick());
-      yield* flushSurfaceSends();
-      return Result.ok(undefined);
-    });
-  }
-
   function startIngress() {
     return Result.gen(function* () {
       const publicAddress = nativeConfig.enabled ? yield* gateway.start() : undefined;
@@ -1072,7 +1063,6 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     startIngress,
     stopIngress,
     stopOutput,
-    recover,
     recoverOperator,
     maintain,
     listDirectSessionIds,
