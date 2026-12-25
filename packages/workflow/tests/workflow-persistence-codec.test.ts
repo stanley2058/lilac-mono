@@ -40,8 +40,6 @@ describe("workflow persistence row codec catalog", () => {
               return decodeWorkflowPersistenceRow(fixture.input);
             case "outbox":
               return decodeWorkflowPersistenceRow(fixture.input);
-            case "legacy-audit":
-              return decodeWorkflowPersistenceRow(fixture.input);
           }
           throw new Error("Unhandled workflow persistence fixture family");
         })();

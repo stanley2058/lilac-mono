@@ -3055,7 +3055,6 @@ const CORE_WORKFLOW_ROW_PERSISTED_CODEC = {
     dispatch: "missing-rejected",
     receipt: "missing-rejected",
     outbox: "missing-rejected",
-    "legacy-audit": "missing-rejected",
     artifact: "missing-rejected",
   },
 } as const satisfies PersistedCodecRegistration;
@@ -4251,7 +4250,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           "decodeWorkflowRequestDispatchRow",
           "decodeWorkflowRequestTerminalReceiptRow",
           "decodeWorkflowActionOutboxRow",
-          "decodeWorkflowLegacyAuditRow",
           "decodeWorkflowArtifactRow",
           "decodeWorkflowPersistenceRow",
         ].map((exportName) => ({

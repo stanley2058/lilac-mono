@@ -229,14 +229,6 @@ const actionOutboxRowSchema = z.strictObject({
   updated_at: z.number(),
 });
 
-const legacyAuditRowSchema = z.strictObject({
-  record_kind: z.string(),
-  record_id: z.string(),
-  reason: z.string(),
-  payload_json: z.string(),
-  archived_at: z.number(),
-});
-
 const workflowArtifactRowSchema = z.strictObject({
   artifact_id: workflowArtifactIdSchema,
   blob_ref_json: z.string(),
@@ -296,14 +288,6 @@ export type DecodedWorkflowActionOutboxEntry = {
   readonly lastError: string | null;
   readonly createdAt: number;
   readonly updatedAt: number;
-};
-
-export type DecodedWorkflowLegacyAuditRecord = {
-  readonly recordKind: string;
-  readonly recordId: string;
-  readonly reason: string;
-  readonly payload: JsonValue;
-  readonly archivedAt: number;
 };
 
 type DecodedWorkflowSchemaVersion = {
@@ -1044,42 +1028,6 @@ function decodeWorkflowActionOutboxRow(input: {
   });
 }
 
-function decodeWorkflowLegacyAuditRow(input: {
-  readonly row: WorkflowPersistedRow;
-  readonly schemaVersion: number;
-}): ResultType<
-  DecodedPersistedValue<DecodedWorkflowLegacyAuditRecord>,
-  WorkflowPersistenceDecodeError
-> {
-  return Result.gen(function* () {
-    const table = "workflow_legacy_audit_records";
-    const recordId = recordIdFromRow(input.row, "record_id");
-    const version = yield* decodeSchemaVersion(input.schemaVersion, table, recordId);
-    const row = legacyAuditRowSchema.safeParse(input.row);
-    if (!row.success) return Result.err(invalidRow(table, version.version, recordId));
-    const payload = yield* decodeJsonField({
-      raw: row.data.payload_json,
-      schema: jsonValueSchema,
-      table,
-      field: "payload_json",
-      version: version.version,
-      recordId,
-    });
-    return Result.ok(
-      provenance(
-        {
-          recordKind: row.data.record_kind,
-          recordId: row.data.record_id,
-          reason: row.data.reason,
-          payload,
-          archivedAt: row.data.archived_at,
-        },
-        version,
-      ),
-    );
-  });
-}
-
 function decodeWorkflowArtifactRow(input: {
   readonly row: WorkflowPersistedRow;
   readonly schemaVersion: number;
@@ -1143,9 +1091,6 @@ export function decodeWorkflowPersistenceRow(
   input: WorkflowPersistenceRowInput<"outbox">,
 ): ResultType<DecodedPersistedValue<DecodedWorkflowActionOutboxEntry>, PersistedDataError>;
 export function decodeWorkflowPersistenceRow(
-  input: WorkflowPersistenceRowInput<"legacy-audit">,
-): ResultType<DecodedPersistedValue<DecodedWorkflowLegacyAuditRecord>, PersistedDataError>;
-export function decodeWorkflowPersistenceRow(
   input: WorkflowPersistenceRowInput<"artifact">,
 ): ResultType<DecodedPersistedValue<WorkflowArtifactReference>, PersistedDataError>;
 export function decodeWorkflowPersistenceRow(
@@ -1160,7 +1105,6 @@ export function decodeWorkflowPersistenceRow(
     | "dispatch"
     | "receipt"
     | "outbox"
-    | "legacy-audit"
     | "artifact"
   >,
 ): ResultType<
@@ -1175,7 +1119,6 @@ export function decodeWorkflowPersistenceRow(
     | DecodedWorkflowRequestDispatch
     | DecodedWorkflowRequestTerminalReceipt
     | DecodedWorkflowActionOutboxEntry
-    | DecodedWorkflowLegacyAuditRecord
     | WorkflowArtifactReference
   >,
   PersistedDataError
@@ -1201,8 +1144,6 @@ export function decodeWorkflowPersistenceRow(
       return adaptWorkflowPersistenceDecodeResult(decodeWorkflowRequestTerminalReceiptRow(input));
     case "outbox":
       return adaptWorkflowPersistenceDecodeResult(decodeWorkflowActionOutboxRow(input));
-    case "legacy-audit":
-      return adaptWorkflowPersistenceDecodeResult(decodeWorkflowLegacyAuditRow(input));
     case "artifact":
       return adaptWorkflowPersistenceDecodeResult(decodeWorkflowArtifactRow(input));
   }
@@ -1433,14 +1374,6 @@ const fixtureOutboxRow = {
   updated_at: 1,
 };
 
-const fixtureLegacyAuditRow = {
-  record_kind: "run",
-  record_id: "fixture-run",
-  reason: "fixture-reason",
-  payload_json: "{}",
-  archived_at: 1,
-};
-
 type WorkflowFixtureKind =
   | "artifact"
   | "revision"
@@ -1452,8 +1385,7 @@ type WorkflowFixtureKind =
   | "action"
   | "dispatch"
   | "receipt"
-  | "outbox"
-  | "legacy-audit";
+  | "outbox";
 
 function familyFixtureInputs<TKind extends WorkflowFixtureKind>(
   kind: TKind,
@@ -1508,12 +1440,6 @@ export const workflowPersistenceRowFamilyFixtures = {
   dispatch: familyFixtureInputs("dispatch", fixtureDispatchRow, "policy_json", "request_id"),
   receipt: familyFixtureInputs("receipt", fixtureReceiptRow, "output_json", "request_id"),
   outbox: familyFixtureInputs("outbox", fixtureOutboxRow, "payload_json", "outbox_id"),
-  "legacy-audit": familyFixtureInputs(
-    "legacy-audit",
-    fixtureLegacyAuditRow,
-    "payload_json",
-    "record_id",
-  ),
 } as const;
 
 export const workflowPersistenceRowCodecCases = {
