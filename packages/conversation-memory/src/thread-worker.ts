@@ -619,7 +619,6 @@ export function startConversationThreadSummarizationWorker(params: {
       return posted.map(() => queuedResult(jobId));
     },
     async stop() {
-      logger.debug("conversation thread summarization worker client stopping");
       stopped = true;
       settlePending(
         new ConversationThreadSummarizationTransportError({
@@ -628,7 +627,6 @@ export function startConversationThreadSummarizationWorker(params: {
         }),
       );
       terminateWorker();
-      logger.debug("conversation thread summarization worker client stopped");
     },
   };
 }
@@ -677,10 +675,7 @@ export function startConversationThreadWorker(params: {
       const operation = await Result.tryPromise({
         try: async () => {
           const cfg = await params.getConfig();
-          if (cfg.conversation.thread.summarization.enabled !== true) {
-            logger.debug("conversation thread summarization disabled");
-            return;
-          }
+          if (cfg.conversation.thread.summarization.enabled !== true) return;
 
           const run = await params.runner.runSummarization({
             wait: true,
