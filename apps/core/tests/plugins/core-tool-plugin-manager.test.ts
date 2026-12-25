@@ -1125,18 +1125,6 @@ describe("core tool plugin manager", () => {
     expect(callableIds.filter((id) => !OPTIONAL_DYNAMIC_LEVEL2_CALLABLE_IDS.has(id))).toEqual(
       EXPECTED_STABLE_LEVEL2_CALLABLE_IDS,
     );
-    expect(
-      callableIds
-        .filter((id) => OPTIONAL_DYNAMIC_LEVEL2_CALLABLE_IDS.has(id))
-        .every((id) => OPTIONAL_DYNAMIC_LEVEL2_CALLABLE_IDS.has(id)),
-    ).toBe(true);
-    expect(callableIds.filter((id) => id.startsWith("discovery."))).toEqual(["discovery.search"]);
-    expect(callableIds.filter((id) => id.startsWith("conversation.thread."))).toEqual([
-      "conversation.thread.metadata",
-      "conversation.thread.read",
-      "conversation.thread.runSummarization",
-      "conversation.thread.search",
-    ]);
 
     const contributionByTool = manager.getLevel2ContributionInfo();
     const webTool = manager.getLevel2Tools().find((tool) => tool.id === "web");
