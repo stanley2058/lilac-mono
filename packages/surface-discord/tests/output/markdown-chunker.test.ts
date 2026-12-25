@@ -7,7 +7,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 13,
       maxLastChunkLength: 13,
-      useSmartSplitting: true,
     });
 
     expect(chunks[0]).toBe("Line1\n");
@@ -18,7 +17,6 @@ describe("markdown-chunker", () => {
     const opts = {
       maxChunkLength: 10,
       maxLastChunkLength: 8,
-      useSmartSplitting: true,
     };
 
     const beforeSplit = chunkMarkdownForEmbeds("0123456789AB", opts);
@@ -34,7 +32,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 10,
       maxLastChunkLength: 10,
-      useSmartSplitting: true,
     });
 
     expect(chunks[0]).toContain("```");
@@ -45,7 +42,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 22,
       maxLastChunkLength: 22,
-      useSmartSplitting: true,
     });
 
     expect(chunks.every((chunk) => chunk.length <= 22)).toBe(true);
@@ -62,7 +58,6 @@ describe("markdown-chunker", () => {
     const opts = {
       maxChunkLength: 10,
       maxLastChunkLength: 8,
-      useSmartSplitting: false,
     };
 
     const chunks = chunkMarkdownForEmbeds("0123456789ABCDEFGHI", opts);
@@ -74,7 +69,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 9,
       maxLastChunkLength: 9,
-      useSmartSplitting: true,
     });
 
     expect(chunks.join("").replaceAll("**", "")).toBe("abcdeboldfghij");
@@ -85,7 +79,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds("````txt\n```ts\nThe ``` marker\n```\n````", {
       maxChunkLength: 100,
       maxLastChunkLength: 100,
-      useSmartSplitting: true,
     });
 
     expect(chunks).toEqual(["```txt\n`​``ts\nThe `​`` marker\n`​``\n```"]);
@@ -97,7 +90,6 @@ describe("markdown-chunker", () => {
       {
         maxChunkLength: 100,
         maxLastChunkLength: 100,
-        useSmartSplitting: true,
       },
     );
 
@@ -110,7 +102,6 @@ describe("markdown-chunker", () => {
       {
         maxChunkLength: 100,
         maxLastChunkLength: 100,
-        useSmartSplitting: true,
       },
     );
 
@@ -121,7 +112,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds("```js\none\n```\nafter", {
       maxChunkLength: 13,
       maxLastChunkLength: 13,
-      useSmartSplitting: true,
     });
 
     expect(chunks).toEqual(["```js\none\n```", "after"]);
@@ -132,7 +122,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 18,
       maxLastChunkLength: 18,
-      useSmartSplitting: true,
     });
 
     expect(chunks.join("")).toBe(input);
@@ -143,7 +132,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 14,
       maxLastChunkLength: 14,
-      useSmartSplitting: true,
     });
 
     expect(chunks.join("")).toBe(input);
@@ -154,7 +142,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 5,
       maxLastChunkLength: 5,
-      useSmartSplitting: true,
       hardMaxChunkLength: 5,
     });
 
@@ -167,7 +154,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 12,
       maxLastChunkLength: 12,
-      useSmartSplitting: true,
       hardMaxChunkLength: 12,
     });
 
@@ -178,7 +164,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds("~~~js\nconsole.log(1)\n~~~", {
       maxChunkLength: 100,
       maxLastChunkLength: 100,
-      useSmartSplitting: true,
     });
 
     expect(chunks).toEqual(["```js\nconsole.log(1)\n```"]);
@@ -188,7 +173,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds("~~~lang`x\ncode\n~~~", {
       maxChunkLength: 100,
       maxLastChunkLength: 100,
-      useSmartSplitting: true,
     });
 
     expect(chunks).toEqual(["```\ncode\n```"]);
@@ -198,7 +182,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds("a".repeat(4079) + "\n```ts\nx", {
       maxChunkLength: 4086,
       maxLastChunkLength: 4086,
-      useSmartSplitting: true,
       hardMaxChunkLength: 4086,
     });
 
@@ -212,7 +195,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds("prefix ``code value`` suffix", {
       maxChunkLength: 12,
       maxLastChunkLength: 12,
-      useSmartSplitting: true,
       hardMaxChunkLength: 12,
     });
 
@@ -224,7 +206,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds("prefix `code` suffix", {
       maxChunkLength: 12,
       maxLastChunkLength: 12,
-      useSmartSplitting: true,
       hardMaxChunkLength: 12,
     });
 
@@ -236,7 +217,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 12,
       maxLastChunkLength: 12,
-      useSmartSplitting: true,
       hardMaxChunkLength: 12,
     });
 
@@ -247,7 +227,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds("abc🌸def", {
       maxChunkLength: 4,
       maxLastChunkLength: 4,
-      useSmartSplitting: false,
     });
 
     expect(chunks).not.toContain("\ud83c");
@@ -259,7 +238,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds("🌸", {
       maxChunkLength: 1,
       maxLastChunkLength: 1,
-      useSmartSplitting: false,
       hardMaxChunkLength: 1,
     });
 
@@ -270,7 +248,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds("prefix enough text **bold", {
       maxChunkLength: 12,
       maxLastChunkLength: 12,
-      useSmartSplitting: true,
       completeLastChunk: true,
     });
 
@@ -282,7 +259,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds("**aaaaaaaaaaaaaaaaaaaaaaaaa", {
       maxChunkLength: 10,
       maxLastChunkLength: 10,
-      useSmartSplitting: true,
       hardMaxChunkLength: 10,
       completeLastChunk: true,
     });
@@ -295,7 +271,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds("*aaaaaaaaaaaaaaaaaaaaaaaaa", {
       maxChunkLength: 9,
       maxLastChunkLength: 9,
-      useSmartSplitting: true,
       hardMaxChunkLength: 9,
       completeLastChunk: true,
     });
@@ -309,7 +284,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 36,
       maxLastChunkLength: 36,
-      useSmartSplitting: true,
       hardMaxChunkLength: 36,
     });
 
@@ -331,7 +305,6 @@ describe("markdown-chunker", () => {
       const chunks = chunkMarkdownForEmbeds(input, {
         maxChunkLength: 18,
         maxLastChunkLength: 18,
-        useSmartSplitting: true,
         hardMaxChunkLength: 18,
       });
 
@@ -345,7 +318,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 32,
       maxLastChunkLength: 32,
-      useSmartSplitting: true,
       hardMaxChunkLength: 32,
     });
 
@@ -368,7 +340,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 38,
       maxLastChunkLength: 38,
-      useSmartSplitting: true,
       hardMaxChunkLength: 38,
     });
 
@@ -383,7 +354,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 30,
       maxLastChunkLength: 30,
-      useSmartSplitting: true,
       hardMaxChunkLength: 30,
     });
 
@@ -397,7 +367,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 26,
       maxLastChunkLength: 26,
-      useSmartSplitting: true,
       hardMaxChunkLength: 26,
     });
 
@@ -411,7 +380,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 15,
       maxLastChunkLength: 15,
-      useSmartSplitting: true,
       hardMaxChunkLength: 15,
     });
 
@@ -424,7 +392,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 15,
       maxLastChunkLength: 15,
-      useSmartSplitting: true,
       hardMaxChunkLength: 15,
     });
 
@@ -440,7 +407,6 @@ describe("markdown-chunker", () => {
       const chunks = chunkMarkdownForEmbeds(input, {
         maxChunkLength: limit,
         maxLastChunkLength: limit,
-        useSmartSplitting: true,
         hardMaxChunkLength: limit,
       });
 
@@ -454,7 +420,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(["lead", "```js", ""].join("\n"), {
       maxChunkLength: 15,
       maxLastChunkLength: 15,
-      useSmartSplitting: true,
       hardMaxChunkLength: 15,
     });
 
@@ -465,7 +430,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(["lead lead lead", "```js", ""].join("\n"), {
       maxChunkLength: 15,
       maxLastChunkLength: 15,
-      useSmartSplitting: true,
       hardMaxChunkLength: 15,
     });
 
@@ -477,7 +441,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 34,
       maxLastChunkLength: 34,
-      useSmartSplitting: true,
       hardMaxChunkLength: 34,
     });
 
@@ -493,7 +456,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 30,
       maxLastChunkLength: 30,
-      useSmartSplitting: true,
       hardMaxChunkLength: 30,
     });
 
@@ -507,7 +469,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 16,
       maxLastChunkLength: 16,
-      useSmartSplitting: true,
       hardMaxChunkLength: 16,
     });
 
@@ -521,7 +482,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds("hello **bold", {
       maxChunkLength: 100,
       maxLastChunkLength: 100,
-      useSmartSplitting: true,
       hardMaxChunkLength: 100,
       completeLastChunk: true,
     });
@@ -571,7 +531,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(input, {
       maxChunkLength: 300,
       maxLastChunkLength: 300,
-      useSmartSplitting: true,
       hardMaxChunkLength: 300,
     });
 
@@ -593,7 +552,6 @@ describe("markdown-chunker", () => {
     const chunks = chunkMarkdownForEmbeds(sections.join("\n\n"), {
       maxChunkLength: 1990,
       maxLastChunkLength: 1990,
-      useSmartSplitting: true,
     });
 
     expect(performance.now() - startedAt).toBeLessThan(2_000);

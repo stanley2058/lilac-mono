@@ -350,7 +350,6 @@ describe("renderDiscordMarkdownMath preservation", () => {
     const chunks = chunkMarkdownForEmbeds(rendered, {
       maxChunkLength: 15,
       maxLastChunkLength: 15,
-      useSmartSplitting: true,
     });
     expect(chunks.length).toBeGreaterThan(1);
     expect(chunks.every((chunk) => chunk.startsWith("```text\n"))).toBe(true);
@@ -371,7 +370,6 @@ describe("renderDiscordMarkdownMath preservation", () => {
         maxChunkLength: hardMaxChunkLength - 10,
         maxLastChunkLength: hardMaxChunkLength - 10,
         hardMaxChunkLength,
-        useSmartSplitting: true,
       });
 
       expect(chunks.length).toBeGreaterThan(1);

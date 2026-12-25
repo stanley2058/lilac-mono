@@ -16,7 +16,6 @@ const options = {
       maxChunkLength: 2000,
       maxLastChunkLength: 2000,
       hardMaxChunkLength: 2000,
-      useSmartSplitting: true,
       completeLastChunk: true,
     }),
   renderImages: async (tables: readonly unknown[]) => tables.map(() => image),

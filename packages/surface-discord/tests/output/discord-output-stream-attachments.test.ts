@@ -18,7 +18,6 @@ describe.concurrent("attachment finalization", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -50,7 +49,6 @@ describe.concurrent("attachment finalization", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
@@ -113,7 +111,6 @@ describe.concurrent("attachment finalization", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "preview",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -142,7 +139,6 @@ describe.concurrent("attachment finalization", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -167,7 +163,6 @@ describe.concurrent("attachment finalization", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -202,7 +197,6 @@ describe.concurrent("attachment single-event safety", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -224,7 +218,6 @@ describe.concurrent("attachment single-event safety", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -242,7 +235,6 @@ describe.concurrent("attachment single-event safety", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -264,7 +256,6 @@ describe.concurrent("attachment single-event safety", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],

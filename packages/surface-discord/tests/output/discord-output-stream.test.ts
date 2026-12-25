@@ -30,12 +30,11 @@ describe.concurrent("styled message send", () => {
       sessionRef,
       content: { text: "x".repeat(4500), style: "plain", attachments: [makeAttachment(1)] },
       opts: { replyTo: { platform: "discord", channelId: "chan", messageId: "origin" } },
-      useSmartSplitting: false,
     });
     const last = resultValue(result);
 
     const created = operations.filter((op) => op.kind === "send" || op.kind === "reply");
-    expect(created.map((op) => contentFromOptions(op.options)?.length)).toEqual([2000, 2000, 500]);
+    expect(created.map((op) => contentFromOptions(op.options)?.length)).toEqual([1990, 1990, 520]);
     expect(created.some((op) => hasEmbeds(op.options))).toBe(false);
     expect(created[0]?.options).toMatchObject({ reply: { messageReference: "origin" } });
     expect(created[1]?.parentId).toBe(created[0]?.messageId);
@@ -53,7 +52,6 @@ describe.concurrent("styled message send", () => {
         client,
         sessionRef,
         content: { text: "hello" },
-        useSmartSplitting: false,
       }),
     );
 
@@ -72,7 +70,6 @@ describe.concurrent("styled message send", () => {
         sessionRef,
         content: { text: "x".repeat(5000), attachments: [makeAttachment(1)] },
         opts: { replyTo: { platform: "discord", channelId: "chan", messageId: "origin" } },
-        useSmartSplitting: false,
       }),
     );
 
@@ -92,7 +89,6 @@ describe.concurrent("preview final output style", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
@@ -133,7 +129,6 @@ describe.concurrent("preview final output style", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
@@ -163,7 +158,6 @@ describe.concurrent("preview final output style", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
@@ -198,7 +192,6 @@ describe.concurrent("preview final output style", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
@@ -221,9 +214,9 @@ describe.concurrent("preview final output style", () => {
     if (!lastPlainFinal) {
       throw new Error("expected third plain final chunk");
     }
-    expect(contentFromOptions(plainFinalOps[0]?.options)?.length).toBe(2000);
-    expect(contentFromOptions(plainFinalOps[1]?.options)?.length).toBe(2000);
-    expect(contentFromOptions(lastPlainFinal.options)?.length).toBe(500);
+    expect(contentFromOptions(plainFinalOps[0]?.options)?.length).toBe(1990);
+    expect(contentFromOptions(plainFinalOps[1]?.options)?.length).toBe(1990);
+    expect(contentFromOptions(lastPlainFinal.options)?.length).toBe(520);
     expect(hasEmbeds(plainFinalOps[0]?.options)).toBe(false);
     expect(hasEmbeds(plainFinalOps[1]?.options)).toBe(false);
     expect(embedFieldValuesFromOptions(lastPlainFinal.options)).toEqual(["*nerd stats*"]);
@@ -237,7 +230,6 @@ describe.concurrent("preview final output style", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
@@ -260,9 +252,9 @@ describe.concurrent("preview final output style", () => {
     if (!lastPlainFinal) {
       throw new Error("expected third plain final chunk");
     }
-    expect(contentFromOptions(plainFinalOps[0]?.options)?.length).toBe(2000);
-    expect(contentFromOptions(plainFinalOps[1]?.options)?.length).toBe(2000);
-    expect(contentFromOptions(lastPlainFinal.options)?.length).toBe(500);
+    expect(contentFromOptions(plainFinalOps[0]?.options)?.length).toBe(1990);
+    expect(contentFromOptions(plainFinalOps[1]?.options)?.length).toBe(1990);
+    expect(contentFromOptions(lastPlainFinal.options)?.length).toBe(520);
     expect(plainFinalOps[1]?.parentId).toBe(plainFinalOps[0]?.messageId);
     expect(plainFinalOps[2]?.parentId).toBe(plainFinalOps[1]?.messageId);
     expect(res.last.messageId).toBe(lastPlainFinal.messageId);
@@ -278,7 +270,6 @@ describe.concurrent("preview final output style", () => {
       opts: {
         replyTo: { platform: "discord", channelId: "chan", messageId: "source" },
       },
-      useSmartSplitting: false,
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "flat",
@@ -311,7 +302,7 @@ describe.concurrent("preview final output style", () => {
     );
     expect(finalOps.map((operation) => operation.kind)).toEqual(["send", "send", "send"]);
     expect(finalOps.map((operation) => contentFromOptions(operation.options)?.length)).toEqual([
-      2000, 2000, 500,
+      1990, 1990, 520,
     ]);
     expect(
       (finalOps[0]?.options as { reply?: { messageReference?: string } } | undefined)?.reply,
@@ -351,7 +342,6 @@ describe.concurrent("reasoning display helpers", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: mode,
       workingIndicators: ["Working"],
@@ -423,7 +413,6 @@ describe.concurrent("working indicator picker", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Planning", "Reading", "Tooling"],
@@ -446,7 +435,6 @@ describe.concurrent("working indicator picker", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Planning", "Reading", "Tooling"],

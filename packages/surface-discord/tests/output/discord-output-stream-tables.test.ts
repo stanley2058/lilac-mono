@@ -17,7 +17,6 @@ describe.concurrent("plain flat table images", () => {
   const png = new Uint8Array([137, 80, 78, 71]);
   const defaults = {
     sessionRef: { platform: "discord", channelId: "chan" } as const,
-    useSmartSplitting: true,
     outputMode: "preview" as const,
     outputPreviewModeFinalStyle: "plain" as const,
     outputPreviewModeFinalText: "flat" as const,
@@ -228,7 +227,6 @@ describe.concurrent("discord blockquote normalization", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -244,7 +242,6 @@ describe.concurrent("discord blockquote normalization", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -278,7 +275,6 @@ describe.concurrent("experimental markdown table rendering", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -300,7 +296,6 @@ describe.concurrent("experimental markdown table rendering", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -329,7 +324,6 @@ describe.concurrent("Discord markdown math integration", () => {
     return new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -383,7 +377,6 @@ describe.concurrent("Discord markdown math integration", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],

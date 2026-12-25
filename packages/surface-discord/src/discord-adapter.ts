@@ -1282,15 +1282,11 @@ export class DiscordAdapter
     const markdownTableRender = resolveMarkdownTableRenderOptions(cfg);
     const markdownMathRender = resolveMarkdownMathRenderOptions(cfg);
 
-    // TODO: plumb config for smart splitting.
-    const useSmartSplitting = true;
-
     return Result.ok(
       new DiscordOutputStream({
         client,
         sessionRef: discordRef,
         opts,
-        useSmartSplitting,
         rewriteText: this.entityMapper?.rewriteOutgoingText,
         markdownTableRender,
         renderTableImages: this.tableImageRenderer.render,
@@ -1437,8 +1433,6 @@ export class DiscordAdapter
     const markdownTableRender = resolveMarkdownTableRenderOptions(cfg);
     const markdownMathRender = resolveMarkdownMathRenderOptions(cfg);
 
-    const useSmartSplitting = true;
-
     if (content.actions && content.actions.length > 0) {
       const fetched = await captureDiscordOperation("send-message", () =>
         client.channels.fetch(discordRef.channelId),
@@ -1496,7 +1490,6 @@ export class DiscordAdapter
       sessionRef: discordRef,
       content,
       opts: opts?.replyTo ? { replyTo: opts.replyTo } : undefined,
-      useSmartSplitting,
       rewriteText: this.entityMapper?.rewriteOutgoingText,
       markdownTableRender,
       markdownMathRender,

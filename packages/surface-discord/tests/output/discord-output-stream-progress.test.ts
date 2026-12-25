@@ -392,7 +392,6 @@ describe.concurrent("Discord initial output", () => {
           createdMessageId = ref.messageId;
         },
       },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -422,7 +421,6 @@ describe.concurrent("Discord initial output", () => {
     const original = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -441,7 +439,6 @@ describe.concurrent("Discord initial output", () => {
           recoveredMessageId = ref.messageId;
         },
       },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -469,7 +466,6 @@ describe.concurrent("Discord initial output", () => {
           client: discord.client,
           sessionRef: { platform: "discord", channelId: "chan" },
           opts,
-          useSmartSplitting: false,
           outputMode: input.outputMode,
           retryClock: instantClock(),
           reasoningDisplayMode: "none",
@@ -577,7 +573,6 @@ describe.concurrent("Discord initial output", () => {
       opts: {
         resumeAt: { platform: "discord", channelId: "chan", messageId: "missing" },
       },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -619,7 +614,6 @@ describe.concurrent("Discord compact progress integration", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -682,7 +676,6 @@ describe.concurrent("Discord compact progress integration", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -736,7 +729,6 @@ describe.concurrent("preview reanchor behavior", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -757,7 +749,6 @@ describe.concurrent("preview reanchor behavior", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "preview",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -777,7 +768,6 @@ describe.concurrent("preview reanchor behavior", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "preview",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -799,7 +789,6 @@ describe.concurrent("preview reanchor behavior", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "flat",
@@ -821,7 +810,6 @@ describe.concurrent("preview reanchor behavior", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -840,7 +828,6 @@ describe.concurrent("output operation failures", () => {
     const out = new DiscordOutputStream({
       client: discord.client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -954,7 +941,6 @@ describe.concurrent("output operation failures", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -986,7 +972,6 @@ describe.concurrent("output operation failures", () => {
     const out = new DiscordOutputStream({
       client,
       sessionRef: { platform: "discord", channelId: "chan" },
-      useSmartSplitting: false,
       outputMode: "inline",
       reasoningDisplayMode: "none",
       workingIndicators: ["Working"],
@@ -1009,7 +994,6 @@ describe.concurrent("output operation failures", () => {
       sessionRef: { platform: "discord", channelId: "chan" },
       opts: { requestId: "request" },
       retryClock,
-      useSmartSplitting: false,
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       outputPreviewModeFinalText: "reply-chain",
@@ -1058,7 +1042,6 @@ describe.concurrent("output operation failures", () => {
           return new Promise(() => {});
         },
       },
-      useSmartSplitting: false,
       outputMode: "preview",
       outputPreviewModeFinalStyle: "plain",
       reasoningDisplayMode: "none",

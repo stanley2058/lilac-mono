@@ -26,7 +26,6 @@ describe.concurrent("embed pusher content phase", () => {
       getActionsLines: () => [],
       getMaxLength: () => 4096,
       streamDone,
-      useSmartSplitting: false,
       editMessage: async () => ({ kind: "edited" }),
     }).run();
 
@@ -52,7 +51,6 @@ describe.concurrent("embed pusher content phase", () => {
       getActionsLines: () => [],
       getMaxLength: () => 4096,
       streamDone,
-      useSmartSplitting: false,
       editMessage: async () => {
         resolveDone();
         return { kind: "edited" };
@@ -83,7 +81,6 @@ describe.concurrent("embed pusher content phase", () => {
       getActionsLines: () => [],
       getMaxLength: () => 4096,
       streamDone: streamDone.promise,
-      useSmartSplitting: false,
       editMessage: async () => {
         edits.push(true);
         return { kind: "edited" };
@@ -112,7 +109,6 @@ describe.concurrent("embed pusher content phase", () => {
       getActionsLines: () => [],
       getMaxLength: () => 4096,
       streamDone,
-      useSmartSplitting: false,
       editMessage: async (_message, options) => {
         edits.push(options);
         return { kind: "failed", cause: Object.assign(new Error("unavailable"), { status: 503 }) };

@@ -63,8 +63,9 @@ import {
 } from "@stanley2058/lilac-utils/retry-temporary";
 
 import {
+  CLOSING_TAG_BUFFER,
   DiscordEmbedSyncFailed,
-  getEmbedPusherConstants,
+  STREAMING_INDICATOR,
   createEmbedPusher,
   type EmbedEditOutcome,
   type EmbedPusher,
@@ -832,7 +833,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       client: Client;
       sessionRef: SessionRef;
       opts?: StartOutputOpts;
-      useSmartSplitting: boolean;
       rewriteText?: (text: string) => string;
       markdownTableRender?: MarkdownTableRenderOptions;
       renderTableImages?: typeof renderDiscordTableImages;
@@ -1340,16 +1340,9 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       return;
     }
 
-    const { STREAMING_INDICATOR, CLOSING_TAG_BUFFER } = getEmbedPusherConstants();
-
     const getMaxLength = (isStreaming: boolean) => {
-      const max = 4096;
-      if (!isStreaming) {
-        return max - (this.deps.useSmartSplitting ? CLOSING_TAG_BUFFER : 0);
-      }
-      return (
-        max - STREAMING_INDICATOR.length - (this.deps.useSmartSplitting ? CLOSING_TAG_BUFFER : 0)
-      );
+      const max = 4096 - CLOSING_TAG_BUFFER;
+      return isStreaming ? max - STREAMING_INDICATOR.length : max;
     };
 
     const firstMessageReady = Promise.withResolvers<void>();
@@ -1413,7 +1406,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       getStatsLine: () => this.statsForNerdsLine,
       getMaxLength,
       streamDone: this.done.promise,
-      useSmartSplitting: this.deps.useSmartSplitting,
       editMessage,
       onFailedTick: (error) => {
         this.noteDisplayFailure(error.cause);
@@ -1652,15 +1644,13 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
     const channel = await this.fetchFinalChannel(discordSessionRef.channelId);
     this.fileLimitBytes = discordFileLimitBytes(channel);
-    const { CLOSING_TAG_BUFFER } = getEmbedPusherConstants();
     const fullText = this.getRenderedText("terminal");
     const content = fullText.length > 0 ? fullText : "*<empty_string>*";
 
-    const maxChunkLength = 4096 - (this.deps.useSmartSplitting ? CLOSING_TAG_BUFFER : 0);
+    const maxChunkLength = 4096 - CLOSING_TAG_BUFFER;
     const chunks = chunkMarkdownForEmbeds(content, {
       maxChunkLength,
       maxLastChunkLength: maxChunkLength,
-      useSmartSplitting: this.deps.useSmartSplitting,
       hardMaxChunkLength: 4096,
       completeLastChunk: true,
     });
@@ -1732,9 +1722,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   private async buildFinalPlainChunks(): Promise<DiscordPlainChunk[]> {
-    const { CLOSING_TAG_BUFFER } = getEmbedPusherConstants();
-    const maxChunkLength =
-      DISCORD_CONTENT_MAX_CHARS - (this.deps.useSmartSplitting ? CLOSING_TAG_BUFFER : 0);
+    const maxChunkLength = DISCORD_CONTENT_MAX_CHARS - CLOSING_TAG_BUFFER;
     const selectedFinalTexts =
       this.usesFlatPreviewFinalText() && this.finalTextSegments
         ? this.finalTextSegments.slice(-1)
@@ -1745,7 +1733,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       chunkMarkdownForEmbeds(text, {
         maxChunkLength,
         maxLastChunkLength: maxChunkLength,
-        useSmartSplitting: this.deps.useSmartSplitting,
         hardMaxChunkLength: DISCORD_CONTENT_MAX_CHARS,
         completeLastChunk: true,
       });
@@ -2140,7 +2127,6 @@ export async function sendDiscordStyledMessage(params: {
   sessionRef: SessionRef;
   content: ContentOpts;
   opts?: StartOutputOpts;
-  useSmartSplitting: boolean;
   rewriteText?: (text: string) => string;
   markdownTableRender?: MarkdownTableRenderOptions;
   markdownMathRender?: DiscordMarkdownMathRenderOptions;
@@ -2151,7 +2137,6 @@ export async function sendDiscordStyledMessage(params: {
     client: params.client,
     sessionRef: params.sessionRef,
     opts: params.opts,
-    useSmartSplitting: params.useSmartSplitting,
     rewriteText: params.rewriteText,
     markdownTableRender: params.markdownTableRender,
     markdownMathRender: params.markdownMathRender,

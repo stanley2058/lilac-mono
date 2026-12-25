@@ -35,7 +35,6 @@ function delayedOutput(
     client: discord.client,
     sessionRef: { platform: "discord", channelId: "chan" },
     opts: { requestStartedAtMs: Date.now() },
-    useSmartSplitting: false,
     outputMode: "preview",
     outputPreviewModeFinalStyle: "plain",
     outputPreviewModeFinalText: "flat",
