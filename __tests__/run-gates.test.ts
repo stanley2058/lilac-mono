@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import path from "node:path";
+import manifest from "../package.json";
 import {
   buildGates,
   discoverWorkspaces,
@@ -19,6 +21,20 @@ describe("check gates", () => {
       expect(ids).toContain(`typecheck ${dir}`);
       expect(ids).toContain(`test ${dir}`);
     }
+  });
+
+  test("a root test script runs every test file outside the workspaces", async () => {
+    const tracked = await Bun.$`git ls-files ${"*.test.ts"}`
+      .cwd(path.resolve(import.meta.dir, ".."))
+      .text();
+    const { scripts } = manifest;
+    const commands = `${scripts["test:root"]} ${scripts["test:architecture"]}`;
+    const missed = tracked
+      .trim()
+      .split("\n")
+      .filter((file) => !/^(?:apps|packages)\//u.test(file))
+      .filter((file) => !commands.includes(`./${path.dirname(file)}`));
+    expect(missed).toEqual([]);
   });
 
   test("a CI shard applies only to the Core tests", () => {
