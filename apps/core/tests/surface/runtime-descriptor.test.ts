@@ -2,13 +2,7 @@ import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { describe, expect, expectTypeOf, it, spyOn } from "bun:test";
 import { Panic, Result } from "better-result";
 
-import type {
-  StartOutputOpts,
-  SurfaceAdapter,
-  SurfaceOperationResult,
-  SurfaceOutputStream,
-  SurfaceSendPreparationInput,
-} from "@stanley2058/lilac-surface-contracts/adapter";
+import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   SurfaceInvalidInput,
   SurfaceMessageNotFound,
@@ -47,120 +41,25 @@ import {
   type WorkflowProgressSendFailure,
 } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type {
-  ContentOpts,
   DiscordSessionRef,
   GithubSessionRef,
-  LimitOpts,
   MsgRef,
-  SendOpts,
-  SessionRef,
   SurfacePlatform,
-  SurfaceMessage,
   SurfaceSelf,
-  SurfaceSession,
 } from "@stanley2058/lilac-surface-contracts/types";
+import { SurfaceAdapterStub } from "../../../../packages/surface-contracts/tests/helpers/surface-adapter-stub";
 
-class TestAdapter implements SurfaceAdapter {
+class TestAdapter extends SurfaceAdapterStub {
   constructor(
     private readonly selfPlatform: SurfacePlatform,
     private readonly selfFailure?: Error,
-  ) {}
+  ) {
+    super();
+  }
 
-  async connect(): Promise<void> {}
-
-  async disconnect(): Promise<void> {}
-
-  async getSelf(): Promise<SurfaceSelf> {
+  override async getSelf(): Promise<SurfaceSelf> {
     if (this.selfFailure) throw this.selfFailure;
     return { platform: this.selfPlatform, userId: "bot", userName: "bot" };
-  }
-
-  async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
-    return Result.ok([]);
-  }
-
-  async listSessionParticipants() {
-    return Result.ok({ source: "guild_members" as const, participants: [] });
-  }
-
-  async startOutput(_sessionRef: SessionRef, _opts?: StartOutputOpts) {
-    return Result.ok({
-      push: async () => Result.ok("visible" as const),
-      finish: async () =>
-        Result.ok({
-          created: [{ platform: "discord", channelId: "channel", messageId: "message" }],
-          last: { platform: "discord", channelId: "channel", messageId: "message" },
-        }),
-      abort: async () => Result.ok(undefined),
-    } satisfies SurfaceOutputStream);
-  }
-
-  async startTyping() {
-    return Result.ok({ stop: async () => Result.ok(undefined) });
-  }
-
-  async prepareSendMsg(
-    _sessionRef: SessionRef,
-    _input: SurfaceSendPreparationInput,
-    _opts?: SendOpts,
-  ) {
-    return Result.ok(undefined);
-  }
-
-  async sendMsg(
-    sessionRef: SessionRef,
-    _content: ContentOpts,
-    _opts?: SendOpts,
-  ): Promise<SurfaceOperationResult<MsgRef>> {
-    return Result.ok(
-      (sessionRef.platform === "discord"
-        ? { platform: "discord", channelId: sessionRef.channelId, messageId: "message" }
-        : { platform: "github", channelId: sessionRef.channelId, messageId: "message" }) as MsgRef,
-    );
-  }
-
-  async readMsg(_msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
-    return Result.ok(null);
-  }
-
-  async listMsg(_sessionRef: SessionRef, _opts?: LimitOpts) {
-    return Result.ok([]);
-  }
-
-  async editMsg(_msgRef: MsgRef, _content: ContentOpts): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-
-  async deleteMsg(_msgRef: MsgRef): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-
-  async getReplyContext(_msgRef: MsgRef, _opts?: LimitOpts) {
-    return Result.ok([]);
-  }
-
-  async planReplyChain(msgRef: MsgRef) {
-    return Result.ok([msgRef]);
-  }
-
-  async planMergeBlockEndingAt(msgRef: MsgRef) {
-    return Result.ok([msgRef]);
-  }
-
-  async addReaction(_msgRef: MsgRef, _reaction: string) {
-    return Result.ok(undefined);
-  }
-
-  async removeReaction(_msgRef: MsgRef, _reaction: string) {
-    return Result.ok(undefined);
-  }
-
-  async listReactions(_msgRef: MsgRef) {
-    return Result.ok([]);
-  }
-
-  async listReactionDetails(_msgRef: MsgRef) {
-    return Result.ok([]);
   }
 }
 

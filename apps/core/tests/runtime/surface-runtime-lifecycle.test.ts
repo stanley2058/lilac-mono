@@ -1,6 +1,5 @@
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { describe, expect, it } from "bun:test";
-import { Result } from "better-result";
 
 import { scheduleCoreBlobStoreClose } from "../../src/runtime/create-core-runtime";
 import {
@@ -18,12 +17,7 @@ import {
   type SurfaceRelayHandles,
   type SurfaceRequestIngressHandles,
 } from "../../src/runtime/surface-runtime-lifecycle";
-import type {
-  StartOutputOpts,
-  SurfaceAdapter,
-  SurfaceOutputStream,
-  SurfaceSendPreparationInput,
-} from "@stanley2058/lilac-surface-contracts/adapter";
+import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   createDiscordRelayPolicy,
   createDiscordSurfaceRuntimeDescriptor,
@@ -37,114 +31,30 @@ import {
   SurfaceRuntimeRegistry,
   type SurfaceRelayHandle,
 } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
-import type {
-  ContentOpts,
-  LimitOpts,
-  MsgRef,
-  SendOpts,
-  SessionRef,
-  SurfacePlatform,
-  SurfaceSelf,
-} from "@stanley2058/lilac-surface-contracts/types";
+import type { SurfacePlatform, SurfaceSelf } from "@stanley2058/lilac-surface-contracts/types";
+import { SurfaceAdapterStub } from "../../../../packages/surface-contracts/tests/helpers/surface-adapter-stub";
 
-class TestAdapter implements SurfaceAdapter {
+class TestAdapter extends SurfaceAdapterStub {
   constructor(
     private readonly platform: SurfacePlatform,
     private readonly calls: string[],
     private readonly connectFailure?: Error,
-  ) {}
+  ) {
+    super();
+  }
 
-  async connect(): Promise<void> {
+  override async connect(): Promise<void> {
     this.calls.push(`${this.platform}-connect`);
     if (this.connectFailure) throw this.connectFailure;
   }
 
-  async disconnect(): Promise<void> {
+  override async disconnect(): Promise<void> {
     this.calls.push(`${this.platform}-disconnected`);
   }
 
-  async getSelf(): Promise<SurfaceSelf> {
+  override async getSelf(): Promise<SurfaceSelf> {
     this.calls.push(`${this.platform}-validate`);
     return { platform: this.platform, userId: "bot", userName: "bot" };
-  }
-
-  async listSessions() {
-    return Result.ok([]);
-  }
-  async listSessionParticipants() {
-    return Result.ok({ source: "guild_members" as const, participants: [] });
-  }
-
-  async startOutput(_sessionRef: SessionRef, _opts?: StartOutputOpts) {
-    return Result.ok({
-      push: async () => Result.ok("visible" as const),
-      finish: async () =>
-        Result.ok({
-          created: [{ platform: "discord", channelId: "channel", messageId: "message" }],
-          last: { platform: "discord", channelId: "channel", messageId: "message" },
-        }),
-      abort: async () => Result.ok(undefined),
-    } satisfies SurfaceOutputStream);
-  }
-  async startTyping() {
-    return Result.ok({ stop: async () => Result.ok(undefined) });
-  }
-
-  async prepareSendMsg(
-    _sessionRef: SessionRef,
-    _input: SurfaceSendPreparationInput,
-    _opts?: SendOpts,
-  ) {
-    return Result.ok(undefined);
-  }
-
-  async sendMsg(sessionRef: SessionRef, _content: ContentOpts, _opts?: SendOpts) {
-    return Result.ok({
-      platform: "discord" as const,
-      channelId: sessionRef.channelId,
-      messageId: "message",
-    });
-  }
-
-  async readMsg(_msgRef: MsgRef) {
-    return Result.ok(null);
-  }
-
-  async listMsg(_sessionRef: SessionRef, _opts?: LimitOpts) {
-    return Result.ok([]);
-  }
-
-  async editMsg(_msgRef: MsgRef, _content: ContentOpts) {
-    return Result.ok(undefined);
-  }
-
-  async deleteMsg(_msgRef: MsgRef) {
-    return Result.ok(undefined);
-  }
-
-  async getReplyContext(_msgRef: MsgRef, _opts?: LimitOpts) {
-    return Result.ok([]);
-  }
-  async planReplyChain(msgRef: MsgRef) {
-    return Result.ok([msgRef]);
-  }
-  async planMergeBlockEndingAt(msgRef: MsgRef) {
-    return Result.ok([msgRef]);
-  }
-
-  async addReaction(_msgRef: MsgRef, _reaction: string) {
-    return Result.ok(undefined);
-  }
-
-  async removeReaction(_msgRef: MsgRef, _reaction: string) {
-    return Result.ok(undefined);
-  }
-
-  async listReactions(_msgRef: MsgRef) {
-    return Result.ok([]);
-  }
-  async listReactionDetails(_msgRef: MsgRef) {
-    return Result.ok([]);
   }
 }
 

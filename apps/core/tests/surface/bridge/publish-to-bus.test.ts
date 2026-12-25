@@ -14,23 +14,10 @@ import {
 import type {
   AdapterSubscription,
   AdapterEventHandler,
-  SurfaceOperationResult,
-  SurfaceOutputStream,
-  TypingIndicatorSubscription,
+  SurfaceAdapterEventSource,
 } from "@stanley2058/lilac-surface-contracts/adapter";
 import { bridgeAdapterToBus } from "../../../src/surface/bridge/publish-to-bus";
 import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
-import type {
-  ContentOpts,
-  LimitOpts,
-  MsgRef,
-  SendOpts,
-  SessionRef,
-  SurfaceMessage,
-  SurfaceSelf,
-  SurfaceSession,
-} from "@stanley2058/lilac-surface-contracts/types";
-import { SurfaceAdapterTestBase } from "../../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
 import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import {
@@ -104,7 +91,7 @@ function createInMemoryRawBus(): RawBus & TestRawSubscriptionHost {
   };
 }
 
-class FakeAdapter extends SurfaceAdapterTestBase {
+class FakeAdapter implements SurfaceAdapterEventSource {
   private readonly handlers = new Set<AdapterEventHandler>();
 
   emit(evt: AdapterEvent) {
@@ -117,68 +104,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     await Promise.all([...this.handlers].map((handler) => handler(evt)));
   }
 
-  async connect(): Promise<void> {}
-
-  async disconnect(): Promise<void> {}
-
-  async getSelf(): Promise<SurfaceSelf> {
-    return { platform: "discord", userId: "bot", userName: "lilac" };
-  }
-
-  async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
-    return Result.ok([]);
-  }
-
-  async startOutput(_sessionRef: SessionRef): Promise<SurfaceOperationResult<SurfaceOutputStream>> {
-    throw new Error("unused");
-  }
-
-  async sendMsg(
-    _sessionRef: SessionRef,
-    _content: ContentOpts,
-    _opts?: SendOpts,
-  ): Promise<SurfaceOperationResult<MsgRef>> {
-    throw new Error("unused");
-  }
-
-  async readMsg(_msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
-    return Result.ok(null);
-  }
-
-  async listMsg(
-    _sessionRef: SessionRef,
-    _opts?: LimitOpts,
-  ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-    return Result.ok([]);
-  }
-
-  async editMsg(_msgRef: MsgRef, _content: ContentOpts): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-
-  async deleteMsg(_msgRef: MsgRef): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-
-  async getReplyContext(
-    _msgRef: MsgRef,
-    _opts?: LimitOpts,
-  ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
-    return Result.ok([]);
-  }
-
-  async addReaction(_msgRef: MsgRef, _reaction: string): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-
-  async removeReaction(_msgRef: MsgRef, _reaction: string): Promise<SurfaceOperationResult<void>> {
-    return Result.ok(undefined);
-  }
-
-  async listReactions(_msgRef: MsgRef): Promise<SurfaceOperationResult<string[]>> {
-    return Result.ok([]);
-  }
-
   async subscribe(handler: AdapterEventHandler): Promise<AdapterSubscription> {
     this.handlers.add(handler);
     return {
@@ -186,12 +111,6 @@ class FakeAdapter extends SurfaceAdapterTestBase {
         this.handlers.delete(handler);
       },
     };
-  }
-
-  override async startTyping(
-    _sessionRef: SessionRef,
-  ): Promise<SurfaceOperationResult<TypingIndicatorSubscription>> {
-    return Result.ok({ stop: async () => Result.ok(undefined) });
   }
 }
 

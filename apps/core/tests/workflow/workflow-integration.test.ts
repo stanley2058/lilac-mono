@@ -32,7 +32,6 @@ import {
 } from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import type {
   ContentOpts,
-  LimitOpts,
   MsgRef,
   SendOpts,
   SessionRef,
@@ -46,7 +45,7 @@ import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workfl
 import { startWorkflowActionResolver } from "@stanley2058/lilac-workflow/workflow-action-resolver";
 import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
 import { WorkflowProgressProjector } from "@stanley2058/lilac-workflow/workflow-progress-projector";
-import { SurfaceAdapterTestBase } from "../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
+import { SurfaceAdapterStub } from "../../../../packages/surface-contracts/tests/helpers/surface-adapter-stub";
 import { createRequestMessageCache } from "../../src/tool-server/request-message-cache";
 import { joinAgentRunRecoveryHeads } from "../../src/runtime/agent-run-recovery";
 import { resolveRequestCapabilityIdentity } from "../../src/runtime/create-core-runtime";
@@ -167,30 +166,12 @@ class WorkflowReceiptTrackingStore extends DurableWorkflowStore {
     return recorded;
   }
 }
-class WorkflowCardAdapter extends SurfaceAdapterTestBase {
+class WorkflowCardAdapter extends SurfaceAdapterStub {
   readonly contents: ContentOpts[] = [];
   readonly messages = new Map<string, SurfaceMessage>();
   sends = 0;
   edits = 0;
-  async connect() {}
-  async disconnect() {}
-  async getSelf() {
-    return { platform: "discord" as const, userId: "bot", userName: "bot" };
-  }
-  async listSessions() {
-    return Result.ok([]);
-  }
-  async startOutput() {
-    return Result.ok({
-      push: async () => Result.ok("visible" as const),
-      finish: async () => {
-        const ref = { platform: "discord" as const, channelId: "unused", messageId: "unused" };
-        return Result.ok({ created: [ref], last: ref });
-      },
-      abort: async () => Result.ok(undefined),
-    });
-  }
-  async sendMsg(session: SessionRef, content: ContentOpts, _opts?: SendOpts) {
+  override async sendMsg(session: SessionRef, content: ContentOpts, _opts?: SendOpts) {
     this.sends += 1;
     this.contents.push(content);
     const ref = {
@@ -207,34 +188,16 @@ class WorkflowCardAdapter extends SurfaceAdapterTestBase {
     });
     return Result.ok(ref);
   }
-  async readMsg(ref: MsgRef) {
+  override async readMsg(ref: MsgRef) {
     return Result.ok(this.messages.get(ref.messageId) ?? null);
   }
-  async listMsg(_session: SessionRef, _opts?: LimitOpts) {
-    return Result.ok([...this.messages.values()]);
-  }
-  async editMsg(ref: MsgRef, content: ContentOpts) {
+  override async editMsg(ref: MsgRef, content: ContentOpts) {
     const current = this.messages.get(ref.messageId);
     if (!current) return Result.ok(undefined);
     this.edits += 1;
     this.contents.push(content);
     this.messages.set(ref.messageId, { ...current, text: content.text ?? "" });
     return Result.ok(undefined);
-  }
-  async deleteMsg() {
-    return Result.ok(undefined);
-  }
-  async getReplyContext() {
-    return Result.ok([]);
-  }
-  async addReaction() {
-    return Result.ok(undefined);
-  }
-  async removeReaction() {
-    return Result.ok(undefined);
-  }
-  async listReactions() {
-    return Result.ok([]);
   }
 }
 function source(): string {

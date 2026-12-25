@@ -49,13 +49,12 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type {
   ContentOpts,
-  LimitOpts,
   MsgRef,
   SendOpts,
   SessionRef,
   SurfaceMessage,
 } from "@stanley2058/lilac-surface-contracts/types";
-import { SurfaceAdapterTestBase } from "../../../../packages/surface-contracts/tests/helpers/surface-adapter-test-base";
+import { SurfaceAdapterStub } from "../../../../packages/surface-contracts/tests/helpers/surface-adapter-stub";
 import {
   DurableWorkflowSqliteDriverFailure,
   DurableWorkflowStore,
@@ -153,7 +152,7 @@ class CapturingRawBus implements RawBus {
   }
   async close() {}
 }
-class ProjectionAdapter extends SurfaceAdapterTestBase {
+class ProjectionAdapter extends SurfaceAdapterStub {
   readonly contents: ContentOpts[] = [];
   readonly messages = new Map<string, SurfaceMessage>();
   sends = 0;
@@ -168,29 +167,7 @@ class ProjectionAdapter extends SurfaceAdapterTestBase {
   constructor(readonly platform: "discord" | "github" = "discord") {
     super();
   }
-  async connect() {}
-  async disconnect() {}
-  async getSelf() {
-    return { platform: this.platform, userId: "bot", userName: "bot" };
-  }
-  async listSessions() {
-    return Result.ok([]);
-  }
-  async startOutput() {
-    return Result.ok({
-      push: async () => Result.ok("visible" as const),
-      finish: async () => {
-        const ref: MsgRef = {
-          platform: this.platform,
-          channelId: "unused",
-          messageId: "unused",
-        };
-        return Result.ok({ created: [ref], last: ref });
-      },
-      abort: async () => Result.ok(undefined),
-    });
-  }
-  async sendMsg(session: SessionRef, content: ContentOpts, _opts?: SendOpts) {
+  override async sendMsg(session: SessionRef, content: ContentOpts, _opts?: SendOpts) {
     if (this.failNextSend) {
       this.failNextSend = false;
       return Result.err(
@@ -239,7 +216,7 @@ class ProjectionAdapter extends SurfaceAdapterTestBase {
     });
     return Result.ok(ref);
   }
-  async readMsg(ref: MsgRef) {
+  override async readMsg(ref: MsgRef) {
     this.reads += 1;
     if (this.failNextRead) {
       this.failNextRead = false;
@@ -253,10 +230,7 @@ class ProjectionAdapter extends SurfaceAdapterTestBase {
     }
     return Result.ok(this.messages.get(ref.messageId) ?? null);
   }
-  async listMsg(_session: SessionRef, _opts?: LimitOpts) {
-    return Result.ok([...this.messages.values()]);
-  }
-  async editMsg(ref: MsgRef, content: ContentOpts) {
+  override async editMsg(ref: MsgRef, content: ContentOpts) {
     if (this.editOperationFailure) return Result.err(this.editOperationFailure);
     if (this.failNextEditNotFound) {
       this.failNextEditNotFound = false;
@@ -282,22 +256,6 @@ class ProjectionAdapter extends SurfaceAdapterTestBase {
     this.contents.push(content);
     this.messages.set(ref.messageId, { ...current, text: content.text ?? "" });
     return Result.ok(undefined);
-  }
-  async deleteMsg(ref: MsgRef) {
-    this.messages.delete(ref.messageId);
-    return Result.ok(undefined);
-  }
-  async getReplyContext() {
-    return Result.ok([]);
-  }
-  async addReaction() {
-    return Result.ok(undefined);
-  }
-  async removeReaction() {
-    return Result.ok(undefined);
-  }
-  async listReactions() {
-    return Result.ok([]);
   }
 }
 class BlockingProjectionAdapter extends ProjectionAdapter {
