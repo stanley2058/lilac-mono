@@ -1326,9 +1326,9 @@ describe("storage errors at intake", () => {
         attempts.set(requestDeliveryId, attempt);
         const record = accepted.get(requestDeliveryId);
         if (!record || failures(requestDeliveryId, attempt)) {
-          return Result.ok({ disposition: "park", error: new Error("database is locked") });
+          return { disposition: "park", error: new Error("database is locked") };
         }
-        return Result.ok({ disposition: "accepted", record: acceptedRunnerDelivery(record) });
+        return { disposition: "accepted", record: acceptedRunnerDelivery(record) };
       },
       terminalize: async ({ outcome }: { outcome: unknown }) => {
         outcomes.push(outcome);

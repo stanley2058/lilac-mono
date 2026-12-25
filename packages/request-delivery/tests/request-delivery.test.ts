@@ -185,7 +185,7 @@ describe("durable request delivery", () => {
             ? transcripts.readCoreOwnedBlob(id).map((blob) => blob !== null)
             : Result.err(new Error("Ownership lookup unavailable")),
       });
-      const accepted = value(await delivery.handleDelivery(id));
+      const accepted = await delivery.handleDelivery(id);
       if (accepted.disposition !== "accepted") throw new Error("Expected admission");
       value(
         transcripts.saveRequestTranscript({
@@ -249,8 +249,8 @@ describe("durable request delivery", () => {
       );
       const pending = delivery.handleDelivery(id);
       expect(events.at(-1)).toBe(`start:${id}`);
-      expect(value(await pending).disposition).toBe("accepted");
-      value(await delivery.handleDelivery(id));
+      expect((await pending).disposition).toBe("accepted");
+      await delivery.handleDelivery(id);
     }
     events.length = 0;
     const recovered = coordinator({ store, blobStore: blobs, activity });
@@ -266,7 +266,7 @@ describe("durable request delivery", () => {
       value(await recovered.terminalize({ requestDeliveryId: id, outcome: { kind } }));
       expect(events.at(-1)).toBe(`settle:${id}`);
       const count = events.length;
-      value(await recovered.handleDelivery(id));
+      await recovered.handleDelivery(id);
       expect(events).toHaveLength(count);
     }
     store.close();
@@ -313,13 +313,13 @@ describe("durable request delivery", () => {
         },
       },
     });
-    expect(value(await parked.handleDelivery(id)).disposition).toBe("park");
+    expect((await parked.handleDelivery(id)).disposition).toBe("park");
     expect(active.size).toBe(0);
     const delivery = coordinator({ store, blobStore: blobs, activity });
-    expect(value(await delivery.handleDelivery(id)).disposition).toBe("accepted");
+    expect((await delivery.handleDelivery(id)).disposition).toBe("accepted");
     expect(active.has(id)).toBe(true);
     active.clear();
-    value(await delivery.handleDelivery(id));
+    await delivery.handleDelivery(id);
     expect(active.size).toBe(0);
     const recoveryError = new Error("Recovery unavailable");
     const summary = value(
@@ -344,7 +344,7 @@ describe("durable request delivery", () => {
         }),
       ),
     );
-    expect(value(await delivery.handleDelivery(id)).disposition).toBe("park");
+    expect((await delivery.handleDelivery(id)).disposition).toBe("park");
     expect(active.has(id)).toBe(true);
     load.mockRestore();
     store.close();
@@ -547,7 +547,7 @@ describe("durable request delivery", () => {
       });
     }
     for (const command of deliveries) {
-      expect(value(await delivery.handleDelivery(command.requestDeliveryId)).disposition).toBe(
+      expect((await delivery.handleDelivery(command.requestDeliveryId)).disposition).toBe(
         "accepted",
       );
     }
@@ -723,7 +723,7 @@ describe("durable request delivery", () => {
             ...publicationClaimMethods(),
             publish: async () => {
               publications += 1;
-              expect(value(await delivery.handleDelivery(requestDeliveryId)).disposition).toBe(
+              expect((await delivery.handleDelivery(requestDeliveryId)).disposition).toBe(
                 "accepted",
               );
               value(delivery.observeTransportCommit(requestDeliveryId, streamId));
@@ -765,7 +765,7 @@ describe("durable request delivery", () => {
       });
       expect(publications).toBe(1);
       expect(confirmations).toEqual([{ requestDeliveryId, streamId }]);
-      expect(value(await delivery.handleDelivery(requestDeliveryId))).toMatchObject({
+      expect(await delivery.handleDelivery(requestDeliveryId)).toMatchObject({
         disposition: "commit",
         reason: terminalBeforeReceipt ? "already-terminal" : "already-accepted",
       });
@@ -862,7 +862,7 @@ describe("durable request delivery", () => {
       }),
     );
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
-    expect(value(await delivery.handleDelivery(requestDeliveryId)).disposition).toBe("accepted");
+    expect((await delivery.handleDelivery(requestDeliveryId)).disposition).toBe("accepted");
     let publications = 0;
     const retried = await delivery.prepareAndPublish(
       {
@@ -982,7 +982,7 @@ describe("durable request delivery", () => {
       blobStore: countingBlobs,
       now: () => 2,
     });
-    const accepted = value(await delivery.handleDelivery(requestDeliveryId));
+    const accepted = await delivery.handleDelivery(requestDeliveryId);
     expect(accepted.disposition).toBe("accepted");
     if (accepted.disposition === "accepted") {
       expect(accepted.record.inputReferences).toEqual([reference]);
@@ -998,7 +998,7 @@ describe("durable request delivery", () => {
       ]);
     }
 
-    const redelivery = value(await delivery.handleDelivery(requestDeliveryId));
+    const redelivery = await delivery.handleDelivery(requestDeliveryId);
     expect(redelivery).toMatchObject({
       disposition: "commit",
       reason: "already-accepted",
@@ -1067,7 +1067,7 @@ describe("durable request delivery", () => {
       now: () => 2,
     });
 
-    expect(value(await delivery.handleDelivery(requestDeliveryId))).toEqual({
+    expect(await delivery.handleDelivery(requestDeliveryId)).toEqual({
       disposition: "commit",
       reason: "terminalized",
     });
@@ -1135,7 +1135,7 @@ describe("durable request delivery", () => {
         error: (message, context) => errors.push({ message, context }),
       },
     });
-    const outcome = value(await delivery.handleDelivery(requestDeliveryId));
+    const outcome = await delivery.handleDelivery(requestDeliveryId);
     expect(outcome).toEqual({ disposition: "commit", reason: "terminalized" });
     expect(observedTimeout).toBe(60_000);
     const terminal = value(store.load(requestDeliveryId));
@@ -1205,7 +1205,7 @@ describe("durable request delivery", () => {
       },
     });
 
-    expect(value(await delivery.handleDelivery(requestDeliveryId))).toEqual({
+    expect(await delivery.handleDelivery(requestDeliveryId)).toEqual({
       disposition: "commit",
       reason: "terminalized",
     });
@@ -1248,7 +1248,7 @@ describe("durable request delivery", () => {
       }),
     );
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
-    value(await delivery.handleDelivery(requestDeliveryId));
+    await delivery.handleDelivery(requestDeliveryId);
     value(
       await delivery.terminalize({
         requestDeliveryId,
@@ -1296,7 +1296,7 @@ describe("durable request delivery", () => {
     expect(value(store.hasReceipt(requestDeliveryId))).toBe(true);
 
     const delivery = coordinator({ store, blobStore: blobs, now: () => 3 });
-    value(await delivery.handleDelivery(requestDeliveryId));
+    await delivery.handleDelivery(requestDeliveryId);
     value(
       await delivery.terminalize({
         requestDeliveryId,
@@ -1340,11 +1340,7 @@ describe("durable request delivery", () => {
         createdAt: 1,
       }),
     );
-    value(
-      await coordinator({ store, blobStore: blobs, now: () => 2 }).handleDelivery(
-        requestDeliveryId,
-      ),
-    );
+    await coordinator({ store, blobStore: blobs, now: () => 2 }).handleDelivery(requestDeliveryId);
     expect(value(store.hasReceipt(requestDeliveryId))).toBe(true);
     store.close();
     await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
@@ -1367,7 +1363,7 @@ describe("durable request delivery", () => {
       }),
     );
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
-    value(await delivery.handleDelivery(requestDeliveryId));
+    await delivery.handleDelivery(requestDeliveryId);
     value(
       await delivery.terminalize({
         requestDeliveryId,
@@ -1481,7 +1477,7 @@ describe("durable request delivery", () => {
           createdAt: 1,
         }),
       );
-      value(await delivery.handleDelivery(requestDeliveryId));
+      await delivery.handleDelivery(requestDeliveryId);
     }
     const resumed: string[] = [];
     const acceptedSummary = value(
@@ -1520,7 +1516,7 @@ describe("durable request delivery", () => {
           createdAt: 1,
         }),
       );
-      value(await delivery.handleDelivery(requestDeliveryId));
+      await delivery.handleDelivery(requestDeliveryId);
     }
     const corrupt = new Database(dbPath);
     corrupt.run(
@@ -1586,7 +1582,7 @@ describe("durable request delivery", () => {
       );
       expect(value(store.state(requestDeliveryId))).toEqual({ state: "prepared" });
       expect(value(store.listUnfinishedRequestIds())).toEqual([requestId]);
-      value(await delivery.handleDelivery(requestDeliveryId));
+      await delivery.handleDelivery(requestDeliveryId);
       database.run("UPDATE request_delivery_records SET accepted_work_json = '{'");
       expect(value(store.state(requestDeliveryId))).toEqual({ state: "accepted" });
       expect(value(store.listUnfinishedRequestIds())).toEqual([requestId]);
@@ -1655,7 +1651,7 @@ describe("durable request delivery", () => {
     prepared.sort();
     const ended = [await prepare("ended-0", true), await prepare("ended-1", true)];
     for (const requestDeliveryId of ended) {
-      value(await delivery.handleDelivery(requestDeliveryId));
+      await delivery.handleDelivery(requestDeliveryId);
       value(
         store.terminalize({
           requestDeliveryId,
@@ -1720,7 +1716,7 @@ describe("durable request delivery", () => {
       }),
     );
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
-    const accepted = value(await delivery.handleDelivery(requestDeliveryId));
+    const accepted = await delivery.handleDelivery(requestDeliveryId);
     if (accepted.disposition !== "accepted") throw new Error("expected accepted work");
     const outputUpload = await resultValue(
       blobs.startUpload({
@@ -1805,7 +1801,7 @@ describe("durable request delivery", () => {
       }),
     );
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
-    value(await delivery.handleDelivery(requestDeliveryId));
+    await delivery.handleDelivery(requestDeliveryId);
 
     const outputUpload = await resultValue(
       blobs.startUpload({
@@ -1865,7 +1861,7 @@ describe("durable request delivery", () => {
       }),
     );
     const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
-    value(await delivery.handleDelivery(requestDeliveryId));
+    await delivery.handleDelivery(requestDeliveryId);
     let resumes = 0;
 
     const recovered = value(

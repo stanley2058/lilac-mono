@@ -1861,18 +1861,8 @@ export async function startBusAgentRunner(params: {
       | { readonly disposition: "owned-commit" }
       | { readonly disposition: "park"; readonly error: Error };
     const acceptedDecision = acceptedDelivery?.match<DurableAdmissionDecision>({
-      ok: (delivery) =>
-        delivery.match<DurableAdmissionDecision>({
-          ok: (outcome) => {
-            if (outcome.disposition === "accepted") return outcome;
-            if (outcome.disposition === "commit") return { disposition: "owned-commit" };
-            return outcome;
-          },
-          err: (error) => ({
-            disposition: "park",
-            error: captureError(error, "Durable request delivery handler failed").cause,
-          }),
-        }),
+      ok: (outcome) =>
+        outcome.disposition === "commit" ? { disposition: "owned-commit" } : outcome,
       err: (error) => ({ disposition: "park", error }),
     });
     if (acceptedDecision?.disposition === "owned-commit") return Result.ok(undefined);

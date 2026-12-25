@@ -105,9 +105,7 @@ describe("retained state across supported upgrades", () => {
             { headers },
           ),
         );
-        const admission = requireBusOk(
-          await f.coordinator.handleDelivery(identity.requestDeliveryId),
-        );
+        const admission = await f.coordinator.handleDelivery(identity.requestDeliveryId);
         expect(admission.disposition).toBe("accepted");
         const beforeUpgrade = requireBusOk(f.store.load(identity.requestDeliveryId));
         expect(beforeUpgrade.state).toBe("accepted");

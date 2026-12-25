@@ -49,7 +49,7 @@ function recordingDelivery(
     handleDelivery: async (requestDeliveryId: string) => {
       if (!accepted) throw new Error("handleDelivery is not used here");
       const record = accepted.get(requestDeliveryId);
-      return Result.ok({ disposition: "accepted", record, source: "new" });
+      return { disposition: "accepted", record, source: "new" };
     },
     replaceAcceptedWork: () => {
       throw new Error("replaceAcceptedWork is not used here");

@@ -348,7 +348,7 @@ describe("durable accepted runner recovery", () => {
       }
     },
   );
-  it.each(["handler-throw", "result-error", "already-accepted"] as const)(
+  it.each(["handler-throw", "already-accepted"] as const)(
     "does not start provider work for durable admission outcome %s",
     async (failureKind) => {
       const rawBus = createInMemoryRawBus();
@@ -361,13 +361,7 @@ describe("durable accepted runner recovery", () => {
           if (failureKind === "handler-throw") {
             throw new Error("injected delivery handler rejection");
           }
-          if (failureKind === "result-error") {
-            return Result.err(new Error("injected delivery handler failure"));
-          }
-          return Result.ok({
-            disposition: "commit" as const,
-            reason: "already-accepted" as const,
-          });
+          return { disposition: "commit" as const, reason: "already-accepted" as const };
         },
         replaceAcceptedWork: () => {
           throw new Error("unowned work must not be replaced");
@@ -1500,7 +1494,7 @@ describe("durable accepted runner recovery", () => {
         transcriptStore: store,
         agentRunJournal: journal,
         requestDelivery: {
-          handleDelivery: async () => Result.ok({ disposition: "accepted", record: accepted }),
+          handleDelivery: async () => ({ disposition: "accepted", record: accepted }),
           terminalize: async () => Result.ok(undefined),
         } as unknown as BusAgentRunnerRequestDelivery,
         issueControlCapability: () => ({ capability: "test", principal: null }),

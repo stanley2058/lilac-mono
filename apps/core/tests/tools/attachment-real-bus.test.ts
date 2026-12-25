@@ -87,9 +87,9 @@ describe("attachment tool through the production Redis bus", () => {
           },
         ),
       );
-      expect(
-        requireBusOk(await fixture.coordinator.handleDelivery(requestDeliveryId)).disposition,
-      ).toBe("accepted");
+      expect((await fixture.coordinator.handleDelivery(requestDeliveryId)).disposition).toBe(
+        "accepted",
+      );
       const tool = new Attachment({
         bus: fixture.bus,
         blobStore: fixture.blobs,

@@ -306,16 +306,11 @@ export function createOverflowReferenceNormalizer(
         output.type === "error-json"
           ? { ...output, type: "error-text", value: UNSERIALIZABLE_JSON_OUTPUT }
           : { ...output, type: "text", value: UNSERIALIZABLE_JSON_OUTPUT };
-      const serializedOutcome = serialized.match<
-        { readonly ok: true; readonly value: string | undefined } | { readonly ok: false }
-      >({
-        err: () => ({ ok: false }),
-        ok: (value) => ({ ok: true, value }),
-      });
-      if (!serializedOutcome.ok || serializedOutcome.value === undefined) return unserializable();
+      if (serialized.isErr()) return unserializable();
+      if (serialized.value === undefined) return unserializable();
       if (!spillOutput) return output;
       const value = await spillPreparedText(
-        prepareCapturedText(serializedOutcome.value),
+        prepareCapturedText(serialized.value),
         context,
         true,
         config,

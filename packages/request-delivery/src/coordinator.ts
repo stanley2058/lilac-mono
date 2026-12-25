@@ -6,11 +6,7 @@ import type {
 } from "@stanley2058/lilac-blob-storage";
 import { Result, type Result as ResultType } from "better-result";
 
-import {
-  SqliteRequestDeliveryStore,
-  type AcceptedRecoveryRow,
-  type PreparedRecoveryRow,
-} from "./sqlite-store";
+import { SqliteRequestDeliveryStore } from "./sqlite-store";
 import {
   REQUEST_DELIVERY_RECEIPT_RETENTION_MS,
   REQUEST_DELIVERY_RESOLVE_TIMEOUT_MS,
@@ -134,52 +130,37 @@ export class RequestDeliveryCoordinator<
     publisher: RequestDeliveryPublisher<TEnvelope>,
   ): Promise<ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>> {
     const prepared = this.#store.prepare({ ...input, createdAt: this.#now() });
-    return prepared.match<
-      () => Promise<
-        ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>
-      >
-    >({
-      err: (error) => async () => {
-        const ownership = this.#store.load(input.requestDeliveryId).match<
-          | {
-              readonly kind: "owned";
-              readonly record: RequestDeliveryRecord<TEnvelope, TWork>;
-            }
-          | { readonly kind: "missing" }
-          | { readonly kind: "uncertain" }
-        >({
-          ok: (record) => ({ kind: "owned", record }),
-          err: (loadError) =>
-            loadError.name === "RequestDeliveryNotFound"
-              ? { kind: "missing" }
-              : { kind: "uncertain" },
-        });
-        if (ownership.kind === "owned") {
-          if (!ownership.record.publication) return Result.err(error);
-          return this.#publishPrepared(ownership.record, publisher);
-        }
-        if (ownership.kind === "uncertain") return Result.err(error);
-        const cleanupFailures = await this.#deleteUnownedHandles({
+    if (prepared.isErr()) return this.#settleFailedPreparation(input, prepared.error, publisher);
+    return this.#publishPrepared(prepared.value.record, publisher);
+  }
+
+  async #settleFailedPreparation(
+    input: {
+      readonly requestDeliveryId: string;
+      readonly inputHandles: readonly BlobHandleV1[];
+    },
+    prepareError: RequestDeliveryStoreError,
+    publisher: RequestDeliveryPublisher<TEnvelope>,
+  ): Promise<ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>> {
+    const existing = this.#store.load(input.requestDeliveryId);
+    if (existing.isErr()) {
+      if (existing.error.name !== "RequestDeliveryNotFound") return Result.err(prepareError);
+      const cleanupFailures = await this.#deleteUnownedHandles({
+        requestDeliveryId: input.requestDeliveryId,
+        handles: input.inputHandles,
+      });
+      if (cleanupFailures.length === 0) return Result.err(prepareError);
+      return Result.err(
+        new RequestDeliveryPreparationCleanupFailed({
           requestDeliveryId: input.requestDeliveryId,
-          handles: input.inputHandles,
-        });
-        return cleanupFailures.length === 0
-          ? Result.err(error)
-          : Result.err(
-              new RequestDeliveryPreparationCleanupFailed({
-                requestDeliveryId: input.requestDeliveryId,
-                prepareError: error,
-                cleanupFailures,
-                message:
-                  "Request preparation failed and one or more input handles could not be deleted",
-              }),
-            );
-      },
-      ok:
-        ({ record }) =>
-        async () =>
-          this.#publishPrepared(record, publisher),
-    })();
+          prepareError,
+          cleanupFailures,
+          message: "Request preparation failed and one or more input handles could not be deleted",
+        }),
+      );
+    }
+    if (!existing.value.publication) return Result.err(prepareError);
+    return this.#publishPrepared(existing.value, publisher);
   }
 
   async #publishPrepared(
@@ -189,25 +170,14 @@ export class RequestDeliveryCoordinator<
     const acquired = await publisher.acquire({
       requestDeliveryId: sourceRecord.requestDeliveryId,
     });
-    const acquisition = acquired.match<
-      | { readonly kind: "acquired"; readonly claim: RequestPublicationClaim }
-      | { readonly kind: "contended" }
-      | { readonly kind: "error"; readonly error: Error }
-    >({
-      err: (error) => ({ kind: "error", error }),
-      ok: (outcome) =>
-        outcome.status === "acquired"
-          ? { kind: "acquired", claim: outcome.claim }
-          : { kind: "contended" },
-    });
-    if (acquisition.kind === "error") {
+    if (acquired.isErr()) {
       return Result.ok({
         status: "ambiguous",
         record: sourceRecord,
-        publicationError: acquisition.error,
+        publicationError: acquired.error,
       });
     }
-    if (acquisition.kind === "contended") {
+    if (acquired.value.status === "contended") {
       return Result.ok({
         status: "ambiguous",
         record: sourceRecord,
@@ -220,121 +190,105 @@ export class RequestDeliveryCoordinator<
       });
     }
 
+    const { claim } = acquired.value;
     const refreshed = this.#store.load(sourceRecord.requestDeliveryId);
-    const current = refreshed.match<
-      | { readonly kind: "record"; readonly record: RequestDeliveryRecord<TEnvelope, TWork> }
-      | { readonly kind: "error"; readonly error: RequestDeliveryStoreError }
-    >({
-      err: (error) => ({ kind: "error", error }),
-      ok: (record) => ({ kind: "record", record }),
-    });
-    if (current.kind === "error") {
-      await publisher.abandon({ claim: acquisition.claim });
-      return Result.err(current.error);
+    if (refreshed.isErr()) {
+      await publisher.abandon({ claim });
+      return Result.err(refreshed.error);
     }
-    if (current.record.publication) {
+    const record = refreshed.value;
+    if (record.publication) {
       return this.#confirmRecordedPublication({
-        claim: acquisition.claim,
+        claim,
         publisher,
-        record: current.record,
+        record,
         status: "already-published",
-        streamId: current.record.publication.streamId,
+        streamId: record.publication.streamId,
       });
     }
-    if (current.record.state !== "prepared") {
-      await publisher.abandon({ claim: acquisition.claim });
+    if (record.state !== "prepared") {
+      await publisher.abandon({ claim });
       return Result.ok({
         status: "ambiguous",
-        record: current.record,
+        record,
         publicationError: new RequestDeliveryPublicationFenceRejected({
-          requestDeliveryId: current.record.requestDeliveryId,
+          requestDeliveryId: record.requestDeliveryId,
           stage: "claim",
-          outcome: `record-${current.record.state}-without-publication`,
+          outcome: `record-${record.state}-without-publication`,
           message: "Request publication claim observed a non-prepared record without a receipt",
         }),
       });
     }
 
     const published = await publisher.publish({
-      requestDeliveryId: current.record.requestDeliveryId,
-      envelope: current.record.envelope,
-      claim: acquisition.claim,
+      requestDeliveryId: record.requestDeliveryId,
+      envelope: record.envelope,
+      claim,
     });
-    return published.match<
-      () => Promise<
-        ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>
-      >
-    >({
-      err: (publicationError) => async () => {
-        const reconciled = this.#store
-          .load(current.record.requestDeliveryId)
-          .match<
-            | { readonly kind: "record"; readonly record: RequestDeliveryRecord<TEnvelope, TWork> }
-            | { readonly kind: "missing" }
-          >({
-            err: () => ({ kind: "missing" }),
-            ok: (record) => ({ kind: "record", record }),
-          });
-        if (reconciled.kind === "record" && reconciled.record.publication) {
-          return this.#confirmRecordedPublication({
-            claim: acquisition.claim,
-            publisher,
-            record: reconciled.record,
-            status: "already-published",
-            streamId: reconciled.record.publication.streamId,
-          });
-        }
-        const abandoned = await publisher.abandon({ claim: acquisition.claim });
-        const abandonOutcome = abandoned.match<
-          | { readonly kind: "outcome"; readonly outcome: string }
-          | { readonly kind: "error"; readonly error: Error }
-        >({
-          err: (error) => ({ kind: "error", error }),
-          ok: (outcome) => ({ kind: "outcome", outcome }),
-        });
-        if (abandonOutcome.kind === "error" || abandonOutcome.outcome !== "abandoned") {
-          return Result.ok({
-            status: "ambiguous",
-            record: current.record,
-            publicationError:
-              abandonOutcome.kind === "error" ? abandonOutcome.error : publicationError,
-          });
-        }
-        const failure = publisher.classifyFailure(publicationError);
-        if (failure.certainty === "ambiguous") {
-          return Result.ok({
-            status: "ambiguous",
-            record: current.record,
-            publicationError,
-          });
-        }
-        const terminalized = await this.terminalize({
-          requestDeliveryId: current.record.requestDeliveryId,
-          outcome: { kind: "publication-failed", code: failure.code },
-          transportCommitRequired: false,
-        });
-        return terminalized.map(({ record }) => ({
-          status: "terminalized" as const,
-          record,
-          publicationError,
-        }));
-      },
-      ok: (receipt) => async () => {
-        const recorded = this.#store.recordPublication({
-          requestDeliveryId: current.record.requestDeliveryId,
-          streamId: receipt.streamId,
-          recordedAt: this.#now(),
-        });
-        if (recorded.isErr()) return Result.err(recorded.error);
-        return this.#confirmRecordedPublication({
-          claim: acquisition.claim,
-          publisher,
-          record: recorded.value,
-          status: "published",
-          streamId: receipt.streamId,
-        });
-      },
-    })();
+    if (published.isErr()) {
+      return this.#settleFailedPublication({
+        claim,
+        publisher,
+        record,
+        publicationError: published.error,
+      });
+    }
+    const { streamId } = published.value;
+    const recorded = this.#store.recordPublication({
+      requestDeliveryId: record.requestDeliveryId,
+      streamId,
+      recordedAt: this.#now(),
+    });
+    if (recorded.isErr()) return Result.err(recorded.error);
+    return this.#confirmRecordedPublication({
+      claim,
+      publisher,
+      record: recorded.value,
+      status: "published",
+      streamId,
+    });
+  }
+
+  async #settleFailedPublication(input: {
+    readonly claim: RequestPublicationClaim;
+    readonly publisher: RequestDeliveryPublisher<TEnvelope>;
+    readonly record: PreparedRequestDelivery<TEnvelope>;
+    readonly publicationError: Error;
+  }): Promise<ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>> {
+    const { claim, publisher, record, publicationError } = input;
+    const reconciled = this.#store
+      .load(record.requestDeliveryId)
+      .match({ err: () => null, ok: (latest) => latest });
+    if (reconciled?.publication) {
+      return this.#confirmRecordedPublication({
+        claim,
+        publisher,
+        record: reconciled,
+        status: "already-published",
+        streamId: reconciled.publication.streamId,
+      });
+    }
+    const abandoned = await publisher.abandon({ claim });
+    if (abandoned.isErr()) {
+      return Result.ok({ status: "ambiguous", record, publicationError: abandoned.error });
+    }
+    if (abandoned.value !== "abandoned") {
+      return Result.ok({ status: "ambiguous", record, publicationError });
+    }
+    const failure = publisher.classifyFailure(publicationError);
+    if (failure.certainty === "ambiguous") {
+      return Result.ok({ status: "ambiguous", record, publicationError });
+    }
+    const terminalized = await this.terminalize({
+      requestDeliveryId: record.requestDeliveryId,
+      outcome: { kind: "publication-failed", code: failure.code },
+      transportCommitRequired: false,
+    });
+    return terminalized.map((settled) => ({
+      status: "terminalized" as const,
+      record: settled.record,
+      publicationError,
+    }));
   }
 
   async #recoverTerminal(
@@ -403,36 +357,16 @@ export class RequestDeliveryCoordinator<
    * Accepted and terminal records return before any blob operation, so Redis redelivery cannot
    * hydrate or apply work twice.
    */
-  async handleDelivery(
-    requestDeliveryId: string,
-  ): Promise<ResultType<RequestDeliveryHandleOutcome<TWork>, never>> {
-    return this.#store
-      .load(requestDeliveryId)
-      .match<() => Promise<ResultType<RequestDeliveryHandleOutcome<TWork>, never>>>({
-        err: (error) => async () => Result.ok({ disposition: "park", error }),
-        ok: (record) => async () => {
-          if (record.state === "terminal") {
-            return Result.ok({
-              disposition: "commit",
-              reason: "already-terminal",
-            });
-          }
-          if (record.state === "accepted") {
-            return Result.ok({
-              disposition: "commit",
-              reason: "already-accepted",
-            });
-          }
-          this.#activity?.requestStarted(requestDeliveryId);
-          const handled = await this.#handlePrepared(record);
-          const parked = handled.match({
-            ok: (outcome) => outcome.disposition === "park",
-            err: () => false,
-          });
-          if (parked) this.#activity?.requestSettled(requestDeliveryId);
-          return handled;
-        },
-      })();
+  async handleDelivery(requestDeliveryId: string): Promise<RequestDeliveryHandleOutcome<TWork>> {
+    const loaded = this.#store.load(requestDeliveryId);
+    if (loaded.isErr()) return { disposition: "park", error: loaded.error };
+    const record = loaded.value;
+    if (record.state === "terminal") return { disposition: "commit", reason: "already-terminal" };
+    if (record.state === "accepted") return { disposition: "commit", reason: "already-accepted" };
+    this.#activity?.requestStarted(requestDeliveryId);
+    const outcome = await this.#handlePrepared(record);
+    if (outcome.disposition === "park") this.#activity?.requestSettled(requestDeliveryId);
+    return outcome;
   }
 
   registerOutputHandle(input: {
@@ -480,16 +414,10 @@ export class RequestDeliveryCoordinator<
         ? {}
         : { finalReplayDeadline: input.finalReplayDeadline }),
     });
-    return terminalized.match<
-      () => Promise<ResultType<RequestDeliveryTerminalizeResult, RequestDeliveryStoreError>>
-    >({
-      err: (error) => async () => Result.err(error),
-      ok: (value) => async () => {
-        this.#activity?.requestSettled(input.requestDeliveryId);
-        await this.#deleteInputTargets(value.record);
-        return Result.ok(value);
-      },
-    })();
+    if (terminalized.isErr()) return Result.err(terminalized.error);
+    this.#activity?.requestSettled(input.requestDeliveryId);
+    await this.#deleteInputTargets(terminalized.value.record);
+    return Result.ok(terminalized.value);
   }
 
   async recoverPreparedPublications(
@@ -531,23 +459,14 @@ export class RequestDeliveryCoordinator<
         limit,
         ...(after ? { after } : {}),
       });
-      const page = selected.match<
-        | {
-            readonly kind: "rows";
-            readonly rows: readonly PreparedRecoveryRow<TEnvelope>[];
-          }
-        | { readonly kind: "error"; readonly error: RequestDeliveryStoreError }
-      >({
-        ok: (rows) => ({ kind: "rows", rows }),
-        err: (error) => ({ kind: "error", error }),
-      });
-      if (page.kind === "error") return Result.err(page.error);
-      for (const row of page.rows) {
+      if (selected.isErr()) return Result.err(selected.error);
+      const rows = selected.value;
+      for (const row of rows) {
         const record = this.#decodedRow(row);
         if (record) await recover(record, claimWait !== undefined);
       }
-      const last = page.rows.at(-1);
-      if (!last || page.rows.length < limit) break;
+      const last = rows.at(-1);
+      if (!last || rows.length < limit) break;
       after = {
         createdAt: last.createdAt,
         requestDeliveryId: last.requestDeliveryId,
@@ -597,30 +516,15 @@ export class RequestDeliveryCoordinator<
         limit,
         ...(after ? { after } : {}),
       });
-      const page = selected.match<
-        | {
-            readonly kind: "rows";
-            readonly rows: readonly AcceptedRecoveryRow<TWork>[];
-          }
-        | { readonly kind: "error"; readonly error: RequestDeliveryStoreError }
-      >({
-        ok: (rows) => ({ kind: "rows", rows }),
-        err: (error) => ({ kind: "error", error }),
-      });
-      if (page.kind === "error") return Result.err(page.error);
-      for (const row of page.rows) {
-        const decoded = row.record.match<
-          | { readonly kind: "record"; readonly record: AcceptedRequestDelivery<TWork> }
-          | { readonly kind: "error"; readonly error: Error }
-        >({
-          ok: (record) => ({ kind: "record", record }),
-          err: (error) => ({ kind: "error", error }),
-        });
-        if (decoded.kind === "error") {
+      if (selected.isErr()) return Result.err(selected.error);
+      const rows = selected.value;
+      for (const row of rows) {
+        const decoded = row.record;
+        if (decoded.isErr()) {
           failures.push({ requestDeliveryId: row.requestDeliveryId, error: decoded.error });
           continue;
         }
-        const { record } = decoded;
+        const record = decoded.value;
         const terminalRecovery = input?.terminalRecovery?.(record);
         if (terminalRecovery) {
           const failure = await this.#recoverTerminal(
@@ -635,19 +539,15 @@ export class RequestDeliveryCoordinator<
         }
         this.#activity?.requestStarted(record.requestDeliveryId);
         const result = await resume(record);
-        const resumeError = result.match({
-          err: (error) => error,
-          ok: () => null,
-        });
-        if (resumeError) {
+        if (result.isErr()) {
           this.#activity?.requestSettled(record.requestDeliveryId);
-          failures.push({ requestDeliveryId: record.requestDeliveryId, error: resumeError });
+          failures.push({ requestDeliveryId: record.requestDeliveryId, error: result.error });
           continue;
         }
         resumed += 1;
       }
-      const last = page.rows.at(-1);
-      if (!last || page.rows.length < limit) break;
+      const last = rows.at(-1);
+      if (!last || rows.length < limit) break;
       after = {
         acceptedAt: last.acceptedAt,
         requestDeliveryId: last.requestDeliveryId,
@@ -731,7 +631,7 @@ export class RequestDeliveryCoordinator<
 
   async #handlePrepared(
     record: PreparedRequestDelivery<TEnvelope>,
-  ): Promise<ResultType<RequestDeliveryHandleOutcome<TWork>, never>> {
+  ): Promise<RequestDeliveryHandleOutcome<TWork>> {
     const resolutions = await Promise.all(
       record.inputHandles.map(async (handle) => {
         const result = await this.#blobStore.resolve(handle, {
@@ -749,84 +649,58 @@ export class RequestDeliveryCoordinator<
       }),
     );
     const resolved = Result.all(resolutions);
-    return resolved.match<() => Promise<ResultType<RequestDeliveryHandleOutcome<TWork>, never>>>({
-      err: (error) => async () => {
-        const kind = isResolveTimeout(error.resolutionError) ? "upload-timeout" : "upload-failed";
-        this.#logger?.error("request canceled after input blob upload failed", {
-          requestDeliveryId: record.requestDeliveryId,
-          requestId: record.requestId,
-          objectId: error.objectId,
-          outcome: kind,
-          errorClass: taggedErrorName(error.resolutionError),
-          errorMessage: error.resolutionError.message,
-        });
-        const terminalized = await this.terminalize({
-          requestDeliveryId: record.requestDeliveryId,
-          outcome: { kind, code: taggedErrorName(error.resolutionError) },
-          transportCommitRequired: true,
-        });
-        return terminalized.match<ResultType<RequestDeliveryHandleOutcome<TWork>, never>>({
-          err: (terminalError) => Result.ok({ disposition: "park", error: terminalError } as const),
-          ok: () =>
-            Result.ok({
-              disposition: "commit",
-              reason: "terminalized",
-            } as const),
-        });
-      },
-      ok: (inputReferences) => async () => {
-        this.#logger?.debug("request input blobs resolved", {
-          requestDeliveryId: record.requestDeliveryId,
-          requestId: record.requestId,
-          inputBlobCount: inputReferences.length,
-        });
-        const admitted = await this.#admission.validateAndBuildWork({
-          requestDeliveryId: record.requestDeliveryId,
-          requestId: record.requestId,
-          envelope: record.envelope,
-          inputReferences,
-        });
-        if (admitted.isErr()) {
-          const rejection = admitted.error;
-          if (rejection.disposition === "park") {
-            return Result.ok({ disposition: "park", error: rejection });
-          }
-          const terminalized = await this.terminalize({
-            requestDeliveryId: record.requestDeliveryId,
-            outcome: { kind: "failed", code: rejection.code },
-            transportCommitRequired: true,
-          });
-          return terminalized.match<ResultType<RequestDeliveryHandleOutcome<TWork>, never>>({
-            err: (terminalError) =>
-              Result.ok({
-                disposition: "park",
-                error: terminalError,
-              } as const),
-            ok: () =>
-              Result.ok({
-                disposition: "commit",
-                reason: "terminalized",
-              } as const),
-          });
-        }
-        return this.#store
-          .accept({
-            requestDeliveryId: record.requestDeliveryId,
-            work: admitted.value,
-            inputReferences,
-            acceptedAt: this.#now(),
-          })
-          .match<ResultType<RequestDeliveryHandleOutcome<TWork>, never>>({
-            err: (error) => Result.ok({ disposition: "park", error } as const),
-            ok: ({ record: accepted }) =>
-              Result.ok({
-                disposition: "accepted",
-                record: accepted,
-                source: "new",
-              } as const),
-          });
-      },
-    })();
+    if (resolved.isErr()) {
+      const { objectId, resolutionError } = resolved.error;
+      const kind = isResolveTimeout(resolutionError) ? "upload-timeout" : "upload-failed";
+      this.#logger?.error("request canceled after input blob upload failed", {
+        requestDeliveryId: record.requestDeliveryId,
+        requestId: record.requestId,
+        objectId,
+        outcome: kind,
+        errorClass: taggedErrorName(resolutionError),
+        errorMessage: resolutionError.message,
+      });
+      return this.#terminalizePrepared(record, { kind, code: taggedErrorName(resolutionError) });
+    }
+
+    const inputReferences = resolved.value;
+    this.#logger?.debug("request input blobs resolved", {
+      requestDeliveryId: record.requestDeliveryId,
+      requestId: record.requestId,
+      inputBlobCount: inputReferences.length,
+    });
+    const admitted = await this.#admission.validateAndBuildWork({
+      requestDeliveryId: record.requestDeliveryId,
+      requestId: record.requestId,
+      envelope: record.envelope,
+      inputReferences,
+    });
+    if (admitted.isErr()) {
+      const rejection = admitted.error;
+      if (rejection.disposition === "park") return { disposition: "park", error: rejection };
+      return this.#terminalizePrepared(record, { kind: "failed", code: rejection.code });
+    }
+    const accepted = this.#store.accept({
+      requestDeliveryId: record.requestDeliveryId,
+      work: admitted.value,
+      inputReferences,
+      acceptedAt: this.#now(),
+    });
+    if (accepted.isErr()) return { disposition: "park", error: accepted.error };
+    return { disposition: "accepted", record: accepted.value.record, source: "new" };
+  }
+
+  async #terminalizePrepared(
+    record: PreparedRequestDelivery<TEnvelope>,
+    outcome: RequestDeliveryTerminalOutcome,
+  ): Promise<RequestDeliveryHandleOutcome<TWork>> {
+    const terminalized = await this.terminalize({
+      requestDeliveryId: record.requestDeliveryId,
+      outcome,
+      transportCommitRequired: true,
+    });
+    if (terminalized.isErr()) return { disposition: "park", error: terminalized.error };
+    return { disposition: "commit", reason: "terminalized" };
   }
 
   async #deleteInputBlob(
@@ -854,37 +728,31 @@ export class RequestDeliveryCoordinator<
     const failures: RequestDeliveryDeleteFailed[] = [];
     for (const target of record.inputCleanupPending) {
       const result = await this.#deleteInputBlob(target.blob);
-      const continueResult = result.match<() => void>({
-        err: (error) => () => {
-          failures.push(
-            new RequestDeliveryDeleteFailed({
-              requestDeliveryId: record.requestDeliveryId,
-              objectId: target.blob.objectId,
-              message: `Request input blob deletion failed: ${taggedErrorName(error)}`,
-            }),
-          );
-        },
-        ok: (outcome) => () => {
-          const marked = this.#store.markInputObjectDeleted({
+      if (result.isErr()) {
+        failures.push(
+          new RequestDeliveryDeleteFailed({
             requestDeliveryId: record.requestDeliveryId,
             objectId: target.blob.objectId,
-          });
-          marked.match({
-            err: (error) =>
-              failures.push(
-                new RequestDeliveryDeleteFailed({
-                  requestDeliveryId: record.requestDeliveryId,
-                  objectId: target.blob.objectId,
-                  message: `Request input cleanup acknowledgement failed: ${taggedErrorName(error)}`,
-                }),
-              ),
-            ok: () => {
-              if (outcome !== "retained") deleted += 1;
-            },
-          });
-        },
+            message: `Request input blob deletion failed: ${taggedErrorName(result.error)}`,
+          }),
+        );
+        continue;
+      }
+      const marked = this.#store.markInputObjectDeleted({
+        requestDeliveryId: record.requestDeliveryId,
+        objectId: target.blob.objectId,
       });
-      continueResult();
+      if (marked.isErr()) {
+        failures.push(
+          new RequestDeliveryDeleteFailed({
+            requestDeliveryId: record.requestDeliveryId,
+            objectId: target.blob.objectId,
+            message: `Request input cleanup acknowledgement failed: ${taggedErrorName(marked.error)}`,
+          }),
+        );
+        continue;
+      }
+      if (result.value !== "retained") deleted += 1;
     }
     return { deleted, failures };
   }
