@@ -104,23 +104,6 @@ const BASH_FOREGROUND_DESCRIPTION =
 const BASH_RESTRICTED_FOREGROUND_DESCRIPTION =
   "Run restricted Bash (no streaming; 3m wall-clock cap). When truncated and truncation.completeOutputRetained is true, inspect truncation.artifactUri with read.";
 
-export function bashTool(environmentProvider: BashEnvironmentProvider) {
-  return {
-    bash: tool({
-      description: BASH_FOREGROUND_DESCRIPTION,
-      inputSchema: bashInputSchema,
-      outputSchema: bashOutputSchema,
-      execute: (input, { context, abortSignal, toolCallId }) =>
-        executeBash(input, {
-          environmentProvider,
-          context: context as BashExecutionContext | undefined,
-          abortSignal,
-          toolCallId,
-        }),
-    }),
-  };
-}
-
 type BashRequestContext = {
   requestId?: string;
   requestDeliveryId?: string;
