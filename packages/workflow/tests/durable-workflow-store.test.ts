@@ -305,6 +305,17 @@ describe("durable workflow store minimal dispatch schema", () => {
       db.close();
     }
   });
+  it("opens a new database again after its first start runs out of disk space", () => {
+    const db = new Database(":memory:");
+    try {
+      db.run("PRAGMA max_page_count = 20");
+      expect(applyWorkflowSchemaMigrations(db).isErr()).toBe(true);
+      db.run("PRAGMA max_page_count = 100000");
+      expect(applyWorkflowSchemaMigrations(db).isOk()).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
   for (const historicalVersion of WORKFLOW_MIGRATION_VERSIONS) {
     it(`opens v${historicalVersion} online only after the blob migration baseline`, () => {
       const db = databaseBefore(historicalVersion);
