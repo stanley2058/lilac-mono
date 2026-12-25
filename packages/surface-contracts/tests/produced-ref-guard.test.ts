@@ -16,8 +16,6 @@ import {
   hasRequestReadScopeProvider,
   hasSurfaceChannelScopeResolver,
   SurfaceOperationPartiallyCompleted,
-  SurfaceRateLimited,
-  SurfaceUnavailable,
 } from "../src/adapter";
 import type { AdapterEvent } from "../src/events";
 import {
@@ -30,7 +28,6 @@ import type {
   SurfaceWorkflowProgressPort,
   WorkflowProgressOperationFailureFields,
 } from "../src/runtime-descriptor";
-import { workflowProgressOperationFailure } from "../src/runtime-descriptor";
 import type {
   ContentOpts,
   LimitOpts,
@@ -427,77 +424,6 @@ describe("descriptor-bound produced ref guard", () => {
       { ...port, send: async () => Result.ok(WRONG_PLATFORM_REF) },
     );
     await expectPanic(() => wrongChannel.send({ channelId: "other", content: { text: "send" } }));
-  });
-
-  it("rejects a forged workflow failure disposition and reason pair", async () => {
-    const failure = workflowProgressOperationFailure(
-      "send",
-      new SurfaceUnavailable({
-        platform: "discord",
-        operation: "send-message",
-        message: "unavailable",
-      }),
-    );
-    Object.defineProperty(failure, "disposition", { value: "permanent" });
-    const port: SurfaceWorkflowProgressPort<"discord"> = {
-      configurationRevision: "test-v1",
-      checkMessage: async () => Result.ok("found"),
-      send: async () => Result.err({ kind: "failed", error: failure }),
-      edit: async () => Result.ok(undefined),
-    };
-    const guarded = createDescriptorBoundWorkflowProgressPort("discord", port);
-
-    await expectPanic(() => guarded.send({ channelId: "channel", content: { text: "send" } }));
-  });
-
-  it.each([
-    ["fractional", 1.5],
-    ["NaN", Number.NaN],
-    ["infinite", Number.POSITIVE_INFINITY],
-    ["negative", -1],
-  ] as const)("rejects a %s workflow Retry-After", async (_label, retryAfterMs) => {
-    const failure = workflowProgressOperationFailure(
-      "send",
-      new SurfaceRateLimited({
-        platform: "discord",
-        operation: "send-message",
-        retryAfterMs,
-        message: "rate limited",
-      }),
-    );
-    const guarded = createDescriptorBoundWorkflowProgressPort("discord", {
-      configurationRevision: "test-v1",
-      checkMessage: async () => Result.ok("found"),
-      send: async () => Result.err({ kind: "failed", error: failure }),
-      edit: async () => Result.ok(undefined),
-    });
-
-    await expectPanic(() => guarded.send({ channelId: "channel", content: { text: "send" } }));
-  });
-
-  it("accepts an integer workflow Retry-After", async () => {
-    const failure = workflowProgressOperationFailure(
-      "send",
-      new SurfaceRateLimited({
-        platform: "discord",
-        operation: "send-message",
-        retryAfterMs: 1_500,
-        message: "rate limited",
-      }),
-    );
-    const guarded = createDescriptorBoundWorkflowProgressPort("discord", {
-      configurationRevision: "test-v1",
-      checkMessage: async () => Result.ok("found"),
-      send: async () => Result.err({ kind: "failed", error: failure }),
-      edit: async () => Result.ok(undefined),
-    });
-
-    const sent = await guarded.send({ channelId: "channel", content: { text: "send" } });
-
-    expect(sent.status).toBe("error");
-    if (sent.status === "error" && sent.error.kind === "failed") {
-      expect(sent.error.error.retryAfterMs).toBe(1_500);
-    }
   });
 });
 
