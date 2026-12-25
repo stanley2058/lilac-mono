@@ -65,14 +65,13 @@ export function resolveGithubUserTokenSecretPath(dataDir: string): string {
 }
 
 async function ensureSecretDir(dataDir: string): Promise<void> {
-  await fs.mkdir(path.join(dataDir, "secret"), { recursive: true });
+  await fs.mkdir(path.join(dataDir, "secret"), { recursive: true, mode: 0o700 });
 }
 
-async function chmod0600(p: string): Promise<void> {
-  await captureGithubUserTokenFs(
-    () => fs.chmod(p, 0o600),
-    (cause) => cause,
-  );
+async function writePrivateFile(filePath: string, text: string): Promise<void> {
+  await fs.writeFile(filePath, text, { encoding: "utf8", mode: 0o600 });
+  // `mode` applies only to a new file.
+  await fs.chmod(filePath, 0o600);
 }
 
 export async function readGithubUserTokenSecretResult(
@@ -133,8 +132,7 @@ export async function writeGithubUserTokenSecret(params: {
       throw error;
     },
   })();
-  await fs.writeFile(jsonPath, serializeGithubUserTokenSecret(secret), "utf8");
-  await chmod0600(jsonPath);
+  await writePrivateFile(jsonPath, serializeGithubUserTokenSecret(secret));
 
   return { jsonPath, overwritten: existed };
 }
