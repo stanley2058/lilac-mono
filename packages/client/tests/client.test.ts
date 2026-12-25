@@ -9,6 +9,7 @@ import {
   type Hydration,
   type NativeInput,
   type NativeRpcInputs,
+  type ReplayReply,
   type ThreadEvent,
   type TurnPage,
 } from "@stanley2058/lilac-client-protocol";
@@ -92,6 +93,7 @@ function harness(
     bootstrap?: () => Promise<BootstrapReply>;
     hydrate?: (input: NativeRpcInputs["streams"]["hydrate"]) => Promise<Hydration>;
     turnPage?: (input: NativeRpcInputs["streams"]["turnPage"]) => Promise<TurnPage>;
+    sync?: () => Promise<ReplayReply>;
     networkUnavailable?: () => boolean;
   } = {},
 ) {
@@ -163,9 +165,13 @@ function harness(
     if (!options.turnPage) throw new ORPCError("NOT_FOUND");
     return options.turnPage(input);
   });
+  const sync = implement(nativeContract.streams.sync).handler(() => {
+    if (!options.sync) throw new ORPCError("NOT_FOUND");
+    return options.sync();
+  });
   const handler = new RPCHandler({
     connection: { reauthenticate },
-    streams: { watch, hydrate, turnPage },
+    streams: { watch, hydrate, turnPage, sync },
     bootstrap: { watch: catalog },
     inputs: { submit },
     catalogs: { get: getCatalog },
@@ -882,6 +888,54 @@ test("a connection check replaces a socket that stopped replying", async () => {
   await recovered.promise;
   expect(state.socketCount()).toBe(2);
   expect(state.client.thread("thread").get("slot")).toBeDefined();
+});
+
+test("a resync without an answer does not keep a replaced socket open", async () => {
+  const syncing = Promise.withResolvers<void>();
+  let watches = 0;
+  const state = harness({
+    threadWatch: async function* (signal) {
+      yield { kind: "replay", reply: { kind: "unchanged", checkpoint } };
+      if (++watches === 1)
+        yield {
+          kind: "update",
+          update: {
+            checkpoint: {
+              ...checkpoint,
+              projectionRevision: checkpoint.projectionRevision + 5,
+              cursor: "later",
+            },
+            changes: [],
+          },
+        };
+      await new Promise<void>((resolve) => {
+        if (signal?.aborted) return resolve();
+        signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+    },
+    sync: () => {
+      syncing.resolve();
+      return new Promise(() => {});
+    },
+  });
+  await state.client.start("thread");
+  await syncing.promise;
+  const closed = Promise.withResolvers<void>();
+  state.sockets[0]!.addEventListener("close", () => closed.resolve());
+  state.client.reconnect();
+  await closed.promise;
+  expect(state.events.filter((event) => event.kind === "error")).toEqual([]);
+});
+
+test("a catalog read without an answer does not keep a replaced socket open", async () => {
+  const state = harness({ delayedCatalog: new Promise(() => {}) });
+  await state.client.start("thread");
+  await state.fetchingCatalog;
+  const closed = Promise.withResolvers<void>();
+  state.sockets[0]!.addEventListener("close", () => closed.resolve());
+  state.client.reconnect();
+  await closed.promise;
+  expect(state.events.filter((event) => event.kind === "error")).toEqual([]);
 });
 
 test("a responsive connection check keeps the socket", async () => {

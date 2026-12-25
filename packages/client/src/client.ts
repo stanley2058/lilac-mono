@@ -680,7 +680,7 @@ export class NativeClient {
           if (controller.signal.aborted) return;
           if (!delivered) this.attempt = 0;
           delivered = true;
-          await this.threadEvent(threadId, event, target);
+          await this.threadEvent(threadId, event, target, controller.signal);
           // Live updates are replays too, so only a connection's first one retries failed history.
           if (synced || controller.signal.aborted || event.kind !== "replay") continue;
           synced = true;
@@ -714,6 +714,7 @@ export class NativeClient {
     threadId: string,
     event: ThreadEvent,
     target: DisplayStreamTarget,
+    signal: AbortSignal,
   ): Promise<void> {
     const store = this.thread(threadId);
     switch (event.kind) {
@@ -750,13 +751,14 @@ export class NativeClient {
     const generation = this.generation;
     const threadEpoch = this.threadEpochs.get(threadId);
     const captured = await Result.tryPromise({
-      try: () => this.connection!.streams.sync({ target }),
+      try: () => this.connection!.streams.sync({ target }, { signal }),
       catch: captureFailure,
     });
     if (
       generation !== this.generation ||
       threadEpoch !== this.threadEpochs.get(threadId) ||
-      this.stopped
+      this.stopped ||
+      signal.aborted
     )
       return;
     captured.match({
@@ -815,12 +817,17 @@ export class NativeClient {
         const generation = this.generation;
         const rpc = this.connection;
         if (!rpc) return;
+        // The cursor has passed this event, so a renewed stream would not repeat an aborted read.
+        const signal = this.connectionLifetime.signal;
         const captured = await Result.tryPromise({
           try: () =>
-            rpc.catalogs.get({ revision: this.catalogs.get(this.options.scope)?.revision }),
+            rpc.catalogs.get(
+              { revision: this.catalogs.get(this.options.scope)?.revision },
+              { signal },
+            ),
           catch: captureFailure,
         });
-        if (generation !== this.generation || this.stopped) return;
+        if (generation !== this.generation || this.stopped || signal.aborted) return;
         captured.match({
           ok: (reply) => {
             if (reply.kind === "catalog") this.catalogs.put(this.options.scope, reply.catalog);
