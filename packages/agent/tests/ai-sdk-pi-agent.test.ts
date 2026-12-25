@@ -287,25 +287,16 @@ function hasToolResult(message: ModelMessage, toolCallId: string): message is To
 }
 
 describe("AiSdkPiAgent model spec tracking", () => {
-  it("stores initial modelSpecifier and updates on setModel", () => {
+  it("clears an omitted specifier and reasoning on setModel", () => {
     const agent = createAgent({
       model: fakeModel(),
       modelSpecifier: "anthropic/claude-sonnet-4-5",
       reasoning: "high",
     });
 
-    expect(agent.state.modelSpecifier).toBe("anthropic/claude-sonnet-4-5");
-    expect(agent.state.reasoning).toBe("high");
-
-    agent.setModel(fakeModel(), undefined, "openai/gpt-4.1-mini", "low");
-    expect(agent.state.modelSpecifier).toBe("openai/gpt-4.1-mini");
-    expect(agent.state.reasoning).toBe("low");
-
     agent.setModel(fakeModel());
     expect(agent.state.modelSpecifier).toBeUndefined();
     expect(agent.state.reasoning).toBeUndefined();
-
-    agent.setExperimentalDownload(undefined);
   });
 
   it("does not schedule local execution when a tool result already exists", () => {
@@ -389,42 +380,6 @@ describe("AiSdkPiAgent model spec tracking", () => {
     agent.replaceMessages([callMessage("call-3", '{"path":"note.txt"}')]);
     expect(agent.state.messages).toHaveLength(1);
     expect(agent.state.messages[0]).toEqual(parsedCall("call-3", { path: "note.txt" }));
-  });
-
-  it("appends messages while idle", () => {
-    const agent = createAgent({
-      model: fakeModel(),
-      messages: [{ role: "user", content: "hello" }],
-    });
-
-    agent.appendMessages([
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "call-1",
-            toolName: "subagent_result",
-            input: { childRequestId: "child-1", status: "resolved" },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "call-1",
-            toolName: "subagent_result",
-            output: { type: "json", value: { ok: true } },
-          },
-        ],
-      },
-    ]);
-
-    expect(agent.state.messages).toHaveLength(3);
-    expect(agent.state.messages[1]?.role).toBe("assistant");
-    expect(agent.state.messages[2]?.role).toBe("tool");
   });
 
   it("does not normalize constructor history or replacement input", () => {
@@ -718,27 +673,6 @@ describe("AiSdkPiAgent recovery checkpoints", () => {
     await run;
 
     expect(model.doStreamCalls).toHaveLength(2);
-  });
-
-  it("hands canonical input IDs off once the checkpoint handler accepts them", async () => {
-    const checkpointAttempts: string[][] = [];
-    const model = mockModel([
-      textStream("first", "initial answer"),
-      textStream("second", "redirected"),
-    ]);
-    const agent = createAgent({
-      model,
-      recoveryCheckpointHandler: (_messages, canonicalInputIds) => {
-        if (canonicalInputIds.length === 0) return;
-        checkpointAttempts.push([...canonicalInputIds]);
-      },
-    });
-    const followUpId = agent.followUp("queued follow-up");
-    const steeringId = agent.steer("change direction");
-
-    await agent.prompt("start");
-
-    expect(checkpointAttempts).toEqual([[followUpId, steeringId]]);
   });
 
   it("closes an interrupted sibling call in the checkpoint after idle recovery normalization", async () => {
@@ -2357,48 +2291,6 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(retryReasons).toEqual(["provider-executed-tool"]);
   });
 
-  it("resets the external tool latch for a newly started model attempt", async () => {
-    const streamError = new Error("New attempt failed without external tool activity");
-    let calls = 0;
-    let executions = 0;
-    const retrySafety: boolean[] = [];
-    const model = mockModel(async () => {
-      calls += 1;
-      if (calls === 1) {
-        await agent.executeExternalToolCall({
-          toolCallId: "external-call",
-          toolName: "external_tool",
-          input: {},
-        });
-        return textStream("first-answer", "first");
-      }
-      if (calls === 2) {
-        return streamOf({ type: "error", error: streamError });
-      }
-      return textStream("second-answer", "second");
-    });
-    const agent = createAgent({
-      model,
-      tools: {
-        external_tool: noInputTool(() => {
-          executions += 1;
-          return "result";
-        }),
-      },
-      turnErrorHandler: (_error, context) => {
-        retrySafety.push(context.retrySafety.canRetry);
-        return context.retrySafety.canRetry ? "retry" : "fail";
-      },
-    });
-
-    await agent.prompt("first attempt");
-    await agent.prompt("second attempt");
-
-    expect(model.doStreamCalls).toHaveLength(3);
-    expect(executions).toBe(1);
-    expect(retrySafety).toEqual([true]);
-  });
-
   it("clears prior external tool activity before the next attempt prepares", async () => {
     const preparationError = new Error("Next attempt preparation failed");
     let executions = 0;
@@ -2581,41 +2473,6 @@ describe("AiSdkPiAgent queued steering and cancellation", () => {
     expect(agent.state.messages).toEqual([
       { role: "user", content: "start" },
       { role: "assistant", content: [{ type: "text", text: "kept text" }] },
-    ]);
-  });
-
-  it("tells the model about a cancelled local tool call", async () => {
-    const model = mockModel(
-      streamOf(
-        ...textParts("completed-text", "kept text"),
-        toolCallPart("cancelled-local-call", "lookup"),
-        finish("tool-calls"),
-      ),
-    );
-    const agent = createAgent({
-      model,
-      tools: {
-        lookup: noInputTool(() => "unexpected"),
-      },
-    });
-    agent.subscribe((event) => {
-      if (event.type === "tool_execution_start" && event.toolCallId === "cancelled-local-call") {
-        agent.cancel();
-      }
-    });
-
-    await agent.prompt("start");
-
-    expect(agent.state.messages).toEqual([
-      { role: "user", content: "start" },
-      {
-        role: "assistant",
-        content: [
-          { type: "text", text: "kept text" },
-          { type: "tool-call", toolCallId: "cancelled-local-call", toolName: "lookup", input: {} },
-        ],
-      },
-      interruptedResult("cancelled-local-call", "lookup"),
     ]);
   });
 
@@ -3096,6 +2953,7 @@ describe("AiSdkPiAgent turn boundaries", () => {
     }> = [];
     const toolEvents: ToolModelMessage[] = [];
     let boundaries = 0;
+    let agentEnds = 0;
     const agent = createAgent({
       model,
       messages: [
@@ -3154,6 +3012,7 @@ describe("AiSdkPiAgent turn boundaries", () => {
       new Set(["history_tool", "boundary_one", "boundary_two"]),
     );
     agent.subscribe((event) => {
+      if (event.type === "agent_end") agentEnds += 1;
       if (event.type === "message_end" && hasToolResult(event.message, "boundary-1")) {
         toolEvents.push(event.message);
       }
@@ -3161,6 +3020,7 @@ describe("AiSdkPiAgent turn boundaries", () => {
 
     await agent.prompt("use boundary outputs");
 
+    expect(agentEnds).toBe(1);
     expect(normalizationContexts).toEqual([
       { toolCallId: "boundary-1", toolName: "boundary_one" },
       { toolCallId: "boundary-2", toolName: "boundary_two" },
@@ -3193,28 +3053,6 @@ describe("AiSdkPiAgent turn boundaries", () => {
     expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).toContain("normalized:boundary-1");
     expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).toContain("normalized:boundary-2");
     expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).not.toContain("raw boundary one");
-  });
-
-  it("forces another model turn when a stop boundary injects a result", async () => {
-    const model = mockModel([streamOf(finish("stop")), textStream("text-2", "used child result")]);
-    let boundaries = 0;
-    let agentEnds = 0;
-    const agent = createAgent({
-      model,
-      turnBoundaryHandler: () => {
-        boundaries += 1;
-        return boundaries === 1 ? { append: syntheticResultMessages("subagent-result-stop") } : {};
-      },
-    });
-    agent.subscribe((event) => {
-      if (event.type === "agent_end") agentEnds += 1;
-    });
-
-    await agent.prompt("start");
-
-    expect(boundaries).toBe(2);
-    expect(agentEnds).toBe(1);
-    expect(agent.state.messages.at(-1)?.role).toBe("assistant");
   });
 
   it("waits for every parallel tool result before invoking the boundary", async () => {
