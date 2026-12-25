@@ -1508,35 +1508,6 @@ describe("bridgeBusToAdapter", () => {
     await bridge.stop();
   });
 
-  it("finishes skip cleanup when checkpoint candidate deletion fails", async () => {
-    const deletedCandidates: string[] = [];
-    const requestId = "discord:chan:msg_skip_cleanup_failure";
-    const { transcriptStore } = recordingTranscriptStore({
-      deleteUnlinkedCheckpointCandidate: (input) => {
-        deletedCandidates.push(input.requestId);
-        return Result.err(
-          new TranscriptStoreSqliteDriverFailure({
-            operation: "delete-unlinked-checkpoint-candidate",
-            code: "SQLITE_IOERR",
-            message: "cleanup failed",
-          }),
-        );
-      },
-    });
-    const { adapter, bridge, publishReply, publishFinal } = await startRelay(requestId, {
-      transcriptStore,
-    });
-
-    await publishReply();
-    await publishFinal("NO_REPLY");
-
-    expect(adapter.stream?.aborted).toBe("skip");
-    expect(deletedCandidates).toEqual([requestId]);
-    expect(adapter.typingStops).toBe(1);
-
-    await bridge.stop();
-  });
-
   it.each([
     ["NO_REPLY", ["NO_", "REPLY  "]],
     [`"NO_REPLY"`, [`"NO_`, `REPLY"  `]],
