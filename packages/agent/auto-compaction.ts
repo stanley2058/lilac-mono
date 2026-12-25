@@ -1205,30 +1205,6 @@ function isCompactionSummaryMessage(message: ModelMessage): boolean {
   );
 }
 
-function retainServerCompactionUserMessages(
-  messages: readonly ModelMessage[],
-  tokenBudget: number,
-): ModelMessage[] {
-  let remaining = Math.max(0, Math.floor(tokenBudget));
-  const retained: ModelMessage[] = [];
-  for (let index = messages.length - 1; index >= 0 && remaining > 0; index -= 1) {
-    const message = messages[index];
-    if (
-      message?.role !== "user" ||
-      isAutoContinueMessage(message) ||
-      isCompactionSummaryMessage(message)
-    ) {
-      continue;
-    }
-    const tokens = Math.max(1, messageTokens(message));
-    if (tokens > remaining) break;
-    retained.push(cloneMessage(message));
-    remaining -= tokens;
-  }
-  retained.reverse();
-  return retained;
-}
-
 function isAutoContinueMessage(message: ModelMessage): boolean {
   const marker = message.providerOptions?.["lilac"];
   return (
@@ -1420,7 +1396,6 @@ type CompactRepairedMessagesOptions = {
   summaryContextLimit: number;
   resolveModel: () => LanguageModel;
   providerOptions?: { [x: string]: JSONObject };
-  keepRecentTokens: number;
   summarySystem: string;
   buildSummaryPrompt: (prefix: string) => string;
   buildSummaryUpdatePrompt: (previousSummary: string, nextTranscript: string) => string;
@@ -1504,7 +1479,6 @@ async function compactRepairedMessages(
 
   finalSummary = truncateText(finalSummary, summaryMaxWeight);
   const compactedCandidate = [buildCompactionSummaryMessage(finalSummary)];
-  const serverCompactionMessages = historyMessages;
 
   // Final shrinking can truncate the summary; report the post-shrink text so
   // the persisted summary never diverges from the committed model context.
@@ -1523,18 +1497,14 @@ async function compactRepairedMessages(
   if (localCompactionOutcome.type === "error") return Result.err(localCompactionOutcome.error);
   const localCompaction = localCompactionOutcome.value;
 
-  if (
-    !options.serverCompaction ||
-    !serverCompactionMessages ||
-    options.serverCompactionEnabled?.() === false
-  ) {
+  if (!options.serverCompaction || options.serverCompactionEnabled?.() === false) {
     return Result.ok(localCompaction);
   }
 
   const serverCompacted = resultOutcome(
     await captureAgentPromise(() =>
       options.serverCompaction!({
-        messages: serverCompactionMessages,
+        messages: historyMessages,
         portableSummary: localCompaction.summary,
         context: options.serverCompactionContext,
         abortSignal: options.abortSignal,
@@ -1543,34 +1513,10 @@ async function compactRepairedMessages(
   );
   if (serverCompacted.ok) {
     const artifact = serverCompacted.value;
-    const retainedUserBudget = resolveRetainedTailTokenCap(
-      options.budget.inputBudget,
-      options.keepRecentTokens,
-    );
-    const retainedUsers = retainServerCompactionUserMessages(
-      serverCompactionMessages,
-      retainedUserBudget,
-    );
-    const suffix = localCompaction.messages.slice(1);
-    let nativeMessages: ModelMessage[] = [
-      ...retainedUsers,
-      { role: "assistant", content: [artifact.part] },
-      ...suffix,
-    ];
-    while (
-      retainedUsers.length > 0 &&
-      estimateMessagesTokens(nativeMessages) > options.budget.inputBudget
-    ) {
-      retainedUsers.shift();
-      nativeMessages = [
-        ...retainedUsers,
-        { role: "assistant", content: [artifact.part] },
-        ...suffix,
-      ];
-    }
+    const serverMessages: ModelMessage[] = [{ role: "assistant", content: [artifact.part] }];
     return Result.ok(
-      estimateMessagesTokens(nativeMessages) <= options.budget.inputBudget
-        ? { ...localCompaction, serverMessages: nativeMessages }
+      estimateMessagesTokens(serverMessages) <= options.budget.inputBudget
+        ? { ...localCompaction, serverMessages }
         : localCompaction,
     );
   }
@@ -1951,7 +1897,6 @@ async function compactCanonicalMessages(options: {
         summaryContextLimit: options.summaryContextLimit,
         resolveModel: options.resolveModel,
         providerOptions: options.providerOptions,
-        keepRecentTokens: 0,
         summarySystem: options.summarySystem,
         buildSummaryPrompt: options.buildSummaryPrompt,
         buildSummaryUpdatePrompt: options.buildSummaryUpdatePrompt,
@@ -2684,7 +2629,6 @@ export const __autoCompactionInternals = {
   normalizeThresholdFraction,
   repairTranscriptForCompaction,
   renderMessagesForSummarySegments,
-  retainServerCompactionUserMessages,
   resolveThresholdInputTokens,
   resolveContextLimit,
   resolveRetainedTailTokenCap,

@@ -393,17 +393,6 @@ describe("auto-compaction internals", () => {
     ).toEqual({ suffixStart: messages.length });
   });
 
-  it("does not retain older server-compaction users past a newer oversized user", () => {
-    const messages: ModelMessage[] = [
-      { role: "user", content: "small older request" },
-      { role: "assistant", content: "older answer" },
-      { role: "user", content: "x".repeat(400) },
-      { role: "assistant", content: "newer answer" },
-    ];
-
-    expect(__autoCompactionInternals.retainServerCompactionUserMessages(messages, 20)).toEqual([]);
-  });
-
   it("leaves an oversized newest user turn out of the recent tail", async () => {
     const messages: ModelMessage[] = [
       { role: "user", content: "older request" },
@@ -1920,6 +1909,48 @@ describe("auto-compaction internals", () => {
     expect(prompts[1]).toContain("Condensed prior work.");
     expect(prompts[1]).not.toContain("generated encrypted context");
     expect(JSON.stringify(agent.state.messages)).not.toContain("generated encrypted context");
+  });
+
+  it("sends a server compaction without the short user messages that it covers", async () => {
+    const mainModel = new MockLanguageModelV4({
+      provider: "openai.responses",
+      doStream: async () => summaryResponse("done"),
+    });
+    const agent = new AiSdkPiAgent({
+      system: "test",
+      model: mainModel,
+      modelSpecifier: "test/main",
+      messages: [
+        { role: "user", content: `old request ${"a".repeat(8_000)}` },
+        { role: "assistant", content: `old question ${"b".repeat(8_000)}` },
+        { role: "user", content: "yes" },
+        { role: "assistant", content: `old response ${"c".repeat(8_000)}` },
+      ],
+    });
+    const detach = await attachAutoCompaction(agent, {
+      model: "test/main",
+      modelCapability: new ModelCapability({ fetch: createRegistryFetch({}) }),
+      summaryModel: new MockLanguageModelV4({ doStream: summaryResponse() }),
+      thresholdInputSource: "transcript-estimate",
+      thresholdFraction: 0.25,
+      keepRecentTurns: 1,
+      keepRecentTokens: 100,
+      resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
+      prepareFullModelView: (messages) => materializeOpenAIServerCompaction(messages, "test/model"),
+      serverCompaction: async () => serverCompactionArtifact(),
+    });
+
+    try {
+      await agent.prompt("latest request");
+    } finally {
+      detach();
+    }
+
+    expect(mainModel.doStreamCalls[0]?.prompt).toMatchObject([
+      { role: "system" },
+      { role: "assistant", content: [{ type: "custom", kind: "openai.compaction" }] },
+      { role: "user", content: [{ type: "text", text: "latest request" }] },
+    ]);
   });
 
   it("materializes a cached server-compaction view when the replay key changes", async () => {
