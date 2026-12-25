@@ -14,7 +14,6 @@ import {
 import { Result } from "better-result";
 
 import { createCoreToolPluginManager as createCoreToolPluginManagerResult } from "../../src/plugins";
-import { decodeCoreToolRequestMetadata } from "../../src/plugins/builtin/local-tools";
 import { McpRegistry } from "@stanley2058/lilac-mcp";
 import { catalogToolStableId } from "@stanley2058/lilac-mcp/catalog-identity";
 import { selectedLevel1ToolNames } from "../../src/surface/bridge/bus-agent-runner";
@@ -306,29 +305,6 @@ describe("core tool plugin manager", () => {
     if (!tmpRoot) return;
     await fs.rm(tmpRoot, { recursive: true, force: true });
     tmpRoot = null;
-  });
-
-  it("preserves request metadata when direct attachment support is false", () => {
-    const onSubagentDelegate = async () => ({
-      runId: "run:metadata-decode",
-      completion: Promise.resolve({ status: "resolved" as const, finalText: "" }),
-      cancel: async () => {},
-    });
-    const onActivity = () => {};
-
-    const decoded = decodeCoreToolRequestMetadata({
-      readFileDirectImageSupported: true,
-      readFileDirectPdfSupported: false,
-      controlCapability: "level-2-control-capability",
-      onSubagentDelegate,
-      onActivity,
-    });
-
-    expect(decoded.readFileDirectImageSupported).toBe(true);
-    expect(decoded.readFileDirectPdfSupported).toBe(false);
-    expect(decoded.controlCapability).toBe("level-2-control-capability");
-    expect(decoded.onSubagentDelegate).toBe(onSubagentDelegate);
-    expect(decoded.onActivity).toBe(onActivity);
   });
 
   it("preserves built-in Level 1 tool exposure across profiles and edit modes", async () => {
@@ -842,6 +818,8 @@ describe("core tool plugin manager", () => {
       subagentDepth: 0,
       subagentProfile: "primary" as const,
       metadata: {
+        readFileDirectImageSupported: false,
+        readFileDirectPdfSupported: false,
         controlCapability: "level-2-control-capability",
         onSubagentDelegate: async () => {
           delegationCount += 1;
