@@ -13,6 +13,9 @@ import {
 } from "@stanley2058/lilac-utils/config-document";
 import { configSchema, type ConfigKind } from "./schemas";
 
+/** The value of the "Not set" option, because a select has no empty value. */
+export const UNSET = "__unset__";
+
 export type FieldType = "boolean" | "integer" | "number" | "string" | "array" | "object" | "choice";
 
 export type FieldInfo = {
@@ -195,4 +198,21 @@ export function humanizeKey(key: string): string {
     .replace(/[_-]+/gu, " ")
     .toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** The reasoning levels that a list entry's schema allows. */
+export function reasoningLevels(entryNode: ConfigSchemaNode | undefined): string[] {
+  return (entryNode?.properties?.reasoning?.enum ?? []).filter(
+    (value): value is string => typeof value === "string",
+  );
+}
+
+export function reasoningOptions(
+  levels: readonly string[],
+  labels?: Readonly<Record<string, string>>,
+) {
+  return [
+    { value: UNSET, label: "Not set" },
+    ...levels.map((value) => ({ value, label: labels?.[choiceKey(value)] ?? value })),
+  ];
 }

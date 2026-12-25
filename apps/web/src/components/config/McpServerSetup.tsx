@@ -22,7 +22,7 @@ import { Button, buttonVariants } from "../ui/button";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { LoadingSpinner } from "../ui/loading-spinner";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import { OptionSelect, type SelectOption } from "../ui/option-select";
 import { attempt, IconButton } from "../ui";
 import { toast } from "../ui/toast";
 import {
@@ -734,7 +734,7 @@ function CallbackUrl({ url }: { url: string }) {
   );
 }
 
-const SOURCES: readonly { value: SecretSource; label: string }[] = [
+const SOURCES: readonly SelectOption<SecretSource>[] = [
   { value: "text", label: "Paste" },
   { value: "env", label: "Env variable" },
   { value: "file", label: "File" },
@@ -764,24 +764,13 @@ function SecretInput({
   return (
     <div className="grid gap-1">
       <div className="flex min-w-0 items-center gap-1.5">
-        <Select
-          items={SOURCES}
+        <OptionSelect
+          label={`${label} source`}
+          className="w-32 flex-none"
+          options={SOURCES}
           value={value.source}
-          onValueChange={(source) => {
-            if (source) onChange({ source, value: "" });
-          }}
-        >
-          <SelectTrigger aria-label={`${label} source`} className="w-32 flex-none">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {SOURCES.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          onChange={(source) => onChange({ source, value: "" })}
+        />
         <div className="min-w-0 flex-1">
           <TextInput
             label={text ? label : `${label} ${value.source === "env" ? "variable" : "file"}`}

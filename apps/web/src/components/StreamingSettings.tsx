@@ -1,12 +1,12 @@
 import type { NativeDeploymentSettings } from "@stanley2058/lilac-client-protocol";
 import { Skeleton } from "./ui/skeleton";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { OptionSelect } from "./ui/option-select";
 
 export type StreamingMode = NativeDeploymentSettings["outputStreaming"];
 const options = [
   { value: "paragraph", label: "Paragraph" },
   { value: "complete", label: "Full" },
-];
+] as const;
 
 export function StreamingModeSelect({
   value,
@@ -18,26 +18,13 @@ export function StreamingModeSelect({
   onChange: (mode: StreamingMode) => void;
 }) {
   return (
-    <Select
-      items={options}
+    <OptionSelect
+      label="Response streaming"
+      options={options}
       value={value}
+      placeholder={<Skeleton role="status" aria-label="Loading" className="h-3 w-20" />}
       disabled={disabled}
-      onValueChange={(mode) => {
-        if (mode === "paragraph" || mode === "complete") onChange(mode);
-      }}
-    >
-      <SelectTrigger aria-label="Response streaming">
-        <SelectValue
-          placeholder={<Skeleton role="status" aria-label="Loading" className="h-3 w-20" />}
-        />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+      onChange={onChange}
+    />
   );
 }

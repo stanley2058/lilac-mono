@@ -20,7 +20,7 @@ import "./settings.css";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { OptionSelect } from "./ui/option-select";
 import { createConfigStoreHolder } from "../config-ui/store-holder";
 import { SkeletonLines } from "./ui/skeleton";
 
@@ -172,27 +172,16 @@ export function Settings({
                       follows your system preference.
                     </p>
                   </div>
-                  <Select
-                    items={[
+                  <OptionSelect
+                    label="Animation speed"
+                    options={[
                       { value: "off", label: "Off" },
                       { value: "fast", label: "Fast" },
                       { value: "slow", label: "Slow" },
                     ]}
                     value={animation}
-                    onValueChange={(value) => {
-                      if (value === "off" || value === "fast" || value === "slow")
-                        preferences.getState().setAnimation(value);
-                    }}
-                  >
-                    <SelectTrigger aria-label="Animation speed">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="off">Off</SelectItem>
-                      <SelectItem value="fast">Fast</SelectItem>
-                      <SelectItem value="slow">Slow</SelectItem>
-                    </SelectContent>
-                  </Select>
+                    onChange={(value) => preferences.getState().setAnimation(value)}
+                  />
                 </div>
                 <h2>Thread</h2>
                 <SidebarPreferences />
@@ -267,6 +256,11 @@ export function Settings({
   );
 }
 
+const toolModes = [
+  { value: "restricted", label: "Restricted" },
+  { value: "full", label: "Full access" },
+] as const;
+
 export function People() {
   const { client, authProvider } = useWorkspace();
   const online = useNativeOnline(client);
@@ -313,22 +307,12 @@ export function People() {
             value={providerId}
             onChange={(event) => setProviderId(event.target.value)}
           />
-          <Select
-            items={[
-              { value: "restricted", label: "Restricted" },
-              { value: "full", label: "Full access" },
-            ]}
+          <OptionSelect
+            label="Tool access for added user"
+            options={toolModes}
             value={mode}
-            onValueChange={(value) => setMode(value === "full" ? "full" : "restricted")}
-          >
-            <SelectTrigger aria-label="Tool access for added user">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="restricted">Restricted</SelectItem>
-              <SelectItem value="full">Full access</SelectItem>
-            </SelectContent>
-          </Select>
+            onChange={setMode}
+          />
           <IconButton
             label="Add existing user"
             disabled={!online || mutating || !providerId.trim()}
@@ -347,28 +331,13 @@ export function People() {
           <div className="person-row flex items-center gap-2 py-2 px-0 text-sm">
             <span>{user.displayName}</span>
             <small>{user.role}</small>
-            <Select
-              items={[
-                { value: "restricted", label: "Restricted" },
-                { value: "full", label: "Full access" },
-              ]}
-              disabled={!online || mutating || user.role !== "participant"}
+            <OptionSelect
+              label={`Tool access for ${user.displayName}`}
+              options={toolModes}
               value={user.toolMode}
-              onValueChange={(value) =>
-                change.mutate({
-                  userId: user.id,
-                  toolMode: value === "full" ? "full" : "restricted",
-                })
-              }
-            >
-              <SelectTrigger aria-label={`Tool access for ${user.displayName}`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="restricted">Restricted</SelectItem>
-                <SelectItem value="full">Full access</SelectItem>
-              </SelectContent>
-            </Select>
+              disabled={!online || mutating || user.role !== "participant"}
+              onChange={(toolMode) => change.mutate({ userId: user.id, toolMode })}
+            />
           </div>
         )}
       />
