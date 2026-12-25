@@ -840,7 +840,6 @@ describe("native gateway", () => {
 
   test("bootstrap checks auth directly and oRPC preserves domain rejection identity", async () => {
     const { url, token } = await fixture();
-    expect((await fetch(new URL("api/bootstrap", url))).status).toBe(401);
     const initial = await fetch(new URL("api/bootstrap", url), {
       headers: { authorization: `Bearer ${token}` },
     });

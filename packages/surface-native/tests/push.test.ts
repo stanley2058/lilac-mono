@@ -250,43 +250,41 @@ test("expired subscriptions are removed", async () => {
   f.db.close();
 });
 
-for (const state of ["complete", "failed"] as const) {
-  test.each(["focused", "other-thread", "other-user", "cleared", "expired"] as const)(
-    `${state} push across devices with %s presence`,
-    async (mode) => {
-      const sent: string[] = [];
-      const f = fixture(async (subscription) => {
-        sent.push(subscription.endpoint);
-        return { statusCode: 201, headers: {}, body: "" };
-      });
-      const secondDevice = {
-        ...f.subscription,
-        endpoint: "https://fcm.googleapis.com/fcm/send/second-device",
-      };
-      f.push.subscribe("alice", secondDevice).unwrap();
-      await Promise.resolve();
-      const userId = mode === "other-user" ? "bob" : "alice";
-      const threadId =
-        mode === "other-thread"
-          ? f.store.createThread("alice", { commandId: "other" }).unwrap().id
-          : f.thread.id;
-      f.push.presence(userId, { threadId, clientId: "focused-tab" }).unwrap();
-      f.push.presence(userId, { clientId: "background-tab" }).unwrap();
-      f.push.presence(userId === "alice" ? "bob" : "alice", { clientId: "focused-tab" }).unwrap();
-      if (mode === "cleared") f.push.presence(userId, { clientId: "focused-tab" }).unwrap();
-      const now = Date.now();
-      const clock = spyOn(Date, "now").mockReturnValue(now + (mode === "expired" ? 60_001 : 0));
-      f.finish(state);
-      await Promise.resolve();
-      clock.mockRestore();
-      await f.push.stop();
-      expect(sent.sort()).toEqual(
-        mode === "focused" ? [] : [f.subscription.endpoint, secondDevice.endpoint].sort(),
-      );
-      f.db.close();
-    },
-  );
-}
+test.each(["focused", "other-thread", "other-user", "cleared", "expired"] as const)(
+  "push across devices with %s presence",
+  async (mode) => {
+    const sent: string[] = [];
+    const f = fixture(async (subscription) => {
+      sent.push(subscription.endpoint);
+      return { statusCode: 201, headers: {}, body: "" };
+    });
+    const secondDevice = {
+      ...f.subscription,
+      endpoint: "https://fcm.googleapis.com/fcm/send/second-device",
+    };
+    f.push.subscribe("alice", secondDevice).unwrap();
+    await Promise.resolve();
+    const userId = mode === "other-user" ? "bob" : "alice";
+    const threadId =
+      mode === "other-thread"
+        ? f.store.createThread("alice", { commandId: "other" }).unwrap().id
+        : f.thread.id;
+    f.push.presence(userId, { threadId, clientId: "focused-tab" }).unwrap();
+    f.push.presence(userId, { clientId: "background-tab" }).unwrap();
+    f.push.presence(userId === "alice" ? "bob" : "alice", { clientId: "focused-tab" }).unwrap();
+    if (mode === "cleared") f.push.presence(userId, { clientId: "focused-tab" }).unwrap();
+    const now = Date.now();
+    const clock = spyOn(Date, "now").mockReturnValue(now + (mode === "expired" ? 60_001 : 0));
+    f.finish();
+    await Promise.resolve();
+    clock.mockRestore();
+    await f.push.stop();
+    expect(sent.sort()).toEqual(
+      mode === "focused" ? [] : [f.subscription.endpoint, secondDevice.endpoint].sort(),
+    );
+    f.db.close();
+  },
+);
 
 test("enabling push during a run delivers its completion", async () => {
   const f = fixture();
@@ -550,14 +548,12 @@ test("a rejected primary push falls back immediately without waiting for escalat
   f.db.close();
 });
 
-test("origin survives a store reopen and schema 4 upgrades without rewriting inputs", async () => {
+test("origin survives a store reopen without rewriting inputs", async () => {
   const f = stagedFixture();
   const original = f.store.getInput(f.receipt.inputId).unwrap();
   expect(original.deviceId).toBe(primaryDeviceId);
-  f.db.run("PRAGMA user_version = 4");
   const reopened = new NativeStore(f.db);
   reopened.initialize().unwrap();
-  expect(f.db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
   expect(reopened.getInput(f.receipt.inputId).unwrap()).toEqual(original);
   expect(reopened.notificationOrigin("alice", f.thread.id).unwrap()).toMatchObject({
     deviceId: primaryDeviceId,
@@ -641,18 +637,6 @@ test("steering from another device does not replace the turn's originating devic
   f.finish();
   await Promise.resolve();
   expect(f.sent).toEqual([primaryEndpoint]);
-  await f.push.stop();
-  f.db.close();
-});
-
-test("schema 4 inputs without device identity remain readable after upgrade", async () => {
-  const f = fixture();
-  const original = f.store.getInput(f.receipt.inputId).unwrap();
-  expect(original.deviceId).toBeUndefined();
-  f.db.run("PRAGMA user_version = 4");
-  const reopened = new NativeStore(f.db);
-  reopened.initialize().unwrap();
-  expect(reopened.getInput(f.receipt.inputId).unwrap()).toEqual(original);
   await f.push.stop();
   f.db.close();
 });

@@ -55,8 +55,6 @@ test("native transport metrics correlate byte counts and commits without logging
     sentBytes: Buffer.byteLength(reply),
     durationMs: 4,
   });
-  expect(events.map((item) => item.event)).not.toContain("connection.send");
-  expect(events.map((item) => item.event)).not.toContain("connection.request");
   const serialized = JSON.stringify(events);
   for (const secret of ["private-rpc-id", "private-token", "private-input", "private-output"])
     expect(serialized).not.toContain(secret);

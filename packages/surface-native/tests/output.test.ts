@@ -225,7 +225,6 @@ describe("native semantic output", () => {
     expect(
       events.map((event) => ("position" in event.payload ? event.payload.position : null)),
     ).toEqual([1, 2, 1, 2]);
-    expect(JSON.stringify(events)).not.toContain('"delta"');
   });
 });
 

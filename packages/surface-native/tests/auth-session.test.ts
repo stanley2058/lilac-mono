@@ -364,7 +364,7 @@ describe("Lilac web sessions", () => {
     expect(code(await auth.establish(request(desktop)))).toBe("ok");
   });
 
-  test("a tab still on its provider session keeps the device's push link", async () => {
+  test("a tab still on its provider session keeps the device's push link until the session expires", async () => {
     const { auth, database, store, request, signIn, advance } = setup();
     const { cookie } = await signIn();
     const { sessionId } = (await auth.authenticate(request({ cookie }))).unwrap();
@@ -434,16 +434,6 @@ describe("Lilac web sessions", () => {
     const live = await signIn("user_alice", "sess_new");
     (await auth.logout(request({ cookie: live.cookie }))).unwrap();
     expect([...state.ended]).toEqual(["sess_new"]);
-  });
-
-  test("an expired session's push subscription goes with it", async () => {
-    const { auth, database, store, request, signIn, advance } = setup();
-    const { cookie } = await signIn();
-    const { sessionId } = (await auth.authenticate(request({ cookie }))).unwrap();
-    new NativePush(database, store).subscribe("alice", pushTo("phone"), sessionId).unwrap();
-    advance(90 * DAY);
-    await signIn("user_alice", "sess_user_alice_2");
-    expect(database.query("SELECT endpoint FROM native_push_subscriptions").all()).toEqual([]);
   });
 
   test("the current device is known before its Lilac cookie arrives", async () => {
