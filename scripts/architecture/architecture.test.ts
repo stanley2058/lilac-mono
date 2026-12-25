@@ -245,7 +245,7 @@ describe.concurrent("deprecated API references", () => {
         "vendor/ignored.ts": 'import { old } from "old-api"; old();',
         "declaration.ts": "/** @deprecated Use modern instead. */\nexport const old = 1;",
       },
-      async ({ repositoryRoot, workspaceRoot, workspace }) => {
+      async ({ repositoryRoot, workspace }) => {
         const enabled = {
           ...workspace,
           ruleZones: { "architecture/no-deprecated": [{ include: "**" }] },
@@ -2340,7 +2340,7 @@ describe.concurrent("architecture Program construction", () => {
         "tests/contracts.d.ts": "declare const fixtureContract: unknown;\n",
         "dist/generated.ts": "export const generated = true;\n",
       },
-      async ({ repositoryRoot, workspaceRoot, workspace }) => {
+      async ({ repositoryRoot, workspace }) => {
         const findings = await analyze(
           {
             ...workspace,
