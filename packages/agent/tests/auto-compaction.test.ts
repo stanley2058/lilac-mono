@@ -1630,135 +1630,12 @@ describe("auto-compaction internals", () => {
     expect(__autoCompactionInternals.isValidSuffix(repaired, 0)).toBe(true);
   });
 
-  it("shrinks only the summary and preserves retained tool call-result context", () => {
-    const summary = `<summary>\n${"s".repeat(8_000)}\n</summary>`;
-    const retainedOutputMarker = `UNSUMMARIZED_SUFFIX_OUTPUT_${"x".repeat(10_000)}`;
-    const messages: ModelMessage[] = [
-      { role: "user", content: summary },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "call-1",
-            toolName: "bash",
-            input: { command: "ls" },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "call-1",
-            toolName: "bash",
-            output: { type: "text", value: retainedOutputMarker },
-          },
-        ],
-      },
-      { role: "user", content: "latest" },
-    ];
-
-    const budget = 3_000;
-    const shrunk = __autoCompactionInternals.shrinkCompactedMessagesToBudget({
-      messages,
-      inputBudget: budget,
-      summary,
-    });
-
-    expect(__autoCompactionInternals.estimateMessagesTokens(shrunk.messages)).toBeLessThanOrEqual(
-      budget,
+  it("fails when even a truncated summary cannot fit the input budget", () => {
+    const shrunk = __autoCompactionInternals.shrinkSummaryToBudget("s".repeat(1_000), 1);
+    if (shrunk.isOk()) throw new Error("Expected the summary to be rejected");
+    expect(String(shrunk.error.cause)).toContain(
+      "Compaction could not fit bounded context within the input budget",
     );
-    expect(shrunk.messages.length).toBeGreaterThan(0);
-    expect(shrunk.messages[shrunk.messages.length - 1]?.role).not.toBe("assistant");
-    expect(JSON.stringify(shrunk.messages)).toContain(retainedOutputMarker);
-    expect(JSON.stringify(shrunk.messages)).not.toContain(
-      "tool output omitted by emergency compaction",
-    );
-    expect(shrunk.summary.length).toBeLessThan(summary.length);
-    const first = shrunk.messages[0];
-    expect(typeof first?.content === "string" && first.content.includes(shrunk.summary)).toBe(true);
-  });
-
-  it("preserves the latest user request while shrinking the summary", () => {
-    const messages: ModelMessage[] = [
-      { role: "user", content: `<summary>\n${"s".repeat(3_000)}\n</summary>` },
-      { role: "user", content: "Please continue from here and make sure tests pass." },
-    ];
-
-    const { messages: shrunk } = __autoCompactionInternals.shrinkCompactedMessagesToBudget({
-      messages,
-      inputBudget: 300,
-      summary: "s".repeat(3_000),
-    });
-
-    expect(shrunk.length).toBeGreaterThan(0);
-    expect(shrunk[shrunk.length - 1]?.role).toBe("user");
-    const content = shrunk[shrunk.length - 1]?.content;
-    expect(typeof content === "string" && content.includes("Please continue from here")).toBe(true);
-  });
-
-  it("throws instead of dropping an unsummarized suffix that cannot fit", () => {
-    const retainedOutputMarker = `IRREDUCIBLE_SUFFIX_${"x".repeat(4_000)}`;
-    const messages: ModelMessage[] = [
-      { role: "user", content: "<summary>summary</summary>" },
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "call-retained",
-            toolName: "bash",
-            input: { command: "generate output" },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: "call-retained",
-            toolName: "bash",
-            output: { type: "text", value: retainedOutputMarker },
-          },
-        ],
-      },
-      { role: "user", content: "latest request" },
-    ];
-
-    expect(() =>
-      __autoCompactionInternals.shrinkCompactedMessagesToBudget({
-        messages,
-        inputBudget: 100,
-        summary: "summary",
-      }),
-    ).toThrow("no retained suffix messages were discarded");
-    expect(JSON.stringify(messages)).toContain(retainedOutputMarker);
-  });
-
-  it("surfaces a clear failure when an irreducible bounded message cannot fit", () => {
-    const messages: ModelMessage[] = [
-      {
-        role: "user",
-        content: [
-          {
-            type: "file",
-            mediaType: "application/octet-stream",
-            data: "x".repeat(1_000),
-          },
-        ],
-      },
-    ];
-
-    expect(() =>
-      __autoCompactionInternals.shrinkCompactedMessagesToBudget({
-        messages,
-        inputBudget: 1,
-        summary: "",
-      }),
-    ).toThrow("Compaction could not fit bounded context within the input budget");
   });
 
   it("activates a generated server-compaction view so rejection retries its portable summary", async () => {
@@ -2183,12 +2060,10 @@ describe("text estimate", () => {
 
   it("shortens a Chinese summary to what fits and no further", () => {
     const summary = CHINESE.repeat(200);
-    const shrunk = __autoCompactionInternals.shrinkCompactedMessagesToBudget({
-      messages: [__autoCompactionInternals.buildCompactionSummaryMessage(summary)],
-      inputBudget: 1_000,
-      summary,
-    });
-    const tokens = __autoCompactionInternals.estimateMessagesTokens(shrunk.messages);
+    const shrunk = __autoCompactionInternals.shrinkSummaryToBudget(summary, 1_000).unwrap();
+    const tokens = __autoCompactionInternals.estimateMessageTokens(
+      __autoCompactionInternals.buildCompactionSummaryMessage(shrunk),
+    );
     expect(tokens).toBeLessThanOrEqual(1_000);
     expect(tokens).toBeGreaterThan(980);
   });

@@ -500,76 +500,31 @@ function repairTranscriptForCompaction(messages: readonly ModelMessage[]): Model
   return repaired;
 }
 
-function shrinkCompactedMessagesToBudgetResult(params: {
-  messages: readonly ModelMessage[];
-  inputBudget: number;
-  summary: string;
-}): ResultType<{ messages: ModelMessage[]; summary: string }, AutoCompactionFailed> {
-  const budget = Math.max(1, params.inputBudget);
-  const working = repairTranscriptForCompaction(params.messages);
-  const estimatedTokens = estimateMessagesTokens(working);
-  if (estimatedTokens <= budget) {
-    return Result.ok({ messages: working, summary: params.summary });
+// Truncate the summary itself and rebuild its wrapper rather than slicing the wrapped message: the
+// summary reported (and persisted) must be exactly the text the model will see, and the closing tag
+// must survive.
+function shrinkSummaryToBudget(
+  summary: string,
+  inputBudget: number,
+): ResultType<string, AutoCompactionFailed> {
+  const budget = Math.max(1, inputBudget);
+  if (estimateMessageTokens(buildCompactionSummaryMessage(summary)) <= budget) {
+    return Result.ok(summary);
   }
-
-  const summaryMessage = working[0];
-  const retainedSuffix = working.slice(1);
-  const retainedSuffixTokens = estimateMessagesTokens(retainedSuffix);
-  if (retainedSuffixTokens >= budget) {
-    return Result.err(
-      autoCompactionFailure(
-        new Error(
-          `Compaction could not fit retained bounded context within the input budget (${retainedSuffixTokens} >= ${budget} estimated tokens); no retained suffix messages were discarded.`,
-        ),
-      ),
-    );
-  }
-
-  if (
-    !summaryMessage ||
-    (summaryMessage.role !== "user" && summaryMessage.role !== "assistant") ||
-    typeof summaryMessage.content !== "string"
-  ) {
-    return Result.err(
-      autoCompactionFailure(
-        new Error(
-          `Compaction could not fit bounded context within the input budget (${estimatedTokens} > ${budget} estimated tokens).`,
-        ),
-      ),
-    );
-  }
-
-  const availableSummaryTokens = budget - retainedSuffixTokens;
-  // Truncate the summary itself and rebuild its wrapper rather than slicing
-  // the wrapped message: the summary reported (and persisted) must be exactly
-  // the text the model will see, and the closing tag must survive.
   const wrapperOverhead = buildCompactionSummaryMessage("").content.length;
-  const shrunkSummary = truncateText(
-    params.summary,
-    Math.max(1, availableSummaryTokens * ASCII_CHARS_PER_TOKEN - wrapperOverhead),
+  const shrunk = truncateText(
+    summary,
+    Math.max(1, budget * ASCII_CHARS_PER_TOKEN - wrapperOverhead),
   );
-  const compacted = [buildCompactionSummaryMessage(shrunkSummary), ...retainedSuffix];
-  const compactedTokens = estimateMessagesTokens(compacted);
-  if (compactedTokens > budget) {
-    return Result.err(
-      autoCompactionFailure(
-        new Error(
-          `Compaction could not fit bounded context within the input budget (${compactedTokens} > ${budget} estimated tokens).`,
-        ),
+  const shrunkTokens = estimateMessageTokens(buildCompactionSummaryMessage(shrunk));
+  if (shrunkTokens <= budget) return Result.ok(shrunk);
+  return Result.err(
+    autoCompactionFailure(
+      new Error(
+        `Compaction could not fit bounded context within the input budget (${shrunkTokens} > ${budget} estimated tokens).`,
       ),
-    );
-  }
-  return Result.ok({ messages: compacted, summary: shrunkSummary });
-}
-
-function shrinkCompactedMessagesToBudget(params: {
-  messages: readonly ModelMessage[];
-  inputBudget: number;
-  summary: string;
-}): { messages: ModelMessage[]; summary: string } {
-  const result = resultOutcome(shrinkCompactedMessagesToBudgetResult(params));
-  if (!result.ok) return signalAutoCompactionHost(result.error);
-  return result.value;
+    ),
+  );
 }
 
 function hasCompletedAssistantToolTurn(messages: readonly ModelMessage[], start: number): boolean {
@@ -1324,7 +1279,6 @@ type CompactRepairedMessagesOptions = {
 };
 
 type CompactRepairedMessagesResult = {
-  messages: ModelMessage[];
   summary: string;
   serverMessages?: ModelMessage[];
 };
@@ -1382,7 +1336,7 @@ async function compactRepairedMessages(
     err: (error) => ({ type: "error" as const, error }),
   });
   if (summarizedOutcome.type === "error") return Result.err(summarizedOutcome.error);
-  let finalSummary = summarizedOutcome.value.trim();
+  const finalSummary = summarizedOutcome.value.trim();
   if (!finalSummary) {
     return Result.err(
       autoCompactionFailure(
@@ -1391,35 +1345,21 @@ async function compactRepairedMessages(
     );
   }
 
-  finalSummary = truncateText(finalSummary, summaryMaxWeight);
-  const compactedCandidate = [buildCompactionSummaryMessage(finalSummary)];
-
-  // Final shrinking can truncate the summary; report the post-shrink text so
-  // the persisted summary never diverges from the committed model context.
-  const localCompactionResult = shrinkCompactedMessagesToBudgetResult({
-    messages: compactedCandidate,
-    inputBudget: options.budget.inputBudget,
-    summary: finalSummary,
-  });
-  const localCompactionOutcome = localCompactionResult.match<
-    | { type: "ok"; value: { messages: ModelMessage[]; summary: string } }
-    | { type: "error"; error: AutoCompactionFailed }
-  >({
-    ok: (value) => ({ type: "ok" as const, value }),
-    err: (error) => ({ type: "error" as const, error }),
-  });
-  if (localCompactionOutcome.type === "error") return Result.err(localCompactionOutcome.error);
-  const localCompaction = localCompactionOutcome.value;
+  const shrunk = resultOutcome(
+    shrinkSummaryToBudget(truncateText(finalSummary, summaryMaxWeight), options.budget.inputBudget),
+  );
+  if (!shrunk.ok) return Result.err(shrunk.error);
+  const summary = shrunk.value;
 
   if (!options.serverCompaction || options.serverCompactionEnabled?.() === false) {
-    return Result.ok(localCompaction);
+    return Result.ok({ summary });
   }
 
   const serverCompacted = resultOutcome(
     await captureAgentPromise(() =>
       options.serverCompaction!({
         messages: historyMessages,
-        portableSummary: localCompaction.summary,
+        portableSummary: summary,
         context: options.serverCompactionContext,
         abortSignal: options.abortSignal,
       }),
@@ -1430,8 +1370,8 @@ async function compactRepairedMessages(
     const serverMessages: ModelMessage[] = [{ role: "assistant", content: [artifact.part] }];
     return Result.ok(
       estimateMessagesTokens(serverMessages) <= options.budget.inputBudget
-        ? { ...localCompaction, serverMessages }
-        : localCompaction,
+        ? { summary, serverMessages }
+        : { summary },
     );
   }
   const error = serverCompacted.error;
@@ -1440,7 +1380,7 @@ async function compactRepairedMessages(
     return Result.err(autoCompactionFailure(error));
   }
   options.onServerCompactionError?.(error);
-  return Result.ok(localCompaction);
+  return Result.ok({ summary });
 }
 
 /**
@@ -2495,6 +2435,6 @@ export const __autoCompactionInternals = {
   resolveThresholdInputTokens,
   resolveContextLimit,
   resolveRetainedTailTokenCap,
-  shrinkCompactedMessagesToBudget,
+  shrinkSummaryToBudget,
   summarizeMessagesHierarchical,
 };
