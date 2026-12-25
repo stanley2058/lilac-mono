@@ -684,10 +684,6 @@ export class WorkflowLiveParentBridge {
             abortSignal?.removeEventListener("abort", finish);
             resolve();
           };
-          if (closed || signal.version !== version || abortSignal?.aborted) {
-            finish();
-            return;
-          }
           signal.waiters.add(finish);
           abortSignal?.addEventListener("abort", finish, { once: true });
         });

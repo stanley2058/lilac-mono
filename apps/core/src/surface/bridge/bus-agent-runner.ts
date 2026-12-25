@@ -1690,9 +1690,9 @@ export async function startBusAgentRunner(params: {
     msg: CmdRequestMessage,
   ): Promise<ResultType<void, BusAgentRunnerDeliveryError>> {
     const runnerReceivedAt = Date.now();
-    let requestId = msg.headers?.request_id;
-    let sessionId = msg.headers?.session_id;
-    let requestClient = msg.headers?.request_client ?? "unknown";
+    const requestId = msg.headers?.request_id;
+    const sessionId = msg.headers?.session_id;
+    const requestClient = msg.headers?.request_client ?? "unknown";
     if (requestId && requestClient === "discord") {
       recordRequestLatencyStage(requestId, "requestPublishedAt", msg.ts);
       recordRequestLatencyStage(requestId, "runnerReceivedAt", runnerReceivedAt);
@@ -1814,18 +1814,6 @@ export async function startBusAgentRunner(params: {
           ),
       })();
     };
-    const intakeMessage: CmdRequestMessage = msg;
-    if (!requestId || !sessionId) {
-      return Result.err(
-        new BusAgentRunnerRequestHeadersInvalid({
-          missing: [
-            ...(!requestId ? ["request_id" as const] : []),
-            ...(!sessionId ? ["session_id" as const] : []),
-          ],
-          message: "Accepted request delivery is missing durable request/session identity",
-        }),
-      );
-    }
     const storedMessages = acceptedRecord
       ? [...acceptedRecord.work.data.messages]
       : projectStoredMessagesV1(msg.data.messages).match({
@@ -1857,7 +1845,7 @@ export async function startBusAgentRunner(params: {
     const deliveryData = acceptedRecord?.work.data ?? msg.data;
 
     const projectedRequest = (params.projectAuthenticatedRequest ?? projectAuthenticatedRequest)(
-      intakeMessage,
+      msg,
     );
     let projectionFailure: BusAgentRunnerAuthenticationProjectionInvalid | null = null;
     const selectRequestProjection = projectedRequest.match<
@@ -1901,7 +1889,7 @@ export async function startBusAgentRunner(params: {
     > => {
       const attempted = await Result.tryPromise({
         try: async () => {
-          const cachedExternal = requestMessageCache.cacheMessage(intakeMessage, requestProjection);
+          const cachedExternal = requestMessageCache.cacheMessage(msg, requestProjection);
           let cachedExternalError: RequestMessageCacheAdmissionError | null = null;
           const selectExternalProjection = cachedExternal.match<
             () => AuthenticatedRequestProjection | undefined
@@ -1932,7 +1920,7 @@ export async function startBusAgentRunner(params: {
             raw,
             store: params.durableWorkflowStore,
           });
-          const cachedTrusted = requestMessageCache.cacheMessage(intakeMessage, trustedProjection);
+          const cachedTrusted = requestMessageCache.cacheMessage(msg, trustedProjection);
           let cachedTrustedError: RequestMessageCacheAdmissionError | null = null;
           const selectAuthenticatedRequest = cachedTrusted.match<
             () => AuthenticatedRequestProjection | undefined
@@ -1959,7 +1947,7 @@ export async function startBusAgentRunner(params: {
             return { status: "return", value: Result.ok(undefined) } as const;
           await (async () => {
             rethrowBusAgentRunnerPanic(terminalPanic);
-            await params.beforeRequestIntake?.(intakeMessage);
+            await params.beforeRequestIntake?.(msg);
 
             if (env.perf.log) {
               const lagMs = Date.now() - msg.ts;
@@ -2039,16 +2027,6 @@ export async function startBusAgentRunner(params: {
               currentTurnUserId: trustedProjection.authenticatedOrigin?.userId,
               currentTurnMessageRef: trustedProjection.authenticatedOrigin?.messageRef,
               verifiedIngress: authenticatedRequest?.verifiedIngress,
-              ...(requestClient === "native"
-                ? {
-                    restoredSafetyMode: validateNativeRequest({
-                      requestId,
-                      requestDeliveryId: deliveryData.requestDeliveryId,
-                      sessionId,
-                      raw,
-                    }).match({ ok: (value) => value.safetyMode, err: () => "restricted" as const }),
-                  }
-                : {}),
             };
 
             const requestControl = parseRequestControlFromRaw(entry.raw);
@@ -3718,10 +3696,6 @@ export async function startBusAgentRunner(params: {
           abortSignal?.removeEventListener("abort", finish);
           resolve();
         };
-        if (continuationSignalVersion !== version || abortSignal?.aborted) {
-          finish();
-          return;
-        }
         continuationWaiters.add(finish);
         abortSignal?.addEventListener("abort", finish, { once: true });
       });
