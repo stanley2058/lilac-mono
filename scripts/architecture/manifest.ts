@@ -207,7 +207,6 @@ export const PERSISTED_CODEC_FIXTURE_CASES = [
 ] as const;
 
 export type PersistedValueProvenance = "current" | "migrated" | "missing-defaulted";
-export type PersistedMissingOutcome = "missing-defaulted" | "missing-rejected";
 export type PersistedLegacyOutcome = "migrated" | "rejected";
 
 export interface PersistedCodecRegistration {
@@ -216,7 +215,6 @@ export interface PersistedCodecRegistration {
   readonly fixtureCatalog: SymbolIdentity;
   readonly provenance: readonly PersistedValueProvenance[];
   readonly legacyOutcome?: PersistedLegacyOutcome;
-  readonly missingOutcomes?: Readonly<Record<string, PersistedMissingOutcome>>;
 }
 
 export interface PersistedStoreConsumerRegistration {
@@ -1083,19 +1081,6 @@ const CORE_WORKFLOW_ROW_PERSISTED_CODEC = {
     exportName: "workflowPersistenceRowCodecCases",
   },
   provenance: ["current", "migrated", "missing-defaulted"],
-  missingOutcomes: {
-    revision: "missing-rejected",
-    run: "missing-rejected",
-    operation: "missing-rejected",
-    wait: "missing-rejected",
-    trigger: "missing-rejected",
-    binding: "missing-rejected",
-    action: "missing-defaulted",
-    dispatch: "missing-rejected",
-    receipt: "missing-rejected",
-    outbox: "missing-rejected",
-    artifact: "missing-rejected",
-  },
 } as const satisfies PersistedCodecRegistration;
 
 const CORE_WORKFLOW_ROW_PERSISTED_CONSUMERS = [
@@ -2298,20 +2283,6 @@ export function assertArchitectureManifestIntegrity(manifest: ArchitectureManife
         throw new Error(
           `Persisted codec ${key} cannot declare 'migrated' provenance when legacy values are rejected.`,
         );
-      }
-      if (codec.missingOutcomes !== undefined) {
-        const families = Object.entries(codec.missingOutcomes);
-        if (families.length === 0) {
-          throw new Error(`Persisted codec ${key} missing-outcome registry must not be empty.`);
-        }
-        for (const [family, outcome] of families) {
-          requireNonempty(family, `persisted codec ${key} missing-outcome family`);
-          if (outcome === "missing-defaulted" && !provenance.has("missing-defaulted")) {
-            throw new Error(
-              `Persisted codec ${key} family ${family} defaults missing data without declaring missing-defaulted provenance.`,
-            );
-          }
-        }
       }
       for (const rule of [
         "architecture/persisted-codec-contract",
