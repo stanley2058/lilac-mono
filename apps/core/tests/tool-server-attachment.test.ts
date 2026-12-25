@@ -159,7 +159,7 @@ function createAttachment(
       }),
     delete: async () => Result.ok("deleted" as const),
     maintain: async () => Result.ok({ inspected: 0, deleted: 0, remaining: false }),
-    close: async () => Result.ok({ completedUploads: 0, interruptedUploads: 0 }),
+    close: async () => Result.ok({ interruptedUploads: 0 }),
   };
   return new Attachment({
     bus,

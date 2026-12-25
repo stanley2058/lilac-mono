@@ -489,19 +489,6 @@ export const REVIEWED_EXCEPTION_ADAPTERS: Readonly<Record<string, readonly Excep
     },
     {
       identity: {
-        module: "src/backend.ts",
-        exportName: "signalBlobDefect",
-      },
-      category: "defect-supervisor",
-      externalApi: {
-        package: "global",
-        exportName: "language host failure signal",
-      },
-      direction: "signal-host",
-      reason: "Escalates an unexpected rejected serialization or lock value as a retained Panic.",
-    },
-    {
-      identity: {
         module: "src/store.ts",
         exportName: "createVerifiedRead.pull",
       },

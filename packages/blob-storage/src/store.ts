@@ -265,7 +265,6 @@ export class SupervisedBlobStore implements BlobStore {
   readonly #objectLocks = new Map<string, Promise<void>>();
   #closed = false;
   #closeResult?: Promise<ResultType<BlobCloseSummary, BlobCloseError>>;
-  #completedUploads = 0;
 
   constructor(backend: BlobBackend, logger?: BlobLifecycleLogger) {
     this.#backend = backend;
@@ -1091,7 +1090,6 @@ export class SupervisedBlobStore implements BlobStore {
     }
     active.phase = settled.ok ? "completed" : active.phase;
     active.completion.resolve(settled.ok ? Result.ok(settled.value) : Result.err(settled.error));
-    if (settled.ok) this.#completedUploads += 1;
     this.#active.delete(active.reservation.objectId);
   }
 
@@ -1208,7 +1206,7 @@ export class SupervisedBlobStore implements BlobStore {
         failureKind: sinkOutcome.failure.kind,
         errorMessage: sinkOutcome.failure.message,
       });
-      return this.#recordUploadFailure(active, "write", sinkOutcome.failure);
+      return this.#recordUploadFailure(active, "write");
     }
     active.sink = sinkOutcome.sink;
     const hash = createHash("sha256");
@@ -1496,7 +1494,6 @@ export class SupervisedBlobStore implements BlobStore {
   async #recordUploadFailure(
     active: ActiveUpload,
     reason: "source" | "write" | "expected_sha256" | "expected_byte_length",
-    _failure?: BlobAdapterFailure,
   ): Promise<ResultType<BlobRefV1, BlobWriteError>> {
     return this.#withObjectLock(active.reservation.objectId, async () =>
       this.#recordUploadFailureUnlocked(active, reason),
@@ -1724,7 +1721,6 @@ export class SupervisedBlobStore implements BlobStore {
   ): Promise<ResultType<BlobCloseSummary, BlobCloseError>> {
     if (fences.length === 0) {
       return Result.ok({
-        completedUploads: this.#completedUploads,
         interruptedUploads: 0,
       });
     }
@@ -1755,7 +1751,6 @@ export class SupervisedBlobStore implements BlobStore {
       if (failure !== null) return Result.err(failure);
     }
     return Result.ok({
-      completedUploads: this.#completedUploads,
       interruptedUploads: fences.length,
     });
   }

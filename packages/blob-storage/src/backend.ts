@@ -158,10 +158,6 @@ export function signalRetainedBlobPanic(cause: unknown): void {
   if (Panic.is(cause)) throw cause;
 }
 
-export function signalBlobDefect(panic: Panic): never {
-  throw panic;
-}
-
 export function reservationKey(objectId: string): string {
   return `reservations/${objectId}.json`;
 }

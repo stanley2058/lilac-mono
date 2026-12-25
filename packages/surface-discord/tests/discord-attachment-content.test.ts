@@ -157,7 +157,7 @@ function createBlobStore(input: {
       return Result.ok({ inspected: 0, deleted: 0, remaining: false });
     },
     async close() {
-      return Result.ok({ completedUploads: 0, interruptedUploads: 0 });
+      return Result.ok({ interruptedUploads: 0 });
     },
   };
   return { store, uploads, deleted };
