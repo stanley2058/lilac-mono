@@ -13,10 +13,10 @@ import {
 } from "@stanley2058/lilac-plugin-runtime";
 
 import {
+  DefinedServerTool,
   defineServerTool,
   type RequestContext,
   type ServerTool,
-  type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 import {
   decodeToolServerHeaders,
@@ -294,9 +294,8 @@ type OutboundFile = {
   readonly bytes: Uint8Array;
 };
 
-export class Attachment implements ServerTool {
-  id = "attachment";
-  private readonly tool: ServerTool;
+export class Attachment extends DefinedServerTool {
+  protected readonly tool: ServerTool;
 
   constructor(
     private readonly params: {
@@ -311,8 +310,9 @@ export class Attachment implements ServerTool {
       toolResultArtifacts?: ToolResultArtifactStore;
     },
   ) {
+    super();
     this.tool = defineServerTool({
-      id: this.id,
+      id: "attachment",
       callables: ({ callable }) => ({
         "attachment.add_files": callable({
           name: "Attachment Add Files",
@@ -335,26 +335,6 @@ export class Attachment implements ServerTool {
         }),
       }),
     });
-  }
-
-  async init(): Promise<void> {
-    await this.tool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.tool.destroy();
-  }
-
-  async list() {
-    return await this.tool.list();
-  }
-
-  async call(
-    callableId: string,
-    input: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    return await this.tool.call(callableId, input, opts);
   }
 
   private async callAddFiles(

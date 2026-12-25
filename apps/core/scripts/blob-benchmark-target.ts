@@ -58,11 +58,6 @@ export type BlobBenchmarkTargetConfigError =
   | BlobBenchmarkConfigInvalid
   | BlobBenchmarkCredentialMissing;
 
-export type BlobBenchmarkTargetDependencies = {
-  readonly readConfigText?: (configPath: string) => Promise<string>;
-  readonly environment?: Readonly<Record<string, string | undefined>>;
-};
-
 type CapturedConfigReadFailure =
   | { readonly kind: "panic"; readonly panic: Panic }
   | { readonly kind: "ordinary" };
@@ -88,10 +83,9 @@ function decodeCoreConfig(raw: unknown): ReturnType<typeof parseCoreConfigResult
 }
 
 function requiredEnvironmentValue(
-  environment: Readonly<Record<string, string | undefined>>,
   name: string,
 ): ResultType<string, BlobBenchmarkCredentialMissing> {
-  const value = environment[name];
+  const value = process.env[name];
   if (value !== undefined && value.length > 0) return Result.ok(value);
   return Result.err(
     new BlobBenchmarkCredentialMissing({
@@ -104,7 +98,6 @@ function requiredEnvironmentValue(
 function resolveBlobBenchmarkTarget(
   coreConfig: CoreConfig,
   dataDir: string,
-  environment: Readonly<Record<string, string | undefined>>,
 ): ResultType<BlobBenchmarkTarget, BlobBenchmarkCredentialMissing> {
   const configured = coreConfig.blobStorage;
   if (configured.kind === "local") {
@@ -115,13 +108,10 @@ function resolveBlobBenchmarkTarget(
   }
 
   return Result.gen(function* () {
-    const accessKeyId = yield* requiredEnvironmentValue(environment, configured.accessKeyIdEnv);
-    const secretAccessKey = yield* requiredEnvironmentValue(
-      environment,
-      configured.secretAccessKeyEnv,
-    );
+    const accessKeyId = yield* requiredEnvironmentValue(configured.accessKeyIdEnv);
+    const secretAccessKey = yield* requiredEnvironmentValue(configured.secretAccessKeyEnv);
     const sessionToken = configured.sessionTokenEnv
-      ? yield* requiredEnvironmentValue(environment, configured.sessionTokenEnv)
+      ? yield* requiredEnvironmentValue(configured.sessionTokenEnv)
       : undefined;
     return Result.ok({
       kind: "s3" as const,
@@ -137,18 +127,12 @@ function resolveBlobBenchmarkTarget(
   });
 }
 
-export async function loadBlobBenchmarkTargetConfig(
-  input: {
-    readonly configPath: string;
-    readonly dataDir: string;
-  },
-  dependencies: BlobBenchmarkTargetDependencies = {},
-): Promise<ResultType<LoadedBlobBenchmarkTarget, BlobBenchmarkTargetConfigError>> {
-  const readConfigText =
-    dependencies.readConfigText ?? ((configPath: string) => Bun.file(configPath).text());
-  const environment = dependencies.environment ?? process.env;
+export async function loadBlobBenchmarkTargetConfig(input: {
+  readonly configPath: string;
+  readonly dataDir: string;
+}): Promise<ResultType<LoadedBlobBenchmarkTarget, BlobBenchmarkTargetConfigError>> {
   const captured = await Result.tryPromise<string, ConfigReadFailureSettlement>({
-    try: () => readConfigText(input.configPath),
+    try: () => Bun.file(input.configPath).text(),
     catch: captureConfigReadFailure,
   });
   const settled = captured.mapError((settle) => settle());
@@ -172,7 +156,7 @@ export async function loadBlobBenchmarkTargetConfig(
         .mapError((error) => configInvalid(input.configPath, error.message)),
     )
     .andThen((coreConfig) =>
-      resolveBlobBenchmarkTarget(coreConfig, input.dataDir, environment).map((target) => ({
+      resolveBlobBenchmarkTarget(coreConfig, input.dataDir).map((target) => ({
         coreConfig,
         target,
       })),

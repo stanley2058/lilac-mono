@@ -1,9 +1,9 @@
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import { env, errorMessage, getModelProviders } from "@stanley2058/lilac-utils";
+import { env, errorCode, errorMessage, getModelProviders } from "@stanley2058/lilac-utils";
 import {
+  DefinedServerTool,
   defineServerTool,
   type RequestContext,
-  type ServerTool,
   type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 import {
@@ -12,27 +12,11 @@ import {
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
 import { Panic, Result, type Result as ResultType } from "better-result";
-import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
+import {
+  captureToolPromise,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
-function settleCapturedError<T, E>(
-  result: ResultType<T, { readonly cause: Error | Panic }>,
-  resolve: (cause: Error | Panic) => E,
-): ResultType<T, E> {
-  return result.mapError(({ cause }) => resolve(cause));
-}
-
-async function settleCapturedPromise<T, E>(
-  result: Promise<ResultType<T, { readonly cause: Error | Panic }>>,
-  resolve: (cause: Error | Panic) => E,
-): Promise<ResultType<T, E>> {
-  return settleCapturedError(await result, resolve);
-}
-
-function captureGenerateFailure(cause: unknown): { readonly cause: Error | Panic } {
-  if (Panic.is(cause)) return { cause };
-  if (cause instanceof Error) return { cause };
-  return { cause: new Error("Unknown image generation failure", { cause }) };
-}
 import { experimental_generateVideo as generateVideo, type GenerateVideoPrompt } from "ai";
 import { fileTypeFromBuffer } from "file-type";
 import fs from "node:fs/promises";
@@ -48,8 +32,10 @@ import {
   formatToolPathForRequestContext,
   inferExtensionFromMimeType,
   inferMimeTypeFromFilename,
-  resolveToolPathForRequestContext,
+  resolveToolPathForRequestContextResult,
 } from "@stanley2058/lilac-fs/attachment-utils";
+
+const GENERATE_FAILURE_FALLBACK = "Unknown image generation failure";
 
 function generateFailure(kind: ServerToolFailure["kind"], message: string): ServerToolFailure {
   return serverToolFailure({
@@ -60,7 +46,7 @@ function generateFailure(kind: ServerToolFailure["kind"], message: string): Serv
   });
 }
 
-type SupportedVideoModelId = "grok-imagine-video";
+const GROK_VIDEO_MODEL_ID = "grok-imagine-video";
 
 const GROK_VIDEO_ALLOWED_ASPECT_RATIOS = [
   "1:1",
@@ -72,7 +58,6 @@ const GROK_VIDEO_ALLOWED_ASPECT_RATIOS = [
   "2:3",
 ] as const;
 const GROK_VIDEO_ALLOWED_RESOLUTIONS = ["1280x720", "854x480", "640x480"] as const;
-const DEFAULT_VIDEO_MODEL_FALLBACK_ORDER: readonly SupportedVideoModelId[] = ["grok-imagine-video"];
 const VIDEO_GENERATE_DESCRIPTION =
   "Generate a video with a configured provider and write it to a local file (appends extension if omitted; never overwrites existing files, adding ' (1)' suffixes; restricted sessions are limited to their private /tmp directory).";
 export const videoGenerateInputSchema = z.object({
@@ -127,40 +112,6 @@ export const videoGenerateInputSchema = z.object({
 type VideoGenerateInput = z.infer<typeof videoGenerateInputSchema>;
 
 type VideoModelObject = Exclude<Parameters<typeof generateVideo>[0]["model"], string>;
-type GenerationProvider = "openai" | "openrouter" | "xai" | "vercel";
-
-type ModelDescriptor<TId extends string, TModel, TInput> = {
-  id: TId;
-  createModel: (providers: ReturnType<typeof getModelProviders>) => TModel | undefined;
-  validateInput: (input: TInput) => ResultType<void, ServerToolFailure>;
-};
-
-type VideoModelDescriptor = ModelDescriptor<
-  SupportedVideoModelId,
-  VideoModelObject,
-  VideoGenerateInput
->;
-
-function hasConfiguredProviderValue(config: {
-  readonly apiKey: string | undefined;
-  readonly baseUrl: string | undefined;
-}): boolean {
-  return Boolean(config.apiKey?.trim() || config.baseUrl?.trim());
-}
-
-function isConfiguredProvider(provider: GenerationProvider): boolean {
-  switch (provider) {
-    case "openai":
-      return hasConfiguredProviderValue(env.providers.openai);
-    case "openrouter":
-      return hasConfiguredProviderValue(env.providers.openrouter);
-    case "xai":
-      return hasConfiguredProviderValue(env.providers.xai);
-    case "vercel":
-      return hasConfiguredProviderValue(env.providers.vercel);
-  }
-}
-
 function isOneOf<const T extends readonly string[]>(allowed: T, value: string): value is T[number] {
   return (allowed as readonly string[]).includes(value);
 }
@@ -186,96 +137,27 @@ function validateGrokVideoInput(input: VideoGenerateInput): ResultType<void, Ser
   return Result.ok(undefined);
 }
 
-const VIDEO_MODEL_DESCRIPTORS: readonly VideoModelDescriptor[] = [
-  {
-    id: "grok-imagine-video",
-    createModel: (providers) => {
-      if (!isConfiguredProvider("xai")) {
-        return undefined;
-      }
-
-      const xaiProvider = providers.xai;
-      if (!xaiProvider || !("video" in xaiProvider)) {
-        return undefined;
-      }
-
-      const createVideoModel = xaiProvider.video;
-      if (typeof createVideoModel !== "function") {
-        return undefined;
-      }
-
-      return createVideoModel("grok-imagine-video") as VideoModelObject;
-    },
-    validateInput: validateGrokVideoInput,
-  },
-];
-
-function resolveAvailableModels<TId extends string, TModel, TInput>(
-  descriptors: readonly ModelDescriptor<TId, TModel, TInput>[],
-  providers: ReturnType<typeof getModelProviders>,
-): {
-  available: Partial<Record<TId, TModel>>;
-  byId: Map<TId, ModelDescriptor<TId, TModel, TInput>>;
-  ids: TId[];
-} {
-  const available: Partial<Record<TId, TModel>> = {};
-  const byId = new Map<TId, ModelDescriptor<TId, TModel, TInput>>();
-  const ids: TId[] = [];
-
-  for (const descriptor of descriptors) {
-    const model = descriptor.createModel(providers);
-    if (!model) continue;
-    available[descriptor.id] = model;
-    byId.set(descriptor.id, descriptor);
-    ids.push(descriptor.id);
-  }
-
-  return {
-    available,
-    byId,
-    ids,
-  };
+function resolveGrokVideoModel(): VideoModelObject | undefined {
+  const { apiKey, baseUrl } = env.providers.xai;
+  if (!apiKey?.trim() && !baseUrl?.trim()) return undefined;
+  const xaiProvider = getModelProviders().xai;
+  if (!xaiProvider || !("video" in xaiProvider)) return undefined;
+  const createVideoModel = xaiProvider.video;
+  if (typeof createVideoModel !== "function") return undefined;
+  return createVideoModel(GROK_VIDEO_MODEL_ID) as VideoModelObject;
 }
 
-function getAvailableVideoModels() {
-  const providers = getModelProviders();
-  return resolveAvailableModels(VIDEO_MODEL_DESCRIPTORS, providers);
-}
-
-function pickModel<TId extends string, TModel>(
-  available: Partial<Record<TId, TModel>>,
+function selectVideoModel(
   requested: string | undefined,
-  fallbackOrder: readonly TId[],
-  modalityLabel: string,
-): ResultType<{ id: TId; model: TModel }, ServerToolFailure> {
-  if (requested) {
-    const model = available[requested as TId];
-    if (!model) {
-      return Result.err(
-        generateFailure(
-          "unavailable",
-          `Requested model '${requested}' is not available for ${modalityLabel} generation (configured: ${Object.keys(available).join(", ") || "none"}).`,
-        ),
-      );
-    }
-
-    return Result.ok({
-      id: requested as TId,
-      model,
-    });
-  }
-
-  for (const id of fallbackOrder) {
-    const model = available[id];
-    if (model) {
-      return Result.ok({ id, model });
-    }
-  }
-
+): ResultType<VideoModelObject, ServerToolFailure> {
+  const model = resolveGrokVideoModel();
+  if (model && (!requested || requested === GROK_VIDEO_MODEL_ID)) return Result.ok(model);
   return Result.err(
     generateFailure(
       "unavailable",
-      `No ${modalityLabel} generation models are configured. Configure at least one provider for ${modalityLabel} generation.`,
+      requested
+        ? `Requested model '${requested}' is not available for video generation (configured: ${model ? GROK_VIDEO_MODEL_ID : "none"}).`
+        : "No video generation models are configured. Configure at least one provider for video generation.",
     ),
   );
 }
@@ -289,34 +171,20 @@ async function readImageDataFromPath(
   path: string,
   displayPath = path,
 ): Promise<ResultType<Buffer, ServerToolFailure>> {
-  const read = await settleCapturedPromise(
-    Result.tryPromise({
-      try: () => fs.readFile(path),
-      catch: captureGenerateFailure,
-    }),
-    (cause) => {
-      if (Panic.is(cause)) return preserveToolPanic(cause);
-      return generateFailure(
-        typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOENT"
-          ? "not_found"
-          : "unavailable",
-        errorMessage(cause),
-      );
-    },
-  );
+  const read = await captureToolPromise({
+    run: () => fs.readFile(path),
+    fallback: GENERATE_FAILURE_FALLBACK,
+    mapError: (cause) =>
+      generateFailure(errorCode(cause) === "ENOENT" ? "not_found" : "unavailable", cause.message),
+  });
   return Result.gen(async function* () {
     const bytes = yield* read;
     const typeFromBytes = yield* Result.await(
-      settleCapturedPromise(
-        Result.tryPromise({
-          try: () => fileTypeFromBuffer(bytes),
-          catch: captureGenerateFailure,
-        }),
-        (cause) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          return generateFailure("unavailable", errorMessage(cause));
-        },
-      ),
+      captureToolPromise({
+        run: () => fileTypeFromBuffer(bytes),
+        fallback: GENERATE_FAILURE_FALLBACK,
+        mapError: (cause) => generateFailure("unavailable", cause.message),
+      }),
     );
 
     if (typeFromBytes?.mime?.startsWith("image/")) {
@@ -347,21 +215,11 @@ export async function buildVideoGenerationPrompt(
   }
 
   return Result.gen(async function* () {
-    const resolvedImage = yield* settleCapturedError(
-      Result.try({
-        try: () =>
-          resolveToolPathForRequestContext({
-            cwd,
-            inputPath: input.inputImage!,
-            context,
-          }),
-        catch: captureGenerateFailure,
-      }),
-      (cause) => {
-        if (Panic.is(cause)) return preserveToolPanic(cause);
-        return generateFailure("denied", errorMessage(cause));
-      },
-    );
+    const resolvedImage = yield* resolveToolPathForRequestContextResult({
+      cwd,
+      inputPath: input.inputImage!,
+      context,
+    }).mapError((error) => generateFailure("denied", error.message));
     const image = yield* Result.await(
       readImageDataFromPath(
         resolvedImage,
@@ -411,31 +269,9 @@ async function writeFileWithUniqueName(
   );
 }
 
-export function generateVideoWithModel(
-  model: VideoModelObject,
-  prompt: GenerateVideoPrompt,
-  opts?: {
-    abortSignal?: AbortSignal;
-    aspectRatio?: `${number}:${number}`;
-    resolution?: `${number}x${number}`;
-    duration?: number;
-  },
-) {
-  return generateVideo({
-    model,
-    prompt,
-    abortSignal: opts?.abortSignal,
-    aspectRatio: opts?.aspectRatio,
-    resolution: opts?.resolution,
-    duration: opts?.duration,
-  });
-}
-
-export class Generate implements ServerTool {
-  id = "generate";
-
-  private readonly tool = defineServerTool({
-    id: this.id,
+export class Generate extends DefinedServerTool {
+  protected readonly tool = defineServerTool({
+    id: "generate",
     callables: ({ callable }) => ({
       "generate.image": callable({
         name: "Generate Image",
@@ -456,10 +292,9 @@ export class Generate implements ServerTool {
         inputSchema: videoGenerateInputSchema,
         validation: "zod",
         catalog: () => {
-          const videoModels = getAvailableVideoModels().ids;
-          if (videoModels.length === 0) return false;
+          if (!resolveGrokVideoModel()) return false;
           return {
-            description: `${VIDEO_GENERATE_DESCRIPTION} Available models: ${videoModels.join(", ")}.`,
+            description: `${VIDEO_GENERATE_DESCRIPTION} Available models: ${GROK_VIDEO_MODEL_ID}.`,
           };
         },
         run: (input, opts) => this.callGenerateVideo(input, opts),
@@ -467,64 +302,21 @@ export class Generate implements ServerTool {
     }),
   });
 
-  async init(): Promise<void> {
-    await this.tool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.tool.destroy();
-  }
-
-  async list() {
-    return this.tool.list();
-  }
-
-  async call(
-    callableId: string,
-    input: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    return this.tool.call(callableId, input, opts);
-  }
-
   private async callGenerateVideo(
     payload: VideoGenerateInput,
     opts?: ServerToolCallOptions,
   ): Promise<ServerToolResult> {
     return Result.gen(
       async function* (this: Generate) {
-        const availableModels = getAvailableVideoModels();
-        const picked = yield* pickModel(
-          availableModels.available,
-          payload.model,
-          DEFAULT_VIDEO_MODEL_FALLBACK_ORDER,
-          "video",
-        );
-
-        const descriptor = availableModels.byId.get(picked.id);
-        if (!descriptor) {
-          return Result.err(
-            generateFailure("internal", `Model descriptor not found for '${picked.id}'.`),
-          );
-        }
-        yield* descriptor.validateInput(payload);
+        const model = yield* selectVideoModel(payload.model);
+        yield* validateGrokVideoInput(payload);
 
         const cwd = opts?.context?.cwd ?? process.cwd();
-        const resolvedTarget = yield* settleCapturedError(
-          Result.try({
-            try: () =>
-              resolveToolPathForRequestContext({
-                cwd,
-                inputPath: payload.path,
-                context: opts?.context,
-              }),
-            catch: captureGenerateFailure,
-          }),
-          (cause) => {
-            if (Panic.is(cause)) return preserveToolPanic(cause);
-            return generateFailure("denied", errorMessage(cause));
-          },
-        );
+        const resolvedTarget = yield* resolveToolPathForRequestContextResult({
+          cwd,
+          inputPath: payload.path,
+          context: opts?.context,
+        }).mapError((error) => generateFailure("denied", error.message));
 
         const prompt = yield* Result.await(
           buildVideoGenerationPrompt(
@@ -538,25 +330,20 @@ export class Generate implements ServerTool {
         );
 
         const res = yield* Result.await(
-          settleCapturedPromise(
-            Result.tryPromise({
-              try: () =>
-                generateVideoWithModel(picked.model, prompt, {
-                  abortSignal: opts?.signal,
-                  aspectRatio: payload.aspectRatio as `${number}:${number}` | undefined,
-                  resolution: payload.resolution as `${number}x${number}` | undefined,
-                  duration: payload.duration,
-                }),
-              catch: captureGenerateFailure,
-            }),
-            (cause) => {
-              if (Panic.is(cause)) return preserveToolPanic(cause);
-              return generateFailure(
-                opts?.signal?.aborted ? "cancelled" : "unavailable",
-                errorMessage(cause),
-              );
-            },
-          ),
+          captureToolPromise({
+            run: () =>
+              generateVideo({
+                model,
+                prompt,
+                abortSignal: opts?.signal,
+                aspectRatio: payload.aspectRatio as `${number}:${number}` | undefined,
+                resolution: payload.resolution as `${number}x${number}` | undefined,
+                duration: payload.duration,
+              }),
+            fallback: GENERATE_FAILURE_FALLBACK,
+            mapError: (cause) =>
+              generateFailure(opts?.signal?.aborted ? "cancelled" : "unavailable", cause.message),
+          }),
         );
 
         const video = res.video;
@@ -565,16 +352,11 @@ export class Generate implements ServerTool {
         const targetWithExt =
           originalExt.length > 0 ? resolvedTarget : `${resolvedTarget}${inferredExt}`;
         yield* Result.await(
-          settleCapturedPromise(
-            Result.tryPromise({
-              try: () => fs.mkdir(dirname(targetWithExt), { recursive: true }),
-              catch: captureGenerateFailure,
-            }),
-            (cause) => {
-              if (Panic.is(cause)) return preserveToolPanic(cause);
-              return generateFailure("unavailable", errorMessage(cause));
-            },
-          ),
+          captureToolPromise({
+            run: () => fs.mkdir(dirname(targetWithExt), { recursive: true }),
+            fallback: GENERATE_FAILURE_FALLBACK,
+            mapError: (cause) => generateFailure("unavailable", cause.message),
+          }),
         );
         const outPath = yield* Result.await(
           writeFileWithUniqueName(targetWithExt, video.uint8Array),
@@ -585,7 +367,7 @@ export class Generate implements ServerTool {
           path: formatToolPathForRequestContext({ path: outPath, context: opts?.context }),
           bytes: video.uint8Array.byteLength,
           mimeType: video.mediaType,
-          model: picked.id,
+          model: GROK_VIDEO_MODEL_ID,
           warnings: res.warnings,
           providerMetadata: res.providerMetadata,
         });

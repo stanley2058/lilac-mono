@@ -105,7 +105,6 @@ export type ClaudeContinuationRuntime<
   }): number | null;
   recordSuccessfulModelCall(canonicalMessages: readonly ModelMessage[]): Promise<void>;
   retireForRetry(): Promise<void>;
-  retireForCanonicalReplacement(): Promise<void>;
   finalize(input: TTerminal): Promise<boolean>;
   markTerminalFailure(cancelled: boolean): void;
   markUncertain(): void;
@@ -343,10 +342,6 @@ export function createClaudeContinuationRuntime<
       recordAttemptOutcome("failed");
       await owner.retireForRetry();
     },
-    retireForCanonicalReplacement: async () => {
-      recordAttemptOutcome("failed");
-      await owner.retireForCanonicalReplacement();
-    },
     finalize: async (terminal) => {
       const { canonicalMessages, isCancellationRequested } = terminal;
       const attempt = currentAttempt;
@@ -378,7 +373,6 @@ export function createClaudeContinuationRuntime<
         return false;
       }
       const finalized = finalizedResult.value;
-      if (!finalized) return false;
       if (isCancellationRequested()) {
         recordAttemptOutcome("cancelled");
         return false;

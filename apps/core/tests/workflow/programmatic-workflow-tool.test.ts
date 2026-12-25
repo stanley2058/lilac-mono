@@ -101,6 +101,61 @@ describe("ProgrammaticWorkflow trusted auto-run", () => {
     root = null;
   });
 
+  it("denies a definition that is a symlink", async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-symlink-"));
+    const definitions = path.join(root, ".lilac", "workflows");
+    await fs.mkdir(definitions, { recursive: true });
+    await fs.writeFile(path.join(root, "outside.js"), source());
+    await fs.symlink(path.join(root, "outside.js"), path.join(definitions, "linked.js"));
+    const tool = new ProgrammaticWorkflow({
+      blobStore,
+      dataDir: path.join(root, "data"),
+      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
+    });
+    await tool.init();
+
+    expect(
+      await tool.call(
+        "workflow.definition.get",
+        { scope: "project", name: "linked" },
+        { context: { cwd: root, safetyMode: "trusted" } },
+      ),
+    ).toMatchObject({ status: "error", error: { kind: "denied", code: "workflow_denied" } });
+    await tool.destroy();
+  });
+
+  it("reports an invalid agent profile as a usage error", async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-workflow-profile-"));
+    const definitions = path.join(root, ".lilac", "workflows");
+    await fs.mkdir(definitions, { recursive: true });
+    await fs.writeFile(
+      path.join(definitions, "audit-routes.js"),
+      source().replace('profile: "explore"', 'profile: "primary"'),
+    );
+    const tool = new ProgrammaticWorkflow({
+      blobStore,
+      dataDir: path.join(root, "data"),
+      dbPath: migratedWorkflowDb(path.join(root, "workflow.sqlite")),
+    });
+    await tool.init();
+
+    expect(
+      await tool.call(
+        "workflow.definition.validate",
+        { scope: "project", name: "audit-routes" },
+        { context: { cwd: root, safetyMode: "trusted" } },
+      ),
+    ).toMatchObject({
+      status: "error",
+      error: {
+        kind: "usage",
+        code: "workflow_usage",
+        message: expect.stringContaining("must name a subagent permission profile"),
+      },
+    });
+    await tool.destroy();
+  });
+
   it("accepts equivalent native origin IDs for runs and scheduled triggers", async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-native-workflow-"));
     const workspaceRoot = path.join(root, "workspace");

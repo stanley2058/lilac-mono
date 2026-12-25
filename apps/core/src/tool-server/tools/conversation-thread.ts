@@ -8,6 +8,7 @@ import {
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
 import {
+  DefinedServerTool,
   defineServerTool,
   type ServerTool,
   type ServerToolCallOptions,
@@ -260,8 +261,8 @@ async function nativeConversationOperation<T>(
   });
 }
 
-export class ConversationThread implements ServerTool {
-  private readonly tool: ServerTool;
+export class ConversationThread extends DefinedServerTool {
+  protected readonly tool: ServerTool;
 
   constructor(
     private readonly params: {
@@ -269,6 +270,7 @@ export class ConversationThread implements ServerTool {
       nativeSearch?: NativeSearchService;
     },
   ) {
+    super();
     this.tool = defineServerTool({
       id: "conversation.thread",
       callables: ({ callable }) => ({
@@ -339,29 +341,5 @@ export class ConversationThread implements ServerTool {
         }),
       }),
     });
-  }
-
-  get id(): string {
-    return this.tool.id;
-  }
-
-  init(): Promise<void> {
-    return this.tool.init();
-  }
-
-  destroy(): Promise<void> {
-    return this.tool.destroy();
-  }
-
-  list() {
-    return this.tool.list();
-  }
-
-  call(
-    callableId: string,
-    input: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    return this.tool.call(callableId, input, opts);
   }
 }

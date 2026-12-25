@@ -52,7 +52,6 @@ export type CorePrimaryPrefixSelection =
         | "missing-binding"
         | "lineage-version-mismatch"
         | "atom-count-unreachable"
-        | "missing-suffix"
         | "prefix-digest-mismatch"
         | "canonical-count-mismatch"
         | "pre-input-head-mismatch"

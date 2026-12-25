@@ -8,27 +8,11 @@ import {
 import { isRecord } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
-import { redactSecrets } from "@stanley2058/lilac-tool-results/secret-redaction";
+import {
+  isSensitivePreviewKey,
+  redactSecrets,
+} from "@stanley2058/lilac-tool-results/secret-redaction";
 import { bashOutputSchema } from "./bash";
-
-const SENSITIVE_KEYS = new Set([
-  "authorization",
-  "Authorization",
-  "apiKey",
-  "apikey",
-  "token",
-  "access",
-  "refresh",
-  "idToken",
-  "code",
-  "pkceVerifier",
-  "privateKey",
-  "privateKeyPem",
-  "private_key",
-  "pem",
-  "keyPath",
-  "password",
-]);
 
 const DEFAULT_PREVIEW_MAX_CHARS = 4_000;
 
@@ -52,7 +36,7 @@ function toSerializablePreview(value: unknown, maxChars?: number): string {
   const serialized = Result.try({
     try: () =>
       JSON.stringify(value, (key, nested) => {
-        if (SENSITIVE_KEYS.has(key)) return "<redacted>";
+        if (isSensitivePreviewKey(key)) return "<redacted>";
 
         if (nested instanceof Error) {
           return {

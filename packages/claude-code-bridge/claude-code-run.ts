@@ -174,20 +174,7 @@ function cleanupFailureToAggregateError(error: ClaudeCodeRunCleanupFailed): Aggr
   return new AggregateError(error.failures, error.message);
 }
 
-export type ClaudeNativeSessionStart =
-  | {
-      readonly mode: "ephemeral";
-    }
-  | {
-      readonly mode: "fresh";
-      readonly sessionId: string;
-    }
-  | {
-      readonly mode: "fork";
-      readonly baseSessionId: string;
-      readonly sessionId: string;
-      readonly expectedSourceLastModified: number;
-    };
+export type ClaudeNativeSessionStart = Readonly<z.infer<typeof nativeSessionStartSchema>>;
 
 export type ClaudeNativeAttemptObservation = {
   readonly requestedSessionId: string | null;
@@ -205,11 +192,7 @@ export type ClaudeNativeAttemptObservation = {
   readonly callbackError: string | null;
 };
 
-export type ClaudeNativeSessionMetadata = {
-  readonly sessionId: string;
-  readonly cwd: string;
-  readonly lastModified: number;
-};
+export type ClaudeNativeSessionMetadata = Readonly<z.infer<typeof sessionInfoSchema>>;
 
 export type ClaudeNativeSessionValidationIssue = {
   readonly code:

@@ -4,39 +4,20 @@ import {
   decodeModelsDevRegistry,
   registryModelCatalog,
   type ModelCatalog,
+  type ModelCost,
+  type ModelLimits,
   type ModelsDevProviderInfo,
   type ModelsDevModel,
 } from "./model-catalog-schema";
 import { bundledCodexAstra, modelCatalogCache } from "./model-catalog-cache";
 import { claudeAliasTarget } from "./model-catalog-family";
-export { decodeModelsDevRegistry } from "./model-catalog-schema";
+export { decodeModelsDevRegistry, type ModelCost, type ModelLimits } from "./model-catalog-schema";
 
 import { capturePromiseResult, captureResultOutcome, isPanic } from "./runtime-utils";
 
 export type ModelSpecifier = string;
 
 export type ModelModality = "text" | "image" | "audio" | "video" | "pdf";
-
-export type ModelCost = {
-  /** USD per 1M tokens. */
-  input: number;
-  output: number;
-  cache_read?: number;
-  cache_write?: number;
-  input_audio?: number;
-  output_audio?: number;
-  context_over_200k?: {
-    input: number;
-    output: number;
-    cache_read?: number;
-    cache_write?: number;
-  };
-};
-
-export type ModelLimits = {
-  context: number;
-  output: number;
-};
 
 export type ModelCapabilityInfo = {
   provider: string;

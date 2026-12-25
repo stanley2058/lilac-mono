@@ -1,8 +1,6 @@
 {
   "name": "@stanley2058/lilac-core",
-  "module": "src/index.ts",
   "exports": {
-    ".": "./src/index.ts",
     "./tool-server/host": "./src/tool-server/host.ts"
   },
   "type": "module",

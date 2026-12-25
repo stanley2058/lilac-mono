@@ -133,7 +133,7 @@ async function executeApplyPatchResult(params: {
   }
 
   const applied = await applyHunksResult(cwd, hunks, {
-    denyPaths: params.denyPaths,
+    denyPaths: params.input.dangerouslyAllow === true ? undefined : params.denyPaths,
     signal: params.abortSignal,
   });
   return applied.map((output) => ({ output, hunkCount: hunks.length }));

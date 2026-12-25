@@ -2081,6 +2081,16 @@ describe("tool-server surface", () => {
     expect((res as any).ok).toBe(true);
     expect(adapter.sendCalls.length).toBe(1);
     expect(adapter.sendCalls[0]?.opts?.silent).toBe(true);
+
+    await expect(
+      tool.call("surface.messages.send", {
+        sessionId: "ops",
+        text: "hi",
+        silent: "false",
+        client: "discord",
+      }),
+    ).rejects.toThrow("expected boolean");
+    expect(adapter.sendCalls.length).toBe(1);
   });
 
   it("defaults Discord sends to plain and forwards an explicit style", async () => {

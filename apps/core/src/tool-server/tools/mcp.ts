@@ -5,8 +5,15 @@ import {
   type ServerToolFailure,
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
-import { defineServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
-import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
+import {
+  DefinedServerTool,
+  defineServerTool,
+} from "@stanley2058/lilac-surface-contracts/server-tool";
+import {
+  captureToolOperation,
+  captureToolPromise,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import {
   MCP_CONFIG_VERSION,
@@ -35,11 +42,7 @@ const optionalServerIdInputSchema = z.strictObject({
     .describe("Configured MCP server ID; omit for all servers."),
 });
 
-function captureMcpFailure(cause: unknown): { readonly cause: Error | Panic } {
-  if (Panic.is(cause)) return { cause };
-  if (cause instanceof Error) return { cause };
-  return { cause: new Error(String(cause), { cause }) };
-}
+const MCP_FAILURE_FALLBACK = "MCP operation failed";
 
 const [stdioServerInputSchema, httpServerInputSchema] = mcpServerInputSchemaV1.options;
 const mcpAddInputSchema = z.discriminatedUnion("transport", [
@@ -102,9 +105,8 @@ function mapMcpFailure(kind: ServerToolFailure["kind"]): (error: Error) => Serve
   };
 }
 
-export class McpManagement implements ServerTool {
-  id = "mcp";
-  private readonly serverTool: ServerTool;
+export class McpManagement extends DefinedServerTool {
+  protected readonly tool: ServerTool;
   private mutationQueue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -115,8 +117,9 @@ export class McpManagement implements ServerTool {
       readonly configPath: string;
     },
   ) {
-    this.serverTool = defineServerTool({
-      id: this.id,
+    super();
+    this.tool = defineServerTool({
+      id: "mcp",
       callables: ({ callable }) => ({
         "mcp.list": callable({
           name: "MCP List",
@@ -175,22 +178,6 @@ export class McpManagement implements ServerTool {
         }),
       }),
     });
-  }
-
-  async init(): Promise<void> {
-    await this.serverTool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.serverTool.destroy();
-  }
-
-  async list() {
-    return this.serverTool.list();
-  }
-
-  async call(callableId: string, rawInput: Record<string, unknown>): Promise<ServerToolResult> {
-    return this.serverTool.call(callableId, rawInput);
   }
 
   private async callList(): Promise<ServerToolResult> {
@@ -330,24 +317,20 @@ export class McpManagement implements ServerTool {
       );
     }
     return (
-      await Result.tryPromise({
-        try: () => this.params.providers.startAuthorization(serverId),
-        catch: captureMcpFailure,
+      await captureToolPromise({
+        run: () => this.params.providers.startAuthorization(serverId),
+        fallback: MCP_FAILURE_FALLBACK,
+        mapError: (cause) => mcpFailure("unavailable", cause.message),
       })
-    )
-      .mapError(({ cause }) => {
-        if (Panic.is(cause)) return preserveToolPanic(cause);
-        return mcpFailure("unavailable", cause.message);
-      })
-      .map((result) =>
-        result.status === "authorized"
-          ? { status: result.status }
-          : {
-              status: result.status,
-              authorizationUrl: result.authorizationUrl,
-              callbackUrl: result.callbackUrl,
-            },
-      );
+    ).map((result) =>
+      result.status === "authorized"
+        ? { status: result.status }
+        : {
+            status: result.status,
+            authorizationUrl: result.authorizationUrl,
+            callbackUrl: result.callbackUrl,
+          },
+    );
   }
 
   private async callReload({
@@ -382,12 +365,10 @@ export class McpManagement implements ServerTool {
   private reconcileProviders(
     config: Parameters<McpManagementProviders["reconcile"]>[0],
   ): ResultType<void, ServerToolFailure> {
-    return Result.try({
-      try: () => this.params.providers.reconcile(config),
-      catch: captureMcpFailure,
-    }).mapError(({ cause }) => {
-      if (Panic.is(cause)) return preserveToolPanic(cause);
-      return mcpFailure("unavailable", cause.message);
+    return captureToolOperation({
+      run: () => this.params.providers.reconcile(config),
+      fallback: MCP_FAILURE_FALLBACK,
+      mapError: (cause) => mcpFailure("unavailable", cause.message),
     });
   }
 

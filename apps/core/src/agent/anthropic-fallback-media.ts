@@ -63,8 +63,6 @@ type AnthropicFallbackCacheMaterializeDecision = {
 const anthropicFallbackMemoryCache = new Map<string, AnthropicFallbackCacheRecord>();
 const anthropicFallbackInflight = new Map<string, Promise<AnthropicFallbackImageFitResult>>();
 
-export type AnthropicFallbackBlobStore = BlobStore;
-
 export function isAnthropicModelSpec(spec: string): boolean {
   return spec.startsWith("anthropic/") || spec.includes("/anthropic/");
 }
@@ -259,10 +257,9 @@ async function readAnthropicFallbackCache(params: {
   url: URL;
   cacheDir: string;
   blobStore: BlobStore;
-  nowMs?: number;
 }): Promise<AnthropicFallbackImageFitResult | AnthropicFallbackCacheRecord | null> {
   const urlText = params.url.toString();
-  const nowMs = params.nowMs ?? Date.now();
+  const nowMs = Date.now();
   const inMemory = anthropicFallbackMemoryCache.get(urlText);
   const paths = getAnthropicFallbackCachePaths(params.cacheDir, params.url);
   let meta = inMemory && isFreshAnthropicFallbackCache(inMemory.cachedAt, nowMs) ? inMemory : null;
@@ -624,7 +621,7 @@ export function buildExperimentalDownloadForAnthropicFallback(params: {
   spec: string;
   provider: string;
   providerOptions: { [x: string]: JSONObject } | undefined;
-  blobStore: AnthropicFallbackBlobStore;
+  blobStore: BlobStore;
   downloadUrl?: (url: URL) => Promise<{ data: Uint8Array; mediaType: string | undefined }>;
   cacheDir?: string;
   fitImage?: (input: {

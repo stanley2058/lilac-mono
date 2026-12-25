@@ -11,26 +11,17 @@ import {
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
 import {
+  DefinedServerTool,
   defineServerTool,
-  type ServerTool,
-  type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { z } from "zod";
 import { Panic, Result, type Result as ResultType } from "better-result";
-import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
+import {
+  captureToolPromise,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
-function captureCodexFailure(cause: unknown): { readonly cause: Error | Panic } {
-  if (Panic.is(cause)) return { cause };
-  if (cause instanceof Error) return { cause };
-  return { cause: new Error("Codex operation failed", { cause }) };
-}
-
-async function settleCapturedPromise<T, E>(
-  result: Promise<ResultType<T, { readonly cause: Error | Panic }>>,
-  resolve: (cause: Error | Panic) => E,
-): Promise<ResultType<T, E>> {
-  return (await result).mapError(({ cause }) => resolve(cause));
-}
+const CODEX_FAILURE_FALLBACK = "Codex operation failed";
 
 function codexFailure(kind: ServerToolFailure["kind"], message: string): ServerToolFailure {
   return serverToolFailure({
@@ -45,16 +36,11 @@ async function observeCodexLogin(
   login: CodexOAuthLogin,
 ): Promise<ResultType<void, ServerToolFailure>> {
   return (
-    await settleCapturedPromise(
-      Result.tryPromise({
-        try: () => login.result,
-        catch: captureCodexFailure,
-      }),
-      (cause) => {
-        if (Panic.is(cause)) return preserveToolPanic(cause);
-        return codexFailure("unavailable", cause.message);
-      },
-    )
+    await captureToolPromise({
+      run: () => login.result,
+      fallback: CODEX_FAILURE_FALLBACK,
+      mapError: (cause) => codexFailure("unavailable", cause.message),
+    })
   ).map(() => undefined);
 }
 
@@ -130,11 +116,9 @@ const defaultDependencies: CodexDependencies = {
   storagePath: getCodexAuthStoragePath,
 };
 
-export class Codex implements ServerTool {
-  id = "codex";
-
-  private readonly tool = defineServerTool({
-    id: this.id,
+export class Codex extends DefinedServerTool {
+  protected readonly tool = defineServerTool({
+    id: "codex",
     destroy: async () => {
       pendingGeneration += 1;
       await runPendingTransition(async () => {
@@ -151,7 +135,7 @@ export class Codex implements ServerTool {
         inputSchema: loginInputSchema,
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("codex.login", input),
+        run: (input) => this.login(input),
       }),
       "codex.status": callable({
         name: "Codex Status",
@@ -160,7 +144,7 @@ export class Codex implements ServerTool {
         inputSchema: statusInputSchema,
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("codex.status", input),
+        run: () => this.status(),
       }),
       "codex.logout": callable({
         name: "Codex Logout",
@@ -168,187 +152,140 @@ export class Codex implements ServerTool {
         inputSchema: logoutInputSchema,
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("codex.logout", input),
+        run: () => this.logout(),
       }),
     }),
   });
 
-  constructor(private readonly dependencies: CodexDependencies = defaultDependencies) {}
-
-  async init(): Promise<void> {
-    await this.tool.init();
+  constructor(private readonly dependencies: CodexDependencies = defaultDependencies) {
+    super();
   }
 
-  async destroy(): Promise<void> {
-    await this.tool.destroy();
-  }
-
-  async list() {
-    return this.tool.list();
-  }
-
-  async call(
-    callableId: string,
-    input: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    if (
-      callableId !== "codex.login" &&
-      callableId !== "codex.status" &&
-      callableId !== "codex.logout"
-    ) {
-      return Result.err(codexFailure("usage", "Invalid callable ID"));
-    }
-    return this.tool.call(callableId, input, opts);
-  }
-
-  private async runCallable(
-    callableId: "codex.login" | "codex.status" | "codex.logout",
-    input: Record<string, unknown>,
-  ): Promise<ServerToolResult> {
-    if (callableId === "codex.login") {
-      const payload = input as z.output<typeof loginInputSchema>;
-      if (payload.mode === "start") {
-        const generation = ++pendingGeneration;
-        return (
-          await settleCapturedPromise(
-            Result.tryPromise({
-              try: () =>
-                runPendingTransition(async () => {
-                  if (generation !== pendingGeneration) {
-                    return Result.err(codexFailure("conflict", "Codex OAuth login was superseded"));
-                  }
-                  const previous = pending;
-                  pending = null;
-                  await previous?.close();
-                  if (generation !== pendingGeneration) {
-                    return Result.err(codexFailure("conflict", "Codex OAuth login was superseded"));
-                  }
-
-                  const login = await this.dependencies.startLogin({ callbackServer: "optional" });
-                  if (generation !== pendingGeneration) {
-                    await login.close();
-                    return Result.err(codexFailure("conflict", "Codex OAuth login was superseded"));
-                  }
-                  pending = login;
-                  void observeCodexLogin(login).then(() => {
-                    if (pending === login) pending = null;
-                  });
-                  return Result.ok({
-                    step: "start" as const,
-                    authorizeUrl: login.authorizeUrl,
-                    redirectUri: login.redirectUri,
-                    port: login.port,
-                    state: login.state,
-                    pkceVerifier: login.pkce.verifier,
-                    storagePath: login.storagePath,
-                    instructions: [
-                      "1) Open authorizeUrl in your browser.",
-                      "2) Sign in and approve.",
-                      "3) The localhost callback exchanges and stores tokens automatically. If it cannot connect, run codex.login mode=exchange with callbackUrl and pkceVerifier. A manually extracted code also requires state.",
-                    ].join("\n"),
-                  });
-                }),
-              catch: captureCodexFailure,
-            }),
-            (cause) => {
-              if (Panic.is(cause)) return preserveToolPanic(cause);
-              return codexFailure("unavailable", cause.message);
-            },
-          )
-        ).andThen((result) => result);
-      }
-
-      if (!pending) {
-        return Result.err(
-          codexFailure(
-            "conflict",
-            "Missing PKCE challenge. Re-run codex.login mode=start before manual exchange.",
-          ),
-        );
-      }
-      const login = pending;
+  private async login(input: z.output<typeof loginInputSchema>): Promise<ServerToolResult> {
+    if (input.mode === "start") {
+      const generation = ++pendingGeneration;
       return (
-        await settleCapturedPromise(
-          Result.tryPromise({
-            try: () => login.exchange(payload),
-            catch: captureCodexFailure,
-          }),
-          (cause) => {
-            if (Panic.is(cause)) return preserveToolPanic(cause);
-            return codexFailure("denied", cause.message);
-          },
-        )
-      ).map((result) => {
-        if (pending === login) pending = null;
-        return { step: "exchange" as const, ...result };
-      });
-    }
-
-    if (callableId === "codex.status") {
-      const loaded = await this.dependencies.readTokens();
-      return loaded.match<() => ServerToolResult>({
-        ok:
-          ({ value: tokens }) =>
-          () =>
-            Result.ok({
-              configured: tokens !== null,
-              storagePath: this.dependencies.storagePath(),
-              expires: tokens?.expires,
-              accountId: tokens?.accountId,
-            }),
-        err: (error) => () => {
-          if (Panic.is(error)) return preserveToolPanic(error);
-          switch (error._tag) {
-            case "CodexTokensReadFailed":
-              if (error.operation === "inspect") {
-                return Result.err(codexFailure("unavailable", error.message));
+        await captureToolPromise({
+          run: () =>
+            runPendingTransition(async () => {
+              if (generation !== pendingGeneration) {
+                return Result.err(codexFailure("conflict", "Codex OAuth login was superseded"));
               }
-              return Result.ok({
-                configured: false,
-                storagePath: this.dependencies.storagePath(),
-              });
-            case "CodexTokensMalformed":
-            case "CodexTokensCorrupt":
-            case "CodexTokensUnsupportedVersion":
-              return Result.ok({
-                configured: false,
-                storagePath: this.dependencies.storagePath(),
-              });
-          }
-        },
-      })();
-    }
+              const previous = pending;
+              pending = null;
+              await previous?.close();
+              if (generation !== pendingGeneration) {
+                return Result.err(codexFailure("conflict", "Codex OAuth login was superseded"));
+              }
 
-    if (callableId === "codex.logout") {
-      pendingGeneration += 1;
-      return (
-        await settleCapturedPromise(
-          Result.tryPromise({
-            try: () =>
-              runPendingTransition(async () => {
-                const login = pending;
-                pending = null;
-                await login?.close();
-                const cleared = await this.dependencies.clearTokens();
-                return cleared.match<() => ServerToolResult>({
-                  ok: () => () =>
-                    Result.ok({ ok: true as const, storagePath: this.dependencies.storagePath() }),
-                  err: (error) => () => {
-                    if (Panic.is(error)) return preserveToolPanic(error);
-                    return Result.err(codexFailure("unavailable", error.message));
-                  },
-                })();
-              }),
-            catch: captureCodexFailure,
-          }),
-          (cause) => {
-            if (Panic.is(cause)) return preserveToolPanic(cause);
-            return codexFailure("unavailable", cause.message);
-          },
-        )
+              const login = await this.dependencies.startLogin({ callbackServer: "optional" });
+              if (generation !== pendingGeneration) {
+                await login.close();
+                return Result.err(codexFailure("conflict", "Codex OAuth login was superseded"));
+              }
+              pending = login;
+              void observeCodexLogin(login).then(() => {
+                if (pending === login) pending = null;
+              });
+              return Result.ok({
+                step: "start" as const,
+                authorizeUrl: login.authorizeUrl,
+                redirectUri: login.redirectUri,
+                port: login.port,
+                state: login.state,
+                pkceVerifier: login.pkce.verifier,
+                storagePath: login.storagePath,
+                instructions: [
+                  "1) Open authorizeUrl in your browser.",
+                  "2) Sign in and approve.",
+                  "3) The localhost callback exchanges and stores tokens automatically. If it cannot connect, run codex.login mode=exchange with callbackUrl and pkceVerifier. A manually extracted code also requires state.",
+                ].join("\n"),
+              });
+            }),
+          fallback: CODEX_FAILURE_FALLBACK,
+          mapError: (cause) => codexFailure("unavailable", cause.message),
+        })
       ).andThen((result) => result);
     }
-    return Result.err(codexFailure("internal", `Unhandled callable ID '${callableId}'`));
+
+    if (!pending) {
+      return Result.err(
+        codexFailure(
+          "conflict",
+          "Missing PKCE challenge. Re-run codex.login mode=start before manual exchange.",
+        ),
+      );
+    }
+    const login = pending;
+    return (
+      await captureToolPromise({
+        run: () => login.exchange(input),
+        fallback: CODEX_FAILURE_FALLBACK,
+        mapError: (cause) => codexFailure("denied", cause.message),
+      })
+    ).map((result) => {
+      if (pending === login) pending = null;
+      return { step: "exchange" as const, ...result };
+    });
+  }
+
+  private async status(): Promise<ServerToolResult> {
+    const loaded = await this.dependencies.readTokens();
+    return loaded.match<() => ServerToolResult>({
+      ok:
+        ({ value: tokens }) =>
+        () =>
+          Result.ok({
+            configured: tokens !== null,
+            storagePath: this.dependencies.storagePath(),
+            expires: tokens?.expires,
+            accountId: tokens?.accountId,
+          }),
+      err: (error) => () => {
+        if (Panic.is(error)) return preserveToolPanic(error);
+        switch (error._tag) {
+          case "CodexTokensReadFailed":
+            if (error.operation === "inspect") {
+              return Result.err(codexFailure("unavailable", error.message));
+            }
+            return Result.ok({
+              configured: false,
+              storagePath: this.dependencies.storagePath(),
+            });
+          case "CodexTokensMalformed":
+          case "CodexTokensCorrupt":
+          case "CodexTokensUnsupportedVersion":
+            return Result.ok({
+              configured: false,
+              storagePath: this.dependencies.storagePath(),
+            });
+        }
+      },
+    })();
+  }
+
+  private async logout(): Promise<ServerToolResult> {
+    pendingGeneration += 1;
+    return (
+      await captureToolPromise({
+        run: () =>
+          runPendingTransition(async () => {
+            const login = pending;
+            pending = null;
+            await login?.close();
+            const cleared = await this.dependencies.clearTokens();
+            return cleared.match<() => ServerToolResult>({
+              ok: () => () =>
+                Result.ok({ ok: true as const, storagePath: this.dependencies.storagePath() }),
+              err: (error) => () => {
+                if (Panic.is(error)) return preserveToolPanic(error);
+                return Result.err(codexFailure("unavailable", error.message));
+              },
+            })();
+          }),
+        fallback: CODEX_FAILURE_FALLBACK,
+        mapError: (cause) => codexFailure("unavailable", cause.message),
+      })
+    ).andThen((result) => result);
   }
 }

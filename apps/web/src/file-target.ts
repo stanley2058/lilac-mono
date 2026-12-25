@@ -1,17 +1,9 @@
+import type { z } from "zod";
+
+import type { fileTargetSchema } from "./panel-store";
 import { remoteImageUrl } from "./remote-image";
 
-export type FileTarget =
-  | { type: "path"; path: string; name: string; line?: number; endLine?: number }
-  | {
-      type: "resource";
-      href: string;
-      name: string;
-      mediaType: string;
-      path?: string;
-      line?: number;
-      endLine?: number;
-      resourceId?: string;
-    };
+export type FileTarget = z.infer<typeof fileTargetSchema>;
 
 export function activityFileTarget(path: string, mediaType: string): FileTarget {
   if (mediaType.startsWith("image/") && URL.canParse(path)) {

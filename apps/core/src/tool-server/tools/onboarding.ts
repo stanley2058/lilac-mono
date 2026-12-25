@@ -58,9 +58,8 @@ import {
   seedCoreConfig,
 } from "@stanley2058/lilac-utils";
 import {
+  DefinedServerTool,
   defineServerTool,
-  type ServerTool,
-  type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 
 import {
@@ -120,14 +119,9 @@ export function decodeGithubInstallationRepositoriesCount(value: unknown): numbe
 
 const bootstrapInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call"),
-  overwriteConfig: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe("Overwrite core-config.yaml if it exists"),
+  overwriteConfig: z.boolean().default(false).describe("Overwrite core-config.yaml if it exists"),
   overwritePrompts: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Overwrite prompt files under dataDir/prompts"),
 });
@@ -135,7 +129,6 @@ const bootstrapInputSchema = z.object({
 const playwrightInputSchema = z.object({
   withDeps: z
     .boolean()
-    .optional()
     .default(false)
     .describe("If true, attempts to install OS deps via Playwright (requires root)."),
 });
@@ -144,25 +137,18 @@ const defaultsInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call"),
   overwriteSkills: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Overwrite default skill templates under DATA_DIR/skills"),
   network: z
     .boolean()
-    .optional()
     .default(true)
     .describe("Allow downloading/installing tools from the network"),
-  strict: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe("If true, fail the whole run on the first error"),
+  strict: z.boolean().default(false).describe("If true, fail the whole run on the first error"),
 });
 
 const reloadConfigInputSchema = z.object({
   mode: z
     .enum(["cache", "restart"])
-    .optional()
     .default("cache")
     .describe("cache: force reload config cache; restart: exit process for supervisor restart"),
 });
@@ -175,7 +161,6 @@ const gitIdentityInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call"),
   mode: z
     .enum(["status", "configure", "test", "clear"])
-    .optional()
     .default("status")
     .describe(
       "status: show git identity; configure: persist identity; test: create a temp repo and commit; clear: remove identity keys",
@@ -184,7 +169,6 @@ const gitIdentityInputSchema = z.object({
   userEmail: z.string().min(1).optional().describe("Git user.email"),
   enableSigning: z
     .boolean()
-    .optional()
     .default(false)
     .describe("If true, configure commit/tag signing via GPG"),
   signingKey: z
@@ -198,7 +182,6 @@ const gnupgInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call"),
   mode: z
     .enum(["status", "generate", "export_public", "clear"])
-    .optional()
     .default("status")
     .describe(
       "status: show key info; generate: create a no-passphrase key; export_public: export ASCII-armored public key; clear: delete GNUPGHOME",
@@ -217,7 +200,6 @@ const githubAppInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call"),
   mode: z
     .enum(["status", "configure", "test", "clear"])
-    .optional()
     .default("status")
     .describe(
       "status: show config; configure: persist GitHub App credentials; test: mint token and call GitHub API; clear: remove stored secret",
@@ -248,7 +230,6 @@ const githubUserTokenInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call"),
   mode: z
     .enum(["status", "configure", "test", "clear"])
-    .optional()
     .default("status")
     .describe(
       "status: show config; configure: persist GitHub user token; test: call GitHub API /user; clear: remove stored token",
@@ -271,30 +252,37 @@ const allInputSchema = z.object({
   dataDir: z.string().optional().describe("Override DATA_DIR for this call."),
   overwriteConfig: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Overwrite existing core-config.yaml (default: false)."),
   overwritePrompts: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Overwrite existing prompt files under DATA_DIR/prompts (default: false)."),
   overwriteSkills: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Overwrite existing default skills under DATA_DIR/skills (default: false)."),
   playwrightWithDeps: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Attempt to install Playwright OS dependencies (requires root; default: false)."),
   restart: z
     .boolean()
-    .optional()
     .default(false)
     .describe("Exit the process at the end so the supervisor restarts it (default: false)."),
 });
+
+function captureUnavailableOperation<T>(
+  operation: () => Promise<T>,
+): Promise<ResultType<T, ServerToolFailure>> {
+  return settleCapturedPromise(
+    Result.tryPromise({ try: operation, catch: captureOnboardingFailure }),
+    ({ cause }) => {
+      if (Panic.is(cause)) return preserveToolPanic(cause);
+      return onboardingFailure("unavailable", errorMessage(cause));
+    },
+  );
+}
 
 async function pathExecutable(p: string): Promise<boolean> {
   const attempt = await Result.tryPromise({
@@ -374,18 +362,10 @@ async function ensurePlaywrightChromiumInstalled(options: {
     );
   }
 
-  const installed = await settleCapturedPromise(
-    Result.tryPromise({
-      try: () =>
-        options.withDeps
-          ? $`bunx playwright install chromium --with-deps`.then(() => undefined)
-          : $`bunx playwright install chromium`.then(() => undefined),
-      catch: captureOnboardingFailure,
-    }),
-    ({ cause }) => {
-      if (Panic.is(cause)) return preserveToolPanic(cause);
-      return onboardingFailure("unavailable", errorMessage(cause));
-    },
+  const installed = await captureUnavailableOperation(() =>
+    options.withDeps
+      ? $`bunx playwright install chromium --with-deps`.then(() => undefined)
+      : $`bunx playwright install chromium`.then(() => undefined),
   );
   const installFailure = installed.match({
     ok: () => undefined,
@@ -518,12 +498,8 @@ async function runGit(params: {
   return runCommand({ cmd: ["git", ...params.args], cwd: params.cwd, env: params.env });
 }
 
-async function runGpg(params: {
-  args: string[];
-  cwd?: string;
-  env: Record<string, string | undefined>;
-}) {
-  return runCommand({ cmd: ["gpg", ...params.args], cwd: params.cwd, env: params.env });
+async function runGpg(params: { args: string[]; env: Record<string, string | undefined> }) {
+  return runCommand({ cmd: ["gpg", ...params.args], env: params.env });
 }
 
 function parseFirstGpgFingerprint(listSecretKeysOutput: string): string | null {
@@ -576,34 +552,14 @@ async function downloadToFile(
   filePath: string,
 ): Promise<ResultType<void, ServerToolFailure>> {
   return Result.gen(async function* () {
-    const res = yield* Result.await(
-      settleCapturedPromise(
-        Result.tryPromise({
-          try: () => fetch(url),
-          catch: captureOnboardingFailure,
-        }),
-        ({ cause }) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          return onboardingFailure("unavailable", errorMessage(cause));
-        },
-      ),
-    );
+    const res = yield* Result.await(captureUnavailableOperation(() => fetch(url)));
     if (!res.ok) {
       return Result.err(
         onboardingFailure("unavailable", `Download failed (${res.status}): ${url}`),
       );
     }
     yield* Result.await(
-      settleCapturedPromise(
-        Result.tryPromise({
-          try: () => Bun.write(filePath, res).then(() => undefined),
-          catch: captureOnboardingFailure,
-        }),
-        ({ cause }) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          return onboardingFailure("unavailable", errorMessage(cause));
-        },
-      ),
+      captureUnavailableOperation(() => Bun.write(filePath, res).then(() => undefined)),
     );
     return Result.ok(undefined);
   });
@@ -681,15 +637,8 @@ async function fetchGithubLatestRelease(
 ): Promise<ResultType<GithubRelease, ServerToolFailure>> {
   return Result.gen(async function* () {
     const res = yield* Result.await(
-      settleCapturedPromise(
-        Result.tryPromise({
-          try: () => fetch(`https://api.github.com/repos/${repo}/releases/latest`),
-          catch: captureOnboardingFailure,
-        }),
-        ({ cause }) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          return onboardingFailure("unavailable", errorMessage(cause));
-        },
+      captureUnavailableOperation(() =>
+        fetch(`https://api.github.com/repos/${repo}/releases/latest`),
       ),
     );
     if (!res.ok) {
@@ -701,16 +650,7 @@ async function fetchGithubLatestRelease(
       );
     }
     const raw = yield* Result.await(
-      settleCapturedPromise(
-        Result.tryPromise({
-          try: async () => (await res.json()) as unknown,
-          catch: captureOnboardingFailure,
-        }),
-        ({ cause }) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          return onboardingFailure("unavailable", errorMessage(cause));
-        },
-      ),
+      captureUnavailableOperation(async () => (await res.json()) as unknown),
     );
     return decodeGithubReleaseResponse(raw).match<
       () => ResultType<GithubRelease, ServerToolFailure>
@@ -891,9 +831,42 @@ async function hasAnySkillMdUnder(dir: string): Promise<boolean> {
   return false;
 }
 
-export class Onboarding implements ServerTool {
-  id = "onboarding";
+function captureOperation<T>(
+  operation: () => Promise<T>,
+  kind: ServerToolFailure["kind"] = "unavailable",
+  fallbackMessage?: string,
+): Promise<ResultType<T, ServerToolFailure>> {
+  return settleCapturedPromise(
+    Result.tryPromise({
+      try: operation,
+      catch: captureOnboardingFailure,
+    }),
+    ({ cause, code, name }) => {
+      if (Panic.is(cause)) return preserveToolPanic(cause);
+      let classifiedKind = kind;
+      switch (true) {
+        case code === "EACCES" || code === "EPERM":
+          classifiedKind = "denied";
+          break;
+        case code === "ENOENT":
+          classifiedKind = "not_found";
+          break;
+        case name === "AbortError":
+          classifiedKind = "cancelled";
+          break;
+        case name === "TimeoutError" || name === "timeout" || code === "ETIMEDOUT":
+          classifiedKind = "timeout";
+          break;
+      }
+      return onboardingFailure(
+        classifiedKind,
+        cause.message || fallbackMessage || errorMessage(cause),
+      );
+    },
+  );
+}
 
+export class Onboarding extends DefinedServerTool {
   constructor(
     private readonly dependencies: {
       fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -904,10 +877,12 @@ export class Onboarding implements ServerTool {
       getGithubViewerLogin: getGithubViewerLoginOrNull,
       getGithubInstallationToken: getGithubInstallationTokenOrThrow,
     },
-  ) {}
+  ) {
+    super();
+  }
 
-  private readonly tool = defineServerTool({
-    id: this.id,
+  protected readonly tool = defineServerTool({
+    id: "onboarding",
     callables: ({ callable }) => ({
       "onboarding.bootstrap": callable({
         name: "Onboarding Bootstrap",
@@ -915,7 +890,7 @@ export class Onboarding implements ServerTool {
         inputSchema: bootstrapInputSchema,
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("onboarding.bootstrap", input),
+        run: (input) => this.runBootstrap(input),
       }),
       "onboarding.playwright": callable({
         name: "Onboarding Playwright",
@@ -924,7 +899,7 @@ export class Onboarding implements ServerTool {
         inputSchema: playwrightInputSchema,
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("onboarding.playwright", input),
+        run: (input) => this.runPlaywright(input),
       }),
       "onboarding.defaults": callable({
         name: "Onboarding Defaults",
@@ -932,7 +907,7 @@ export class Onboarding implements ServerTool {
         inputSchema: defaultsInputSchema,
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("onboarding.defaults", input),
+        run: (input) => this.runDefaults(input),
       }),
       "onboarding.github_app": callable({
         name: "Onboarding GitHub App",
@@ -941,7 +916,7 @@ export class Onboarding implements ServerTool {
         inputSchema: githubAppInputSchema,
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("onboarding.github_app", input),
+        run: (input) => this.runGithubApp(input),
       }),
       "onboarding.github_user_token": callable({
         name: "Onboarding GitHub User Token",
@@ -950,7 +925,7 @@ export class Onboarding implements ServerTool {
         inputSchema: githubUserTokenInputSchema,
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("onboarding.github_user_token", input),
+        run: (input) => this.runGithubUserToken(input),
       }),
       "onboarding.vcs_env": callable({
         name: "Onboarding VCS Env",
@@ -958,7 +933,7 @@ export class Onboarding implements ServerTool {
         inputSchema: vcsEnvInputSchema,
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("onboarding.vcs_env", input),
+        run: (input) => this.runVcsEnv(input),
       }),
       "onboarding.git_identity": callable({
         name: "Onboarding Git Identity",
@@ -967,7 +942,7 @@ export class Onboarding implements ServerTool {
         inputSchema: gitIdentityInputSchema,
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("onboarding.git_identity", input),
+        run: (input) => this.runGitIdentity(input),
       }),
       "onboarding.gnupg": callable({
         name: "Onboarding GnuPG",
@@ -976,7 +951,7 @@ export class Onboarding implements ServerTool {
         inputSchema: gnupgInputSchema,
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("onboarding.gnupg", input),
+        run: (input) => this.runGnupg(input),
       }),
       "onboarding.reload_tools": callable({
         name: "Onboarding Reload Tools",
@@ -984,7 +959,7 @@ export class Onboarding implements ServerTool {
         inputSchema: z.object({}),
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("onboarding.reload_tools", input),
+        run: () => Result.ok({ ok: true as const }),
       }),
       "onboarding.reload_config": callable({
         name: "Onboarding Reload Config",
@@ -992,7 +967,7 @@ export class Onboarding implements ServerTool {
         inputSchema: reloadConfigInputSchema,
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("onboarding.reload_config", input),
+        run: (input) => this.runReloadConfig(input),
       }),
       "onboarding.restart": callable({
         name: "Onboarding Restart",
@@ -1000,7 +975,7 @@ export class Onboarding implements ServerTool {
         inputSchema: z.object({}),
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("onboarding.restart", input),
+        run: () => Result.ok(scheduleRestart()),
       }),
       "onboarding.all": callable({
         name: "Onboarding All",
@@ -1009,107 +984,12 @@ export class Onboarding implements ServerTool {
         inputSchema: allInputSchema,
         validation: "zod",
         hidden: true,
-        run: (input) => this.runCallable("onboarding.all", input),
+        run: (input) => this.runAll(input),
       }),
     }),
   });
 
-  async init(): Promise<void> {
-    await this.tool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.tool.destroy();
-  }
-
-  async list() {
-    return this.tool.list();
-  }
-
-  async call(
-    callableId: string,
-    rawInput: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    return this.tool.call(callableId, rawInput, opts);
-  }
-
-  private async runCallable(
-    callableId: string,
-    rawInput: Record<string, unknown>,
-  ): Promise<ServerToolResult> {
-    const captureOperation = <T>(
-      operation: () => Promise<T>,
-      kind: ServerToolFailure["kind"] = "unavailable",
-      fallbackMessage?: string,
-    ): Promise<ResultType<T, ServerToolFailure>> =>
-      settleCapturedPromise(
-        Result.tryPromise({
-          try: operation,
-          catch: captureOnboardingFailure,
-        }),
-        ({ cause, code, name }) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          let classifiedKind = kind;
-          switch (true) {
-            case code === "EACCES" || code === "EPERM":
-              classifiedKind = "denied";
-              break;
-            case code === "ENOENT":
-              classifiedKind = "not_found";
-              break;
-            case name === "AbortError":
-              classifiedKind = "cancelled";
-              break;
-            case name === "TimeoutError" || name === "timeout" || code === "ETIMEDOUT":
-              classifiedKind = "timeout";
-              break;
-          }
-          return onboardingFailure(
-            classifiedKind,
-            cause.message || fallbackMessage || errorMessage(cause),
-          );
-        },
-      );
-
-    switch (callableId) {
-      case "onboarding.vcs_env":
-        return this.runVcsEnv(rawInput, captureOperation);
-      case "onboarding.gnupg":
-        return this.runGnupg(rawInput, captureOperation);
-      case "onboarding.git_identity":
-        return this.runGitIdentity(rawInput, captureOperation);
-      case "onboarding.bootstrap":
-        return this.runBootstrap(rawInput, captureOperation);
-      case "onboarding.playwright":
-        return this.runPlaywright(rawInput, captureOperation);
-      case "onboarding.defaults":
-        return this.runDefaults(rawInput, captureOperation);
-      case "onboarding.github_user_token":
-        return this.runGithubUserToken(rawInput, captureOperation);
-      case "onboarding.github_app":
-        return this.runGithubApp(rawInput, captureOperation);
-      case "onboarding.reload_tools":
-        return this.runReloadTools(rawInput, captureOperation);
-      case "onboarding.reload_config":
-        return this.runReloadConfig(rawInput, captureOperation);
-      case "onboarding.restart":
-        return this.runRestart(rawInput, captureOperation);
-      case "onboarding.all":
-        return this.runAll(rawInput, captureOperation);
-      default:
-        return Result.err(onboardingFailure("usage", `Invalid callable ID '${callableId}'`));
-    }
-  }
-  private async runVcsEnv(
-    rawInput: Record<string, unknown>,
-    _captureOperation: <T>(
-      operation: () => Promise<T>,
-      kind?: ServerToolFailure["kind"],
-      fallbackMessage?: string,
-    ) => Promise<ResultType<T, ServerToolFailure>>,
-  ): Promise<ServerToolResult> {
-    const input = rawInput as z.output<typeof vcsEnvInputSchema>;
+  private async runVcsEnv(input: z.output<typeof vcsEnvInputSchema>): Promise<ServerToolResult> {
     const dataDir = input.dataDir ?? env.dataDir;
     const paths = resolveVcsPaths(dataDir);
 
@@ -1122,17 +1002,9 @@ export class Onboarding implements ServerTool {
     });
   }
 
-  private async runGnupg(
-    rawInput: Record<string, unknown>,
-    captureOperation: <T>(
-      operation: () => Promise<T>,
-      kind?: ServerToolFailure["kind"],
-      fallbackMessage?: string,
-    ) => Promise<ResultType<T, ServerToolFailure>>,
-  ): Promise<ServerToolResult> {
+  private async runGnupg(input: z.output<typeof gnupgInputSchema>): Promise<ServerToolResult> {
     return Result.gen(
       async function* (this: Onboarding) {
-        const input = rawInput as z.output<typeof gnupgInputSchema>;
         const dataDir = input.dataDir ?? env.dataDir;
         const paths = resolveVcsPaths(dataDir);
         yield* Result.await(captureOperation(() => ensureVcsDirs(paths)));
@@ -1279,16 +1151,10 @@ export class Onboarding implements ServerTool {
   }
 
   private async runGitIdentity(
-    rawInput: Record<string, unknown>,
-    captureOperation: <T>(
-      operation: () => Promise<T>,
-      kind?: ServerToolFailure["kind"],
-      fallbackMessage?: string,
-    ) => Promise<ResultType<T, ServerToolFailure>>,
+    input: z.output<typeof gitIdentityInputSchema>,
   ): Promise<ServerToolResult> {
     return Result.gen(
       async function* (this: Onboarding) {
-        const input = rawInput as z.output<typeof gitIdentityInputSchema>;
         const dataDir = input.dataDir ?? env.dataDir;
         const paths = resolveVcsPaths(dataDir);
         yield* Result.await(captureOperation(() => ensureVcsDirs(paths)));
@@ -1405,36 +1271,16 @@ export class Onboarding implements ServerTool {
           const repoDir = yield* Result.await(
             captureOperation(() => fs.mkdtemp(path.join(paths.tmpDir, "git-test-"))),
           );
-
-          const init = await runGit({ args: ["init"], cwd: repoDir, env: vcsEnv });
-          if (init.code !== 0) {
-            return Result.err(
-              onboardingFailure("unavailable", init.stderr || init.stdout || "git init failed"),
-            );
-          }
-
+          const committed = await this.commitGitTest(repoDir, vcsEnv);
           yield* Result.await(
-            captureOperation(() => fs.writeFile(path.join(repoDir, "README.md"), "test\n", "utf8")),
+            captureOperation(() => fs.rm(repoDir, { recursive: true, force: true })),
           );
-          const add = await runGit({ args: ["add", "README.md"], cwd: repoDir, env: vcsEnv });
-          if (add.code !== 0) {
-            return Result.err(
-              onboardingFailure("unavailable", add.stderr || add.stdout || "git add failed"),
-            );
-          }
-
-          const commit = await runGit({
-            args: ["commit", "-m", "test commit"],
-            cwd: repoDir,
-            env: vcsEnv,
-          });
-          const ok = commit.code === 0;
+          const commit = yield* committed;
 
           return Result.ok({
             ok: true as const,
             dataDir: paths.dataDir,
-            repoDir,
-            committed: ok,
+            committed: commit.code === 0,
             exitCode: commit.code,
             stdout: commit.stdout,
             stderr: commit.stderr,
@@ -1447,17 +1293,39 @@ export class Onboarding implements ServerTool {
     );
   }
 
+  private async commitGitTest(
+    repoDir: string,
+    vcsEnv: ReturnType<typeof buildVcsEnv>,
+  ): Promise<ResultType<Awaited<ReturnType<typeof runGit>>, ServerToolFailure>> {
+    return Result.gen(async function* () {
+      const init = await runGit({ args: ["init"], cwd: repoDir, env: vcsEnv });
+      if (init.code !== 0) {
+        return Result.err(
+          onboardingFailure("unavailable", init.stderr || init.stdout || "git init failed"),
+        );
+      }
+
+      yield* Result.await(
+        captureOperation(() => fs.writeFile(path.join(repoDir, "README.md"), "test\n", "utf8")),
+      );
+      const add = await runGit({ args: ["add", "README.md"], cwd: repoDir, env: vcsEnv });
+      if (add.code !== 0) {
+        return Result.err(
+          onboardingFailure("unavailable", add.stderr || add.stdout || "git add failed"),
+        );
+      }
+
+      return Result.ok(
+        await runGit({ args: ["commit", "-m", "test commit"], cwd: repoDir, env: vcsEnv }),
+      );
+    });
+  }
+
   private async runBootstrap(
-    rawInput: Record<string, unknown>,
-    captureOperation: <T>(
-      operation: () => Promise<T>,
-      kind?: ServerToolFailure["kind"],
-      fallbackMessage?: string,
-    ) => Promise<ResultType<T, ServerToolFailure>>,
+    input: z.output<typeof bootstrapInputSchema>,
   ): Promise<ServerToolResult> {
     return Result.gen(
       async function* (this: Onboarding) {
-        const input = rawInput as z.output<typeof bootstrapInputSchema>;
         const dataDir = input.dataDir ?? env.dataDir;
 
         const ensuredDirs: string[] = [];
@@ -1497,17 +1365,10 @@ export class Onboarding implements ServerTool {
   }
 
   private async runPlaywright(
-    rawInput: Record<string, unknown>,
-    _captureOperation: <T>(
-      operation: () => Promise<T>,
-      kind?: ServerToolFailure["kind"],
-      fallbackMessage?: string,
-    ) => Promise<ResultType<T, ServerToolFailure>>,
+    input: z.output<typeof playwrightInputSchema>,
   ): Promise<ServerToolResult> {
     return Result.gen(
       async function* (this: Onboarding) {
-        const input = rawInput as z.output<typeof playwrightInputSchema>;
-
         const systemPath = await findSystemChromiumExecutable();
         if (systemPath) {
           return Result.ok({
@@ -1540,16 +1401,10 @@ export class Onboarding implements ServerTool {
   }
 
   private async runDefaults(
-    rawInput: Record<string, unknown>,
-    captureOperation: <T>(
-      operation: () => Promise<T>,
-      kind?: ServerToolFailure["kind"],
-      fallbackMessage?: string,
-    ) => Promise<ResultType<T, ServerToolFailure>>,
+    input: z.output<typeof defaultsInputSchema>,
   ): Promise<ServerToolResult> {
     return Result.gen(
       async function* (this: Onboarding) {
-        const input = rawInput as z.output<typeof defaultsInputSchema>;
         const dataDir = input.dataDir ?? env.dataDir;
 
         const paths = resolveDefaultInstallPaths(dataDir);
@@ -1808,16 +1663,10 @@ export class Onboarding implements ServerTool {
   }
 
   private async runGithubUserToken(
-    rawInput: Record<string, unknown>,
-    captureOperation: <T>(
-      operation: () => Promise<T>,
-      kind?: ServerToolFailure["kind"],
-      fallbackMessage?: string,
-    ) => Promise<ResultType<T, ServerToolFailure>>,
+    input: z.output<typeof githubUserTokenInputSchema>,
   ): Promise<ServerToolResult> {
     return Result.gen(
       async function* (this: Onboarding) {
-        const input = rawInput as z.output<typeof githubUserTokenInputSchema>;
         const dataDir = input.dataDir ?? env.dataDir;
 
         const normalizeHost = (h: string | undefined) =>
@@ -1968,16 +1817,10 @@ export class Onboarding implements ServerTool {
   }
 
   private async runGithubApp(
-    rawInput: Record<string, unknown>,
-    captureOperation: <T>(
-      operation: () => Promise<T>,
-      kind?: ServerToolFailure["kind"],
-      fallbackMessage?: string,
-    ) => Promise<ResultType<T, ServerToolFailure>>,
+    input: z.output<typeof githubAppInputSchema>,
   ): Promise<ServerToolResult> {
     return Result.gen(
       async function* (this: Onboarding) {
-        const input = rawInput as z.output<typeof githubAppInputSchema>;
         const dataDir = input.dataDir ?? env.dataDir;
 
         const normalizeHost = (h: string | undefined) =>
@@ -2123,29 +1966,11 @@ export class Onboarding implements ServerTool {
     );
   }
 
-  private async runReloadTools(
-    _rawInput: Record<string, unknown>,
-    _captureOperation: <T>(
-      operation: () => Promise<T>,
-      kind?: ServerToolFailure["kind"],
-      fallbackMessage?: string,
-    ) => Promise<ResultType<T, ServerToolFailure>>,
-  ): Promise<ServerToolResult> {
-    return Result.ok({ ok: true as const });
-  }
-
   private async runReloadConfig(
-    rawInput: Record<string, unknown>,
-    captureOperation: <T>(
-      operation: () => Promise<T>,
-      kind?: ServerToolFailure["kind"],
-      fallbackMessage?: string,
-    ) => Promise<ResultType<T, ServerToolFailure>>,
+    input: z.output<typeof reloadConfigInputSchema>,
   ): Promise<ServerToolResult> {
     return Result.gen(
       async function* (this: Onboarding) {
-        const input = rawInput as z.output<typeof reloadConfigInputSchema>;
-
         if (input.mode === "restart") {
           return Result.ok(scheduleRestart());
         }
@@ -2168,32 +1993,13 @@ export class Onboarding implements ServerTool {
     );
   }
 
-  private async runRestart(
-    _rawInput: Record<string, unknown>,
-    _captureOperation: <T>(
-      operation: () => Promise<T>,
-      kind?: ServerToolFailure["kind"],
-      fallbackMessage?: string,
-    ) => Promise<ResultType<T, ServerToolFailure>>,
-  ): Promise<ServerToolResult> {
-    return Result.ok(scheduleRestart());
-  }
-
-  private async runAll(
-    rawInput: Record<string, unknown>,
-    _captureOperation: <T>(
-      operation: () => Promise<T>,
-      kind?: ServerToolFailure["kind"],
-      fallbackMessage?: string,
-    ) => Promise<ResultType<T, ServerToolFailure>>,
-  ): Promise<ServerToolResult> {
+  private async runAll(input: z.output<typeof allInputSchema>): Promise<ServerToolResult> {
     return Result.gen(
       async function* (this: Onboarding) {
-        const input = rawInput as z.output<typeof allInputSchema>;
         const dataDir = input.dataDir ?? env.dataDir;
 
         const bootstrap = yield* Result.await(
-          this.runCallable("onboarding.bootstrap", {
+          this.runBootstrap({
             dataDir,
             overwriteConfig: input.overwriteConfig,
             overwritePrompts: input.overwritePrompts,
@@ -2201,13 +2007,13 @@ export class Onboarding implements ServerTool {
         );
 
         const playwright = yield* Result.await(
-          this.runCallable("onboarding.playwright", {
+          this.runPlaywright({
             withDeps: input.playwrightWithDeps,
           }),
         );
 
         const defaults = yield* Result.await(
-          this.runCallable("onboarding.defaults", {
+          this.runDefaults({
             dataDir,
             overwriteSkills: input.overwriteSkills,
             network: true,
@@ -2216,7 +2022,7 @@ export class Onboarding implements ServerTool {
         );
 
         const reloadConfig = yield* Result.await(
-          this.runCallable("onboarding.reload_config", {
+          this.runReloadConfig({
             mode: "cache",
           }),
         );

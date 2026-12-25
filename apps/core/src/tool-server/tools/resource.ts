@@ -30,10 +30,10 @@ import {
   resolveToolPathForRequestContextResult,
 } from "@stanley2058/lilac-fs/attachment-utils";
 import {
+  DefinedServerTool,
   defineServerTool,
   type RequestContext,
   type ServerTool,
-  type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 import { requestInvocationCwd } from "../request-invocation-cwd";
 
@@ -64,11 +64,6 @@ type ResourceMaterializeItem =
 
 export type ResourceMaterializeOutput = {
   readonly results: readonly ResourceMaterializeItem[];
-};
-
-type ResourceToolLimits = {
-  readonly materializeCallMaxBytes: number;
-  readonly materializeMaxCount: number;
 };
 
 const resourceMaterializeInputSchema = z.object({
@@ -206,26 +201,23 @@ async function establishTargetDirectory(
   return Result.ok(targetDirectory);
 }
 
-export class Resource implements ServerTool {
-  id = "resource";
-  private readonly tool: ServerTool;
-  private readonly limits: ResourceToolLimits;
+export class Resource extends DefinedServerTool {
+  protected readonly tool: ServerTool;
+  private readonly materializeCallMaxBytes: number;
 
   constructor(
     private readonly params: {
       access: ResourceAccess;
       accessForContext?: (context: RequestContext | undefined) => ResourceAccess | undefined;
       toolResultArtifacts?: ToolResultArtifactStore;
-      limits?: Partial<ResourceToolLimits>;
+      limits?: { readonly materializeCallMaxBytes?: number };
     },
   ) {
-    this.limits = {
-      materializeCallMaxBytes:
-        params.limits?.materializeCallMaxBytes ?? RESOURCE_MATERIALIZE_CALL_MAX_BYTES,
-      materializeMaxCount: params.limits?.materializeMaxCount ?? RESOURCE_MATERIALIZE_MAX_COUNT,
-    };
+    super();
+    this.materializeCallMaxBytes =
+      params.limits?.materializeCallMaxBytes ?? RESOURCE_MATERIALIZE_CALL_MAX_BYTES;
     this.tool = defineServerTool({
-      id: this.id,
+      id: "resource",
       callables: ({ callable }) => ({
         "resource.materialize": callable({
           name: "Resource Materialize",
@@ -242,41 +234,11 @@ export class Resource implements ServerTool {
     });
   }
 
-  async init(): Promise<void> {
-    await this.tool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.tool.destroy();
-  }
-
-  async list() {
-    return await this.tool.list();
-  }
-
-  async call(
-    callableId: string,
-    input: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    return await this.tool.call(callableId, input, opts);
-  }
-
   private async callMaterialize(
     input: z.output<typeof resourceMaterializeInputSchema>,
     ctx: RequestContext | undefined,
     signal: AbortSignal | undefined,
   ): Promise<ServerToolResult<ResourceMaterializeOutput>> {
-    if (input.uris.length > this.limits.materializeMaxCount) {
-      return Result.err(
-        resourceToolFailure(
-          "usage",
-          "invalid_input",
-          `Expected at most ${this.limits.materializeMaxCount} resource URIs`,
-        ),
-      );
-    }
-
     const retainedAccess = this.params.accessForContext
       ? this.params.accessForContext(ctx)
       : this.params.access;
@@ -309,14 +271,14 @@ export class Resource implements ServerTool {
         break;
       }
 
-      const remainingBytes = this.limits.materializeCallMaxBytes - materializedBytes;
+      const remainingBytes = this.materializeCallMaxBytes - materializedBytes;
       if (remainingBytes <= 0) {
         results.push({
           uri,
           status: "error",
           error: {
             code: "batch_limit",
-            message: `Resource materialization call exceeds ${this.limits.materializeCallMaxBytes} bytes`,
+            message: `Resource materialization call exceeds ${this.materializeCallMaxBytes} bytes`,
             retryable: false,
           },
         });

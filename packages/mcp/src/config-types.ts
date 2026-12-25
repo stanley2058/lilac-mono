@@ -1,19 +1,20 @@
+import type { z } from "zod";
+
+import type {
+  dynamicOAuthClientSchema,
+  mcpValueSourceSchema,
+  staticOAuthClientSchema,
+} from "./config";
+
 export const MCP_CONFIG_VERSION = 1 as const;
 export const MCP_CONFIG_FILE_NAME = "mcp-config.yaml";
 export const MCP_MAX_SERVER_ID_LENGTH = 64;
 
-export type McpValueSource =
-  | string
-  | { env: string; prefix?: string }
-  | { file: string; pointer?: string; prefix?: string };
+export type McpValueSource = z.infer<typeof mcpValueSourceSchema>;
 
-export type McpStaticOAuthClient = {
-  type: "static";
-  clientId: McpValueSource;
-  clientSecret?: McpValueSource;
-};
+export type McpStaticOAuthClient = z.infer<typeof staticOAuthClientSchema>;
 
-export type McpDynamicOAuthClient = { type: "dynamic" };
+export type McpDynamicOAuthClient = z.infer<typeof dynamicOAuthClientSchema>;
 
 export type McpAuthorizationCodeAuth = {
   type: "oauth";

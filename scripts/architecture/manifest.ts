@@ -641,7 +641,6 @@ const STAGE_3_OPERATIONAL_RESULT_APIS = new Map<string, readonly SymbolIdentity[
         "normalizeSuccessfulToolValue",
         "createToolServer.authenticateContext",
         "createToolServer.captureAuthenticationOperation",
-        "createToolServer.resolveSafetyMode",
         "createToolServer.lookupTool",
         "createToolServer.lookupHelpTool",
       ].map((exportName) => ({
@@ -1004,33 +1003,10 @@ const CORE_TOOL_SERVER_BOUNDARY_DECODERS = [
     ["apps/core/src/tool-server/create-tool-server.ts", "createToolServer.post.<callback@2>@2"],
     ["apps/core/src/tool-server/tools/attachment.ts", "attachmentFailureFromUnknown"],
     ["apps/core/src/tool-server/tools/attachment.ts", "Attachment.callAddFiles"],
-    ["apps/core/src/tool-server/tools/codex.ts", "observeCodexLogin"],
-    ["apps/core/src/tool-server/tools/codex.ts", "Codex.runCallable"],
     ["apps/core/src/tool-server/tools/conversation-thread.ts", "conversationThreadFailure"],
-    ["apps/core/src/tool-server/tools/generate.ts", "readImageDataFromPath"],
-    ["apps/core/src/tool-server/tools/generate.ts", "buildVideoGenerationPrompt"],
     ["apps/core/src/tool-server/tools/image-script.ts", "runImageScript"],
-    ["apps/core/src/tool-server/tools/generate.ts", "Generate.callGenerateVideo"],
-    ["apps/core/src/tool-server/tools/mcp.ts", "McpManagement.callAuth"],
-    ["apps/core/src/tool-server/tools/mcp.ts", "McpManagement.reconcileProviders"],
-    ["apps/core/src/tool-server/tools/onboarding.ts", "ensurePlaywrightChromiumInstalled"],
-    ["apps/core/src/tool-server/tools/onboarding.ts", "downloadToFile"],
-    ["apps/core/src/tool-server/tools/onboarding.ts", "fetchGithubLatestRelease"],
-    ["apps/core/src/tool-server/tools/onboarding.ts", "Onboarding.runCallable"],
-    [
-      "apps/core/src/tool-server/tools/programmatic-workflow.ts",
-      "ProgrammaticWorkflow.projectScope",
-    ],
-    [
-      "apps/core/src/tool-server/tools/programmatic-workflow.ts",
-      "ProgrammaticWorkflow.callTriggerCreate",
-    ],
-    [
-      "apps/core/src/tool-server/tools/programmatic-workflow.ts",
-      "ProgrammaticWorkflow.callRunTrigger",
-    ],
-    ["apps/core/src/tool-server/tools/skills.ts", "loadSkillsForToolHost"],
-    ["apps/core/src/tool-server/tools/skills.ts", "readSkillForToolHost"],
+    ["apps/core/src/tool-server/tools/onboarding.ts", "captureUnavailableOperation"],
+    ["apps/core/src/tool-server/tools/onboarding.ts", "captureOperation"],
     ["apps/core/src/tool-server/tools/ssh.ts", "SSH.callRun"],
     ["apps/core/src/tool-server/tools/ssh.ts", "SSH.callProbe"],
     ["apps/core/src/tool-server/tools/surface.ts", "surfaceExternalFailure"],
@@ -5039,25 +5015,11 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           module: "apps/core/src/surface/bridge/bus-agent-runner.ts",
           exportName: "startBusAgentRunner.handleCmdRequestMessage",
         },
-        ...[
-          ["apps/core/src/tool-server/tools/attachment.ts", "Attachment.call"],
-          ["apps/core/src/tool-server/tools/codex.ts", "Codex.call"],
-          ["apps/core/src/tool-server/tools/config.ts", "ConfigManagement.call"],
-          ["apps/core/src/tool-server/tools/conversation-thread.ts", "ConversationThread.call"],
-          ["apps/core/src/tool-server/tools/discovery.ts", "Discovery.call"],
-          ["apps/core/src/tool-server/tools/generate.ts", "Generate.call"],
-          ["apps/core/src/tool-server/tools/mcp.ts", "McpManagement.call"],
-          ["apps/core/src/tool-server/tools/onboarding.ts", "Onboarding.call"],
-          ["apps/core/src/tool-server/tools/programmatic-workflow.ts", "ProgrammaticWorkflow.call"],
-          ["apps/core/src/tool-server/tools/resource.ts", "Resource.call"],
-          ["apps/core/src/tool-server/tools/skills.ts", "Skills.call"],
-          ["apps/core/src/tool-server/tools/ssh.ts", "SSH.call"],
-          ["apps/core/src/tool-server/tools/surface.ts", "Surface.call"],
-          ["packages/web-tools/src/web.ts", "Web.call"],
-        ].map(([module, exportName]) => ({
-          module: module!,
-          exportName: exportName!,
-        })),
+        {
+          module: "packages/surface-contracts/src/server-tool.ts",
+          exportName: "DefinedServerTool.call",
+        },
+        { module: "packages/web-tools/src/web.ts", exportName: "Web.call" },
       ]),
       ...(root === "packages/plugin-runtime"
         ? [
@@ -5348,7 +5310,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "fcb6f896f14b5dc815d1665bfc16992cc50b83127691ee31cf8bbd9852a039af";
+  "84c7fa5f874323104ccac51fe9d6253aafa2afb92c453a3b9dec29658cab809e";
 
 export const architectureManifest = {
   version: 1,

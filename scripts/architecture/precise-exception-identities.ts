@@ -79,7 +79,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "captureGithubWebhookOperation",
     "signal",
   ],
-  ["apps/core/src/plugins/builtin/local-tools.ts", "captureLocalApplyPatchFs", "signal"],
   ["packages/execution/src/fs/remote-media-download.ts", "readRemoteMedia", "signal"],
   ["apps/core/src/plugins/builtin/local-tools.ts", "signalBuiltinToolHostError", "signal"],
   ["apps/core/src/plugins/builtin/server-tools.ts", "signalBuiltinPluginSkip", "signal"],
@@ -380,16 +379,11 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "DiscordOutputStream.finishOutput",
     "signal",
   ],
-  [
-    "apps/core/src/tool-server/create-tool-server.ts",
-    "signalFatalToolCallDefectToProcess.queueMicrotask.<callback@1>",
-    "signal",
-  ],
   ["apps/core/src/tool-server/create-tool-server.ts", "adaptPanicToToolServerHost", "signal"],
   ["apps/core/src/tool-server/create-tool-server.ts", "adaptResultToHost.err.<callback>", "signal"],
   [
     "apps/core/src/runtime/create-core-runtime.ts",
-    "createCoreRuntime.start.try.<callback>.runSummarization.err.<callback>",
+    "createCoreRuntime.start.try.runSummarization.err.<callback>",
     "signal",
   ],
   [

@@ -19,7 +19,7 @@ import {
   type MaterializedClaudeCodeRun,
   type ClaudeCodeRunExternalFailure,
 } from "@stanley2058/lilac-claude-code-bridge";
-import type { AdapterPlatform, CorePrimaryLineageV2 } from "@stanley2058/lilac-event-bus";
+import type { AdapterPlatform } from "@stanley2058/lilac-event-bus";
 import type { BuiltLevel1Toolset } from "../plugins";
 import type { RunCorePrimaryLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import type {
@@ -51,7 +51,6 @@ export function shouldUsePersistentCoreClaudeRuntime(input: {
   runProfile: AgentRunProfile;
   requestClient: AdapterPlatform;
   stableNamedContinuation: NonNullable<WorkflowRequestPolicy["stableNamedContinuation"]> | null;
-  corePrimaryLineage?: CorePrimaryLineageV2;
 }): boolean {
   if (input.runProfile === "primary") return input.requestClient === "discord";
   return input.stableNamedContinuation !== null;
@@ -63,16 +62,6 @@ export function applyCompleteLevel1Tools(
 ): void {
   target.setTools(toolset.tools);
   target.setActiveTools(new Set(Object.keys(toolset.tools)));
-}
-
-export function completeLevel1ToolMapping(toolset: BuiltLevel1Toolset): {
-  tools: ToolSet;
-  catalogMetadata: BuiltLevel1Toolset["catalogMetadata"];
-} {
-  return {
-    tools: toolset.tools,
-    catalogMetadata: toolset.catalogMetadata,
-  };
 }
 
 export function formatClaudeLifecycleLogFields(
@@ -176,7 +165,6 @@ export async function createCoreClaudeComposition(
   const logger = createLogger({ module: "bus-agent-runner" });
   if (activeBinding.resolved.provider !== "claude-code")
     return { run: null, namedRuntime: null, primaryRuntime: null };
-  const claudeCodeToolMapping = completeLevel1ToolMapping(activeBinding.toolset);
   const continuationStore = input.transcriptStore;
   const materializeClaude = async (
     nativeSession?: Parameters<typeof materializeClaudeCodeRunResult>[0]["nativeSession"],
@@ -184,8 +172,8 @@ export async function createCoreClaudeComposition(
     const options = {
       modelId: activeBinding.resolved.modelId,
       cwd: executionCwd,
-      tools: claudeCodeToolMapping.tools,
-      catalogMetadata: claudeCodeToolMapping.catalogMetadata,
+      tools: activeBinding.toolset.tools,
+      catalogMetadata: activeBinding.toolset.catalogMetadata,
       // Core admits no Claude built-ins; Lilac remains the only tool source.
       builtInTools: [],
       reasoning: activeBinding.resolved.reasoning,
@@ -209,7 +197,6 @@ export async function createCoreClaudeComposition(
     runProfile,
     requestClient: next.requestClient,
     stableNamedContinuation,
-    corePrimaryLineage: input.getLineage(),
   });
   if (!shouldPersistClaude || continuationStore === undefined) {
     return {
@@ -341,7 +328,7 @@ export async function canonicalClaudeExecutionCwd(
     if (isPanic(resolved.error.cause)) throw resolved.error.cause;
     return path.resolve(executionCwd);
   }
-  return resolved.match({ ok: (value) => value, err: () => path.resolve(executionCwd) });
+  return resolved.value;
 }
 
 function reportClaudeLifecycle(

@@ -14,9 +14,9 @@ import {
 } from "@stanley2058/lilac-plugin-runtime";
 
 import {
+  DefinedServerTool,
   defineServerTool,
   type ServerTool,
-  type ServerToolCallOptions,
 } from "@stanley2058/lilac-surface-contracts/server-tool";
 
 import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
@@ -126,10 +126,7 @@ function captureSurfaceFailure(cause: unknown): SurfaceCapturedFailure {
   return { cause: new Error(message, { cause }), code };
 }
 
-function surfaceExternalFailure(
-  failure: SurfaceCapturedFailure,
-  signal?: AbortSignal,
-): ServerToolFailure {
+function surfaceExternalFailure(failure: SurfaceCapturedFailure): ServerToolFailure {
   const { cause, code } = failure;
   if (Panic.is(cause)) preserveToolPanic(cause);
   const decodedFailure = surfaceFailureSchema.safeParse(cause);
@@ -138,7 +135,7 @@ function surfaceExternalFailure(
   const normalized = message.toLowerCase();
   let category: ServerToolFailure["kind"] = "unavailable";
   switch (true) {
-    case signal?.aborted || /\babort(?:ed)?\b/.test(normalized):
+    case /\babort(?:ed)?\b/.test(normalized):
       category = "cancelled";
       break;
     case /\b(?:timeout|timed out)\b/.test(normalized):
@@ -852,11 +849,8 @@ const messagesListInputSchema = baseInputSchema.extend({
   order: MESSAGE_LIST_ORDER_SCHEMA.optional().describe(
     "Optional sort order for returned messages (default: ts_desc).",
   ),
-  includeRaw: z.coerce
-    .boolean()
-    .optional()
-    .describe("Include raw platform payloads (default: false)."),
-  includeAttachments: z.coerce
+  includeRaw: z.boolean().optional().describe("Include raw platform payloads (default: false)."),
+  includeAttachments: z
     .boolean()
     .optional()
     .describe(
@@ -879,10 +873,7 @@ const messagesReadInputSchema = baseInputSchema.extend({
     .describe(
       "Target message id. If omitted, may default to the origin message when requestId encodes it (e.g. 'discord:<sessionId>:<messageId>' or 'github:<OWNER/REPO#N>:<triggerId>').",
     ),
-  includeRaw: z.coerce
-    .boolean()
-    .optional()
-    .describe("Include raw platform payloads (default: false)."),
+  includeRaw: z.boolean().optional().describe("Include raw platform payloads (default: false)."),
 });
 
 const optionalNonEmptyStringListInputSchema = z
@@ -909,7 +900,7 @@ const messagesSendInputSchema = baseInputSchema.extend({
     .describe(
       "Native only. Defaults to false: queue the message without running the destination agent. Set triggerRun=true explicitly to request a destination run, subject to the deployment cross-thread execution setting. Heartbeat always queues.",
     ),
-  silent: z.coerce
+  silent: z
     .boolean()
     .optional()
     .describe("Disable all notifications for this message (mentions + reply ping)."),
@@ -1008,9 +999,8 @@ const reactionsRemoveInputSchema = baseInputSchema.extend({
   reaction: z.string().min(1).describe("Reaction emoji (e.g. 👍, ✅, :custom_emoji:)"),
 });
 
-export class Surface implements ServerTool {
-  id = "surface";
-  private readonly tool: ServerTool;
+export class Surface extends DefinedServerTool {
+  protected readonly tool: ServerTool;
 
   constructor(
     private readonly params: {
@@ -1025,8 +1015,9 @@ export class Surface implements ServerTool {
       >;
     },
   ) {
+    super();
     this.tool = defineServerTool({
-      id: this.id,
+      id: "surface",
       callables: ({ callable }) => ({
         "surface.help": callable({
           name: "Surface Help",
@@ -1131,26 +1122,6 @@ export class Surface implements ServerTool {
         }),
       }),
     });
-  }
-
-  async init(): Promise<void> {
-    await this.tool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.tool.destroy();
-  }
-
-  async list() {
-    return await this.tool.list();
-  }
-
-  async call(
-    callableId: string,
-    input: Record<string, unknown>,
-    opts?: ServerToolCallOptions,
-  ): Promise<ServerToolResult> {
-    return await this.tool.call(callableId, input, opts);
   }
 
   private async callHelp(

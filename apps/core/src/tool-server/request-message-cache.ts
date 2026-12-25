@@ -13,10 +13,6 @@ import {
 import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type { AuthenticatedSurfaceOrigin } from "@stanley2058/lilac-surface-contracts/types";
 
-export {
-  AuthenticatedRequestProjectionInvalid as RequestMessageCacheProjectionInvalid,
-  projectAuthenticatedRequest as resolveAuthenticatedOrigin,
-};
 export type AuthenticatedRequestOrigin = AuthenticatedRequestProjection;
 
 export function projectCachedRequestMessageLineage(
@@ -79,7 +75,6 @@ type CacheEntry = {
 
 export type RequestMessageCacheOptions = {
   readonly ttlMs?: number;
-  readonly maxEntries?: number;
   readonly now?: () => number;
 };
 
@@ -119,7 +114,8 @@ export type RequestMessageCache = {
 export function createRequestMessageCache(
   options: RequestMessageCacheOptions = {},
 ): RequestMessageCache {
-  const { ttlMs = 30 * 60 * 1000, maxEntries = 256, now = Date.now } = options;
+  const { ttlMs = 30 * 60 * 1000, now = Date.now } = options;
+  const maxEntries = 256;
   const maxMessagesPerRequest = 512;
   const logger = createLogger({ module: "tool-server:request-message-cache" });
   const entries = new Map<string, CacheEntry>();

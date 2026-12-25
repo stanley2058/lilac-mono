@@ -402,15 +402,7 @@ export async function getIssueComment(input: {
   owner: string;
   repo: string;
   commentId: number;
-}): Promise<{
-  id: number;
-  user?: { login?: string; id?: number };
-  body?: string;
-  created_at?: string;
-  updated_at?: string;
-  html_url?: string;
-  performed_via_github_app?: { id?: number; slug?: string } | null;
-}> {
+}): Promise<z.infer<typeof githubIssueCommentSchema>> {
   const c = await ctx();
   return await githubFetchJson({
     ...c,
@@ -448,16 +440,11 @@ export async function deleteIssueComment(input: {
   });
 }
 
-export async function getIssue(input: { owner: string; repo: string; number: number }): Promise<{
-  comments?: number;
-  title: string;
-  body: string | null;
-  html_url?: string;
-  pull_request?: unknown;
-  user?: { login?: string; id?: number };
-  created_at?: string;
-  updated_at?: string;
-}> {
+export async function getIssue(input: {
+  owner: string;
+  repo: string;
+  number: number;
+}): Promise<z.infer<typeof githubIssueSchema>> {
   const c = await ctx();
   return await githubFetchJson({
     ...c,
@@ -475,17 +462,7 @@ export async function listIssueComments(input: {
   /** Only comments that changed at or after this time. */
   sinceMs?: number;
   retries?: RetryBudget;
-}): Promise<
-  Array<{
-    id: number;
-    user?: { login?: string; id?: number };
-    body?: string;
-    created_at?: string;
-    updated_at?: string;
-    html_url?: string;
-    performed_via_github_app?: { id?: number; slug?: string } | null;
-  }>
-> {
+}): Promise<z.infer<typeof githubIssueCommentSchema>[]> {
   const c = await ctx();
   const perPage = Math.min(Math.max(input.limit, 1), 100);
   const since =
@@ -498,11 +475,7 @@ export async function listIssueComments(input: {
   });
 }
 
-export type GithubReaction = {
-  id: number;
-  content: string;
-  user?: { login?: string; id?: number };
-};
+export type GithubReaction = z.infer<typeof githubReactionSchema>;
 
 export async function createIssueReaction(input: {
   owner: string;
@@ -572,13 +545,7 @@ export async function getPullRequest(input: {
   owner: string;
   repo: string;
   number: number;
-}): Promise<{
-  title: string;
-  body: string | null;
-  html_url?: string;
-  head: { sha: string; ref: string };
-  base: { ref: string };
-}> {
+}): Promise<z.infer<typeof githubPullRequestSchema>> {
   const c = await ctx();
   return await githubFetchJson({
     ...c,

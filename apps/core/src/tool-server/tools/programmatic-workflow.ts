@@ -5,13 +5,20 @@ import { env } from "@stanley2058/lilac-utils";
 import { lilacEventTypes, type LilacBus } from "@stanley2058/lilac-event-bus";
 import { Panic, Result, type Result as ResultType } from "better-result";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
-import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
+import {
+  captureToolOperation,
+  captureToolPromise,
+  preserveToolPanic,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   serverToolFailure,
   type ServerToolFailure,
   type ServerToolResult,
 } from "@stanley2058/lilac-plugin-runtime";
-import { defineServerTool } from "@stanley2058/lilac-surface-contracts/server-tool";
+import {
+  DefinedServerTool,
+  defineServerTool,
+} from "@stanley2058/lilac-surface-contracts/server-tool";
 
 import { isAdapterPlatform } from "@stanley2058/lilac-event-bus/is-adapter-platform";
 import {
@@ -62,11 +69,7 @@ function workflowFailure(kind: ServerToolFailure["kind"], message: string): Serv
   });
 }
 
-function captureWorkflowFailure(error: unknown): { readonly cause: Error | Panic } {
-  if (Panic.is(error)) return { cause: error };
-  if (error instanceof Error) return { cause: error };
-  return { cause: new Error("Workflow operation failed", { cause: error }) };
-}
+const WORKFLOW_FAILURE_FALLBACK = "Workflow operation failed";
 
 function workflowRunCreatedProjectionFailure(runId: string): ServerToolFailure {
   return serverToolFailure({
@@ -86,10 +89,12 @@ function workflowDefinitionFailure(error: WorkflowDefinitionStoreFailed): Server
     category = "not_found";
   } else if (/expectedsha256|already exists|changed|conflict/.test(normalized)) {
     category = "conflict";
+  } else if (
+    /symlinks?: |escapes (?:canonical|scope) |(?:permission|access) denied/.test(normalized)
+  ) {
+    category = "denied";
   } else if (/invalid|must |cannot |exceeds |unsupported/.test(normalized)) {
     category = "usage";
-  } else if (/symlink|escapes|outside|permission|denied/.test(normalized)) {
-    category = "denied";
   }
   return workflowFailure(category, error.message);
 }
@@ -182,7 +187,7 @@ const definitionValidateInputSchema = z.strictObject({
 const definitionGetInputSchema = z.strictObject({
   scope: definitionScopeSchema,
   name: workflowNameParamSchema,
-  includeSource: z.coerce.boolean().default(false).describe("Include bounded source text."),
+  includeSource: z.boolean().default(false).describe("Include bounded source text."),
 });
 
 const definitionListInputSchema = z.strictObject({
@@ -255,8 +260,8 @@ const scheduledTriggerCancelInputSchema = scheduledTriggerGetInputSchema;
 
 const runGetInputSchema = z.strictObject({
   runId: workflowRunIdParamSchema,
-  includeSource: z.coerce.boolean().default(false),
-  includeResultArtifact: z.coerce
+  includeSource: z.boolean().default(false),
+  includeResultArtifact: z
     .boolean()
     .default(false)
     .describe("Include stored result payload when present."),
@@ -489,9 +494,8 @@ function validationResult(definition: ResolvedWorkflowDefinition) {
   };
 }
 
-export class ProgrammaticWorkflow implements ServerTool {
-  id = "workflow-programmatic";
-  private readonly serverTool: ServerTool;
+export class ProgrammaticWorkflow extends DefinedServerTool {
+  protected readonly tool: ServerTool;
   private durableStore: DurableWorkflowStore | null = null;
   private ownsStore = false;
   private readonly definitionsStores = new Map<
@@ -511,8 +515,9 @@ export class ProgrammaticWorkflow implements ServerTool {
       getMaxActiveRuns?: () => number | Promise<number>;
     },
   ) {
-    this.serverTool = defineServerTool({
-      id: this.id,
+    super();
+    this.tool = defineServerTool({
+      id: "workflow-programmatic",
       init: () => this.initialize(),
       destroy: () => this.destroyResources(),
       callables: ({ callable }) => ({
@@ -658,18 +663,6 @@ export class ProgrammaticWorkflow implements ServerTool {
     this.definitionsStores.clear();
   }
 
-  async init(): Promise<void> {
-    await this.serverTool.init();
-  }
-
-  async destroy(): Promise<void> {
-    await this.serverTool.destroy();
-  }
-
-  async list() {
-    return this.serverTool.list();
-  }
-
   private storeResult(): ResultType<DurableWorkflowStore, ServerToolFailure> {
     if (this.durableStore) return Result.ok(this.durableStore);
     return Result.err(workflowFailure("internal", "Programmatic workflow tool is not initialized"));
@@ -682,8 +675,8 @@ export class ProgrammaticWorkflow implements ServerTool {
       return Result.err(workflowFailure("usage", "Workflow request lacks a cwd"));
     }
     const requestedRoot = path.resolve(context.cwd);
-    return Result.tryPromise({
-      try: async () => {
+    const captured = await captureToolPromise({
+      run: async () => {
         const stats = await fs.lstat(requestedRoot);
         if (stats.isSymbolicLink() || !stats.isDirectory()) {
           return Result.err(
@@ -699,22 +692,18 @@ export class ProgrammaticWorkflow implements ServerTool {
           canonicalProjectId: `project:${sha256(canonicalRoot)}`,
         });
       },
-      catch: captureWorkflowFailure,
-    }).then((captured) =>
-      captured
-        .mapError(({ cause }) => {
-          if (Panic.is(cause)) return preserveToolPanic(cause);
-          const message = cause.message;
-          let category: ServerToolFailure["kind"] = "unavailable";
-          if (/ENOENT|not found|no such file/i.test(message)) {
-            category = "not_found";
-          } else if (/EACCES|EPERM|permission/i.test(message)) {
-            category = "denied";
-          }
-          return workflowFailure(category, message);
-        })
-        .andThen((result) => result),
-    );
+      fallback: WORKFLOW_FAILURE_FALLBACK,
+      mapError: ({ message }) => {
+        let category: ServerToolFailure["kind"] = "unavailable";
+        if (/ENOENT|not found|no such file/i.test(message)) {
+          category = "not_found";
+        } else if (/EACCES|EPERM|permission/i.test(message)) {
+          category = "denied";
+        }
+        return workflowFailure(category, message);
+      },
+    });
+    return captured.andThen((result) => result);
   }
 
   private async definitions(
@@ -743,14 +732,6 @@ export class ProgrammaticWorkflow implements ServerTool {
       );
     }
     return await definitions;
-  }
-
-  async call(
-    callableId: string,
-    rawInput: Record<string, unknown>,
-    opts?: { signal?: AbortSignal; context?: RequestContext; messages?: readonly unknown[] },
-  ): Promise<ServerToolResult> {
-    return this.serverTool.call(callableId, rawInput, opts);
   }
 
   private async workflowCallContext(opts: WorkflowCallOptions | undefined) {
@@ -896,12 +877,10 @@ export class ProgrammaticWorkflow implements ServerTool {
         limits: definition.validation.limits,
         createdAt: now,
       };
-      yield* Result.try({
-        try: () => store.createRevision(revision),
-        catch: captureWorkflowFailure,
-      }).mapError(({ cause }) => {
-        if (Panic.is(cause)) return preserveToolPanic(cause);
-        return workflowFailure("unavailable", cause.message);
+      yield* captureToolOperation({
+        run: () => store.createRevision(revision),
+        fallback: WORKFLOW_FAILURE_FALLBACK,
+        mapError: (cause) => workflowFailure("unavailable", cause.message),
       });
       const storedRevisionResult = store.findRevisionByIdentity(revisionIdentity);
       const storedRevision = yield* durableWorkflowReadResult(storedRevisionResult);
@@ -925,12 +904,10 @@ export class ProgrammaticWorkflow implements ServerTool {
         yield* projectWorkflowJsonObject({ idempotencyKey, triggerFingerprint }),
       )}`;
       const schedule = input.schedule;
-      const { timestampAt, nextFireAt } = yield* Result.try({
-        try: () => resolveScheduleTiming(schedule, now),
-        catch: captureWorkflowFailure,
-      }).mapError(({ cause }) => {
-        if (Panic.is(cause)) return preserveToolPanic(cause);
-        return workflowFailure("usage", cause.message);
+      const { timestampAt, nextFireAt } = yield* captureToolOperation({
+        run: () => resolveScheduleTiming(schedule, now),
+        fallback: WORKFLOW_FAILURE_FALLBACK,
+        mapError: (cause) => workflowFailure("usage", cause.message),
       });
       if (schedule.kind === "timestamp" && !Number.isFinite(timestampAt)) {
         return Result.err(
@@ -981,19 +958,18 @@ export class ProgrammaticWorkflow implements ServerTool {
         createdAt: now,
         updatedAt: now,
       };
-      const stored = yield* Result.try({
-        try: () =>
+      const stored = yield* captureToolOperation({
+        run: () =>
           store.createTriggerInvocation({
             trigger,
             idempotency: { key: idempotencyKey, fingerprintSha256: triggerFingerprint },
           }),
-        catch: captureWorkflowFailure,
-      }).mapError(({ cause }) => {
-        if (Panic.is(cause)) return preserveToolPanic(cause);
-        return workflowFailure(
-          /idempotency|conflict|already/i.test(cause.message) ? "conflict" : "unavailable",
-          cause.message,
-        );
+        fallback: WORKFLOW_FAILURE_FALLBACK,
+        mapError: ({ message }) =>
+          workflowFailure(
+            /idempotency|conflict|already/i.test(message) ? "conflict" : "unavailable",
+            message,
+          ),
       });
       return Result.ok({
         ok: true as const,
@@ -1228,16 +1204,12 @@ export class ProgrammaticWorkflow implements ServerTool {
         terminalAt: null,
       };
       const maxActiveRuns = yield* Result.await(
-        Result.tryPromise({
-          try: async () =>
+        captureToolPromise({
+          run: async () =>
             (await this.params.getMaxActiveRuns?.()) ?? DEFAULT_MAX_ACTIVE_WORKFLOW_RUNS,
-          catch: captureWorkflowFailure,
-        }).then((result) =>
-          result.mapError(({ cause }) => {
-            if (Panic.is(cause)) return preserveToolPanic(cause);
-            return workflowFailure("unavailable", cause.message);
-          }),
-        ),
+          fallback: WORKFLOW_FAILURE_FALLBACK,
+          mapError: (cause) => workflowFailure("unavailable", cause.message),
+        }),
       );
       const invocation = yield* store
         .createInvocation({
@@ -1264,15 +1236,11 @@ export class ProgrammaticWorkflow implements ServerTool {
           return Result.err(workflowRunCreatedProjectionFailure(invocation.run.runId));
         }
         card = yield* Result.await(
-          Result.tryPromise({
-            try: () => this.params.progressCards!.ensureInitialCard(invocation.run.runId),
-            catch: captureWorkflowFailure,
-          }).then((result) =>
-            result.mapError(({ cause }) => {
-              if (Panic.is(cause)) return preserveToolPanic(cause);
-              return workflowRunCreatedProjectionFailure(invocation.run.runId);
-            }),
-          ),
+          captureToolPromise({
+            run: () => this.params.progressCards!.ensureInitialCard(invocation.run.runId),
+            fallback: WORKFLOW_FAILURE_FALLBACK,
+            mapError: () => workflowRunCreatedProjectionFailure(invocation.run.runId),
+          }),
         );
       }
       if (this.params.bus) {

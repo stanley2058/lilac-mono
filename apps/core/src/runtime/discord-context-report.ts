@@ -159,14 +159,6 @@ export function createDiscordContextReportProvider(params: {
       );
     }
     const resolved = modelPlan.value.head;
-    if (!resolved) {
-      return Result.err(
-        new DiscordContextReportFailed({
-          stage: "model",
-          message: "Could not resolve the session model",
-        }),
-      );
-    }
 
     const sessionConfig = resolveRouterSessionConfig(request.config, {
       sessionId: request.sessionId,
@@ -237,14 +229,6 @@ export function createDiscordContextReportProvider(params: {
       );
     }
     const toolset = toolsetResult.value;
-    if (!toolset) {
-      return Result.err(
-        new DiscordContextReportFailed({
-          stage: "tools",
-          message: "Could not assemble the session tools",
-        }),
-      );
-    }
 
     const buildReport = async () => {
       const selectedCatalogIds = resolveCorePrimaryLoadedCatalogIds({

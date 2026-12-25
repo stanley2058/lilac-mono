@@ -4,13 +4,11 @@ import path from "node:path";
 import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import {
-  captureRuntimeError,
-  projectCapturedRuntimeError,
-  projectRuntimeError,
-} from "@stanley2058/lilac-utils/runtime-error-format";
 import { toolTemporaryDirectory } from "@stanley2058/lilac-utils/core-temporary-files";
-import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
+import {
+  captureToolOperation,
+  captureToolPromise,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const DEFAULT_CONNECT_TIMEOUT_SECS = 10;
 const HARD_KILL_DELAY_MS = 2000;
@@ -44,35 +42,6 @@ export type SshCommandOutcome = {
   readonly timedOut: boolean;
   readonly aborted: boolean;
 };
-
-export function captureSshOperation<T, E extends Error>(params: {
-  readonly run: () => Awaited<T>;
-  readonly fallback: string;
-  readonly mapError: (cause: Error) => E;
-}): ResultType<T, E> {
-  const captured = Result.try({
-    try: params.run,
-    catch: (cause) => new Error(params.fallback, { cause }),
-  }).mapError((captured) => projectRuntimeError(captured.cause, params.fallback));
-  return captured.match<() => ResultType<T, E>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => Result.err(params.mapError(preserveToolPanic(error))),
-  })();
-}
-
-export async function captureSshPromise<T, E extends Error>(params: {
-  readonly run: () => Promise<T>;
-  readonly fallback: string;
-  readonly mapError: (cause: Error) => E;
-}): Promise<ResultType<T, E>> {
-  const captured = (
-    await Result.tryPromise({ try: params.run, catch: captureRuntimeError })
-  ).mapError((error) => projectCapturedRuntimeError(error, params.fallback));
-  return captured.match<() => ResultType<T, E>>({
-    ok: (value) => () => Result.ok(value),
-    err: (error) => () => Result.err(params.mapError(preserveToolPanic(error))),
-  })();
-}
 
 export async function buildSshArgs(host: string, remoteArgs: readonly string[]): Promise<string[]> {
   sshControlDirectory ??= toolTemporaryDirectory().then((directory) =>
@@ -121,7 +90,7 @@ function signalSshProcess(
   target: "group" | "process",
 ): ResultType<void, SshProcessSignalError> {
   const signalPid = target === "group" ? -pid : pid;
-  return captureSshOperation({
+  return captureToolOperation({
     run: () => {
       process.kill(signalPid, signal);
     },
@@ -169,7 +138,7 @@ function spawnSshCommand(
   args: readonly string[],
   stdin: Blob,
 ): ResultType<ReturnType<typeof Bun.spawn>, SshCommandError> {
-  return captureSshOperation({
+  return captureToolOperation({
     run: () =>
       Bun.spawn(["ssh", ...args], {
         stdin,
@@ -185,7 +154,7 @@ function spawnSshCommand(
 }
 
 function cancelOutputReader(reader: ReadableStreamDefaultReader<Uint8Array>): void {
-  void captureSshPromise({
+  void captureToolPromise({
     run: () => reader.cancel(),
     fallback: "Opaque SSH output cancellation failure",
     mapError: (cause) =>
@@ -227,7 +196,7 @@ function readCommandOutput(
   stream: ReadableStream<Uint8Array> | number | undefined,
   stop: AbortSignal,
 ): Promise<ResultType<string, SshCommandError>> {
-  return captureSshPromise({
+  return captureToolPromise({
     run: async () => (stream instanceof ReadableStream ? await readOutputText(stream, stop) : ""),
     fallback: "Opaque SSH output read failure",
     mapError: (cause) =>
@@ -240,7 +209,7 @@ function readCommandOutput(
 }
 
 function waitForCommandExit(exit: Promise<number>): Promise<ResultType<number, SshCommandError>> {
-  return captureSshPromise({
+  return captureToolPromise({
     run: () => exit,
     fallback: "Opaque SSH exit wait failure",
     mapError: (cause) =>

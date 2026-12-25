@@ -143,10 +143,8 @@ export type SessionAdditionalPromptWarning = {
 
 export async function resolveSessionAdditionalPrompts(params: {
   entries: readonly string[] | undefined;
-  readFileText?: (filePath: string) => Promise<string>;
   onWarn?: (warning: SessionAdditionalPromptWarning) => void;
 }): Promise<string[]> {
-  const readFileText = params.readFileText ?? ((filePath: string) => Bun.file(filePath).text());
   const out: string[] = [];
 
   for (const value of params.entries ?? []) {
@@ -177,7 +175,7 @@ export async function resolveSessionAdditionalPrompts(params: {
     const filePath = parsedPath.value;
 
     const read = await Result.tryPromise({
-      try: () => readFileText(filePath),
+      try: () => Bun.file(filePath).text(),
       catch: captureError,
     });
     read.match({

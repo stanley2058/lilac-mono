@@ -9,6 +9,7 @@ import {
   type PageContentResult,
 } from "./page-content";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { fetchPublicUrl } from "@stanley2058/lilac-utils/public-resource";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 
@@ -87,10 +88,8 @@ type BoundedResponseText =
   | { isError: false; text: string; bytesRead: number; truncated: boolean }
   | { isError: true; error: string };
 
-function captureDirectHttpCleanupFailure(cause: unknown): Error | Panic {
-  if (Panic.is(cause)) return cause;
-  if (cause instanceof Error) return cause;
-  return new Error("Direct HTTP response cleanup failed", { cause });
+function captureDirectHttpCleanupFailure(cause: unknown): Error {
+  return captureError(cause, "Direct HTTP response cleanup failed").cause;
 }
 
 async function cancelResponseBody(

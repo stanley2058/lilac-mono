@@ -49,18 +49,3 @@ export function decodeToolServerHeaders(
     request_client: requestClient,
   });
 }
-
-export function requireToolServerHeaders(
-  ctx: RequestContext | undefined,
-  label: string,
-): RequiredToolServerHeaders {
-  const outcome = decodeToolServerHeaders(ctx, label).match<
-    | { readonly kind: "ok"; readonly value: RequiredToolServerHeaders }
-    | { readonly kind: "error"; readonly error: ToolServerContextInvalidError }
-  >({
-    ok: (value) => ({ kind: "ok", value }),
-    err: (error) => ({ kind: "error", error }),
-  });
-  if (outcome.kind === "ok") return outcome.value;
-  throw outcome.error;
-}

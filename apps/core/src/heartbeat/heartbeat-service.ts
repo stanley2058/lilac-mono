@@ -17,6 +17,7 @@ import {
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
+import { safeRuntimeErrorText } from "@stanley2058/lilac-utils/runtime-error-format";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import {
@@ -108,7 +109,7 @@ async function reloadHeartbeatCoreConfig(): Promise<
     return Result.err(
       new HeartbeatConfigReloadError({
         cause: opaqueErrorCause(caught, "Opaque core-config reload failure"),
-        message: "Core config reload failed",
+        message: safeRuntimeErrorText(caught, "Core config reload failed"),
       }),
     );
   }
@@ -133,7 +134,7 @@ function computeHeartbeatCronAtMs(
       new HeartbeatCronInvalidError({
         cron,
         cause: opaqueErrorCause(caught, "Opaque heartbeat cron failure"),
-        message: "Heartbeat cron is invalid",
+        message: safeRuntimeErrorText(caught, "Heartbeat cron is invalid"),
       }),
     );
   }
@@ -155,11 +156,8 @@ export async function startHeartbeatServiceResult(params: {
   bus: LilacBus;
   subscriptionId: string;
   config?: CoreConfig;
-  dataDir?: string;
   initialExternalState?: {
     activeRequestIds?: readonly string[];
-    lastExternalActivityAt?: number;
-    lastActivityAt?: number;
   };
   now?: () => number;
   timers?: HeartbeatTimers;
@@ -178,24 +176,15 @@ export async function startHeartbeatServiceResult(params: {
   } else {
     const loaded = await reloadHeartbeatCoreConfig();
     if (loaded.isErr()) return Result.err(loaded.error);
-    const loadedConfig = loaded.value;
-    if (!loadedConfig) {
-      return Result.err(
-        new HeartbeatConfigReloadError({
-          cause: null,
-          message: "Core config reload returned no configuration",
-        }),
-      );
-    }
-    cfg = loadedConfig;
+    cfg = loaded.value;
   }
   let coreConfigReloadHadError = false;
   let lastCoreConfigReloadError: string | null = null;
 
   const activeExternalRequestIds = new Set(params.initialExternalState?.activeRequestIds ?? []);
   const outstandingHeartbeatRequestIds = new Set<string>();
-  let lastExternalActivityAt = params.initialExternalState?.lastExternalActivityAt ?? 0;
-  let lastActivityAt = params.initialExternalState?.lastActivityAt ?? lastExternalActivityAt;
+  let lastExternalActivityAt = 0;
+  let lastActivityAt = 0;
   let scheduledWakeHandle: TimerHandle | null = null;
   let retryHandle: TimerHandle | null = null;
   let scheduledWakeAtMs: number | null = null;
@@ -211,6 +200,7 @@ export async function startHeartbeatServiceResult(params: {
       if (!coreConfigReloadHadError || lastCoreConfigReloadError !== message) {
         logger.warn("core-config reload failed; using last known config", {
           path: "core-config.yaml",
+          ...formatTaggedErrorForLog(reloaded.error),
           outcome: "retaining-last-known-config",
         });
       }
@@ -302,7 +292,6 @@ export async function startHeartbeatServiceResult(params: {
       nowMs: now(),
       lastActivityAt: lastActivityAt || undefined,
       heartbeat: cfg.surface.heartbeat,
-      dataDir: params.dataDir,
     });
 
     const data: CmdRequestMessageData = {
@@ -468,16 +457,7 @@ export async function startHeartbeatServiceResult(params: {
 
   const lifecycleStarted = await startHeartbeatLifecycleResult();
   if (lifecycleStarted.isErr()) return Result.err(lifecycleStarted.error);
-  const lifecycleSub: HeartbeatLifecycleSubscription | null = lifecycleStarted.value;
-  if (!lifecycleSub) {
-    return Result.err(
-      new HeartbeatConfigReloadError({
-        cause: null,
-        message: "Heartbeat lifecycle startup returned no subscription",
-      }),
-    );
-  }
-  const activeLifecycleSub = lifecycleSub;
+  const activeLifecycleSub = lifecycleStarted.value;
   void activeLifecycleSub.done.then((done) => {
     if (stopped) return;
     done.match({

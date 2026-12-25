@@ -1,3 +1,4 @@
+import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { StoredResourceProviderTarget } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import type { ResolvedModelPlan, ModelCapabilityInfo } from "@stanley2058/lilac-utils";
 import type { BuiltLevel1Toolset } from "../plugins";
@@ -6,7 +7,6 @@ import {
   buildExperimentalDownloadForAnthropicFallback,
   isAnthropicModelSpec,
   withStableAnthropicUpstreamOrder,
-  type AnthropicFallbackBlobStore,
 } from "./anthropic-fallback-media";
 import type { ModelMessage, ToolSet } from "ai";
 import type {
@@ -395,7 +395,7 @@ export function prepareCoreProviderBinding(input: {
   readonly reasoningDisplay: CoreConfig["agent"]["reasoningDisplay"];
   readonly systemPrompt: string;
   readonly sessionId: string;
-  readonly blobStore: AnthropicFallbackBlobStore;
+  readonly blobStore: BlobStore;
 }) {
   const { resolved, reasoningDisplay, systemPrompt, sessionId, blobStore } = input;
   const anthropicModel = isAnthropicModelSpec(resolved.spec);
