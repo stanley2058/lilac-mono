@@ -213,10 +213,6 @@ function getCoreOwnedBlob(
   return resultValue(store.getCoreOwnedBlob(input));
 }
 
-function getCoreRetentionDiagnostics(store: SqliteTranscriptStore) {
-  return resultValue(store.getCoreRetentionDiagnostics());
-}
-
 function getCorePrimaryLineageManifest(
   store: SqliteTranscriptStore,
   input: Parameters<SqliteTranscriptStore["getCorePrimaryLineageManifest"]>[0],
@@ -1163,9 +1159,6 @@ describe("SqliteTranscriptStore", () => {
       finalText: "before provider",
       providerState: { lastFamily: "ai-sdk", containsCrossFamilyTurns: false },
     });
-    saveTranscript(store, "corrupt-owner", "chan", assistantReply("before corruption"), {
-      finalText: "before corruption",
-    });
     const raw = temp.openRaw();
     raw.run(`
       CREATE TABLE save_diagnostic_observations (
@@ -1181,9 +1174,6 @@ describe("SqliteTranscriptStore", () => {
       "UPDATE request_transcripts SET provider_state_json = ? WHERE request_id = 'provider-owner'",
       ["{"],
     );
-    raw.run("UPDATE request_transcripts SET messages_json = ? WHERE request_id = 'corrupt-owner'", [
-      "{",
-    ]);
 
     const lineageSave = saveTranscript(
       store,
@@ -1193,16 +1183,6 @@ describe("SqliteTranscriptStore", () => {
       { finalText: "after lineage", corePrimaryLineage: manifest },
     );
     expectFailure(lineageSave, { _tag: "MalformedSerialization" });
-    const directLineageSave = store.saveCorePrimaryLineageManifest({
-      requestId: "lineage-owner",
-      manifest,
-    });
-    expectFailure(directLineageSave, { _tag: "MalformedSerialization" });
-    const corruptOwnerSave = store.saveCorePrimaryLineageManifest({
-      requestId: "corrupt-owner",
-      manifest,
-    });
-    expectFailure(corruptOwnerSave, { _tag: "MalformedSerialization" });
     const providerSave = saveTranscript(
       store,
       "provider-owner",
@@ -1216,7 +1196,6 @@ describe("SqliteTranscriptStore", () => {
     expect(
       raw.query("SELECT request_id, final_text FROM request_transcripts ORDER BY request_id").all(),
     ).toEqual([
-      { request_id: "corrupt-owner", final_text: "before corruption" },
       { request_id: "lineage-owner", final_text: "before lineage" },
       { request_id: "provider-owner", final_text: "after provider" },
     ]);
@@ -1229,11 +1208,7 @@ describe("SqliteTranscriptStore", () => {
     ).toEqual({ manifest_json: "{" });
     expect(
       raw.query("SELECT record_id, field FROM save_diagnostic_observations ORDER BY rowid").all(),
-    ).toEqual([
-      { record_id: "lineage-owner", field: "manifest_json" },
-      { record_id: "lineage-owner", field: "manifest_json" },
-      { record_id: "corrupt-owner", field: "messages_json" },
-    ]);
+    ).toEqual([{ record_id: "lineage-owner", field: "manifest_json" }]);
   });
 
   it("classifies lineage SQLite failures and rolls back the transcript write", async () => {
@@ -2158,13 +2133,6 @@ describe("SqliteTranscriptStore", () => {
       sourceFacts: {},
       ownedBlobs: [retainedBlob],
     });
-    expect(getCoreRetentionDiagnostics(store)).toMatchObject({
-      unreferencedProjectionCount: 1,
-      ownedBlobBytes: retainedBlob.blob.byteLength + orphanBlob.blob.byteLength,
-      unreferencedOwnedBlobCount: 1,
-      unreferencedOwnedBlobBytes: orphanBlob.blob.byteLength,
-      orphanManifestCount: 0,
-    });
     store.close();
 
     const reopened = temp.openStore();
@@ -2184,13 +2152,13 @@ describe("SqliteTranscriptStore", () => {
     );
     const missingBlob = reopened.getCoreOwnedBlob({ ownerId: orphanBlob.ownerId });
     expect(missingBlob.status).toBe("error");
-    expect(getCoreRetentionDiagnostics(reopened)).toMatchObject({
-      unreferencedProjectionCount: 1,
-      ownedBlobBytes: retainedBlob.blob.byteLength,
-      unreferencedOwnedBlobCount: 0,
-      unreferencedOwnedBlobBytes: 0,
-    });
     const indexed = temp.openRaw();
+    expect(indexed.query("SELECT owner_id FROM core_owned_blobs").all()).toEqual([
+      { owner_id: retainedBlob.ownerId },
+    ]);
+    expect(indexed.query("SELECT message_id FROM core_surface_projections").all()).toEqual([
+      { message_id: "first-seen" },
+    ]);
     expect(
       indexed
         .query(
@@ -2456,10 +2424,13 @@ describe("SqliteTranscriptStore", () => {
       ],
     };
 
-    const rejected = store.saveCorePrimaryLineageManifest({
-      requestId: "stored-lineage-owner",
-      manifest: pendingManifest,
-    });
+    const rejected = saveTranscript(
+      store,
+      "stored-lineage-owner",
+      "session",
+      assistantReply("owner"),
+      { corePrimaryLineage: pendingManifest },
+    );
     expect(resultError(rejected)).toMatchObject({
       _tag: "TranscriptTransactionConflict",
       reason: "lineage-invalid",
@@ -2576,19 +2547,16 @@ describe("SqliteTranscriptStore", () => {
     ] satisfies StoredMessageV1[];
     expect(
       resultError(
-        store.saveCorePrimaryLineageManifest({
-          requestId: "destination",
-          manifest: manifestFor([atom], replacementMessages, [requestAlias]),
+        saveTranscript(store, "destination", "session", replacementMessages, {
+          corePrimaryLineage: manifestFor([atom], replacementMessages, [requestAlias]),
         }),
       ).message,
     ).toContain("is immutable");
 
-    saveTranscript(store, "provider-mismatch", "session", sourceMessages);
     expect(
       resultError(
-        store.saveCorePrimaryLineageManifest({
-          requestId: "provider-mismatch",
-          manifest: manifestFor(
+        saveTranscript(store, "provider-mismatch", "session", sourceMessages, {
+          corePrimaryLineage: manifestFor(
             [
               {
                 ...atom,
@@ -2818,19 +2786,13 @@ describe("SqliteTranscriptStore", () => {
     );
     store.close();
     const lazyVerification = temp.openStore();
-    expect(getCoreRetentionDiagnostics(lazyVerification)).toMatchObject({
-      primaryBindingCount: 1,
-      unverifiablePrimaryBindingCount: 0,
-    });
     expectCorruptBinding(
       lazyVerification.getCorePrimaryClaudeSessionBinding(claudeOwner(sessionId)),
       "primary",
     );
-    expect(getCoreRetentionDiagnostics(lazyVerification)).toMatchObject({
-      primaryBindingCount: 1,
-      unverifiablePrimaryBindingCount: 0,
-      orphanSucceededAttemptCount: 0,
-    });
+    expect(
+      temp.openRaw().query("SELECT terminal_request_id FROM core_primary_claude_bindings").all(),
+    ).toEqual([{ terminal_request_id: "primary-winner" }]);
   });
 
   it("recovers primary outcomes and rejects stale promotion races", async () => {

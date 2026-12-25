@@ -3278,7 +3278,6 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = [
   ...[
     "SqliteTranscriptStore.pruneRetentionInTransaction",
     "SqliteTranscriptStore.admitCoreSurfaceProjection",
-    "SqliteTranscriptStore.saveCorePrimaryLineageManifest",
     "SqliteTranscriptStore.unlinkSurfaceMessage",
     "SqliteTranscriptStore.deleteUnlinkedCheckpointCandidate",
     "SqliteTranscriptStore.reserveCoreNamedClaudeSessionAttempt",

@@ -87,7 +87,6 @@ import {
   type DecodedDiscoveryRecordRow,
   type DecodedRecentAgentWriteRow,
   type DecodedSurfaceMessageLinkRow,
-  type DecodedTranscriptBlobMetricsRow,
   type DecodedTranscriptCountRow,
   type DecodedTranscriptForeignKeyFailureRow,
   type DecodedTranscriptMigrationVersionRow,
@@ -141,7 +140,6 @@ type TranscriptStoreRowOutputMap = {
   readonly "migration-version": DecodedTranscriptMigrationVersionRow;
   readonly "foreign-key-failure": DecodedTranscriptForeignKeyFailureRow;
   readonly count: DecodedTranscriptCountRow;
-  readonly "blob-metrics": DecodedTranscriptBlobMetricsRow;
   readonly "owned-blob": DecodedCoreOwnedBlobRow;
   readonly "named-binding": DecodedCoreNamedClaudeBindingRow;
   readonly "named-attempt": DecodedCoreNamedClaudeAttemptRow;
@@ -630,20 +628,6 @@ export type CorePrimaryClaudeSessionBinding = {
   readonly updatedAt: number;
 };
 
-export type CoreRetentionDiagnostics = {
-  readonly namedBindingCount: number;
-  readonly primaryBindingCount: number;
-  readonly activeAttemptCount: number;
-  readonly terminalAttemptCount: number;
-  readonly unverifiablePrimaryBindingCount: number;
-  readonly orphanSucceededAttemptCount: number;
-  readonly orphanManifestCount: number;
-  readonly unreferencedProjectionCount: number;
-  readonly ownedBlobBytes: number;
-  readonly unreferencedOwnedBlobCount: number;
-  readonly unreferencedOwnedBlobBytes: number;
-};
-
 export type TranscriptStoreLifecycleDiagnostic = (
   level: "debug" | "info" | "warn",
   event: string,
@@ -691,7 +675,6 @@ export class TranscriptRetainedByLineage extends TaggedError("TranscriptRetained
 type TranscriptTransactionOperation =
   | "save-request-transcript"
   | "admit-core-surface-projection"
-  | "save-core-primary-lineage-manifest"
   | "publish-core-named-claude-success"
   | "publish-core-primary-claude-success";
 
@@ -1122,14 +1105,6 @@ export type TranscriptStore = {
     TranscriptStoreReadError
   >;
 
-  saveCorePrimaryLineageManifest?(input: {
-    requestId: string;
-    manifest: CoreLineageManifestV2;
-  }): ResultType<
-    CoreStoredLineageManifestV2,
-    TranscriptStoreReadError | CoreOwnedBlobIntegrityError | TranscriptTransactionConflict
-  >;
-
   getCorePrimaryLineageManifest?(input: {
     requestId: string;
   }): ResultType<CoreStoredLineageManifestV2 | null, TranscriptStoreReadError>;
@@ -1242,11 +1217,6 @@ export type TranscriptStore = {
     requestId: string;
     attemptIndex: number;
   }): CorePrimaryClaudeSessionAttempt | null;
-
-  getCoreRetentionDiagnostics?(): ResultType<
-    CoreRetentionDiagnostics,
-    TranscriptTransactionConflict
-  >;
 
   reserveCorePrimaryClaudeSessionAttempt?(
     input: ReserveCorePrimaryClaudeSessionAttempt,
@@ -1489,7 +1459,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       : undefined;
     const lineageResult: ResultType<CoreStoredLineageManifestV2 | null, TranscriptStoreWriteError> =
       input.corePrimaryLineage
-        ? this.decodeCompleteCorePrimaryLineage(input.corePrimaryLineage, "save-request-transcript")
+        ? this.decodeCompleteCorePrimaryLineage(input.corePrimaryLineage)
         : Result.ok(null);
     if (lineageResult.isErr()) return Result.err(lineageResult.error);
     const lineage = lineageResult.value;
@@ -1504,7 +1474,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
             requestClient: input.requestClient,
             sessionId: input.sessionId,
             createdAt: now,
-            operation: "save-request-transcript",
           }),
         )
       : Result.ok(null);
@@ -1598,10 +1567,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           }
           this.replaceTranscriptBlobReferences(input.requestId, blobReferences);
           if (preparedLineage) {
-            const lineage = this.saveCorePrimaryLineageManifestInTransaction(
-              preparedLineage,
-              "save-request-transcript",
-            );
+            const lineage = this.saveCorePrimaryLineageManifestInTransaction(preparedLineage);
             const lineageDecision = lineage.match<
               | { readonly kind: "saved" }
               | {
@@ -2910,7 +2876,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     readonly requestClient: AdapterPlatform;
     readonly sessionId: string;
     readonly createdAt: number;
-    readonly operation: "save-request-transcript" | "save-core-primary-lineage-manifest";
   }): ResultType<
     PreparedCorePrimaryLineageManifest,
     | TranscriptStoreReadError
@@ -2935,7 +2900,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         if (!isDeepStrictEqual(decoded.value, input.manifest)) {
           return Result.err(
             transactionConflict(
-              input.operation,
+              "save-request-transcript",
               "lineage-immutable",
               `Core primary lineage manifest '${input.requestId}' is immutable`,
             ),
@@ -2961,7 +2926,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       if (invalidReason) {
         return Result.err(
           transactionConflict(
-            input.operation,
+            "save-request-transcript",
             "lineage-invalid",
             `Core primary lineage manifest '${input.requestId}' is invalid: ${invalidReason}`,
           ),
@@ -2977,56 +2942,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         existingManifestJson: null,
       });
     }, this);
-  }
-
-  saveCorePrimaryLineageManifest(input: {
-    requestId: string;
-    manifest: CoreLineageManifestV2;
-  }): ResultType<
-    CoreStoredLineageManifestV2,
-    TranscriptStoreReadError | CoreOwnedBlobIntegrityError | TranscriptTransactionConflict
-  > {
-    const result = Result.gen(function* (this: SqliteTranscriptStore) {
-      const requestId = input.requestId;
-      const manifest = yield* this.decodeCompleteCorePrimaryLineage(
-        input.manifest,
-        "save-core-primary-lineage-manifest",
-      );
-      const owner = yield* this.readRequestTranscriptForTransactionPreparation(requestId);
-      if (!owner) {
-        return Result.err(
-          transactionConflict(
-            "save-core-primary-lineage-manifest",
-            "transcript-not-found",
-            `Request transcript '${requestId}' was not found`,
-          ),
-        );
-      }
-      const prepared = yield* this.prepareCorePrimaryLineageManifest({
-        requestId,
-        manifest,
-        requestClient: owner.requestClient,
-        sessionId: owner.sessionId,
-        createdAt: Date.now(),
-        operation: "save-core-primary-lineage-manifest",
-      });
-      const save = runBunSqliteTransaction<
-        CoreStoredLineageManifestV2,
-        TranscriptTransactionConflict,
-        TranscriptStoreSqliteDriverFailure
-      >(
-        this.db,
-        () =>
-          this.saveCorePrimaryLineageManifestInTransaction(
-            prepared,
-            "save-core-primary-lineage-manifest",
-          ),
-        (cause) =>
-          classifyTranscriptSqliteDriverFailure("save-core-primary-lineage-manifest", cause),
-      );
-      return save;
-    }, this);
-    return this.finalizeTransactionPersistenceDiagnostics(result);
   }
 
   getCorePrimaryLineageManifest(input: {
@@ -3081,7 +2996,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
 
   private saveCorePrimaryLineageManifestInTransaction(
     prepared: PreparedCorePrimaryLineageManifest,
-    operation: "save-request-transcript" | "save-core-primary-lineage-manifest",
   ): ResultType<CoreStoredLineageManifestV2, TranscriptTransactionConflict> {
     const owner = this.db
       .query<{ request_id: string }, [string, AdapterPlatform, string]>(
@@ -3092,7 +3006,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     if (!owner) {
       return Result.err(
         transactionConflict(
-          operation,
+          "save-request-transcript",
           "transcript-not-found",
           `Request transcript '${prepared.requestId}' was not found`,
         ),
@@ -3109,7 +3023,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       if (!existing) {
         return Result.err(
           transactionConflict(
-            operation,
+            "save-request-transcript",
             "lineage-immutable",
             `Core primary lineage manifest '${prepared.requestId}' is immutable`,
           ),
@@ -3133,7 +3047,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       }
       return Result.err(
         transactionConflict(
-          operation,
+          "save-request-transcript",
           "lineage-immutable",
           `Core primary lineage manifest '${prepared.requestId}' is immutable`,
         ),
@@ -3392,7 +3306,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
 
   private decodeCompleteCorePrimaryLineage(
     value: CoreLineageManifestV2,
-    operation: TranscriptTransactionOperation,
   ): ResultType<CoreStoredLineageManifestV2, TranscriptTransactionConflict> {
     const decoded = Result.gen(function* () {
       const segments: CoreStoredLineageManifestV2["segments"] = [];
@@ -3408,7 +3321,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       if (lineage.state !== "complete") {
         return Result.err(
           transactionConflict(
-            operation,
+            "save-request-transcript",
             "lineage-invalid",
             "Only valid complete Core primary lineage manifests can be persisted",
           ),
@@ -3418,7 +3331,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     });
     return decoded.mapError(() =>
       transactionConflict(
-        operation,
+        "save-request-transcript",
         "lineage-invalid",
         "Only valid complete Core primary lineage manifests can be persisted",
       ),
@@ -4319,146 +4232,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         message: "Core primary Claude binding is corrupt or unverifiable",
       });
     });
-  }
-
-  getCoreRetentionDiagnostics(): ResultType<
-    CoreRetentionDiagnostics,
-    TranscriptTransactionConflict
-  > {
-    const count = (sql: string): ResultType<number, TranscriptTransactionConflict> => {
-      const decoded = decodeTranscriptRow({
-        storeKind: "count",
-        row: this.db.query<DecodedTranscriptCountRow, []>(sql).get(),
-        schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
-        recordId: "retention-count",
-      });
-      return decoded
-        .map((value) => value.value.count)
-        .mapError((error) =>
-          transactionConflict(
-            "publish-core-primary-claude-success",
-            "publication-verification-failed",
-            error.message,
-          ),
-        );
-    };
-    const blobMetricsRow = decodeTranscriptRow({
-      storeKind: "blob-metrics",
-      row: this.db
-        .query<DecodedTranscriptBlobMetricsRow, []>(
-          `SELECT
-               COALESCE(SUM(blob.byte_length), 0) AS owned_bytes,
-               COALESCE(SUM(CASE WHEN NOT EXISTS (
-                 SELECT 1 FROM core_surface_projection_blobs AS reference
-                 WHERE reference.blob_owner_id = blob.owner_id
-               ) AND NOT EXISTS (
-                 SELECT 1 FROM core_transcript_blob_refs AS reference
-                 WHERE reference.blob_owner_id = blob.owner_id
-               ) AND NOT EXISTS (
-                 SELECT 1 FROM core_agent_run_checkpoint_blobs AS reference
-                 WHERE reference.blob_owner_id = blob.owner_id
-               ) THEN 1 ELSE 0 END), 0) AS unreferenced_count,
-               COALESCE(SUM(CASE WHEN NOT EXISTS (
-                 SELECT 1 FROM core_surface_projection_blobs AS reference
-                 WHERE reference.blob_owner_id = blob.owner_id
-               ) AND NOT EXISTS (
-                 SELECT 1 FROM core_transcript_blob_refs AS reference
-                 WHERE reference.blob_owner_id = blob.owner_id
-               ) AND NOT EXISTS (
-                 SELECT 1 FROM core_agent_run_checkpoint_blobs AS reference
-                 WHERE reference.blob_owner_id = blob.owner_id
-               ) THEN blob.byte_length ELSE 0 END), 0) AS unreferenced_bytes
-             FROM core_owned_blobs AS blob`,
-        )
-        .get(),
-      schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
-      recordId: "retention-blob-metrics",
-    });
-    return blobMetricsRow
-      .mapError((error) =>
-        transactionConflict(
-          "publish-core-primary-claude-success",
-          "publication-verification-failed",
-          error.message,
-        ),
-      )
-      .andThen((decodedBlobMetrics) =>
-        Result.gen(function* () {
-          const blobMetrics = decodedBlobMetrics.value;
-          const namedBindingCount = yield* count(
-            "SELECT COUNT(*) AS count FROM core_named_claude_bindings",
-          );
-          const primaryBindingCount = yield* count(
-            "SELECT COUNT(*) AS count FROM core_primary_claude_bindings",
-          );
-          const activeAttemptCount = yield* count(
-            `SELECT
-           (SELECT COUNT(*) FROM core_named_claude_attempts WHERE state = 'active') +
-           (SELECT COUNT(*) FROM core_primary_claude_attempts WHERE state = 'active') AS count`,
-          );
-          const terminalAttemptCount = yield* count(
-            `SELECT
-           (SELECT COUNT(*) FROM core_named_claude_attempts WHERE state <> 'active') +
-           (SELECT COUNT(*) FROM core_primary_claude_attempts WHERE state <> 'active') AS count`,
-          );
-          const unverifiablePrimaryBindingCount = yield* count(
-            `SELECT COUNT(*) AS count FROM core_primary_claude_bindings AS binding
-         LEFT JOIN request_transcripts AS transcript
-           ON transcript.request_id = binding.terminal_request_id
-         LEFT JOIN core_primary_lineage_manifests AS manifest
-           ON manifest.request_id = binding.terminal_request_id
-          WHERE binding.terminal_request_id IS NULL OR transcript.request_id IS NULL
-            OR manifest.request_id IS NULL`,
-          );
-          const orphanSucceededAttemptCount = yield* count(
-            `SELECT
-           (SELECT COUNT(*) FROM core_named_claude_attempts AS attempt
-            LEFT JOIN request_transcripts AS transcript
-              ON transcript.request_id = attempt.terminal_request_id
-            WHERE attempt.state = 'succeeded' AND transcript.request_id IS NULL) +
-           (SELECT COUNT(*) FROM core_primary_claude_attempts AS attempt
-             LEFT JOIN request_transcripts AS transcript
-               ON transcript.request_id = attempt.terminal_request_id
-             WHERE attempt.state = 'succeeded' AND transcript.request_id IS NULL) AS count`,
-          );
-          const orphanManifestCount = yield* count(
-            `SELECT COUNT(*) AS count FROM core_primary_lineage_manifests AS manifest
-         LEFT JOIN request_transcripts AS transcript ON transcript.request_id = manifest.request_id
-         WHERE transcript.request_id IS NULL`,
-          );
-          const unreferencedProjectionCount = yield* count(
-            `SELECT COUNT(*) AS count FROM core_surface_projections AS projection
-         WHERE NOT EXISTS (
-           SELECT 1 FROM core_lineage_projection_refs AS reference
-           WHERE reference.request_client = projection.request_client
-             AND reference.surface_id = projection.surface_id
-             AND reference.session_id = projection.session_id
-             AND reference.message_id = projection.message_id
-             AND reference.projection_format_version = projection.projection_format_version
-         ) AND NOT EXISTS (
-           SELECT 1 FROM core_lineage_request_alias_refs AS alias
-           WHERE alias.request_client = projection.request_client
-             AND alias.surface_id = projection.surface_id
-             AND alias.session_id = projection.session_id
-              AND alias.message_id = projection.message_id
-              AND alias.projection_format_version = projection.projection_format_version
-          )`,
-          );
-          return Result.ok({
-            namedBindingCount,
-            primaryBindingCount,
-            activeAttemptCount,
-            terminalAttemptCount,
-            unverifiablePrimaryBindingCount,
-            orphanSucceededAttemptCount,
-            orphanManifestCount,
-            unreferencedProjectionCount,
-            ownedBlobBytes: blobMetrics.ownedBytes,
-            unreferencedOwnedBlobCount: blobMetrics.unreferencedCount,
-            unreferencedOwnedBlobBytes: blobMetrics.unreferencedBytes,
-          });
-        }),
-      );
   }
 
   getCorePrimaryClaudeSessionAttempt(inputValue: {
