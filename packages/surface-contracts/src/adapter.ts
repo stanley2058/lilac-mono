@@ -140,8 +140,6 @@ export type SurfaceToolStatusUpdate = {
 
 export type SurfaceReasoningStatusUpdate = {
   startedAtMs: number;
-  /** Set once text starts streaming. */
-  frozenAtMs?: number;
   detailText?: string;
 };
 

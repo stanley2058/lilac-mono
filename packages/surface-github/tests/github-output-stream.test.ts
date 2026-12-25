@@ -35,7 +35,7 @@ describe("GithubOutputStream", () => {
       { type: "text.delta", delta: "Visible text" },
       {
         type: "reasoning.status",
-        update: { startedAtMs: 1, frozenAtMs: 2, detailText: "thinking" },
+        update: { startedAtMs: 1, detailText: "thinking" },
       },
       {
         type: "tool.status",

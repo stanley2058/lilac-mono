@@ -28,7 +28,7 @@ describe("reduceRelayStreamEvent", () => {
     );
     expect(reasoning.part).toEqual({
       type: "reasoning.status",
-      update: { startedAtMs: 5, frozenAtMs: undefined, detailText: "thinking" },
+      update: { startedAtMs: 5, detailText: "thinking" },
     });
     const text = reduceRelayStreamEvent(
       reasoning.state,
@@ -36,7 +36,6 @@ describe("reduceRelayStreamEvent", () => {
     );
     expect(text.part).toEqual({ type: "text.delta", delta: "Hello there", phase: undefined });
     expect(text.state).toMatchObject({
-      reasoningFrozenAtMs: 9,
       visibleTextAcc: "Hello there",
       totalTextChars: 11,
       bufferNoReplyPrefix: false,

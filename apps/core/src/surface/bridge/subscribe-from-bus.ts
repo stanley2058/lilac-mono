@@ -1111,7 +1111,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
               type: "reasoning.status",
               update: {
                 startedAtMs: relayStream.reasoningStartedAtMs,
-                frozenAtMs: relayStream.reasoningFrozenAtMs,
                 detailText: relayStream.reasoningDetailText,
               },
             }),
@@ -1268,7 +1267,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       relayStream = {
         ...relayStream,
         reasoningStartedAtMs: undefined,
-        reasoningFrozenAtMs: undefined,
         reasoningDetailText: "",
       };
       out = adaptSurfaceOperationToRelay(
@@ -1718,11 +1716,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   visibleTextAcc: streamFinalText,
                   pendingNoReplyPrefix: "",
                   bufferNoReplyPrefix: false,
-                  reasoningFrozenAtMs:
-                    typeof relayStream.reasoningStartedAtMs === "number" &&
-                    typeof relayStream.reasoningFrozenAtMs !== "number"
-                      ? outMsg.ts
-                      : relayStream.reasoningFrozenAtMs,
                 };
                 const preservesCommentaryPrefix = streamFinalText.startsWith(
                   relayStream.commentaryText,

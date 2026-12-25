@@ -25,7 +25,6 @@ export type RelayStreamState = {
   readonly finalAnswerText: string;
   readonly phaseSegmentsValid: boolean;
   readonly reasoningStartedAtMs: number | undefined;
-  readonly reasoningFrozenAtMs: number | undefined;
   readonly reasoningDetailText: string;
   readonly pendingNoReplyPrefix: string;
   readonly bufferNoReplyPrefix: boolean;
@@ -60,7 +59,6 @@ export function createRelayStreamState(): RelayStreamState {
     finalAnswerText: "",
     phaseSegmentsValid: true,
     reasoningStartedAtMs: undefined,
-    reasoningFrozenAtMs: undefined,
     reasoningDetailText: "",
     pendingNoReplyPrefix: "",
     bufferNoReplyPrefix: true,
@@ -127,7 +125,6 @@ export function reduceRelayStreamEvent(
     finalAnswerText,
     phaseSegmentsValid,
     reasoningStartedAtMs,
-    reasoningFrozenAtMs,
     reasoningDetailText,
     pendingNoReplyPrefix,
     bufferNoReplyPrefix,
@@ -156,7 +153,6 @@ export function reduceRelayStreamEvent(
         type: "reasoning.status",
         update: {
           startedAtMs,
-          frozenAtMs: reasoningFrozenAtMs,
           detailText: reasoningDetailText,
         },
       };
@@ -201,10 +197,6 @@ export function reduceRelayStreamEvent(
       if (incomingPhase === "final_answer") finalAnswerText += phasedDelta;
       textPhase = incomingPhase ?? textPhase;
       totalTextChars += outMsg.data.delta.length;
-
-      if (typeof reasoningStartedAtMs === "number" && typeof reasoningFrozenAtMs !== "number") {
-        reasoningFrozenAtMs = outMsg.ts;
-      }
 
       if (!bufferNoReplyPrefix) {
         part = { type: "text.delta", delta: visibleDelta, phase: incomingPhase };
@@ -311,7 +303,6 @@ export function reduceRelayStreamEvent(
       finalAnswerText,
       phaseSegmentsValid,
       reasoningStartedAtMs,
-      reasoningFrozenAtMs,
       reasoningDetailText,
       pendingNoReplyPrefix,
       bufferNoReplyPrefix,
