@@ -56,6 +56,7 @@ describe("analyzeBashCommand", () => {
   it("allows benign commands and workspace-contained cleanup", () => {
     const cwd = "/tmp/lilac-project";
 
+    expect(analyzeBashCommand("echo hello")).toBeNull();
     expect(analyzeBashCommand("git status", { cwd })).toBeNull();
     expect(analyzeBashCommand("rm -rf build", { cwd })).toBeNull();
     expect(analyzeBashCommand("rm -rf /tmp/lilac-cache", { cwd })).toBeNull();
@@ -64,8 +65,9 @@ describe("analyzeBashCommand", () => {
   it("blocks destructive commands and expansion-sensitive deletion", () => {
     const cwd = "/tmp/lilac-project";
 
-    expect(analyzeBashCommand("git reset --hard", { cwd })).not.toBeNull();
-    expect(analyzeBashCommand("rm -rf /", { cwd })).not.toBeNull();
+    expect(analyzeBashCommand("git reset --hard", { cwd })?.reason).toContain("git reset --hard");
+    expect(analyzeBashCommand("rm -rf /", { cwd })?.reason).toContain("root");
+    expect(analyzeBashCommand("find . -delete")?.reason).toContain("find -delete");
     expect(analyzeBashCommand('rm -rf "$target"', { cwd })).toMatchObject({
       code: "dynamic_recursive_delete",
       reason: expect.stringContaining("dynamic target"),
@@ -89,7 +91,7 @@ describe("analyzeBashCommand", () => {
   });
 
   it("analyzes nested static commands", () => {
-    expect(analyzeBashCommand("bash -c 'git reset --hard'")).not.toBeNull();
+    expect(analyzeBashCommand("bash -c 'git reset --hard'")?.reason).toContain("git reset --hard");
     expect(analyzeBashCommand("find . -exec rm -rf {} \\;")).not.toBeNull();
     expect(analyzeBashCommand("xargs -I{} rm -rf {}")).not.toBeNull();
   });
@@ -237,6 +239,7 @@ describe("analyzeBashCommand", () => {
       "git switch -f main",
       "git switch --disc main",
       "git push --mirror origin",
+      "git push --mir origin",
       "git push --del origin old",
       "git push -d origin old",
       "git push origin :old",
@@ -275,6 +278,7 @@ describe("analyzeBashCommand", () => {
       "watch git reset --hard",
       "watch -n 2 'git push origin :old'",
       "watch --interval=1 -- rm -r /",
+      "watch -n 2 git reset --hard",
       "watch --inter 1 git reset --hard",
       "watch --inter=1 git reset --hard",
       "watch -q 3 git reset --hard",
@@ -300,9 +304,12 @@ describe("analyzeBashCommand", () => {
       "watch git status",
       "watch -n 2 -- printf ok",
       "watch -q 3 git status",
+      "watch -q3 git status",
       "watch --equexit=3 git status",
       "watch --inter 1 git status",
+      "watch --inter=2 git status",
       "watch --equ=3 git status",
+      "watch --equ 3 git status",
       "watch -s /tmp git status",
       "watch --shotsdir=/tmp git status",
       "watch --shot /tmp git status",
@@ -331,6 +338,7 @@ describe("analyzeBashCommand", () => {
       "git checkout --for main &&",
       "git push --mir origin &&",
       "git push -d origin old &&",
+      "git push origin :old &&",
       "git push origin +main:main &&",
       "git tag --del v1 &&",
     ];
@@ -338,6 +346,7 @@ describe("analyzeBashCommand", () => {
       "rm -r build &&",
       'rm -r "$target" &&',
       "dd if=/dev/zero of=disk.img &&",
+      'dd if=/dev/zero of="$target" &&',
       'shred "$target" &&',
       "git push --force-with-lease origin main &&",
       "git push origin main:main &&",
