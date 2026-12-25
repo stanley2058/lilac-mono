@@ -145,6 +145,16 @@ type BashTermination =
   | { type: "aborted" }
   | { type: "timeout"; timeoutKind: "no_output" | "wall_clock"; timeoutMs: number };
 
+type CapturedBashStream = {
+  readonly text: string;
+  /** The text to persist, when it differs from the text to show. */
+  readonly artifactText?: string;
+  readonly capped: boolean;
+  readonly overflowPath?: string;
+  /** Omitted when only the overflow file tells the size. */
+  readonly totalBytes?: number;
+};
+
 export type BashToolOutput = {
   stdout: string;
   stderr: string;
@@ -552,6 +562,21 @@ function previewStream(value: string, maxBytes: number): string {
   const tail = takeUtf8Edge(value, Math.floor(contentBudget / 2), true);
   const omitted = Math.max(0, totalCharacters - Array.from(head).length - Array.from(tail).length);
   return `${head}\n...[${omitted} characters omitted]...\n${tail}`;
+}
+
+function combineTerminations(
+  local: BashTermination | undefined,
+  remote: { aborted: boolean; timedOut: boolean; durationMs: number },
+  timeoutMs: number | undefined,
+): BashTermination | undefined {
+  if (local?.type === "timeout") return local;
+  if (local || remote.aborted) return { type: "aborted" };
+  if (!remote.timedOut) return undefined;
+  return {
+    type: "timeout",
+    timeoutKind: "wall_clock",
+    timeoutMs: timeoutMs ?? remote.durationMs,
+  };
 }
 
 async function overflowStreamBytes(captured: string, overflowPath?: string): Promise<number> {
@@ -1348,6 +1373,162 @@ export async function executeBash(
     return adopted;
   };
 
+  const limitOutput = async (
+    stdout: CapturedBashStream,
+    stderr: CapturedBashStream,
+    literalSecrets: readonly string[],
+  ) => {
+    const stdoutTextBytes = Buffer.byteLength(stdout.text, "utf8");
+    const stderrTextBytes = Buffer.byteLength(stderr.text, "utf8");
+    const limitOptions = {
+      truncated:
+        stdout.capped ||
+        stderr.capped ||
+        stdoutTextBytes + stderrTextBytes > outputConfig.maxPreviewBytes,
+      maxOutputBytes: outputConfig.maxPreviewBytes,
+      originalStdoutBytes: stdoutTextBytes,
+      originalStderrBytes: stderrTextBytes,
+      artifactUri: undefined,
+    };
+    if (!limitOptions.truncated) {
+      return { stdout: stdout.text, stderr: stderr.text, limitOptions };
+    }
+
+    const [originalStdoutBytes, originalStderrBytes] = await Promise.all([
+      stdout.totalBytes ?? overflowStreamBytes(stdout.text, stdout.overflowPath),
+      stderr.totalBytes ?? overflowStreamBytes(stderr.text, stderr.overflowPath),
+    ]);
+    const budgets = allocateStreamPreviewBytes({
+      stdoutBytes: originalStdoutBytes,
+      stderrBytes: originalStderrBytes,
+      maxBytes: outputConfig.maxPreviewBytes,
+    });
+    const [stdoutPreview, stderrPreview] = await Promise.all([
+      buildOverflowStreamPreview({
+        captured: stdout.text,
+        overflowPath: stdout.overflowPath,
+        maxBytes: budgets.stdout,
+        literalSecrets,
+      }),
+      buildOverflowStreamPreview({
+        captured: stderr.text,
+        overflowPath: stderr.overflowPath,
+        maxBytes: budgets.stderr,
+        literalSecrets,
+      }),
+    ]);
+    const spillIncomplete =
+      (stdout.capped && !stdout.overflowPath) || (stderr.capped && !stderr.overflowPath);
+    const persistedOutput = spillIncomplete
+      ? {}
+      : await persistTruncatedOutput({
+          artifacts,
+          outputConfig,
+          context,
+          toolCallId,
+          literalSecrets,
+          stdout: stdout.artifactText ?? stdout.text,
+          stderr: stderr.artifactText ?? stderr.text,
+          stdoutOverflowPath: stdout.overflowPath,
+          stderrOverflowPath: stderr.overflowPath,
+        });
+    return {
+      stdout: stdoutPreview,
+      stderr: stderrPreview,
+      limitOptions: {
+        ...limitOptions,
+        originalStdoutBytes,
+        originalStderrBytes,
+        artifactUri: persistedOutput.uri,
+      },
+    };
+  };
+  type LimitedOutput = Awaited<ReturnType<typeof limitOutput>>;
+
+  const finishTerminated = (
+    ended: BashTermination,
+    { stdout, stderr, limitOptions }: LimitedOutput,
+    run: { exitCode: number; durationMs: number; signal: string },
+  ): BashToolOutput => {
+    const { exitCode, signal } = run;
+    const logFields = {
+      ...run,
+      stdoutBytes: limitOptions.originalStdoutBytes,
+      stderrBytes: limitOptions.originalStderrBytes,
+      requestId: context?.requestId,
+      toolCallId,
+    };
+    if (ended.type === "aborted") {
+      logBashWarn("bash aborted", { timeoutMs, ...logFields });
+      return withLimitedBashOutput(
+        {
+          stdout,
+          stderr,
+          exitCode,
+          executionError: { type: "aborted", code: "execution_cancelled", signal },
+        },
+        limitOptions,
+      );
+    }
+
+    const { timeoutKind } = ended;
+    logBashWarn("bash timeout", { timeoutMs: ended.timeoutMs, timeoutKind, ...logFields });
+    return withLimitedBashOutput(
+      {
+        stdout,
+        stderr,
+        exitCode,
+        executionError: {
+          type: "timeout",
+          code: timeoutKind === "no_output" ? "no_output_timeout" : "wall_clock_timeout",
+          timeoutMs: ended.timeoutMs,
+          timeoutKind,
+          signal,
+        },
+      },
+      limitOptions,
+    );
+  };
+
+  const finishCompleted = (
+    { stdout, stderr, limitOptions }: LimitedOutput,
+    run: {
+      exitCode: number;
+      durationMs: number;
+      stdoutChars: number;
+      stderrChars: number;
+      stdoutTotalChars?: number;
+      stderrTotalChars?: number;
+      stdoutCapped: boolean;
+      stderrCapped: boolean;
+    },
+  ): BashToolOutput => {
+    const { exitCode, durationMs } = run;
+    if (limitOptions.truncated) {
+      logBashWarn("bash output truncated", {
+        ...run,
+        stdoutBytes: limitOptions.originalStdoutBytes,
+        stderrBytes: limitOptions.originalStderrBytes,
+        artifactUri: limitOptions.artifactUri,
+        requestId: context?.requestId,
+        toolCallId,
+      });
+    }
+
+    const logFields = {
+      exitCode,
+      durationMs,
+      stdoutBytes: limitOptions.originalStdoutBytes,
+      stderrBytes: limitOptions.originalStderrBytes,
+      requestId: context?.requestId,
+      toolCallId,
+    };
+    if (exitCode === 0) logBashInfo("bash done", logFields);
+    else logBashWarn("bash done (non-zero exit)", logFields);
+
+    return withLimitedBashOutput({ stdout, stderr, exitCode }, limitOptions);
+  };
+
   const runExecution = async (): Promise<BashToolOutput> => {
     resetNoOutputTimer();
     const execResult =
@@ -1365,204 +1546,40 @@ export async function executeBash(
 
     if (cwdTarget.kind === "ssh" && execResult) {
       stopWatchingExecution();
-      const stdout = execResult.stdout;
-      const stderr = execResult.stderr;
-      const exitCode = execResult.exitCode;
-
-      let safeStdout = redactSecrets(stripAnsiEscapeSequences(stdout));
-      let safeStderr = redactSecrets(stripAnsiEscapeSequences(stderr));
-
-      const streamCapped = execResult.capped.stdout || execResult.capped.stderr;
-      const outputTruncated =
-        streamCapped ||
-        Buffer.byteLength(safeStdout, "utf8") + Buffer.byteLength(safeStderr, "utf8") >
-          outputConfig.maxPreviewBytes;
-      const spillIncomplete =
-        (execResult.capped.stdout && !execResult.overflowPaths.stdout) ||
-        (execResult.capped.stderr && !execResult.overflowPaths.stderr);
-      let originalStdoutBytes = Buffer.byteLength(safeStdout, "utf8");
-      let originalStderrBytes = Buffer.byteLength(safeStderr, "utf8");
-      if (outputTruncated) {
-        [originalStdoutBytes, originalStderrBytes] = await Promise.all([
-          overflowStreamBytes(safeStdout, execResult.overflowPaths.stdout),
-          overflowStreamBytes(safeStderr, execResult.overflowPaths.stderr),
-        ]);
-        const budgets = allocateStreamPreviewBytes({
-          stdoutBytes: originalStdoutBytes,
-          stderrBytes: originalStderrBytes,
-          maxBytes: outputConfig.maxPreviewBytes,
-        });
-        [safeStdout, safeStderr] = await Promise.all([
-          buildOverflowStreamPreview({
-            captured: safeStdout,
-            overflowPath: execResult.overflowPaths.stdout,
-            maxBytes: budgets.stdout,
-            literalSecrets: [],
-          }),
-          buildOverflowStreamPreview({
-            captured: safeStderr,
-            overflowPath: execResult.overflowPaths.stderr,
-            maxBytes: budgets.stderr,
-            literalSecrets: [],
-          }),
-        ]);
-      }
-      const persistedOutput =
-        outputTruncated && !spillIncomplete
-          ? await persistTruncatedOutput({
-              artifacts,
-              outputConfig,
-              context,
-              toolCallId,
-              literalSecrets: [],
-              stdout,
-              stderr,
-              stdoutOverflowPath: execResult.overflowPaths.stdout,
-              stderrOverflowPath: execResult.overflowPaths.stderr,
-            })
-          : {};
-      const artifactUri = persistedOutput.uri;
-      const bashLimitOptions = {
-        truncated: outputTruncated,
-        artifactUri,
-        maxOutputBytes: outputConfig.maxPreviewBytes,
-        originalStdoutBytes,
-        originalStderrBytes,
-      };
-
-      const durationMs = execResult.durationMs;
-
-      if (termination?.type === "timeout") {
-        logBashWarn("bash timeout", {
-          timeoutMs: termination.timeoutMs,
-          timeoutKind: termination.timeoutKind,
-          signal: DEFAULT_KILL_SIGNAL,
-          exitCode,
-          durationMs,
-          stdoutBytes: originalStdoutBytes,
-          stderrBytes: originalStderrBytes,
-          requestId: context?.requestId,
-          toolCallId,
-        });
-
-        return withLimitedBashOutput(
-          {
-            stdout: safeStdout,
-            stderr: safeStderr,
-            exitCode,
-            executionError: {
-              type: "timeout",
-              code:
-                termination.timeoutKind === "no_output"
-                  ? "no_output_timeout"
-                  : "wall_clock_timeout",
-              timeoutMs: termination.timeoutMs,
-              timeoutKind: termination.timeoutKind,
-              signal: DEFAULT_KILL_SIGNAL,
-            },
-          },
-          bashLimitOptions,
-        );
-      }
-
-      if (termination?.type === "aborted" || execResult.aborted) {
-        logBashWarn("bash aborted", {
-          timeoutMs,
-          signal: DEFAULT_KILL_SIGNAL,
-          exitCode,
-          durationMs,
-          stdoutBytes: originalStdoutBytes,
-          stderrBytes: originalStderrBytes,
-          requestId: context?.requestId,
-          toolCallId,
-        });
-
-        return withLimitedBashOutput(
-          {
-            stdout: safeStdout,
-            stderr: safeStderr,
-            exitCode,
-            executionError: {
-              type: "aborted",
-              code: "execution_cancelled",
-              signal: DEFAULT_KILL_SIGNAL,
-            },
-          },
-          bashLimitOptions,
-        );
-      }
-
-      if (execResult.timedOut) {
-        logBashWarn("bash timeout", {
-          timeoutMs,
-          timeoutKind: "wall_clock",
-          signal: DEFAULT_KILL_SIGNAL,
-          exitCode,
-          durationMs,
-          stdoutBytes: originalStdoutBytes,
-          stderrBytes: originalStderrBytes,
-          requestId: context?.requestId,
-          toolCallId,
-        });
-
-        return withLimitedBashOutput(
-          {
-            stdout: safeStdout,
-            stderr: safeStderr,
-            exitCode,
-            executionError: {
-              type: "timeout",
-              code: "wall_clock_timeout",
-              timeoutMs: timeoutMs ?? execResult.durationMs,
-              timeoutKind: "wall_clock",
-              signal: DEFAULT_KILL_SIGNAL,
-            },
-          },
-          bashLimitOptions,
-        );
-      }
-
-      if (outputTruncated) {
-        logBashWarn("bash output truncated", {
-          exitCode,
-          durationMs,
-          stdoutChars: stdout.length,
-          stderrChars: stderr.length,
-          stdoutBytes: originalStdoutBytes,
-          stderrBytes: originalStderrBytes,
-          stdoutCapped: execResult.capped.stdout,
-          stderrCapped: execResult.capped.stderr,
-          artifactUri,
-          requestId: context?.requestId,
-          toolCallId,
-        });
-      }
-
-      const ok = exitCode === 0;
-      if (ok) {
-        logBashInfo("bash done", {
-          exitCode,
-          durationMs,
-          stdoutBytes: originalStdoutBytes,
-          stderrBytes: originalStderrBytes,
-          requestId: context?.requestId,
-          toolCallId,
-        });
-      } else {
-        logBashWarn("bash done (non-zero exit)", {
-          exitCode,
-          durationMs,
-          stdoutBytes: originalStdoutBytes,
-          stderrBytes: originalStderrBytes,
-          requestId: context?.requestId,
-          toolCallId,
-        });
-      }
-
-      return withLimitedBashOutput(
-        { stdout: safeStdout, stderr: safeStderr, exitCode },
-        bashLimitOptions,
+      const { stdout, stderr, exitCode, durationMs, capped, overflowPaths } = execResult;
+      const output = await limitOutput(
+        {
+          text: redactSecrets(stripAnsiEscapeSequences(stdout)),
+          artifactText: stdout,
+          capped: capped.stdout,
+          overflowPath: overflowPaths.stdout,
+        },
+        {
+          text: redactSecrets(stripAnsiEscapeSequences(stderr)),
+          artifactText: stderr,
+          capped: capped.stderr,
+          overflowPath: overflowPaths.stderr,
+        },
+        [],
       );
+
+      const remoteTermination = combineTerminations(termination, execResult, timeoutMs);
+      if (remoteTermination) {
+        return finishTerminated(remoteTermination, output, {
+          exitCode,
+          durationMs,
+          signal: DEFAULT_KILL_SIGNAL,
+        });
+      }
+
+      return finishCompleted(output, {
+        exitCode,
+        durationMs,
+        stdoutChars: stdout.length,
+        stderrChars: stderr.length,
+        stdoutCapped: capped.stdout,
+        stderrCapped: capped.stderr,
+      });
     }
 
     // Avoid a login shell: it sources /etc/profile (and friends), which can clobber PATH and
@@ -1629,145 +1646,34 @@ export async function executeBash(
       preserveToolPanic(exitResult.reason);
     }
 
-    const stdout = stdoutResult.status === "fulfilled" ? stdoutResult.value.text : "";
-    const stderr = stderrResult.status === "fulfilled" ? stderrResult.value.text : "";
+    const stdoutCapture = stdoutResult.status === "fulfilled" ? stdoutResult.value : undefined;
+    const stderrCapture = stderrResult.status === "fulfilled" ? stderrResult.value : undefined;
+    const stdout = stdoutCapture?.text ?? "";
+    const stderr = stderrCapture?.text ?? "";
     const exitCode = exitResult.status === "fulfilled" ? exitResult.value : -1;
-
-    let safeStdout = redactSecrets(stdout);
-    let safeStderr = redactSecrets(stderr);
-
     const durationMs = Date.now() - startedAt;
+    const output = await limitOutput(
+      {
+        text: redactSecrets(stdout),
+        capped: stdoutCapture?.capped ?? false,
+        overflowPath: stdoutCapture?.overflowFilePath,
+        totalBytes: stdoutCapture?.totalBytes,
+      },
+      {
+        text: redactSecrets(stderr),
+        capped: stderrCapture?.capped ?? false,
+        overflowPath: stderrCapture?.overflowFilePath,
+        totalBytes: stderrCapture?.totalBytes,
+      },
+      outputSecrets,
+    );
 
-    const streamCapped =
-      (stdoutResult.status === "fulfilled" && stdoutResult.value.capped) ||
-      (stderrResult.status === "fulfilled" && stderrResult.value.capped);
-    const outputTruncated =
-      streamCapped ||
-      Buffer.byteLength(safeStdout, "utf8") + Buffer.byteLength(safeStderr, "utf8") >
-        outputConfig.maxPreviewBytes;
-    const spillIncomplete =
-      (stdoutResult.status === "fulfilled" &&
-        stdoutResult.value.capped &&
-        !stdoutResult.value.overflowFilePath) ||
-      (stderrResult.status === "fulfilled" &&
-        stderrResult.value.capped &&
-        !stderrResult.value.overflowFilePath);
-    const artifactStdout = safeStdout;
-    const artifactStderr = safeStderr;
-    const stdoutOverflowPath =
-      stdoutResult.status === "fulfilled" ? stdoutResult.value.overflowFilePath : undefined;
-    const stderrOverflowPath =
-      stderrResult.status === "fulfilled" ? stderrResult.value.overflowFilePath : undefined;
-    let originalStdoutBytes = Buffer.byteLength(safeStdout, "utf8");
-    let originalStderrBytes = Buffer.byteLength(safeStderr, "utf8");
-    if (outputTruncated) {
-      originalStdoutBytes =
-        stdoutResult.status === "fulfilled"
-          ? stdoutResult.value.totalBytes
-          : Buffer.byteLength(safeStdout, "utf8");
-      originalStderrBytes =
-        stderrResult.status === "fulfilled"
-          ? stderrResult.value.totalBytes
-          : Buffer.byteLength(safeStderr, "utf8");
-      const budgets = allocateStreamPreviewBytes({
-        stdoutBytes: originalStdoutBytes,
-        stderrBytes: originalStderrBytes,
-        maxBytes: outputConfig.maxPreviewBytes,
-      });
-      [safeStdout, safeStderr] = await Promise.all([
-        buildOverflowStreamPreview({
-          captured: safeStdout,
-          overflowPath: stdoutOverflowPath,
-          maxBytes: budgets.stdout,
-          literalSecrets: outputSecrets,
-        }),
-        buildOverflowStreamPreview({
-          captured: safeStderr,
-          overflowPath: stderrOverflowPath,
-          maxBytes: budgets.stderr,
-          literalSecrets: outputSecrets,
-        }),
-      ]);
-    }
-    const persistedOutput =
-      outputTruncated && !spillIncomplete
-        ? await persistTruncatedOutput({
-            artifacts,
-            outputConfig,
-            context,
-            toolCallId,
-            literalSecrets: outputSecrets,
-            stdout: artifactStdout,
-            stderr: artifactStderr,
-            stdoutOverflowPath,
-            stderrOverflowPath,
-          })
-        : {};
-    const artifactUri = persistedOutput.uri;
-    const bashLimitOptions = {
-      truncated: outputTruncated,
-      artifactUri,
-      maxOutputBytes: outputConfig.maxPreviewBytes,
-      originalStdoutBytes,
-      originalStderrBytes,
-    };
-
-    if (termination?.type === "aborted") {
-      logBashWarn("bash aborted", {
-        timeoutMs,
-        signal: child.signalCode ?? DEFAULT_KILL_SIGNAL,
+    if (termination) {
+      return finishTerminated(termination, output, {
         exitCode,
         durationMs,
-        stdoutBytes: originalStdoutBytes,
-        stderrBytes: originalStderrBytes,
-        requestId: context?.requestId,
-        toolCallId,
+        signal: String(child.signalCode ?? DEFAULT_KILL_SIGNAL),
       });
-
-      return withLimitedBashOutput(
-        {
-          stdout: safeStdout,
-          stderr: safeStderr,
-          exitCode,
-          executionError: {
-            type: "aborted",
-            code: "execution_cancelled",
-            signal: String(child.signalCode ?? DEFAULT_KILL_SIGNAL),
-          },
-        },
-        bashLimitOptions,
-      );
-    }
-
-    if (termination?.type === "timeout") {
-      logBashWarn("bash timeout", {
-        timeoutMs: termination.timeoutMs,
-        timeoutKind: termination.timeoutKind,
-        signal: child.signalCode ?? DEFAULT_KILL_SIGNAL,
-        exitCode,
-        durationMs,
-        stdoutBytes: originalStdoutBytes,
-        stderrBytes: originalStderrBytes,
-        requestId: context?.requestId,
-        toolCallId,
-      });
-
-      return withLimitedBashOutput(
-        {
-          stdout: safeStdout,
-          stderr: safeStderr,
-          exitCode,
-          executionError: {
-            type: "timeout",
-            code:
-              termination.timeoutKind === "no_output" ? "no_output_timeout" : "wall_clock_timeout",
-            timeoutMs: termination.timeoutMs,
-            timeoutKind: termination.timeoutKind,
-            signal: String(child.signalCode ?? DEFAULT_KILL_SIGNAL),
-          },
-        },
-        bashLimitOptions,
-      );
     }
 
     if (stdoutResult.status === "rejected") {
@@ -1780,8 +1686,8 @@ export async function executeBash(
 
       return withLimitedBashOutput(
         {
-          stdout: safeStdout,
-          stderr: safeStderr,
+          stdout: output.stdout,
+          stderr: output.stderr,
           exitCode: -1,
           executionError: {
             type: "exception",
@@ -1790,7 +1696,7 @@ export async function executeBash(
             message: "Bash stdout read failed",
           },
         },
-        bashLimitOptions,
+        output.limitOptions,
       );
     }
 
@@ -1804,8 +1710,8 @@ export async function executeBash(
 
       return withLimitedBashOutput(
         {
-          stdout: safeStdout,
-          stderr: safeStderr,
+          stdout: output.stdout,
+          stderr: output.stderr,
           exitCode: -1,
           executionError: {
             type: "exception",
@@ -1814,7 +1720,7 @@ export async function executeBash(
             message: "Bash stderr read failed",
           },
         },
-        bashLimitOptions,
+        output.limitOptions,
       );
     }
 
@@ -1828,8 +1734,8 @@ export async function executeBash(
 
       return withLimitedBashOutput(
         {
-          stdout: safeStdout,
-          stderr: safeStderr,
+          stdout: output.stdout,
+          stderr: output.stderr,
           exitCode: -1,
           executionError: {
             type: "exception",
@@ -1838,51 +1744,20 @@ export async function executeBash(
             message: "Bash exit status read failed",
           },
         },
-        bashLimitOptions,
+        output.limitOptions,
       );
     }
 
-    if (outputTruncated) {
-      logBashWarn("bash output truncated", {
-        exitCode,
-        durationMs,
-        stdoutChars: stdout.length,
-        stderrChars: stderr.length,
-        stdoutTotalChars: stdoutResult.status === "fulfilled" ? stdoutResult.value.totalChars : 0,
-        stderrTotalChars: stderrResult.status === "fulfilled" ? stderrResult.value.totalChars : 0,
-        stdoutCapped: stdoutResult.status === "fulfilled" ? stdoutResult.value.capped : false,
-        stderrCapped: stderrResult.status === "fulfilled" ? stderrResult.value.capped : false,
-        artifactUri,
-        requestId: context?.requestId,
-        toolCallId,
-      });
-    }
-
-    const ok = exitCode === 0;
-    if (ok) {
-      logBashInfo("bash done", {
-        exitCode,
-        durationMs,
-        stdoutBytes: originalStdoutBytes,
-        stderrBytes: originalStderrBytes,
-        requestId: context?.requestId,
-        toolCallId,
-      });
-    } else {
-      logBashWarn("bash done (non-zero exit)", {
-        exitCode,
-        durationMs,
-        stdoutBytes: originalStdoutBytes,
-        stderrBytes: originalStderrBytes,
-        requestId: context?.requestId,
-        toolCallId,
-      });
-    }
-
-    const completed = withLimitedBashOutput(
-      { stdout: safeStdout, stderr: safeStderr, exitCode },
-      bashLimitOptions,
-    );
+    const completed = finishCompleted(output, {
+      exitCode,
+      durationMs,
+      stdoutChars: stdout.length,
+      stderrChars: stderr.length,
+      stdoutTotalChars: stdoutResult.value.totalChars,
+      stderrTotalChars: stderrResult.value.totalChars,
+      stdoutCapped: stdoutResult.value.capped,
+      stderrCapped: stderrResult.value.capped,
+    });
     if (!stdoutResult.value.wasStopped && !stderrResult.value.wasStopped) return completed;
     const separator = completed.stderr && !completed.stderr.endsWith("\n") ? "\n" : "";
     return { ...completed, stderr: completed.stderr + separator + OUTPUT_STILL_OPEN_NOTE };
