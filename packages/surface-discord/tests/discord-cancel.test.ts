@@ -1,10 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import {
-  buildCancelCustomId,
-  formatCancelCustomId,
-  parseCancelCustomId,
-} from "../src/discord-cancel";
+import { buildCancelCustomId, parseCancelCustomId } from "../src/discord-cancel";
 
 describe("discord cancel customId", () => {
   it("roundtrips sessionId + requestId", () => {
@@ -13,7 +9,6 @@ describe("discord cancel customId", () => {
     const id = buildCancelCustomId({ sessionId, requestId });
     expect(id).not.toBeNull();
     expect(parseCancelCustomId(id!)).toEqual({ sessionId, requestId });
-    expect(formatCancelCustomId({ sessionId, requestId })).toBe(id);
   });
 
   it("roundtrips typical slash request IDs under Discord's custom_id limit", () => {

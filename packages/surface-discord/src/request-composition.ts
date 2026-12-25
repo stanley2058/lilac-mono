@@ -2183,14 +2183,6 @@ export async function composeRecentChannelMessages(
   }));
 }
 
-export async function composeSingleMessage(
-  adapter: SurfaceAdapter,
-  opts: ComposeSingleMessageOpts,
-): Promise<ResultType<BusMessageV2 | null, RequestCompositionError>> {
-  const composed = await composeSingleMessageWithLineage(adapter, opts);
-  return composed.map((value) => value?.messages[0] ?? null);
-}
-
 export async function composeSingleMessageWithLineage(
   adapter: SurfaceAdapter,
   opts: ComposeSingleMessageOpts,

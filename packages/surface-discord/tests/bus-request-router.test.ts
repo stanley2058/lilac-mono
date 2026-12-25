@@ -38,10 +38,7 @@ import {
   startDiscordRequestRouter as startDiscordRequestRouterImpl,
   type StartDiscordRequestRouterInput,
 } from "../src/discord-request-router";
-import {
-  withDefaultToolsConfig,
-  type RouterConfigOverride,
-} from "../src/discord-request-router/common";
+import { parseTestRouterConfig, type RouterConfigOverride } from "./helpers/router-config";
 import {
   resolvePreviousMessageText,
   resolveRepliedToMessageText,
@@ -120,7 +117,7 @@ function normalizeTestRouterConfig(
 ): CoreConfig | undefined {
   if (!config) return undefined;
   if ("configVersion" in config) return config as CoreConfig;
-  const parsed = withDefaultToolsConfig(config);
+  const parsed = parseTestRouterConfig(config);
   if (parsed.status === "ok") return parsed.value;
   throw parsed.error;
 }
@@ -1336,7 +1333,7 @@ describe("formatBufferedMessageForGateTranscript", () => {
 
 describe("shouldForwardByGate", () => {
   it("escapes metadata tags in the previous message of an active batch", async () => {
-    const parsed = withDefaultToolsConfig({
+    const parsed = parseTestRouterConfig({
       ...routingConfig(),
       models: { def: {}, fast: { model: "openrouter/openai/gpt-4o-mini" } },
     });

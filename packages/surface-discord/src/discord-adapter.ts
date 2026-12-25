@@ -252,13 +252,6 @@ function oversizedEmbedDescription(
   });
 }
 
-export function classifyDiscordSurfaceNotFound(
-  error: unknown,
-  message = "Discord resource not found",
-): SurfaceMessageNotFound | null {
-  const classified = classifyDiscordSurfaceError("read-message", error, message);
-  return classified instanceof SurfaceMessageNotFound ? classified : null;
-}
 import { isDiscordChannelAllowed } from "@stanley2058/lilac-surface-contracts/discord/discord-allowlist";
 import { buildDiscordSessionDividerText } from "@stanley2058/lilac-discord-store/discord-session-divider";
 import {
@@ -321,16 +314,6 @@ import {
   type DiscordRelaySource,
 } from "@stanley2058/lilac-discord-store/discord-relay";
 import type { DiscordContextReportProvider } from "./discord-context-command";
-
-export {
-  hasExplicitDiscordUserMentionInContent,
-  isExplicitDiscordUserMention,
-  isRoutableDiscordUserMessage,
-} from "./discord-channel-guards";
-export {
-  resolveDiscordSurfaceEditTargetResult,
-  resolveEffectiveSessionModelOverride,
-} from "./discord-session-model";
 
 export type DiscordAdapterOptions = {
   config?: CoreConfig;

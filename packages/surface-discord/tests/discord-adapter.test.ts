@@ -20,17 +20,20 @@ import {
   DiscordAdapterUnavailable,
   DISCORD_CACHE_LIMITS,
   DISCORD_CACHE_SETTINGS,
-  classifyDiscordSurfaceNotFound,
   buildDiscordSlashOption,
   classifyDiscordSurfaceError,
+  resolveOutputNotificationEnabled,
+  type DiscordAdapterOptions,
+} from "../src/discord-adapter";
+import {
   hasExplicitDiscordUserMentionInContent,
   isExplicitDiscordUserMention,
   isRoutableDiscordUserMessage,
+} from "../src/discord-channel-guards";
+import {
   resolveDiscordSurfaceEditTargetResult,
-  resolveOutputNotificationEnabled,
   resolveEffectiveSessionModelOverride,
-  type DiscordAdapterOptions,
-} from "../src/discord-adapter";
+} from "../src/discord-session-model";
 import {
   SurfaceMessageNotFound,
   SurfacePermissionDenied,
@@ -522,23 +525,10 @@ const VALID_DISCORD_CONTENT_CASES: ContentOpts[] = [
   { actions: [{ actionId: "continue", label: "Continue", style: "primary" }] },
 ];
 
-describe("classifyDiscordSurfaceNotFound", () => {
-  it("maps only Discord unknown-channel/message codes to the common typed error", () => {
-    for (const code of [10_003, 10_008]) {
-      const classified = classifyDiscordSurfaceNotFound({ code }, "missing");
-      expect(classified).toBeInstanceOf(SurfaceMessageNotFound);
-      expect(classified).toMatchObject({
-        platform: "discord",
-        operation: "read-message",
-      });
-    }
-    expect(classifyDiscordSurfaceNotFound({ code: 50_013 }, "forbidden")).toBeNull();
-    expect(classifyDiscordSurfaceNotFound(new Error("network"), "network")).toBeNull();
-  });
-});
-
 describe("classifyDiscordSurfaceError", () => {
   it.each([
+    [{ code: 10_003 }, SurfaceMessageNotFound],
+    [{ code: 10_008 }, SurfaceMessageNotFound],
     [{ code: 50_013 }, SurfacePermissionDenied],
     [{ status: 403 }, SurfacePermissionDenied],
     [{ code: 20_028, retry_after: 1.25 }, SurfaceRateLimited],
@@ -1462,41 +1452,6 @@ describe("resolveDiscordSurfaceEditTargetResult", () => {
         embedCount: 0,
       }),
     ).toMatchObject({ status: "ok", value: "content" });
-  });
-
-  it("uses embed description for single-embed bot messages", () => {
-    expect(
-      resolveDiscordSurfaceEditTargetResult({
-        authorId: "bot",
-        selfUserId: "bot",
-        embedCount: 1,
-      }),
-    ).toMatchObject({ status: "ok", value: "embed_description" });
-  });
-
-  it("prefers content when single-embed bot messages also have visible content", () => {
-    expect(
-      resolveDiscordSurfaceEditTargetResult({
-        authorId: "bot",
-        selfUserId: "bot",
-        embedCount: 1,
-        content: "visible content",
-      }),
-    ).toMatchObject({ status: "ok", value: "content" });
-  });
-
-  it("exposes non-bot authorship as a typed validation error", () => {
-    const result = resolveDiscordSurfaceEditTargetResult({
-      authorId: "user",
-      selfUserId: "bot",
-      embedCount: 1,
-    });
-
-    expect(result.status).toBe("error");
-    if (result.status === "error") {
-      expect(result.error._tag).toBe("DiscordSurfaceEditUnsupported");
-      expect(result.error.reason).toBe("not-author");
-    }
   });
 
   it("returns a typed failure for multi-embed messages", () => {

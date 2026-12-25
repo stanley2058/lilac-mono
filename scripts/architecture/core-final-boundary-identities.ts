@@ -12,7 +12,6 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
     "packages/surface-discord/src/discord-resource-origin.ts",
     "getVisibleDiscordResourceAttachments",
   ],
-  ["packages/surface-discord/src/discord-request-router/common.ts", "withDefaultToolsConfig"],
   ["packages/surface-discord/src/discord-adapter.ts", "discordNotFoundCode"],
   ["packages/surface-discord/src/discord-adapter.ts", "classifyDiscordSurfaceError"],
   [
@@ -90,8 +89,6 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
     "packages/discord-store/src/discord-raw-normalizer.ts",
     "normalizeDiscordRaw.firstForwardSnapshotMessage",
   ],
-  ["packages/discord-store/src/discord-surface-display-text.ts", "getDiscordSurfaceTextFromRaw"],
-  ["packages/discord-store/src/discord-surface-display-text.ts", "getDiscordSurfaceDisplayText"],
   ["packages/discord-store/src/discord-message-projection.ts", "getDiscordMessageTypeMetaFromRaw"],
   ["packages/discord-store/src/discord-message-projection.ts", "getForwardSnapshotTextFromRaw"],
   ["packages/discord-store/src/discord-message-projection.ts", "projectDiscordMessage"],
@@ -539,7 +536,6 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
 export const CORE_FINAL_CAPABILITY_IDENTITIES = [
   ["packages/surface-contracts/src/adapter.ts", "hasCacheBurstProvider"],
   ["packages/surface-contracts/src/adapter.ts", "hasRequestReadScopeProvider"],
-  ["packages/surface-discord/src/discord-adapter.ts", "classifyDiscordSurfaceNotFound"],
   ["apps/core/src/surface/bridge/bus-agent-runner/raw.ts", "isModelReasoningEffort"],
   ["apps/core/src/surface/bridge/bus-agent-runner/raw.ts", "requestRawReferencesMessage"],
   ["apps/core/src/surface/bridge/bus-agent-runner/raw.ts", "isSubagentProfile"],

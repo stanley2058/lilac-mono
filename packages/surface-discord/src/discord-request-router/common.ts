@@ -1,10 +1,7 @@
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import type { EvtAdapterMessageCreatedData } from "@stanley2058/lilac-event-bus";
 import {
   getDiscordUserAliasValue,
   isPanic,
-  isRecord,
-  parseCoreConfigResult,
   resolveRouterSessionConfig,
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
@@ -305,23 +302,3 @@ export function getDiscordFlags(raw: unknown): DiscordFlags {
   if (isPanic(cause)) throw cause;
   return {};
 }
-
-export type RouterConfigOverride = Record<string, unknown>;
-
-export function withDefaultToolsConfig(
-  config: RouterConfigOverride,
-): ReturnType<typeof parseCoreConfigResult> {
-  const parsedResult = parseCoreConfigResult(config);
-  const agent = isRecord(config.agent) ? config.agent : {};
-  const systemPrompt = typeof agent.systemPrompt === "string" ? agent.systemPrompt : "";
-
-  return parsedResult.map((parsed) => ({
-    ...parsed,
-    agent: {
-      ...parsed.agent,
-      systemPrompt,
-    },
-  }));
-}
-
-export type RouterAdapterMessage = EvtAdapterMessageCreatedData;
