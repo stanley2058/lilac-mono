@@ -1173,7 +1173,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
     const switchOutputLane = async (lane: {
       replyTo?: MsgRef;
-      resolveReplyToAfterAbort?: () => MsgRef | undefined;
       abortReason: "reanchor" | "reanchor_interrupt";
       replayStatus: boolean;
     }): Promise<void> => {
@@ -1189,7 +1188,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         },
       });
 
-      const nextReplyTo = lane.resolveReplyToAfterAbort?.() ?? lane.replyTo;
+      const nextReplyTo = lane.replyTo;
       currentReplyTo = nextReplyTo;
       relayStream = {
         ...relayStream,

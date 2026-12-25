@@ -525,12 +525,8 @@ async function runGit(params: {
   return runCommand({ cmd: ["git", ...params.args], cwd: params.cwd, env: params.env });
 }
 
-async function runGpg(params: {
-  args: string[];
-  cwd?: string;
-  env: Record<string, string | undefined>;
-}) {
-  return runCommand({ cmd: ["gpg", ...params.args], cwd: params.cwd, env: params.env });
+async function runGpg(params: { args: string[]; env: Record<string, string | undefined> }) {
+  return runCommand({ cmd: ["gpg", ...params.args], env: params.env });
 }
 
 function parseFirstGpgFingerprint(listSecretKeysOutput: string): string | null {

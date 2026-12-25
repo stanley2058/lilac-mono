@@ -257,10 +257,9 @@ async function readAnthropicFallbackCache(params: {
   url: URL;
   cacheDir: string;
   blobStore: BlobStore;
-  nowMs?: number;
 }): Promise<AnthropicFallbackImageFitResult | AnthropicFallbackCacheRecord | null> {
   const urlText = params.url.toString();
-  const nowMs = params.nowMs ?? Date.now();
+  const nowMs = Date.now();
   const inMemory = anthropicFallbackMemoryCache.get(urlText);
   const paths = getAnthropicFallbackCachePaths(params.cacheDir, params.url);
   let meta = inMemory && isFreshAnthropicFallbackCache(inMemory.cachedAt, nowMs) ? inMemory : null;

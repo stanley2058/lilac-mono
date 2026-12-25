@@ -136,7 +136,6 @@ export function buildAutoInjectedThreadSearchMessages(params: {
   entries: readonly AutoInjectedThreadSearchEntry[];
   /** The run can open refs with the context tool. */
   contextAvailable?: boolean;
-  note?: string;
 }): ModelMessage[] {
   const useRefs =
     params.contextAvailable === true && params.entries.every((entry) => entry.ref !== undefined);
@@ -156,7 +155,7 @@ export function buildAutoInjectedThreadSearchMessages(params: {
       // Entry ids, so another subject of the same thread can still be recalled later.
       threadIds: params.entries.map((entry) => entry.entryId ?? entry.threadId),
       content: JSON.stringify({
-        note: params.note ?? (useRefs ? AUTO_INJECTED_REF_NOTE : AUTO_INJECTED_THREAD_NOTE),
+        note: useRefs ? AUTO_INJECTED_REF_NOTE : AUTO_INJECTED_THREAD_NOTE,
         ...payload,
       }),
     }),

@@ -126,10 +126,7 @@ function captureSurfaceFailure(cause: unknown): SurfaceCapturedFailure {
   return { cause: new Error(message, { cause }), code };
 }
 
-function surfaceExternalFailure(
-  failure: SurfaceCapturedFailure,
-  signal?: AbortSignal,
-): ServerToolFailure {
+function surfaceExternalFailure(failure: SurfaceCapturedFailure): ServerToolFailure {
   const { cause, code } = failure;
   if (Panic.is(cause)) preserveToolPanic(cause);
   const decodedFailure = surfaceFailureSchema.safeParse(cause);
@@ -138,7 +135,7 @@ function surfaceExternalFailure(
   const normalized = message.toLowerCase();
   let category: ServerToolFailure["kind"] = "unavailable";
   switch (true) {
-    case signal?.aborted || /\babort(?:ed)?\b/.test(normalized):
+    case /\babort(?:ed)?\b/.test(normalized):
       category = "cancelled";
       break;
     case /\b(?:timeout|timed out)\b/.test(normalized):

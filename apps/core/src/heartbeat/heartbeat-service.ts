@@ -156,11 +156,8 @@ export async function startHeartbeatServiceResult(params: {
   bus: LilacBus;
   subscriptionId: string;
   config?: CoreConfig;
-  dataDir?: string;
   initialExternalState?: {
     activeRequestIds?: readonly string[];
-    lastExternalActivityAt?: number;
-    lastActivityAt?: number;
   };
   now?: () => number;
   timers?: HeartbeatTimers;
@@ -186,8 +183,8 @@ export async function startHeartbeatServiceResult(params: {
 
   const activeExternalRequestIds = new Set(params.initialExternalState?.activeRequestIds ?? []);
   const outstandingHeartbeatRequestIds = new Set<string>();
-  let lastExternalActivityAt = params.initialExternalState?.lastExternalActivityAt ?? 0;
-  let lastActivityAt = params.initialExternalState?.lastActivityAt ?? lastExternalActivityAt;
+  let lastExternalActivityAt = 0;
+  let lastActivityAt = 0;
   let scheduledWakeHandle: TimerHandle | null = null;
   let retryHandle: TimerHandle | null = null;
   let scheduledWakeAtMs: number | null = null;
@@ -301,7 +298,6 @@ export async function startHeartbeatServiceResult(params: {
       nowMs: now(),
       lastActivityAt: lastActivityAt || undefined,
       heartbeat: cfg.surface.heartbeat,
-      dataDir: params.dataDir,
     });
 
     const data: CmdRequestMessageData = {

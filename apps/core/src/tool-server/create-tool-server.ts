@@ -205,6 +205,8 @@ const toolRequestHeadersSchema = z.object({
   "x-lilac-current-turn-user-id": z.string().optional(),
 });
 
+const MAX_INPUT_PREVIEW_CHARS = 2_000;
+
 class ToolServerOptionsInvalid extends TaggedError("ToolServerOptionsInvalid")<{
   readonly message: string;
 }> {}
@@ -245,9 +247,10 @@ function projectToolPayloadForPreview(value: ToolJsonValue): ToolJsonValue {
   );
 }
 
-function safeJsonPreview(value: ToolJsonObject, maxChars = 2000): string {
+function safeJsonPreview(value: ToolJsonObject): string {
   const raw = JSON.stringify(projectToolPayloadForPreview(value));
-  return raw.length > maxChars ? `${redactSecrets(raw.slice(0, maxChars))}...` : redactSecrets(raw);
+  const preview = redactSecrets(raw.slice(0, MAX_INPUT_PREVIEW_CHARS));
+  return raw.length > MAX_INPUT_PREVIEW_CHARS ? `${preview}...` : preview;
 }
 
 function safeToolInputPreview(callableId: string, input: ToolJsonObject): string {
@@ -424,7 +427,6 @@ function estimateJsonBytes(value: ToolJsonObject): number {
 export type ToolServerOptions = {
   tools?: ServerTool[];
   pluginManager?: ToolPluginManagerLike;
-  app?: Elysia;
   logger?: Logger;
   toolCallTimeouts?: ToolCallTimeoutOptions;
   healthConfig?: ToolServerHealthConfig;
@@ -1231,7 +1233,7 @@ export function createToolServer(options: ToolServerOptions) {
     return lookupTool(params.callableId);
   }
 
-  const app = options.app ?? new Elysia();
+  const app = new Elysia();
 
   app.onError(({ code, error }) => {
     logger.error("tool-server error", { code, ...frameworkErrorLogProjection(error) });

@@ -2150,7 +2150,6 @@ export async function startBusAgentRunner(params: {
               queueDepthBefore: number;
               queueDepthAfter: number;
               reason?: string;
-              activeRequestId?: string | null;
             }) => {
               logger.debug(
                 "agent.queue.transition",
@@ -2164,7 +2163,7 @@ export async function startBusAgentRunner(params: {
                   queueDepthAfter: input.queueDepthAfter,
                   action: input.action,
                   reason: input.reason,
-                  activeRequestId: input.activeRequestId ?? state.activeRequestId,
+                  activeRequestId: state.activeRequestId,
                   draining,
                 }),
               );
