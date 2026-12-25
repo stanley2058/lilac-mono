@@ -263,7 +263,6 @@ const ALLOWED_ERROR_IDENTIFIERS: ReadonlySet<string> = new Set([
   "BusAgentRunnerRecoveryStopped",
   "BusAgentRunnerAuthenticationProjectionInvalid",
   "CoreRuntimeCreateFailed",
-  "CoreRuntimeExternalFailure",
   "CoreConfigYamlInvalid",
   "CoreConfigV1Invalid",
   "CoreConfigV2Invalid",
@@ -279,9 +278,6 @@ const ALLOWED_ERROR_IDENTIFIERS: ReadonlySet<string> = new Set([
   "ConversationThreadSummarizationRuntimeError",
   "ConversationThreadSummarizationTransportError",
   "AttachmentOutputLifecycleError",
-  "OpenObserveTimeout",
-  "OpenObserveRequestFailed",
-  "OpenObserveHttpFailed",
   "ProviderError",
 ]);
 
