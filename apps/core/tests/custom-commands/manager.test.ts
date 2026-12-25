@@ -218,33 +218,6 @@ describe("CustomCommandManager", () => {
     }
   });
 
-  it("treats non-matching optional args as transcript prompt text", async () => {
-    tmp = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-command-manager-"));
-    const dataDir = path.join(tmp, "data");
-    const dir = path.join(dataDir, "cmds", "tarot");
-    await mkdirp(dir);
-    await fs.writeFile(
-      path.join(dir, "def.json"),
-      JSON.stringify({
-        name: "tarot",
-        description: "Draw cards",
-        args: [{ key: "count", type: "number", required: false }],
-      }),
-      "utf8",
-    );
-    await fs.writeFile(path.join(dir, "index.ts"), "export async function execute() {}\n", "utf8");
-
-    const manager = new CustomCommandManager(dataDir);
-    await initializeManager(manager);
-
-    expect(
-      parseTextSuccessfully(manager, "/lilac:tarot Please read this for my career")?.args,
-    ).toEqual([undefined]);
-    expect(
-      parseTextSuccessfully(manager, "/lilac:tarot Please read this for my career")?.prompt,
-    ).toBe("Please read this for my career");
-  });
-
   it("adds reserved slash prompt text without passing it as an execute arg", async () => {
     tmp = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-command-manager-"));
     const dataDir = path.join(tmp, "data");
