@@ -237,7 +237,7 @@ function AttachmentElement(props: NodeViewProps) {
           >
             <Button
               variant="ghost"
-              className="composer-attachment-preview min-w-0 shrink gap-1 p-0 h-auto rounded-sm text-[length:inherit] leading-inherit font-normal disabled:opacity-100"
+              className="composer-attachment-preview min-w-0 shrink gap-1 p-0 h-auto rounded-sm text-[length:inherit] font-normal disabled:opacity-100"
               aria-label={`Preview ${name}`}
               disabled={!ready}
               onClick={() => setPreview(true)}
