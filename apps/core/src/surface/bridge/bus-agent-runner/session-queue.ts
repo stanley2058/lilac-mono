@@ -29,6 +29,7 @@ import {
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { LineageToolAuthority } from "./lineage-tool-authority";
 import {
+  controlsDispatchOf,
   parseBufferedForActiveRequestIdFromRaw,
   parseRequestControlFromRaw,
   requestRawReferencesMessage,
@@ -337,7 +338,7 @@ export function takeRecoveredCancel(
   const cancelIndex = queue.findIndex((entry) => {
     const control = parseRequestControlFromRaw(entry.raw);
     if (!control.cancel || reservedQueueEntries.has(entry)) return false;
-    if (entry.requestId === first.requestId) return true;
+    if (entry.requestId === first.requestId) return controlsDispatchOf(control, first.raw);
     return (
       control.cancelQueued &&
       control.targetMessageId !== null &&

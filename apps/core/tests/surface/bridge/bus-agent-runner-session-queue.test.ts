@@ -1314,6 +1314,20 @@ describe("controls that a restart recovers", () => {
     });
   });
 
+  it("does not take a recovered workflow cancel of an earlier dispatch", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      controls: [
+        {
+          queue: "interrupt",
+          raw: { cancel: true, cancelQueued: true, workflowDispatchEpoch: "earlier-dispatch" },
+        },
+      ],
+    });
+    expect(recovered.prompts).toHaveLength(1);
+    expect(recovered.outcomes.first).toBe("completed");
+  });
+
   it("cancels a recovered run that the cancel names by its message", async () => {
     const recovered = await recover({
       checkpointed: true,

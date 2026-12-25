@@ -330,6 +330,14 @@ export type WorkflowRequestDispatchHandoff =
 
 export type WorkflowActionOutboxEntry = DecodedWorkflowActionOutboxEntry;
 
+export type PendingWorkflowCancellation = {
+  readonly requestId: string;
+  readonly sessionId: string;
+  readonly deliveryId: string;
+  /** Null when the delivery ID does not name it. */
+  readonly dispatchEpoch: string | null;
+};
+
 export type OrphanedLiveParentRun = {
   run: WorkflowRun;
   previousState: WorkflowRunState;
@@ -2208,10 +2216,14 @@ export class DurableWorkflowStore {
       .get(runId)!;
   }
 
-  pendingCancellations(): { requestId: string; sessionId: string; deliveryId: string }[] {
+  pendingCancellations(): PendingWorkflowCancellation[] {
     return this.db
-      .query<{ requestId: string; sessionId: string; deliveryId: string }, []>(
-        "SELECT request_id AS requestId, session_id AS sessionId, delivery_id AS deliveryId FROM workflow_cancellation_outbox LIMIT 1000",
+      .query<PendingWorkflowCancellation, []>(
+        `SELECT request_id AS requestId, session_id AS sessionId, delivery_id AS deliveryId,
+         CASE WHEN instr(delivery_id, 'workflow-cancel:' || request_id || ':') = 1
+           THEN substr(delivery_id, length('workflow-cancel:' || request_id || ':') + 1)
+         END AS dispatchEpoch
+         FROM workflow_cancellation_outbox LIMIT 1000`,
       )
       .all();
   }

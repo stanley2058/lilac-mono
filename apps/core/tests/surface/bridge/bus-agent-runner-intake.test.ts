@@ -1,5 +1,8 @@
 import { migratedWorkflowDb } from "../../../../../packages/workflow/tests/helpers/migrated-workflow-db";
-import { createNativeOutputPublisher } from "@stanley2058/lilac-surface-native/output";
+import {
+  createNativeOutputPublisher,
+  NativeOutputPublishFailed,
+} from "@stanley2058/lilac-surface-native/output";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
 import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
@@ -1461,7 +1464,10 @@ describe("storage errors at intake", () => {
     expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
   });
 
-  it("repeats the notice of a dead-lettered request that could not be published", async () => {
+  it.each([
+    { name: "repeats", cause: "Connection is closed.", published: "failed" },
+    { name: "gives up", cause: "WRONGTYPE Operation against a key", published: undefined },
+  ])("$name the notice of a dead-lettered request on: $cause", async ({ cause, published }) => {
     const storage = failingDelivery(() => true);
     const bus = createLilacBus(createInMemoryRawBus());
     await using harness = await startScriptedRunner({
@@ -1474,7 +1480,7 @@ describe("storage errors at intake", () => {
     const publish = spyOn(bus, "publish").mockResolvedValueOnce(
       Result.err(
         new EventPublishTransportFailed({
-          cause: new Error("Synthetic outage"),
+          cause: new Error(cause),
           eventType: lilacEventTypes.EvtRequestReply,
           topic: outReqTopic(requestId),
           message: "Synthetic outage",
@@ -1487,8 +1493,41 @@ describe("storage errors at intake", () => {
     );
     publish.mockRestore();
     expect(ended.isOk()).toBe(true);
-    await expect(lifecycle.terminal).resolves.toBe("failed");
+    if (published) await lifecycle.terminal;
+    expect(lifecycle.states.at(-1)).toBe(published);
     expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+  });
+
+  it("keeps a dead-lettered native request for the next start when its text is not published", async () => {
+    const storage = failingDelivery(() => true);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      createNativeOutput: ({ requestId }) =>
+        createNativeOutputPublisher({
+          requestId,
+          threadId: "thread",
+          turnId: "turn",
+          generation: 0,
+          attemptId: "attempt",
+          mode: "complete",
+          publish: async () =>
+            Result.err(new NativeOutputPublishFailed({ message: "Synthetic outage" })),
+        }),
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const record = deadLetteredRecord("native:dead-lettered:input", "dead-lettered-native");
+    const ended = await harness.runner.endDeadLetteredRequest(
+      {
+        ...record,
+        envelope: {
+          ...record.envelope,
+          headers: { ...record.envelope.headers, request_client: "native" },
+        },
+      },
+      "1-0",
+    );
+    expect(ended.isErr()).toBe(true);
+    expect(storage.outcomes).toEqual([]);
   });
 
   it("keeps a dead-lettered request for the next start when Core stops before its runs are active", async () => {
@@ -1507,21 +1546,17 @@ describe("storage errors at intake", () => {
     expect(storage.outcomes).toEqual([]);
   });
 
-  it("fails the agent operation of a workflow whose request cannot be stored", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "workflow-intake-failed-"));
-    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
-    const storage = failingDelivery(() => true);
-    await using harness = await startScriptedRunner({
-      requestDelivery: storage.requestDelivery,
-      durableWorkflowStore: store,
-      doStream: async () => level1TextStep("must not run"),
-    });
+  async function delegateToAgent(
+    bus: ReturnType<typeof createLilacBus>,
+    store: DurableWorkflowStore,
+    root: string,
+  ) {
     const engine = new WorkflowEngine({
-      bus: harness.bus,
+      bus,
       blobStore: TEST_BLOB_STORE,
       store,
       dataDir: root,
-      subscriptionId: "intake-failed-engine",
+      subscriptionId: "delegating-engine",
       pollMs: 5,
       validateAgentSelection: () => ({
         model: "openai/scripted-model",
@@ -1534,46 +1569,59 @@ describe("storage errors at intake", () => {
         },
       }),
     });
+    await engine.start();
+    const dispatcher = WorkflowSubagentDispatcher.create({
+      store,
+      blobStore: TEST_BLOB_STORE,
+      dataDir: root,
+    });
+    const childHeaders = {
+      request_id: "sub:delegated",
+      session_id: "sub:channel:named:audit",
+      request_client: "unknown" as const,
+      parent_request_id: "discord:channel:delegated",
+      parent_tool_call_id: "tool:delegate",
+      subagent_profile: "full",
+      subagent_depth: "1",
+    };
+    const { runId } = await dispatcher.delegate({
+      mode: "deferred",
+      profile: "full",
+      sessionName: "audit",
+      stableNamedContinuation: true,
+      task: "Audit the login flow",
+      idleTimeoutMs: 60_000,
+      depth: 1,
+      parentRequestId: "discord:channel:delegated",
+      parentSessionId: "channel",
+      parentRequestClient: "discord",
+      parentToolCallId: "tool:delegate",
+      childRequestId: childHeaders.request_id,
+      childSessionId: childHeaders.session_id,
+      parentHeaders: {
+        request_id: "discord:channel:delegated",
+        session_id: "channel",
+        request_client: "discord",
+      },
+      childHeaders,
+      initialMessages: [{ role: "user", content: "Audit the login flow" }],
+      projectRoot: root,
+      fallbackSurface: { platform: "discord", userId: "user-1", sessionId: "channel" },
+    });
+    return { engine, runId };
+  }
+
+  it("fails the agent operation of a workflow whose request cannot be stored", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "workflow-intake-failed-"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+    const storage = failingDelivery(() => true);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      durableWorkflowStore: store,
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const { engine, runId } = await delegateToAgent(harness.bus, store, root);
     try {
-      await engine.start();
-      const dispatcher = WorkflowSubagentDispatcher.create({
-        store,
-        blobStore: TEST_BLOB_STORE,
-        dataDir: root,
-      });
-      const childHeaders = {
-        request_id: "sub:intake-failed",
-        session_id: "sub:channel:named:audit",
-        request_client: "unknown" as const,
-        parent_request_id: "discord:channel:intake-failed",
-        parent_tool_call_id: "tool:delegate",
-        subagent_profile: "full",
-        subagent_depth: "1",
-      };
-      const { runId } = await dispatcher.delegate({
-        mode: "deferred",
-        profile: "full",
-        sessionName: "audit",
-        stableNamedContinuation: true,
-        task: "Audit the login flow",
-        idleTimeoutMs: 60_000,
-        depth: 1,
-        parentRequestId: "discord:channel:intake-failed",
-        parentSessionId: "channel",
-        parentRequestClient: "discord",
-        parentToolCallId: "tool:delegate",
-        childRequestId: childHeaders.request_id,
-        childSessionId: childHeaders.session_id,
-        parentHeaders: {
-          request_id: "discord:channel:intake-failed",
-          session_id: "channel",
-          request_client: "discord",
-        },
-        childHeaders,
-        initialMessages: [{ role: "user", content: "Audit the login flow" }],
-        projectRoot: root,
-        fallbackSurface: { platform: "discord", userId: "user-1", sessionId: "channel" },
-      });
       const runState = () => transcriptResultValue(store.getRun(runId))?.state;
       await waitFor(() => runState() === "failed" || runState() === "paused");
 
@@ -1582,6 +1630,60 @@ describe("storage errors at intake", () => {
         expect.objectContaining({ kind: "agent", state: "failed", error: failureText }),
       ]);
     } finally {
+      await engine.stop();
+      store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("ends a workflow agent only for a cancel of its own dispatch", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "workflow-stale-cancel-"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    let aborted = false;
+    await using harness = await startScriptedRunner({
+      durableWorkflowStore: store,
+      doStream: async ({ abortSignal }) => {
+        abortSignal?.addEventListener("abort", () => {
+          aborted = true;
+          release.resolve(undefined);
+        });
+        entered.resolve(undefined);
+        await release.promise;
+        return level1TextStep("done");
+      },
+    });
+    const { engine, runId } = await delegateToAgent(harness.bus, store, root);
+    try {
+      await entered.promise;
+      const operation = transcriptResultValue(store.listOperations(runId))[0];
+      const requestId = operation?.requestId ?? "";
+      const dispatchEpoch = store.getActiveWorkflowRequestDispatchEpoch(requestId) ?? "";
+      const lifecycle = await harness.observe(requestId);
+      const cancel = (workflowDispatchEpoch: string) =>
+        harness.bus.publish(
+          lilacEventTypes.CmdRequestMessage,
+          {
+            requestDeliveryId: crypto.randomUUID(),
+            queue: "interrupt",
+            messages: [],
+            raw: { cancel: true, cancelQueued: true, workflowDispatchEpoch },
+          },
+          {
+            headers: {
+              request_id: requestId,
+              session_id: "sub:channel:named:audit",
+              request_client: "unknown",
+            },
+          },
+        );
+      await cancel("the-dispatch-before-a-pause");
+      expect(aborted).toBe(false);
+      await cancel(dispatchEpoch);
+      await expect(lifecycle.terminal).resolves.toBe("cancelled");
+    } finally {
+      release.resolve(undefined);
       await engine.stop();
       store.close();
       await rm(root, { recursive: true, force: true });

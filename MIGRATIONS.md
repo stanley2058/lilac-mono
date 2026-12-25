@@ -133,6 +133,14 @@ Messages and drafts stay. After a rollback, or in an open tab with the older web
 the threads that the older bundle stored. The newer copies stay in the browser until a sign-out with the newer
 bundle.
 
+### Workflow agents across an upgrade
+
+A workflow now sends the prompt of an agent under the same delivery ID when Core sends it again, and its cancel
+names the attempt that it stops. The database schema does not change. If an older Core sent an agent's prompt just
+before the upgrade, the agent can get it once more. After a rollback the same is possible, and a cancel that is
+still on its way can stop an agent that was resumed. To avoid both, let active workflow agents finish before an
+upgrade or a rollback.
+
 ### Replies that a workflow waits for
 
 The workflow database now records for each incoming message whether a workflow wait took it or the router got

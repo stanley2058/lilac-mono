@@ -1191,6 +1191,7 @@ describe("WorkflowEngine", () => {
       requestId: name,
       sessionId: "session",
       deliveryId: name,
+      dispatchEpoch: null,
     }));
     const outbox = new Set(intents.map(({ deliveryId }) => deliveryId));
     const sent: (string | undefined)[] = [];

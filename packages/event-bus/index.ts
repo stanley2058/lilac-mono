@@ -6,6 +6,7 @@ export * from "./redis-event-dead-letter";
 
 export * from "./event-dead-letter";
 export * from "./event-delivery";
+export * from "./event-bus-failure";
 
 export * from "./blob-messages";
 export * from "./core-primary-lineage";

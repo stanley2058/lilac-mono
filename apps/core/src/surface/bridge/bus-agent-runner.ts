@@ -236,6 +236,7 @@ import {
 import { debugJsonStringify, sanitizeFilenameToken } from "./bus-agent-runner/formatting";
 
 import {
+  controlsDispatchOf,
   parseCustomCommandFromRaw,
   isJobWakeRequestRaw,
   parseRequestControlFromRaw,
@@ -2498,7 +2499,11 @@ export async function startBusAgentRunner(params: {
               const matchedEntries: Enqueued[] = [];
 
               for (const queued of state.queue) {
-                if (queued.requestId === requestId && !reservedQueueEntries.has(queued)) {
+                if (
+                  queued.requestId === requestId &&
+                  controlsDispatchOf(requestControl, queued.raw) &&
+                  !reservedQueueEntries.has(queued)
+                ) {
                   matchedEntries.push(queued);
                 }
               }
@@ -2564,7 +2569,10 @@ export async function startBusAgentRunner(params: {
                 return;
               }
 
-              if (state.activeRequestId === requestId || targetMatchesActive) {
+              const requestMatchesActive =
+                state.activeRequestId === requestId &&
+                controlsDispatchOf(requestControl, state.activeRun?.raw);
+              if (requestMatchesActive || targetMatchesActive) {
                 const activeCancelEntry: Enqueued = {
                   ...entry,
                   requestId: state.activeRequestId,
@@ -8301,14 +8309,16 @@ export async function startBusAgentRunner(params: {
     return false;
   }
 
+  /** The runner reads no other request meanwhile, so an error that would come back each time ends this. */
   async function repeatUnsentNotice(
     announce: () => Promise<ResultType<void, BusAgentRunnerOperationFailed>>,
   ): Promise<ResultType<void, BusAgentRunnerOperationFailed>> {
     for (;;) {
       const announced = await announce();
-      const causeTag = announced.match({ ok: () => undefined, err: (error) => error.causeTag });
-      const unsent =
-        causeTag === "EventPublishTransportFailed" || causeTag === "AgentOutputPublishFailed";
+      const unsent = announced.match({
+        ok: () => false,
+        err: ({ failureKind }) => failureKind === "event-bus-unavailable",
+      });
       if (!unsent || draining) return announced;
       await Bun.sleep(NOTICE_RETRY_MS);
       if (draining) return announced;
@@ -8319,7 +8329,7 @@ export async function startBusAgentRunner(params: {
   async function endFailedIntake(
     msg: CmdRequestMessage,
     error: BusAgentRunnerIntakeFailed,
-    options?: { readonly repeatNotice: boolean },
+    options?: { readonly lastDelivery: boolean },
   ): Promise<ResultType<void, BusAgentRunnerDeliveryError>> {
     const requestId = msg.headers?.request_id;
     const sessionId = msg.headers?.session_id;
@@ -8345,19 +8355,29 @@ export async function startBusAgentRunner(params: {
       sessionId,
       raw: preserveAgentRunnerRaw(msg),
     };
-    if (native && kind === "request") await publishNativeIntakeFailure(nativeRequest);
+    if (native && kind === "request") {
+      const nativeError = await publishNativeIntakeFailure(nativeRequest);
+      // This failure also stops Core, and the next start reports the request again.
+      if (options?.lastDelivery && nativeError?.causeTag === "NativeOutputPublishFailed") {
+        return Result.err(
+          new BusAgentRunnerRecoveryStopped({
+            message: "The native output stopped before it could show a failed request",
+          }),
+        );
+      }
+    }
     const announce = () =>
       captureBusAgentRunnerOperation("request intake failure notice", () =>
         announceFailedIntake(msg, headers, kind),
       );
-    const announced = await (options?.repeatNotice ? repeatUnsentNotice(announce) : announce());
+    const announced = await (options?.lastDelivery ? repeatUnsentNotice(announce) : announce());
     const announceError = announced.match({ ok: () => null, err: (failure) => failure });
     if (announceError) {
       logger.error(
         "request intake failure notice failed",
         formatBridgeTaggedErrorForLog(announceError, context),
       );
-      return Result.err(error);
+      if (!options?.lastDelivery || draining) return Result.err(error);
     }
 
     const terminalized = await params.requestDelivery?.terminalize({
@@ -8416,15 +8436,20 @@ export async function startBusAgentRunner(params: {
         cause: undefined,
         message: "Request delivery stopped after its last attempt",
       }),
-      { repeatNotice: true },
+      { lastDelivery: true },
     );
-    if (!draining) return Result.ok(undefined);
-    return ended.mapError(
-      () =>
-        new BusAgentRunnerRecoveryStopped({
-          message: "The agent runner stopped before it could end a dead-lettered request",
-        }),
-    );
+    return ended.match<ResultType<void, BusAgentRunnerRecoveryStopped>>({
+      ok: () => Result.ok(undefined),
+      err: (failure) => {
+        if (BusAgentRunnerRecoveryStopped.is(failure)) return Result.err(failure);
+        if (!draining) return Result.ok(undefined);
+        return Result.err(
+          new BusAgentRunnerRecoveryStopped({
+            message: "The agent runner stopped before it could end a dead-lettered request",
+          }),
+        );
+      },
+    });
   }
 
   function failedIntakeKind(
@@ -8493,7 +8518,9 @@ export async function startBusAgentRunner(params: {
     });
   }
 
-  async function publishNativeIntakeFailure(request: NativeRunnerRequest): Promise<void> {
+  async function publishNativeIntakeFailure(
+    request: NativeRunnerRequest,
+  ): Promise<BusAgentRunnerOperationFailed | null> {
     const published = await captureBusAgentRunnerOperation(
       "native request intake failure notice",
       async () => {
@@ -8521,7 +8548,7 @@ export async function startBusAgentRunner(params: {
       },
     );
     const failure = published.match({ ok: () => null, err: (error) => error });
-    if (!failure) return;
+    if (!failure) return null;
     logger.error(
       "native request intake failure notice failed",
       formatBridgeTaggedErrorForLog(failure, {
@@ -8529,6 +8556,7 @@ export async function startBusAgentRunner(params: {
         sessionId: request.sessionId,
       }),
     );
+    return failure;
   }
 
   /** Lets the session queue continue. */

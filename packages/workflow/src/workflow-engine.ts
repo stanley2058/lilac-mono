@@ -20,6 +20,8 @@ import {
   type FetchOptions,
   type EventTopicOperationFailed,
   type EventTopicOperationUnsupported,
+  type EventBusFailure,
+  isEventBusUnavailable,
   lilacEventTypes,
   outReqTopic,
   type LilacBus,
@@ -78,7 +80,6 @@ import {
 } from "./workflow-request-authority";
 import { type ResolvedWorkflowAgentInput } from "./workflow-operation-policy";
 import { formatWorkflowErrorForLog } from "./workflow-error-log";
-import { isWorkflowBusUnavailable, type WorkflowBusFailure } from "./workflow-bus-failure";
 import { sendPendingCancellations } from "./workflow-run-cancel";
 import { workflowConsumerId } from "./workflow-consumer-id";
 import { adaptEventPublishResultToHost } from "@stanley2058/lilac-event-bus/event-bus-result";
@@ -366,7 +367,7 @@ export async function captureWorkflowIdleCancellationPublication(
       ),
       queue: "interrupt",
       messages: [],
-      raw: { cancel: true, cancelQueued: true },
+      raw: { cancel: true, cancelQueued: true, workflowDispatchEpoch: input.dispatchEpoch },
     },
     {
       headers: {
@@ -397,14 +398,14 @@ async function stopWorkflowEventSubscription(
   stopped.match({
     ok: () => undefined,
     err: (error) => {
-      if (!isWorkflowBusUnavailable(error)) failures.push(`${label} stop failed: ${error.message}`);
+      if (!isEventBusUnavailable(error)) failures.push(`${label} stop failed: ${error.message}`);
     },
   });
   const done = await subscription.done;
   done.match({
     ok: () => undefined,
     err: (error) => {
-      if (!isWorkflowBusUnavailable(error)) failures.push(eventDeliveryDoneDetail(label, error));
+      if (!isEventBusUnavailable(error)) failures.push(eventDeliveryDoneDetail(label, error));
     },
   });
   return failures;
@@ -702,13 +703,13 @@ export class WorkflowEngine {
   }
 
   /** Returns the last failure only when it is final, the engine stops, or `ended` holds. */
-  private async repeatWhileUnavailable<T, E extends WorkflowBusFailure>(
+  private async repeatWhileUnavailable<T, E extends EventBusFailure>(
     operation: () => Promise<ResultType<T, E>>,
     ended: () => boolean = () => false,
   ): Promise<ResultType<T, E>> {
     for (;;) {
       const attempted = await operation();
-      const unavailable = attempted.match({ ok: () => false, err: isWorkflowBusUnavailable });
+      const unavailable = attempted.match({ ok: () => false, err: isEventBusUnavailable });
       if (!unavailable || this.stopping || ended()) return attempted;
       await this.waitToRepeat();
       if (this.stopping || ended()) return attempted;
@@ -728,7 +729,7 @@ export class WorkflowEngine {
   ): Promise<void> {
     const ended = (): boolean => signal?.aborted === true;
     const sent = await this.repeatWhileUnavailable(send, ended);
-    const skipped = ended() && sent.match({ ok: () => false, err: isWorkflowBusUnavailable });
+    const skipped = ended() && sent.match({ ok: () => false, err: isEventBusUnavailable });
     if (!skipped) adaptEventPublishResultToHost(sent);
   }
 
@@ -852,16 +853,7 @@ export class WorkflowEngine {
       err: (error) => ({ kind: "error", error }),
     });
     if (sandboxOutcome.kind === "error") {
-      this.ownedClaims.delete(claimed.runId);
-      // The announcement can wait for Redis, and the other runs must not wait with it.
-      const finished = this.superviseRun(
-        claimed.runId,
-        this.finishRun(claimed, "failed", null, sandboxOutcome.error.message).then(
-          signalWorkflowExecutionFailureToHost,
-        ),
-      ).finally(() => this.finishing.delete(finished));
-      this.finishing.add(finished);
-      return;
+      return this.failUnstartedRun(claimed, sandboxOutcome.error.message);
     }
     const { sandbox } = sandboxOutcome;
     const promise = this.superviseRun(
@@ -878,6 +870,16 @@ export class WorkflowEngine {
       promise,
       nextHeartbeatAt: claimedAt + (this.input.runClaimHeartbeatMs ?? WORKFLOW_LEASE_HEARTBEAT_MS),
     });
+  }
+
+  /** The announcement can wait for Redis, and the other runs must not wait with it. */
+  private failUnstartedRun(run: WorkflowRun, detail: string): void {
+    this.ownedClaims.delete(run.runId);
+    const finished = this.superviseRun(
+      run.runId,
+      this.finishRun(run, "failed", null, detail).then(signalWorkflowExecutionFailureToHost),
+    ).finally(() => this.finishing.delete(finished));
+    this.finishing.add(finished);
   }
 
   private superviseRun(runId: string, work: Promise<void>): Promise<void> {
@@ -2092,6 +2094,7 @@ export class WorkflowEngine {
     let settled = false;
     // A child counts as idle only once it has started. Until then it may wait for its session.
     let started = input.operation.state === "running";
+    let promptSent = !input.publishRequest;
     let idleTimedOut = false;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     let idleCancellationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2236,7 +2239,7 @@ export class WorkflowEngine {
           dispatchEpoch: input.dispatchEpoch,
         });
         const failure = published.match({ ok: () => null, err: ({ cause }) => cause });
-        if (failure && isWorkflowBusUnavailable(failure)) {
+        if (failure && isEventBusUnavailable(failure)) {
           await this.waitToRepeat();
           continue;
         }
@@ -2279,6 +2282,7 @@ export class WorkflowEngine {
     };
     const expireIdle = (queuedWhenArmed: boolean): void => {
       if (settled || idleTimedOut) return;
+      if (!promptSent) return armIdle();
       // The earlier child may have ended a moment ago, so this one still gets a full period.
       if (!started && (queuedWhenArmed || isQueuedInSession())) return armIdle();
       idleTimedOut = true;
@@ -2468,7 +2472,7 @@ export class WorkflowEngine {
         if (!failure) {
           return failedAgentRequest("Workflow output delivery ended before request completion");
         }
-        if (!isWorkflowBusUnavailable(failure)) {
+        if (!isEventBusUnavailable(failure)) {
           return failedAgentRequest(eventDeliveryDoneDetail("Workflow output", failure));
         }
         // The engine could not hear the agent, so it does not count as idle.
@@ -2669,6 +2673,8 @@ export class WorkflowEngine {
                 ended,
               );
               if (!ended()) adaptEventPublishResultToHost(sent);
+              promptSent = true;
+              if (!idleTimedOut) armIdle();
             }
           }
           terminal ??= await Promise.race([

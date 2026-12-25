@@ -12,6 +12,7 @@ const EMPTY_REQUEST_CONTROL = {
   cancel: false,
   cancelQueued: false,
   targetMessageId: null,
+  targetDispatchEpoch: null,
 };
 
 describe("session hierarchy raw projection", () => {
@@ -32,6 +33,7 @@ describe("request control raw projection", () => {
         cancel: true,
         cancelQueued: true,
         messageId: "message-1",
+        workflowDispatchEpoch: "epoch-1",
         unrelated: "preserved only in opaque raw",
       }),
     ).toEqual({
@@ -40,6 +42,7 @@ describe("request control raw projection", () => {
       cancel: true,
       cancelQueued: true,
       targetMessageId: "message-1",
+      targetDispatchEpoch: "epoch-1",
     });
   });
 

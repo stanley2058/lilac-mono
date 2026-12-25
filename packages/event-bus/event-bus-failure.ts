@@ -8,9 +8,9 @@ import type {
   EventFetchTransportFailed,
   EventPublishContractInvalid,
   EventPublishTransportFailed,
-} from "@stanley2058/lilac-event-bus";
+} from "./event-delivery";
 
-export type WorkflowBusFailure =
+export type EventBusFailure =
   | EventDeliveryDoneError
   | EventDeliveryStartFailed
   | EventDeliveryStopFailed
@@ -45,7 +45,7 @@ const redisErrorSchema = z.object({
 });
 
 /** Whether the same operation can still succeed later without a change to what it asks for. */
-export function isWorkflowBusUnavailable(error: WorkflowBusFailure): boolean {
+export function isEventBusUnavailable(error: EventBusFailure): boolean {
   if (error._tag === "EventPublishTransportFailed" && error.pending) return true;
   if (!("cause" in error)) return false;
   const redisError = redisErrorSchema.safeParse(error.cause);

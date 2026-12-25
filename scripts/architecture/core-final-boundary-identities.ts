@@ -116,7 +116,7 @@ export const CORE_FINAL_BOUNDARY_IDENTITIES = [
     "ConversationThreadService.captureQueryAboutness",
   ],
   ["packages/conversation-memory/src/thread-service.ts", "ConversationThreadService.searchHits"],
-  ["packages/workflow/src/workflow-bus-failure.ts", "isWorkflowBusUnavailable"],
+  ["packages/event-bus/event-bus-failure.ts", "isEventBusUnavailable"],
   ["packages/workflow/src/workflow-domain.ts", "normalizeWorkflowResourcePolicyResult"],
   ["packages/workflow/src/workflow-domain.ts", "normalizeWorkflowResourcePolicy"],
   [

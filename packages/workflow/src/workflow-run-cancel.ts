@@ -34,7 +34,11 @@ export async function sendPendingCancellations(
         requestDeliveryId: normalizeRequestDeliveryId("workflow-cancel", intent.deliveryId),
         queue: "interrupt",
         messages: [],
-        raw: { cancel: true, cancelQueued: true },
+        raw: {
+          cancel: true,
+          cancelQueued: true,
+          ...(intent.dispatchEpoch ? { workflowDispatchEpoch: intent.dispatchEpoch } : {}),
+        },
       },
       {
         headers: {

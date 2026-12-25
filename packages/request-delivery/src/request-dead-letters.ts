@@ -12,7 +12,7 @@ import type {
   CoreRequestOutputMetadata,
 } from "./core-integration";
 import type { SqliteRequestDeliveryStore } from "./sqlite-store";
-import type { PreparedRequestDelivery } from "./types";
+import { RequestDeliverySqliteFailure, type PreparedRequestDelivery } from "./types";
 
 /** Tells the requester that the request failed, and ends its record. */
 export type EndDeadLetteredRequest = (
@@ -61,6 +61,8 @@ export function createRequestDeadLetters(input: {
         streamId,
         ...formatTaggedErrorForLog(found.error),
       });
+      // Another attempt cannot read a damaged record either.
+      if (RequestDeliverySqliteFailure.is(found.error)) return Result.err(found.error);
       return Result.ok(undefined);
     }
     const record = found.value;

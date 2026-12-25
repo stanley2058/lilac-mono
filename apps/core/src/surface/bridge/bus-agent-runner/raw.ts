@@ -104,6 +104,7 @@ const requestControlRawSchema = z.strictObject({
   cancel: booleanTrueSchema,
   cancelQueued: booleanTrueSchema,
   messageId: optionalStringSchema,
+  workflowDispatchEpoch: optionalStringSchema,
 });
 
 const subagentRawSchema = z
@@ -187,6 +188,8 @@ export type RequestControl = {
   cancel: boolean;
   cancelQueued: boolean;
   targetMessageId: string | null;
+  /** The only dispatch of the request that a workflow's cancel stops. A resumed run gets a new one. */
+  targetDispatchEpoch: string | null;
 };
 
 const jobWakeRawSchema = z
@@ -213,11 +216,18 @@ export function parseRequestControlFromRaw(raw: unknown): RequestControl {
       cancel: false,
       cancelQueued: false,
       targetMessageId: null,
+      targetDispatchEpoch: null,
     };
   }
 
   const ownDataProperty = (
-    key: "requiresActive" | "autoFollowUp" | "cancel" | "cancelQueued" | "messageId",
+    key:
+      | "requiresActive"
+      | "autoFollowUp"
+      | "cancel"
+      | "cancelQueued"
+      | "messageId"
+      | "workflowDispatchEpoch",
   ) => {
     const descriptor = Object.getOwnPropertyDescriptor(raw, key);
     return descriptor && "value" in descriptor ? descriptor.value : undefined;
@@ -228,6 +238,7 @@ export function parseRequestControlFromRaw(raw: unknown): RequestControl {
     cancel: ownDataProperty("cancel"),
     cancelQueued: ownDataProperty("cancelQueued"),
     messageId: ownDataProperty("messageId"),
+    workflowDispatchEpoch: ownDataProperty("workflowDispatchEpoch"),
   });
   if (!parsed.success) {
     return {
@@ -236,6 +247,7 @@ export function parseRequestControlFromRaw(raw: unknown): RequestControl {
       cancel: false,
       cancelQueued: false,
       targetMessageId: null,
+      targetDispatchEpoch: null,
     };
   }
 
@@ -246,7 +258,16 @@ export function parseRequestControlFromRaw(raw: unknown): RequestControl {
     cancel: record.cancel === true,
     cancelQueued: record.cancelQueued === true,
     targetMessageId: record.messageId ?? null,
+    targetDispatchEpoch: record.workflowDispatchEpoch ?? null,
   };
+}
+
+export function controlsDispatchOf(
+  control: RequestControl,
+  raw: AgentRunnerRaw | undefined,
+): boolean {
+  if (control.targetDispatchEpoch === null) return true;
+  return parseWorkflowRequestHintFromRaw(raw)?.dispatchEpoch === control.targetDispatchEpoch;
 }
 
 export function parseBufferedForActiveRequestIdFromRaw(raw: unknown): string | null {

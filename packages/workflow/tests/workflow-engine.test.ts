@@ -1,5 +1,5 @@
 import { workflowStoreValue } from "./workflow-store-test-helpers";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { rmSync } from "node:fs";
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -1163,6 +1163,81 @@ describe("WorkflowEngine", () => {
       );
       expect(workflowStoreValue(store.getRun("run-1"))?.state).toBe("running");
     } finally {
+      await engine.stop();
+      await bus.close();
+      store.close();
+      rmSync(dbPath, { force: true });
+    }
+  });
+  it("counts an agent as idle only after its request is sent", async () => {
+    const dbPath = join(tmpdir(), `workflow-engine-idle-pending-${crypto.randomUUID()}.sqlite`);
+    const store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
+    const bus = createLilacBus(new CapturingRawBus());
+    const idleTimeoutMs = 1_234;
+    createApprovedRun(
+      store,
+      "run-1",
+      {},
+      { operation: 10_000, result: 10_000 },
+      { kind: "detached" },
+      false,
+      process.cwd(),
+      false,
+      idleTimeoutMs,
+    );
+    const schedule = globalThis.setTimeout;
+    const idleTimers: Array<() => void> = [];
+    const timers = spyOn(globalThis, "setTimeout").mockImplementation(
+      Object.assign((callback: () => void, delay?: number) => {
+        if (delay !== idleTimeoutMs) return schedule(callback, delay);
+        idleTimers.push(callback);
+        return schedule(() => undefined, delay);
+      }, schedule),
+    );
+    let away = true;
+    let attempts = 0;
+    const queues: string[] = [];
+    const publish: LilacBus["publish"] = async (type, data, options) => {
+      if (type !== lilacEventTypes.CmdRequestMessage) return await bus.publish(type, data, options);
+      if (!away) {
+        queues.push(z.object({ queue: z.string() }).parse(data).queue);
+        return await bus.publish(type, data, options);
+      }
+      attempts += 1;
+      return Result.err(
+        new EventPublishTransportFailed({
+          cause: new Error("Another producer owns the claim"),
+          eventType: type,
+          topic: "cmd.request",
+          message: "Durable cmd.request publication outcome is ambiguous",
+          pending: true,
+        }),
+      );
+    };
+    const engine = new WorkflowEngine({
+      bus: { ...bus, publish },
+      store,
+      blobStore,
+      dataDir: dirname(dbPath),
+      subscriptionId: "idle-pending-publication",
+      pollMs: 5,
+      unavailableRetryMs: 5,
+      loadSnapshot: async () => agentWorkflowSource(),
+      compileSource: compileTestWorkflow,
+    });
+    try {
+      await engine.start();
+      await waitFor(() => attempts > 0);
+      idleTimers.at(-1)?.();
+      const armed = idleTimers.length;
+      away = false;
+      await waitFor(() => idleTimers.length > armed);
+      expect(queues).toEqual(["prompt"]);
+      idleTimers.at(-1)?.();
+      await waitFor(() => queues.length === 2);
+      expect(queues).toEqual(["prompt", "interrupt"]);
+    } finally {
+      timers.mockRestore();
       await engine.stop();
       await bus.close();
       store.close();

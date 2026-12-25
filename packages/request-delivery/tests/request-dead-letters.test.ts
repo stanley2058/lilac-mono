@@ -10,6 +10,8 @@ import { Result, type Result as ResultType } from "better-result";
 import {
   createCoreRequestDelivery,
   createRequestDeadLetters,
+  RequestDeliveryCodecFailure,
+  RequestDeliverySqliteFailure,
   type EndDeadLetteredRequest,
 } from "../src";
 
@@ -137,6 +139,25 @@ describe("dead-lettered requests", () => {
     reported.resolve();
     (await Promise.all(settled)).forEach(value);
     expect(ended).toEqual(["request-1 7-0"]);
+  });
+
+  test("keeps the entry when the database cannot be read, but not when the record is damaged", async () => {
+    const settleWith = (error: RequestDeliverySqliteFailure | RequestDeliveryCodecFailure) =>
+      createRequestDeadLetters({
+        ...delivery,
+        store: { findByPublication: () => Result.err(error) },
+        runnerSubscriptionId: "agent-runner",
+        logger: { error: () => undefined },
+      }).settle(exhausted());
+
+    const busy = new RequestDeliverySqliteFailure({
+      operation: "find-by-publication",
+      code: "SQLITE_BUSY",
+      message: "database is locked",
+    });
+    expect((await settleWith(busy)).isErr()).toBe(true);
+    const damaged = new RequestDeliveryCodecFailure({ field: "envelope", message: "invalid" });
+    expect((await settleWith(damaged)).isOk()).toBe(true);
   });
 
   test("leaves an accepted request to its run", async () => {
