@@ -625,12 +625,6 @@ export function normalizeSuccessfulToolValue(
     : Result.err(new ToolPayloadInvalid({ message: TOOL_CALL_OUTPUT_CONTRACT_DEFECT_MESSAGE }));
 }
 
-function signalFatalToolCallDefectToProcess(defect: FatalToolCallDefect): void {
-  queueMicrotask(() => {
-    throw defect;
-  });
-}
-
 type ToolCallDefect = { readonly panic: boolean; readonly message: string };
 
 function projectToolCallDefect(reason: unknown): ToolCallDefect {
@@ -670,8 +664,6 @@ export function createToolServer(options: ToolServerOptions) {
   const staticTools = options.tools ?? [];
   const serverStartedAt = Date.now();
   const buildInfo = getBuildInfo({ cwd: MODULE_DIR });
-  const reportFatalToolCallDefect =
-    options.reportFatalToolCallDefect ?? signalFatalToolCallDefectToProcess;
 
   let callMapping = new Map<string, ServerTool>();
   let level2ContributionMapping = new Map<string, Level2ContributionInfo>();
@@ -687,7 +679,7 @@ export function createToolServer(options: ToolServerOptions) {
     externalHealthProvider: options.healthProvider,
     activeLevel1WorkProvider: options.activeLevel1WorkProvider,
     onUnhealthy: options.onUnhealthy,
-    reportFatalDefect: reportFatalToolCallDefect,
+    reportFatalDefect: options.reportFatalToolCallDefect,
     ...options.healthConfig,
   });
 

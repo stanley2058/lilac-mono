@@ -410,11 +410,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "DiscordOutputStream.finishOutput",
     "signal",
   ],
-  [
-    "apps/core/src/tool-server/create-tool-server.ts",
-    "signalFatalToolCallDefectToProcess.queueMicrotask.<callback@1>",
-    "signal",
-  ],
   ["apps/core/src/tool-server/create-tool-server.ts", "adaptPanicToToolServerHost", "signal"],
   ["apps/core/src/tool-server/create-tool-server.ts", "adaptResultToHost.err.<callback>", "signal"],
   [
