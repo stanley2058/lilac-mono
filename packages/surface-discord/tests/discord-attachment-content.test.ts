@@ -157,6 +157,67 @@ describe("Discord request attachment blob composition", () => {
     ]);
   });
 
+  it("extracts text by the declared type, or by the filename when none is declared", async () => {
+    globalThis.fetch = respondWith(new TextEncoder().encode("hello"), "application/octet-stream");
+    const parts: Parameters<typeof appendDiscordAttachmentsToUserContent>[0] = [];
+
+    await appendDiscordAttachmentsToUserContent(
+      parts,
+      [
+        {
+          url: "https://cdn.discordapp.com/attachments/1/2/notes",
+          filename: "notes",
+          mimeType: "text/plain; charset=utf-8",
+        },
+        { url: "https://cdn.discordapp.com/attachments/1/3/data.json", filename: "data.json" },
+      ],
+      createDiscordAttachmentState(),
+    );
+
+    expect(parts).toEqual([
+      { type: "text", text: expect.stringMatching(/"notes" mime="text\/plain".*\nhello$/u) },
+      {
+        type: "text",
+        text: expect.stringMatching(/"data\.json" mime="application\/json".*\nhello$/u),
+      },
+    ]);
+  });
+
+  it("links binary attachments, and a declared binary type wins over the filename", async () => {
+    const archive = Uint8Array.from(
+      { length: 22 },
+      (_, index) => [0x50, 0x4b, 0x05, 0x06][index] ?? 0,
+    );
+    globalThis.fetch = respondWith(archive, "application/octet-stream");
+    const parts: Parameters<typeof appendDiscordAttachmentsToUserContent>[0] = [];
+
+    await appendDiscordAttachmentsToUserContent(
+      parts,
+      [
+        {
+          url: "https://cdn.discordapp.com/attachments/1/2/notes.txt",
+          filename: "notes.txt",
+          mimeType: "application/octet-stream",
+        },
+        { url: "https://cdn.discordapp.com/attachments/1/3/blob", filename: "blob" },
+      ],
+      createDiscordAttachmentState(),
+    );
+
+    expect(parts).toEqual([
+      {
+        type: "text",
+        text: expect.stringMatching(
+          /"notes\.txt" mime="application\/octet-stream".*\n\(binary attachment;/u,
+        ),
+      },
+      {
+        type: "text",
+        text: expect.stringMatching(/"blob" mime="application\/zip".*\n\(binary attachment;/u),
+      },
+    ]);
+  });
+
   describe("media that cannot be inlined", () => {
     const image = {
       url: "https://cdn.discordapp.com/attachments/1/2/image.png",

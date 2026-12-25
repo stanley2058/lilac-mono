@@ -21,6 +21,8 @@ const DEFAULT_INBOUND_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 const DOWNLOAD_LIMIT_MS = 60_000;
 const DISCORD_CDN_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]);
 
+type LoadedAttachment = { bytes: Uint8Array; mimeType: string };
+
 type DiscordAttachmentState = {
   downloadedTotalBytes: number;
   inlineFileData: boolean;
@@ -36,34 +38,6 @@ export function createDiscordAttachmentState(input?: {
     inlineFileData: input?.inlineFileData === true,
     cache: new Map(),
   };
-}
-
-function pushOversizedAttachmentFallback(params: {
-  readonly parts: Exclude<UserContent, string>;
-  readonly url: URL;
-  readonly filename: string | undefined;
-  readonly size: number | undefined;
-  readonly note: string;
-}): void {
-  const fallback =
-    bestEffortInferMimeType({ filename: params.filename, url: params.url }) ??
-    "application/octet-stream";
-  if (isImageMimeType(fallback) || isPdfMimeType(fallback)) {
-    params.parts.push({
-      type: "file",
-      data: params.url,
-      filename: params.filename,
-      mediaType: isImageMimeType(fallback) ? fallback : "application/pdf",
-    });
-    return;
-  }
-  const header = formatAttachmentHeader({
-    url: params.url,
-    filename: params.filename,
-    mimeType: fallback,
-    size: params.size,
-  });
-  params.parts.push({ type: "text", text: `${header}\n${params.note}` });
 }
 
 function escapeMetadataValue(value: string): string {
@@ -158,57 +132,149 @@ async function downloadDiscordAttachment(url: URL): Promise<{
   };
 }
 
-async function resolveAttachmentFileData(input: {
-  state: DiscordAttachmentState;
-  url: URL;
-  mediaType: string;
-  filename?: string;
-}): Promise<URL | Uint8Array> {
-  if (!input.state.inlineFileData) return input.url;
-  const cacheKey = input.url.toString();
-  const cached = input.state.cache.get(cacheKey);
-  const downloaded = cached ? null : await downloadDiscordAttachment(input.url);
-  const bytes = cached?.bytes ?? downloaded!.bytes;
-  if (bytes.byteLength > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
-    throw new Error(`Attachment '${input.filename ?? cacheKey}' exceeds the inline limit`);
-  }
-  if (!cached) {
-    const nextTotal = input.state.downloadedTotalBytes + bytes.byteLength;
-    if (nextTotal > DEFAULT_INBOUND_MAX_TOTAL_BYTES) {
-      throw new Error("Discord attachments exceed the total inline limit");
-    }
-    input.state.downloadedTotalBytes = nextTotal;
-    input.state.cache.set(cacheKey, { bytes, mimeType: input.mediaType });
-  }
-  return bytes;
+async function sniffMimeType(downloaded: {
+  bytes: Uint8Array;
+  contentType?: string;
+}): Promise<string> {
+  const detected = await fileTypeFromBuffer(Buffer.from(downloaded.bytes));
+  return detected?.mime || downloaded.contentType || "application/octet-stream";
 }
 
-async function appendMediaAttachment(input: {
+async function loadAttachment(
+  state: DiscordAttachmentState,
+  url: URL,
+  knownMimeType?: string,
+): Promise<LoadedAttachment | "file_too_large" | "total_too_large"> {
+  const cacheKey = url.toString();
+  const cached = state.cache.get(cacheKey);
+  if (cached) {
+    return { bytes: cached.bytes, mimeType: cached.mimeType ?? "application/octet-stream" };
+  }
+
+  const downloaded = await downloadDiscordAttachment(url);
+  const { bytes } = downloaded;
+  if (bytes.byteLength > INLINE_ATTACHMENT_MAX_FILE_BYTES) return "file_too_large";
+  const nextTotal = state.downloadedTotalBytes + bytes.byteLength;
+  if (nextTotal > DEFAULT_INBOUND_MAX_TOTAL_BYTES) return "total_too_large";
+  state.downloadedTotalBytes = nextTotal;
+
+  const loaded = { bytes, mimeType: knownMimeType ?? (await sniffMimeType(downloaded)) };
+  state.cache.set(cacheKey, loaded);
+  return loaded;
+}
+
+type AttachmentTarget = {
   parts: Exclude<UserContent, string>;
   state: DiscordAttachmentState;
   url: URL;
   attachment: DiscordAttachmentMeta;
-  mediaType: string;
-}): Promise<void> {
-  const { parts, state, url, attachment, mediaType } = input;
-  const { filename, size } = attachment;
-  const pushNote = (note: string) => {
-    const header = formatAttachmentHeader({ url, filename, mimeType: mediaType, size });
-    parts.push({ type: "text", text: `${header}\n${note}` });
-  };
-  if (state.inlineFileData && size !== undefined && size > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
-    pushNote("(attachment too large to inline; fetch via URL)");
+};
+
+function pushAttachmentText(
+  target: AttachmentTarget,
+  mimeType: string | undefined,
+  text: string,
+): void {
+  const { filename, size } = target.attachment;
+  const header = formatAttachmentHeader({ url: target.url, filename, mimeType, size });
+  target.parts.push({ type: "text", text: `${header}\n${text}` });
+}
+
+function exceedsInlineLimit(attachment: DiscordAttachmentMeta): boolean {
+  return attachment.size !== undefined && attachment.size > INLINE_ATTACHMENT_MAX_FILE_BYTES;
+}
+
+function appendDecodedText(target: AttachmentTarget, loaded: LoadedAttachment): void {
+  const decoded = decodeUtf8BestEffort(loaded.bytes);
+  const text = decoded.text
+    ? `${decoded.text}${decoded.truncatedBytes ? "\n\n(truncated)" : ""}`
+    : `(text extraction failed: ${decoded.reason ?? "unknown"}; fetch via URL)`;
+  pushAttachmentText(target, loaded.mimeType, text);
+}
+
+async function appendMediaAttachment(target: AttachmentTarget, mediaType: string): Promise<void> {
+  const { parts, state, url, attachment } = target;
+  const { filename } = attachment;
+  if (!state.inlineFileData) {
+    parts.push({ type: "file", data: url, filename, mediaType });
     return;
   }
-  const data = await Result.tryPromise({
-    try: () => resolveAttachmentFileData({ state, url, mediaType, filename }),
+  if (exceedsInlineLimit(attachment)) {
+    pushAttachmentText(target, mediaType, "(attachment too large to inline; fetch via URL)");
+    return;
+  }
+  const attempt = await Result.tryPromise({
+    try: () => loadAttachment(state, url, mediaType),
     catch: captureError,
   });
-  if (data.isErr()) {
-    pushNote("(attachment could not be inlined; fetch via URL)");
+  const loaded = attempt.unwrapOr("failed" as const);
+  if (typeof loaded === "string") {
+    pushAttachmentText(target, mediaType, "(attachment could not be inlined; fetch via URL)");
     return;
   }
-  parts.push({ type: "file", data: data.value, filename, mediaType });
+  parts.push({ type: "file", data: loaded.bytes, filename, mediaType });
+}
+
+async function appendTextAttachment(target: AttachmentTarget, mimeType: string): Promise<void> {
+  const pushNote = (note: string) => pushAttachmentText(target, mimeType, note);
+  if (exceedsInlineLimit(target.attachment)) {
+    pushNote("(text attachment too large to inline; fetch via URL)");
+    return;
+  }
+  const attempt = await Result.tryPromise({
+    try: () => loadAttachment(target.state, target.url, mimeType),
+    catch: captureError,
+  });
+  if (attempt.isErr()) {
+    pushNote("(text attachment download failed; fetch via URL)");
+    return;
+  }
+  const loaded = attempt.value;
+  if (loaded === "file_too_large") {
+    pushNote("(text attachment too large to inline; fetch via URL)");
+    return;
+  }
+  if (loaded === "total_too_large") {
+    pushNote("(text attachment skipped; total download bytes too large; fetch via URL)");
+    return;
+  }
+  appendDecodedText(target, { bytes: loaded.bytes, mimeType });
+}
+
+async function appendUntypedAttachment(target: AttachmentTarget): Promise<void> {
+  const { parts, state, url, attachment } = target;
+  const pushNote = (note: string) => pushAttachmentText(target, "application/octet-stream", note);
+  if (exceedsInlineLimit(attachment)) {
+    pushNote("(attachment too large to download; fetch via URL)");
+    return;
+  }
+  const attempt = await Result.tryPromise({
+    try: () => loadAttachment(state, url),
+    catch: captureError,
+  });
+  if (attempt.isErr()) {
+    pushAttachmentText(target, undefined, "(attachment download failed; fetch via URL)");
+    return;
+  }
+  const loaded = attempt.value;
+  if (loaded === "file_too_large") {
+    pushNote("(attachment too large to download; fetch via URL)");
+    return;
+  }
+  if (loaded === "total_too_large") {
+    pushNote("(attachment download skipped; total bytes too large; fetch via URL)");
+    return;
+  }
+  const { bytes, mimeType } = loaded;
+  if (isImageMimeType(mimeType) || isPdfMimeType(mimeType)) {
+    parts.push({ type: "file", data: bytes, filename: attachment.filename, mediaType: mimeType });
+    return;
+  }
+  if (isTextExtractableMimeType(mimeType)) {
+    appendDecodedText(target, loaded);
+    return;
+  }
+  pushAttachmentText(target, mimeType, "(binary attachment; fetch via URL if needed)");
 }
 
 export async function appendDiscordAttachmentsToUserContent(
@@ -216,434 +282,28 @@ export async function appendDiscordAttachmentsToUserContent(
   attachments: readonly DiscordAttachmentMeta[],
   state: DiscordAttachmentState,
 ): Promise<void> {
-  for (const att of attachments) {
-    let url!: URL;
-    {
-      const attempt = Result.try({
-        try: () => {
-          url = new URL(att.url);
+  for (const attachment of attachments) {
+    const parsedUrl = Result.try({ try: () => new URL(attachment.url), catch: captureError });
+    if (parsedUrl.isErr()) continue;
 
-          return { status: "fallthrough" } as const;
-        },
-        catch: captureError,
-      });
-      if (attempt.isErr()) {
-        continue;
-      }
-    }
+    const url = parsedUrl.value;
+    const target = { parts, state, url, attachment };
+    const mimeType =
+      normalizeMimeType(attachment.mimeType) ??
+      bestEffortInferMimeType({ filename: attachment.filename, url });
 
-    const mimeType = normalizeMimeType(att.mimeType);
-
-    // If Discord provides mime type, follow policy without sniffing.
-    if (mimeType) {
-      if (isImageMimeType(mimeType)) {
-        await appendMediaAttachment({ parts, state, url, attachment: att, mediaType: mimeType });
-        continue;
-      }
-
-      if (isPdfMimeType(mimeType)) {
-        await appendMediaAttachment({ parts, state, url, attachment: att, mediaType: mimeType });
-        continue;
-      }
-
-      if (!isTextExtractableMimeType(mimeType)) {
-        const header = formatAttachmentHeader({
-          url,
-          filename: att.filename,
-          mimeType,
-          size: att.size,
-        });
-        parts.push({
-          type: "text",
-          text: `${header}\n(binary attachment; fetch via URL if needed)`,
-        });
-        continue;
-      }
-
-      if (att.size !== undefined && att.size > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
-        const header = formatAttachmentHeader({
-          url,
-          filename: att.filename,
-          mimeType,
-          size: att.size,
-        });
-        parts.push({
-          type: "text",
-          text: `${header}\n(text attachment too large to inline; fetch via URL)`,
-        });
-        continue;
-      }
-
-      {
-        const attempt = await Result.tryPromise({
-          try: async () => {
-            const cached = state.cache.get(url.toString());
-            const downloaded = cached ? null : await downloadDiscordAttachment(url);
-
-            const bytes = cached?.bytes ?? downloaded!.bytes;
-
-            if (bytes.byteLength > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
-              const header = formatAttachmentHeader({
-                url,
-                filename: att.filename,
-                mimeType,
-                size: att.size,
-              });
-              parts.push({
-                type: "text",
-                text: `${header}\n(text attachment too large to inline; fetch via URL)`,
-              });
-              return { status: "continue" } as const;
-            }
-
-            if (!cached) {
-              const nextTotal = state.downloadedTotalBytes + bytes.byteLength;
-              if (nextTotal > DEFAULT_INBOUND_MAX_TOTAL_BYTES) {
-                const header = formatAttachmentHeader({
-                  url,
-                  filename: att.filename,
-                  mimeType,
-                  size: att.size,
-                });
-                parts.push({
-                  type: "text",
-                  text: `${header}\n(text attachment skipped; total download bytes too large; fetch via URL)`,
-                });
-                return { status: "continue" } as const;
-              }
-
-              state.downloadedTotalBytes = nextTotal;
-              state.cache.set(url.toString(), { bytes, mimeType });
-            }
-
-            const decoded = decodeUtf8BestEffort(bytes);
-            const header = formatAttachmentHeader({
-              url,
-              filename: att.filename,
-              mimeType,
-              size: att.size,
-            });
-
-            if (!decoded.text) {
-              parts.push({
-                type: "text",
-                text: `${header}\n(text extraction failed: ${decoded.reason ?? "unknown"}; fetch via URL)`,
-              });
-              return { status: "continue" } as const;
-            }
-
-            const suffix = decoded.truncatedBytes ? "\n\n(truncated)" : "";
-            parts.push({
-              type: "text",
-              text: `${header}\n${decoded.text}${suffix}`,
-            });
-            return { status: "continue" } as const;
-          },
-          catch: captureError,
-        });
-        if (attempt.isErr()) {
-          const header = formatAttachmentHeader({
-            url,
-            filename: att.filename,
-            mimeType,
-            size: att.size,
-          });
-          parts.push({
-            type: "text",
-            text: `${header}\n(text attachment download failed; fetch via URL)`,
-          });
-          continue;
-        }
-        continue;
-      }
-    }
-
-    const inferred = bestEffortInferMimeType({ filename: att.filename, url });
-
-    if (inferred && isImageMimeType(inferred)) {
-      await appendMediaAttachment({ parts, state, url, attachment: att, mediaType: inferred });
+    if (!mimeType) {
+      await appendUntypedAttachment(target);
       continue;
     }
-
-    if (inferred && isPdfMimeType(inferred)) {
-      await appendMediaAttachment({
-        parts,
-        state,
-        url,
-        attachment: att,
-        mediaType: "application/pdf",
-      });
+    if (isImageMimeType(mimeType) || isPdfMimeType(mimeType)) {
+      await appendMediaAttachment(target, mimeType);
       continue;
     }
-
-    if (inferred && isTextExtractableMimeType(inferred)) {
-      if (att.size !== undefined && att.size > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
-        const header = formatAttachmentHeader({
-          url,
-          filename: att.filename,
-          mimeType: inferred,
-          size: att.size,
-        });
-        parts.push({
-          type: "text",
-          text: `${header}\n(text attachment too large to inline; fetch via URL)`,
-        });
-        continue;
-      }
-
-      {
-        const attempt = await Result.tryPromise({
-          try: async () => {
-            const cached = state.cache.get(url.toString());
-            const downloaded = cached ? null : await downloadDiscordAttachment(url);
-
-            const bytes = cached?.bytes ?? downloaded!.bytes;
-
-            if (bytes.byteLength > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
-              const header = formatAttachmentHeader({
-                url,
-                filename: att.filename,
-                mimeType: inferred,
-                size: att.size,
-              });
-              parts.push({
-                type: "text",
-                text: `${header}\n(text attachment too large to inline; fetch via URL)`,
-              });
-              return { status: "continue" } as const;
-            }
-
-            if (!cached) {
-              const nextTotal = state.downloadedTotalBytes + bytes.byteLength;
-              if (nextTotal > DEFAULT_INBOUND_MAX_TOTAL_BYTES) {
-                const header = formatAttachmentHeader({
-                  url,
-                  filename: att.filename,
-                  mimeType: inferred,
-                  size: att.size,
-                });
-                parts.push({
-                  type: "text",
-                  text: `${header}\n(text attachment skipped; total download bytes too large; fetch via URL)`,
-                });
-                return { status: "continue" } as const;
-              }
-
-              state.downloadedTotalBytes = nextTotal;
-              state.cache.set(url.toString(), { bytes, mimeType: inferred });
-            }
-
-            const decoded = decodeUtf8BestEffort(bytes);
-            const header = formatAttachmentHeader({
-              url,
-              filename: att.filename,
-              mimeType: inferred,
-              size: att.size,
-            });
-
-            if (!decoded.text) {
-              parts.push({
-                type: "text",
-                text: `${header}\n(text extraction failed: ${decoded.reason ?? "unknown"}; fetch via URL)`,
-              });
-              return { status: "continue" } as const;
-            }
-
-            const suffix = decoded.truncatedBytes ? "\n\n(truncated)" : "";
-            parts.push({
-              type: "text",
-              text: `${header}\n${decoded.text}${suffix}`,
-            });
-            return { status: "continue" } as const;
-          },
-          catch: captureError,
-        });
-        if (attempt.isErr()) {
-          const header = formatAttachmentHeader({
-            url,
-            filename: att.filename,
-            mimeType: inferred,
-            size: att.size,
-          });
-          parts.push({
-            type: "text",
-            text: `${header}\n(text attachment download failed; fetch via URL)`,
-          });
-          continue;
-        }
-        continue;
-      }
-    }
-
-    if (inferred && inferred !== "application/octet-stream") {
-      const header = formatAttachmentHeader({
-        url,
-        filename: att.filename,
-        mimeType: inferred,
-        size: att.size,
-      });
-      parts.push({
-        type: "text",
-        text: `${header}\n(binary attachment; fetch via URL if needed)`,
-      });
+    if (isTextExtractableMimeType(mimeType)) {
+      await appendTextAttachment(target, mimeType);
       continue;
     }
-
-    const cached = state.cache.get(url.toString());
-
-    let bytes: Uint8Array | undefined;
-    let resolvedMimeType: string | undefined;
-
-    if (cached) {
-      bytes = cached.bytes;
-      resolvedMimeType = cached.mimeType;
-    } else {
-      if (att.size !== undefined && att.size > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
-        pushOversizedAttachmentFallback({
-          parts,
-          url,
-          filename: att.filename,
-          size: att.size,
-          note: "(attachment too large to download; fetch via URL)",
-        });
-        continue;
-      }
-
-      {
-        const attempt = await Result.tryPromise({
-          try: async () => {
-            const downloaded = await downloadDiscordAttachment(url);
-            bytes = downloaded.bytes;
-
-            if (bytes.byteLength > INLINE_ATTACHMENT_MAX_FILE_BYTES) {
-              pushOversizedAttachmentFallback({
-                parts,
-                url,
-                filename: att.filename,
-                size: att.size,
-                note: "(attachment too large to download; fetch via URL)",
-              });
-              return { status: "continue" } as const;
-            }
-
-            const nextTotal = state.downloadedTotalBytes + bytes.byteLength;
-            if (nextTotal > DEFAULT_INBOUND_MAX_TOTAL_BYTES) {
-              pushOversizedAttachmentFallback({
-                parts,
-                url,
-                filename: att.filename,
-                size: att.size,
-                note: "(attachment download skipped; total bytes too large; fetch via URL)",
-              });
-              return { status: "continue" } as const;
-            }
-            state.downloadedTotalBytes = nextTotal;
-
-            const buf = Buffer.from(bytes);
-            const detected = await fileTypeFromBuffer(buf);
-
-            resolvedMimeType =
-              detected?.mime ||
-              downloaded.contentType ||
-              inferred ||
-              bestEffortInferMimeType({ filename: att.filename, url }) ||
-              "application/octet-stream";
-
-            state.cache.set(url.toString(), {
-              bytes,
-              mimeType: resolvedMimeType,
-            });
-
-            return { status: "fallthrough" } as const;
-          },
-          catch: captureError,
-        });
-        if (attempt.isErr()) {
-          const header = formatAttachmentHeader({
-            url,
-            filename: att.filename,
-            mimeType: inferred,
-            size: att.size,
-          });
-          parts.push({
-            type: "text",
-            text: `${header}\n(attachment download failed; fetch via URL)`,
-          });
-          continue;
-        }
-        if (attempt.value.status === "continue") continue;
-      }
-    }
-
-    const mt = resolvedMimeType ?? "application/octet-stream";
-    if (!bytes) {
-      const header = formatAttachmentHeader({
-        url,
-        filename: att.filename,
-        mimeType: mt,
-        size: att.size,
-      });
-      parts.push({
-        type: "text",
-        text: `${header}\n(attachment unavailable; fetch via URL)`,
-      });
-      continue;
-    }
-
-    if (isImageMimeType(mt)) {
-      parts.push({
-        type: "file",
-        data: bytes,
-        filename: att.filename,
-        mediaType: mt,
-      });
-      continue;
-    }
-
-    if (isPdfMimeType(mt)) {
-      parts.push({
-        type: "file",
-        data: bytes,
-        filename: att.filename,
-        mediaType: "application/pdf",
-      });
-      continue;
-    }
-
-    if (isTextExtractableMimeType(mt)) {
-      const decoded = decodeUtf8BestEffort(bytes);
-      const header = formatAttachmentHeader({
-        url,
-        filename: att.filename,
-        mimeType: mt,
-        size: att.size,
-      });
-
-      if (!decoded.text) {
-        parts.push({
-          type: "text",
-          text: `${header}\n(text extraction failed: ${decoded.reason ?? "unknown"}; fetch via URL)`,
-        });
-        continue;
-      }
-
-      const suffix = decoded.truncatedBytes ? "\n\n(truncated)" : "";
-      parts.push({
-        type: "text",
-        text: `${header}\n${decoded.text}${suffix}`,
-      });
-      continue;
-    }
-
-    const header = formatAttachmentHeader({
-      url,
-      filename: att.filename,
-      mimeType: mt,
-      size: att.size,
-    });
-    parts.push({
-      type: "text",
-      text: `${header}\n(binary attachment; fetch via URL if needed)`,
-    });
+    pushAttachmentText(target, mimeType, "(binary attachment; fetch via URL if needed)");
   }
 }

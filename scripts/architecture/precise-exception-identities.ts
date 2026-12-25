@@ -362,11 +362,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "signal",
   ],
   [
-    "packages/discord-store/src/discord-attachment-content.ts",
-    "resolveAttachmentFileData",
-    "signal",
-  ],
-  [
     "apps/core/src/surface/bridge/publish-to-bus.ts",
     "bridgeAdapterToBus.subscribe.<callback@1>",
     "signal",
