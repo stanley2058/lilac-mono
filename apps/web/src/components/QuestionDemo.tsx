@@ -236,13 +236,7 @@ function ReplyDemo({ total }: { total: number }) {
   const replying = state === "pending";
   const services: MessageServices = {
     ...baseServices,
-    questions: {
-      onReply: () => setState("pending"),
-      onDismiss: async () => {
-        setState("sent");
-        return undefined;
-      },
-    },
+    questions: { onReply: () => setState("pending") },
   };
   function header() {
     if (state === "sent") return undefined;

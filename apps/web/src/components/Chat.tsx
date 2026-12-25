@@ -1086,7 +1086,7 @@ export function Chat(props: ChatProps) {
   const dismissReply = useEventCallback(() =>
     replyQuestion ? questionDismiss(replyQuestion) : Promise.resolve(undefined),
   );
-  const questionServices: QuestionServices = { onReply: questionReply, onDismiss: questionDismiss };
+  const questionServices: QuestionServices = { onReply: questionReply };
   const replyView: QuestionReplyView = { messageId: replyMessageId };
   const replyReady = replyChosen !== undefined;
   const replyCount = replyPrompt ? replyPrompts.length : 0;

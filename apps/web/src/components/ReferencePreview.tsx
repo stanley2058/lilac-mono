@@ -30,7 +30,6 @@ export default function ReferencePreview({ target }: { target: ConversationRefer
             messages={read.data.messages}
             turns={read.data.turns}
             resourceUrl={workspace?.resourceUrl ?? noResource}
-            loadDirection="start"
             padded={false}
             targetMessageId={read.data.anchorMessageId ?? target.messageId}
             hasMore={false}

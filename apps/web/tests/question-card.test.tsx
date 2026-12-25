@@ -54,7 +54,6 @@ function question(
 
 const questions: QuestionServices = {
   onReply: () => {},
-  onDismiss: async () => undefined,
 };
 
 function render(

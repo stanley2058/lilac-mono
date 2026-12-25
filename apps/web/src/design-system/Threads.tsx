@@ -76,6 +76,9 @@ export function Threads() {
               />
             </div>
           ))}
+          <p className="ds-feedback min-h-6 text-sm text-muted-foreground" role="status">
+            {action || "Actions here affect this preview only."}
+          </p>
         </div>
         <Specimen title="Workflow running">
           <ThreadCard
@@ -297,7 +300,6 @@ export function Threads() {
                   },
                 ]}
                 resourceUrl={(id) => id}
-                loadDirection="start"
                 hasMore={false}
                 loading={false}
                 onLoadMore={noop}
@@ -313,7 +315,6 @@ export function Threads() {
                 turns={linkedConversation.turns}
                 targetMessageId={referenceSamples[1]!.target.messageId}
                 resourceUrl={(id) => id}
-                loadDirection="start"
                 padded={false}
                 hasMore={false}
                 loading={false}
@@ -343,18 +344,6 @@ export function Threads() {
           <ThreadQueueDemo />
           <p className="ds-muted">
             Drag conversations to reorder, pin, or settle them. Changes affect this preview only.
-          </p>
-        </Specimen>
-        <Specimen title="Thread details">
-          <div className="thread-details flex flex-col gap-2 text-sm wrap-anywhere">
-            <strong>Compare the two proposals</strong>
-            <span>Started by Alex Chen</span>
-            <span>Last active today at 5:00 PM</span>
-            <span>Access: Alex Chen, Morgan Lee</span>
-            <span>Working</span>
-          </div>
-          <p className="ds-feedback min-h-6 text-sm text-muted-foreground" role="status">
-            {action || "Actions here affect this preview only."}
           </p>
         </Specimen>
       </div>

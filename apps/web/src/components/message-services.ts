@@ -1,9 +1,5 @@
 import { createContext, useContext } from "react";
-import type {
-  DisplayPart,
-  DisplayStreamTarget,
-  NativeQuestion,
-} from "@stanley2058/lilac-client-protocol";
+import type { DisplayPart, DisplayStreamTarget } from "@stanley2058/lilac-client-protocol";
 import type { AppProps } from "../types";
 
 export type MessageServices = Pick<AppProps, "resourceUrl"> & {
@@ -20,8 +16,6 @@ export type MessageServices = Pick<AppProps, "resourceUrl"> & {
 };
 export type QuestionServices = {
   onReply: (messageId: string) => void;
-  /** Resolves with an error message when the dismissal is not accepted. */
-  onDismiss: (question: NativeQuestion) => Promise<string | undefined>;
 };
 export type QuestionReplyView = { messageId?: string };
 export const QuestionReplyContext = createContext<QuestionReplyView>({});
