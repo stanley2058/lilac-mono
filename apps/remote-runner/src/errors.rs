@@ -25,10 +25,19 @@ impl FsError {
     /// Node reports failed reads without a path, for example `EISDIR: illegal operation on a
     /// directory, read`.
     pub fn from_read(error: &io::Error) -> Self {
+        Self::from_descriptor(error, "read")
+    }
+
+    /// Node reports failed writes without a path too.
+    pub fn from_write(error: &io::Error) -> Self {
+        Self::from_descriptor(error, "write")
+    }
+
+    fn from_descriptor(error: &io::Error, syscall: &str) -> Self {
         let (code, description) = describe(error);
         Self {
             code: code.to_string(),
-            message: format!("{code}: {description}, read"),
+            message: format!("{code}: {description}, {syscall}"),
         }
     }
 

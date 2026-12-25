@@ -250,8 +250,10 @@ impl ScriptFile {
                 .open(&path)
             {
                 Ok(mut file) => {
+                    // Drop removes the file when the write fails.
+                    let staged = Self { path };
                     file.write_all(script.as_bytes())?;
-                    return Ok(Self { path });
+                    return Ok(staged);
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
