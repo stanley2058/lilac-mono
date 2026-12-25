@@ -224,34 +224,6 @@ export function fromDurableResolvedModelRequestResult(
   });
 }
 
-export function fromDurableResolvedModelRequest(
-  request: DurableResolvedModelRequest,
-): ResolvedModelRef {
-  const result = fromDurableResolvedModelRequestResult(request);
-  const resolved = result.match<
-    { readonly value: ResolvedModelRef } | { readonly error: ModelResolutionFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
-}
-
-export function fromDurableResolvedModelPlan(
-  request: DurableResolvedModelRequest,
-): ResolvedModelPlan {
-  const result = fromDurableResolvedModelPlanResult(request);
-  const resolved = result.match<
-    { readonly value: ResolvedModelPlan } | { readonly error: ModelResolutionFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
-}
-
 export function fromDurableResolvedModelPlanResult(
   request: DurableResolvedModelRequest,
   openAICompatibleServers?: OpenAICompatibleServers,
@@ -689,39 +661,6 @@ export function resolveModelRefResult(
   });
 }
 
-export function resolveModelRef(
-  cfg: CoreConfig,
-  ref: ConfiguredModelRef,
-  source: string,
-): ResolvedModelRef {
-  const result = resolveModelRefResult(cfg, ref, source);
-  const resolved = result.match<
-    { readonly value: ResolvedModelRef } | { readonly error: ModelResolutionFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
-}
-
-export function resolveModelChain(
-  cfg: CoreConfig,
-  entries: readonly ConfiguredModelChainEntry[],
-  source: string,
-  reasoningOverride?: ModelReasoningEffort,
-): ResolvedModelRef[] {
-  const result = resolveModelChainResult(cfg, entries, source, reasoningOverride);
-  const resolved = result.match<
-    { readonly value: ResolvedModelRef[] } | { readonly error: ModelResolutionFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
-}
-
 export function resolveModelChainResult(
   cfg: CoreConfig,
   entries: readonly ConfiguredModelChainEntry[],
@@ -791,27 +730,6 @@ export function resolveModelPlanResult(
   return Result.ok({ head: headValue, fallbacks: fallbackValues });
 }
 
-export function resolveModelPlan(
-  cfg: CoreConfig,
-  params: {
-    head: ConfiguredModelRef;
-    fallback?: readonly ConfiguredModelChainEntry[];
-    headSource: string;
-    fallbackSource: string;
-    reasoningOverride?: ModelReasoningEffort;
-  },
-): ResolvedModelPlan {
-  const result = resolveModelPlanResult(cfg, params);
-  const resolved = result.match<
-    { readonly value: ResolvedModelPlan } | { readonly error: ModelResolutionFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
-}
-
 export function withModelPlanReasoning(
   plan: ResolvedModelPlan,
   reasoning: ModelReasoningEffort,
@@ -862,47 +780,5 @@ export function resolveModelSlotResult(
   return Result.ok({
     slot,
     ...resolvedValue,
-  });
-}
-
-export function resolveModelSlot(cfg: CoreConfig, slot: ModelSlot): ResolvedModelSlot {
-  const result = resolveModelSlotResult(cfg, slot);
-  const resolved = result.match<
-    { readonly value: ResolvedModelSlot } | { readonly error: ModelResolutionFailed }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
-}
-
-export function resolveModelSlotPlanResult(
-  cfg: CoreConfig,
-  slot: ModelSlot,
-  reasoningOverride?: ModelReasoningEffort,
-): ResultType<ResolvedModelPlan, ModelResolutionFailed> {
-  const slotConfig = cfg.models[slot];
-  return resolveModelPlanResult(cfg, {
-    head: slotConfig,
-    fallback: slotConfig.fallback,
-    headSource: `models.${slot}.model`,
-    fallbackSource: `models.${slot}.fallback`,
-    reasoningOverride,
-  });
-}
-
-export function resolveModelSlotPlan(
-  cfg: CoreConfig,
-  slot: ModelSlot,
-  reasoningOverride?: ModelReasoningEffort,
-): ResolvedModelPlan {
-  const slotConfig = cfg.models[slot];
-  return resolveModelPlan(cfg, {
-    head: slotConfig,
-    fallback: slotConfig.fallback,
-    headSource: `models.${slot}.model`,
-    fallbackSource: `models.${slot}.fallback`,
-    reasoningOverride,
   });
 }

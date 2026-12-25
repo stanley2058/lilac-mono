@@ -238,18 +238,6 @@ export function parseSkillMarkdownResult(
   });
 }
 
-export function parseSkillMarkdown(raw: string): ParsedSkillFile {
-  const result = parseSkillMarkdownResult(raw);
-  const resolved = result.match<
-    { readonly value: ParsedSkillFile } | { readonly error: SkillMarkdownInvalid }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
-}
-
 type SkillScanRoot = {
   pattern: string;
   source: SkillSource;

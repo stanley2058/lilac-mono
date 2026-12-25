@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { parseCoreConfigResult } from "../core-config";
 import { defaultNativeSurfaceConfig } from "../core-config/types";
-import { resolveModelSlot } from "../model-slot";
+import { resolveModelSlotResult } from "../model-slot";
 
 function parseCoreConfig(raw: unknown) {
   return parseCoreConfigResult(raw).unwrap();
@@ -42,7 +42,7 @@ describe("v3 retired configuration", () => {
           },
         },
       });
-      expect(resolveModelSlot(cfg, "main").providerOptions).toEqual({
+      expect(resolveModelSlotResult(cfg, "main").unwrap().providerOptions).toEqual({
         openai: { parallelToolCalls: false, store: false, systemMessageMode: "developer" },
       });
     }

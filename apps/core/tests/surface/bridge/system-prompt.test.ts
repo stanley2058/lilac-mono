@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { parseCoreConfigV2ToUniversal, resolveModelRef } from "@stanley2058/lilac-utils";
+import { parseCoreConfigV2ToUniversal, resolveModelRefResult } from "@stanley2058/lilac-utils";
 import { buildAgentRunSystemPrompt } from "../../../src/surface/bridge/bus-agent-runner/system-prompt";
 
 it("puts basePrompt before the workspace prompt for Codex", () => {
@@ -7,7 +7,7 @@ it("puts basePrompt before the workspace prompt for Codex", () => {
   cfg.agent.systemPrompt = "Workspace prompt";
   const prompt = buildAgentRunSystemPrompt({
     cfg,
-    resolved: resolveModelRef(cfg, { model: "codex/gpt-6.2-sol" }, "test"),
+    resolved: resolveModelRefResult(cfg, { model: "codex/gpt-6.2-sol" }, "test").unwrap(),
     requestClient: "native",
     runProfile: "primary",
     editingToolMode: "apply_patch",
@@ -23,7 +23,7 @@ it("puts basePrompt before the workspace prompt for Codex", () => {
 
 it("adds output instructions for the requesting surface", () => {
   const cfg = parseCoreConfigV2ToUniversal({});
-  const resolved = resolveModelRef(cfg, { model: "openai/gpt-5" }, "test");
+  const resolved = resolveModelRefResult(cfg, { model: "openai/gpt-5" }, "test").unwrap();
   const input = {
     cfg,
     resolved,

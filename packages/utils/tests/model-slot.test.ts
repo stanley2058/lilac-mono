@@ -1,21 +1,28 @@
 import { describe, expect, it } from "bun:test";
 
 import {
-  fromDurableResolvedModelPlan,
-  fromDurableResolvedModelRequest,
+  fromDurableResolvedModelPlanResult,
+  fromDurableResolvedModelRequestResult,
   parseCoreConfigV1ToUniversal,
   providers,
-  resolveModelChain,
-  resolveModelPlan,
-  resolveModelRef,
-  resolveModelSlot,
+  resolveModelChainResult,
+  resolveModelPlanResult,
+  resolveModelRefResult,
   resolveModelSlotResult,
-  resolveModelSlotPlan,
   toDurableResolvedModelPlan,
   toDurableResolvedModelRequest,
   withModelPlanReasoning,
   type CoreConfig,
 } from "../index";
+
+function resolveModelSlotPlan(cfg: CoreConfig) {
+  return resolveModelPlanResult(cfg, {
+    head: cfg.models.main,
+    fallback: cfg.models.main.fallback,
+    headSource: "models.main.model",
+    fallbackSource: "models.main.fallback",
+  }).unwrap();
+}
 
 function baseConfig(): CoreConfig {
   const parsed = parseCoreConfigV1ToUniversal({});
@@ -52,7 +59,7 @@ describe("resolveModelSlot", () => {
       },
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     expect(resolved.alias).toBe("sonnet");
     expect(resolved.spec).toBe("openrouter/anthropic/claude-sonnet-4.5");
 
@@ -78,14 +85,14 @@ describe("resolveModelSlot", () => {
       model: "gpt-5.5",
     };
 
-    expect(resolveModelSlot(cfg, "main").reasoning).toBe("high");
+    expect(resolveModelSlotResult(cfg, "main").unwrap().reasoning).toBe("high");
 
     cfg.models.main = {
       model: "gpt-5.5",
       reasoning: "medium",
     };
 
-    expect(resolveModelSlot(cfg, "main").reasoning).toBe("medium");
+    expect(resolveModelSlotResult(cfg, "main").unwrap().reasoning).toBe("medium");
   });
 
   it("lets direct model refs override alias reasoning", () => {
@@ -98,14 +105,14 @@ describe("resolveModelSlot", () => {
       },
     };
 
-    const resolved = resolveModelRef(
+    const resolved = resolveModelRefResult(
       cfg,
       {
         model: "gpt-5.5",
         reasoning: "low",
       },
       "agent.subagents.profiles.explore.model",
-    );
+    ).unwrap();
 
     expect(resolved.reasoning).toBe("low");
   });
@@ -119,7 +126,7 @@ describe("resolveModelSlot", () => {
       },
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     expect(resolved.providerOptions).toEqual({
       openai: {
         temperature: 0.2,
@@ -145,7 +152,7 @@ describe("resolveModelSlot", () => {
     providerMap["openai-compatible"] = (modelId: string) => ({ modelId });
 
     try {
-      const resolved = resolveModelSlot(cfg, "main");
+      const resolved = resolveModelSlotResult(cfg, "main").unwrap();
       expect(resolved.providerOptions).toEqual({
         openaiCompatible: {
           temperature: 0.2,
@@ -170,7 +177,7 @@ describe("resolveModelSlot", () => {
     providerMap["openai-compatible"] = null;
 
     try {
-      expect(() => resolveModelSlot(cfg, "main")).toThrow(
+      expect(() => resolveModelSlotResult(cfg, "main").unwrap()).toThrow(
         "Provider 'openai-compatible' is not configured",
       );
       const result = resolveModelSlotResult(cfg, "main");
@@ -187,7 +194,7 @@ describe("resolveModelSlot", () => {
       model: "openai/gpt-4o",
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     expect(resolved.providerOptions).toEqual({
       openai: {
         parallelToolCalls: true,
@@ -207,7 +214,7 @@ describe("resolveModelSlot", () => {
       },
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     expect(resolved.providerOptions).toEqual({
       openai: {
         parallelToolCalls: false,
@@ -230,14 +237,14 @@ describe("resolveModelSlot", () => {
       },
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     expect(resolved.providerOptions).toEqual({
       openai: { parallelToolCalls: true, store: false, systemMessageMode: "developer" },
     });
   });
 
   it("restores old Codex plans with developer input and without retired instructions", () => {
-    const restored = fromDurableResolvedModelRequest({
+    const restored = fromDurableResolvedModelRequestResult({
       spec: "codex/gpt-4o",
       provider: "codex",
       modelId: "gpt-4o",
@@ -249,7 +256,7 @@ describe("resolveModelSlot", () => {
           parallelToolCalls: false,
         },
       },
-    });
+    }).unwrap();
     expect(restored.providerOptions).toEqual({
       openai: { parallelToolCalls: false, store: false, systemMessageMode: "developer" },
     });
@@ -266,7 +273,7 @@ describe("resolveModelSlot", () => {
       },
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     expect(resolved.providerOptions?.openai?.instructions).toBe("direct provider instruction");
   });
 
@@ -282,7 +289,7 @@ describe("resolveModelSlot", () => {
       },
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     expect(resolved.responseCommentary).toBe(true);
     expect(resolved.providerOptions?.openai?.parallelToolCalls).toBe(true);
     expect(resolved.providerOptions?.openai?.temperature).toBe(0.1);
@@ -308,7 +315,7 @@ describe("resolveModelSlot", () => {
       },
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     expect(resolved.openaiServerCompaction).toBe(true);
     expect(resolved.providerOptions?.openai?.temperature).toBe(0.1);
     expect(resolved.providerOptions?.openai?.textVerbosity).toBe("low");
@@ -321,12 +328,12 @@ describe("resolveModelSlot", () => {
       model: "openai/gpt-4o",
       options: { openai_server_compaction: false },
     };
-    expect(() => resolveModelSlot(cfg, "main")).toThrow(
+    expect(() => resolveModelSlotResult(cfg, "main").unwrap()).toThrow(
       "Model option 'openai_server_compaction' must be literal boolean true",
     );
 
     cfg.models.main.options = { openai_server_compaction: "true" };
-    expect(() => resolveModelSlot(cfg, "main")).toThrow(
+    expect(() => resolveModelSlotResult(cfg, "main").unwrap()).toThrow(
       "Model option 'openai_server_compaction' must be literal boolean true",
     );
 
@@ -334,7 +341,7 @@ describe("resolveModelSlot", () => {
       model: "openrouter/openai/gpt-4o",
       options: { openai_server_compaction: true },
     };
-    expect(() => resolveModelSlot(cfg, "main")).toThrow(
+    expect(() => resolveModelSlotResult(cfg, "main").unwrap()).toThrow(
       "Model option 'openai_server_compaction' is supported only by openai and codex providers",
     );
 
@@ -342,7 +349,7 @@ describe("resolveModelSlot", () => {
       model: "codex/gpt-4o",
       options: { openai_server_compaction: true },
     };
-    expect(resolveModelSlot(cfg, "main").openaiServerCompaction).toBe(true);
+    expect(resolveModelSlotResult(cfg, "main").unwrap().openaiServerCompaction).toBe(true);
   });
 
   it.each([
@@ -362,11 +369,13 @@ describe("resolveModelSlot", () => {
       },
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     const durable = toDurableResolvedModelRequest(resolved, "none");
     expect(resolved.anthropicPromptCache).toBe(override);
     expect(durable.anthropicPromptCache).toBe(override);
-    expect(fromDurableResolvedModelRequest(durable).anthropicPromptCache).toBe(override);
+    expect(fromDurableResolvedModelRequestResult(durable).unwrap().anthropicPromptCache).toBe(
+      override,
+    );
     expect(resolved.providerOptions?.openrouter?.route).toBe("fallback");
     expect(resolved.providerOptions?.anthropic_prompt_cache).toBeUndefined();
   });
@@ -377,7 +386,7 @@ describe("resolveModelSlot", () => {
       model: "openrouter/anthropic/claude-sonnet-4.5",
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     expect(resolved.anthropicPromptCache).toBeUndefined();
   });
 
@@ -394,13 +403,15 @@ describe("resolveModelSlot", () => {
       options: { anthropic_prompt_cache: false },
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     const durable = toDurableResolvedModelRequest(resolved, "none");
 
     expect(resolved.anthropicPromptCache).toBe(false);
     expect(resolved.providerOptions?.anthropic_prompt_cache).toBeUndefined();
     expect(durable.anthropicPromptCache).toBe(false);
-    expect(fromDurableResolvedModelRequest(durable).anthropicPromptCache).toBe(false);
+    expect(fromDurableResolvedModelRequestResult(durable).unwrap().anthropicPromptCache).toBe(
+      false,
+    );
   });
 
   it("keeps accepting an older configuration with a null Anthropic cache option", () => {
@@ -413,7 +424,7 @@ describe("resolveModelSlot", () => {
       },
     });
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     expect(resolved.anthropicPromptCache).toBeUndefined();
     expect(resolved.providerOptions).toBeUndefined();
   });
@@ -427,7 +438,7 @@ describe("resolveModelSlot", () => {
       },
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     expect(resolved.responseCommentary).toBe(true);
     expect(resolved.providerOptions?.openai).not.toHaveProperty("instructions");
     expect(resolved.providerOptions?.openai?.parallelToolCalls).toBe(true);
@@ -448,7 +459,7 @@ describe("resolveModelSlot", () => {
       },
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     expect(resolved.responseCommentary).toBeUndefined();
     expect(resolved.providerOptions?.openrouter?.route).toBe("fallback");
     expect(resolved.providerOptions?.response_commentary).toBeUndefined();
@@ -460,7 +471,7 @@ describe("resolveModelSlot", () => {
       model: "codex/gpt-4o",
     };
 
-    const resolved = resolveModelSlot(cfg, "main");
+    const resolved = resolveModelSlotResult(cfg, "main").unwrap();
     expect(resolved.providerOptions).toEqual({
       openai: {
         systemMessageMode: "developer",
@@ -486,7 +497,7 @@ describe("resolveModelSlot", () => {
       },
     };
 
-    const resolved = resolveModelRef(
+    const resolved = resolveModelRefResult(
       cfg,
       {
         model: "sonnet",
@@ -497,7 +508,7 @@ describe("resolveModelSlot", () => {
         },
       },
       "agent.subagents.profiles.explore.model",
-    );
+    ).unwrap();
 
     expect(resolved.alias).toBe("sonnet");
     expect(resolved.spec).toBe("openrouter/anthropic/claude-sonnet-4.5");
@@ -530,7 +541,7 @@ describe("resolved model plans", () => {
     };
     cfg.models.main = { model: "primary" };
 
-    const plan = resolveModelSlotPlan(cfg, "main");
+    const plan = resolveModelSlotPlan(cfg);
 
     expect(plan.head.spec).toBe("openai/gpt-5.5");
     expect(plan.fallbacks.map((candidate) => candidate.spec)).toEqual([
@@ -551,10 +562,10 @@ describe("resolved model plans", () => {
     };
     cfg.models.main = { model: "primary", fallback: [] };
 
-    expect(resolveModelSlotPlan(cfg, "main").fallbacks).toEqual([]);
+    expect(resolveModelSlotPlan(cfg).fallbacks).toEqual([]);
 
     cfg.models.main.fallback = ["primary", "primary"];
-    expect(resolveModelSlotPlan(cfg, "main").fallbacks.map((candidate) => candidate.spec)).toEqual([
+    expect(resolveModelSlotPlan(cfg).fallbacks.map((candidate) => candidate.spec)).toEqual([
       "openai/gpt-5.5",
       "openai/gpt-5.5",
     ]);
@@ -568,12 +579,12 @@ describe("resolved model plans", () => {
       fallback: [{ model: "openai/gpt-4o", reasoning: "low" }, "openrouter/openai/gpt-4o-mini"],
     };
 
-    const plan = resolveModelPlan(cfg, {
+    const plan = resolveModelPlanResult(cfg, {
       head: { model: "primary" },
       headSource: "agent.subagents.profiles.explore.model",
       fallbackSource: "agent.subagents.profiles.explore.fallback",
       reasoningOverride: "medium",
-    });
+    }).unwrap();
 
     expect([plan.head, ...plan.fallbacks].map((candidate) => candidate.reasoning)).toEqual([
       "medium",
@@ -590,11 +601,11 @@ describe("resolved model plans", () => {
     const cfg = baseConfig();
 
     expect(() =>
-      resolveModelChain(
+      resolveModelChainResult(
         cfg,
         ["openai/gpt-4o", "missing"],
         "agent.subagents.profiles.general.fallback",
-      ),
+      ).unwrap(),
     ).toThrow("Unknown model alias 'missing' (agent.subagents.profiles.general.fallback[1])");
 
     cfg.models.def.primary = {
@@ -602,7 +613,7 @@ describe("resolved model plans", () => {
       fallback: ["missing"],
     };
     cfg.models.main = { model: "primary" };
-    expect(() => resolveModelSlotPlan(cfg, "main")).toThrow(
+    expect(() => resolveModelSlotPlan(cfg)).toThrow(
       "Unknown model alias 'missing' (models.def.primary.fallback[0])",
     );
   });
@@ -621,7 +632,7 @@ describe("resolved model plans", () => {
         },
       ],
     };
-    const plan = resolveModelSlotPlan(cfg, "main");
+    const plan = resolveModelSlotPlan(cfg);
 
     const durable = toDurableResolvedModelPlan(plan, "detailed");
     expect(durable.fallbacks?.map((candidate) => candidate.spec)).toEqual([
@@ -634,7 +645,7 @@ describe("resolved model plans", () => {
     expect(durable.openaiServerCompaction).toBe(true);
     expect(durable.fallbacks?.[1]?.openaiServerCompaction).toBe(true);
 
-    const restored = fromDurableResolvedModelPlan(durable);
+    const restored = fromDurableResolvedModelPlanResult(durable).unwrap();
     expect(restored.head.spec).toBe(plan.head.spec);
     expect(restored.fallbacks.map((candidate) => candidate.spec)).toEqual(
       plan.fallbacks.map((candidate) => candidate.spec),
@@ -645,15 +656,15 @@ describe("resolved model plans", () => {
     expect(restored.fallbacks[1]?.openaiServerCompaction).toBe(true);
 
     const { fallbacks: _fallbacks, ...legacy } = durable;
-    expect(fromDurableResolvedModelPlan(legacy).fallbacks).toEqual([]);
+    expect(fromDurableResolvedModelPlanResult(legacy).unwrap().fallbacks).toEqual([]);
     expect(() =>
-      fromDurableResolvedModelPlan({
+      fromDurableResolvedModelPlanResult({
         ...legacy,
         spec: "anthropic/claude-test",
         provider: "anthropic",
         modelId: "claude-test",
         openaiServerCompaction: true,
-      }),
+      }).unwrap(),
     ).toThrow("supported only by openai and codex providers");
   });
 });

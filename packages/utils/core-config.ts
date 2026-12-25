@@ -381,18 +381,6 @@ export function resolveDiscoveryDbPath(): string {
   return path.join(env.dataDir, "discovery.db");
 }
 
-export function resolveDiscordToken(cfg: CoreConfig): string {
-  const result = resolveDiscordTokenResult(cfg);
-  const resolved = result.match<
-    { readonly value: string } | { readonly error: DiscordTokenMissing }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
-}
-
 export class DiscordTokenMissing extends TaggedError("DiscordTokenMissing")<{
   readonly environmentVariable: string;
   readonly message: string;

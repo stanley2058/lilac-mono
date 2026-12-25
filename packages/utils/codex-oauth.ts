@@ -773,25 +773,6 @@ export async function exchangeCodeForTokensResult(options: {
       );
 }
 
-export async function exchangeCodeForTokens(options: {
-  code: string;
-  redirectUri: string;
-  pkce: PkceCodes;
-  fetch?: CodexOAuthFetch;
-  signal?: AbortSignal;
-}): Promise<AuthorizationCodeTokenResponse> {
-  const result = await exchangeCodeForTokensResult(options);
-  const resolved = result.match<
-    | { readonly value: AuthorizationCodeTokenResponse }
-    | { readonly error: CodexOAuthRequestFailed | CodexOAuthResponseInvalid }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw projectLegacyCodexOAuthFailure(resolved.error);
-  return resolved.value;
-}
-
 type RefreshResult = ResultType<
   RefreshTokenResponse,
   CodexOAuthRequestFailed | CodexOAuthResponseInvalid
@@ -910,23 +891,6 @@ async function exchangeRefreshToken(
           message: "Token refresh response has invalid fields",
         }),
       );
-}
-
-export async function refreshAccessToken(
-  refreshToken: string,
-  fetchFn: CodexOAuthFetch = fetch,
-  signal?: AbortSignal,
-): Promise<RefreshTokenResponse> {
-  const result = await refreshAccessTokenResult(refreshToken, fetchFn, signal);
-  const resolved = result.match<
-    | { readonly value: RefreshTokenResponse }
-    | { readonly error: CodexOAuthRequestFailed | CodexOAuthResponseInvalid }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw projectLegacyCodexOAuthFailure(resolved.error);
-  return resolved.value;
 }
 
 function projectLegacyCodexOAuthFailure(

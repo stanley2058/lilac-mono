@@ -36,13 +36,6 @@ export function hasWorkspacesFieldResult(
   );
 }
 
-export function hasWorkspacesField(pkgJsonPath: string): boolean {
-  return hasWorkspacesFieldResult(pkgJsonPath).match({
-    ok: (value) => value,
-    err: () => false,
-  });
-}
-
 export function findWorkspaceRootResult(
   startDir = process.cwd(),
 ): ResultType<string, WorkspaceRootNotFound> {

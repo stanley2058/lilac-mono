@@ -6,7 +6,6 @@ import path from "node:path";
 import {
   DEFAULT_SKILL_DESCRIPTION_MAX_CHARS,
   discoverSkills,
-  parseSkillMarkdown,
   parseSkillMarkdownResult,
   skillAvailableOn,
 } from "../skills";
@@ -24,17 +23,6 @@ describe("skills discovery", () => {
       await fs.rm(tmpRoot, { recursive: true, force: true });
       tmpRoot = null;
     }
-  });
-
-  it("keeps parseSkillMarkdown failures as plain Errors", () => {
-    let caught: unknown;
-    try {
-      parseSkillMarkdown("missing frontmatter");
-    } catch (cause) {
-      caught = cause;
-    }
-    expect(caught).toBeInstanceOf(Error);
-    if (caught instanceof Error) expect(caught.constructor).toBe(Error);
   });
 
   it("prefers data/skills over .claude/skills on name collision", async () => {
@@ -298,7 +286,9 @@ describe("bundled skills", () => {
   });
 
   it("limits a skill to the surfaces its frontmatter names", () => {
-    const scoped = parseSkillMarkdown("---\nname: a\ndescription: d\nsurfaces: [native]\n---\n");
+    const scoped = parseSkillMarkdownResult(
+      "---\nname: a\ndescription: d\nsurfaces: [native]\n---\n",
+    ).unwrap();
     expect(scoped.surfaces).toEqual(["native"]);
     expect(skillAvailableOn(scoped, "native")).toBe(true);
     expect(skillAvailableOn(scoped, "discord")).toBe(false);
@@ -308,7 +298,7 @@ describe("bundled skills", () => {
     expect(skillAvailableOn(scoped, "unknown")).toBe(false);
     expect(skillAvailableOn(scoped, "discord", "native")).toBe(false);
     expect(skillAvailableOn(scoped, undefined, "native")).toBe(false);
-    const open = parseSkillMarkdown("---\nname: a\ndescription: d\n---\n");
+    const open = parseSkillMarkdownResult("---\nname: a\ndescription: d\n---\n").unwrap();
     expect(open.surfaces).toBeUndefined();
     expect(skillAvailableOn(open, "discord")).toBe(true);
     for (const surfaces of ["native", "[]", "[1]"]) {
@@ -322,11 +312,11 @@ describe("bundled skills", () => {
   });
 
   it("ships visualize as a native-only skill", async () => {
-    const skill = parseSkillMarkdown(
+    const skill = parseSkillMarkdownResult(
       await Bun.file(
         path.join(import.meta.dir, "..", "builtin-skills", "visualize", "SKILL.md"),
       ).text(),
-    );
+    ).unwrap();
     expect(skill.surfaces).toEqual(["native"]);
     expect(skill.description.length).toBeLessThanOrEqual(DEFAULT_SKILL_DESCRIPTION_MAX_CHARS);
     expect(skill.body).toContain("```html-preview-file");
@@ -381,7 +371,9 @@ describe("bundled skills", () => {
 
   it("routes Lilac deployment and config work to separate references", async () => {
     const skillDir = path.join(import.meta.dir, "..", "builtin-skills", "customize-lilac");
-    const skill = parseSkillMarkdown(await Bun.file(path.join(skillDir, "SKILL.md")).text());
+    const skill = parseSkillMarkdownResult(
+      await Bun.file(path.join(skillDir, "SKILL.md")).text(),
+    ).unwrap();
 
     expect(skill.name).toBe("customize-lilac");
     expect(skill.description.length).toBeLessThanOrEqual(DEFAULT_SKILL_DESCRIPTION_MAX_CHARS);
@@ -405,8 +397,8 @@ describe("bundled skills", () => {
       path.join(import.meta.dir, "..", "skill-templates", "mcporter", "SKILL.md"),
     ).text();
 
-    const management = parseSkillMarkdown(managementRaw);
-    const mcporter = parseSkillMarkdown(mcporterRaw);
+    const management = parseSkillMarkdownResult(managementRaw).unwrap();
+    const mcporter = parseSkillMarkdownResult(mcporterRaw).unwrap();
 
     expect(management.name).toBe("mcp-management");
     expect(management.body).toContain("tools mcp.add");

@@ -132,18 +132,6 @@ export function parseModelSpecifierResult(
   });
 }
 
-export function parseModelSpecifier(spec: string): ParsedModelSpecifier {
-  const result = parseModelSpecifierResult(spec);
-  const resolved = result.match<
-    { readonly value: ParsedModelSpecifier } | { readonly error: ModelSpecifierInvalid }
-  >({
-    ok: (value) => ({ value }),
-    err: (error) => ({ error }),
-  });
-  if ("error" in resolved) throw new Error(resolved.error.message);
-  return resolved.value;
-}
-
 export class ModelCapability {
   private readonly overrides: ModelCapabilityOverrides;
   private readonly providerAliases: Record<string, string>;

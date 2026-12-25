@@ -10,11 +10,10 @@ import {
   clearCodexTokensResult,
   codexTokensCodecCases,
   decodeCodexTokens,
-  exchangeCodeForTokens,
+  exchangeCodeForTokensResult,
   parseCodexOAuthCallback,
   readCodexTokens,
   readCodexTokensResult,
-  refreshAccessToken,
   refreshAccessTokenResult,
   startCodexOAuthLogin,
   writeCodexTokens,
@@ -307,16 +306,15 @@ describe("Codex OAuth login", () => {
     }
 
     const requestFailure = new Error("request failed");
-    await expect(
-      exchangeCodeForTokens({
-        code: "code",
-        redirectUri: "http://localhost/callback",
-        pkce: { verifier: "verifier", challenge: "challenge" },
-        fetch: async () => {
-          throw requestFailure;
-        },
-      }),
-    ).rejects.toBe(requestFailure);
+    const exchanged = await exchangeCodeForTokensResult({
+      code: "code",
+      redirectUri: "http://localhost/callback",
+      pkce: { verifier: "verifier", challenge: "challenge" },
+      fetch: async () => {
+        throw requestFailure;
+      },
+    });
+    expect(exchanged.isErr() && exchanged.error.cause).toBe(requestFailure);
   });
 
   it("keeps secrets out of the approved TaggedError log projection", async () => {
@@ -618,15 +616,15 @@ describe("Codex OAuth login", () => {
 
 describe("Codex OAuth refresh", () => {
   it("accepts omitted ID and refresh tokens but still requires an access token", async () => {
-    await expect(
-      refreshAccessToken("refresh", async () =>
-        Response.json({ access_token: "new-access", expires_in: 120 }),
-      ),
-    ).resolves.toEqual({ access_token: "new-access", expires_in: 120 });
+    const refreshed = await refreshAccessTokenResult("refresh", async () =>
+      Response.json({ access_token: "new-access", expires_in: 120 }),
+    );
+    expect(refreshed.unwrap()).toEqual({ access_token: "new-access", expires_in: 120 });
 
-    await expect(
-      refreshAccessToken("refresh", async () => Response.json({ expires_in: 120 })),
-    ).rejects.toThrow();
+    const missingAccess = await refreshAccessTokenResult("refresh", async () =>
+      Response.json({ expires_in: 120 }),
+    );
+    expect(missingAccess.isErr() && missingAccess.error._tag).toBe("CodexOAuthResponseInvalid");
   });
 
   it("bounds a refresh even when the fetch implementation ignores abort", async () => {
@@ -680,11 +678,11 @@ describe("OAuth refresh attempts", () => {
       return pending.promise;
     };
     const first = refreshAccessTokenResult("same", send, caller.signal);
-    const second = refreshAccessToken("same", send);
+    const second = refreshAccessTokenResult("same", send);
     caller.abort();
     expect((await first).isErr()).toBe(true);
     pending.resolve(Response.json({ access_token: "new" }));
-    expect(await second).toEqual({ access_token: "new" });
+    expect((await second).unwrap()).toEqual({ access_token: "new" });
     expect(count).toBe(1);
   });
 
@@ -736,12 +734,11 @@ describe("OAuth refresh attempts", () => {
     "does not retry local failures",
     async (error) => {
       let calls = 0;
-      await expect(
-        refreshAccessToken("value", async () => {
-          calls++;
-          throw error;
-        }),
-      ).rejects.toBe(error);
+      const result = await refreshAccessTokenResult("value", async () => {
+        calls++;
+        throw error;
+      });
+      expect(result.isErr() && result.error.cause).toBe(error);
       expect(calls).toBe(1);
     },
   );
