@@ -199,4 +199,24 @@ describe("createProcessHandlers", () => {
     resolveStop();
     await shutdown;
   });
+
+  it("logs why the shutdown failed", async () => {
+    const logger = createLoggerStub();
+    const logged = spyOn(logger, "error").mockImplementation(() => {});
+    const handlers = createProcessHandlers({
+      logger,
+      stop: async () => {
+        throw new Error("blobStore.close: EIO", { cause: new Error("disk detached") });
+      },
+      ...createExitCodeHooks(),
+      exit: (() => undefined) as unknown as (code: number) => never,
+    });
+
+    await handlers.handleSignal("SIGTERM");
+
+    expect(logged).toHaveBeenCalledWith("Shutdown failed", {
+      error: "blobStore.close: EIO",
+      causes: [{ tag: "Error", message: "disk detached" }],
+    });
+  });
 });

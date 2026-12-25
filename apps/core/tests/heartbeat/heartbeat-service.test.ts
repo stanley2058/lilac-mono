@@ -1,5 +1,7 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import * as utils from "@stanley2058/lilac-utils";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
+import { Logger } from "@stanley2058/simple-module-logger";
 import { Panic, Result, type Result as ResultType } from "better-result";
 
 import {
@@ -783,5 +785,40 @@ describe("heartbeat service", () => {
 
     await service.stop();
     await stopResultForTest(sub.stop());
+  });
+
+  it("logs each distinct reason that a config reload or a cron failed", async () => {
+    const warning = spyOn(Logger.prototype, "warn").mockImplementation(() => {});
+    const config = createHeartbeatConfig();
+    config.surface.heartbeat.enabled = false;
+    config.surface.heartbeat.cron = "61 * * * *";
+    const loadConfig = spyOn(utils, "getCoreConfig")
+      .mockResolvedValueOnce(config)
+      .mockRejectedValueOnce(new Error("Unsupported core config version: 99"))
+      .mockRejectedValueOnce(new Error("Unsupported core config version: 99"))
+      .mockRejectedValueOnce(new Error("YAML Parse error: Unexpected token"));
+    try {
+      const service = await startHeartbeatService({
+        bus: createLilacBus(createInMemoryRawBus()),
+        subscriptionId: "hb-reload-reasons",
+        now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
+        timers: createFakeTimers().timers,
+      });
+      for (let attempt = 0; attempt < 3; attempt += 1) await service.tick("interval");
+      await service.stop();
+
+      const reasonsOf = (message: string) =>
+        warning.mock.calls
+          .filter(([logged]) => String(logged).startsWith(message))
+          .map(([, context]) => Object(context).errorMessage);
+      expect(reasonsOf("core-config reload failed")).toEqual([
+        "Unsupported core config version: 99",
+        "YAML Parse error: Unexpected token",
+      ]);
+      expect(reasonsOf("invalid heartbeat cron")[0]).toContain("61");
+    } finally {
+      loadConfig.mockRestore();
+      warning.mockRestore();
+    }
   });
 });

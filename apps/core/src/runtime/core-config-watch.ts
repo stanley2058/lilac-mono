@@ -2,6 +2,7 @@ import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import fs from "node:fs/promises";
 
 import { errorCode, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
+import { safeRuntimeErrorText } from "@stanley2058/lilac-utils/runtime-error-format";
 import type { Logger } from "@stanley2058/simple-module-logger";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
@@ -56,7 +57,7 @@ async function captureCoreConfigWatchRead(
         configPath,
         code: errorCode(cause),
         cause,
-        message: "Core config watcher read failed",
+        message: safeRuntimeErrorText(cause, "Core config watcher read failed"),
       }),
     );
   }
@@ -104,4 +105,43 @@ export async function handleCoreConfigWatchEvent(
       params.scheduleValidation("watch");
     },
   });
+}
+
+export type CoreConfigValidationLog = {
+  succeeded(reason: WatchReason, parserVersion: number): void;
+  failed(reason: WatchReason, error: Error): Promise<void>;
+};
+
+/** Logs a failure again only when its reason changes, or after the config was valid. */
+export function createCoreConfigValidationLog(params: {
+  configPath: () => string;
+  logger: Logger;
+  readParserVersion: (configPath: string) => Promise<number | "unknown">;
+}): CoreConfigValidationLog {
+  let lastError: string | null = null;
+
+  return {
+    succeeded(reason, parserVersion) {
+      const outcome = lastError === null ? "succeeded" : "recovered";
+      params.logger.info(`core-config hot-reload validation ${outcome}`, {
+        reason,
+        path: params.configPath(),
+        parserVersion,
+      });
+      lastError = null;
+    },
+    async failed(reason, error) {
+      const message = safeRuntimeErrorText(error, "Core config reload failed");
+      if (message === lastError) return;
+
+      const configPath = params.configPath();
+      params.logger.warn("core-config hot-reload validation failed", {
+        reason,
+        path: configPath,
+        parserVersion: await params.readParserVersion(configPath),
+        error: message,
+      });
+      lastError = message;
+    },
+  };
 }

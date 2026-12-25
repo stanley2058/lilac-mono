@@ -17,6 +17,7 @@ import {
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
+import { safeRuntimeErrorText } from "@stanley2058/lilac-utils/runtime-error-format";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import {
@@ -108,7 +109,7 @@ async function reloadHeartbeatCoreConfig(): Promise<
     return Result.err(
       new HeartbeatConfigReloadError({
         cause: opaqueErrorCause(caught, "Opaque core-config reload failure"),
-        message: "Core config reload failed",
+        message: safeRuntimeErrorText(caught, "Core config reload failed"),
       }),
     );
   }
@@ -133,7 +134,7 @@ function computeHeartbeatCronAtMs(
       new HeartbeatCronInvalidError({
         cron,
         cause: opaqueErrorCause(caught, "Opaque heartbeat cron failure"),
-        message: "Heartbeat cron is invalid",
+        message: safeRuntimeErrorText(caught, "Heartbeat cron is invalid"),
       }),
     );
   }
@@ -224,6 +225,7 @@ export async function startHeartbeatServiceResult(params: {
       if (!coreConfigReloadHadError || lastCoreConfigReloadError !== message) {
         logger.warn("core-config reload failed; using last known config", {
           path: "core-config.yaml",
+          ...formatTaggedErrorForLog(reloadError),
           outcome: "retaining-last-known-config",
         });
       }

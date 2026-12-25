@@ -159,10 +159,11 @@ import {
 import { createCoreToolPluginManager, type CoreToolPluginManager } from "../plugins";
 import { createDiscordContextReportProvider } from "./discord-context-report";
 import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
-import { handleCoreConfigWatchEvent } from "./core-config-watch";
+import { createCoreConfigValidationLog, handleCoreConfigWatchEvent } from "./core-config-watch";
 import { publishConfigSchemas } from "./config-schemas";
 import {
   captureRuntimeError,
+  formatRuntimeErrorForLog,
   projectCapturedRuntimeError,
   projectRuntimeError,
   safeRuntimeErrorText,
@@ -329,12 +330,6 @@ export type CoreRuntime = {
   getBlobStore(): BlobStore | null;
   recordUnhandledRejection(reason: Error): void;
 };
-
-class CoreRuntimeExternalFailure extends TaggedError("CoreRuntimeExternalFailure")<{
-  readonly operation: "reload-config" | "start-config-watcher";
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
 
 export class CoreRuntimeCreateFailed extends TaggedError("CoreRuntimeCreateFailed")<{
   readonly operation:
@@ -1330,8 +1325,11 @@ export async function createCoreRuntime(
   let mcpRegistryInitPromise: Promise<void> | null = null;
   let coreConfigWatcher: FSWatcher | null = null;
   let coreConfigValidationTimer: ReturnType<typeof setTimeout> | null = null;
-  let coreConfigValidationHadError = false;
-  let lastCoreConfigValidationError: string | null = null;
+  const coreConfigValidationLog = createCoreConfigValidationLog({
+    configPath: resolveCoreConfigPath,
+    logger,
+    readParserVersion: readCoreConfigParserVersion,
+  });
   let requestDeliveryMaintenanceTimer: ReturnType<typeof setInterval> | null = null;
   let requestDeliveryMaintenanceOperation: Promise<void> | null = null;
 
@@ -1617,8 +1615,6 @@ export async function createCoreRuntime(
   }
 
   async function validateCoreConfigOnChange(reason: "watch"): Promise<void> {
-    const configPath = resolveCoreConfigPath();
-
     const loaded = (
       await Result.tryPromise({
         try: () => getCoreConfig({ forceReload: true }),
@@ -1631,47 +1627,14 @@ export async function createCoreRuntime(
         currentCoreConfig = config;
         syncTelemetryConfig(config);
         await nativeRuntime?.updateCatalog();
-        if (coreConfigValidationHadError) {
-          logger.info("core-config hot-reload validation recovered", {
-            reason,
-            path: configPath,
-            parserVersion: config.configVersion,
-          });
-        } else {
-          logger.info("core-config hot-reload validation succeeded", {
-            reason,
-            path: configPath,
-            parserVersion: config.configVersion,
-          });
-        }
-
-        coreConfigValidationHadError = false;
-        lastCoreConfigValidationError = null;
+        coreConfigValidationLog.succeeded(reason, config.configVersion);
         if (discordEnabled) await adapter.refreshCoreConfig();
         await toolServer?.reload();
         conversationThreadMaterializer?.invalidate();
       },
       err: (error) => async () => {
         if (isPanic(error)) throw error;
-        const failure = new CoreRuntimeExternalFailure({
-          operation: "reload-config",
-          cause: error,
-          message: "Core config reload failed",
-        });
-        const logError = formatTaggedErrorForLog(failure);
-        const msg = logError.errorMessage;
-        if (!coreConfigValidationHadError || lastCoreConfigValidationError !== msg) {
-          const parserVersion = await readCoreConfigParserVersion(configPath);
-          logger.warn("core-config hot-reload validation failed", {
-            reason,
-            path: configPath,
-            parserVersion,
-            error: msg,
-          });
-        }
-
-        coreConfigValidationHadError = true;
-        lastCoreConfigValidationError = msg;
+        await coreConfigValidationLog.failed(reason, error);
       },
     })();
   }
@@ -1734,14 +1697,9 @@ export async function createCoreRuntime(
       ok: () => () => undefined,
       err: (error) => () => {
         if (isPanic(error)) throw error;
-        const failure = new CoreRuntimeExternalFailure({
-          operation: "start-config-watcher",
-          cause: error,
-          message: "Core config watcher startup failed",
-        });
         logger.warn("Core config hot-reload validator disabled", {
           path: configPath,
-          ...formatTaggedErrorForLog(failure),
+          ...formatRuntimeErrorForLog(error, "Core config watcher startup failed"),
         });
         coreConfigWatcher = null;
       },
