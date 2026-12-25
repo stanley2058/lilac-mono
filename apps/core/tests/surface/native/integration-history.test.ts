@@ -24,25 +24,9 @@ test("rewind removes discarded model context and reconnect cannot restore its su
   try {
     const { client } = fixture.connect();
     const thread = await client.threads.create({ commandId: crypto.randomUUID(), title: "Rewind" });
-    const first = await client.inputs.submit({
-      threadId: thread.id,
-      commandId: crypto.randomUUID(),
-      historyGeneration: 0,
-      text: "keep-first",
-      mode: "prompt",
-      attachmentIds: [],
-      skillIds: [],
-    });
+    const first = await client.inputs.submit(nativePrompt(thread.id, "keep-first"));
     await completed(fixture.store, first.inputId);
-    const second = await client.inputs.submit({
-      threadId: thread.id,
-      commandId: crypto.randomUUID(),
-      historyGeneration: 0,
-      text: "erase-second",
-      mode: "prompt",
-      attachmentIds: [],
-      skillIds: [],
-    });
+    const second = await client.inputs.submit(nativePrompt(thread.id, "erase-second"));
     await completed(fixture.store, second.inputId);
     await fixture.runner.waitForIdle();
     await turnSettled(fixture.store, thread.id, second.turnId);
@@ -64,13 +48,8 @@ test("rewind removes discarded model context and reconnect cannot restore its su
     expect(staleReplay.checkpoint.historyGeneration).toBe(1);
     expect(JSON.stringify(staleReplay)).not.toContain("erase-second");
     const replacement = await client.inputs.submit({
-      threadId: thread.id,
-      commandId: crypto.randomUUID(),
+      ...nativePrompt(thread.id, "replacement-third"),
       historyGeneration: 1,
-      text: "replacement-third",
-      mode: "prompt",
-      attachmentIds: [],
-      skillIds: [],
     });
     await completed(fixture.store, replacement.inputId);
     expect(prompts).toHaveLength(3);
@@ -109,13 +88,8 @@ test("file input is acknowledged before upload and model admission waits for its
       size: bytes.byteLength,
     });
     const receipt = await client.inputs.submit({
-      threadId: thread.id,
-      commandId: crypto.randomUUID(),
-      historyGeneration: 0,
-      text: "Inspect upload",
-      mode: "prompt",
+      ...nativePrompt(thread.id, "Inspect upload"),
       attachmentIds: [upload.id],
-      skillIds: [],
     });
     expect(receipt.state).toBe("uploading");
     expect(prompts).toHaveLength(0);

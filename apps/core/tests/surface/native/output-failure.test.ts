@@ -42,15 +42,7 @@ test("a single output publication failure reaches runtime supervision and preser
       commandId: crypto.randomUUID(),
       title: "Output failure",
     });
-    const receipt = await client.inputs.submit({
-      threadId: thread.id,
-      commandId: crypto.randomUUID(),
-      historyGeneration: 0,
-      text: "Synthetic prompt",
-      mode: "prompt",
-      attachmentIds: [],
-      skillIds: [],
-    });
+    const receipt = await client.inputs.submit(nativePrompt(thread.id, "Synthetic prompt"));
     await started.promise;
     await fixture.runner.waitForIdle();
     expect(fixture.fatalErrors).toHaveLength(1);

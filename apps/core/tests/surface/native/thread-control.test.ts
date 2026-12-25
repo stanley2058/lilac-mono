@@ -2,20 +2,13 @@ import { MockLanguageModelV4 } from "ai/test";
 import { expect, test } from "bun:test";
 
 import type { SurfaceThreadControlPort } from "@stanley2058/lilac-surface-contracts/thread-control";
-import { createNativeIntegrationFixture, nativeFixtureTextResponse } from "./integration-fixture";
-
-type Fixture = Awaited<ReturnType<typeof createNativeIntegrationFixture>>;
-
-function until(f: Fixture, predicate: () => boolean): Promise<void> {
-  return new Promise((resolve) => {
-    if (predicate()) return resolve();
-    const stop = f.store.subscribe(() => {
-      if (!predicate()) return;
-      stop();
-      resolve();
-    });
-  });
-}
+import {
+  completed,
+  createNativeIntegrationFixture,
+  nativeFixtureTextResponse,
+  nativePrompt,
+  waitForStore,
+} from "./integration-fixture";
 
 /** Later steps of the same conversation still mention "hold", so only the counted calls block. */
 function gatedModel(holds: number) {
@@ -65,15 +58,7 @@ async function submit(
   threadId: string,
   text: string,
 ) {
-  return client.inputs.submit({
-    threadId,
-    commandId: crypto.randomUUID(),
-    mode: "prompt",
-    historyGeneration: 0,
-    text,
-    attachmentIds: [],
-    skillIds: [],
-  });
+  return client.inputs.submit(nativePrompt(threadId, text));
 }
 
 async function setCrossThreadRuns(
@@ -96,7 +81,7 @@ test("an agent reads another thread and posts to it when cross-thread runs are o
   try {
     await setCrossThreadRuns(client, false);
     const receipt = await submit(client, target.id, "Hello target");
-    await until(f, () => Boolean(f.store.getInput(receipt.inputId).unwrap().completedAt));
+    await completed(f.store, receipt.inputId);
 
     const read = value(
       await port.read(caller, target.id, { view: "messages", limit: 20, maxCharsPerItem: 500 }),
@@ -171,13 +156,13 @@ test("an agent starts, interrupts, steers, and queues on another thread", async 
     );
     expect(retried.messageId).toBe(started.messageId);
     await gate.started(0);
-    await until(f, () => activeRun() === started.runId);
+    await waitForStore(f.store, () => activeRun() === started.runId);
 
     const stale = value(await port.interrupt(caller, target.id, { runId: "native:other:run" }));
     expect(stale.status).toBe("ended");
     const interrupted = value(await port.interrupt(caller, target.id, {}));
     expect(interrupted).toEqual({ status: "cancelled", runId: started.runId! });
-    await until(f, () => activeRun() === undefined);
+    await waitForStore(f.store, () => activeRun() === undefined);
     expect(value(await port.interrupt(caller, target.id, {})).status).toBe("idle");
 
     const second = value(
@@ -185,7 +170,7 @@ test("an agent starts, interrupts, steers, and queues on another thread", async 
     );
     expect(second.disposition).toBe("started");
     await gate.started(1);
-    await until(f, () => activeRun() === second.runId);
+    await waitForStore(f.store, () => activeRun() === second.runId);
     const steered = value(
       await port.send(caller, target.id, { text: "Include the totals", mode: "auto" }),
     );
@@ -196,8 +181,8 @@ test("an agent starts, interrupts, steers, and queues on another thread", async 
     expect(queued.disposition).toBe("queued");
 
     gate.release();
-    await until(
-      f,
+    await waitForStore(
+      f.store,
       () => activeRun() === undefined && f.store.listPendingInputs(target.id).unwrap().length === 0,
     );
     const history = value(
@@ -249,7 +234,7 @@ test("a read opens around a message, with cursors for both directions", async ()
   try {
     for (const text of ["One", "Two", "Three"]) {
       const receipt = await submit(client, target.id, text);
-      await until(f, () => Boolean(f.store.getInput(receipt.inputId).unwrap().completedAt));
+      await completed(f.store, receipt.inputId);
     }
     const read = { view: "messages" as const, limit: 20, maxCharsPerItem: 500 };
     const all = value(await port.read(caller, target.id, read)).items;
@@ -315,15 +300,13 @@ test("a read gives a user's agent resource URIs for files, and agent memory only
     const loose = await upload("loose.txt");
     const missing = crypto.randomUUID();
     const receipt = await client.inputs.submit({
-      threadId: target.id,
-      commandId: crypto.randomUUID(),
-      mode: "prompt",
-      historyGeneration: 0,
-      text: `[linked.txt](/api/resources/${linked.id}) and [gone.txt](/api/resources/${missing}) here`,
+      ...nativePrompt(
+        target.id,
+        `[linked.txt](/api/resources/${linked.id}) and [gone.txt](/api/resources/${missing}) here`,
+      ),
       attachmentIds: [linked.id, loose.id],
-      skillIds: [],
     });
-    await until(f, () => Boolean(f.store.getInput(receipt.inputId).unwrap().completedAt));
+    await completed(f.store, receipt.inputId);
 
     const read = { view: "messages" as const, limit: 20, maxCharsPerItem: 500 };
     const item = value(await port.read(caller, target.id, read)).items[0]!;
@@ -428,7 +411,7 @@ test("a messages page is filled with messages, not the tool calls between them",
   const { f, client, target, port, caller } = await setup();
   try {
     const input = await submit(client, target.id, "Question");
-    await until(f, () => Boolean(f.store.getInput(input.inputId).unwrap().completedAt));
+    await completed(f.store, input.inputId);
     const read = { view: "messages" as const, limit: 20, maxCharsPerItem: 500 };
     const reply = value(await port.read(caller, target.id, read)).items[1]!;
     const turnId = f.store.getInput(input.inputId).unwrap().turnId!;

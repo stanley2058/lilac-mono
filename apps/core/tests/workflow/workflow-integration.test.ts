@@ -1,6 +1,7 @@
 import { createRealCoreBusFixture } from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
 import { workflowStoreValue } from "../../../../packages/workflow/tests/workflow-store-test-helpers";
 import { LiveCapturingRawBus } from "../../../../packages/workflow/tests/workflow-engine-fixtures";
+import { waitFor } from "../../../../packages/workflow/tests/helpers/workflow-wait";
 import { createWorkflowTestBlobStore } from "../../../../packages/workflow/tests/workflow-test-blob-store";
 import { afterEach, describe, expect, it } from "bun:test";
 import fs from "node:fs/promises";
@@ -235,14 +236,6 @@ function workflowAgentTextStep(text: string) {
       ],
     }),
   };
-}
-async function waitFor(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + 10000;
-  while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error("Timed out waiting for workflow integration");
-    // test-wait-justification: polls integration state produced by independently scheduled workflow and bus workers
-    await Bun.sleep(10);
-  }
 }
 describe("unified workflow integration", () => {
   const roots: string[] = [];

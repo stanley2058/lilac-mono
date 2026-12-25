@@ -42,6 +42,7 @@ import {
   requireBusOk,
   withBusDeadline,
 } from "../../../../packages/request-delivery/tests/helpers/real-core-bus";
+import { waitFor } from "../../../../packages/workflow/tests/helpers/workflow-wait";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 
 const blobStore = await createWorkflowTestBlobStore();
@@ -160,14 +161,6 @@ async function createRun(parentRequestId = "parent:1", heartbeat = false) {
   const run = workflowStoreValue(setupResult.store.getRun(handle.runId));
   if (!run) throw new Error("generated subagent run not found");
   return { ...setupResult, handle, run };
-}
-async function waitFor(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + 3000;
-  while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error("timed out waiting for workflow state");
-    // test-wait-justification: polls for convergence work performed by independently scheduled workflow consumers
-    await Bun.sleep(5);
-  }
 }
 describe("workflow subagent convergence", () => {
   it.each(["listActiveLiveParentRuns", "listPendingLiveParentCompletions"] as const)(

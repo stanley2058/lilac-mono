@@ -1,20 +1,12 @@
 import { MockLanguageModelV4 } from "ai/test";
 import { expect, test } from "bun:test";
 
-import { createNativeIntegrationFixture, nativeFixtureTextResponse } from "./integration-fixture";
-
-type Fixture = Awaited<ReturnType<typeof createNativeIntegrationFixture>>;
-
-function until(f: Fixture, predicate: () => boolean): Promise<void> {
-  return new Promise((resolve) => {
-    if (predicate()) return resolve();
-    const stop = f.store.subscribe(() => {
-      if (!predicate()) return;
-      stop();
-      resolve();
-    });
-  });
-}
+import {
+  createNativeIntegrationFixture,
+  nativeFixtureTextResponse,
+  nativePrompt,
+  waitForStore,
+} from "./integration-fixture";
 
 test("a run-triggering surface send to a busy thread queues and shows as Lilac's message", async () => {
   const started = Promise.withResolvers<void>();
@@ -42,15 +34,7 @@ test("a run-triggering surface send to a busy thread queues and shows as Lilac's
     });
     const source = await client.threads.create({ commandId: crypto.randomUUID(), title: "S" });
     const target = await client.threads.create({ commandId: crypto.randomUUID(), title: "T" });
-    await client.inputs.submit({
-      threadId: target.id,
-      commandId: crypto.randomUUID(),
-      mode: "prompt",
-      historyGeneration: 0,
-      text: "Begin",
-      attachmentIds: [],
-      skillIds: [],
-    });
+    await client.inputs.submit(nativePrompt(target.id, "Begin"));
     await started.promise;
 
     const adapter = f.runtime.adapter.forRequest({
@@ -71,8 +55,8 @@ test("a run-triggering surface send to a busy thread queues and shows as Lilac's
     ).toContain("followup");
 
     release.resolve();
-    await until(
-      f,
+    await waitForStore(
+      f.store,
       () =>
         f.store.getThreadRecord(target.id).unwrap().activeRunId === undefined &&
         f.store.listPendingInputs(target.id).unwrap().length === 0,

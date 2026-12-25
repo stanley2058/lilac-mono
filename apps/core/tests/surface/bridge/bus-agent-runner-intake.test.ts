@@ -54,7 +54,7 @@ import {
   transcriptResultValue,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
-import { waitFor } from "../../../../../packages/workflow/tests/workflow-engine-fixtures";
+import { waitFor } from "../../../../../packages/workflow/tests/helpers/workflow-wait";
 
 useTestBlobStore();
 

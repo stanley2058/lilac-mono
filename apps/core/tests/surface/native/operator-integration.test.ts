@@ -4,7 +4,7 @@ import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/websocket";
 import type { ContractRouterClient } from "@orpc/contract";
 import { nativeContract } from "@stanley2058/lilac-client-protocol";
-import { createNativeIntegrationFixture } from "./integration-fixture";
+import { completed, createNativeIntegrationFixture, nativePrompt } from "./integration-fixture";
 
 test("operator console uses the existing runner alongside web login, then deletes its conversation", async () => {
   const token = randomBytes(32).toString("base64url");
@@ -36,29 +36,8 @@ test("operator console uses the existing runner alongside web login, then delete
     await expect(
       client.threads.create({ commandId: crypto.randomUUID(), title: "Not allowed" }),
     ).rejects.toThrow();
-    const receipt = await client.inputs.submit({
-      threadId,
-      commandId: crypto.randomUUID(),
-      historyGeneration: 0,
-      text: "Temporary fixture prompt",
-      mode: "prompt",
-      attachmentIds: [],
-      skillIds: [],
-    });
-    await new Promise<void>((resolve) => {
-      const check = () =>
-        fixture.store.getInput(receipt.inputId).unwrap().completedAt !== undefined;
-      const stop = fixture.store.subscribeChanges(() => {
-        if (check()) {
-          stop();
-          resolve();
-        }
-      });
-      if (check()) {
-        stop();
-        resolve();
-      }
-    });
+    const receipt = await client.inputs.submit(nativePrompt(threadId, "Temporary fixture prompt"));
+    await completed(fixture.store, receipt.inputId);
     const reply = await client.threads.sync({ threadId });
     expect(JSON.stringify(reply)).toContain("Fixture response");
     const web = fixture.connect();

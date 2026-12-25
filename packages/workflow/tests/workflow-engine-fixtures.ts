@@ -294,14 +294,6 @@ export function cancelledOnAbort(
   });
 }
 
-export async function waitFor(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + 3000;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error("Timed out waiting for workflow state");
-    // test-wait-justification: polls workflow state produced by the engine's independently scheduled worker loop
-    await Bun.sleep(10);
-  }
-}
 export function persistedAgentInput(prompt: string) {
   return { prompt, options: { profile: "explore", cwd: process.cwd() } };
 }

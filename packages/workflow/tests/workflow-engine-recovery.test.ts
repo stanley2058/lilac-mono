@@ -32,13 +32,13 @@ import {
   cancelledOnAbort,
   claimDispatch,
   createApprovedRun,
-  waitFor,
   persistedAgentInput,
   workflowSource,
   compileTestWorkflow,
   agentWorkflowSource,
   firstOperationId,
 } from "./workflow-engine-fixtures";
+import { waitFor } from "./helpers/workflow-wait";
 
 describe("WorkflowEngine", () => {
   it("lets a replacement engine adopt a tombstoned receipt before redispatch", async () => {

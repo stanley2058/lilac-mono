@@ -37,12 +37,12 @@ import {
   FailingWorkflowRunPublishRawBus,
   cancelledOnAbort,
   createApprovedRun,
-  waitFor,
   workflowSource,
   compileTestWorkflow,
   agentWorkflowSource,
   firstOperationId,
 } from "./workflow-engine-fixtures";
+import { waitFor } from "./helpers/workflow-wait";
 
 describe("WorkflowEngine", () => {
   it("creates boot-unique workflow consumer identities", () => {
