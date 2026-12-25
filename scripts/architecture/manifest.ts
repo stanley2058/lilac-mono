@@ -5180,14 +5180,6 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
           module: "packages/mcp/src/config-file.ts",
           exportName: "readMcpConfigFile",
         },
-        {
-          module: "packages/mcp/src/config-file.ts",
-          exportName: "writeMcpConfigFileAtomic",
-        },
-        {
-          module: "packages/mcp/src/config-file.ts",
-          exportName: "mutateMcpConfigFile",
-        },
         ...[
           "resolveMcpOAuthCredentialPathResult",
           "readMcpOAuthCredentialFileResult",
@@ -5421,7 +5413,7 @@ function approvedExceptionAdapterCatalogSha256(
 }
 
 export const APPROVED_EXCEPTION_ADAPTER_CATALOG_SHA256 =
-  "004c50eab5554de3d37d1f77d0ca012e06453a48344f4d159636f00c1ab181d0";
+  "9f9f159cc6cdd086ec0ffb23f40c3cb1472dc4d29eced694a6ffc48e147c3710";
 
 export const architectureManifest = {
   version: 1,

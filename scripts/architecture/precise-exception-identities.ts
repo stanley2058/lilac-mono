@@ -169,7 +169,6 @@ export const CORE_PRECISE_EXCEPTION_IDENTITIES = [
     "superviseGithubWebhookHandler",
     "signal",
   ],
-  ["packages/mcp/src/config.ts", "serializeMcpConfigYaml.err.<callback>", "signal"],
   ["packages/mcp/src/credential-file.ts", "readMcpOAuthCredentialFile.err.<callback>", "signal"],
   [
     "packages/mcp/src/credential-file.ts",

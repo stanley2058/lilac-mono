@@ -1,6 +1,6 @@
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { z } from "zod";
-import { Result, TaggedError, type Result as ResultType } from "better-result";
+import { Result } from "better-result";
 
 import {
   MCP_CONFIG_VERSION,
@@ -212,69 +212,6 @@ function toUniversalConfig(input: McpConfigInputV1): UniversalMcpConfig {
   return { configVersion: MCP_CONFIG_VERSION, servers };
 }
 
-type McpConfigSerializationInput = Omit<UniversalMcpConfig, "configVersion"> & {
-  readonly configVersion: number;
-};
-
-export class McpConfigSerializationFailed extends TaggedError("McpConfigSerializationFailed")<{
-  readonly reason: "id-mismatch" | "invalid-output" | "unsupported-version";
-  readonly message: string;
-}> {}
-
-function toConfigInputV1(
-  config: McpConfigSerializationInput,
-): ResultType<McpConfigInputV1, McpConfigSerializationFailed> {
-  const servers: Record<string, McpServerInputV1> = {};
-  for (const id of Object.keys(config.servers).sort()) {
-    const server = config.servers[id];
-    if (!server) continue;
-    if (server.id !== id) {
-      return Result.err(
-        new McpConfigSerializationFailed({
-          reason: "id-mismatch",
-          message: `Cannot serialize MCP server ${JSON.stringify(id)} with mismatched ID ${JSON.stringify(server.id)}`,
-        }),
-      );
-    }
-
-    const transport = server.transportConfig;
-    servers[id] =
-      transport.transport === "stdio"
-        ? {
-            transport: "stdio",
-            allowSubagents: server.allowSubagents,
-            ...(server.description === undefined ? {} : { description: server.description }),
-            command: transport.command,
-            ...(transport.args.length === 0 ? {} : { args: [...transport.args] }),
-            ...(transport.cwd === undefined ? {} : { cwd: transport.cwd }),
-            ...(Object.keys(transport.env).length === 0 ? {} : { env: sortRecord(transport.env) }),
-          }
-        : {
-            transport: "http",
-            allowSubagents: server.allowSubagents,
-            ...(server.description === undefined ? {} : { description: server.description }),
-            url: transport.url,
-            ...(Object.keys(transport.headers).length === 0
-              ? {}
-              : { headers: sortRecord(transport.headers) }),
-            ...(transport.auth === undefined
-              ? {}
-              : {
-                  auth: {
-                    type: transport.auth.type,
-                    grant: transport.auth.grant,
-                    client: transport.auth.client,
-                    ...(transport.auth.scopes === undefined
-                      ? {}
-                      : { scopes: [...transport.auth.scopes] }),
-                  },
-                }),
-          };
-  }
-
-  return Result.ok({ configVersion: MCP_CONFIG_VERSION, servers });
-}
-
 export function parseMcpConfigDocument(raw: unknown): McpConfigParseResult {
   if (raw === null || raw === undefined) {
     return {
@@ -312,41 +249,5 @@ export function parseMcpConfigYaml(source: string): McpConfigParseResult {
       ok: false as const,
       issues: [`<root>: failed to parse YAML: ${opaqueErrorMessage(error)}`],
     }),
-  })();
-}
-
-export function serializeMcpConfigYamlResult(
-  config: McpConfigSerializationInput,
-): ResultType<string, McpConfigSerializationFailed> {
-  if (config.configVersion !== MCP_CONFIG_VERSION) {
-    return Result.err(
-      new McpConfigSerializationFailed({
-        reason: "unsupported-version",
-        message: `Cannot serialize unsupported MCP configVersion ${JSON.stringify(config.configVersion)} (supported: ${MCP_CONFIG_VERSION})`,
-      }),
-    );
-  }
-  return toConfigInputV1(config).andThen((input) => {
-    const source = `# yaml-language-server: $schema=./.schemas/mcp-config.schema.json\n${Bun.YAML.stringify(input, null, 2)}\n`;
-    const reparsed = parseMcpConfigYaml(source);
-    if (!reparsed.ok) {
-      return Result.err(
-        new McpConfigSerializationFailed({
-          reason: "invalid-output",
-          message: `Serialized MCP configuration is invalid: ${reparsed.issues.join("; ")}`,
-        }),
-      );
-    }
-    return Result.ok(source);
-  });
-}
-
-/** For callers that require a throwing serializer. */
-export function serializeMcpConfigYaml(config: McpConfigSerializationInput): string {
-  return serializeMcpConfigYamlResult(config).match({
-    ok: (value) => () => value,
-    err: (error) => () => {
-      throw error;
-    },
   })();
 }
