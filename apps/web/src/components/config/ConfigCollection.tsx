@@ -232,9 +232,13 @@ function CollectionItem({
     }),
     [parent, itemPath, entry.shorthand],
   );
+  function editName(value: string | undefined) {
+    setRenaming(value);
+    setError(undefined);
+  }
   function rename() {
     const next = renaming?.trim() ?? "";
-    if (next === itemKey) return setRenaming(undefined);
+    if (next === itemKey) return editName(undefined);
     const problem = keyProblem(parent.kind, path, next, keys);
     if (problem) return setError(problem);
     const failed = store.getState().apply(parent.kind, [
@@ -242,8 +246,7 @@ function CollectionItem({
       { op: "unset", path: itemPath },
     ]);
     if (failed) return setError(failed);
-    setRenaming(undefined);
-    setError(undefined);
+    editName(undefined);
   }
   return (
     <Collapsible
@@ -295,15 +298,12 @@ function CollectionItem({
                 value={renaming}
                 spellCheck={false}
                 aria-invalid={error ? true : undefined}
-                onChange={(event) => {
-                  setRenaming(event.target.value);
-                  setError(undefined);
-                }}
+                onChange={(event) => editName(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") rename();
                   if (event.key === "Escape") {
                     event.stopPropagation();
-                    setRenaming(undefined);
+                    editName(undefined);
                   }
                 }}
               />
@@ -311,7 +311,6 @@ function CollectionItem({
             <Button size="sm" onClick={rename}>
               Rename
             </Button>
-            {error ? <span className="text-xs text-danger">{error}</span> : null}
           </div>
         )}
         {status && renaming === undefined ? status(itemKey) : null}
@@ -322,7 +321,7 @@ function CollectionItem({
               tooltip="Rename"
               className="size-7"
               disabled={parent.disabled}
-              onClick={() => setRenaming(itemKey)}
+              onClick={() => editName(itemKey)}
             >
               <Pencil />
             </IconButton>
@@ -343,6 +342,11 @@ function CollectionItem({
           </span>
         )}
       </div>
+      {error ? (
+        <p className="px-3 pb-2 text-xs text-danger" role="alert">
+          {error}
+        </p>
+      ) : null}
       <CollapsibleContent className="border-t border-border px-3 pb-2">
         <ConfigScopeContext value={scope}>
           {entry.fields.map((field) => (
