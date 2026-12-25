@@ -36,9 +36,8 @@ From the November 2026 audit:
 - `drainSessionQueue` in the bus agent runner and `start()` in `create-core-runtime.ts` still need
   splitting into phases. So do `Chat`, `Workspace`, the Discord adapter and router, and the transcript
   store.
-- The Named and Primary continuation binding code is duplicated.
-- Workflow artifact cleanup releases ownership before the bytes are deleted. Fixing it needs a stored
-  deletion-intent marker. `deleteWorkflowArtifactIfUnreferenced` has no production callers today.
+- Workflow artifacts are never deleted after they are published. Deleting them needs a stored
+  deletion-intent marker, so that a crash cannot release ownership before the bytes are gone.
 - Native replay reads, subagent transcripts, and the initial discovery snapshot load full records
   instead of pages.
 - Redis subscription groups from builds before the owner registration need manual cleanup.
