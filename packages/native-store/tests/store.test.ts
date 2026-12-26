@@ -512,6 +512,19 @@ test("single request membership follows the canonical list through cancellation 
   check(false);
 });
 
+test("canonical membership checks validate the matching stored input", () => {
+  const { store, db } = fixture();
+  const thread = store.createThread("alice", { commandId: "thread" }).unwrap();
+  const receipt = store.acceptInput("alice", prompt(thread.id, "input")).unwrap();
+  const input = store.prepareInput(receipt.inputId).unwrap()!;
+  store.settleInput(input.id, "admitted").unwrap();
+  db.run("UPDATE native_records SET format_version=99 WHERE kind='input' AND id=?", [input.id]);
+  expect(store.listCanonicalRequestIds(thread.id).isErr()).toBe(true);
+  expect(store.hasCanonicalRequest(thread.id, input.requestId).isErr()).toBe(true);
+  expect(store.hasCanonicalRequest(thread.id, "unrelated").unwrap()).toBe(false);
+  store.close();
+});
+
 test("canonical history boundary pins once on admitted current-generation inputs", () => {
   const { store } = fixture();
   const thread = store.createThread("alice", { commandId: "thread" }).unwrap();

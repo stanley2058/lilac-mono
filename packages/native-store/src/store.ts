@@ -84,6 +84,10 @@ export const WINDOW_BYTES = 224 * 1024;
 const WINDOW_TURNS = 5;
 // One below the slot's message limit, so a turn's first message can rejoin its newest ones.
 const WINDOW_TURN_MESSAGES = 127;
+const canonicalInput = `i.kind='input' AND i.thread_id=?
+  AND json_extract(i.data_json,'$.value.state') IN ('admitted','canceled')
+  AND EXISTS(SELECT 1 FROM native_records t WHERE t.kind='turn' AND t.thread_id=i.thread_id
+    AND t.id=json_extract(i.data_json,'$.value.turnId'))`;
 const sidebarActivity = `COALESCE((SELECT MAX(a.updated_at) FROM native_records a WHERE a.thread_id=r.id AND a.kind IN ('turn','input')),json_extract(r.data_json,'$.value.createdAt'))`;
 
 type OutputAttempt = {
@@ -4805,15 +4809,15 @@ export class NativeStore {
 
   hasCanonicalRequest(threadId: string, requestId: string): NativeStoreResult<boolean> {
     return nativeStoreTransaction(this.db, () =>
-      this.readThreadRecord(threadId).map(
-        (thread) =>
-          !thread.deleted &&
-          this.db
-            .query<{ id: string }, [string, string]>(
-              "SELECT i.id FROM native_records i WHERE i.kind='input' AND json_extract(i.data_json,'$.value.requestId')=? AND i.thread_id=? AND json_extract(i.data_json,'$.value.state') IN ('admitted','canceled') AND EXISTS(SELECT 1 FROM native_records t WHERE t.kind='turn' AND t.thread_id=i.thread_id AND t.id=json_extract(i.data_json,'$.value.turnId')) LIMIT 1",
-            )
-            .get(requestId, thread.id) !== null,
-      ),
+      Result.gen(function* () {
+        const thread = yield* this.readThreadRecord(threadId);
+        if (thread.deleted) return Result.ok(false);
+        const [input] = yield* this.readRows(
+          `SELECT i.* FROM native_records i WHERE ${canonicalInput} AND json_extract(i.data_json,'$.value.requestId')=? LIMIT 1`,
+          [threadId, requestId],
+        );
+        return Result.ok(input?.kind === "input" && input.value.requestId === requestId);
+      }, this),
     );
   }
 
@@ -4823,7 +4827,7 @@ export class NativeStore {
         const thread = yield* this.readThreadRecord(threadId);
         if (thread.deleted) return Result.ok([]);
         const records = yield* this.readRows(
-          "SELECT i.* FROM native_records i WHERE i.kind='input' AND i.thread_id=? AND json_extract(i.data_json,'$.value.state') IN ('admitted','canceled') AND EXISTS(SELECT 1 FROM native_records t WHERE t.kind='turn' AND t.thread_id=i.thread_id AND t.id=json_extract(i.data_json,'$.value.turnId')) ORDER BY i.position",
+          `SELECT i.* FROM native_records i WHERE ${canonicalInput} ORDER BY i.position`,
           [threadId],
         );
         return Result.ok(
