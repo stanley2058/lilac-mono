@@ -1,6 +1,16 @@
 import type { Root as MdRoot, RootContent as MdRootContent } from "mdast";
 
 type Table = Extract<MdRootContent, { type: "table" }>;
+export type TableSource = { markdown: string; large: boolean };
+
+// Browsers take about 60 ms to lay out 1,000 cells, and do it again for each piece of an answer.
+const MAX_CELLS = 5_000;
+
+function tableCells(table: Table) {
+  // GFM pads short rows and drops extra cells to match the header.
+  if (table.align) return table.align.length * table.children.length;
+  return table.children.reduce((count, row) => count + row.children.length, 0);
+}
 
 export function markdownTableSource(source: string, table: Table): string {
   const rows = table.children.map((row) =>
@@ -17,11 +27,12 @@ export function markdownTableSource(source: string, table: Table): string {
   return rows.join(newline);
 }
 
-export function remarkTableSources(tables: Map<string, string>) {
+export function remarkTableSources(tables: Map<string, TableSource>) {
   return (tree: MdRoot, file: { toString(): string }) => {
     const source = file.toString();
     const definitions = new Map<string, string>();
     function collect(node: MdRoot | MdRootContent) {
+      if (node.type === "table") return;
       if (node.type === "definition" || node.type === "footnoteDefinition")
         definitions.set(
           node.identifier,
@@ -41,14 +52,18 @@ export function remarkTableSources(tables: Map<string, string>) {
           references.add(child.identifier);
         if ("children" in child) child.children.forEach(referenced);
       }
-      referenced(node);
-      tables.set(
-        `${node.position?.start.offset}:${node.position?.end.offset}`,
-        [
-          markdownTableSource(source, node),
-          ...Array.from(references, (id) => definitions.get(id)!),
-        ].join("\n\n"),
-      );
+      if (definitions.size) referenced(node);
+      const large = tableCells(node) > MAX_CELLS;
+      const markdown = [
+        markdownTableSource(source, node),
+        ...Array.from(references, (id) => definitions.get(id)!),
+      ].join("\n\n");
+      tables.set(`${node.position?.start.offset}:${node.position?.end.offset}`, {
+        markdown,
+        large,
+      });
+      // Footnotes and enclosing list labels can still depend on the cells of a collapsed table.
+      if (large && !references.size && tree.children.includes(node)) node.children = [];
     }
     tables.clear();
     visit(tree);

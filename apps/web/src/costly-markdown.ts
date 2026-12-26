@@ -37,9 +37,28 @@ function hasCostlyParagraph(text: string, node: Node): boolean {
   return node.children?.some((child) => hasCostlyParagraph(text, child)) ?? false;
 }
 
+function hasBoundedTableRows(text: string): boolean {
+  if (!text.startsWith("|")) return false;
+  const lines = text.split(/\r\n?|\n/u);
+  const end = lines.indexOf("");
+  const table = end === -1 ? lines : lines.slice(0, end);
+  if (
+    table.length < 2 ||
+    !table.every((line) => line.startsWith("|") && !hasTooManyInlineMarkers(line))
+  )
+    return false;
+  if (end !== -1 && hasTooManyInlineMarkers(lines.slice(end).join("\n"))) return false;
+  // Once GFM recognizes the header, each pipe-led row contains independent inline contexts.
+  return paragraphParser.parse(table.slice(0, 2).join("\n")).children[0]?.type === "table";
+}
+
 export function isCostlyMarkdown(text: string): boolean {
   const { hasDeepLine, hasMarkedParagraph } = countMarkdown(text);
   if (hasDeepLine) return true;
   // A long table, tight list, or code block has no blank lines and counts as one paragraph so far.
-  return hasMarkedParagraph && hasCostlyParagraph(text, paragraphParser.parse(text));
+  return (
+    hasMarkedParagraph &&
+    !hasBoundedTableRows(text) &&
+    hasCostlyParagraph(text, paragraphParser.parse(text))
+  );
 }

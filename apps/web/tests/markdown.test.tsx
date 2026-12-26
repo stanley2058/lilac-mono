@@ -21,6 +21,11 @@ describe("markdown", () => {
     ["brackets without a link", `**bold**\n\n${"a]".repeat(3_000)}`],
     ["nested quotes", `${">".repeat(200)} **bold**`],
     ["one costly table cell", `| a |\n| --- |\n| ${"*a_".repeat(2_000)} |`],
+    [
+      "pipe rows without a table header",
+      "| a |\n| not a separator |\n" + "| *a_ |\n".repeat(1_010),
+    ],
+    ["costly prose after a table", "| a |\n| --- |\n| x |\n\n" + "a]".repeat(2_001)],
   ])("shows a message with %s as its source text", (_name, text) => {
     const html = renderToStaticMarkup(<Markdown text={text} sourcePositions />);
     expect(html).toContain(`<div class="markdown-source">${text.replaceAll(">", "&gt;")}</div>`);
@@ -36,6 +41,16 @@ describe("markdown", () => {
     expect(large).not.toContain("<table");
     expect(large).toMatch(/<h1.*Head.*<em.*end/su);
     expect(render(table(100)).match(/<strong/gu)).toHaveLength(100);
+  });
+
+  test("the source fallback counts padded cells and keeps referenced footnotes", () => {
+    const table = "| a | b |\n| --- | --- |\n" + "| x |\n".repeat(2_499);
+    const render = (text: string) => renderToStaticMarkup(<Markdown text={text} sourcePositions />);
+    expect(render(table)).toContain("<table");
+    const large = render(table + "| last[^n] |\n\n[^n]: A *note*.");
+    expect(large).not.toContain("<table");
+    expect(large).toContain("| last[^n] |\n\n[^n]: A *note*.");
+    expect(large).toContain("data-footnotes");
   });
 
   test.each([

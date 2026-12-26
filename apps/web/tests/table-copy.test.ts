@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { remarkTableSources } from "../src/markdown-table-source";
+import { remarkTableSources, type TableSource } from "../src/markdown-table-source";
 
 test("CSV preserves commas, quotes, newlines, Unicode, and empty cells", () => {
   expect(
@@ -27,7 +27,7 @@ test("selected table text uses tabs and newlines without Markdown delimiters", (
 });
 
 test("table exports remove enclosing quote prefixes and include referenced definitions", () => {
-  const sources = new Map<string, string>();
+  const sources = new Map<string, TableSource>();
   renderToStaticMarkup(
     createElement(ReactMarkdown, {
       remarkPlugins: [remarkGfm, [remarkTableSources, sources]],
@@ -35,7 +35,7 @@ test("table exports remove enclosing quote prefixes and include referenced defin
         '> | Name | Link |\n> | --- | --- |\n> | Earth | [Docs][ref] |\n\n[ref]: https://example.com "Title"\n\n[unused]: https://unused.example',
     }),
   );
-  expect([...sources.values()]).toEqual([
+  expect([...sources.values()].map((source) => source.markdown)).toEqual([
     '| Name | Link |\n| --- | --- |\n| Earth | [Docs][ref] |\n\n[ref]: https://example.com "Title"',
   ]);
 });

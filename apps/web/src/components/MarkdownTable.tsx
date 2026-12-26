@@ -2,6 +2,7 @@ import { createContext, useContext, useRef, type ComponentProps } from "react";
 import type { ExtraProps } from "react-markdown";
 import { Copy } from "lucide-react";
 import { sourceAttributes } from "../markdown-source";
+import type { TableSource } from "../markdown-table-source";
 import { tableCsv, tableRows } from "../table-copy";
 import { CodeBlock } from "./CodeBlock";
 import { IconButton, attempt } from "./ui";
@@ -13,27 +14,15 @@ import {
 } from "./ui/dropdown-menu";
 import { toast } from "./ui/toast";
 
-// Browsers take about 60 ms to lay out 1,000 cells, and do it again for each piece of an answer.
-const MAX_CELLS = 5_000;
-
-function countCells(node: ExtraProps["node"]): number {
-  if (node?.tagName === "td" || node?.tagName === "th") return 1;
-  let cells = 0;
-  for (const child of node?.children ?? [])
-    if (child.type === "element") cells += countCells(child);
-  return cells;
-}
-
-export const MarkdownTableContext = createContext<ReadonlyMap<string, string>>(new Map());
+export const MarkdownTableContext = createContext<ReadonlyMap<string, TableSource>>(new Map());
 
 export function MarkdownTable({ children, node }: ComponentProps<"table"> & ExtraProps) {
   const sources = useContext(MarkdownTableContext);
   const table = useRef<HTMLTableElement>(null);
   const source = sources.get(`${node?.position?.start.offset}:${node?.position?.end.offset}`);
-  const large = countCells(node) > MAX_CELLS;
   const copy = (format: "Markdown" | "CSV") => {
     if (!table.current) return;
-    const value = format === "Markdown" ? source : tableCsv(tableRows(table.current));
+    const value = format === "Markdown" ? source?.markdown : tableCsv(tableRows(table.current));
     if (value === undefined) return;
     void attempt(
       async () => {
@@ -43,10 +32,10 @@ export function MarkdownTable({ children, node }: ComponentProps<"table"> & Extr
       () => toast.add({ title: "Could not copy table", type: "error" }),
     );
   };
-  if (large && source !== undefined)
+  if (source?.large)
     return (
       <div {...sourceAttributes(node)}>
-        <CodeBlock source={source} language="markdown" />
+        <CodeBlock source={source.markdown} language="markdown" />
       </div>
     );
   return (
