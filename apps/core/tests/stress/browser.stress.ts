@@ -595,6 +595,25 @@ test("opening the design system preserves a live chat without loading hidden his
   expect(await editor.textContent()).toBe("");
 });
 
+async function openDesign(page: Tab["page"]) {
+  await page.getByRole("button", { name: "Settings", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Design", exact: true }).click();
+  await page.locator("#foundations").waitFor();
+}
+
+function scrollToBlock(node: Element) {
+  const element = node.closest("[data-timeline-viewport]")!;
+  const line = element.querySelector(".chat-sticky-header")!.getBoundingClientRect().bottom;
+  element.scrollTop += node.getBoundingClientRect().top + 5 - line;
+}
+
+// Simulate reflow without changing the row's total height or its ID.
+function moveReadingBlock(node: Element) {
+  if (!(node instanceof HTMLElement)) throw new Error("Missing reading block");
+  node.style.position = "relative";
+  node.style.top = "20px";
+}
+
 test("a history page arriving in Design preserves the iPhone reading position", async () => {
   const thread = await lane.session.createThread("browser-hidden-history");
   const template = await Template.record(lane.core, () => seedTurn(lane, thread));
@@ -622,43 +641,48 @@ test("a history page arriving in Design preserves the iPhone reading position", 
       server.send(message);
     });
   });
+  await page.setViewportSize({ width: 1280, height: 660 });
   await page.reload();
   const viewport = page.locator("[data-timeline-viewport][data-bottom-origin]");
   await viewport.getByText("An old answer.", { exact: true }).last().waitFor();
   delay = true;
   await viewport.evaluate((element) => {
-    element.dispatchEvent(new WheelEvent("wheel", { deltaY: -800, bubbles: true }));
-    element.scrollTop = -800;
+    element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1620, bubbles: true }));
+    element.scrollTop = -1620;
   });
   const pending = await poll(() => !!resume, 10_000);
   if (!pending || !resume) throw new Error("Expected an earlier page request");
-  const anchor = await viewport.evaluate((element) => {
+  const turnId = await viewport.evaluate((element) => {
     const line = element.getBoundingClientRect().top + element.clientHeight / 2;
     const turn = [...element.querySelectorAll<HTMLElement>("[data-turn-id]")].find(
       (node) => node.getBoundingClientRect().bottom > line,
     );
     if (!turn) throw new Error("No visible turn");
-    return {
-      id: turn.dataset.turnId,
-      top: turn.getBoundingClientRect().top,
-      height: element.querySelector<HTMLElement>("[data-timeline-canvas]")!.style.height,
-    };
+    return turn.dataset.turnId;
   });
-  await page.getByRole("button", { name: "Settings", exact: true }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Design", exact: true }).click();
-  await page.locator("#foundations").waitFor();
+  const turn = viewport.locator('[data-turn-id="' + turnId + '"]');
+  await turn.locator('button[data-ui="work-summary"]').click();
+  const block = turn.locator('[data-ui="expanded-work"]').getByText("Looking.", { exact: true });
+  await block.waitFor();
+  await block.evaluate(scrollToBlock);
+  const original = await block.evaluateHandle((node) => node);
+  const before = await original.evaluate((node) => node.getBoundingClientRect().top);
+  const height = await viewport
+    .locator("[data-timeline-canvas]")
+    .evaluate((node) => (node as HTMLElement).style.height);
+  await openDesign(page);
+  await original.evaluate(moveReadingBlock);
   resume();
   await page.waitForFunction(
-    (height) =>
-      document.querySelector<HTMLElement>("[data-timeline-canvas]")?.style.height !== height,
-    anchor.height,
+    (old) => document.querySelector<HTMLElement>("[data-timeline-canvas]")?.style.height !== old,
+    height,
   );
+  expect(await original.evaluate((node) => node.isConnected)).toBe(true);
   await page.getByRole("link", { name: "Back to chat" }).click();
   await viewport.waitFor();
-  const top = await viewport
-    .locator('[data-turn-id="' + anchor.id + '"]')
-    .evaluate((node) => node.getBoundingClientRect().top);
-  expect(Math.abs(top - anchor.top)).toBeLessThanOrEqual(1);
+  expect(await original.evaluate((node) => node.isConnected)).toBe(true);
+  const top = await original.evaluate((node) => node.getBoundingClientRect().top);
+  expect(Math.abs(top - before)).toBeLessThanOrEqual(1);
 });
 
 test("returning from Design keeps the reading line through a reflow and a rewind", async () => {
@@ -684,11 +708,6 @@ test("returning from Design keeps the reading line through a reflow and a rewind
     element.scrollTop = element.clientHeight - element.scrollHeight + 20;
   });
   await page.getByRole("button", { name: "Scroll to end" }).waitFor();
-  const openDesign = async () => {
-    await page.getByRole("button", { name: "Settings", exact: true }).click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Design", exact: true }).click();
-    await page.locator("#foundations").waitFor();
-  };
   const back = async () => {
     await page.getByRole("link", { name: "Back to chat" }).click();
     await viewport.waitFor();
@@ -706,7 +725,7 @@ test("returning from Design keeps the reading line through a reflow and a rewind
       .first()
       .evaluate((node) => node.getBoundingClientRect().top);
   const nearTop = await firstTop();
-  await openDesign();
+  await openDesign(page);
   await growRow(2);
   await back();
   expect(Math.abs((await firstTop()) - nearTop)).toBeLessThanOrEqual(1);
@@ -714,11 +733,7 @@ test("returning from Design keeps the reading line through a reflow and a rewind
     .locator("[data-turn-id]")
     .nth(1)
     .getByText("Reading here.", { exact: true });
-  await paragraph.evaluate((node) => {
-    const element = node.closest("[data-timeline-viewport]")!;
-    const line = element.querySelector(".chat-sticky-header")!.getBoundingClientRect().bottom;
-    element.scrollTop += node.getBoundingClientRect().top + 5 - line;
-  });
+  await paragraph.evaluate(scrollToBlock);
   await page.getByRole("button", { name: "Scroll to end" }).waitFor();
   const top = () => paragraph.evaluate((node) => node.getBoundingClientRect().top);
   const before = await top();
@@ -726,21 +741,16 @@ test("returning from Design keeps the reading line through a reflow and a rewind
     await back();
     expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
   };
-  await openDesign();
-  // Move the paragraph without changing the row's total height or its ID.
-  await paragraph.evaluate((node) => {
-    if (!(node instanceof HTMLElement)) throw new Error("Missing paragraph");
-    node.style.position = "relative";
-    node.style.top = "20px";
-  });
+  await openDesign(page);
+  await paragraph.evaluate(moveReadingBlock);
   await checkParagraph();
-  await openDesign();
+  await openDesign(page);
   await growRow(0);
   await checkParagraph();
   const height = await viewport
     .locator("[data-timeline-canvas]")
     .evaluate((node) => (node as HTMLElement).style.height);
-  await openDesign();
+  await openDesign(page);
   await other.page
     .locator('[aria-label="Rewind to this turn"]')
     .nth(-3)

@@ -65,6 +65,19 @@ describe("filling in earlier turns", () => {
     expect(virtual.scrollOffset).toBe(490);
   });
 
+  test("a measurement retry keeps the reading row mounted through a large prepend", () => {
+    const { virtual, anchor } = timeline(490, 10);
+    const windowKeys = (pending: number) =>
+      readRows(virtual, 490 + anchorShift(virtual, anchor, pending)!).map((row) => row.key);
+    expect(windowKeys(0)).toContain(anchor.key);
+    virtual.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+    virtual.resizeItem(9, 420);
+    const pending = rowsChangeCorrection(virtual, anchor);
+    expect(pending).toBe(2580);
+    expect(windowKeys(pending)).toContain(anchor.key);
+    expect(virtual.scrollOffset).toBe(490);
+  });
+
   test("growth near the end is applied once even when layout changes the estimate", () => {
     const { virtual, anchor } = timeline(4250, 2);
     expect(anchorShift(virtual, anchor)).toBe(480);

@@ -108,13 +108,15 @@ function measureNewRows(virtual: TimelineVirtualizer) {
 export function anchorShift(
   virtual: TimelineVirtualizer,
   anchor: Pick<ReadingAnchor, "key" | "start"> | undefined,
+  pending = 0,
 ) {
   if (!anchor) return;
   // Row refs can change heights after render. Include the last resize before restoring the anchor.
   virtual.getTotalSize();
   const start = virtual.measurementsCache[indexOfKey(virtual, anchor.key)]?.start;
   if (start === undefined) return;
-  return Math.abs(start - anchor.start) <= 0.5 ? 0 : start - anchor.start;
+  const shift = start - anchor.start + pending;
+  return Math.abs(shift) <= 0.5 ? 0 : shift;
 }
 
 export function rowsChangeCorrection(virtual: TimelineVirtualizer, anchor: ReadingAnchor): number {
@@ -396,14 +398,15 @@ export function useReadingAnchor({
   ]);
 
   if (
-    !viewport ||
     mode !== "read" ||
     previous.current === ids ||
     virtual.scrollOffset === null ||
     !virtual.scrollRect
   )
     return;
-  const shift = anchorShift(virtual, anchor.current);
+  // Keep the reading block mounted while hidden and through measurement retries.
+  // The anchor can advance before the scroll offset takes its correction.
+  const shift = anchorShift(virtual, anchor.current, pendingCorrection.current);
   if (!shift) return;
   return Math.max(0, Math.min(totalSize - virtual.scrollRect.height, virtual.scrollOffset + shift));
 }
