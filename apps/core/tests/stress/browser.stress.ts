@@ -625,13 +625,12 @@ test("a history page arriving in Design preserves the iPhone reading position", 
   await page.reload();
   const viewport = page.locator("[data-timeline-viewport][data-bottom-origin]");
   await viewport.getByText("An old answer.", { exact: true }).last().waitFor();
-  await page.mouse.move(640, 400);
   delay = true;
-  const pending = await poll(async () => {
-    if (resume) return true;
-    await page.mouse.wheel(0, -400);
-    return false;
-  }, 10_000);
+  await viewport.evaluate((element) => {
+    element.dispatchEvent(new WheelEvent("wheel", { deltaY: -800, bubbles: true }));
+    element.scrollTop = -800;
+  });
+  const pending = await poll(() => !!resume, 10_000);
   if (!pending || !resume) throw new Error("Expected an earlier page request");
   const anchor = await viewport.evaluate((element) => {
     const line = element.getBoundingClientRect().top + element.clientHeight / 2;
@@ -682,8 +681,35 @@ test("returning from Design keeps the reading line through a reflow and a rewind
   await viewport.getByText("Reading here.", { exact: true }).last().waitFor();
   await viewport.evaluate((element) => {
     element.dispatchEvent(new WheelEvent("wheel", { deltaY: -700, bubbles: true }));
-    element.scrollTop = element.clientHeight - element.scrollHeight;
+    element.scrollTop = element.clientHeight - element.scrollHeight + 20;
   });
+  await page.getByRole("button", { name: "Scroll to end" }).waitFor();
+  const openDesign = async () => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Design", exact: true }).click();
+    await page.locator("#foundations").waitFor();
+  };
+  const back = async () => {
+    await page.getByRole("link", { name: "Back to chat" }).click();
+    await viewport.waitFor();
+  };
+  const growRow = (index: number) =>
+    viewport
+      .locator("[data-turn-id]")
+      .nth(index)
+      .evaluate((node) => {
+        node.closest<HTMLElement>("[data-index]")!.style.paddingBottom = "80px";
+      });
+  const firstTop = () =>
+    viewport
+      .locator("[data-turn-id]")
+      .first()
+      .evaluate((node) => node.getBoundingClientRect().top);
+  const nearTop = await firstTop();
+  await openDesign();
+  await growRow(2);
+  await back();
+  expect(Math.abs((await firstTop()) - nearTop)).toBeLessThanOrEqual(1);
   const paragraph = viewport
     .locator("[data-turn-id]")
     .nth(1)
@@ -696,14 +722,8 @@ test("returning from Design keeps the reading line through a reflow and a rewind
   await page.getByRole("button", { name: "Scroll to end" }).waitFor();
   const top = () => paragraph.evaluate((node) => node.getBoundingClientRect().top);
   const before = await top();
-  const openDesign = async () => {
-    await page.getByRole("button", { name: "Settings", exact: true }).click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Design", exact: true }).click();
-    await page.locator("#foundations").waitFor();
-  };
-  const back = async () => {
-    await page.getByRole("link", { name: "Back to chat" }).click();
-    await viewport.waitFor();
+  const checkParagraph = async () => {
+    await back();
     expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
   };
   await openDesign();
@@ -713,15 +733,10 @@ test("returning from Design keeps the reading line through a reflow and a rewind
     node.style.position = "relative";
     node.style.top = "20px";
   });
-  await back();
+  await checkParagraph();
   await openDesign();
-  await viewport
-    .locator("[data-turn-id]")
-    .first()
-    .evaluate((node) => {
-      node.closest<HTMLElement>("[data-index]")!.style.paddingBottom = "80px";
-    });
-  await back();
+  await growRow(0);
+  await checkParagraph();
   const height = await viewport
     .locator("[data-timeline-canvas]")
     .evaluate((node) => (node as HTMLElement).style.height);
@@ -735,7 +750,7 @@ test("returning from Design keeps the reading line through a reflow and a rewind
     (old) => document.querySelector<HTMLElement>("[data-timeline-canvas]")?.style.height !== old,
     height,
   );
-  await back();
+  await checkParagraph();
 });
 
 test("opening Foundations defers gallery modules until selection or idle for offline use", async () => {

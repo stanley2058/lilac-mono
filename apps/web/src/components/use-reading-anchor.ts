@@ -333,18 +333,26 @@ export function useReadingAnchor({
   const syncFromBottom = useEventCallback((element: HTMLDivElement) => {
     const reading = currentMode() === "read";
     const current = anchor.current;
-    const prepend =
-      reading && rowsChanging.current && current ? rowsChangeCorrection(virtual, current) : 0;
+    if (reading && rowsChanging.current && current)
+      pendingCorrection.current += rowsChangeCorrection(virtual, current);
     const size = virtual.getTotalSize();
+    // Refs can measure a taller row below the reader before the canvas grows.
+    // Writing against the old range would clamp the correction near the top.
+    if (reading && current && size !== totalSize) {
+      rerender();
+      return false;
+    }
     const growth = size - previousSize.current;
     previousSize.current = size;
-    const correction = reading && current ? prepend + pendingCorrection.current : undefined;
+    const correction = reading && current ? pendingCorrection.current : undefined;
     pendingCorrection.current = 0;
     // A prepend changes the offset from the top without firing a native scroll event.
     const offset = adjustFromBottom(element, correction, growth);
-    if (Math.abs(offset - (virtual.scrollOffset ?? 0)) <= 0.5) return;
-    virtual.scrollOffset = offset;
-    rerender();
+    if (Math.abs(offset - (virtual.scrollOffset ?? 0)) > 0.5) {
+      virtual.scrollOffset = offset;
+      rerender();
+    }
+    return true;
   });
 
   const committedSize = useRef(totalSize);
@@ -366,8 +374,9 @@ export function useReadingAnchor({
   useLayoutEffect(() => {
     // A page can arrive while Design hides the viewport. Keep its shift pending until reveal.
     if (!viewport) return;
-    if (viewport.dataset.bottomOrigin) syncFromBottom(viewport);
-    else {
+    if (viewport.dataset.bottomOrigin) {
+      if (!syncFromBottom(viewport)) return;
+    } else {
       if (rowsChanging.current) restoreAfterRowsChange();
       if (virtual.getTotalSize() === totalSize) releaseRoom(viewport);
     }
