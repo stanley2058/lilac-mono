@@ -875,6 +875,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
   listPreparedForPublication(input?: {
     readonly limit?: number;
     readonly afterSequence?: number;
+    readonly beforeUnpublishedId?: string;
     readonly unpublishedOnly?: boolean;
   }): ResultType<readonly PreparedRecoveryRow<TEnvelope>[], RequestDeliveryStoreError> {
     return transaction(
@@ -882,14 +883,32 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       "list-prepared",
       (): ResultType<readonly PreparedRecoveryRow<TEnvelope>[], RequestDeliveryStoreError> => {
         const limit = Math.max(1, Math.min(1_000, input?.limit ?? 100));
+        // Sort only the row IDs. Sorting full envelopes can spill every pending prompt to disk.
+        // If another publisher already advanced this request, keep the original full-page check.
         const rows = this.#database
-          .query<RequestDeliveryRow & { readonly sequence: number }, [number, number, number]>(
+          .query<
+            RequestDeliveryRow & { readonly sequence: number },
+            [number, number, string | null, number]
+          >(
             `SELECT rowid AS sequence, * FROM request_delivery_records
-             WHERE state = 'prepared' AND rowid > ?
-               AND (? = 0 OR publication_stream_id IS NULL)
-             ORDER BY rowid LIMIT ?`,
+             WHERE rowid IN (
+               SELECT rowid FROM request_delivery_records
+               WHERE state = 'prepared' AND rowid > ?
+                 AND (? = 0 OR publication_stream_id IS NULL)
+                 AND COALESCE(rowid < (
+                   SELECT rowid FROM request_delivery_records
+                   WHERE request_delivery_id = ? AND state = 'prepared' AND publication_stream_id IS NULL
+                 ), 1)
+               ORDER BY rowid LIMIT ?
+             )
+             ORDER BY rowid`,
           )
-          .all(input?.afterSequence ?? 0, input?.unpublishedOnly ? 1 : 0, limit);
+          .all(
+            input?.afterSequence ?? 0,
+            input?.unpublishedOnly ? 1 : 0,
+            input?.beforeUnpublishedId ?? null,
+            limit,
+          );
         return Result.ok(
           rows.map((row) => ({
             requestDeliveryId: row.request_delivery_id,

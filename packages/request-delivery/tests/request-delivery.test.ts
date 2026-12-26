@@ -176,6 +176,45 @@ async function close(store: ReturnType<typeof createStore>, blobs: BlobStore): P
 }
 
 describe("durable request delivery", () => {
+  test("publication checks read only earlier unpublished requests, even at identical timestamps", () => {
+    const store = createStore();
+    const ids = [
+      crypto.randomUUID(),
+      crypto.randomUUID(),
+      crypto.randomUUID(),
+      crypto.randomUUID(),
+    ] as const;
+    const [firstId, secondId, thirdId, lastId] = ids;
+    for (const id of ids) {
+      prepareRequest(store, { requestDeliveryId: id, requestId: id });
+    }
+    const publish = (id: string) =>
+      store
+        .recordPublication({
+          requestDeliveryId: id,
+          streamId: id,
+          recordedAt: 2,
+        })
+        .unwrap();
+    const pending = (beforeUnpublishedId: string) =>
+      store
+        .listPreparedForPublication({ unpublishedOnly: true, beforeUnpublishedId })
+        .unwrap()
+        .map((row) => row.requestDeliveryId);
+    expect(pending(firstId)).toEqual([]);
+    expect(pending(thirdId)).toEqual([firstId, secondId]);
+    publish(secondId);
+    expect(pending(thirdId)).toEqual([firstId]);
+    publish(thirdId);
+    expect(pending(thirdId)).toEqual([firstId, lastId]);
+    expect(pending("missing")).toEqual([firstId, lastId]);
+    const first = store.listPreparedForPublication({ limit: 2 }).unwrap();
+    expect(first.map((row) => row.requestDeliveryId)).toEqual([firstId, secondId]);
+    const rest = store.listPreparedForPublication({ afterSequence: first[1]!.sequence }).unwrap();
+    expect(rest.map((row) => row.requestDeliveryId)).toEqual([thirdId, lastId]);
+    store.close();
+  });
+
   test("hands retained input blobs to transcript ownership when the request ends", async () => {
     const store = createStore();
     const transcripts = new TemporaryTranscriptStore();

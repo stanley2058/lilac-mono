@@ -244,11 +244,14 @@ export class RequestDeliveryCoordinator<
     record: PreparedRequestDelivery<TEnvelope>,
   ): ResultType<boolean, RequestDeliveryStoreError> {
     return this.#store
-      .listPreparedForPublication({ limit: 1_000, unpublishedOnly: true })
+      .listPreparedForPublication({
+        limit: 1_000,
+        unpublishedOnly: true,
+        beforeUnpublishedId: record.requestDeliveryId,
+      })
       .map((rows) => {
-        const own = rows.findIndex((row) => row.requestDeliveryId === record.requestDeliveryId);
         const session = this.#sessionKey(record);
-        return rows.slice(0, own === -1 ? undefined : own).some((row) =>
+        return rows.some((row) =>
           row.record.match({
             ok: (earlier) => this.#sessionKey(earlier) === session,
             err: () => false,
