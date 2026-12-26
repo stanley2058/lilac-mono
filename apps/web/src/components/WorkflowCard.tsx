@@ -25,6 +25,7 @@ import type {
   WorkflowCard as WorkflowCardData,
 } from "@stanley2058/lilac-client-protocol";
 import { formatDuration } from "../activity-presentation";
+import { ElapsedTime } from "./ElapsedTime";
 import { Markdown } from "./Markdown";
 import { attempt, IconButton } from "./ui";
 import { Button } from "./ui/button";
@@ -46,16 +47,6 @@ type WorkflowCardBody = "scroll" | "preview" | "full";
 
 const actionIcons: Record<string, LucideIcon> = { Pause, Resume: Play, Cancel: Square };
 
-function useNow(active: boolean) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [active]);
-  return now;
-}
-
 export function WorkflowCard({
   messageId,
   card,
@@ -76,9 +67,6 @@ export function WorkflowCard({
   selected?: boolean;
 }) {
   const linked = useContext(LinkedMessageContext) === messageId;
-  const ended = card.endedAt !== undefined;
-  const now = useNow(!ended);
-  const elapsed = (card.endedAt ?? now) - card.startedAt;
   const status = workflowStatuses[card.status];
   return (
     <section
@@ -106,7 +94,12 @@ export function WorkflowCard({
             </span>
             <span className="min-w-0 truncate">{status.label}</span>
             <span className="shrink-0 whitespace-nowrap text-muted-foreground tabular-nums">
-              · {formatDuration(elapsed)}
+              ·{" "}
+              {card.endedAt === undefined ? (
+                <ElapsedTime key={card.startedAt} since={card.startedAt} />
+              ) : (
+                formatDuration(card.endedAt - card.startedAt)
+              )}
             </span>
           </div>
         </div>
@@ -124,7 +117,7 @@ export function WorkflowCard({
       {card.progress.total > 0 ? (
         <Progress counts={card.progress} live={card.status === "running"} />
       ) : null}
-      <Notice card={card} now={now} body={body} />
+      <Notice card={card} body={body} />
       {card.phases.length > 1 ? (
         <Phases phases={card.phases} limit={body === "preview" ? PREVIEW_PHASES : undefined} />
       ) : null}
@@ -242,10 +235,20 @@ function Progress({ counts, live }: { counts: Counts; live: boolean }) {
   );
 }
 
-function relative(at: number, now: number): string {
+function ResumeTime({ at, live }: { at: number; live: boolean }) {
+  const [now, setNow] = useState(Date.now);
   const delta = at - now;
-  if (delta <= 0) return "now";
-  return `in ${formatDuration(delta)}`;
+  useEffect(() => {
+    if (!live || delta <= 0) return;
+    const step = delta < 3_600_000 ? 1000 : 60_000;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(delta, (delta % step) + 1));
+    return () => clearTimeout(timer);
+  }, [delta, live]);
+  return (
+    <span className="text-muted-foreground tabular-nums">
+      Resumes {delta <= 0 ? "now" : `in ${formatDuration(delta)}`}
+    </span>
+  );
 }
 
 function clock(at: number): string {
@@ -276,15 +279,7 @@ function Callout({
   );
 }
 
-function Notice({
-  card,
-  now,
-  body,
-}: {
-  card: WorkflowCardData;
-  now: number;
-  body: WorkflowCardBody;
-}) {
+function Notice({ card, body }: { card: WorkflowCardData; body: WorkflowCardBody }) {
   if (card.status === "needs-attention")
     return (
       <Callout icon={TriangleAlert} tone="text-warning">
@@ -316,9 +311,7 @@ function Notice({
       <Callout icon={Hourglass} tone="text-info">
         <span className="wrap-anywhere">{wait.prompt}</span>
         {wait.dueAt !== undefined ? (
-          <span className="text-muted-foreground tabular-nums">
-            Resumes {relative(wait.dueAt, now)}
-          </span>
+          <ResumeTime key={wait.dueAt} at={wait.dueAt} live={card.endedAt === undefined} />
         ) : null}
       </Callout>
     );

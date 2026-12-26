@@ -1,6 +1,6 @@
 import { ProviderIcon } from "./ProviderIcon";
 import { useImageFailure } from "../image-retry";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useState, type ReactNode } from "react";
 import {
   Bot,
   Brain,
@@ -18,6 +18,7 @@ import {
 import type { DisplayStreamTarget, SubagentSummary } from "@stanley2058/lilac-client-protocol";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { activityTextOptions } from "../queries";
+import { useEventCallback } from "../use-event-callback";
 import { useOptionalWorkspace } from "../workspace-context";
 import {
   activityCommand,
@@ -39,10 +40,16 @@ import {
 import { AgentAvatar } from "./AgentAvatar";
 import { Markdown } from "./Markdown";
 import { useMessageArrival } from "./message-arrivals";
-import { agentTabTarget, subagentProfileName, useSubagents } from "./subagent-context";
+import {
+  agentTabTarget,
+  subagentProfileName,
+  useSubagents,
+  type SubagentContextValue,
+} from "./subagent-context";
 import {
   activeNestedAgents,
   NestedAgentStack,
+  type NestedAgents,
   nestedAgentsLabel,
   subagentTitle,
 } from "./NestedAgents";
@@ -146,138 +153,161 @@ export function subagentActivity(
   };
 }
 
-function useKindOf() {
-  const { agents } = useSubagents();
-  return (part: ActivityPart): ActivityRowKind =>
-    subagentActivity(part, agents) ? "agent" : activityRowKind(part);
+function useAgentItem() {
+  const context = useSubagents();
+  const openAgent = useEventCallback(context.open);
+  return (part: ActivityPart) => {
+    const agent = subagentActivity(part, context.agents);
+    if (!agent) return undefined;
+    return (
+      <SubagentItem
+        key={part.id}
+        part={part}
+        agent={agent}
+        open={openAgent}
+        color={agent.id ? context.colors.get(agent.id) : undefined}
+        nested={activeNestedAgents(agent, context)}
+      />
+    );
+  };
 }
 
 /** Subagents always get their own rows so they can be opened. */
 export function Activity({ parts }: { parts: ActivityPart[] }) {
-  const kindOf = useKindOf();
+  const agentItem = useAgentItem();
   const arrivalRef = useMessageArrival(`activity:${parts[0]?.id}`);
   const requestActive = useContext(RequestActiveContext);
   const liveTail = useContext(LiveTailContext);
-  const isWork = (part: ActivityPart) => kindOf(part) !== "agent";
-  const agents = parts.filter((part) => !isWork(part));
-  const work = parts.filter(isWork);
+  const agents: ReactNode[] = [];
+  const work: ActivityPart[] = [];
+  for (const part of parts) {
+    const row = agentItem(part);
+    if (!row && activityRowKind(part) !== "agent") {
+      work.push(part);
+      continue;
+    }
+    agents.push(row ?? <WorkItem key={part.id} part={part} />);
+  }
   const live =
     requestActive === undefined
       ? parts.some((part) => part.data.state === "running")
       : requestActive && liveTail !== undefined && parts.at(-1)?.id === liveTail;
   // Work stays live even when a subagent row comes last; a turn whose subagents have all settled
   // still shows Thinking while the parent continues.
-  const thinking = live && !work.length && !agents.some((part) => part.data.state === "running");
-  const livePart = live ? liveActivityPart(parts, isWork) : undefined;
+  const thinking = live && !work.length && !parts.some((part) => part.data.state === "running");
+  const livePart = live ? liveActivityPart(work, parts.at(-1)) : undefined;
   return (
     <div ref={arrivalRef} className="activity-group w-full min-w-0">
-      {agents.map((part) => (
-        <ActivityItem key={part.id} part={part} />
-      ))}
-      {work.length ? (
-        <WorkGroup key="work" parts={work} kindOf={kindOf} live={live} livePart={livePart} />
-      ) : null}
+      {agents}
+      {work.length ? <WorkGroup key="work" parts={work} live={live} livePart={livePart} /> : null}
       {thinking ? <LiveThinkingRow /> : null}
     </div>
   );
 }
 
 // One component for the live and settled forms keeps the disclosure open when the run settles.
-function WorkGroup({
-  parts,
-  kindOf,
-  live,
-  livePart,
-}: {
-  parts: ActivityPart[];
-  kindOf: (part: ActivityPart) => ActivityRowKind;
-  live: boolean;
-  livePart: ActivityPart | undefined;
-}) {
-  const times = useContext(ActivityTimesContext);
-  const [open, setOpen] = useState(false);
-  // Row disclosure lives here so expanded rows stay open when the live row settles into a plain row.
-  const [openItems, setOpenItems] = useState<ReadonlySet<string>>(() => new Set());
-  const itemOpenChange = (id: string, next: boolean) =>
-    setOpenItems((current) => {
-      const updated = new Set(current);
-      if (next) updated.add(id);
-      else updated.delete(id);
-      return updated;
-    });
-  const visible = parts.filter(activityVisible);
-  const item = (part: ActivityPart) => (
-    <ActivityItem
-      key={part.id}
-      part={part}
-      open={openItems.has(part.id)}
-      onOpenChange={itemOpenChange}
-    />
-  );
-  if (live && !visible.length)
-    return (
-      <div className={rowClass} role="status" data-ui="thinking">
-        <LiveHeader part={livePart} kindOf={kindOf} />
-      </div>
+const WorkGroup = memo(
+  function WorkGroup({
+    parts,
+    live,
+    livePart,
+  }: {
+    parts: ActivityPart[];
+    live: boolean;
+    livePart: ActivityPart | undefined;
+  }) {
+    const times = useContext(ActivityTimesContext);
+    const [open, setOpen] = useState(false);
+    // Row disclosure lives here so expanded rows stay open when the live row settles into a plain row.
+    const [openItems, setOpenItems] = useState<ReadonlySet<string>>(() => new Set());
+    const itemOpenChange = (id: string, next: boolean) =>
+      setOpenItems((current) => {
+        const updated = new Set(current);
+        if (next) updated.add(id);
+        else updated.delete(id);
+        return updated;
+      });
+    const visible = parts.filter(activityVisible);
+    const item = (part: ActivityPart) => (
+      <WorkItem
+        key={part.id}
+        part={part}
+        open={openItems.has(part.id)}
+        onOpenChange={itemOpenChange}
+      />
     );
-  if (!live && !visible.length) return null;
-  if (!live && visible.length === 1) return item(visible[0]!);
-  return (
-    <Collapsible className="activity-work w-full min-w-0" open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger
-        render={
-          <button type="button" className={triggerClass} aria-live={live ? "polite" : undefined} />
-        }
-      >
-        {live ? (
-          <LiveHeader part={livePart} kindOf={kindOf} />
-        ) : (
-          <>
-            <RowIcon
-              kind={activityGroupKind(visible, kindOf)}
-              failed={visible.some((part) => part.data.state === "failed")}
+    if (live && !visible.length)
+      return (
+        <div className={rowClass} role="status" data-ui="thinking">
+          <LiveHeader part={livePart} />
+        </div>
+      );
+    if (!live && !visible.length) return null;
+    if (!live && visible.length === 1) return item(visible[0]!);
+    return (
+      <Collapsible className="activity-work w-full min-w-0" open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger
+          render={
+            <button
+              type="button"
+              className={triggerClass}
+              aria-live={live ? "polite" : undefined}
             />
-            <Label>{activityGroupSummary(visible, kindOf)}</Label>
-            <RowTime at={times.get(visible[0]!.id)} />
-          </>
-        )}
-        <Chevron open={open} />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="activity-members">{visible.map(item)}</CollapsibleContent>
-    </Collapsible>
-  );
-}
+          }
+        >
+          {live ? (
+            <LiveHeader part={livePart} />
+          ) : (
+            <>
+              <RowIcon
+                kind={activityGroupKind(visible)}
+                failed={visible.some((part) => part.data.state === "failed")}
+              />
+              <Label>{activityGroupSummary(visible)}</Label>
+              <RowTime at={times.get(visible[0]!.id)} />
+            </>
+          )}
+          <Chevron open={open} />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="activity-members">{visible.map(item)}</CollapsibleContent>
+      </Collapsible>
+    );
+  },
+  (before, after) =>
+    before.live === after.live &&
+    before.livePart === after.livePart &&
+    before.parts.length === after.parts.length &&
+    before.parts.every((part, index) => part === after.parts[index]),
+);
 
-function LiveHeader({
-  part,
-  kindOf,
-}: {
-  part: ActivityPart | undefined;
-  kindOf: (part: ActivityPart) => ActivityRowKind;
-}) {
+function LiveHeader({ part }: { part: ActivityPart | undefined }) {
   return (
     <>
-      <RowIcon kind={part ? kindOf(part) : "thinking"} />
+      <RowIcon kind={part ? activityRowKind(part) : "thinking"} />
       <Label live>{part ? liveActivityLabel(part) : "Thinking"}</Label>
     </>
   );
 }
 
-function SubagentItem({
+const SubagentItem = memo(function SubagentItem({
   part,
   agent,
+  open,
+  color,
+  nested,
 }: {
   part: ActivityPart;
   agent: NonNullable<ReturnType<typeof subagentActivity>>;
+  open: SubagentContextValue["open"];
+  color?: number;
+  nested?: NestedAgents;
 }) {
-  const { open, children, colors } = useSubagents();
   const requestActive = useContext(RequestActiveContext);
   const times = useContext(ActivityTimesContext);
   const arrivalRef = useMessageArrival(`activity-item:${part.id}`);
-  const nested = activeNestedAgents(agent, children);
   let status: ReactNode = subagentTitle(agent.title);
   if (agent.state === "failed") status = <span className="text-danger">{agent.title}</span>;
-  if (nested) status = nestedAgentsLabel(nested);
+  if (nested) status = nestedAgentsLabel(nested.agents);
   return (
     <div ref={arrivalRef}>
       <button
@@ -298,14 +328,14 @@ function SubagentItem({
             decorative
             profile={agent.profile}
             displayName={subagentProfileName(agent.profile)}
-            color={agent.id ? colors.get(agent.id) : undefined}
+            color={color}
             size="sm"
           />
         </span>
         <span className="max-w-[45%] shrink-0 truncate text-foreground">
           {agent.taskTitle ?? subagentProfileName(agent.profile)}
         </span>
-        {nested ? <NestedAgentStack nested={nested} colors={colors} /> : null}
+        {nested ? <NestedAgentStack {...nested} /> : null}
         <Label live={requestActive !== false && agent.state === "running"}>{status}</Label>
         {agent.model ? (
           <span
@@ -321,7 +351,7 @@ function SubagentItem({
       </button>
     </div>
   );
-}
+});
 
 function useActivityText(part: ActivityPart) {
   const source = useContext(ActivitySourceContext);
@@ -431,17 +461,18 @@ function ActivityFile({ path, mediaType }: { path: string; mediaType: string }) 
   );
 }
 
-export function ActivityItem({
-  part,
-  open: controlledOpen,
-  onOpenChange,
-}: {
+type ActivityItemProps = {
   part: ActivityPart;
   open?: boolean;
   onOpenChange?: (id: string, open: boolean) => void;
-}) {
-  const { agents } = useSubagents();
-  const agent = subagentActivity(part, agents);
+};
+
+export function ActivityItem(props: ActivityItemProps) {
+  const agentItem = useAgentItem();
+  return agentItem(props.part) ?? <WorkItem {...props} />;
+}
+
+function WorkItem({ part, open: controlledOpen, onOpenChange }: ActivityItemProps) {
   const requestActive = useContext(RequestActiveContext);
   const times = useContext(ActivityTimesContext);
   const arrivalRef = useMessageArrival(`activity-item:${part.id}`);
@@ -449,7 +480,6 @@ export function ActivityItem({
   const open = controlledOpen ?? localOpen;
   const setOpen = (next: boolean) =>
     onOpenChange ? onOpenChange(part.id, next) : setLocalOpen(next);
-  if (agent) return <SubagentItem part={part} agent={agent} />;
   const running = requestActive !== false && part.data.state === "running";
   const failed = part.data.state === "failed";
   const kind = activityRowKind(part);
@@ -488,14 +518,4 @@ export function LiveThinkingRow() {
       <Label live>Thinking</Label>
     </div>
   );
-}
-
-/** Ticks in its own component so the turn does not rerender every second. */
-export function ElapsedTime({ since }: { since: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return <>{formatDuration(Math.max(0, now - since))}</>;
 }

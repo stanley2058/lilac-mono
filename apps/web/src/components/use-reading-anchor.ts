@@ -105,16 +105,25 @@ function measureNewRows(virtual: TimelineVirtualizer) {
   }
 }
 
-export function rowsChangeCorrection(virtual: TimelineVirtualizer, anchor: ReadingAnchor): number {
-  if (virtual.isScrolling) measureNewRows(virtual);
-  // A turn measured since the last render has moved the rows below it, but only this updates them.
+export function anchorShift(
+  virtual: TimelineVirtualizer,
+  anchor: Pick<ReadingAnchor, "key" | "start"> | undefined,
+) {
+  if (!anchor) return;
+  // Row refs can change heights after render. Include the last resize before restoring the anchor.
   virtual.getTotalSize();
   const start = virtual.measurementsCache[indexOfKey(virtual, anchor.key)]?.start;
-  if (start === undefined) return 0;
+  if (start === undefined) return;
+  return Math.abs(start - anchor.start) <= 0.5 ? 0 : start - anchor.start;
+}
+
+export function rowsChangeCorrection(virtual: TimelineVirtualizer, anchor: ReadingAnchor): number {
+  if (virtual.isScrolling) measureNewRows(virtual);
+  const shift = anchorShift(virtual, anchor);
+  if (shift === undefined) return 0;
+  anchor.start += shift;
   // Loading the preceding DM can also reveal a timestamp inside the anchored row.
-  const by = start - anchor.start + (movedInsideRow(virtual, anchor) ?? 0);
-  anchor.start = start;
-  return by;
+  return shift + (movedInsideRow(virtual, anchor) ?? 0);
 }
 
 /** Updates the anchor to match. */
@@ -188,6 +197,7 @@ export function useReadingAnchor({
   const ready = useRef(isReady);
   ready.current = isReady;
   const [, rerender] = useReducer((count: number) => count + 1, 0);
+  const previous = useRef<readonly string[]>(undefined);
   const rowsChanging = useRef(false);
   const pendingCorrection = useRef(0);
   const clamped = useRef<ClampedShift>(undefined);
@@ -340,19 +350,32 @@ export function useReadingAnchor({
   // Keep the old range through layout. A shrink can clamp scrollTop near the bottom, or near
   // the top on iOS, before we can compensate for the part that moved the reading line.
   useInsertionEffect(() => {
+    // On reconnect the virtualizer writes its old offset from the top. Rebase it first
+    // so a hidden prepend keeps the native distance from the bottom until layout.
+    if (
+      viewport?.dataset.bottomOrigin &&
+      !virtual.scrollElement &&
+      mode === "read" &&
+      virtual.scrollOffset !== null
+    ) {
+      virtual.scrollOffset += totalSize - previousSize.current;
+    }
     const shrunk = committedSize.current - totalSize;
     committedSize.current = totalSize;
     if (shrunk > 0 && viewport && mode === "read") holdRoom(viewport, shrunk);
-  }, [totalSize, viewport, mode]);
+  }, [totalSize, viewport, mode, virtual]);
   useInsertionEffect(() => {
     rowsChanging.current = true;
   }, [ids]);
   useLayoutEffect(() => {
-    if (viewport?.dataset.bottomOrigin) syncFromBottom(viewport);
+    // A page can arrive while Design hides the viewport. Keep its shift pending until reveal.
+    if (!viewport) return;
+    if (viewport.dataset.bottomOrigin) syncFromBottom(viewport);
     else {
       if (rowsChanging.current) restoreAfterRowsChange();
-      if (viewport && virtual.getTotalSize() === totalSize) releaseRoom(viewport);
+      if (virtual.getTotalSize() === totalSize) releaseRoom(viewport);
     }
+    previous.current = ids;
     rowsChanging.current = false;
     capture();
   }, [
@@ -366,4 +389,16 @@ export function useReadingAnchor({
     syncFromBottom,
     capture,
   ]);
+
+  if (
+    !viewport ||
+    mode !== "read" ||
+    previous.current === ids ||
+    virtual.scrollOffset === null ||
+    !virtual.scrollRect
+  )
+    return;
+  const shift = anchorShift(virtual, anchor.current);
+  if (!shift) return;
+  return Math.max(0, Math.min(totalSize - virtual.scrollRect.height, virtual.scrollOffset + shift));
 }

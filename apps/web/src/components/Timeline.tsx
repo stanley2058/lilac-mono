@@ -1,4 +1,6 @@
 import "./message-presentation.css";
+import { useVirtualRows } from "./use-virtual-rows";
+import { SurfaceVisibilityContext } from "./ui/surface-visibility";
 import { SkeletonConversation } from "./ui/skeleton";
 import { latestReadableTurnId } from "../message-grouping";
 import {
@@ -73,7 +75,7 @@ import {
 import {
   type TimelineProps,
   TimelineContext,
-  RewindRestrictionContext,
+  RewindContext,
   useMessageServicesValue,
 } from "./timeline-context";
 import { Turn, messageArrivalIds } from "./TimelineTurn";
@@ -108,6 +110,10 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
   // TanStack Virtual returns a mutable virtualizer, which the compiler cannot memoize safely.
   "use no memo";
   const services = useMessageServicesValue(props);
+  const rewind = useMemo(
+    () => ({ restriction: props.rewindRestriction, disabled: props.rewindDisabled }),
+    [props.rewindRestriction, props.rewindDisabled],
+  );
   const store = props.client.thread(props.threadId);
   const storedIds = useSlotIds(store);
   const { start, showEarlier, showTarget } = useTimelineWindow(store, storedIds);
@@ -126,17 +132,20 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
   const subscribeTail = useCallback((listener: () => void) => store.subscribe(listener), [store]);
   const tailSnapshot = useCallback(() => store.at(store.size - 1)?.kind !== "deferred", [store]);
   const tailHydrated = useSyncExternalStore(subscribeTail, tailSnapshot, tailSnapshot);
+  const surfaceVisible = useContext(SurfaceVisibilityContext);
   const parent = useRef<HTMLDivElement>(null);
-  const [citationViewport, setCitationViewport] = useState<HTMLDivElement | null>(null);
+  const [viewportElement, setViewportElement] = useState<HTMLDivElement | null>(null);
+  const citationViewport = surfaceVisible ? viewportElement : null;
   const bindViewport = useCallback((element: HTMLDivElement | null) => {
     parent.current = element;
-    setCitationViewport(element);
+    setViewportElement(element);
   }, []);
   const citationIndexRef = useRef<number | undefined>(undefined);
   const headerRef = useRef<HTMLDivElement>(null);
   const footerRef = useRef<HTMLDivElement>(null);
   const [insets, setInsets] = useState({ top: 0, bottom: 0 });
   useLayoutEffect(() => {
+    if (!surfaceVisible) return;
     const measure = () => {
       const top = headerRef.current?.offsetHeight ?? 0;
       const bottom = footerRef.current?.offsetHeight ?? 0;
@@ -150,7 +159,7 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     if (footerRef.current) observer.observe(footerRef.current);
     return () => observer.disconnect();
     // A draft has no header, so the old insets would misplace the thread opened after it.
-  }, [props.threadId]);
+  }, [props.threadId, surfaceVisible]);
   const [awayFromEnd, setAwayFromEnd] = useState(false);
   const getItemKey = useCallback(
     (index: number) => {
@@ -171,7 +180,7 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     count: ids.length + 3,
     scrollPaddingStart: insets.top,
     scrollPaddingEnd: insets.bottom,
-    getScrollElement: () => parent.current,
+    getScrollElement: () => (surfaceVisible ? parent.current : null),
     estimateSize: (index) => {
       if (index === 0) return headerRef.current?.offsetHeight ?? 32;
       if (index === ids.length + 1) return 0;
@@ -224,7 +233,7 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     ids,
   });
   const switching = scroll.positioning;
-  useReadingAnchor({
+  const readingOffset = useReadingAnchor({
     virtual,
     viewport: citationViewport,
     headerInset: insets.top,
@@ -256,7 +265,7 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     client: props.client,
     viewport: parent,
     virtual,
-    ready: !switching && !!store.checkpoint,
+    ready: surfaceVisible && !switching && !!store.checkpoint,
     ids,
     onPosition: positionTarget,
   });
@@ -267,13 +276,13 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     viewport.addEventListener("copy", copy);
     return () => viewport.removeEventListener("copy", copy);
   }, []);
-  const measureTurn = useCallback(
-    (content: HTMLElement) => {
-      const row = content.closest<HTMLDivElement>(".virtual-row");
-      if (row) virtual.measureElement(row);
-    },
-    [virtual],
-  );
+  // Hidden rows measure zero. Feeding those heights back makes the virtualizer mount and
+  // hydrate earlier turns to fill a viewport the reader cannot see.
+  const measureRow = surfaceVisible ? virtual.measureElement : undefined;
+  const measureTurn = useEventCallback((content: HTMLElement) => {
+    const row = content.closest<HTMLDivElement>(".virtual-row");
+    if (row) measureRow?.(row);
+  });
   const timeline = useMemo(
     () => ({
       client: props.client,
@@ -287,16 +296,16 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
   const measureHeader = useCallback(
     (element: HTMLDivElement | null) => {
       headerRef.current = element;
-      virtual.measureElement(element);
+      measureRow?.(element);
     },
-    [virtual, props.threadId],
+    [measureRow, props.threadId],
   );
   const measureFooter = useCallback(
     (element: HTMLDivElement | null) => {
       footerRef.current = element;
-      virtual.measureElement(element);
+      measureRow?.(element);
     },
-    [virtual, getItemKey],
+    [measureRow, getItemKey],
   );
   const totalSize = virtual.getTotalSize();
   const headerSize = virtual.measurementsCache[0]?.size ?? 0;
@@ -309,9 +318,11 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
         distanceFromEnd(viewport) > 8,
     );
   }, [virtual, totalSize, insets]);
-  const rows = virtual.getVirtualItems().filter((row) => row.index > 0 && row.index <= ids.length);
+  const items = useVirtualRows(virtual, readingOffset);
+  const rows = items.filter((row) => row.index > 0 && row.index <= ids.length);
   const viewportHeight = virtual.scrollRect?.height ?? 0;
   const prefetch =
+    surfaceVisible &&
     scroll.mode === "follow" &&
     ids.length < TIMELINE_PAGE &&
     historyLoadTop(totalSize - viewportHeight, viewportHeight) <= 0;
@@ -322,11 +333,12 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     (slot) => void props.client.hydrate(props.threadId, slot.slotId),
   );
   useEffect(() => {
-    if (!start || scroll.mode !== "follow" || earlier?.kind === "deferred") return;
+    if (!surfaceVisible || !start || scroll.mode !== "follow" || earlier?.kind === "deferred")
+      return;
     if (totalSize <= viewportHeight) showEarlier();
-  }, [start, scroll.mode, totalSize, viewportHeight, earlier, showEarlier]);
+  }, [surfaceVisible, start, scroll.mode, totalSize, viewportHeight, earlier, showEarlier]);
   // The row stays mounted while empty so it measures zero instead of keeping its last height.
-  const trailingRow = virtual.getVirtualItems().find((row) => row.index === ids.length + 1);
+  const trailingRow = items.find((row) => row.index === ids.length + 1);
   const activatedArrivals = useRef<MessageArrivals>(undefined);
   useLayoutEffect(() => {
     if (activatedArrivals.current === arrivals || !tailHydrated || !store.checkpoint) return;
@@ -447,7 +459,7 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     <MessageArrivalsContext value={arrivals}>
       <TimelineContext value={timeline}>
         <MessageServicesContext value={services}>
-          <RewindRestrictionContext value={props.rewindRestriction}>
+          <RewindContext value={rewind}>
             <div className="relative flex min-h-0 flex-1 flex-col">
               <div
                 // On low-density screens Chrome repaints a transparent scroller to keep subpixel text,
@@ -512,7 +524,7 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
                       <div
                         key={row.key}
                         data-index={row.index}
-                        ref={virtual.measureElement}
+                        ref={measureRow}
                         className="virtual-row absolute top-0 left-0 w-full"
                         style={{ transform: `translateY(${row.start - headerSize}px)` }}
                       >
@@ -537,7 +549,7 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
                       <div
                         key={trailingRow.key}
                         data-index={trailingRow.index}
-                        ref={virtual.measureElement}
+                        ref={measureRow}
                         className="virtual-row absolute top-0 left-0 w-full"
                         style={{ transform: `translateY(${trailingRow.start - headerSize}px)` }}
                       >
@@ -558,22 +570,13 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
                       data-index={ids.length + 2}
                       className="chat-sticky-footer sticky bottom-0 z-3"
                     >
-                      <div className="timeline-action absolute bottom-full left-0 right-0 flex justify-center pb-2 pointer-events-none">
-                        <AssistantSelectionToolbar
-                          viewport={citationViewport}
-                          threadId={props.threadId}
-                        />
-                        {awayFromEnd && scroll.mode === "read" ? (
-                          <Button
-                            variant="secondary"
-                            className="[[data-ui=cite-selection]+&]:hidden"
-                            onClick={scroll.followEnd}
-                          >
-                            <ChevronDown />
-                            Scroll to end
-                          </Button>
-                        ) : null}
-                      </div>
+                      <TimelineActions
+                        viewport={citationViewport}
+                        threadId={props.threadId}
+                        onScrollToEnd={
+                          awayFromEnd && scroll.mode === "read" ? scroll.followEnd : undefined
+                        }
+                      />
                       {props.footer}
                     </div>
                   ) : null}
@@ -592,10 +595,36 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
                 />
               ) : null}
             </div>
-          </RewindRestrictionContext>
+          </RewindContext>
         </MessageServicesContext>
       </TimelineContext>
     </MessageArrivalsContext>
+  );
+});
+
+const TimelineActions = memo(function TimelineActions({
+  viewport,
+  threadId,
+  onScrollToEnd,
+}: {
+  viewport: HTMLElement | null;
+  threadId: string;
+  onScrollToEnd?: () => void;
+}) {
+  return (
+    <div className="timeline-action absolute bottom-full left-0 right-0 flex justify-center pb-2 pointer-events-none">
+      <AssistantSelectionToolbar viewport={viewport} threadId={threadId} />
+      {onScrollToEnd ? (
+        <Button
+          variant="secondary"
+          className="[[data-ui=cite-selection]+&]:hidden"
+          onClick={onScrollToEnd}
+        >
+          <ChevronDown />
+          Scroll to end
+        </Button>
+      ) : null}
+    </div>
   );
 });
 
@@ -680,14 +709,11 @@ const SlotRow = memo(function SlotRow(props: {
       previousSlotId === undefined ||
       (previousTime !== undefined &&
         (time - previousTime >= gapMs || startsNewDay(previousTime, time))));
-  // An idle DM without a current window means the server will open a new context on the next send.
   const nextContextStart =
     !props.fallback &&
     slot.state !== "pending" &&
     slot.state !== "running" &&
-    currentContext !== undefined &&
-    !currentContext.active &&
-    currentContext.firstTurnPosition === null;
+    currentContext !== undefined;
   return (
     <ContextMessage summarized={summarized}>
       {previousSlotId === undefined && !separated ? (

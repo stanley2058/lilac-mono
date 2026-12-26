@@ -21,6 +21,7 @@ import {
 import { SubagentContext, subagentContextValue } from "../src/components/subagent-context";
 import { MessageIdentityContext } from "../src/components/message-identity";
 import { Turn } from "../src/components/Timeline";
+import { RewindContext } from "../src/components/timeline-context";
 import { MessageServicesContext } from "../src/components/message-services";
 
 test("every demo frame is a valid native turn rendered by the production turn component", () => {
@@ -179,13 +180,14 @@ test("reaction sits between time and rewind, and rewind is disabled for an activ
         <MessageServicesContext
           value={{
             canEdit: true,
-            rewindDisabled,
             resourceUrl: () => "",
             onAction: () => {},
             onReaction: () => {},
           }}
         >
-          <Turn slot={slot} onRewind={() => {}} onLoadMore={() => {}} />
+          <RewindContext value={{ disabled: rewindDisabled }}>
+            <Turn slot={slot} onRewind={() => {}} onLoadMore={() => {}} />
+          </RewindContext>
         </MessageServicesContext>
       </MessageIdentityContext>,
     );

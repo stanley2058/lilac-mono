@@ -128,6 +128,7 @@ async function answerTest(
     readonly records?: Payload;
     readonly end: string;
     readonly durationMs?: number;
+    readonly toolFirst?: boolean;
     /** What the page has to show before the answer ends. */
     readonly part?: string;
     readonly during?: (tab: Tab, report: Report) => Promise<void>;
@@ -142,8 +143,12 @@ async function answerTest(
     thread,
     payloadBytes: text.length,
     expected: records?.text === text ? records : undefined,
-    modelCalls: 1,
-    script: () => ({ text, pace: durationMs ? { delta: 64, durationMs } : undefined }),
+    modelCalls: options.toolFirst ? 2 : 1,
+    script: (_request, model) => {
+      if (options.toolFirst && model.step === 0)
+        return { toolCalls: [{ name: "bash", args: { command: "true" } }] };
+      return { text, pace: durationMs ? { delta: 64, durationMs } : undefined };
+    },
     fault: async (_core, report) => {
       if (part) await checkGrowth(id, thread, tab, part, report);
       await during?.(tab, report);
@@ -158,10 +163,22 @@ async function answerTest(
 
 test("a long answer that streams", async () => {
   const records = payload("paragraphs", 220 * KIB);
+  const part = record(1_000);
   await answerTest("browser-stream", records.text, {
     ...whole(records),
     durationMs: 15_000,
-    part: record(1_000),
+    toolFirst: true,
+    part,
+    during: async ({ page }) => {
+      const response = page.locator(".agent-response");
+      const body = await response
+        .locator("[data-citation-text]", { hasText: part })
+        .evaluateHandle((node) => node);
+      await response
+        .locator('[data-ui="message-controls"]')
+        .waitFor({ state: "attached", timeout: 60_000 });
+      expect(await body.evaluate((node) => node.isConnected)).toBe(true);
+    },
   });
 });
 

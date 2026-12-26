@@ -74,13 +74,19 @@ describe("activity presentation", () => {
       state: ActivityPart["data"]["state"],
     ): ActivityPart => ({ type: "data-activity", id, data: { kind, label: "bash ls", state } });
     const live = (parts: ActivityPart[]) =>
-      liveActivityPart(parts, (candidate) => !candidate.id.startsWith("agent"))?.id;
+      liveActivityPart(
+        parts.filter((candidate) => !candidate.id.startsWith("agent")),
+        parts.at(-1),
+      )?.id;
     const done = part("done", "tool", "complete");
     expect(live([part("thought", "thinking", "complete"), done])).toBe("done");
     expect(live([part("running", "tool", "running"), done])).toBe("running");
     expect(live([done, part("next", "thinking", "running")])).toBe("next");
     expect(live([done, part("failed", "tool", "failed")])).toBeUndefined();
     expect(live([done, part("agent", "tool", "running")])).toBeUndefined();
+    expect(live([part("running", "tool", "running"), part("agent", "tool", "running")])).toBe(
+      "running",
+    );
     expect(live([part("agent", "tool", "complete"), done])).toBe("done");
     expect(live([])).toBeUndefined();
   });

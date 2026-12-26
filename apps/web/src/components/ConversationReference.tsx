@@ -134,7 +134,9 @@ export function ReferenceActions({
 }) {
   return (
     <ContextMenu>
-      <ContextMenuTrigger render={<span className="inline" />}>{children}</ContextMenuTrigger>
+      <ContextMenuTrigger render={<span className="inline min-w-0 max-w-full" />}>
+        {children}
+      </ContextMenuTrigger>
       <ContextMenuContent>
         <CopyReferenceItem target={target} />
         <ContextMenuItem render={<a href={referenceHref(target)} />}>
@@ -172,6 +174,8 @@ export function ConversationBadge({ target }: { target: ConversationReference })
           delay={300}
           render={
             <Button
+              nativeButton={false}
+              role="link"
               variant="reference"
               className="no-underline hover:no-underline inline-flex max-w-full h-auto gap-1 px-2 rounded-sm [font-weight:inherit]"
               render={<a href={referenceHref(target)} />}

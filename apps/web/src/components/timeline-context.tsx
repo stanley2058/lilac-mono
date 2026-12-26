@@ -5,10 +5,14 @@ import type { NativeClient } from "@stanley2058/lilac-client";
 import type { RewindRestriction } from "../rewind-policy";
 import { type OutlineSource } from "../timeline-outline";
 
-export const RewindRestrictionContext = createContext<RewindRestriction | undefined>(undefined);
+export const RewindContext = createContext<{
+  restriction?: RewindRestriction;
+  disabled?: boolean;
+}>({});
 
 export type TimelineProps = MessageServices & {
   rewindRestriction?: RewindRestriction;
+  rewindDisabled?: boolean;
   header?: ReactNode;
   footer?: ReactNode;
   trailing?: ReactNode;
@@ -34,7 +38,6 @@ export type TimelineServices = Pick<
 export const TimelineContext = createContext<TimelineServices | undefined>(undefined);
 export function useMessageServicesValue({
   canEdit,
-  rewindDisabled,
   resourceUrl,
   upload,
   onAction,
@@ -44,13 +47,12 @@ export function useMessageServicesValue({
   return useMemo(
     () => ({
       canEdit,
-      rewindDisabled,
       resourceUrl,
       upload,
       onAction,
       onReaction,
       questions,
     }),
-    [canEdit, rewindDisabled, resourceUrl, upload, onAction, onReaction, questions],
+    [canEdit, resourceUrl, upload, onAction, onReaction, questions],
   );
 }

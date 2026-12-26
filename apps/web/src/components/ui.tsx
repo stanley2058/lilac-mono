@@ -17,6 +17,7 @@ import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { X } from "lucide-react";
+import { useVirtualRows } from "./use-virtual-rows";
 import { createVirtualListMotion } from "./virtual-list-motion";
 import { useRovingRows } from "./roving-rows";
 import { Result } from "better-result";
@@ -169,6 +170,7 @@ export function VirtualList<T>({
     getItemKey,
     overscan: 5,
   });
+  const rows = useVirtualRows(virtual);
   const fillSpace =
     fillBeforeIndex !== undefined && fillBeforeIndex >= 0
       ? Math.max(
@@ -220,7 +222,7 @@ export function VirtualList<T>({
         className="virtual-canvas relative w-full"
         style={{ height: virtual.getTotalSize() + fillSpace }}
       >
-        {virtual.getVirtualItems().map((row) => (
+        {rows.map((row) => (
           <div
             key={row.key}
             ref={virtual.measureElement}

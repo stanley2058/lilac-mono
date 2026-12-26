@@ -6,13 +6,18 @@ import { AvatarGroup } from "./ui/avatar";
 
 const STACK_LIMIT = 3;
 
+export type NestedAgents = {
+  agents: readonly SubagentSummary[];
+  colors: SubagentRelations["colors"];
+};
+
 export function activeNestedAgents(
   agent: { id?: string; state: SubagentSummary["state"] },
-  children: SubagentRelations["children"],
-): readonly SubagentSummary[] | undefined {
+  { children, colors }: SubagentRelations,
+): NestedAgents | undefined {
   if (agent.state !== "running" || !agent.id) return undefined;
-  const nested = children.get(agent.id);
-  return nested?.some((child) => child.state === "running") ? nested : undefined;
+  const agents = children.get(agent.id);
+  return agents?.some((child) => child.state === "running") ? { agents, colors } : undefined;
 }
 
 export function nestedAgentsLabel(nested: readonly SubagentSummary[]): string {
@@ -31,13 +36,7 @@ export function subagentTitle(title: string): string {
   return profile ? `Delegating to ${subagentProfileName(profile)}` : title;
 }
 
-export function NestedAgentStack({
-  nested,
-  colors,
-}: {
-  nested: readonly SubagentSummary[];
-  colors: SubagentRelations["colors"];
-}) {
+export function NestedAgentStack({ agents: nested, colors }: NestedAgents) {
   const shown = [
     ...nested.filter((agent) => agent.state === "running"),
     ...nested.filter((agent) => agent.state !== "running"),

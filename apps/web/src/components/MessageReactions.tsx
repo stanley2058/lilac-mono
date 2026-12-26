@@ -72,6 +72,7 @@ export function AddReaction({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
+        nativeButton={!menu}
         render={
           menu ? (
             <ContextMenuItem closeOnClick={false} disabled={!canEdit || disabled} />

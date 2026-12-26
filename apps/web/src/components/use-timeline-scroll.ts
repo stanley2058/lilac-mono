@@ -182,10 +182,10 @@ export function openingOffset({
 }
 
 /**
- * The virtualizer still holds the last thread's offset. Rendering there mounts rows the opening
- * position discards, and can load older history nobody scrolled to.
+ * After a thread switch or a prepend at the bottom, the previous offset can mount rows that
+ * immediately disappear and request older history nobody scrolled to.
  */
-function primeOpeningOffset(
+function primeOffset(
   virtual: TimelineVirtualizer,
   input: Pick<SavedRow, "ids" | "saved" | "readingInset">,
 ): void {
@@ -227,9 +227,13 @@ export function useTimelineScroll({
   const positioning = positioned !== threadId;
   // A draft never becomes ready, so the thread shown before it must position again on return.
   if (positioned !== undefined && positioning) setPositioned(undefined);
-  if (positioning)
-    primeOpeningOffset(virtual, { ids, saved: savedPositions.get(store), readingInset });
   const [settledMode, setSettledMode] = useState<"follow" | "read">("follow");
+  if (positioning || settledMode === "follow")
+    primeOffset(virtual, {
+      ids,
+      saved: positioning ? savedPositions.get(store) : undefined,
+      readingInset,
+    });
   const modeRef = useRef<"follow" | "read">("follow");
   const pinnedTop = useRef(0);
   const dragging = useRef(false);

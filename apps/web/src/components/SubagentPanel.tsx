@@ -22,6 +22,7 @@ import type {
   SubagentSummary,
   DisplayStreamTarget,
 } from "@stanley2058/lilac-client-protocol";
+import { useEventCallback } from "../use-event-callback";
 import { useWorkspace } from "../workspace-context";
 import { isSavedThread, subagentsOptions, useNativeOnline } from "../queries";
 import {
@@ -38,6 +39,7 @@ import {
 import {
   activeNestedAgents,
   NestedAgentStack,
+  type NestedAgents,
   nestedAgentsLabel,
   subagentTitle,
 } from "./NestedAgents";
@@ -65,16 +67,18 @@ const ignoreTurnAction = () => {};
 
 export function NativeSubagentProvider({
   threadId,
-  running,
   foreground,
   children,
 }: {
   threadId: string;
-  running: boolean;
   foreground: boolean;
   children: ReactNode;
 }) {
-  const { client, panels } = useWorkspace();
+  const { client, panels, threadMetadata } = useWorkspace();
+  const running = useStore(
+    threadMetadata,
+    (state) => state.threads.get(threadId)?.displayStatus === "working",
+  );
   const online = useNativeOnline(client);
   const query = useInfiniteQuery({
     ...subagentsOptions(client, threadId),
@@ -140,27 +144,13 @@ export function NativeSubagentPanel({
   const parentMissing = !!target?.parentId && !items.some((agent) => agent.id === target.parentId);
   const unresolved = (!!targetId && !target) || parentMissing;
   const resolving = unresolved && (list.isPending || !!list.hasNextPage);
+  const nextPage =
+    unresolved && list.hasNextPage && !list.isFetching && !list.error
+      ? list.fetchNextPage
+      : undefined;
   useEffect(() => {
-    if (
-      open &&
-      foreground &&
-      online &&
-      unresolved &&
-      list.hasNextPage &&
-      !list.isFetching &&
-      !list.error
-    )
-      void list.fetchNextPage();
-  }, [
-    open,
-    foreground,
-    online,
-    unresolved,
-    list.hasNextPage,
-    list.isFetching,
-    list.error,
-    list.fetchNextPage,
-  ]);
+    if (open && foreground && online && nextPage) void nextPage();
+  }, [open, foreground, online, nextPage]);
   // The provider only sees the first page; this tab resolves aliases found on later pages.
   useEffect(() => {
     if (target && target.id !== targetId)
@@ -231,19 +221,12 @@ function streamAgentSummary(agent: SubagentSummary | undefined, turn: ReadyTurnS
   return { ...agent, state, title: titles[state] };
 }
 
-function promptingIdentity(
-  selected: SubagentSummary | undefined,
-  parent: SubagentSummary | undefined,
-  relations: SubagentRelations,
-): ActorIdentity | undefined {
-  if (parent)
-    return {
-      displayName: subagentProfileName(parent.profile),
-      agentProfile: parent.profile,
-      agentColor: relations.colors.get(parent.id),
-    };
-  if (selected?.parentId) return { displayName: "Parent agent", agentProfile: "full" };
-  return undefined;
+function agentIdentity(profile: string | undefined, color: number | undefined): ActorIdentity {
+  return {
+    displayName: profile ? subagentProfileName(profile) : "Agent",
+    agentProfile: profile,
+    agentColor: color,
+  };
 }
 
 export function SubagentPanelView({
@@ -274,24 +257,28 @@ export function SubagentPanelView({
   loadingMore?: boolean;
   onMore?: () => void;
 }) {
+  const select = useEventCallback(onSelect);
   const services = useMemo(() => ({ ...transcriptServices, resourceUrl }), [resourceUrl]);
   const identity = useContext(MessageIdentityContext);
   const relations = useMemo(() => subagentRelations(items), [items]);
   const listed = useMemo(() => latestAgents(items, relations.latest), [items, relations]);
-  const parent = selected?.parentId ? relations.latest.get(selected.parentId) : undefined;
-  const transcriptIdentity = useMemo(
-    () => ({
+  const parentId = selected?.parentId;
+  const parent = parentId ? relations.latest.get(parentId) : undefined;
+  const parentProfile = parent?.profile;
+  const profile = selected?.profile;
+  const parentColor = parent ? relations.colors.get(parent.id) : undefined;
+  const color = selected ? relations.colors.get(selected.id) : undefined;
+  const transcriptIdentity = useMemo(() => {
+    const fallback = parentId
+      ? { displayName: "Parent agent", agentProfile: "full" }
+      : identity.agent;
+    return {
       ...identity,
       viewerId: undefined,
-      promptingAgent: promptingIdentity(selected, parent, relations) ?? identity.agent,
-      agent: {
-        displayName: selected ? subagentProfileName(selected.profile) : "Agent",
-        agentProfile: selected?.profile,
-        agentColor: selected ? relations.colors.get(selected.id) : undefined,
-      },
-    }),
-    [identity, parent, relations, selected?.id, selected?.parentId, selected?.profile],
-  );
+      promptingAgent: parentProfile ? agentIdentity(parentProfile, parentColor) : fallback,
+      agent: agentIdentity(profile, color),
+    };
+  }, [identity, parentProfile, parentColor, parentId, profile, color]);
   const turn = useMemo<ReadyTurnSlot | undefined>(() => {
     if (!selected || stream) return undefined;
     // The transcript splits long prompts into consecutive user messages.
@@ -343,7 +330,7 @@ export function SubagentPanelView({
           {selected ? (
             <span className="subagent-status flex flex-1 gap-1.5 items-center min-w-0 text-muted-foreground text-xs">
               <AgentStatus agent={selected} />
-              <StatusTitle agent={selected} relations={relations} />
+              <StatusTitle agent={selected} nested={activeNestedAgents(selected, relations)} />
             </span>
           ) : null}
         </header>
@@ -400,42 +387,13 @@ export function SubagentPanelView({
             </div>
           ) : null}
           {listed.map((agent) => (
-            <Button
+            <AgentCard
               key={agent.id}
-              variant="ghost"
-              className="subagent-card flex items-start justify-start w-full h-auto p-3 text-left gap-3"
-              onClick={() => onSelect(agent)}
-            >
-              <AgentAvatar
-                decorative
-                profile={agent.profile}
-                displayName={subagentProfileName(agent.profile)}
-                color={relations.colors.get(agent.id)}
-                size="sm"
-              />
-              <span className="min-w-0 flex-1">
-                <strong className="block truncate">
-                  {agent.taskTitle ?? subagentProfileName(agent.profile)}
-                </strong>
-                <span className="subagent-name overflow-hidden text-ellipsis whitespace-nowrap">
-                  {agent.model ? (
-                    <span
-                      className="flex items-center gap-1"
-                      title={`${agent.model} · ${agent.profile}`}
-                    >
-                      <ProviderIcon provider={agent.model.split("/")[0] ?? ""} />
-                      {agent.model.split("/").slice(1).join("/")} · {agent.profile}
-                    </span>
-                  ) : (
-                    agent.name
-                  )}
-                </span>
-                <span className="subagent-status flex gap-2 items-center min-w-0 text-muted-foreground text-sm">
-                  <AgentStatus agent={agent} />
-                  <StatusTitle agent={agent} relations={relations} />
-                </span>
-              </span>
-            </Button>
+              agent={agent}
+              color={relations.colors.get(agent.id)}
+              nested={activeNestedAgents(agent, relations)}
+              onSelect={select}
+            />
           ))}
           {more}
         </div>
@@ -443,6 +401,54 @@ export function SubagentPanelView({
     </aside>
   );
 }
+
+type AgentRowProps = {
+  agent: SubagentSummary;
+  color: number | undefined;
+  onSelect: (agent: SubagentSummary) => void;
+};
+
+const AgentCard = memo(function AgentCard({
+  agent,
+  color,
+  nested,
+  onSelect,
+}: AgentRowProps & { nested?: NestedAgents }) {
+  return (
+    <Button
+      variant="ghost"
+      className="subagent-card flex items-start justify-start w-full h-auto p-3 text-left gap-3"
+      onClick={() => onSelect(agent)}
+    >
+      <AgentAvatar
+        decorative
+        profile={agent.profile}
+        displayName={subagentProfileName(agent.profile)}
+        color={color}
+        size="sm"
+      />
+      <span className="min-w-0 flex-1">
+        <strong className="block truncate">
+          {agent.taskTitle ?? subagentProfileName(agent.profile)}
+        </strong>
+        <span className="subagent-name overflow-hidden text-ellipsis whitespace-nowrap">
+          {agent.model ? (
+            <span className="flex items-center gap-1" title={`${agent.model} · ${agent.profile}`}>
+              <ProviderIcon provider={agent.model.split("/")[0] ?? ""} />
+              {agent.model.split("/").slice(1).join("/")} · {agent.profile}
+            </span>
+          ) : (
+            agent.name
+          )}
+        </span>
+        <span className="subagent-status flex gap-2 items-center min-w-0 text-muted-foreground text-sm">
+          <AgentStatus agent={agent} />
+          <StatusTitle agent={agent} nested={nested} />
+        </span>
+      </span>
+    </Button>
+  );
+});
 
 type AgentStream = {
   client: Pick<NativeClient, "hydrateStream" | "loadStreamTurnPage" | "subscribe">;
@@ -544,6 +550,7 @@ export function AgentSidebarView({
   activeId?: string;
   onSelect: (agent: SubagentSummary) => void;
 }) {
+  const select = useEventCallback(onSelect);
   const relations = subagentRelations(items);
   const rows = useMemo(() => agentTree(items, relations), [items, relations]);
   return (
@@ -551,39 +558,54 @@ export function AgentSidebarView({
       className="agent-sidebar flex flex-col gap-0.5 w-full min-h-0 overflow-y-auto p-2"
       aria-label="Agents"
     >
-      {rows.map(({ agent, depth }) => {
-        const active = agent.id === activeId || agent.activityId === activeId;
-        const title = agent.taskTitle ?? subagentProfileName(agent.profile);
-        return (
-          <Button
-            key={agent.id}
-            variant="ghost"
-            data-selected={active || undefined}
-            aria-current={active ? "page" : undefined}
-            title={title}
-            className="h-8 w-full min-w-0 justify-start gap-2 pr-2 text-left text-sm font-normal data-[selected]:bg-selection data-[selected]:text-selection-foreground"
-            style={{ paddingInlineStart: `calc(var(--ui-space-unit) * ${2 + depth * 4})` }}
-            onClick={() => onSelect(agent)}
-          >
-            <span aria-hidden="true" className="flex shrink-0 [&>[data-slot=avatar]]:size-5">
-              <AgentAvatar
-                decorative
-                profile={agent.profile}
-                displayName={subagentProfileName(agent.profile)}
-                color={relations.colors.get(agent.id)}
-                size="sm"
-              />
-            </span>
-            <span className="min-w-0 flex-1 truncate">{title}</span>
-            <span className="flex shrink-0 text-muted-foreground [&_svg]:size-3.5">
-              <AgentStatus agent={agent} />
-            </span>
-          </Button>
-        );
-      })}
+      {rows.map(({ agent, depth }) => (
+        <AgentSidebarRow
+          key={agent.id}
+          agent={agent}
+          depth={depth}
+          active={agent.id === activeId || agent.activityId === activeId}
+          color={relations.colors.get(agent.id)}
+          onSelect={select}
+        />
+      ))}
     </nav>
   );
 }
+
+const AgentSidebarRow = memo(function AgentSidebarRow({
+  agent,
+  color,
+  depth,
+  active,
+  onSelect,
+}: AgentRowProps & { depth: number; active: boolean }) {
+  const title = agent.taskTitle ?? subagentProfileName(agent.profile);
+  return (
+    <Button
+      variant="ghost"
+      data-selected={active || undefined}
+      aria-current={active ? "page" : undefined}
+      title={title}
+      className="h-8 w-full min-w-0 justify-start gap-2 pr-2 text-left text-sm font-normal data-[selected]:bg-selection data-[selected]:text-selection-foreground"
+      style={{ paddingInlineStart: `calc(var(--ui-space-unit) * ${2 + depth * 4})` }}
+      onClick={() => onSelect(agent)}
+    >
+      <span aria-hidden="true" className="flex shrink-0 [&>[data-slot=avatar]]:size-5">
+        <AgentAvatar
+          decorative
+          profile={agent.profile}
+          displayName={subagentProfileName(agent.profile)}
+          color={color}
+          size="sm"
+        />
+      </span>
+      <span className="min-w-0 flex-1 truncate">{title}</span>
+      <span className="flex shrink-0 text-muted-foreground [&_svg]:size-3.5">
+        <AgentStatus agent={agent} />
+      </span>
+    </Button>
+  );
+});
 
 export function NativeAgentSidebar({ threadId, activeId }: { threadId: string; activeId: string }) {
   const { panels } = useWorkspace();
@@ -615,19 +637,12 @@ export function AgentTabIcon({ agentId, profile }: { agentId: string; profile: s
   );
 }
 
-function StatusTitle({
-  agent,
-  relations,
-}: {
-  agent: SubagentSummary;
-  relations: SubagentRelations;
-}) {
-  const nested = activeNestedAgents(agent, relations.children);
+function StatusTitle({ agent, nested }: { agent: SubagentSummary; nested?: NestedAgents }) {
   if (nested)
     return (
       <>
-        <NestedAgentStack nested={nested} colors={relations.colors} />
-        <WorkingText>{nestedAgentsLabel(nested)}</WorkingText>
+        <NestedAgentStack {...nested} />
+        <WorkingText>{nestedAgentsLabel(nested.agents)}</WorkingText>
       </>
     );
   if (agent.state === "running") return <WorkingText>{subagentTitle(agent.title)}</WorkingText>;

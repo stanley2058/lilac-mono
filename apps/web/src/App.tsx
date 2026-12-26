@@ -1159,7 +1159,6 @@ function Workspace(props: AppProps) {
           <FileViewerProvider threadId={selectedId}>
             <NativeSubagentProvider
               threadId={selectedId ?? ""}
-              running={selected?.displayStatus === "working"}
               foreground={active && !external && !workflowsView && !reference}
             >
               <Tooltip.Provider delay={350}>
