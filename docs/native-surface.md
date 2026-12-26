@@ -544,6 +544,8 @@ production components with synthetic examples. It requires no login and reads no
 configuration. Back to chat returns to the open conversation and its draft.
 
 Each section has a link, such as `/design-system#composer`. Only the selected section mounts.
+In production the gallery loads the other section modules in the background when the browser
+is idle. Once loaded, they stay available in the open page if the connection drops.
 Switching sections resets local demo state and scroll position. The preview theme stays selected
 until you leave the gallery. Question cards use the ordinary composer for answers and attachments.
 The TUI has no question controls.

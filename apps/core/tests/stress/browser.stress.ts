@@ -738,7 +738,7 @@ test("returning from Design keeps the reading line through a reflow and a rewind
   await back();
 });
 
-test("opening Foundations leaves heavier gallery sections on demand", async () => {
+test("opening Foundations defers gallery modules until selection or idle for offline use", async () => {
   const thread = await lane.session.createThread("browser-gallery-load");
   const tab = await browser.open(lane, thread);
   await using cleanup = new AsyncDisposableStack();
@@ -748,6 +748,16 @@ test("opening Foundations leaves heavier gallery sections on demand", async () =
   const demos = ["ComposerSection", "Attachments", "ConfigFormDemo", "RichContent"].map(asset);
   const requested = new Set<string>();
   const { page } = tab;
+  await page.addInitScript(() => {
+    window.requestIdleCallback = (callback) => {
+      window.addEventListener(
+        "gallery-idle",
+        () => callback({ didTimeout: false, timeRemaining: () => 40 }),
+        { once: true },
+      );
+      return 1;
+    };
+  });
   page.on("request", (request) => requested.add(new URL(request.url()).pathname));
   await tab.open(`${lane.core.layout.nativeUrl}/design-system`);
   await page.getByRole("main", { name: "Foundations" }).locator("#foundations").waitFor();
@@ -755,6 +765,14 @@ test("opening Foundations leaves heavier gallery sections on demand", async () =
   await page.getByRole("link", { name: "Composer", exact: true }).click();
   await page.getByRole("main", { name: "Composer" }).locator("#composer").waitFor();
   expect(demos.filter((path) => requested.has(path))).toEqual([asset("ComposerSection")]);
+  const controls = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === asset("Controls"),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("gallery-idle")));
+  await (await controls).finished();
+  await page.context().setOffline(true);
+  await page.getByRole("link", { name: "Controls", exact: true }).click();
+  await page.locator("#controls").waitFor();
 });
 
 test("a missing gallery section keeps navigation and the live chat mounted", async () => {
@@ -765,6 +783,9 @@ test("a missing gallery section keeps navigation and the live chat mounted", asy
   const { page } = tab;
   const editor = page.locator('[aria-label="Message"][contenteditable="true"]');
   await tab.compose("pending message");
+  await page.evaluate(() => {
+    window.requestIdleCallback = () => 0;
+  });
   const original = await editor.evaluateHandle((node) => node);
   const open = async () => {
     await page.getByRole("button", { name: "Settings", exact: true }).click({ button: "right" });

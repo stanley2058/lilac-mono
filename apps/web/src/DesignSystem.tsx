@@ -60,8 +60,27 @@ import { referenceOptions, referencePreviewOptions } from "./reference-pages";
 import { setThemeMode } from "./theme/theme";
 import { useNarrowWorkspace } from "./workspace-breakpoint";
 
-function lazyDemo<K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) {
+const sectionLoaders = new Set<() => Promise<unknown>>();
+
+function lazyDemo<K extends string, P extends object>(
+  load: () => Promise<Record<K, ComponentType<P>>>,
+  name: K,
+) {
+  sectionLoaders.add(load);
   return lazy(async () => ({ default: (await load())[name] }));
+}
+
+function prepareOfflineSections() {
+  if (import.meta.env.MODE !== "production") return;
+  const preload = () => {
+    if (navigator.onLine) void Promise.allSettled(Array.from(sectionLoaders, (load) => load()));
+  };
+  if (typeof window.requestIdleCallback === "function") {
+    const id = window.requestIdleCallback(preload);
+    return () => window.cancelIdleCallback(id);
+  }
+  const id = window.setTimeout(preload, 0);
+  return () => window.clearTimeout(id);
 }
 
 const loadSettings = () => import("./design-system/SettingsDemos");
@@ -78,10 +97,9 @@ const Controls = lazyDemo(() => import("./design-system/Controls"), "Controls");
 const Overlays = lazyDemo(() => import("./design-system/Overlays"), "Overlays");
 const Layout = lazyDemo(loadLayout, "Layout");
 const Computer = lazyDemo(loadLayout, "ComputerDemo");
-const AppearanceSettings = lazy(() =>
-  import("./components/AppearanceSettings").then(({ AppearanceSettings }) => ({
-    default: AppearanceSettings,
-  })),
+const AppearanceSettings = lazyDemo(
+  () => import("./components/AppearanceSettings"),
+  "AppearanceSettings",
 );
 const Notifications = lazyDemo(loadSettings, "NotificationSettingsDemo");
 const Keybindings = lazyDemo(loadSettings, "KeybindingsDemo");
@@ -357,6 +375,7 @@ export default function DesignSystem() {
   const hash = useLocation({ select: (location) => location.hash });
   const section = sections.find(([id]) => id === hash) ?? groups.Basics[0];
   const [queries] = useState(createDemoQueries);
+  useEffect(prepareOfflineSections, []);
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? "system");
   useEffect(() => {
     const previous = document.documentElement.dataset.theme;
