@@ -73,18 +73,36 @@ export function outliving(script: string, ...args: string[]) {
   };
 }
 
+// Every bridge teardown changes host interfaces and can interrupt unrelated Chromium requests.
+// Docker Desktop and rootless Docker have a different loopback interface from the test process.
+export function redisContainerArgs(platform: NodeJS.Platform, engine: string, port: number) {
+  const host = platform === "linux" && !/Docker Desktop|name=rootless/iu.test(engine);
+  const network = host ? ["--network", "host"] : ["--publish", `127.0.0.1:${port}:6379`];
+  const listen = host ? ["--bind", "127.0.0.1", "--port", String(port)] : [];
+  return [...network, "redis:7-alpine", "redis-server", ...listen];
+}
+
 // Docker prints the ID of a container also when it cannot start it. The shell ignores SIGPIPE, which
 // would end it before the removal when its test is gone by the time the container has started.
 const CONTAINER = `trap '' PIPE
-docker run --detach --name "$1" --publish "127.0.0.1:$2:6379" redis:7-alpine \
-  redis-server --appendonly yes --appendfsync always --save "" >&2 && echo started && cat
-docker rm --force --volumes "$1" >&2`;
+name=$1
+shift
+docker run --detach --name "$name" "$@" --appendonly yes --appendfsync always --save "" >&2 && echo started && cat
+docker rm --force --volumes "$name" >&2`;
 
 export async function createIsolatedRedis() {
   const name = `lilac-redis-test-${crypto.randomUUID()}`;
   const port = await unusedPort();
   const url = `redis://127.0.0.1:${port}`;
-  const container = outliving(CONTAINER, name, String(port));
+  const engine =
+    process.platform === "linux"
+      ? await docker("info", "--format", "{{.OperatingSystem}} {{json .SecurityOptions}}")
+      : "";
+  const container = outliving(
+    CONTAINER,
+    name,
+    ...redisContainerArgs(process.platform, engine, port),
+  );
   const close = () => withinRedisDeadline(container.end(), "docker rm", 30_000);
   try {
     const started = await withinRedisDeadline(

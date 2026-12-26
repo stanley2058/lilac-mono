@@ -246,7 +246,11 @@ bun run test:resilience
 ```
 
 This command requires a running Docker daemon and the `redis:7-alpine` image. It creates disposable
-Redis containers with AOF persistence and loopback-only ports. It never stops the Redis instance at
+Redis containers with AOF persistence and loopback-only ports. On native Linux Docker, the containers
+share the host network and Redis binds to a free port on `127.0.0.1`. This avoids creating and removing
+virtual network interfaces that can interrupt Chromium. Docker Desktop, rootless Docker and other
+platforms keep loopback port publishing. The same helper serves end-to-end and stress tests.
+It never stops the Redis instance at
 `REDIS_URL`. The tests cut real TCP connections, restart Redis with retained data, and boot Core in
 child processes with temporary configuration and a local model endpoint. The `.case.ts` suffix keeps
 these cases out of default workspace discovery; the explicit command runs them without skipping when
