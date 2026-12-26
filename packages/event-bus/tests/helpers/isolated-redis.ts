@@ -81,8 +81,12 @@ export function outliving(script: string, ...args: string[]) {
 
 // Every bridge teardown changes host interfaces and can interrupt unrelated Chromium requests.
 // Docker Desktop and rootless Docker have a different loopback interface from the test process.
+function usesHostNetwork(platform: NodeJS.Platform, engine: string) {
+  return platform === "linux" && !/Docker Desktop|name=rootless/iu.test(engine);
+}
+
 export function redisContainerArgs(platform: NodeJS.Platform, engine: string, port: number) {
-  const host = platform === "linux" && !/Docker Desktop|name=rootless/iu.test(engine);
+  const host = usesHostNetwork(platform, engine);
   const network = host ? ["--network", "host"] : ["--publish", `127.0.0.1:${port}:6379`];
   const listen = host ? ["--bind", "127.0.0.1", "--port", String(port)] : [];
   return [...network, "redis:7-alpine", "redis-server", ...listen];
@@ -127,6 +131,7 @@ export async function createIsolatedRedis() {
     throw error;
   }
   return {
+    hostNetwork: usesHostNetwork(process.platform, engine),
     get url() {
       return url;
     },

@@ -76,7 +76,10 @@ describe("real Redis connection loss and server restart", () => {
     const other = await isolatedRedis();
     await server.stop();
     await faultProxy(other.url, Number(new URL(server.url).port));
-    await expect(server.start()).rejects.toThrow();
+    // With port publishing Docker can reject the bind before readiness runs.
+    await expect(server.start()).rejects.toThrow(
+      server.hostNetwork ? "Unexpected Redis on the test port" : undefined,
+    );
   });
 
   it("recovers publication when Redis committed but the TCP reply was lost", async () => {
