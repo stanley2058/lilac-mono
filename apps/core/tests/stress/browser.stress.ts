@@ -662,6 +662,82 @@ test("a history page arriving in Design preserves the iPhone reading position", 
   expect(Math.abs(top - anchor.top)).toBeLessThanOrEqual(1);
 });
 
+test("returning from Design keeps the reading line through a reflow and a rewind", async () => {
+  const thread = await lane.session.createThread("browser-hidden-rewind");
+  const tag = lane.core.model.script("reading", () => ({
+    text: "First paragraph.\n\nReading here.\n\n" + "Last paragraph.\n\n".repeat(4),
+  }));
+  for (let i = 0; i < 8; i++) await lane.ask(thread, `${tag} Question ${i}`, 30_000);
+  const tab = await browser.open(lane, thread);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => tab.close());
+  const other = await browser.open(lane, thread);
+  cleanup.defer(() => other.close());
+  const { page } = tab;
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "iPhone" });
+  });
+  await page.reload();
+  const viewport = page.locator("[data-timeline-viewport][data-bottom-origin]");
+  await viewport.getByText("Reading here.", { exact: true }).last().waitFor();
+  await viewport.evaluate((element) => {
+    element.dispatchEvent(new WheelEvent("wheel", { deltaY: -700, bubbles: true }));
+    element.scrollTop = element.clientHeight - element.scrollHeight;
+  });
+  const paragraph = viewport
+    .locator("[data-turn-id]")
+    .nth(1)
+    .getByText("Reading here.", { exact: true });
+  await paragraph.evaluate((node) => {
+    const element = node.closest("[data-timeline-viewport]")!;
+    const line = element.querySelector(".chat-sticky-header")!.getBoundingClientRect().bottom;
+    element.scrollTop += node.getBoundingClientRect().top + 5 - line;
+  });
+  await page.getByRole("button", { name: "Scroll to end" }).waitFor();
+  const top = () => paragraph.evaluate((node) => node.getBoundingClientRect().top);
+  const before = await top();
+  const openDesign = async () => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Design", exact: true }).click();
+    await page.locator("#foundations").waitFor();
+  };
+  const back = async () => {
+    await page.getByRole("link", { name: "Back to chat" }).click();
+    await viewport.waitFor();
+    expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+  };
+  await openDesign();
+  // Move the paragraph without changing the row's total height or its ID.
+  await paragraph.evaluate((node) => {
+    if (!(node instanceof HTMLElement)) throw new Error("Missing paragraph");
+    node.style.position = "relative";
+    node.style.top = "20px";
+  });
+  await back();
+  await openDesign();
+  await viewport
+    .locator("[data-turn-id]")
+    .first()
+    .evaluate((node) => {
+      node.closest<HTMLElement>("[data-index]")!.style.paddingBottom = "80px";
+    });
+  await back();
+  const height = await viewport
+    .locator("[data-timeline-canvas]")
+    .evaluate((node) => (node as HTMLElement).style.height);
+  await openDesign();
+  await other.page
+    .locator('[aria-label="Rewind to this turn"]')
+    .nth(-3)
+    .evaluate((node) => (node as HTMLElement).click());
+  await other.page.getByRole("button", { name: "Rewind", exact: true }).click();
+  await page.waitForFunction(
+    (old) => document.querySelector<HTMLElement>("[data-timeline-canvas]")?.style.height !== old,
+    height,
+  );
+  await back();
+});
+
 test("opening Foundations leaves heavier gallery sections on demand", async () => {
   const thread = await lane.session.createThread("browser-gallery-load");
   const tab = await browser.open(lane, thread);

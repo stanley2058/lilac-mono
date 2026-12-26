@@ -242,7 +242,8 @@ export function useReadingAnchor({
     };
   });
 
-  useLayoutEffect(() => {
+  // Refs measure rows before layout, including the first rows after reconnect.
+  useInsertionEffect(() => {
     virtual.shouldAdjustScrollPositionOnItemSizeChange = (changed, delta, instance) => {
       const current = currentMode();
       // Following keeps the bottom still; the timeline pins it again after the render.
@@ -350,23 +351,18 @@ export function useReadingAnchor({
   // Keep the old range through layout. A shrink can clamp scrollTop near the bottom, or near
   // the top on iOS, before we can compensate for the part that moved the reading line.
   useInsertionEffect(() => {
-    // On reconnect the virtualizer writes its old offset from the top. Rebase it first
-    // so a hidden prepend keeps the native distance from the bottom until layout.
-    if (
-      viewport?.dataset.bottomOrigin &&
-      !virtual.scrollElement &&
-      mode === "read" &&
-      virtual.scrollOffset !== null
-    ) {
-      virtual.scrollOffset += totalSize - previousSize.current;
-    }
+    if (!viewport) return;
+    // TanStack restores the top offset on reconnect. Its write already includes
+    // hidden growth, and holdRoom keeps a shrink out of the range until layout.
+    if (viewport.dataset.bottomOrigin && !virtual.scrollElement)
+      previousSize.current = Math.max(previousSize.current, totalSize);
     const shrunk = committedSize.current - totalSize;
     committedSize.current = totalSize;
-    if (shrunk > 0 && viewport && mode === "read") holdRoom(viewport, shrunk);
+    if (shrunk > 0 && mode === "read") holdRoom(viewport, shrunk);
   }, [totalSize, viewport, mode, virtual]);
   useInsertionEffect(() => {
     rowsChanging.current = true;
-  }, [ids]);
+  }, [ids, viewport]);
   useLayoutEffect(() => {
     // A page can arrive while Design hides the viewport. Keep its shift pending until reveal.
     if (!viewport) return;
