@@ -1,14 +1,5 @@
 import "./design-system.css";
-import {
-  lazy,
-  Suspense,
-  useDeferredValue,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ComponentType,
-} from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -59,54 +50,26 @@ import { createDemoQueryClient, Section } from "./design-system/shared";
 import { referenceOptions, referencePreviewOptions } from "./reference-pages";
 import { setThemeMode } from "./theme/theme";
 import { useNarrowWorkspace } from "./workspace-breakpoint";
-
-const sectionLoaders = new Set<() => Promise<unknown>>();
-
-function lazyDemo<K extends string, P extends object>(
-  load: () => Promise<Record<K, ComponentType<P>>>,
-  name: K,
-) {
-  sectionLoaders.add(load);
-  return lazy(async () => ({ default: (await load())[name] }));
-}
-
-function prepareOfflineSections() {
-  if (import.meta.env.MODE !== "production") return;
-  const preload = () => {
-    if (navigator.onLine) void Promise.allSettled(Array.from(sectionLoaders, (load) => load()));
-  };
-  if (typeof window.requestIdleCallback === "function") {
-    const id = window.requestIdleCallback(preload);
-    return () => window.cancelIdleCallback(id);
-  }
-  const id = window.setTimeout(preload, 0);
-  return () => window.clearTimeout(id);
-}
-
-const loadSettings = () => import("./design-system/SettingsDemos");
-const loadLayout = () => import("./design-system/Layout");
-const Threads = lazyDemo(() => import("./design-system/Threads"), "Threads");
-const Messages = lazyDemo(() => import("./design-system/Messages"), "Messages");
-const AgentWork = lazyDemo(() => import("./components/AgentWorkDemo"), "AgentWorkDemo");
-const Composer = lazyDemo(() => import("./design-system/ComposerSection"), "ComposerSpecimen");
-const Citations = lazyDemo(() => import("./components/CitationDemo"), "CitationDemo");
-const Reconnection = lazyDemo(() => import("./components/ReconnectionDemo"), "ReconnectionDemo");
-const Attachments = lazyDemo(() => import("./design-system/Attachments"), "Attachments");
-const RichContent = lazyDemo(() => import("./design-system/RichContent"), "RichContent");
-const Controls = lazyDemo(() => import("./design-system/Controls"), "Controls");
-const Overlays = lazyDemo(() => import("./design-system/Overlays"), "Overlays");
-const Layout = lazyDemo(loadLayout, "Layout");
-const Computer = lazyDemo(loadLayout, "ComputerDemo");
-const AppearanceSettings = lazyDemo(
-  () => import("./components/AppearanceSettings"),
-  "AppearanceSettings",
-);
-const Notifications = lazyDemo(loadSettings, "NotificationSettingsDemo");
-const Keybindings = lazyDemo(loadSettings, "KeybindingsDemo");
-const Devices = lazyDemo(loadSettings, "SignedInDevicesDemo");
-const Deployment = lazyDemo(loadSettings, "DeploymentSettingsDemo");
-const Configuration = lazyDemo(() => import("./design-system/ConfigFormDemo"), "ConfigFormDemo");
-const McpSetup = lazyDemo(loadSettings, "McpServerSetupDemo");
+import { AgentWorkDemo as AgentWork } from "./components/AgentWorkDemo";
+import { AppearanceSettings } from "./components/AppearanceSettings";
+import { CitationDemo as Citations } from "./components/CitationDemo";
+import { ReconnectionDemo as Reconnection } from "./components/ReconnectionDemo";
+import { Attachments } from "./design-system/Attachments";
+import { ComposerSpecimen as Composer } from "./design-system/ComposerSection";
+import { ConfigFormDemo as Configuration } from "./design-system/ConfigFormDemo";
+import { Controls } from "./design-system/Controls";
+import { Layout, ComputerDemo as Computer } from "./design-system/Layout";
+import { Messages } from "./design-system/Messages";
+import { Overlays } from "./design-system/Overlays";
+import { RichContent } from "./design-system/RichContent";
+import {
+  DeploymentSettingsDemo as Deployment,
+  KeybindingsDemo as Keybindings,
+  McpServerSetupDemo as McpSetup,
+  NotificationSettingsDemo as Notifications,
+  SignedInDevicesDemo as Devices,
+} from "./design-system/SettingsDemos";
+import { Threads } from "./design-system/Threads";
 
 const groups = {
   Basics: [
@@ -227,8 +190,6 @@ function SectionLoading({ title }: { title: string }) {
   );
 }
 
-const loadedSections = new Set<GallerySection[0]>(["foundations"]);
-
 function Example({
   section,
   theme,
@@ -239,14 +200,6 @@ function Example({
   onTheme: (theme: string) => void;
 }) {
   const [id, title] = section;
-  // An immediate Suspense fallback delays even a cached import by a few hundred milliseconds.
-  // Revisits can render synchronously without flashing the loading indicator.
-  const [loaded] = useState(() => loadedSections.has(id));
-  const ready = useDeferredValue(true, loaded);
-  useEffect(() => {
-    if (ready) loadedSections.add(id);
-  }, [id, ready]);
-  if (!ready) return <SectionLoading title={title} />;
   switch (id) {
     case "foundations":
       return <Foundations />;
@@ -375,7 +328,6 @@ export default function DesignSystem() {
   const hash = useLocation({ select: (location) => location.hash });
   const section = sections.find(([id]) => id === hash) ?? groups.Basics[0];
   const [queries] = useState(createDemoQueries);
-  useEffect(prepareOfflineSections, []);
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? "system");
   useEffect(() => {
     const previous = document.documentElement.dataset.theme;

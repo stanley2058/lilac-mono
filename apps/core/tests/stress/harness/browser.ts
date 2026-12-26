@@ -224,6 +224,13 @@ export class Browser {
     }
   }
 
+  newGuestPage() {
+    return this.chromium.newPage({
+      serviceWorkers: "block",
+      viewport: { width: 1280, height: 900 },
+    });
+  }
+
   /** Opens a thread, signed in as the owner, and waits until the page follows it. */
   async open(lane: Lane, thread: string): Promise<Tab> {
     const { nativeUrl } = lane.core.layout;

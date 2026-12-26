@@ -78,7 +78,19 @@ export function createAppRouter(options: {
   const designSystemRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/design-system",
-    component: lazyRouteComponent(() => import("./DesignSystem")),
+    component: lazyRouteComponent(async () => {
+      // Several sections mount these editors immediately. Keep them usable if
+      // the connection drops after the gallery opens, without mounting every demo.
+      const [gallery] = await Promise.all([
+        import("./DesignSystem"),
+        import("./components/composer-editor"),
+        import("./components/FileCode"),
+        import("./components/MonacoEditor"),
+        import("./components/yaml-editor"),
+        import("./components/rich-code"),
+      ]);
+      return gallery;
+    }),
   });
   return createRouter({
     routeTree: rootRoute.addChildren([
