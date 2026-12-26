@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { Result } from "better-result";
 import Redis from "ioredis";
 import {
   createRedisStreamsBus,
@@ -156,6 +158,69 @@ function holdAt(held: number) {
 }
 
 describe("ordered delivery", () => {
+  test("an empty pending list saves one recovery check, including with a commit observer", async () => {
+    const { publish, read } = fixture();
+    await publish(1, 2, 3);
+    const digest = createHash("sha1").update(CLAIM_RECOVERABLE_SCRIPT).digest("hex");
+    let checks = 0;
+    const atHandler: number[] = [];
+    const observed: number[] = [];
+    const idleCheck = Promise.withResolvers<void>();
+    await read(
+      async (value) => {
+        atHandler.push(checks);
+        return {
+          disposition: "commit",
+          observePostCommit: async () => {
+            observed.push(value);
+            return Result.ok(undefined);
+          },
+        };
+      },
+      (client) => {
+        const send = client.sendCommand.bind(client);
+        client.sendCommand = (command, stream) => {
+          if (command.args[0] === CLAIM_RECOVERABLE_SCRIPT || command.args[0] === digest) {
+            checks++;
+            if (observed.length === 3) idleCheck.resolve();
+          }
+          return send(command, stream);
+        };
+      },
+    );
+    await within(idleCheck.promise, "recovery after the first empty read");
+    expect(observed).toEqual([1, 2, 3]);
+    expect(atHandler).toEqual([1, 1, 1]);
+  });
+
+  test("a reader that drained the group still waits for work another reader just took", async () => {
+    const { publish, read, pending, until } = fixture();
+    const committed = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const first = recorder(3, async (value) => {
+      if (value !== 1) return COMMIT;
+      return {
+        disposition: "commit",
+        observePostCommit: async () => {
+          committed.resolve();
+          await resume.promise;
+          return Result.ok(undefined);
+        },
+      };
+    });
+    await publish(1, 2, 3);
+    await read(first.handle);
+    await within(committed.promise, "the commit of entry 1");
+    const held = holdAt(2);
+    const second = await read(held.handle);
+    await held.holding();
+    resume.resolve();
+    await until(async () => (await pending()) === 2, "the read of entry 3");
+    await second.stop();
+    await first.reached();
+    expect(first.seen).toEqual(["1", "2, attempt 2", "3"]);
+  });
+
   test("a crash while an entry is held: the next reader starts with it", async () => {
     const { publish, read } = fixture();
     await publish(1, 2, 3, 4);
@@ -216,24 +281,28 @@ describe("ordered delivery", () => {
     expect(next.seen).toEqual(["2"]);
   });
 
-  test("a lost reply to a read: the entry in it comes before the next one", async () => {
-    const { publish, read } = fixture();
-    await publish(1, 2, 3);
-    const seen = recorder(3);
-    let lost = false;
-    await read(seen.handle, (client) => {
-      const readGroup = client.xreadgroup.bind(client);
-      Reflect.set(client, "xreadgroup", async (...args: Parameters<Redis["xreadgroup"]>) => {
-        const reply = await readGroup(...args);
-        if (lost || reply === null) return reply;
-        lost = true;
-        // The connection sends the command again, which reads the next entry.
-        return readGroup(...args);
+  test.each([0, 1])(
+    "a read reply lost after %i commits still precedes the next entry",
+    async (after) => {
+      const { publish, read } = fixture();
+      await publish(1, 2, 3);
+      const seen = recorder(3);
+      let lost = false;
+      await read(seen.handle, (client) => {
+        const readGroup = client.xreadgroup.bind(client);
+        Reflect.set(client, "xreadgroup", async (...args: Parameters<Redis["xreadgroup"]>) => {
+          const reply = await readGroup(...args);
+          if (lost || reply === null || seen.seen.length < after) return reply;
+          lost = true;
+          // The connection sends the command again, which reads the next entry.
+          return readGroup(...args);
+        });
       });
-    });
-    await seen.reached();
-    expect(seen.seen).toEqual(["1", "2", "3"]);
-  });
+      await seen.reached();
+      expect(lost).toBe(true);
+      expect(seen.seen).toEqual(["1", "2", "3"]);
+    },
+  );
 
   for (const [name, script, first] of [
     ["claim", BEGIN_FRESH_SCRIPT, "1"],

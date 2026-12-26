@@ -1897,6 +1897,7 @@ export class RedisStreamsBus implements RawBus {
       const physicalGroup = group;
       const durableConsumerId = consumerId;
       const managed = managedDelivery;
+      let orderedGroupDrained = false;
 
       type CapturedTransport<T> =
         | { readonly status: "ok"; readonly value: T }
@@ -2184,6 +2185,7 @@ export class RedisStreamsBus implements RawBus {
               return { status: "transport-error", error: committed.error };
             }
             if (committed.value.status !== "committed") return { status: "advance" };
+            orderedGroupDrained = ordered && committed.value.drained === true;
             this.scheduleAcknowledgedTrim(topic, streamKey);
             if (action.observePostCommit === undefined) return { status: "advance" };
             const observed = await settlePromiseResult(action.observePostCommit);
@@ -2303,11 +2305,16 @@ export class RedisStreamsBus implements RawBus {
 
       let recoveryBatchSize = 0;
       while (!abortController.signal.aborted) {
-        const recovered = await captureTransport(
-          () => managed.claimRecoverable(),
-          "read",
-          "Redis managed delivery recovery failed",
-        );
+        // Only the next read can use the commit's empty pending list. beginFresh still checks
+        // the oldest entry atomically if another reader took over in the meantime.
+        const recovered = orderedGroupDrained
+          ? ({ status: "ok", value: { status: "none" } } as const)
+          : await captureTransport(
+              () => managed.claimRecoverable(),
+              "read",
+              "Redis managed delivery recovery failed",
+            );
+        orderedGroupDrained = false;
         if (recovered.status === "error") return Result.err(recovered.error);
 
         let recoveryHandled: EntryHandlingResult | null = null;

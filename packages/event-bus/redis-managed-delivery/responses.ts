@@ -150,6 +150,9 @@ const commitResponseSchema = z.union([
   panicSchema,
   staleSchema,
   z.tuple([z.literal("committed")]).transform(() => ({ status: "committed" }) as const),
+  z
+    .tuple([z.literal("committed"), z.literal("drained")])
+    .transform(() => ({ status: "committed", drained: true }) as const),
 ]);
 
 const scheduleRetryResponseSchema = z.union([

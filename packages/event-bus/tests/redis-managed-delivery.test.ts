@@ -1,8 +1,8 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { randomUUID } from "node:crypto";
 
 import { Panic } from "better-result";
-import Redis from "ioredis";
+import Redis, { ReplyError } from "ioredis";
 
 import {
   MANAGED_REDIS_INITIAL_RETRY_DELAY_MS,
@@ -64,7 +64,10 @@ function managedKeys(delivery: RedisManagedDelivery, id: string): ManagedKeys {
   };
 }
 
-async function createFixture(label: string, ephemeral = false): Promise<Fixture> {
+async function createFixture(
+  label: string,
+  { ephemeral, ordered }: { ephemeral?: boolean; ordered?: boolean } = {},
+): Promise<Fixture> {
   const redis = new Redis(TEST_REDIS_URL);
   const prefix = `test:lilac-managed-delivery:${randomId(label)}`;
   const streamKey = `${prefix}:stream`;
@@ -86,6 +89,7 @@ async function createFixture(label: string, ephemeral = false): Promise<Fixture>
       physicalGroup,
       consumerId,
       randomId(`${label}:owner`),
+      ordered,
     ),
     externalKeys: new Set<string>(),
   };
@@ -300,6 +304,96 @@ describe("RedisManagedDelivery identities", () => {
 });
 
 describe("RedisManagedDelivery Lua transitions", () => {
+  it("sends the script once and reloads it if Redis evicts it", async () => {
+    const fixture = await createFixture("script-cache");
+    const { redis, delivery } = fixture;
+    try {
+      const evaluate = spyOn(redis, "eval");
+      const byDigest = redis.evalsha.bind(redis);
+      const cached = spyOn(redis, "evalsha");
+      expect(await delivery.claimRecoverable()).toEqual({ status: "none" });
+      expect(await delivery.claimRecoverable()).toEqual({ status: "none" });
+      expect(evaluate).toHaveBeenCalledTimes(1);
+      expect(cached).toHaveBeenCalledTimes(1);
+
+      // Ask Redis for an absent digest without flushing other tests' scripts.
+      cached.mockImplementationOnce((_, ...args) =>
+        Reflect.apply(byDigest, redis, ["0".repeat(40), ...args]),
+      );
+      expect(await delivery.claimRecoverable()).toEqual({ status: "none" });
+      expect(await delivery.claimRecoverable()).toEqual({ status: "none" });
+      expect(evaluate).toHaveBeenCalledTimes(2);
+      expect(cached).toHaveBeenCalledTimes(3);
+    } finally {
+      await cleanupFixture(fixture);
+    }
+  });
+
+  it.each([
+    "ERR unknown command 'evalsha', with args beginning with: ...",
+    "ERR unknown command `evalsha`, with args beginning with: ...",
+    "NOPERM this user has no permissions to run the 'evalsha' command",
+    "NOPERM this user has no permissions to run the 'evalsha' command or its subcommand",
+  ])("keeps using EVAL when the server rejects EVALSHA with %s", async (message) => {
+    const fixture = await createFixture("eval-only");
+    const { redis, delivery } = fixture;
+    try {
+      const evaluate = spyOn(redis, "eval");
+      const cached = spyOn(redis, "evalsha").mockRejectedValue(new ReplyError(message));
+      for (let i = 0; i < 3; i++) {
+        expect(await delivery.claimRecoverable()).toEqual({ status: "none" });
+      }
+      expect(evaluate).toHaveBeenCalledTimes(3);
+      expect(cached).toHaveBeenCalledTimes(1);
+    } finally {
+      await cleanupFixture(fixture);
+    }
+  });
+
+  it("propagates script and transport errors even if they mention NOSCRIPT", async () => {
+    const fixture = await createFixture("script-error");
+    const { redis, delivery } = fixture;
+    try {
+      await delivery.claimRecoverable();
+      const evaluate = spyOn(redis, "eval");
+      const cached = spyOn(redis, "evalsha");
+      for (const error of [
+        new Error("NOSCRIPT connection closed"),
+        new ReplyError("ERR script failed on key NOSCRIPT"),
+        new ReplyError("NOPERM this user has no permissions to run the 'hset' command"),
+      ]) {
+        cached.mockRejectedValueOnce(error);
+        await expect(delivery.claimRecoverable()).rejects.toBe(error);
+      }
+      expect(evaluate).not.toHaveBeenCalled();
+    } finally {
+      await cleanupFixture(fixture);
+    }
+  });
+
+  it("does not repeat a cached commit whose reply was lost", async () => {
+    const fixture = await createFixture("lost-cached-commit");
+    const { redis, delivery } = fixture;
+    try {
+      const first = await makePending(fixture);
+      await delivery.commit(first, await beginFreshInvocation(fixture, first));
+      const id = await makePending(fixture);
+      const lease = await beginFreshInvocation(fixture, id);
+      const lost = new Error("Lost commit reply");
+      const byDigest = redis.evalsha.bind(redis);
+      const evaluate = spyOn(redis, "eval");
+      spyOn(redis, "evalsha").mockImplementationOnce(async (...args) => {
+        await Reflect.apply(byDigest, redis, args);
+        throw lost;
+      });
+      await expect(delivery.commit(id, lease)).rejects.toBe(lost);
+      expect(evaluate).not.toHaveBeenCalled();
+      expect(await pendingOwner(fixture, id)).toBeUndefined();
+    } finally {
+      await cleanupFixture(fixture);
+    }
+  });
+
   it("requires a pending source before beginning attempt 1", async () => {
     const fixture = await createFixture("begin-fresh");
     try {
@@ -542,6 +636,46 @@ describe("RedisManagedDelivery Lua transitions", () => {
         status: "finalized",
         id: material.id,
       });
+    } finally {
+      await cleanupFixture(fixture);
+    }
+  });
+
+  it("only reports an ordered group drained when its last pending entry commits", async () => {
+    const fixture = await createFixture("drained", { ordered: true });
+    const { delivery } = fixture;
+    try {
+      expect(await delivery.claimRecoverable()).toEqual({ status: "none" });
+      const first = await makePending(fixture);
+      const second = await makePending(fixture);
+      expect(await delivery.commit(first, await beginFreshInvocation(fixture, first))).toEqual({
+        status: "committed",
+      });
+      const lease = await beginFreshInvocation(fixture, second);
+      expect(await delivery.commit(second, lease)).toEqual({ status: "committed", drained: true });
+      expect(await delivery.commit(second, lease)).toEqual({ status: "stale" });
+
+      const parked = await makePending(fixture);
+      await delivery.park(parked, await beginFreshInvocation(fixture, parked));
+      const later = await makePending(fixture);
+      expect(await delivery.commit(later, await beginFreshInvocation(fixture, later))).toEqual({
+        status: "committed",
+      });
+    } finally {
+      await cleanupFixture(fixture);
+    }
+  });
+
+  it("does not skip recovery when the ordered group's cursor has the wrong type", async () => {
+    const fixture = await createFixture("invalid-cursor-type", { ordered: true });
+    const { delivery, redis } = fixture;
+    try {
+      const id = await makePending(fixture);
+      const lease = await beginFreshInvocation(fixture, id);
+      await redis.hset(managedKeys(delivery, id).pelCursor, "invalid", "value");
+
+      expect(await delivery.commit(id, lease)).toEqual({ status: "committed" });
+      await expect(delivery.claimRecoverable()).rejects.toBeInstanceOf(Panic);
     } finally {
       await cleanupFixture(fixture);
     }
@@ -1330,7 +1464,7 @@ describe("RedisManagedDelivery Lua transitions", () => {
   });
 
   it("clears ephemeral parked metadata and every managed index", async () => {
-    const fixture = await createFixture("ephemeral-clear", true);
+    const fixture = await createFixture("ephemeral-clear", { ephemeral: true });
     try {
       expect(fixture.physicalGroup).toStartWith("__lilac_ephemeral__:__lilac_managed_v2__:work:");
       const parkedId = await makePending(fixture);
