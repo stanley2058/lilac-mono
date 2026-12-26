@@ -1,4 +1,5 @@
 import type { RewindAttempt } from "./rewind-draft";
+import { patchPendingInputs, type PendingInput } from "./pending-input";
 import { createStore } from "zustand/vanilla";
 import {
   draftThreadTitle,
@@ -9,6 +10,11 @@ import {
 
 type DraftSummary = { id: string; title: string; editable: boolean };
 type DraftState = {
+  pending: ReadonlyMap<string, PendingInput[]>;
+  setPending: (
+    threadId: string,
+    update: ((entries: PendingInput[]) => PendingInput[]) | null,
+  ) => void;
   rewinds: Map<string, RewindAttempt>;
   claimRewind: (threadId: string, target: string, draftKey?: string) => RewindAttempt | undefined;
   setRewind: (threadId: string, owner: symbol, attempt?: RewindAttempt) => void;
@@ -22,6 +28,12 @@ type DraftState = {
 export function createDraftStore() {
   const first = newDraftThread();
   return createStore<DraftState>((set, get) => ({
+    pending: new Map(),
+    setPending(threadId, update) {
+      const { pending } = get();
+      if (!update && !pending.has(threadId)) return;
+      set({ pending: patchPendingInputs(pending, threadId, update) });
+    },
     rewinds: new Map(),
     claimRewind(threadId, target, draftKey) {
       const previous = get().rewinds.get(threadId);

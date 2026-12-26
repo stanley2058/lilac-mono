@@ -1,13 +1,11 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { NativeClient } from "@stanley2058/lilac-client";
-import { useNativeOnline } from "./queries";
 import { registerThemeReload, setInstalledThemes } from "./theme/theme";
 
 const themesKey = ["appearance-themes"] as const;
 
-export function ThemeSync({ client }: { client: NativeClient }) {
-  const online = useNativeOnline(client);
+export function ThemeSync({ client, online }: { client: NativeClient; online: boolean }) {
   const queries = useQueryClient();
   const themes = useQuery({
     queryKey: themesKey,

@@ -258,11 +258,12 @@ async function deleteIndex(
   store: IDBObjectStore,
   index: string,
   key: string | IDBKeyRange,
+  keep?: ReadonlySet<string>,
 ): Promise<void> {
   const keys = await idbRequest(store.index(index).getAllKeys(key));
   if (!Array.isArray(keys)) return;
   for (const entry of keys) {
-    if (typeof entry === "string") store.delete(entry);
+    if (typeof entry === "string" && !keep?.has(entry)) store.delete(entry);
   }
 }
 
@@ -288,6 +289,19 @@ const threadUsageSchema = z.object({
 function decodeStoredBytes(value: unknown): number | undefined {
   const parsed = storedBytesSchema.safeParse(value);
   return parsed.success ? parsed.data.bytes : undefined;
+}
+async function replacedBytes(
+  slots: IDBObjectStore,
+  keys: ReadonlySet<string>,
+  recent: Pick<SlotRow, "key" | "bytes"> | undefined,
+): Promise<number> {
+  const sizes = await Promise.all(
+    Array.from(keys, async (key) => {
+      if (recent?.key === key) return recent.bytes;
+      return decodeStoredBytes(await idbRequest(slots.get(key))) ?? 0;
+    }),
+  );
+  return sizes.reduce((total, bytes) => total + bytes, 0);
 }
 function decodeThreadUsage(value: unknown): z.infer<typeof threadUsageSchema> | undefined {
   const parsed = threadUsageSchema.safeParse(value);
@@ -353,6 +367,8 @@ export class WebNativeCache implements NativeCache {
   >();
   /** The version of the stored rows that this page's patches of a thread build on. */
   private readonly storedVersions = new Map<string, string>();
+  /** Streaming replaces the same turn repeatedly. Reading its size back clones the whole turn. */
+  private lastSlot: { version: string; key: string; bytes: number } | undefined;
   private threadVersion = 0;
 
   constructor(options: WebCacheOptions = {}) {
@@ -664,19 +680,19 @@ export class WebNativeCache implements NativeCache {
         await assertCommitted(done);
         return change;
       }
-      let total = change.replace ? 0 : (previous?.bytes ?? 0);
-      if (change.replace) await deleteIndex(slots, "thread", key);
-      for (const id of new Set([
-        ...change.remove,
-        ...change.put.map((value) => value.slot.slotId),
-      ])) {
-        const old = change.replace
-          ? undefined
-          : decodeStoredBytes(await idbRequest(slots.get(slotKey(key, id))));
-        if (old !== undefined) total -= old;
-        slots.delete(slotKey(key, id));
+      const rows = change.put.map(slotRow);
+      const keep = new Set(rows.map((row) => row.key));
+      const remove = change.remove.map((id) => slotKey(key, id));
+      let total = 0;
+      if (change.replace) await deleteIndex(slots, "thread", key, keep);
+      else {
+        const recent = this.lastSlot?.version === previous?.version ? this.lastSlot : undefined;
+        total =
+          (previous?.bytes ?? 0) -
+          (await replacedBytes(slots, new Set([...remove, ...keep]), recent));
       }
-      for (const row of change.put.map(slotRow)) {
+      for (const id of remove) if (!keep.has(id)) slots.delete(id);
+      for (const row of rows) {
         slots.put(row);
         total += row.bytes;
       }
@@ -708,6 +724,8 @@ export class WebNativeCache implements NativeCache {
         retainedBytes -= row.bytes;
       }
       await assertCommitted(done);
+      const last = rows.at(-1);
+      if (last) this.lastSlot = { version, key: last.key, bytes: last.bytes };
       return total;
     });
     if (typeof written === "number") this.storedVersions.set(key, version);

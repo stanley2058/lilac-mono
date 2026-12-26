@@ -172,7 +172,7 @@ export function ComposerSpecimen() {
         />
         <Composer
           typeToFocus={typeToFocus}
-          text={text}
+          draft={{ text }}
           onText={setText}
           attachments={attachments}
           onPasteAttachments={(items, restoreKeys) => {

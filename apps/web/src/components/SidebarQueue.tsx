@@ -3,32 +3,34 @@ import { SidebarNewThread } from "./SidebarEmptyState";
 import { useEventCallback } from "../use-event-callback";
 import { memo, useEffect, useState } from "react";
 import { useStore } from "zustand";
-import {
-  useInfiniteQuery,
-  useQuery,
-  useMutation,
-  useQueryClient,
-  type InfiniteData,
-} from "@tanstack/react-query";
+import { useShallow } from "zustand/react/shallow";
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type {
-  NativeRpcOutputs,
   NativeUser,
   SidebarSection,
   DisplayCatalog,
 } from "@stanley2058/lilac-client-protocol";
 import { useWorkspace } from "../workspace-context";
-import { sidebarOptions, settledCountOptions, refreshSidebar } from "../sidebar-queries";
+import {
+  createSidebarListener,
+  sidebarOptions,
+  settledCountOptions,
+  refreshSidebar,
+} from "../sidebar-queries";
 import { useNativeOnline } from "../queries";
-import { moveInQueues, sidebarSections, type ThreadMove, sidebarSnapshot } from "../sidebar-order";
+import {
+  sidebarArchiveChanges,
+  moveInQueues,
+  sidebarSections,
+  type ThreadMove,
+  sidebarSnapshot,
+} from "../sidebar-order";
 import { SidebarThread } from "./SidebarThread";
 import { ThreadQueue } from "./ThreadQueue";
 import { toast } from "./ui/toast";
 import { isConnectionFailure } from "../connection-lifecycle";
-import type { NativeThread } from "@stanley2058/lilac-client-protocol";
 
-type Page = NativeRpcOutputs["sidebar"]["list"];
 export const SidebarQueue = memo(function SidebarQueue({
-  fallbackThreads,
   draftIds,
   viewer,
   external,
@@ -41,8 +43,6 @@ export const SidebarQueue = memo(function SidebarQueue({
   onDelete,
   onDiscardDraft,
 }: {
-  /** Listed until the sidebar queries first load, so connecting does not empty the list. */
-  fallbackThreads?: NativeThread[];
   draftIds: string[];
   viewer: NativeUser;
   external?: boolean;
@@ -56,70 +56,46 @@ export const SidebarQueue = memo(function SidebarQueue({
   onDiscardDraft: (id: string) => void;
 }) {
   const { client, threadMetadata } = useWorkspace();
-  const latest = useStore(threadMetadata, (state) => state.threads);
   const queries = useQueryClient();
   const online = useNativeOnline(client);
   const [settledOpen, setSettledOpen] = useState(false);
-  const pinned = useInfiniteQuery(sidebarOptions(client, "pinned", online));
-  const active = useInfiniteQuery(sidebarOptions(client, "active", online));
-  const settled = useInfiniteQuery(sidebarOptions(client, "settled", online && settledOpen));
+  const pinned = useInfiniteQuery(sidebarOptions(client, "pinned", online, threadMetadata));
+  const active = useInfiniteQuery(sidebarOptions(client, "active", online, threadMetadata));
+  const settled = useInfiniteQuery(
+    sidebarOptions(client, "settled", online && settledOpen, threadMetadata),
+  );
   const settledCount = useQuery(settledCountOptions(client, online));
   const sections = { pinned, active, settled };
   // The fallback list stays until both default sections settle, so neither response alone empties it.
   const loaded = [pinned, active].every(
     (query) => query.dataUpdatedAt > 0 || query.errorUpdatedAt > 0,
   );
-  const queues = sidebarSnapshot(
-    loaded
-      ? sidebarSections.map((section) => ({
-          section,
-          items: sections[section].data?.pages.flatMap((page) => page.items) ?? [],
-          updatedAt: sections[section].dataUpdatedAt,
-        }))
-      : [],
-    (fallbackThreads ?? []).filter((thread) => thread.kind !== "dm"),
-    (id) => latest.get(id),
+  const hasPages = loaded && sidebarSections.some((section) => sections[section].dataUpdatedAt > 0);
+  const fallback = useStore(threadMetadata, (state) => (hasPages ? undefined : state.listed));
+  const pages = loaded
+    ? sidebarSections.map((section) => ({
+        section,
+        items: sections[section].data?.pages.flatMap((page) => page.items) ?? [],
+        updatedAt: sections[section].dataUpdatedAt,
+      }))
+    : [];
+  // Only archival changes affect membership. Mounted cards follow their own live metadata.
+  const archiveChanges = useStore(
+    threadMetadata,
+    useShallow((state) => sidebarArchiveChanges(pages, state.threads)),
   );
-  useEffect(() => {
-    threadMetadata
-      .getState()
-      .put(
-        [pinned.data, active.data, settled.data].flatMap(
-          (data) => data?.pages.flatMap((page) => page.items) ?? [],
-        ),
-      );
-  }, [threadMetadata, pinned.data, active.data, settled.data]);
+  const queues = sidebarSnapshot(
+    pages,
+    fallback?.filter((thread) => thread.kind !== "dm"),
+    (id) => archiveChanges.get(id),
+  );
   queues.active.unshift(...draftIds.map((id) => ({ id })));
   const totals = {
     pinned: pinned.data?.pages[0]?.total ?? 0,
     active: active.data?.pages[0]?.total ?? queues.active.length,
     settled: settledCount.data?.total ?? 0,
   };
-  useEffect(
-    () =>
-      client.subscribe((event) => {
-        if (event.kind === "bootstrap" || event.kind === "removed") {
-          void refreshSidebar(queries);
-          return;
-        }
-        if (event.kind !== "thread") return;
-        // Rows read the new metadata from the shared store; only membership changes need a refetch.
-        let known = false,
-          needsRefresh = event.thread.archived;
-        for (const section of sidebarSections) {
-          const listed = queries
-            .getQueryData<InfiniteData<Page>>(["sidebar", section])
-            ?.pages.flatMap((page) => page.items)
-            .find((thread) => thread.id === event.thread.id);
-          if (!listed) continue;
-          known = true;
-          if (section === "settled" && event.thread.updatedAt > listed.updatedAt)
-            needsRefresh = true;
-        }
-        if (!known || needsRefresh) void refreshSidebar(queries);
-      }),
-    [client, queries],
-  );
+  useEffect(() => client.subscribe(createSidebarListener(queries)), [client, queries]);
   const move = useMutation({
     mutationFn: (input: ThreadMove) => client.rpc!.sidebar.move(input),
     onMutate: () => queries.cancelQueries({ queryKey: ["sidebar"] }),
@@ -196,6 +172,7 @@ export const SidebarQueue = memo(function SidebarQueue({
   );
   return (
     <ThreadQueue
+      metadata={threadMetadata}
       emptyState={
         (!online || (loaded && errors.length === 0)) &&
         visible.pinned.length === 0 &&

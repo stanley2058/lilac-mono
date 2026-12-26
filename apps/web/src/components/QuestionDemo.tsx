@@ -12,6 +12,7 @@ import {
   type QuestionPrompt,
 } from "../question-reply";
 import type { Attachment } from "../types";
+import { useEventCallback } from "../use-event-callback";
 import { Composer } from "./Composer";
 import { Markdown } from "./Markdown";
 import { QuestionCard } from "./QuestionCard";
@@ -146,8 +147,17 @@ export function useQuestionReplyDemo(
     answered.map((value, index) => value || index === step),
     step,
   );
-  const advance = useRef(() => {});
-  advance.current = () => {
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function reset() {
+    clearTimeout(timer.current);
+    setStep(0);
+    setOptions({});
+    setTyped({});
+    setFiles(0);
+  }
+  const advance = useEventCallback(() => {
+    clearTimeout(timer.current);
     if (next !== "submit") return setStep(next);
     onSend(replyText(all, answers), {
       answers: all.map((entry) => {
@@ -162,21 +172,15 @@ export function useQuestionReplyDemo(
         };
       }),
     });
-  };
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+    reset();
+  });
   const chosen = options[prompt.ordinal];
   return {
     documentKey: `${item.questionCallId}-reply-${prompt.ordinal}`,
     text: typed[prompt.ordinal] ?? "",
     onText: (text: string) => setTyped((current) => ({ ...current, [prompt.ordinal]: text })),
     setFiles,
-    reset() {
-      setStep(0);
-      setOptions({});
-      setTyped({});
-      setFiles(0);
-    },
+    reset,
     panel: (props: { onExit: () => void; onDismiss: () => void }) => (
       <QuestionPanel
         question={item}
@@ -188,11 +192,12 @@ export function useQuestionReplyDemo(
           setTyped((current) => ({ ...current, [ordinal]: "" }));
           setOptions((current) => ({ ...current, [ordinal]: index }));
           clearTimeout(timer.current);
-          timer.current = setTimeout(() => advance.current(), 200);
+          timer.current = setTimeout(advance, 200);
         }}
         onStep={setStep}
         onExit={props.onExit}
         onDismiss={async () => {
+          reset();
           props.onDismiss();
           return undefined;
         }}
@@ -203,7 +208,7 @@ export function useQuestionReplyDemo(
       label: answerLabel(next === "submit", all.length),
       last: next === "submit",
       ready: chosen !== undefined,
-      onAdvance: () => advance.current(),
+      onAdvance: advance,
     },
   };
 }
@@ -271,7 +276,7 @@ function ReplyDemo({ total }: { total: number }) {
       ) : null}
       <Composer
         documentKey={replying ? reply.documentKey : `demo-${total}`}
-        text={replying ? reply.text : regular}
+        draft={{ text: replying ? reply.text : regular }}
         onText={replying ? reply.onText : setRegular}
         header={header()}
         placeholder={replying ? reply.placeholder : undefined}

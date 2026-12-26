@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { NativeClient } from "@stanley2058/lilac-client";
 import { watchReadLifecycle } from "../src/read-lifecycle";
 
-function fixture(markRead: () => Promise<boolean>, focused = false) {
+function fixture(markRead: () => Promise<boolean>, focused = false, connecting = false) {
   const page = Object.assign(new EventTarget(), {
     visibilityState: "visible" as DocumentVisibilityState,
     focused,
@@ -12,8 +12,12 @@ function fixture(markRead: () => Promise<boolean>, focused = false) {
   });
   const events = new EventTarget();
   let listener: Parameters<NativeClient["subscribe"]>[0] | undefined;
+  let state: NativeClient["connectionState"] = connecting ? "connecting" : "online";
   const stop = watchReadLifecycle(
     {
+      get connectionState() {
+        return state;
+      },
       subscribe(next) {
         listener = next;
         return () => {
@@ -25,8 +29,30 @@ function fixture(markRead: () => Promise<boolean>, focused = false) {
     page,
     events,
   );
-  return { page, events, stop, online: () => listener?.({ kind: "connection", state: "online" }) };
+  function online() {
+    state = "online";
+    listener?.({ kind: "connection", state });
+  }
+  return { page, events, stop, online };
 }
+
+test("an already visible cached turn waits for bootstrap before marking it read", async () => {
+  let reads = 0;
+  const f = fixture(
+    async () => {
+      reads++;
+      return true;
+    },
+    true,
+    true,
+  );
+  f.events.dispatchEvent(new Event("focus"));
+  expect(reads).toBe(0);
+  f.online();
+  await Promise.resolve();
+  expect(reads).toBe(1);
+  f.stop();
+});
 
 test("returning focus acknowledges a visible completed turn without a visibility change", async () => {
   let reads = 0;

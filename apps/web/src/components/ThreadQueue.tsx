@@ -1,5 +1,6 @@
 import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useStore } from "zustand";
 import {
   DndContext,
   DragOverlay,
@@ -18,10 +19,12 @@ import {
 } from "@dnd-kit/core";
 import { Check, ChevronDown, Pin, PinOff, Undo2 } from "lucide-react";
 import type { SidebarSection } from "@stanley2058/lilac-client-protocol";
+import type { ThreadMetadataStore } from "../thread-metadata-store";
 import {
   dropAction,
   moveInQueues,
   queueSection,
+  queueSource,
   sidebarLabels,
   sidebarSections,
   type QueueThread,
@@ -63,6 +66,7 @@ const collision: CollisionDetection = (args) =>
 
 export function ThreadQueue({
   queues,
+  metadata,
   totals,
   renderThread,
   onMove,
@@ -76,6 +80,7 @@ export function ThreadQueue({
   animateChanges = true,
 }: {
   queues: ThreadQueues;
+  metadata?: ThreadMetadataStore;
   totals: Record<SidebarSection, number>;
   renderThread: (thread: QueueThread, section: SidebarSection) => ReactNode;
   onMove: (move: ThreadMove) => void;
@@ -190,7 +195,8 @@ export function ThreadQueue({
         if (!from) return;
         const thread = queues[from].find((item) => item.id === id);
         if (!thread) return;
-        const next = { id, from, thread };
+        const source = queueSource(thread.source, metadata?.getState().threads.get(id));
+        const next = { id, from, thread: { id, source } };
         dragRef.current = next;
         setDrag(next);
       }}
@@ -248,16 +254,11 @@ export function ThreadQueue({
                 dragging={!!drag}
               />
             );
-          if (!row.thread.source)
-            return (
-              <div className="queue-draft pb-2">
-                <QueueCard thread={row.thread} section={row.section} renderThread={renderThread} />
-              </div>
-            );
-          return (
-            <QueueItem id={row.id} disabled={disabled} title={row.thread.source.title}>
-              <QueueCard thread={row.thread} section={row.section} renderThread={renderThread} />
-            </QueueItem>
+          const card = { ...row.thread, section: row.section, disabled, renderThread };
+          return metadata ? (
+            <LiveQueueCard {...card} metadata={metadata} />
+          ) : (
+            <QueueCard {...card} />
           );
         }}
       />
@@ -290,16 +291,35 @@ export function ThreadQueue({
     </DndContext>
   );
 }
-const QueueCard = memo(function QueueCard({
-  thread,
-  section,
-  renderThread,
-}: {
-  thread: QueueThread;
+type QueueCardProps = QueueThread & {
   section: SidebarSection;
+  disabled: boolean;
   renderThread: (thread: QueueThread, section: SidebarSection) => ReactNode;
-}) {
-  return renderThread(thread, section);
+};
+
+const LiveQueueCard = memo(function LiveQueueCard({
+  metadata,
+  source,
+  ...props
+}: QueueCardProps & { metadata: ThreadMetadataStore }) {
+  const current = useStore(metadata, (state) => queueSource(source, state.threads.get(props.id)));
+  return <QueueCard {...props} source={current} />;
+});
+
+const QueueCard = memo(function QueueCard({
+  id,
+  source,
+  section,
+  disabled,
+  renderThread,
+}: QueueCardProps) {
+  const card = renderThread({ id, source }, section);
+  if (!source) return <div className="queue-draft pb-2">{card}</div>;
+  return (
+    <QueueItem id={id} disabled={disabled} title={source.title}>
+      {card}
+    </QueueItem>
+  );
 });
 
 function QueueItem({

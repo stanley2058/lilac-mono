@@ -31,6 +31,8 @@ import {
 import { ThreadSettleButton } from "./ThreadSettleButton";
 import { ThreadCard, ThreadSelect } from "./ThreadSelect";
 
+const noSavedDrafts = new Set<string>();
+
 function hasUnsentDraft(draft: Draft) {
   return !!(
     draft.text.trim() ||
@@ -91,6 +93,7 @@ export const SidebarThread = memo(function SidebarThread({
   const { data: savedReplyDraft } = useQuery({
     ...draftedThreadsOptions(scope, draftCache),
     enabled: !!thread,
+    placeholderData: noSavedDrafts,
     select: useCallback((ids: ReadonlySet<string>) => ids.has(id), [id]),
   });
   const hasReplyDraft = liveReplyDraft ?? savedReplyDraft ?? false;

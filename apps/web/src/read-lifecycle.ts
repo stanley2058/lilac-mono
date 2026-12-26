@@ -1,7 +1,7 @@
 import type { NativeClient } from "@stanley2058/lilac-client";
 
 export function watchReadLifecycle(
-  client: Pick<NativeClient, "subscribe">,
+  client: Pick<NativeClient, "subscribe" | "connectionState">,
   markRead: () => Promise<boolean>,
   page: Pick<
     Document,
@@ -14,7 +14,8 @@ export function watchReadLifecycle(
   let acknowledged = false;
   let retry = false;
   async function update() {
-    if (disposed || acknowledged || page.visibilityState !== "visible" || !page.hasFocus()) return;
+    if (disposed || acknowledged || client.connectionState !== "online") return;
+    if (page.visibilityState !== "visible" || !page.hasFocus()) return;
     if (pending) {
       retry = true;
       return;

@@ -4,8 +4,11 @@ export function useWorkspaceViewport() {
   const ref = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const element = ref.current;
+    if (!element) return;
+    // A root :has(.app-shell) selector makes typing in the editor restyle the entire workspace.
+    const root = element.ownerDocument.documentElement;
+    root.dataset.chatWorkspace = "";
     const viewport = window.visualViewport;
-    if (!element || !viewport) return;
     function syncViewport() {
       if (!element || !viewport) return;
       // Safari does not resize viewport units for the keyboard. Preserve normal pinch zoom.
@@ -20,11 +23,12 @@ export function useWorkspaceViewport() {
       element.style.transform = `translateY(${viewport.offsetTop}px)`;
     }
     syncViewport();
-    viewport.addEventListener("resize", syncViewport);
-    viewport.addEventListener("scroll", syncViewport);
+    viewport?.addEventListener("resize", syncViewport);
+    viewport?.addEventListener("scroll", syncViewport);
     return () => {
-      viewport.removeEventListener("resize", syncViewport);
-      viewport.removeEventListener("scroll", syncViewport);
+      delete root.dataset.chatWorkspace;
+      viewport?.removeEventListener("resize", syncViewport);
+      viewport?.removeEventListener("scroll", syncViewport);
       element.style.removeProperty("max-height");
       element.style.removeProperty("transform");
     };

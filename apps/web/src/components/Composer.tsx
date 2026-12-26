@@ -60,7 +60,7 @@ import {
 } from "../pasted-file";
 import { isMacKeyboard } from "../keybindings";
 import { IconButton, VirtualList, attempt } from "./ui";
-import type { ComposerEditorHandle } from "./composer-editor";
+import type { ComposerEditorHandle, ComposerEditorProps } from "./composer-editor";
 import { ComposerDictation, RecordingSignal } from "./ComposerDictation";
 import { cleanupTranscript, createDictation, isRecordingPhase } from "../voice-dictation";
 import {
@@ -91,7 +91,7 @@ import { MessageIdentityContext } from "./message-identity";
 import { inputDeliveryOptions } from "../input-mode";
 
 export type ComposerProps = Partial<Pick<ChatCommon, "client" | "scope" | "catalog">> & {
-  text: string;
+  draft: ComposerEditorProps["draft"];
   documentKey?: string;
   replacement?: ComposerReplacement;
   onReplacementApplied?: () => void;
@@ -137,7 +137,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const client = props.client ?? workspace?.client;
   const scope = props.scope ?? workspace?.scope;
   const { agent } = useContext(MessageIdentityContext);
-  const { text, onText, attachments, active, disabled, catalog } = props;
+  const { draft, onText, attachments, active, disabled, catalog } = props;
+  const { text } = draft;
   const placeholder =
     props.placeholder ??
     (active
@@ -161,8 +162,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   }>();
   const plainText = editorValue?.plainText ?? "";
   // Text the editor emits reaches `text` a tick later for query-backed drafts. Waiting for it would
-  // disable Send on every keystroke, so validation reads the editor's text instead. External text
-  // changes reach the editor in a layout effect, before paint.
+  // disable Send on every keystroke, so validate the text of the currently installed document.
   const editorReady = !!editorValue && editorValue.documentKey === props.documentKey;
   const currentText = editorReady ? editorValue.text : text;
   const updatePlainText = (plainText: string, text: string) =>
@@ -220,10 +220,13 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const match = /(?:^|\s)([$/])([^$/\n]*)$/.exec(prefix);
   const trigger = match?.[1] === "$" ? "$" : "/";
   const query = match?.[2] ?? "";
+  const trimmed = plainText.trim();
   const matching =
-    catalog?.commands.filter(
-      (entry) => plainText.trim() === `/${entry.name}` || plainText.startsWith(`/${entry.name} `),
-    ) ?? [];
+    catalog && trimmed.startsWith("/")
+      ? catalog.commands.filter(
+          (entry) => trimmed === `/${entry.name}` || plainText.startsWith(`/${entry.name} `),
+        )
+      : [];
   const unambiguous = matching.length === 1 ? matching[0] : undefined;
   const command = commandId ? matching.find((entry) => entry.id === commandId) : unambiguous;
   const custom = command?.kind === "custom" ? command : undefined;
@@ -303,7 +306,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const answer = props.answer;
   const hasDraft = currentText.length > 0 || attachments.length > 0;
   const empty = !currentText.trim() && attachments.length === 0;
-  function submit(followup = false) {
+  const submit = useEventCallback((followup?: boolean) => {
     if (disabled || props.offline || !editorReady || props.submitting) return;
     if (dictating) {
       toast.add({ title: "Finish voice input before sending.", type: "error" });
@@ -379,7 +382,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     setSkills([]);
     setCommandId(undefined);
     setMenuHidden(true);
-  }
+  });
 
   function keydown(event: KeyboardEvent) {
     pasteAsText.current = isPasteAsTextShortcut(event, isMacKeyboard());
@@ -689,7 +692,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                 autoFocus={props.autoFocus}
                 typeToFocus={props.typeToFocus}
                 ref={input}
-                text={text}
+                draft={draft}
                 attachments={attachments}
                 skills={skills}
                 onRemoveAttachment={props.onRemoveAttachment}

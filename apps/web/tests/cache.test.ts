@@ -105,9 +105,13 @@ describe("WebNativeCache", () => {
     });
     await first.commit(scope, "thread", initial);
     const puts = spyOn(IDBObjectStore.prototype, "put");
+    const reads = spyOn(IDBObjectStore.prototype, "get");
+    const deletes = spyOn(IDBObjectStore.prototype, "delete");
     await first.commit(scope, "thread", patch(2));
     expect(puts.mock.calls).toHaveLength(2);
-    puts.mockRestore();
+    // Only the thread version is read. IndexedDB replaces the old slot in place.
+    expect(reads.mock.calls).toHaveLength(1);
+    expect(deletes).not.toHaveBeenCalled();
   });
 
   test("streamed patches that arrive during a write share the next transaction", async () => {
@@ -267,6 +271,29 @@ describe("WebNativeCache", () => {
       };
       return { factory, ahead, behind, stored };
     }
+
+    test("a replacement deletes only slots absent from the new window", async () => {
+      const { ahead, stored } = await twoTabs();
+      await ahead.commit(scope, "thread", change(2, [turn("b", 1, "b2")]));
+      const deletes = spyOn(IDBObjectStore.prototype, "delete");
+      const next = change(3, [turn("b", 1, "b3"), turn("c", 2, "c3")], { replace: true });
+      await ahead.commit(scope, "thread", next);
+      expect(deletes.mock.calls).toHaveLength(1);
+      expect(await stored()).toEqual({ revision: 3, texts: ["b3", "c3"] });
+    });
+
+    test("repeated writes count only the latest bytes of each turn towards eviction", async () => {
+      const factory = new IDBFactory();
+      const writer = cache(factory, { maxBytes: 1024 });
+      const a = turn("a", 0, "first");
+      const b = turn("b", 1, "b".repeat(450));
+      await writer.commit(scope, "thread", change(1, [a, b], { replace: true }));
+      await writer.commit(scope, "thread", change(2, [turn("b", 1, "c".repeat(450))]));
+      await writer.commit(scope, "thread", change(3, [turn("b", 1, "d".repeat(450)), a]));
+      expect((await cache(factory).read(scope, "thread"))?.checkpoint.projectionRevision).toBe(3);
+      await writer.commit(scope, "thread", change(4, [turn("a", 0, "界".repeat(180))]));
+      expect(await cache(factory).read(scope, "thread")).toBeUndefined();
+    });
 
     test.each([true, false])("a tab that lags keeps newer turns (replace: %p)", async (replace) => {
       const { ahead, behind, stored } = await twoTabs();

@@ -8,11 +8,9 @@ import { bailEntries, reactCompilerBails } from "./support/react-compiler-bails"
  */
 const knownBails = [
   "src/design-system/Layout.tsx: ComputerDemo: Cannot access refs during render",
-  "src/components/AgentWorkDemo.tsx: AgentWorkDemo: Cannot access variable while it is being initialized",
   "src/components/ComputerViewer.tsx: ComputerPanel: This value cannot be modified",
   "src/components/ExternalMessages.tsx: ExternalMessages: Use of incompatible library",
   "src/components/MonacoEditor.tsx: MonacoEditor: (BuildHIR::lowerExpression) Handle Import expressions",
-  "src/components/QuestionDemo.tsx: useQuestionReplyDemo: Cannot access refs during render",
   "src/components/ResourcePreview.tsx: AttachmentPreviewBody: [PruneHoistedContexts] Unexpected hoisted function",
   "src/components/ThreadReferenceView.tsx: ThreadReferenceView: (BuildHIR::lowerStatement) Handle for-await loops",
   "src/components/WorkspaceTree.tsx: WorkspaceTreeView: Cannot access variable while it is being initialized",

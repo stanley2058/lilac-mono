@@ -61,7 +61,8 @@ export async function deliverPendingInput(
     });
     return;
   }
-  update({ state: "preparing", error: undefined });
+  if (entry.state !== "preparing" || entry.error !== undefined)
+    update({ state: "preparing", error: undefined });
   const retained = entry.state === "uncertain" ? entry.input : undefined;
   const input = retained ?? (await prepare());
   if (!input) return;

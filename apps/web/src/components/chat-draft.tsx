@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { useStore } from "zustand";
 import { useQuery } from "@tanstack/react-query";
 import type { DraftThread } from "../draft-thread";
@@ -24,8 +25,6 @@ export const summarizeDraft = ({ text, ...draft }: Draft): DraftSummary => ({
 });
 export const emptySummary = summarizeDraft(emptyDraft);
 
-export const draftText = (draft: Draft) => draft.text;
-
 /**
  * Typing replaces the draft on every keystroke, so a shallow-compared selector over this keeps the
  * conversation from rerendering.
@@ -38,27 +37,36 @@ export const localThreadSettings = (thread: DraftThread | undefined) => {
 export const localDraftSummary = (thread: DraftThread | undefined) =>
   thread && summarizeDraft(thread.draft);
 
-export type DraftTextSource = {
-  local: boolean;
-  threadId: string;
-  options: ReturnType<typeof composerDraftOptions>;
-  initialData?: Draft;
-};
+export function useDraftSource(
+  threadId: string,
+  draftKey: string,
+  local: boolean,
+  initial?: Draft,
+) {
+  const { scope, draftCache } = useWorkspace();
+  return {
+    local,
+    threadId,
+    options: {
+      ...composerDraftOptions(scope, draftKey, draftCache),
+      initialData: draftKey === threadId ? initial : undefined,
+      enabled: !local,
+    },
+  };
+}
 
 /** Reads the draft text, so typing rerenders the composer instead of the whole conversation. */
-export function DraftComposer({
+export const DraftComposer = memo(function DraftComposer({
   source,
   ...props
-}: Omit<ComposerProps, "text"> & { source: DraftTextSource }) {
+}: Omit<ComposerProps, "draft"> & { source: ReturnType<typeof useDraftSource> }) {
   const { drafts } = useWorkspace();
-  const localText = useStore(drafts, (state) =>
-    source.local ? (state.localDrafts.get(source.threadId)?.draft.text ?? "") : "",
+  const localDraft = useStore(drafts, (state) =>
+    source.local ? state.localDrafts.get(source.threadId)?.draft : undefined,
   );
-  const saved = useQuery({
-    ...source.options,
-    initialData: source.initialData,
-    enabled: !source.local,
-    select: draftText,
-  });
-  return <Composer {...props} text={source.local ? localText : (saved.data ?? "")} />;
-}
+  const saved = useQuery(source.options);
+  // A paste and immediate send can both finish before Query notifies React.
+  // Keep the new draft's identity even when the text is empty before and after.
+  const draft = source.local ? localDraft : saved.data;
+  return <Composer {...props} draft={draft ?? emptyDraft} />;
+});

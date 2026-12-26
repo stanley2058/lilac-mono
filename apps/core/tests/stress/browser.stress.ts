@@ -412,6 +412,131 @@ test("the composer respects search focus taken while it mounts", async () => {
   expect(await page.locator(editor).textContent()).toBe("");
 });
 
+test("clearing a search does not request its results again", async () => {
+  const thread = await lane.session.createThread("browser-search");
+  const tag = lane.core.model.script("search", () => ({ text: "The nightingale sings." }));
+  await lane.ask(thread, `${tag} Which bird?`, 30_000);
+  const tab = await browser.open(lane, thread);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => tab.close());
+  const { page } = tab;
+  const search = page.getByLabel("Search conversations");
+  const results = page.getByRole("list", { name: "Search results" });
+  await page.locator('[aria-label="Message"][contenteditable="true"]').waitFor();
+  await search.click();
+  await search.fill("nightingale");
+  await results
+    .getByRole("button", { name: /nightingale/i })
+    .first()
+    .waitFor();
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await page.locator("[data-dm-card]").waitFor();
+  expect((await tab.measure()).calls["/search/query"]).toBe(1);
+});
+
+test("sending before the draft notification clears the composer", async () => {
+  const thread = await lane.session.createThread("browser-send-clear");
+  const tag = lane.core.model.script("send-clear", () => ({ text: "Message received." }));
+  const tab = await browser.open(lane, thread);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => tab.close());
+  const { page } = tab;
+  const editor = page.locator('[aria-label="Message"][contenteditable="true"]');
+  await editor.focus();
+  // Paste and submit before TanStack Query delivers the intermediate nonempty draft.
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1_000));
+  await page.keyboard.insertText(`${tag} First message.`);
+  await page.keyboard.press("Enter");
+  expect(await editor.textContent()).toBe("");
+  await page.keyboard.insertText("Second message.");
+  await page.clock.resume();
+  await page.getByText("Message received.", { exact: true }).last().waitFor();
+  expect(await editor.textContent()).toBe("Second message.");
+});
+
+test("switching drafts does not open completions from the previous caret", async () => {
+  const thread = await lane.session.createThread("browser-draft-completions");
+  const tab = await browser.open(lane, thread);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => tab.close());
+  const { page } = tab;
+  const editor = page.locator('[aria-label="Message"][contenteditable="true"]');
+  const dm = page.locator("[data-dm-card]");
+  const completions = page.locator("#composer-completions");
+  await dm.click();
+  await page.waitForURL("**/dm");
+  await tab.compose("second draft");
+  await page.goBack();
+  await page.waitForURL(`**/threads/${thread}`);
+  await tab.compose("first draft /");
+  await completions.waitFor();
+  await editor.press("Control+Home");
+  await completions.waitFor({ state: "hidden" });
+  await dm.click();
+  await editor.getByText("second draft", { exact: true }).waitFor();
+  const send = page.getByRole("button", { name: "Send message", exact: true });
+  await send.click({ trial: true });
+  expect(await completions.isVisible()).toBe(false);
+});
+
+test("moving a file in a saved thread keeps the draft caret and undo history", async () => {
+  const thread = await lane.session.createThread("browser-attachment-paste");
+  const tab = await browser.open(lane, thread);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => tab.close());
+  const { page } = tab;
+  const editor = page.locator('[aria-label="Message"][contenteditable="true"]');
+  const chip = editor.locator('[data-ui="composer-attachment-chip"][data-state="ready"]');
+  await editor.focus();
+  await page.locator('input[type="file"][aria-label="Attach files"]').setInputFiles({
+    name: "draft.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("test"),
+  });
+  await chip.waitFor();
+  await editor.press("Control+End");
+  await page.keyboard.insertText("hello world");
+  const original = await editor.textContent();
+
+  // Exercise the composer's clipboard format without touching the system clipboard.
+  const clipboard = await page.evaluateHandle(() => new DataTransfer());
+  const transfer = (type: "cut" | "paste") =>
+    editor.evaluate(
+      async (element, { type, clipboardData }) => {
+        const selection = document.getSelection()!;
+        const changed = new Promise<void>((resolve) =>
+          document.addEventListener("selectionchange", () => resolve(), { once: true }),
+        );
+        if (type === "cut") {
+          const range = document.createRange();
+          range.selectNode(element.querySelector("[data-composer-badge]")!);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        } else {
+          const text = element.querySelector("p")!.firstChild!;
+          selection.collapse(text, text.textContent!.indexOf("hello world") + 3);
+        }
+        await changed;
+        const event = new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true });
+        element.dispatchEvent(event);
+        return event.defaultPrevented;
+      },
+      { type, clipboardData: clipboard },
+    );
+  expect(await transfer("cut")).toBe(true);
+  await chip.waitFor({ state: "detached" });
+  expect(await transfer("paste")).toBe(true);
+  await chip.waitFor();
+  await editor.press("Shift+End");
+  expect(await page.evaluate(() => document.getSelection()?.toString())).toBe("lo world");
+  await editor.press("Control+z");
+  await chip.waitFor({ state: "detached" });
+  await editor.press("Control+z");
+  await chip.waitFor();
+  expect(await editor.textContent()).toBe(original);
+});
+
 test("a draft in a browser without space", async () => {
   const id = "browser-no-space";
   const records = payload("paragraphs", 64 * KIB);

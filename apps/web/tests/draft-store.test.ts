@@ -60,6 +60,28 @@ test("draft summaries track creation, clearing and removal without crossing sess
   expect(store.getState().localDrafts.size).toBe(0);
 });
 
+test("pending sends update only their conversation and stay in the current session", () => {
+  const store = createDraftStore();
+  const { setPending, summaries, ids } = store.getState();
+  const { entry } = prepareDraftSend(newDraftThread(), {
+    text: "Ready",
+    skillIds: [],
+    attachments: [],
+    mode: "steer",
+  });
+  setPending("first", () => [entry]);
+  const first = store.getState().pending.get("first");
+  setPending("second", () => [{ ...entry, commandId: "second" }]);
+  setPending("second", (items) => items.map((item) => ({ ...item, state: "uncertain" })));
+  expect(store.getState().pending.get("second")?.[0]?.state).toBe("uncertain");
+  setPending("second", null);
+  expect(store.getState().pending.has("second")).toBe(false);
+  expect(store.getState().pending.get("first")).toBe(first);
+  expect(store.getState().summaries).toBe(summaries);
+  expect(store.getState().ids).toBe(ids);
+  expect(createDraftStore().getState().pending.size).toBe(0);
+});
+
 test("rewind preparation claims survive navigation and reject stale owners", () => {
   const store = createDraftStore();
   const first = store.getState().claimRewind("dm", "turn", "question-draft")!;

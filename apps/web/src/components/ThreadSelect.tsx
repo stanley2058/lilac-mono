@@ -350,6 +350,7 @@ export function ThreadSelect({
   });
   const { data: settleDays } = useQuery({
     ...sidebarPreferencesOptions(client, online),
+    placeholderData: { autoSettleDays: defaultAutoSettleDays },
     select: (preferences) => preferences.autoSettleDays,
   });
   const names = participantNames ?? data?.items.map(({ user }) => user.displayName);

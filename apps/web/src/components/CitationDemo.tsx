@@ -91,7 +91,7 @@ export function CitationDemo() {
         footer={
           <Composer
             documentKey="citation-demo"
-            text={text}
+            draft={{ text }}
             onText={setText}
             attachments={[]}
             skillIds={[]}

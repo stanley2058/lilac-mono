@@ -384,7 +384,7 @@ export type ComposerEditorHandle = {
 };
 export type ComposerEditorProps = {
   ref?: Ref<ComposerEditorHandle>;
-  text: string;
+  draft: { readonly text: string };
   documentKey?: string;
   replacement?: ComposerReplacement;
   onReplacementApplied?: () => void;
@@ -506,7 +506,7 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
   const [openCitation, setOpenCitation] = useState<OpenCitation>();
   const current = useRef(props);
   current.current = props;
-  const lastText = useRef(props.text);
+  const lastText = useRef(props.draft.text);
   const documentKey = useRef(props.documentKey);
   const replacementId = useRef<symbol>(undefined);
   const seenAttachments = useRef(new Set<string>());
@@ -516,7 +516,7 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
   const pasting = useRef(false);
   const attachments = props.attachments ?? emptyAttachments;
   const skills = props.skills ?? emptySkills;
-  const [initialDocument] = useState(() => readComposerDocument(props.text).toJSON());
+  const [initialDocument] = useState(() => readComposerDocument(props.draft.text).toJSON());
   const editor = useEditor({
     immediatelyRender: false,
     shouldRerenderOnTransaction: false,
@@ -667,7 +667,7 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
       lastText.current = text;
       const skillIds = editorSkillIds(editor.state.doc);
       // Safari confirms IME text by deleting and reinserting it before React renders.
-      // Compare consecutive editor values: p.text can still precede the deletion.
+      // The rendered draft can still contain the value before the deletion.
       if (
         text !== previousText ||
         skillIds.join("\n") !== (p.skills ?? []).map((skill) => skill.id).join("\n")
@@ -677,6 +677,8 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
       p.onPrefix(composerCompletionPrefix(editor));
     },
     onSelectionUpdate: ({ editor, transaction }) => {
+      // Autofocus can move the old draft's caret before the new document is installed.
+      if (current.current.documentKey !== documentKey.current) return;
       if (transaction.getMeta(caretRefreshKey)) return;
       current.current.onPrefix(composerCompletionPrefix(editor));
     },
@@ -696,63 +698,7 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
     });
   }, [editor, props.documentKey, props.disabled, props.loadingDraft]);
   useEffect(() => setOpenCitation(undefined), [props.documentKey]);
-  useLayoutEffect(() => {
-    if (!editor || props.loadingDraft) return;
-    const switched = documentKey.current !== props.documentKey;
-    if (props.replacement && replacementId.current !== props.replacement.id) {
-      if (switched) replaceEditorDocument(editor, props.text);
-      replacementId.current = props.replacement.id;
-      documentKey.current = props.replacement.documentKey;
-      lastText.current = props.replacement.text;
-      applyEditorRewind(editor, props.replacement, skills);
-      props.onPlainText(composerText(editor.state.doc), props.replacement.text);
-      props.onReplacementApplied?.();
-      return;
-    }
-    if (switched) {
-      lastText.current = props.text;
-      documentKey.current = props.documentKey;
-      seenAttachments.current.clear();
-      referencedAttachments.current.clear();
-      historyAttachments.current = new WeakMap();
-      thumbnails.clear();
-      replaceEditorDocument(editor, props.text);
-      markEditorSkills(editor, skills);
-    } else if (props.text !== lastText.current) {
-      lastText.current = props.text;
-      updateEditorDocument(editor, props.text);
-      markEditorSkills(editor, skills);
-    }
-    props.onPlainText(composerText(editor.state.doc), props.text);
-  }, [
-    editor,
-    props.documentKey,
-    props.replacement,
-    props.onReplacementApplied,
-    props.loadingDraft,
-    props.text,
-    props.onPlainText,
-    skills,
-  ]);
-  useLayoutEffect(() => {
-    if (!editor || props.loadingDraft || props.replacement) return;
-    markEditorSkills(editor, skills);
-  }, [editor, props.loadingDraft, props.replacement, skills]);
-  useEffect(() => {
-    if (!editor) return;
-    editor.setEditable(!props.disabled, false);
-    const element = editor.view.dom;
-    for (const [name, value] of Object.entries({
-      "aria-controls": props.expanded ? "composer-completions" : undefined,
-      "aria-activedescendant": props.activeDescendant,
-    })) {
-      if (value) element.setAttribute(name, value);
-      else element.removeAttribute(name);
-    }
-    editor.view.dispatch(editor.state.tr);
-  }, [editor, props.disabled, props.expanded, props.activeDescendant, props.placeholder]);
-  useEffect(() => {
-    if (!editor || props.loadingDraft) return;
+  function syncAttachments(editor: Editor) {
     const keys = new Set(attachments.map((attachment) => attachment.key));
     const transaction = editor.state.tr;
     editor.state.doc.descendants((node, pos) => {
@@ -780,15 +726,88 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
     }
     seenAttachments.current = keys;
     referencedAttachments.current = editorAttachmentKeys(editor.state.doc);
-  }, [editor, attachments, props.loadingDraft]);
+  }
+  const applied = useRef<{
+    editor: Editor;
+    skills: readonly ComposerSkill[];
+    attachments: readonly Attachment[];
+  }>(undefined);
+  useLayoutEffect(() => {
+    if (!editor || props.loadingDraft) return;
+    const switched = documentKey.current !== props.documentKey;
+    const replacement = props.replacement;
+    if (replacement && replacementId.current !== replacement.id) {
+      return afterEditorCommit(editor, () => {
+        if (switched) replaceEditorDocument(editor, props.draft.text);
+        replacementId.current = replacement.id;
+        documentKey.current = replacement.documentKey;
+        lastText.current = replacement.text;
+        applyEditorRewind(editor, replacement, skills);
+        props.onPlainText(composerText(editor.state.doc), replacement.text);
+        props.onReplacementApplied?.();
+      });
+    }
+    const previous = applied.current;
+    const reset = switched || previous?.editor !== editor;
+    const changed = props.draft.text !== lastText.current;
+    const refreshSkills = reset || changed || previous.skills !== skills;
+    const refreshFiles = reset || previous.attachments !== attachments;
+    if (!refreshSkills && !refreshFiles) {
+      props.onPlainText(composerText(editor.state.doc), props.draft.text);
+      return;
+    }
+    return afterEditorCommit(editor, () => {
+      if (switched) {
+        documentKey.current = props.documentKey;
+        seenAttachments.current.clear();
+        referencedAttachments.current.clear();
+        historyAttachments.current = new WeakMap();
+        thumbnails.clear();
+        replaceEditorDocument(editor, props.draft.text);
+      } else if (changed) {
+        updateEditorDocument(editor, props.draft.text);
+      }
+      // Paste can finish its transaction between the file update and this microtask.
+      // Only a document replacement can supersede the text reported by onUpdate.
+      if (switched || changed) lastText.current = props.draft.text;
+      applied.current = { editor, skills, attachments };
+      if (refreshSkills) markEditorSkills(editor, skills);
+      props.onPlainText(composerText(editor.state.doc), lastText.current);
+      if (refreshFiles) syncAttachments(editor);
+    });
+  }, [
+    editor,
+    props.documentKey,
+    props.replacement,
+    props.onReplacementApplied,
+    props.loadingDraft,
+    props.draft,
+    props.onPlainText,
+    skills,
+    attachments,
+  ]);
+  useEffect(() => {
+    if (!editor) return;
+    editor.setEditable(!props.disabled, false);
+    const element = editor.view.dom;
+    for (const [name, value] of Object.entries({
+      "aria-controls": props.expanded ? "composer-completions" : undefined,
+      "aria-activedescendant": props.activeDescendant,
+    })) {
+      if (value) element.setAttribute(name, value);
+      else element.removeAttribute(name);
+    }
+    editor.view.dispatch(editor.state.tr);
+  }, [editor, props.disabled, props.expanded, props.activeDescendant, props.placeholder]);
   useImperativeHandle(
     props.ref,
     () => ({
       capturePaste: () => (editor ? captureEditorPaste(editor) : { cancel() {}, insert() {} }),
-      submissionText: () => (editor ? writeComposerDocument(editor.state.doc, false) : props.text),
-      draftText: () => (editor ? writeComposerDocument(editor.state.doc) : props.text),
+      submissionText: () =>
+        editor ? writeComposerDocument(editor.state.doc, false) : props.draft.text,
+      draftText: () => (editor ? writeComposerDocument(editor.state.doc) : props.draft.text),
       inlinePasteLength: (text) =>
-        editor ? inlinePasteLength(editor, text) : props.text.length + text.length,
+        editor ? inlinePasteLength(editor, text) : props.draft.text.length + text.length,
       hasMissingAttachments: () =>
         !!editor &&
         [...editorAttachmentKeys(editor.state.doc)].some(
@@ -807,7 +826,7 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
         editor.commands.focus();
       },
     }),
-    [editor, attachments, props.text],
+    [editor, attachments, props.draft.text],
   );
   useEffect(() => {
     if (!editor || !props.typeToFocus || props.disabled || props.loadingDraft) return;
@@ -875,7 +894,7 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
             )
           : null}
         <EditorDisabledContext value={props.disabled}>
-          <EditorContent editor={editor} />
+          {editor ? <EditorContent editor={editor} /> : <div className="composer-editor" />}
         </EditorDisabledContext>
       </CitationEditorContext>
     </AttachmentContext>

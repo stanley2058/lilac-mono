@@ -120,7 +120,7 @@ export function ReconnectionDemo() {
         <Composer
           documentKey={`reconnection-demo:${selected}`}
           catalog={catalog}
-          text={draft.text}
+          draft={draft}
           onText={(text) => update({ text })}
           skillIds={draft.skillIds}
           onSkills={(skillIds) => update({ skillIds })}

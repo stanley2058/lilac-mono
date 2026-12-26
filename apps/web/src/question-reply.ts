@@ -1,4 +1,5 @@
 import { createStore } from "zustand/vanilla";
+import type { NativeThreadStore } from "@stanley2058/lilac-client";
 import {
   isPendingSecretRequest,
   type NativeQuestion,
@@ -181,28 +182,34 @@ export function mergeClosedReply<Attachment, Draft extends ReplyDraft<Attachment
   };
 }
 
-/** A slot whose turns are not loaded hides its question cards, so any change to it counts. */
-export function questionSlotsChanged(
-  seen: Map<string, string>,
-  slotIds: readonly string[],
-  get: (slotId: string) => TurnSlot | undefined,
-): boolean {
-  let changed = false;
-  for (const id of slotIds) {
-    const slot = get(id);
-    if (slot && slot.kind !== "ready") {
+export function watchQuestionSlots(
+  store: NativeThreadStore,
+  refresh: (slotIds: readonly string[]) => void,
+) {
+  const seen = new Map(store.slotIds.map((id) => [id, questionSignature(store.get(id))]));
+  let checkpoint = store.checkpoint;
+  return store.subscribe(({ slotIds, patch }) => {
+    // A replay can change a question in unloaded history. Paging that same history cannot.
+    const replayed = checkpoint !== store.checkpoint || patch?.replace === true;
+    checkpoint = store.checkpoint;
+    let changed = false;
+    for (const id of slotIds) {
+      const slot = store.get(id);
+      if (slot && slot.kind !== "ready") {
+        if (replayed) changed = true;
+        continue;
+      }
+      const signature = questionSignature(slot);
+      if ((seen.get(id) ?? "") === signature) continue;
+      if (signature) seen.set(id, signature);
+      else seen.delete(id);
       changed = true;
-      continue;
     }
-    const signature = questionSignature(slot);
-    if ((seen.get(id) ?? "") === signature) continue;
-    seen.set(id, signature);
-    changed = true;
-  }
-  return changed;
+    if (changed) refresh(slotIds);
+  });
 }
 
-export function questionSignature(slot: TurnSlot | undefined): string {
+function questionSignature(slot: TurnSlot | undefined): string {
   if (slot?.kind !== "ready") return "";
   let signature = "";
   for (const message of slot.messages)

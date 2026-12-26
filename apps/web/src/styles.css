@@ -32,8 +32,8 @@
     margin: 0;
     min-width: 20rem;
   }
-  html:has(.app-shell),
-  body:has(.app-shell) {
+  :root[data-chat-workspace],
+  :root[data-chat-workspace] body {
     overflow: hidden;
     overscroll-behavior: none;
   }

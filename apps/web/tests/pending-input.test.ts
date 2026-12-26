@@ -75,6 +75,20 @@ const accepted: CommandOutcome = {
   receipt: { inputId: "input", messageId: "message", state: "queued" },
 };
 
+test("preparation leaves a new send alone but clears the prior error on retry", async () => {
+  const f = fixture();
+  f.outcomes.push(rejected, accepted);
+  const first = f.entry();
+  const sending = f.send();
+  expect(f.entry()).toBe(first);
+  await sending;
+  expect(f.entry().error).toBe("Thread changed");
+  const retry = f.send();
+  expect(f.entry()).toMatchObject({ state: "preparing", error: undefined });
+  await retry;
+  expect(f.removed()).toBe(true);
+});
+
 test("a definitive rejection rebuilds generation and delivery mode on retry", async () => {
   const f = fixture();
   f.outcomes.push(rejected, accepted);

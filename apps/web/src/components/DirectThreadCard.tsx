@@ -1,6 +1,6 @@
 import { CopySessionIdContextMenuItem } from "./CopySessionIdMenuItem";
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent } from "./ui/context-menu";
-import { useContext } from "react";
+import { memo, useContext } from "react";
 import { CircleAlert, Hourglass, MessageCircleQuestion, Workflow } from "lucide-react";
 import type { NativeThread } from "@stanley2058/lilac-client-protocol";
 import { cn } from "cn";
@@ -14,7 +14,7 @@ import {
 } from "./ThreadSelect";
 import { LoadingSpinner } from "./ui/loading-spinner";
 
-export function DirectThreadCard({
+export const DirectThreadCard = memo(function DirectThreadCard({
   thread,
   selected,
   now,
@@ -89,7 +89,7 @@ export function DirectThreadCard({
       </ContextMenuContent>
     </ContextMenu>
   );
-}
+});
 
 function DirectThreadPreview({
   thread,

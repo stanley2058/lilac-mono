@@ -25,7 +25,13 @@ import {
 
 import { WebNativeCache } from "../src/cache";
 import { questionDraftKey } from "../src/question-reply";
-import { sidebarOptions, settledCountOptions, refreshSidebar } from "../src/sidebar-queries";
+import {
+  createSidebarListener,
+  sidebarOptions,
+  settledCountOptions,
+  refreshSidebar,
+} from "../src/sidebar-queries";
+import { createThreadMetadataStore } from "../src/thread-metadata-store";
 
 type Rpc = NonNullable<NativeClient["rpc"]>;
 type QueryRPC = Partial<{ [K in keyof Rpc]: Partial<Rpc[K]> }>;
@@ -149,6 +155,17 @@ test("queue events during initial loading replace the obsolete request", async (
   queries.clear();
 });
 
+const unread = {
+  id: "first",
+  title: "First",
+  displayStatus: "completed" as const,
+  starterId: "owner",
+  capabilities: { read: true, edit: true, share: true },
+  revision: 1,
+  updatedAt: 1,
+  archived: false,
+};
+
 test("sidebar refresh cancels a stale initial read before fetching new membership", async () => {
   const pending = Promise.withResolvers<NativeRpcOutputs["sidebar"]["list"]>();
   let requests = 0;
@@ -165,14 +182,125 @@ test("sidebar refresh cancels a stale initial read before fetching new membershi
     },
   });
   const queries = cache();
-  const observer = new InfiniteQueryObserver(queries, sidebarOptions(client, "active", true));
+  const store = createThreadMetadataStore();
+  const observer = new InfiniteQueryObserver(
+    queries,
+    sidebarOptions(client, "active", true, store),
+  );
   const stop = observer.subscribe(() => {});
   await refreshSidebar(queries);
   expect(initialSignal?.aborted).toBe(true);
   expect(requests).toBe(2);
-  pending.resolve({ items: [], total: 1 });
+  pending.resolve({ items: [unread], total: 1 });
   await pending.promise;
   expect(observer.getCurrentResult().data?.pages[0]?.total).toBe(7);
+  expect(store.getState().threads.size).toBe(0);
+  stop();
+  queries.clear();
+});
+
+test("duplicate thread and catalog reports share a sidebar read only while it is in flight", async () => {
+  const started = Promise.withResolvers<AbortSignal>();
+  const slow = Promise.withResolvers<NativeRpcOutputs["sidebar"]["list"]>();
+  let requests = 0;
+  const client = clientWith({
+    sidebar: {
+      list: async (_input, options) => {
+        if (++requests !== 2) return { items: [], total: requests };
+        started.resolve(options!.signal!);
+        return slow.promise;
+      },
+    },
+  });
+  const queries = cache();
+  const observer = new InfiniteQueryObserver(
+    queries,
+    sidebarOptions(client, "active", true, createThreadMetadataStore()),
+  );
+  const stop = observer.subscribe(() => {});
+  await observer.refetch();
+  const notify = createSidebarListener(queries);
+  const refresh = notify({ kind: "thread", thread: unread });
+  const signal = await started.promise;
+  await notify({ kind: "thread", thread: { ...unread } });
+  expect(requests).toBe(2);
+  expect(signal.aborted).toBe(false);
+  const newer = { ...unread, revision: 2, updatedAt: 2 };
+  await notify({ kind: "thread", thread: newer });
+  expect(signal.aborted).toBe(true);
+  slow.resolve({ items: [unread], total: 99 });
+  await refresh;
+  expect(observer.getCurrentResult().data?.pages[0]?.total).toBe(3);
+  await notify({ kind: "thread", thread: newer });
+  expect(requests).toBe(4);
+  await notify({ kind: "removed", threadId: unread.id });
+  expect(requests).toBe(5);
+  stop();
+  queries.clear();
+});
+
+test("live activity follows the newest matching sidebar section after settling and reopening", async () => {
+  const queries = cache();
+  const notify = createSidebarListener(queries);
+  const updates = { ...unread, revision: 2, updatedAt: 2 };
+  const snapshot = { pages: [{ items: [unread], total: 1 }], pageParams: [undefined] };
+  const active = ["sidebar", "active"];
+  const settled = ["sidebar", "settled"];
+  queries.setQueryData(settled, snapshot, { updatedAt: 1 });
+  queries.setQueryData(active, snapshot, { updatedAt: 2 });
+  await notify({ kind: "thread", thread: updates });
+  expect(queries.getQueryState(active)?.isInvalidated).toBe(false);
+  queries.setQueryData(settled, snapshot, { updatedAt: 3 });
+  await notify({ kind: "thread", thread: updates });
+  expect(queries.getQueryState(active)?.isInvalidated).toBe(true);
+  queries.setQueryData(active, snapshot, { updatedAt: 4 });
+  await notify({ kind: "thread", thread: { ...updates, archived: true } });
+  expect(queries.getQueryState(active)?.isInvalidated).toBe(true);
+  queries.clear();
+});
+
+test("a pending sidebar read preserves live receipts and removals but accepts higher revisions", async () => {
+  const pending = Promise.withResolvers<NativeRpcOutputs["sidebar"]["list"]>();
+  const client = clientWith({ sidebar: { list: () => pending.promise } });
+  const newer = { ...unread, id: "newer" };
+  const removed = { ...unread, id: "removed" };
+  const store = createThreadMetadataStore([unread, newer, removed]);
+  const queries = cache();
+  const loading = queries.fetchInfiniteQuery(sidebarOptions(client, "active", true, store));
+  store.getState().put([
+    { ...unread, displayStatus: "idle" },
+    { ...newer, displayStatus: "idle" },
+  ]);
+  store.getState().remove(removed.id);
+  pending.resolve({ items: [unread, removed, { ...newer, revision: 2 }], total: 3 });
+  await loading;
+  const { threads } = store.getState();
+  expect(threads.get(unread.id)?.displayStatus).toBe("idle");
+  expect(threads.has(removed.id)).toBe(false);
+  expect(threads.get(newer.id)?.revision).toBe(2);
+  queries.clear();
+});
+
+test("loading another sidebar page preserves a read receipt for the first page", async () => {
+  const client = clientWith({
+    sidebar: {
+      list: async ({ cursor }) =>
+        cursor
+          ? { items: [{ ...unread, id: "second" }], total: 2 }
+          : { items: [unread], total: 2, nextCursor: "more" },
+    },
+  });
+  const store = createThreadMetadataStore();
+  const queries = cache();
+  const options = sidebarOptions(client, "active", true, store);
+  const observer = new InfiniteQueryObserver(queries, options);
+  const stop = observer.subscribe(() => {});
+  await queries.fetchInfiniteQuery(options);
+  expect(store.getState().threads.get("first")?.displayStatus).toBe("completed");
+  store.getState().put([{ ...unread, displayStatus: "idle" }]);
+  await observer.fetchNextPage();
+  expect(store.getState().threads.get("first")?.displayStatus).toBe("idle");
+  expect(store.getState().threads.get("second")?.displayStatus).toBe("completed");
   stop();
   queries.clear();
 });
@@ -335,7 +463,8 @@ test("collapsed settled queues fetch only counts across refreshes and load rows 
     },
   });
   const queries = cache();
-  const list = new InfiniteQueryObserver(queries, sidebarOptions(client, "settled", false));
+  const store = createThreadMetadataStore();
+  const list = new InfiniteQueryObserver(queries, sidebarOptions(client, "settled", false, store));
   const count = new QueryObserver(queries, settledCountOptions(client, true));
   const stopList = list.subscribe(() => {});
   const stopCount = count.subscribe(() => {});
@@ -344,10 +473,10 @@ test("collapsed settled queues fetch only counts across refreshes and load rows 
   await refreshSidebar(queries);
   expect(limits).toEqual([0, 0]);
   expect(count.getCurrentResult().data?.total).toBe(42);
-  list.setOptions(sidebarOptions(client, "settled", true));
-  await queries.fetchInfiniteQuery(sidebarOptions(client, "settled", true));
+  list.setOptions(sidebarOptions(client, "settled", true, store));
+  await queries.fetchInfiniteQuery(sidebarOptions(client, "settled", true, store));
   expect(limits).toEqual([0, 0, 100]);
-  list.setOptions(sidebarOptions(client, "settled", false));
+  list.setOptions(sidebarOptions(client, "settled", false, store));
   await refreshSidebar(queries);
   expect(limits).toEqual([0, 0, 100, 0]);
   stopList();

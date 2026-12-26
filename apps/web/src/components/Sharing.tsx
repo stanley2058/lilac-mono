@@ -16,7 +16,7 @@ function accessOptions(readOnly = false): SelectOption<"read" | "edit">[] {
   ];
 }
 
-export function Sharing({ thread }: { thread: NativeThread }) {
+export function Sharing({ thread }: { thread: Pick<NativeThread, "id" | "starterId"> }) {
   const { client } = useWorkspace();
   const online = useNativeOnline(client);
   const queries = useQueryClient();

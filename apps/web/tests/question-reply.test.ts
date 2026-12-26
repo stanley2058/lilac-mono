@@ -8,8 +8,7 @@ import {
   nextPromptStep,
   promptAnswered,
   questionPrompts,
-  questionSignature,
-  questionSlotsChanged,
+  watchQuestionSlots,
   questionReplyTarget,
   questionTitle,
   replyText,
@@ -190,12 +189,8 @@ describe("pending list refresh", () => {
         },
       ],
     });
-    const seen = new Map(store.slotIds.map((id) => [id, questionSignature(store.get(id))]));
     const refreshes: string[][] = [];
-    store.subscribe((change) => {
-      if (questionSlotsChanged(seen, change.slotIds, (id) => store.get(id)))
-        refreshes.push([...change.slotIds]);
-    });
+    watchQuestionSlots(store, (ids) => refreshes.push([...ids]));
     return { store, refreshes };
   }
 
@@ -218,6 +213,48 @@ describe("pending list refresh", () => {
       }),
     ).toBe("applied");
     expect(refreshes).toEqual([["old"]]);
+  });
+
+  test("loading older history only refreshes if it reveals a changed question", () => {
+    const { store, refreshes } = threadWithHistoryGap();
+    store.failHydration("old", "Unavailable");
+    store.deferFailedRanges();
+    expect(
+      store.hydrate({
+        slotId: "old",
+        historyGeneration: 0,
+        projectionRevision: 1,
+        slots: [
+          { kind: "deferred", slotId: "earlier", position: 0, endPosition: 3 },
+          { kind: "ready", slotId: "turn_3", turnId: "turn_3", position: 3, messages: [] },
+        ],
+      }),
+    ).toBe("applied");
+    expect(refreshes).toEqual([]);
+    expect(
+      store.hydrate({
+        slotId: "earlier",
+        historyGeneration: 0,
+        projectionRevision: 1,
+        slots: [
+          { kind: "deferred", slotId: "first", position: 0, endPosition: 2 },
+          {
+            kind: "ready",
+            slotId: "turn_2",
+            turnId: "turn_2",
+            position: 2,
+            messages: [
+              {
+                id: "ask",
+                role: "assistant",
+                parts: [{ type: "data-question", id: "ask", data: question("ask") }],
+              },
+            ],
+          },
+        ],
+      }),
+    ).toBe("applied");
+    expect(refreshes).toHaveLength(1);
   });
 
   test("streaming text in loaded turns does not refresh the list", () => {

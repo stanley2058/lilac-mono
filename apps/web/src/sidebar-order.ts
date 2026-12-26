@@ -9,6 +9,12 @@ export const sidebarLabels = { pinned: "Pinned", active: "Active", settled: "Set
 export type QueueThread = { id: string; source?: NativeThread };
 export type ThreadQueues = Record<SidebarSection, QueueThread[]>;
 export type ThreadMove = NativeRpcInputs["sidebar"]["move"];
+export function queueSource(
+  item: NativeThread | undefined,
+  live: NativeThread | undefined,
+): NativeThread | undefined {
+  return item && live ? newerThread(item, live) : item;
+}
 export function moveInQueues(queues: ThreadQueues, move: ThreadMove): ThreadQueues {
   const thread = sidebarSections
     .flatMap((section) => queues[section])
@@ -44,6 +50,20 @@ export function dropAction(
   return from === "pinned" ? "Unpin" : "Unsettle";
 }
 
+export function sidebarArchiveChanges(
+  pages: readonly { items: readonly NativeThread[] }[],
+  threads: ReadonlyMap<string, NativeThread>,
+) {
+  const updates = new Map<string, NativeThread>();
+  for (const page of pages) {
+    for (const item of page.items) {
+      const live = threads.get(item.id);
+      if (live && live.archived !== item.archived) updates.set(item.id, live);
+    }
+  }
+  return updates;
+}
+
 export function sidebarSnapshot(
   snapshots: { section: SidebarSection; items: NativeThread[]; updatedAt: number }[],
   fallback: NativeThread[] = [],
@@ -54,7 +74,8 @@ export function sidebarSnapshot(
   const seen = new Set<string>();
   for (const snapshot of [...snapshots].sort((a, b) => b.updatedAt - a.updatedAt)) {
     for (const item of snapshot.items) {
-      const source = newerThread(latest?.(item.id), item);
+      const live = latest?.(item.id);
+      const source = live ? newerThread(item, live) : item;
       if (source.archived || seen.has(source.id)) continue;
       seen.add(source.id);
       queues[snapshot.section].push({ id: source.id, source });

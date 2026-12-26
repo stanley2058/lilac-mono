@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { queryOptions, skipToken, useQuery } from "@tanstack/react-query";
+import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { ListStart } from "lucide-react";
 import type { NativeClient } from "@stanley2058/lilac-client";
 import type { NativeRpcOutputs, NativeThread } from "@stanley2058/lilac-client-protocol";
@@ -7,8 +9,7 @@ import { useOptionalWorkspace, useWorkspace } from "../workspace-context";
 import { useNativeOnline } from "../queries";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
-type Context = Omit<NativeRpcOutputs["threads"]["context"], "evaluatedAt">;
-const RecentContext = createContext<Context | undefined>(undefined);
+const RecentContext = createContext<ReturnType<typeof timelineContext> | undefined>(undefined);
 export const useRecentContext = () => useContext(RecentContext);
 
 export function recentContextOptions(
@@ -24,47 +25,59 @@ export function recentContextOptions(
   });
 }
 
-// Each poll answers with a new evaluation time. Leaving it out keeps the shared value stable, so
-// timeline rows rerender only when the context itself changes.
-function withoutEvaluation({
-  evaluatedAt: _evaluatedAt,
-  ...context
-}: NativeRpcOutputs["threads"]["context"]): Context {
-  return context;
+// Poll times and the session expiry change independently of the visible turn boundaries.
+function timelineContext({
+  historyGeneration,
+  firstTurnPosition,
+  summarizedBeforePosition,
+  timestampGapMs,
+}: NativeRpcOutputs["threads"]["context"]) {
+  return { historyGeneration, firstTurnPosition, summarizedBeforePosition, timestampGapMs };
+}
+
+// A run fixes the context start. Poll for compaction while it streams, then refresh
+// on settlement even if a fast reply skipped the running state.
+export function dmContextTarget(
+  thread: Pick<NativeThread, "id" | "kind" | "activeRunId" | "revision"> | undefined,
+) {
+  if (thread?.kind !== "dm") return;
+  return {
+    id: thread.id,
+    activeRunId: thread.activeRunId,
+    idleRevision: thread.activeRunId ? undefined : thread.revision,
+  };
 }
 
 export function RecentContextProvider({
-  thread,
+  threadId,
+  fallbackThread,
   children,
 }: {
-  thread?: NativeThread;
+  threadId: string;
+  fallbackThread?: NativeThread;
   children: ReactNode;
 }) {
-  const { client } = useWorkspace();
+  const { client, threadMetadata } = useWorkspace();
+  const dm = useStore(
+    threadMetadata,
+    useShallow((state) => dmContextTarget(state.threads.get(threadId) ?? fallbackThread)),
+  );
   const online = useNativeOnline(client);
   const query = useQuery({
-    ...recentContextOptions(client, thread?.id),
-    enabled: online && thread?.kind === "dm",
+    ...recentContextOptions(client, dm?.id),
+    enabled: online && !!dm,
     refetchInterval: ({ state }) => {
-      if (thread?.activeRunId) return 1000;
+      if (dm?.activeRunId) return 1000;
       return state.data?.expiresAt
         ? Math.min(30_000, Math.max(1, state.data.expiresAt - Date.now()))
         : 30_000;
     },
-    select: withoutEvaluation,
+    select: timelineContext,
   });
   const { refetch } = query;
   useEffect(() => {
-    if (online && thread?.kind === "dm") void refetch();
-  }, [
-    online,
-    thread?.kind,
-    thread?.id,
-    thread?.activeRunId,
-    thread?.displayStatus,
-    thread?.revision,
-    refetch,
-  ]);
+    if (online && dm) void refetch();
+  }, [online, dm, refetch]);
   return <RecentContext value={query.data}>{children}</RecentContext>;
 }
 
@@ -95,12 +108,15 @@ export function NextContextStartAfter({
   show: boolean;
 }) {
   const client = useOptionalWorkspace()?.client;
-  const evaluatedAt = useQuery({
+  const newContext = useQuery({
     ...recentContextOptions(client, threadId),
     enabled: false,
-    select: (context) => context.evaluatedAt,
+    select: (context) =>
+      !context.active &&
+      context.firstTurnPosition === null &&
+      contextCoversTurn(context.evaluatedAt, turn),
   }).data;
-  return <NextContextStart hidden={!show || !contextCoversTurn(evaluatedAt, turn)} />;
+  return <NextContextStart hidden={!show || !newContext} />;
 }
 
 export function ContextMessage({

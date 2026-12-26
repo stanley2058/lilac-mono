@@ -181,13 +181,6 @@ export function AgentWorkDemo() {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, []);
-  function select(index: number) {
-    setPlayhead({ stage: index, frame: 0, playing: false });
-    setSent(false);
-    setOptimistic(undefined);
-    setFeedback("");
-    setWorkflowOverride(undefined);
-  }
   function togglePlayback() {
     setOptimistic(undefined);
     setFeedback("");
@@ -254,10 +247,20 @@ export function AgentWorkDemo() {
         ),
       })),
     });
-    question.reset();
     setFeedback(reply ? `Sent: ${reply.replaceAll("\n\n", " · ")}` : "Question dismissed.");
   }
   const question = useQuestionReplyDemo(demoQuestion, settleQuestion);
+  function select(index: number) {
+    if (asking) {
+      question.reset();
+      setAnswering(true);
+    }
+    setPlayhead({ stage: index, frame: 0, playing: false });
+    setSent(false);
+    setOptimistic(undefined);
+    setFeedback("");
+    setWorkflowOverride(undefined);
+  }
   const replying = asking && answering;
   function questionHeader() {
     if (replying)
@@ -392,7 +395,7 @@ export function AgentWorkDemo() {
                           ) : null}
                           <Composer
                             documentKey={replying ? question.documentKey : "demo"}
-                            text={replying ? question.text : text}
+                            draft={{ text: replying ? question.text : text }}
                             onText={replying ? question.onText : setText}
                             header={questionHeader()}
                             placeholder={replying ? question.placeholder : undefined}

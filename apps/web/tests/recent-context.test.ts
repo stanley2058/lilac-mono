@@ -1,5 +1,17 @@
 import { expect, test } from "bun:test";
-import { contextCoversTurn } from "../src/components/RecentContext";
+import { contextCoversTurn, dmContextTarget } from "../src/components/RecentContext";
+
+test("DM context refreshes on run boundaries and idle history changes", () => {
+  const idle = { id: "direct", kind: "dm" as const, revision: 1 };
+  const active = { ...idle, activeRunId: "a", revision: 2 };
+  expect(dmContextTarget(active)).not.toEqual(dmContextTarget(idle));
+  expect(dmContextTarget({ ...active, revision: 3 })).toEqual(dmContextTarget(active));
+  expect(dmContextTarget({ ...active, activeRunId: "b" })).not.toEqual(dmContextTarget(active));
+  const settled = dmContextTarget({ ...idle, revision: 4 });
+  expect(settled).not.toEqual(dmContextTarget(active));
+  expect(settled).not.toEqual(dmContextTarget(idle));
+  expect(dmContextTarget({ id: "ordinary", revision: 1 })).toBeUndefined();
+});
 
 test("a context read from before a fast reply settled does not mark a new context", () => {
   const turn = { startedAt: 1_000, settledAt: 1_400 };
