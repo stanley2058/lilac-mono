@@ -13,6 +13,7 @@ import {
   storedMessageV1Schema as eventStoredMessageV1Schema,
   storedMessagesV1Schema,
   type AdapterPlatform,
+  type BusMessageV2,
   type CoreLineageAtomV2,
   type CoreRequestAliasV2,
   type StoredFilePartV1 as EventStoredFilePartV1,
@@ -1054,6 +1055,27 @@ export function hashCanonicalStoredMessagesV2(
     );
   }
   return Result.ok(hashNormalizedStoredMessagesV2(normalized));
+}
+
+export function parseNormalizedCanonicalMessages(
+  value: unknown,
+): ResultType<StoredMessageV1[], StoredMessageValidationError> {
+  const normalized = normalizeStoredMessagesV1(value);
+  if (normalized === null) {
+    return Result.err(
+      new StoredMessageValidationError({
+        message: "Stored transcript messages contain inline or invalid binary content",
+      }),
+    );
+  }
+  return Result.ok(normalized);
+}
+
+export function prepareStoredMessagesV2(value: readonly (StoredMessageV1 | BusMessageV2)[]) {
+  return parseNormalizedCanonicalMessages(value).map((messages) => ({
+    messages,
+    digest: hashNormalizedStoredMessagesV2(messages),
+  }));
 }
 
 /** Hashes messages that a schema pass over JSON values already validated. */

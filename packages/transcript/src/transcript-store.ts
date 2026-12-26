@@ -74,8 +74,9 @@ import {
   normalizeResourceImagePreview,
   normalizeResourceDetectedMediaType,
   normalizeResourceRecordV1,
-  normalizeStoredMessagesV1,
-  StoredMessageValidationError,
+  parseNormalizedCanonicalMessages,
+  prepareStoredMessagesV2,
+  type StoredMessageValidationError,
   TRANSCRIPT_PERSISTENCE_SCHEMA_VERSION,
   type CompactionCheckpointMeta as PersistedCompactionCheckpointMeta,
   type CoreNamedClaudeAttemptRow,
@@ -1154,8 +1155,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   }): ResultType<void, TranscriptStoreWriteError> {
     const now = Date.now();
     const preparedMessages = Result.gen(function* () {
-      const messages = yield* parseNormalizedCanonicalMessages(input.messages);
-      const digest = yield* hashCanonicalStoredMessagesV2(messages);
+      const { messages, digest } = yield* prepareStoredMessagesV2(input.messages);
       const resourceIds = yield* collectStoredResourceIds(messages);
       const blobReferences = yield* collectStoredBlobReferences(messages);
       return Result.ok({ messages, digest, resourceIds, blobReferences });
@@ -2618,16 +2618,19 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   getCoreRequestAtomMetadata(input: {
     requestId: string;
   }): ResultType<CoreRequestAtomMetadata | null, TranscriptStoreReadError> {
-    return this.getRequestTranscript(input).andThen((transcript) => {
+    return Result.gen(function* (this: SqliteTranscriptStore) {
+      const transcript = yield* this.getRequestTranscript(input);
       if (!transcript?.providerState) return Result.ok(null);
       const providerState = transcript.providerState;
-      return hashCanonicalStoredMessagesV2(transcript.messages).map((computed) => ({
+      return Result.ok({
         requestId: transcript.requestId,
-        transcriptDigest: transcript.transcriptDigest ?? computed.hash,
+        transcriptDigest:
+          transcript.transcriptDigest ??
+          (yield* hashCanonicalStoredMessagesV2(transcript.messages)).hash,
         providerFamily: providerState.lastFamily,
         containsCrossFamilyTurns: providerState.containsCrossFamilyTurns,
-      }));
-    });
+      });
+    }, this);
   }
 
   private saveCorePrimaryLineageManifestInTransaction(
@@ -2825,10 +2828,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
             continue;
           }
           if (atom.kind === "synthetic") {
-            const storedMessages = yield* parseNormalizedCanonicalMessages(
-              segment.canonicalMessages,
-            );
-            const digest = yield* hashCanonicalStoredMessagesV2(storedMessages);
+            const { digest } = yield* prepareStoredMessagesV2(segment.canonicalMessages);
             if (digest.hash !== atom.messageDigest) {
               return Result.ok("stale-synthetic-lineage");
             }
@@ -2903,8 +2903,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       const surfaceAtoms = segment.atoms.filter((atom) => atom.kind === "surface");
       if (surfaceAtoms.length === 0) return Result.ok(null);
       const surfaceMessageIds = surfaceAtoms.map((atom) => atom.messageId);
-      const storedMessages = yield* parseNormalizedCanonicalMessages(segment.canonicalMessages);
-      const segmentDigest = (yield* hashCanonicalStoredMessagesV2(storedMessages)).hash;
+      const segmentDigest = (yield* prepareStoredMessagesV2(segment.canonicalMessages)).digest.hash;
       const projectedMessages: StoredMessageV1[] = [];
       let regrouped = false;
       for (const atom of surfaceAtoms) {
@@ -5254,20 +5253,6 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     });
     return decoded.map((value) => value.value.count > 0);
   }
-}
-
-function parseNormalizedCanonicalMessages(
-  value: unknown,
-): ResultType<StoredMessageV1[], StoredMessageValidationError> {
-  const normalized = normalizeStoredMessagesV1(value);
-  if (normalized === null) {
-    return Result.err(
-      new StoredMessageValidationError({
-        message: "Stored transcript messages contain inline or invalid binary content",
-      }),
-    );
-  }
-  return Result.ok(normalized);
 }
 
 function decodeCoreOwnedBlobRow(

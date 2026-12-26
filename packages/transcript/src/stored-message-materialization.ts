@@ -1,4 +1,11 @@
-import { modelMessageSchema, type ModelMessage } from "ai";
+import {
+  assistantModelMessageSchema,
+  modelMessageSchema,
+  systemModelMessageSchema,
+  toolModelMessageSchema,
+  userModelMessageSchema,
+  type ModelMessage,
+} from "ai";
 import { isAudioOnlyContainer } from "./resource/media-probe";
 import {
   materializeBlobRead,
@@ -121,10 +128,28 @@ type ResourceReadCallDecision =
       readonly resource: StoredResourcePartV1 | undefined;
     };
 
+// The SDK's union parses the content once for each role it tries. Leave accessors to the SDK
+// so picking a schema never reads a getter an extra time.
+function providerMessageSchema(message: ModelMessage | StoredMessageV1): typeof modelMessageSchema {
+  if (!message) return modelMessageSchema;
+  switch (Object.getOwnPropertyDescriptor(message, "role")?.value) {
+    case "system":
+      return systemModelMessageSchema;
+    case "user":
+      return userModelMessageSchema;
+    case "assistant":
+      return assistantModelMessageSchema;
+    case "tool":
+      return toolModelMessageSchema;
+    default:
+      return modelMessageSchema;
+  }
+}
+
 function decodeProviderMessageForPersistence(
-  value: unknown,
+  value: ModelMessage | StoredMessageV1,
 ): ResultType<ModelMessage, StoredMessageProjectionError> {
-  const decoded = modelMessageSchema.safeParse(value);
+  const decoded = providerMessageSchema(value).safeParse(value);
   return decoded.success
     ? Result.ok(decoded.data)
     : Result.err(
@@ -191,7 +216,7 @@ function restoreResourceReadResult(
 
 function projectResourceReadResultsForStorage(
   messages: readonly {
-    readonly message: unknown;
+    readonly message: ModelMessage | StoredMessageV1;
     readonly reconstructResourceReads: boolean;
   }[],
 ): unknown[] {
@@ -199,7 +224,7 @@ function projectResourceReadResultsForStorage(
 
   return messages.map(({ message, reconstructResourceReads }) => {
     if (!reconstructResourceReads) return message;
-    const decoded = modelMessageSchema.safeParse(message);
+    const decoded = providerMessageSchema(message).safeParse(message);
     if (!decoded.success || typeof decoded.data.content === "string") return message;
 
     const content = decoded.data.content.map((part) => {
@@ -1043,7 +1068,7 @@ async function materializeStoredMessage(input: {
   readonly resourceTarget: StoredResourceProviderTarget | undefined;
 }): Promise<ResultType<ModelMessage, StoredMessageMaterializationError>> {
   if (typeof input.message.content === "string") {
-    const decoded = modelMessageSchema.safeParse(input.message);
+    const decoded = providerMessageSchema(input.message).safeParse(input.message);
     if (decoded.success) return Result.ok(decoded.data);
     return Result.err(
       new StoredMessageMaterializationError({
@@ -1058,7 +1083,7 @@ async function materializeStoredMessage(input: {
     if (materialized.isErr()) return Result.err(materialized.error);
     content.push(...materialized.value);
   }
-  const decoded = modelMessageSchema.safeParse({ ...input.message, content });
+  const decoded = providerMessageSchema(input.message).safeParse({ ...input.message, content });
   if (decoded.success) return Result.ok(decoded.data);
   return Result.err(
     new StoredMessageMaterializationError({

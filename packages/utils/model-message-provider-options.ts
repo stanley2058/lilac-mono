@@ -18,11 +18,15 @@ const openAIMessagePhaseMetadataSchema = z.object({
 });
 
 export function openAIMessagePhase(value: unknown): OpenAIMessagePhase | undefined {
+  if (value === undefined) return undefined;
   const parsed = openAIMessagePhaseMetadataSchema.safeParse(value);
   return parsed.success ? parsed.data.openai.phase : undefined;
 }
 
 export function decodeOpenAICompactionPart(value: unknown): OpenAICompactionPart | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const type = Object.getOwnPropertyDescriptor(value, "type");
+  if (type && "value" in type && type.value !== "custom") return undefined;
   const parsed = openAICompactionPartSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 }

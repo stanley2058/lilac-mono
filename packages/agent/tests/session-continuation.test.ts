@@ -3,6 +3,7 @@ import type { ModelMessage } from "ai";
 
 import {
   advanceHistoryProviderState,
+  canonicalJsonStringify,
   classifyHistoryProviderFamily,
   hashCanonicalMessagesV1,
   hashExecutionScopeV1,
@@ -38,6 +39,52 @@ describe("session continuation provider contracts", () => {
       lastFamily: "claude-code",
       containsCrossFamilyTurns: true,
     });
+  });
+});
+
+describe("canonical JSON", () => {
+  it("sorts nested objects and preserves repeated values outside the current path", () => {
+    const shared = { b: [null, true, false, -0], a: "text" };
+    expect(canonicalJsonStringify([shared, { nested: shared }])).toBe(
+      '[{"a":"text","b":[null,true,false,0]},{"nested":{"a":"text","b":[null,true,false,0]}}]',
+    );
+  });
+
+  it("reads each property in input order before sorting keys and keeps JSON index ordering", () => {
+    const seen: string[] = [];
+    const value = {
+      get z() {
+        seen.push("z");
+        return { "10": "ten", "2": "two", "01": "one" };
+      },
+      get a() {
+        seen.push("a");
+        return { ["__proto__"]: null };
+      },
+    };
+    expect(canonicalJsonStringify(value)).toBe(
+      '{"a":{"__proto__":null},"z":{"2":"two","10":"ten","01":"one"}}',
+    );
+    expect(seen).toEqual(["z", "a"]);
+  });
+
+  it("rejects cycles, non-plain objects and invalid primitives inside containers", () => {
+    const cycle: unknown[] = [];
+    cycle.push(cycle);
+    for (const value of [
+      cycle,
+      new Date(0),
+      { toJSON: () => 0 },
+      undefined,
+      Infinity,
+      -Infinity,
+      NaN,
+      1n,
+      Symbol("x"),
+      () => {},
+    ]) {
+      expect(() => canonicalJsonStringify({ items: [value] })).toThrow(TypeError);
+    }
   });
 });
 

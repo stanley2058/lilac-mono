@@ -2048,6 +2048,30 @@ describe("SqliteTranscriptStore", () => {
     ).toBeNull();
   });
 
+  it("computes missing request digests and rejects stale ones before returning atom metadata", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore(undefined, () => {});
+    const messages = assistantReply("original");
+    const digest = hashCanonicalStoredMessagesV2(messages).unwrap().hash;
+    const request = { requestId: "source" };
+    saveTranscript(store, request.requestId, "session", messages, {
+      providerState: { lastFamily: "ai-sdk", containsCrossFamilyTurns: false },
+    }).unwrap();
+    temp.runRaw(
+      "UPDATE request_transcripts SET transcript_digest = NULL WHERE request_id = 'source'",
+    );
+    expect(store.getCoreRequestAtomMetadata(request).unwrap()?.transcriptDigest).toBe(digest);
+
+    temp.runRaw(
+      "UPDATE request_transcripts SET transcript_digest = ?, messages_json = ? WHERE request_id = 'source'",
+      [digest, JSON.stringify(assistantReply("changed"))],
+    );
+    expectFailure(store.getCoreRequestAtomMetadata(request), {
+      _tag: "CorruptPersistedFields",
+      issueCode: "digest-mismatch",
+    });
+  });
+
   it("roundtrips aligned manifests and exposes exact request atom metadata", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();

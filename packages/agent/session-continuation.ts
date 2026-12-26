@@ -175,9 +175,11 @@ function utf16Compare(left: string, right: string): number {
   return 0;
 }
 
-const strictJsonPrimitiveSchema = z.union([z.null(), z.boolean(), z.number(), z.string()]);
 type StrictJsonValue =
-  | z.infer<typeof strictJsonPrimitiveSchema>
+  | null
+  | boolean
+  | number
+  | string
   | StrictJsonValue[]
   | { readonly [key: string]: StrictJsonValue };
 
@@ -192,19 +194,17 @@ function signalCanonicalJsonInvalid(error: CanonicalJsonInvalid | OpaqueAgentVal
 
 function parseStrictJsonValue(
   value: unknown,
-  ancestors = new WeakSet<object>(),
+  ancestors: WeakSet<object>,
+  sortKeys: boolean,
 ): ResultType<StrictJsonValue, CanonicalJsonInvalid> {
-  const primitive = strictJsonPrimitiveSchema.safeParse(value);
-  if (primitive.success) {
-    return Result.ok(
-      typeof primitive.data === "number" && Object.is(primitive.data, -0) ? 0 : primitive.data,
-    );
-  }
-  if (!Array.isArray(value) && !isRecord(value)) {
+  if (value === null || typeof value === "string" || typeof value === "boolean")
+    return Result.ok(value);
+  if (typeof value === "number" && Number.isFinite(value))
+    return Result.ok(Object.is(value, -0) ? 0 : value);
+  if (!Array.isArray(value) && !isRecord(value))
     return Result.err(
       new CanonicalJsonInvalid({ message: "Canonical values must be strict JSON" }),
     );
-  }
   if (ancestors.has(value)) {
     return Result.err(
       new CanonicalJsonInvalid({ message: "Canonical JSON values must not contain cycles" }),
@@ -215,7 +215,7 @@ function parseStrictJsonValue(
     if (Array.isArray(value)) {
       const result: StrictJsonValue[] = [];
       for (const item of value) {
-        const parsed = parseStrictJsonValue(item, ancestors);
+        const parsed = parseStrictJsonValue(item, ancestors, sortKeys);
         if (parsed.isErr()) return Result.err(parsed.error);
         result.push(parsed.value);
       }
@@ -234,10 +234,12 @@ function parseStrictJsonValue(
     }
     const entries: Array<[string, StrictJsonValue]> = [];
     for (const key of Object.keys(value)) {
-      const parsed = parseStrictJsonValue(value[key], ancestors);
+      const parsed = parseStrictJsonValue(value[key], ancestors, sortKeys);
       if (parsed.isErr()) return Result.err(parsed.error);
       entries.push([key, parsed.value]);
     }
+    // Read properties in their original order, even when the serialized keys must be sorted.
+    if (sortKeys) entries.sort(([left], [right]) => utf16Compare(left, right));
     return Result.ok(Object.fromEntries(entries));
   });
   ancestors.delete(value);
@@ -248,22 +250,10 @@ function parseStrictJsonValue(
   return parsedValue.value;
 }
 
-function requireStrictJsonValue(value: OpaqueAgentValue): StrictJsonValue {
-  const parsed = parseStrictJsonValue(value);
+function requireStrictJsonValue(value: OpaqueAgentValue, sortKeys = false): StrictJsonValue {
+  const parsed = parseStrictJsonValue(value, new WeakSet(), sortKeys);
   if (parsed.isErr()) return signalCanonicalJsonInvalid(parsed.error);
   return parsed.value;
-}
-
-function sortCanonicalJsonValue(value: StrictJsonValue): StrictJsonValue {
-  if (value === null || typeof value !== "object") {
-    return typeof value === "number" && Object.is(value, -0) ? 0 : value;
-  }
-  if (Array.isArray(value)) return value.map(sortCanonicalJsonValue);
-  return Object.fromEntries(
-    Object.entries(value)
-      .sort(([left], [right]) => utf16Compare(left, right))
-      .map(([key, item]): [string, StrictJsonValue] => [key, sortCanonicalJsonValue(item)]),
-  );
 }
 
 function wrapCanonicalJsonValue(value: StrictJsonValue): CanonicalJsonValue {
@@ -289,7 +279,7 @@ function normalizeCanonicalValue(value: unknown): CanonicalJsonValue {
 }
 
 export function canonicalJsonStringify(value: unknown): string {
-  return JSON.stringify(sortCanonicalJsonValue(requireStrictJsonValue(value)));
+  return JSON.stringify(requireStrictJsonValue(value, true));
 }
 
 function fileIdentity(data: unknown): CanonicalFileIdentityV1 {
