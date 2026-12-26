@@ -1120,6 +1120,69 @@ it("lists bounded subagent pages for only the requested parent session, includin
   }
 });
 
+it("walks only descendants of the requested roots, including cycles and scripted delegates", () => {
+  const store = new DurableWorkflowStore(":memory:");
+  try {
+    store.createRevision(revision());
+    store.createRun({ ...run("script"), state: "running", claimedBy: "worker" });
+    expect(
+      store.createOperation({ ...operation("script", "step"), requestId: "scripted" }, "worker"),
+    ).toBe(true);
+    function child(id: string, parent: string, session: string, request = "direct") {
+      const row = liveParentRun(id, request);
+      if (row.completionTarget.kind !== "live_parent") throw new Error("Expected live parent");
+      row.completionTarget = {
+        ...row.completionTarget,
+        parentSessionId: parent,
+        childSessionId: session,
+      };
+      expect(store.createRun(row)).toBe(true);
+    }
+    child("child", "session-1", "a");
+    child("nested", "a", "b");
+    child("follow-up", "a", "b");
+    child("cycle", "b", "a");
+    child("agent", "other", "c", "scripted");
+    child("grandchild", "c", "d");
+    child("unrelated", "other", "e");
+    const ids = (throughWorkflows: boolean) =>
+      store
+        .listSubagentRuns("session-1", 0, { throughWorkflows })
+        .unwrap()
+        .map((row) => row.runId);
+    expect(ids(false)).toEqual(["nested", "follow-up", "cycle", "child"]);
+    expect(ids(true)).toEqual(["nested", "grandchild", "follow-up", "cycle", "child", "agent"]);
+    expect(store.listSubagentFollowUps("session-1", ["follow-up", "unrelated"]).unwrap()).toEqual(
+      new Map([["follow-up", { firstRunId: "nested", previousRunId: "nested" }]]),
+    );
+  } finally {
+    store.close();
+  }
+});
+
+it("reports malformed completion targets when reading subagent trees", () => {
+  const file = dbPath("malformed-subagent");
+  const store = new DurableWorkflowStore(file);
+  try {
+    store.createRevision(revision());
+    store.createRun(liveParentRun("child", "request"));
+    store.createRun(run("other"));
+    using db = new Database(file);
+    db.run("UPDATE workflow_runs SET completion_target_json='{' WHERE run_id='other'");
+    for (const result of [
+      store.listSubagentRuns("session-1"),
+      store.listSubagentFollowUps("session-1", ["child"]),
+    ]) {
+      expect(result.status).toBe("error");
+      if (result.status === "error")
+        expect(result.error._tag).toBe("DurableWorkflowSqliteDriverFailure");
+    }
+  } finally {
+    store.close();
+    rmSync(file, { force: true });
+  }
+});
+
 it("maps follow-up subagent runs to the first and previous runs of their child session", () => {
   const store = new DurableWorkflowStore(dbPath("subagent-sessions"));
   try {

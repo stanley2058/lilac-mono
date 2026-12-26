@@ -118,8 +118,14 @@ function classifyWorkflowSqliteDriverFailure(
   });
 }
 
-/** Bind with `subagentDescendantBindings`. */
-const SUBAGENT_DESCENDANTS_SQL = `WITH RECURSIVE descendants(run_id, child_session_id) AS (
+/**
+ * Keep the seed separate so a session without children never builds the lookup. Materializing
+ * the recursive join key lets SQLite index it instead of parsing every run for each descendant.
+ */
+const SUBAGENT_DESCENDANTS_SQL = `WITH RECURSIVE parents(run_row, parent_session_id) AS MATERIALIZED (
+   SELECT rowid,json_extract(completion_target_json,'$.parentSessionId') FROM workflow_runs
+   WHERE json_extract(completion_target_json,'$.kind')='live_parent'
+ ), descendants(run_id, child_session_id) AS (
    SELECT run_id,json_extract(completion_target_json,'$.childSessionId') FROM workflow_runs
    WHERE json_extract(completion_target_json,'$.kind')='live_parent'
      AND (json_extract(completion_target_json,'$.parentSessionId')=?
@@ -129,9 +135,9 @@ const SUBAGENT_DESCENDANTS_SQL = `WITH RECURSIVE descendants(run_id, child_sessi
          WHERE w.origin_session_id=? AND o.request_id IS NOT NULL
            AND json_extract(w.completion_target_json,'$.kind')<>'live_parent')))
    UNION
-   SELECT r.run_id,json_extract(r.completion_target_json,'$.childSessionId') FROM workflow_runs r
-   JOIN descendants p ON json_extract(r.completion_target_json,'$.parentSessionId')=p.child_session_id
-   WHERE json_extract(r.completion_target_json,'$.kind')='live_parent'
+   SELECT r.run_id,json_extract(r.completion_target_json,'$.childSessionId') FROM parents p
+   JOIN descendants d ON p.parent_session_id=d.child_session_id
+   JOIN workflow_runs r ON r.rowid=p.run_row
  )`;
 
 export type SubagentFollowUp = { readonly firstRunId: string; readonly previousRunId: string };
