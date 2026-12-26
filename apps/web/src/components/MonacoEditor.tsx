@@ -55,9 +55,18 @@ export default memo(function MonacoEditor(props: MonacoEditorProps) {
     const subscription = view.onDidChangeModelContent(() =>
       onChange(model.getValue(undefined, true)),
     );
-    view.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => onSave());
+    // view.addCommand leaves a global shortcut and handler behind when the editor closes.
+    const command = `lilac.save.${view.getId()}`;
+    const save = monaco.editor.registerCommand(command, () => onSave());
+    const shortcut = monaco.editor.addKeybindingRule({
+      command,
+      keybinding: monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
+      when: `editorId == '${view.getId()}'`,
+    });
     setReady(true);
     return () => {
+      shortcut.dispose();
+      save.dispose();
       subscription.dispose();
       view.dispose();
       model.dispose();

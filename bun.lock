@@ -633,6 +633,7 @@
     "bun-types@1.5.0": "patches/bun-types@1.5.0.patch",
     "just-bash@3.0.1": "patches/just-bash@3.0.1.patch",
     "@ai-sdk/mcp@2.0.83": "patches/@ai-sdk%2Fmcp@2.0.83.patch",
+    "monaco-editor@0.52.2": "patches/monaco-editor@0.52.2.patch",
   },
   "catalog": {
     "better-result": "3.0.1",

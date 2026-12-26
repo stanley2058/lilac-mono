@@ -1,0 +1,57 @@
+diff --git a/esm/vs/editor/contrib/wordHighlighter/browser/wordHighlighter.js b/esm/vs/editor/contrib/wordHighlighter/browser/wordHighlighter.js
+index 6a1c31704b34873d08b2bfed6dbc76a2fca7b096..285aa9ce2746d4de9abdfc5767275263d7c4a641 100644
+--- a/esm/vs/editor/contrib/wordHighlighter/browser/wordHighlighter.js
++++ b/esm/vs/editor/contrib/wordHighlighter/browser/wordHighlighter.js
+@@ -181,7 +181,7 @@
+                 // Leave some form of early exit check here if you wish to continue being a cursor position change listener ;)
+                 return;
+             }
+-            this.runDelayer.trigger(() => { this._onPositionChanged(e); });
++            this.runDelayer.trigger(() => { this._onPositionChanged(e); }).catch(onUnexpectedError);
+         }));
+         this.toUnhook.add(editor.onDidFocusEditorText((e) => {
+             if (this.occurrencesHighlight === 'off') {
+@@ -189,7 +189,7 @@
+                 return;
+             }
+             if (!this.workerRequest) {
+-                this.runDelayer.trigger(() => { this._run(); });
++                this.runDelayer.trigger(() => { this._run(); }).catch(onUnexpectedError);
+             }
+         }));
+         this.toUnhook.add(editor.onDidChangeModelContent((e) => {
+diff --git a/esm/vs/platform/clipboard/browser/clipboardService.js b/esm/vs/platform/clipboard/browser/clipboardService.js
+index 490cdc1cac7d4d8e7e64ddf8dc19abcafbb5c764..e9ae3ede04288a8f3728b91630883e1b907c1ed7 100644
+--- a/esm/vs/platform/clipboard/browser/clipboardService.js
++++ b/esm/vs/platform/clipboard/browser/clipboardService.js
+@@ -16,6 +16,7 @@
+ import { $, addDisposableListener, getActiveDocument, getActiveWindow, isHTMLElement, onDidRegisterWindow } from '../../../base/browser/dom.js';
+ import { mainWindow } from '../../../base/browser/window.js';
+ import { DeferredPromise } from '../../../base/common/async.js';
++import { onUnexpectedError } from '../../../base/common/errors.js';
+ import { Event } from '../../../base/common/event.js';
+ import { hash } from '../../../base/common/hash.js';
+ import { Disposable } from '../../../base/common/lifecycle.js';
+@@ -63,7 +64,13 @@
+     // This function sets up some handlers to work around that behavior.
+     installWebKitWriteTextWorkaround() {
+         const handler = () => {
++            const clipboard = getActiveWindow().navigator.clipboard;
++            if (!clipboard?.write || typeof ClipboardItem === 'undefined') {
++                return;
++            }
+             const currentWritePromise = new DeferredPromise();
++            // WebKit can deny the write without ever reading the item's deferred data.
++            currentWritePromise.p.catch(onUnexpectedError);
+             // Cancel the previous promise since we just created a new one in response to this new event
+             if (this.webKitPendingClipboardWritePromise && !this.webKitPendingClipboardWritePromise.isSettled) {
+                 this.webKitPendingClipboardWritePromise.cancel();
+@@ -73,7 +80,7 @@
+             // This allows us to pass in a Promise that will either be cancelled by another event or
+             // resolved with the contents of the first call to this.writeText.
+             // see https://developer.mozilla.org/en-US/docs/Web/API/ClipboardItem/ClipboardItem#parameters
+-            getActiveWindow().navigator.clipboard.write([new ClipboardItem({
++            clipboard.write([new ClipboardItem({
+                     'text/plain': currentWritePromise.p,
+                 })]).catch(async (err) => {
+                 if (!(err instanceof Error) || err.name !== 'NotAllowedError' || !currentWritePromise.isRejected) {
