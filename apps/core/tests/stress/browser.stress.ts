@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { NativeThreadStore } from "../../../../packages/client/src/index";
 import { BOUNDS, Lane, reportTo, type Report } from "./harness/audit";
 import { Browser, type Measured, type Tab } from "./harness/browser";
@@ -364,6 +364,35 @@ test("a draft while the page stores an answer", async () => {
       if (!(await tab.shows(draft, 5_000))) report("LOSS", "the page lost the draft");
     },
   });
+});
+
+test("the composer respects search focus taken while it mounts", async () => {
+  const thread = await lane.session.createThread("browser-search-focus");
+  const tab = await browser.open(lane, thread);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => tab.close());
+  const { page } = tab;
+  const editor = '[aria-label="Message"][contenteditable="true"]';
+  await page.locator(`${editor}:focus`).waitFor();
+
+  // Take focus as soon as the editor appears, before TipTap's next animation frame.
+  await page.addInitScript((selector) => {
+    const observer = new MutationObserver(() => {
+      const search = document.querySelector<HTMLInputElement>(
+        '[aria-label="Search conversations"]',
+      );
+      if (!search || !document.querySelector(selector)) return;
+      observer.disconnect();
+      search.focus();
+    });
+    observer.observe(document, { attributes: true, childList: true, subtree: true });
+  }, editor);
+  await page.reload();
+  await page.locator(editor).waitFor();
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  await page.keyboard.insertText("nightingale");
+  expect(await page.getByLabel("Search conversations").inputValue()).toBe("nightingale");
+  expect(await page.locator(editor).textContent()).toBe("");
 });
 
 test("a draft in a browser without space", async () => {

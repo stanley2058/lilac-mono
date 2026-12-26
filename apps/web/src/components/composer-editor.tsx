@@ -63,6 +63,7 @@ import {
 } from "@tiptap/react";
 import { type Editor } from "@tiptap/core";
 import { Slice } from "@tiptap/pm/model";
+import { Selection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import {
   composerCodeBlock,
@@ -477,6 +478,18 @@ function pasteComposerAttachments(
   return true;
 }
 
+// TipTap mounts React node views with flushSync. A document write during React's own
+// commit would nest that flush. Cancel the write if a newer draft wins before it runs.
+function afterEditorCommit(editor: Editor, write: () => void) {
+  let canceled = false;
+  queueMicrotask(() => {
+    if (!canceled && !editor.isDestroyed) write();
+  });
+  return () => {
+    canceled = true;
+  };
+}
+
 // A hidden <Activity> runs effect cleanups, and TipTap then destroys its editor. The new key remounts
 // the editor from the current draft when the composer is revealed, before stale effects can run.
 const ComposerEditor = memo(function ComposerEditor(props: ComposerEditorProps) {
@@ -816,13 +829,27 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
       focusedDocument.current === props.documentKey
     )
       return;
-    focusedDocument.current = props.documentKey;
-    if (!props.autoFocus || window.matchMedia("(pointer: coarse)").matches || shortcutOverlayOpen())
-      return;
-    const focused = document.activeElement;
-    if (focused instanceof Element && focused.closest('input, textarea, [contenteditable="true"]'))
-      return;
-    editor.commands.focus("end");
+    return afterEditorCommit(editor, () => {
+      focusedDocument.current = props.documentKey;
+      if (
+        !props.autoFocus ||
+        window.matchMedia("(pointer: coarse)").matches ||
+        shortcutOverlayOpen()
+      )
+        return;
+      const focused = document.activeElement;
+      if (
+        focused instanceof Element &&
+        focused.closest('input, textarea, [contenteditable="true"]')
+      )
+        return;
+      // TipTap's focus command schedules a frame that can steal focus from a newly selected input.
+      const { state, view } = editor;
+      const end = Selection.atEnd(state.doc);
+      if (!state.selection.eq(end)) view.dispatch(state.tr.setSelection(end));
+      view.focus();
+      editor.commands.scrollIntoView();
+    });
   }, [editor, props.documentKey, props.loadingDraft, props.disabled, props.autoFocus]);
   return (
     <AttachmentContext
