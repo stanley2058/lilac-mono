@@ -6,7 +6,7 @@ import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/websocket";
 import { RPCLink as HttpRPCLink } from "@orpc/client/fetch";
 import type { ContractRouterClient } from "@orpc/contract";
-import { nativeContract } from "@stanley2058/lilac-client-protocol";
+import { nativeContract, type ThreadEvent } from "@stanley2058/lilac-client-protocol";
 import { Logger } from "@stanley2058/simple-module-logger";
 import { exportSPKI, generateKeyPair, SignJWT } from "jose";
 import { createNativeClerkAuthenticator } from "../src/auth-clerk";
@@ -170,12 +170,15 @@ function captureTimeout(matches: (delay: number) => boolean) {
   };
 }
 
-function connect(url: string, token: string) {
+function connect(url: string, token: string, perMessageDeflate = true) {
   const endpoint = new URL("api/socket", url);
   endpoint.protocol = "ws:";
   const socket = new (WebSocket as unknown as {
-    new (url: URL, options: { headers: Record<string, string> }): WebSocket;
-  })(endpoint, { headers: { authorization: `Bearer ${token}` } });
+    new (
+      url: URL,
+      options: { headers: Record<string, string>; perMessageDeflate: boolean },
+    ): WebSocket;
+  })(endpoint, { headers: { authorization: `Bearer ${token}` }, perMessageDeflate });
   cleanup.push(() => socket.close());
   const client: ContractRouterClient<typeof nativeContract> = createORPCClient(
     new RPCLink({ websocket: socket }),
@@ -183,8 +186,38 @@ function connect(url: string, token: string) {
   return { socket, client };
 }
 
+test("large and small replay events arrive in order with and without WebSocket compression", async () => {
+  const { url, token, services } = await fixture();
+  const texts = ["first", "文🍃".repeat(4_096), "next", "Δ".repeat(8_192), "last"];
+  const events = texts.map<ThreadEvent>((text, index) => ({
+    kind: "replay",
+    reply: {
+      kind: "delta",
+      fromRevision: index,
+      checkpoint: { ...checkpoint, projectionRevision: index + 1, cursor: `n_0_${index + 1}` },
+      changes: [
+        { kind: "append-text", turnId: "turn", position: 0, messageId: "msg", partIndex: 0, text },
+      ],
+    },
+  }));
+  services.threads.watch = () =>
+    Result.ok(
+      (async function* () {
+        yield* events;
+      })(),
+    );
+  for (const compress of [true, false]) {
+    const { socket, client } = connect(url, token, compress);
+    const stream = await client.threads.watch({ threadId: "thread" });
+    expect(socket.extensions.includes("permessage-deflate")).toBe(compress);
+    for (const event of events) expect((await stream.next()).value).toEqual(event);
+    expect((await stream.next()).done).toBe(true);
+    socket.close();
+  }
+});
+
 test("computer lane authenticates separately, carries binary frames, and closes on logout", async () => {
-  const received = Promise.withResolvers<number[]>();
+  const received = Promise.withResolvers<Uint8Array>();
   const disconnected = Promise.withResolvers<void>();
   let calls = 0;
   const current = await fixture(undefined, undefined, {
@@ -195,7 +228,7 @@ test("computer lane authenticates separately, carries binary frames, and closes 
       expect(generation).toBe("936ea9b5-eae1-4c79-97af-c56fd48b2c8c");
       const relay = new BinaryRelay(
         async (bytes) => {
-          received.resolve([...bytes]);
+          received.resolve(bytes);
         },
         () => disconnected.resolve(),
         authenticated,
@@ -223,8 +256,9 @@ test("computer lane authenticates separately, carries binary frames, and closes 
   const greeting = Promise.withResolvers<number[]>();
   socket.addEventListener("message", (event) => greeting.resolve([...new Uint8Array(event.data)]));
   expect(await greeting.promise).toEqual([82, 70, 66]);
-  socket.send(new Uint8Array([7, 8]));
-  expect(await received.promise).toEqual([7, 8]);
+  const input = Uint8Array.from({ length: 16_384 }, (_, i) => i % 256);
+  socket.send(input);
+  expect(await received.promise).toEqual(input);
   const logout = await fetch(new URL("api/auth/logout", current.url), {
     method: "POST",
     headers: { authorization: `Bearer ${current.token}` },
@@ -720,6 +754,48 @@ describe("native gateway", () => {
     ]) {
       expect((await fetch(new URL(pathname, url))).status).toBe(404);
     }
+  });
+
+  test("immutable assets negotiate gzip at the original URL and fall back to the plain file", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "native-gzip-"));
+    cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const webRoot = path.join(root, "web");
+    mkdirSync(path.join(webRoot, "assets"), { recursive: true });
+    const js = "/* lilac */\n".repeat(500);
+    const gz = Bun.gzipSync(js);
+    const file = path.join(webRoot, "assets", "app-fixture.js");
+    writeFileSync(file, js);
+    const { url } = await fixture(webRoot);
+    const target = new URL("assets/app-fixture.js", url);
+    const read = (encoding: string, extra?: Record<string, string>) =>
+      fetch(target, { headers: { "accept-encoding": encoding, ...extra } });
+    const original = await read("gzip");
+    expect(original.headers.has("content-encoding")).toBe(false);
+    expect(await original.text()).toBe(js);
+    writeFileSync(`${file}.gz`, gz);
+    for (const encoding of ["gzip, deflate, br", "br, GZip; q=0.75"]) {
+      const compressed = await read(encoding);
+      expect(compressed.headers.get("content-encoding")).toBe("gzip");
+      expect(compressed.headers.get("content-type")).toBe(original.headers.get("content-type"));
+      expect(compressed.headers.get("cache-control")).toContain("immutable");
+      expect(compressed.headers.get("vary")).toBe("Accept-Encoding");
+      expect(await compressed.text()).toBe(js);
+    }
+    for (const encoding of ["identity", "br", "gzip;q=0, *", "identity, gzip;q=0.1"]) {
+      const plain = await read(encoding);
+      expect(plain.headers.has("content-encoding")).toBe(false);
+      expect(plain.headers.get("vary")).toBe("Accept-Encoding");
+      expect(await plain.text()).toBe(js);
+    }
+    const range = await read("gzip", { range: "bytes=0-10" });
+    expect(range.status).toBe(206);
+    expect(range.headers.has("content-encoding")).toBe(false);
+    expect(range.headers.get("content-range")).toBe(`bytes 0-10/${js.length}`);
+    expect(await range.text()).toBe(js.slice(0, 11));
+    rmSync(`${file}.gz`);
+    writeFileSync(path.join(root, "outside.gz"), Bun.gzipSync("outside"));
+    symlinkSync(path.join(root, "outside.gz"), `${file}.gz`);
+    expect(await (await read("gzip")).text()).toBe(js);
   });
 
   test("static assets cannot follow file or directory symlinks outside the build", async () => {

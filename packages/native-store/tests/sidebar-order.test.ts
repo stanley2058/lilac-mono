@@ -57,6 +57,31 @@ function fixture() {
 }
 
 describe("personal sidebar queues", () => {
+  test("sidebar summaries use the current viewer and reflect grant changes on the next read", () => {
+    const { store, create, db } = fixture();
+    const id = create("Shared");
+    const own = create("Bob's thread", "bob");
+    const page = () => store.listSidebar("bob", { section: "active", limit: 100 }).unwrap();
+    const setGrant = (grant: "read" | "edit" | null) =>
+      store.shareThread("owner", { threadId: id, userId: "bob", grant }).unwrap();
+    setGrant("read");
+    const shared = page();
+    expect(shared.items.find((item) => item.id === own)?.capabilities.edit).toBe(true);
+    expect(shared.items.find((item) => item.id === id)).toMatchObject({
+      starterDisplayName: "alice",
+      capabilities: { read: true, edit: false, share: false },
+    });
+    setGrant("edit");
+    const editable = store.getThread("bob", id).unwrap();
+    expect(editable.capabilities.edit).toBe(true);
+    expect(page().items.find((item) => item.id === id)).toEqual(editable);
+    setGrant(null);
+    expect(page().items.map((item) => item.id)).toEqual([own]);
+    expect(page().total).toBe(1);
+    expect(store.getThread("bob", id).isErr()).toBe(true);
+    db.close();
+  });
+
   test("new and unsettled threads enqueue at the top; activity preserves manual order", () => {
     const f = fixture();
     const a = f.create("a"),

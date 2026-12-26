@@ -182,6 +182,10 @@ These settings persist in the native service-user record; the service identity r
 Authenticated participants see the same identity across threads. Avatar URLs include a content
 revision and use the browser's private cache; changing the avatar changes its URL.
 
+The web build creates gzip copies of large JavaScript, CSS and SVG assets. The gateway serves
+them at the same URLs when the client accepts gzip. Range requests and builds without gzip copies
+use the original files.
+
 The browser caches versioned app assets and scoped conversation projections separately. Private
 API responses never enter the service worker cache. Logout clears cached conversation data. An app update
 offers a Reload button; drafts remain on the device until sent or cleared.
@@ -529,8 +533,9 @@ response instead of interpreting another protocol version.
 Debug logging under `surface:native:metrics` records connection IDs, application-frame byte counts,
 bootstrap duration, replay kind/resets, queue pressure and handoff failures. Request and thread IDs
 correlate output commits with socket enqueue timing. This timing ends at the server's socket send,
-not at client rendering. Byte counters exclude TLS and WebSocket framing overhead. Metric fields
-omit credentials and conversation bodies.
+not at client rendering. WebSocket clients that negotiate per-message deflate receive compressed
+large text replies. Byte counters measure the application data before compression and exclude TLS
+and WebSocket framing. Metric fields omit credentials and conversation bodies.
 
 ## Design system
 

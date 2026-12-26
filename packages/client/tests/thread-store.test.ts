@@ -444,6 +444,30 @@ describe("NativeThreadStore", () => {
     ).toBe("resync");
   });
 
+  test("a missing text part outside a known unloaded suffix still requests a sync", () => {
+    for (const partsCursor of [undefined, "p_1_1", "p_0_0", "p_0_1_128"]) {
+      const store = new NativeThreadStore();
+      const slot = ready(0);
+      slot.messages[0]!.metadata = { position: 0 };
+      store.replay({ kind: "window", checkpoint: checkpoint(), slots: [{ ...slot, partsCursor }] });
+      expect(
+        store.update({
+          checkpoint: checkpoint(2),
+          changes: [
+            {
+              kind: "append-text",
+              turnId: slot.turnId,
+              position: 0,
+              messageId: "message_0",
+              partIndex: 2,
+              text: "new",
+            },
+          ],
+        }),
+      ).toBe("resync");
+    }
+  });
+
   test("late page cannot overwrite live updated turn", () => {
     const store = new NativeThreadStore();
     store.replay({

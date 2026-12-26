@@ -157,7 +157,7 @@ export function createNativeExecution(options: {
         let content = "";
         if (typeof message.content === "string") content = message.content;
         else if (message.content[0]?.type === "text") content = message.content[0].text;
-        const header = parseSurfaceMetadataLine(content.split("\n")[0] ?? "");
+        const header = parseSurfaceMetadataLine(content);
         if (header?.meta.platform !== "native" || header.meta.thread_id !== threadId) continue;
         const direct = yield* store.getInputByRequestId(
           `native:${threadId}:${header.meta.message_id}`,
@@ -462,7 +462,7 @@ export function createNativeExecution(options: {
       typeof message.content === "string"
         ? message.content
         : (message.content.find((part) => part.type === "text")?.text ?? "");
-    return parseSurfaceMetadataLine(text.split("\n")[0] ?? "");
+    return parseSurfaceMetadataLine(text);
   }
 
   function includeDeliveredPosts(input: NativeInputRecord, canonical: readonly StoredMessageV1[]) {
@@ -1071,7 +1071,7 @@ export function createNativeExecution(options: {
       const hasSummary = texts.some((text) => text.startsWith("<context-compaction>"));
       const directHeader = hasSummary
         ? texts
-            .map((text) => parseSurfaceMetadataLine(text.split("\n")[0] ?? ""))
+            .map(parseSurfaceMetadataLine)
             .find(
               (header) => header?.meta.platform === "native" && header.meta.thread_id === threadId,
             )

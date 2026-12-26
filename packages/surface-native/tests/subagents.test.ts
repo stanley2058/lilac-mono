@@ -120,6 +120,7 @@ function fixture() {
   const predecessors = new Map<string, string>();
   const otherTranscripts = new Map<string, StoredMessageV1[]>();
   let workflowReads = 0;
+  let followUpReads = 0;
   let transcriptReads = 0;
   let live: SubagentSnapshot | undefined;
   let saved: StoredMessageV1[] = [
@@ -137,19 +138,21 @@ function fixture() {
         workflowReads++;
         return Result.ok(runs.find((entry) => entry.runId === id) ?? null);
       },
-      listSubagentRuns: () => {
+      listSubagentRuns: (_session, offset) => {
         workflowReads++;
-        return Result.ok(runs);
+        return Result.ok(runs.slice(offset));
       },
-      listSubagentFollowUps: (_session, runIds) =>
-        Result.ok(
+      listSubagentFollowUps: (_session, runIds) => {
+        followUpReads++;
+        return Result.ok(
           new Map(
             runIds.flatMap((id) => {
               const previousRunId = predecessors.get(id);
               return previousRunId ? [[id, { firstRunId: run.runId, previousRunId }]] : [];
             }),
           ),
-        ),
+        );
+      },
       listOperations: (runId) => {
         workflowReads++;
         return Result.ok(operations.filter((operation) => operation.runId === runId));
@@ -190,6 +193,7 @@ function fixture() {
     setTranscript: (requestId: string, messages: StoredMessageV1[]) =>
       otherTranscripts.set(requestId, messages),
     counters: () => ({ workflowReads, transcriptReads }),
+    followUpReads: () => followUpReads,
     setLive: (value: SubagentSnapshot | undefined) => {
       live = value;
     },
@@ -260,6 +264,17 @@ function texts(messages: readonly DisplayMessage[]) {
     message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])),
   );
 }
+
+test("only a complete list of one run can skip checking for a predecessor", () => {
+  const f = fixture();
+  const threadId = f.thread.id;
+  expect(f.service.list("owner", { threadId }).unwrap().items).toHaveLength(1);
+  expect(f.followUpReads()).toBe(0);
+  const followUp = addFollowUp(f);
+  const last = f.service.list("owner", { threadId, cursor: "1" }).unwrap().items;
+  expect(last.map((item) => [item.id, item.previousId])).toEqual([[followUp.runId, f.run.runId]]);
+  expect(f.followUpReads()).toBe(1);
+});
 
 test("follow-up subagent runs name the run that started their session", () => {
   const f = fixture();

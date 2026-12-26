@@ -67,7 +67,7 @@ function deferFailedSlot(cached: CachedSlot): CachedSlot {
 
 export class NativeThreadStore {
   private readonly slots = new Map<string, CachedSlot>();
-  private readonly fragments = new Map<string, string>();
+  private readonly fragments = new Map<string, { key: string; json: string }>();
   private readonly turns = new Map<string, string>();
   private ordered: string[] = [];
   private readonly listeners = new Set<Listener>();
@@ -399,21 +399,18 @@ export class NativeThreadStore {
     const key = JSON.stringify([
       page.historyGeneration,
       page.projectionRevision,
-      page.turnId,
       received.messageId,
       received.partIndex,
     ]);
-    const previous = fragment.offset === 0 ? "" : (this.fragments.get(key) ?? "");
-    if (previous.length !== fragment.offset) {
-      this.fragments.delete(key);
-      return "restart";
-    }
+    const pending = this.fragments.get(page.turnId);
+    this.fragments.delete(page.turnId);
+    const previous = fragment.offset > 0 && pending?.key === key ? pending.json : "";
+    if (previous.length !== fragment.offset) return "restart";
     const json = previous + fragment.json;
     if (json.length < fragment.total) {
-      this.fragments.set(key, json);
+      this.fragments.set(page.turnId, { key, json });
       return "pending";
     }
-    this.fragments.delete(key);
     const decoded = decodeDisplayPartFragment(json);
     if (!decoded) return "restart";
     return { ...received, part: decoded };
@@ -497,7 +494,12 @@ export class NativeThreadStore {
       if (target.slot.turnId !== change.turnId) return this.requireResync(checkpoint);
       const slot = applyReadyChange(target.slot, change);
       if (!slot) return this.requireResync(checkpoint);
-      draft.set(slot.slotId, { revision: checkpoint.projectionRevision, slot });
+      // A fragment offset belongs to the old revision. An edit can shorten the part past it.
+      const restart = slot.partsCursor?.match(/^(p_\d+_\d+)_\d+$/u)?.[1];
+      draft.set(slot.slotId, {
+        revision: checkpoint.projectionRevision,
+        slot: restart ? { ...slot, partsCursor: restart } : slot,
+      });
     }
     if (ordered !== this.ordered) {
       ordered.sort(
@@ -511,12 +513,18 @@ export class NativeThreadStore {
     const structure = ordered !== this.ordered;
     for (const id of removed) {
       const slot = this.slots.get(id)?.slot;
-      if (slot?.kind === "ready") this.turns.delete(slot.turnId);
+      if (slot?.kind === "ready") {
+        this.turns.delete(slot.turnId);
+        this.fragments.delete(slot.turnId);
+      }
       this.slots.delete(id);
     }
     for (const [id, slot] of draft) {
       this.slots.set(id, slot);
-      if (slot.slot.kind === "ready") this.turns.set(slot.slot.turnId, id);
+      if (slot.slot.kind === "ready") {
+        this.turns.set(slot.slot.turnId, id);
+        this.fragments.delete(slot.slot.turnId);
+      }
     }
     this.ordered = ordered;
     this.current = checkpoint;
@@ -609,7 +617,18 @@ function applyReadyChange(
   const message = slot.messages[index];
   if (!message) return undefined;
   const next = updateDisplayMessage(message, change);
-  return next ? { ...slot, messages: slot.messages.with(index, next) } : undefined;
+  if (next) return { ...slot, messages: slot.messages.with(index, next) };
+  // Only this exact cursor proves the missing text will arrive on a later page.
+  // Advancing the slot revision also fences off any page requested before the edit.
+  if (
+    (change.kind === "append-text" ||
+      (change.kind === "set-part" && change.part.type === "text")) &&
+    change.partIndex >= message.parts.length &&
+    message.metadata?.position !== undefined &&
+    slot.partsCursor === `p_${message.metadata.position}_${message.parts.length}`
+  )
+    return slot;
+  return undefined;
 }
 
 export function updateDisplayMessage(

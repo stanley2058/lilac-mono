@@ -414,7 +414,7 @@ export function rewriteNativePublishedFileLinks(input: {
     cwd?: string,
   ) => NativeFileResult<PublishedNativePath>;
 }): NativeFileResult<string> {
-  if (isCostlyMarkdown(input.text)) return Result.ok(input.text);
+  if (!input.text.includes("](") || isCostlyMarkdown(input.text)) return Result.ok(input.text);
   const links: { start: number; end: number; marker: number; path: string }[] = [];
   function inspect(node: Root | RootContent): void {
     if (node.type === "link" || node.type === "image") {

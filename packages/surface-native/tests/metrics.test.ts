@@ -16,15 +16,15 @@ test("native transport metrics correlate byte counts and commits without logging
     () => time,
   );
   const connection = metrics.connection();
-  const request = JSON.stringify({
+  const request = {
     i: "private-rpc-id",
     p: {
       u: "/threads/watch",
       h: { authorization: "private-token" },
       b: { json: { threadId: "thread_1", checkpoint, text: "private-input" } },
     },
-  });
-  connection.received(request);
+  };
+  connection.received(JSON.stringify(request), request);
   metrics.committed("thread_1", 3, 0, "request_1");
   time = 14;
   metrics.committed("thread_1", 3, 0, "request_1");
@@ -51,7 +51,7 @@ test("native transport metrics correlate byte counts and commits without logging
     commitToSocketEnqueueMs: 4,
   });
   expect(events.find((item) => item.event === "connection.close")?.fields).toMatchObject({
-    receivedBytes: Buffer.byteLength(request),
+    receivedBytes: Buffer.byteLength(JSON.stringify(request)),
     sentBytes: Buffer.byteLength(reply),
     durationMs: 4,
   });
@@ -64,21 +64,44 @@ test("mismatched replay revisions and rejected sends never report commit latency
   const events: { event: string; fields: Parameters<NativeMetricSink>[1] }[] = [];
   const metrics = createNativeMetrics((event, fields) => events.push({ event, fields }));
   const connection = metrics.connection();
-  connection.received(
-    JSON.stringify({ i: "1", p: { u: "/threads/sync", b: { json: { threadId: "thread_1" } } } }),
-  );
+  const request = { i: "1", p: { u: "/threads/sync", b: { json: { threadId: "thread_1" } } } };
+  connection.received(JSON.stringify(request), request);
   metrics.committed("thread_1", 4, 0, "newer_request");
   const reply = JSON.stringify({ i: "1", p: { b: { json: { kind: "window", checkpoint } } } });
   connection.sent(reply, 0);
   expect(events.some((item) => item.event === "replay.enqueue")).toBe(false);
-  connection.received(
-    JSON.stringify({ i: "1", p: { u: "/threads/sync", b: { json: { threadId: "thread_1" } } } }),
-  );
+  connection.received(JSON.stringify(request), request);
   connection.sent(reply, 12);
   const replay = events.find((item) => item.event === "replay.enqueue")?.fields;
   expect(replay?.commitToSocketEnqueueMs).toBeUndefined();
   expect(replay?.requestId).toBeUndefined();
   expect(replay?.cacheReset).toBe(false);
+});
+
+test("metrics count rejected bytes and distinguish bootstrap replays from ordinary replies", () => {
+  const events: { event: string; fields: Parameters<NativeMetricSink>[1] }[] = [];
+  const connection = createNativeMetrics((event, fields) =>
+    events.push({ event, fields }),
+  ).connection();
+  const request = { i: "1", p: { u: "/bootstrap/get", b: { json: {} } } };
+  const serialized = JSON.stringify(request);
+  const ordinary = JSON.stringify({ i: "1", p: { b: { json: { items: [] } } } });
+  const selectedThread = { kind: "window", checkpoint };
+  const replay = JSON.stringify({ i: "1", p: { b: { json: { selectedThread } } } });
+  connection.received("文", undefined);
+  connection.received(serialized, request);
+  connection.sent(ordinary, 1);
+  connection.sent(replay, 1);
+  expect(events).toHaveLength(0);
+  connection.received(serialized, request);
+  connection.sent(replay, 1);
+  connection.closed(1000);
+  expect(events.map((item) => item.event)).toEqual(["replay.enqueue", "connection.close"]);
+  expect(events[0]?.fields).toMatchObject({ kind: "window", cacheReset: false });
+  expect(events[1]?.fields).toMatchObject({
+    receivedBytes: 3 + 2 * Buffer.byteLength(serialized),
+    sentBytes: Buffer.byteLength(ordinary) + 2 * Buffer.byteLength(replay),
+  });
 });
 
 test("queue and handoff metrics have fixed labels and numeric pressure", () => {

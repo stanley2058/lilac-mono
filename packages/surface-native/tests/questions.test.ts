@@ -180,6 +180,50 @@ describe("native question wire", () => {
     expect(f.store.getThread("alice", f.thread.id).unwrap().displayStatus).not.toBe("input");
   });
 
+  test("one turn keeps both respondents' prompts through output, rollback and reopen", async () => {
+    const f = await fixture();
+    const id = f.thread.id;
+    f.store.settleInput(f.request.id, "admitted").unwrap();
+    f.store.setActiveRun(id, 0, f.request.requestId).unwrap();
+    f.store
+      .createSecretRequest(id, {
+        requestId: f.request.requestId,
+        secretRequestId: "credentials",
+        respondentId: "owner",
+        label: "Account",
+        view: {
+          state: "pending",
+          reason: "Connect",
+          fields: [{ name: "name", label: "Name", secret: false }],
+        },
+      })
+      .unwrap();
+    expect(f.store.getThread("owner", id).unwrap().waitingOn).toBe("input");
+    expect(f.store.getThread("alice", id).unwrap().waitingOn).toBeUndefined();
+    const { questionCallId } = (await f.service.begin(f.args)).unwrap();
+    f.store
+      .appendMessage(id, 0, f.request.turnId!, {
+        id: "progress",
+        role: "assistant",
+        parts: [{ type: "text", text: "Working" }],
+      })
+      .unwrap();
+    f.db().run("SAVEPOINT prompt");
+    f.store.closeSecretRequest(id, "credentials", "cancelled").unwrap();
+    expect(f.store.getThread("owner", id).unwrap().waitingOn).toBeUndefined();
+    f.db().run("ROLLBACK TO prompt; RELEASE prompt");
+    expect(f.store.getThread("owner", id).unwrap().waitingOn).toBe("input");
+    await f.service.stop();
+    const { store } = f.reopen();
+    expect(store.getThread("owner", id).unwrap().waitingOn).toBe("input");
+    expect(store.getThread("alice", id).unwrap().waitingOn).toBe("input");
+    store.finishQuestion("alice", id, questionCallId, "cancelled").unwrap();
+    expect(store.getThread("alice", id).unwrap().waitingOn).toBeUndefined();
+    expect(store.getThread("owner", id).unwrap().waitingOn).toBe("input");
+    store.closeSecretRequest(id, "credentials", "cancelled").unwrap();
+    expect(store.getThread("owner", id).unwrap().waitingOn).toBeUndefined();
+  });
+
   test("during a live run the respondent sees input and others see waiting once it parks", async () => {
     const f = await fixture();
     const handle = (await f.service.begin(f.args)).unwrap();

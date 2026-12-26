@@ -572,6 +572,29 @@ test("the socket alone does not report recovery before bootstrap succeeds", asyn
   expect(test.client.connectionState).toBe("online");
 });
 
+test("the catalog watch precedes RPCs sent by online listeners", async () => {
+  const calls: string[] = [];
+  const subscribed = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<unknown>();
+  const { client } = harness({
+    catalogWatch: async function* (signal) {
+      calls.push("watch");
+      subscribed.resolve();
+      await untilAborted(signal);
+    },
+    getCatalog: async () => {
+      calls.push("read");
+    },
+  });
+  client.subscribe((event) => {
+    if (event.kind === "connection" && event.state === "online")
+      read.resolve(client.rpc!.catalogs.get({}));
+  });
+  await client.start();
+  await Promise.all([subscribed.promise, read.promise]);
+  expect(calls).toEqual(["watch", "read"]);
+});
+
 test("retryable bootstrap failures use connection status without duplicate error events", async () => {
   const test = harness({
     bootstrap: async () => {

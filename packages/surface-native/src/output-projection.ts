@@ -24,8 +24,7 @@ type ActivityPayload = Omit<
 >;
 type PositionedPayload = Extract<NativeOutputPayload, { position: number }>;
 const TEXT_PART_LIMIT = 8_192;
-const DETAIL_LIMIT = 8_192;
-const OUTPUT_LIMIT = 4_096;
+export const ACTIVITY_LIMITS = { label: 256, detail: 8_192, output: 4_096 } as const;
 const RESOURCE_NAME_LIMIT = 512;
 
 function digest(value: string): string {
@@ -230,10 +229,12 @@ export function activityPartData(
       payload.label ??
       previousLabel ??
       (payload.kind === "thinking" ? "Thinking" : "Tool call")
-    ).slice(0, 256),
+    ).slice(0, ACTIVITY_LIMITS.label),
     state: payload.state === "start" ? "running" : payload.state,
     ...activityDetail(payload),
-    ...(payload.output === undefined ? {} : { output: payload.output.slice(0, OUTPUT_LIMIT) }),
+    ...(payload.output === undefined
+      ? {}
+      : { output: payload.output.slice(0, ACTIVITY_LIMITS.output) }),
     ...(payload.exitCode === undefined ? {} : { exitCode: payload.exitCode }),
     ...(payload.file === undefined || payload.file.path.length > 4096
       ? {}
@@ -245,9 +246,9 @@ export function activityPartData(
 function activityDetail(payload: ActivityPayload): {
   detail?: string;
 } {
-  if (payload.detail) return { detail: payload.detail.slice(0, DETAIL_LIMIT) };
+  if (payload.detail) return { detail: payload.detail.slice(0, ACTIVITY_LIMITS.detail) };
   if (payload.kind === "tool" && payload.label)
-    return { detail: payload.label.slice(0, DETAIL_LIMIT) };
+    return { detail: payload.label.slice(0, ACTIVITY_LIMITS.detail) };
   return {};
 }
 

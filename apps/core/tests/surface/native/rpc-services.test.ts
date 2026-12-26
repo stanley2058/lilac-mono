@@ -348,6 +348,32 @@ describe("native RPC service projection", () => {
     controller.abort();
   });
 
+  test("a pending input receipt is withheld if the viewer loses access during replay", async () => {
+    using state = fixture();
+    const threadId = state.thread.id;
+    state.store.shareThread("owner", { threadId, userId: "reader", grant: "read" }).unwrap();
+    state.store
+      .acceptInput("owner", {
+        threadId,
+        commandId: "pending",
+        historyGeneration: 0,
+        text: "New input",
+        mode: "prompt",
+        attachmentIds: [],
+        skillIds: [],
+      })
+      .unwrap();
+    const controller = new AbortController();
+    const stream = (
+      await state.services.threads.watch(reader, { threadId }, controller.signal)
+    ).unwrap();
+    expect((await stream.next()).value?.kind).toBe("replay");
+    state.store.shareThread("owner", { threadId, userId: "reader", grant: null }).unwrap();
+    expect((await stream.next()).value).toEqual({ kind: "revoked" });
+    expect((await stream.next()).done).toBe(true);
+    controller.abort();
+  });
+
   test("uploading input is accepted immediately and only exposes display resource metadata", async () => {
     using state = fixture();
     const resource = (
@@ -585,6 +611,25 @@ describe("native RPC service projection", () => {
     await stream.return();
   });
 
+  test("the catalog reports a new run even when the thread stays working", async () => {
+    using state = fixture();
+    const { thread, store, services } = state;
+    store.setActiveRun(thread.id, 0, "run_1").unwrap();
+    const controller = new AbortController();
+    const stream = (
+      await services.bootstrap.watch(principal, { cursor: "old" }, controller.signal)
+    ).unwrap();
+    expect((await stream.next()).value?.kind).toBe("resync");
+    const next = stream.next();
+    store.setActiveRun(thread.id, 0, "run_2").unwrap();
+    expect((await next).value).toMatchObject({
+      kind: "thread",
+      thread: { id: thread.id, displayStatus: "working", activeRunId: "run_2" },
+    });
+    controller.abort();
+    await stream.return();
+  });
+
   test("a thread that a client first lists after a resync is removed when its access ends", async () => {
     using state = fixture();
     const { store, services, thread } = state;
@@ -769,9 +814,9 @@ describe("native RPC service projection", () => {
     expect((await completed).done).toBe(true);
   });
 
-  test("unchanged cached watch sends only the replay ACK", async () => {
+  test("cached watches look up receipts only when the replay can contain an input change", async () => {
     using state = fixture();
-    state.store
+    const input = state.store
       .acceptInput("owner", {
         threadId: state.thread.id,
         commandId: "cached_input",
@@ -791,9 +836,30 @@ describe("native RPC service projection", () => {
         controller.signal,
       )
     ).unwrap();
+    const receipts = spyOn(state.store, "listInputReceipts");
     const first = await stream.next();
     expect(first.value).toMatchObject({ kind: "replay", reply: { kind: "unchanged" } });
+    expect(receipts).not.toHaveBeenCalled();
     expect(new TextEncoder().encode(JSON.stringify(first.value)).length).toBeLessThan(1024);
+    const append = (id: string) =>
+      state.store
+        .appendMessage(state.thread.id, 0, input.turnId!, {
+          id,
+          role: "assistant",
+          parts: [{ type: "text", text: id }],
+        })
+        .unwrap();
+    append("first");
+    expect((await stream.next()).value).toMatchObject({ kind: "replay", reply: { kind: "delta" } });
+    expect(receipts).not.toHaveBeenCalled();
+    state.store.settleInput(input.inputId, "admitted").unwrap();
+    append("second");
+    expect((await stream.next()).value).toMatchObject({ kind: "replay", reply: { kind: "delta" } });
+    expect(receipts).toHaveBeenCalledTimes(1);
+    expect((await stream.next()).value).toMatchObject({
+      kind: "input",
+      receipt: { inputId: input.inputId, state: "admitted" },
+    });
     const completed = stream.next();
     controller.abort();
     expect((await completed).done).toBe(true);

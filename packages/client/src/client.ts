@@ -459,6 +459,9 @@ export class NativeClient {
     if (this.activeTransport === "websocket" && this.socket?.readyState !== WebSocket.OPEN) return;
     clearTimeout(this.connectionDeadline);
     this.offlineRetries = 0;
+    // A watch queued on a connecting socket can be overtaken by writes from an open
+    // listener. Start it here before a read receipt can invalidate the bootstrap cursor.
+    if (!this.streams.has(CATALOG_STREAM)) this.watchCatalog();
     this.emit({ kind: "connection", state: "online" });
   }
   private open(): void {
@@ -582,7 +585,6 @@ export class NativeClient {
       return;
     this.connected();
     this.emit({ kind: "bootstrap", bootstrap: reply });
-    if (!this.streams.has(CATALOG_STREAM)) this.watchCatalog();
     if (
       this.selectedThreadId &&
       (!reply.selectedThreadUnavailable || this.selectedThreadId !== threadId)

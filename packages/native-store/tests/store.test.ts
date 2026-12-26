@@ -1,8 +1,8 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { nativeThreadSchema } from "@stanley2058/lilac-client-protocol";
+import { type DisplayMessage, nativeThreadSchema } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
-import { NativeStore } from "../src/store";
+import { NativeStore, WINDOW_BYTES } from "../src/store";
 import { NativeSearchStore } from "../src/store-search";
 import { decodeNativeRecord } from "../src/codec";
 import { nativeRecordCodecCases } from "./helpers/codec-cases";
@@ -183,6 +183,83 @@ describe("native store authority and admission", () => {
 });
 
 describe("native store replay durability", () => {
+  test.each([WINDOW_BYTES - 1, WINDOW_BYTES])(
+    "the first turn's message budget excludes its wrapper at %i bytes",
+    (target) => {
+      const { store } = fixture();
+      const thread = store.createThread("alice", { commandId: "new" }).unwrap();
+      const { turnId } = store.acceptInput("alice", prompt(thread.id, "send")).unwrap();
+      const tail = { type: "text" as const, text: "" };
+      const answer: DisplayMessage = {
+        id: "answer",
+        role: "assistant",
+        parts: [{ type: "text", text: "漢".repeat(60_000) }, tail],
+      };
+      const messages = [...store.getTurnMessages(turnId!).unwrap(), answer].map(
+        (message, position) => ({
+          ...message,
+          metadata: { ...message.metadata, position },
+        }),
+      );
+      tail.text = "z".repeat(target - Buffer.byteLength(JSON.stringify(messages)));
+      store.appendMessage(thread.id, 0, turnId!, answer).unwrap();
+      const reply = store.sync("alice", thread.id).unwrap();
+      if (reply.kind !== "window") throw new Error("Expected a window");
+      const slot = reply.slots[0];
+      if (slot?.kind !== "ready") throw new Error("Expected the latest turn");
+      expect(slot.partsCursor).toBe(target < WINDOW_BYTES ? undefined : "p_1_1");
+      expect(slot.messages.at(-1)?.parts).toEqual(
+        target < WINDOW_BYTES ? answer.parts : answer.parts.slice(0, 1),
+      );
+      store.close();
+    },
+  );
+
+  test("replays 64 revisions and falls back to the window at 65", () => {
+    const { store } = fixture();
+    const thread = store.createThread("alice", { commandId: "new" }).unwrap();
+    const initial = store.sync("alice", thread.id).unwrap().checkpoint;
+    for (let i = 0; i < 64; i++) store.setActiveRun(thread.id, 0, `run_${i}`).unwrap();
+    const delta = store.sync("alice", thread.id, initial).unwrap();
+    expect(delta.kind).toBe("delta");
+    store.setActiveRun(thread.id, 0).unwrap();
+    expect(store.sync("alice", thread.id, initial).unwrap().kind).toBe("window");
+    expect(store.sync("alice", thread.id, delta.checkpoint).unwrap().kind).toBe("delta");
+    store.close();
+  });
+
+  test("counts UTF-8 bytes for the replay limit and resumes after a reset", () => {
+    const { store, db } = fixture();
+    const thread = store.createThread("alice", { commandId: "new" }).unwrap();
+    const input = store.acceptInput("alice", prompt(thread.id, "send")).unwrap();
+    const initial = store.sync("alice", thread.id).unwrap().checkpoint;
+    const append = (id: string, text: string) =>
+      store
+        .appendMessage(thread.id, 0, input.turnId!, {
+          id,
+          role: "assistant",
+          parts: [
+            { type: "text", text },
+            { type: "text", text },
+          ],
+        })
+        .unwrap();
+    append("latin", "a".repeat(40_000));
+    const latin = store.sync("alice", thread.id, initial).unwrap();
+    expect(latin.kind).toBe("delta");
+    append("unicode", "漢".repeat(40_000));
+    const reset = store.sync("alice", thread.id, latin.checkpoint).unwrap();
+    expect(reset.kind).toBe("window");
+    append("after", "🪻");
+    expect(store.sync("alice", thread.id, initial).unwrap().kind).toBe("window");
+    expect(store.sync("alice", thread.id, reset.checkpoint).unwrap().kind).toBe("delta");
+    const wrongSizes = db
+      .query("SELECT revision FROM native_changes WHERE byte_size<>length(CAST(data_json AS BLOB))")
+      .all();
+    expect(wrongSizes).toEqual([]);
+    store.close();
+  });
+
   test("replays only appended text metadata and validates persisted replay", () => {
     const { store } = fixture();
     const thread = store.createThread("alice", { commandId: "new" }).unwrap();
@@ -413,6 +490,28 @@ test("input receipt lookup settles retry before catalog validation and rejects c
   expect(store.lookupInputReceipt("alice", { ...input, text: "different" }).isErr()).toBe(true);
 });
 
+test("single request membership follows the canonical list through cancellation and deletion", () => {
+  const { store } = fixture();
+  const thread = store.createThread("alice", { commandId: "thread" }).unwrap();
+  const other = store.createThread("alice", { commandId: "other" }).unwrap();
+  const receipt = store.acceptInput("alice", prompt(thread.id, "input")).unwrap();
+  const input = store.prepareInput(receipt.inputId).unwrap()!;
+  const check = (expected: boolean) => {
+    expect(store.hasCanonicalRequest(thread.id, input.requestId).unwrap()).toBe(expected);
+    expect(store.listCanonicalRequestIds(thread.id).unwrap().includes(input.requestId)).toBe(
+      expected,
+    );
+    expect(store.hasCanonicalRequest(other.id, input.requestId).unwrap()).toBe(false);
+  };
+  check(false);
+  store.settleInput(input.id, "admitted").unwrap();
+  check(true);
+  store.settleInput(input.id, "canceled").unwrap();
+  check(true);
+  store.deleteThread("alice", { threadId: thread.id, commandId: "delete" }).unwrap();
+  check(false);
+});
+
 test("canonical history boundary pins once on admitted current-generation inputs", () => {
   const { store } = fixture();
   const thread = store.createThread("alice", { commandId: "thread" }).unwrap();
@@ -521,9 +620,56 @@ test("DM summary previews its latest text message", () => {
     role: "assistant",
     text: `Draft ${"x".repeat(154)}`,
   });
+  store
+    .appendMessage(dm.id, 0, turn.turnId!, {
+      id: "unicode",
+      role: "assistant",
+      parts: [{ type: "text", text: ` \n${"🪻".repeat(159)}\t 漢字` }],
+    })
+    .unwrap();
+  expect(store.getThread("alice", dm.id).unwrap().preview?.text).toBe(`${"🪻".repeat(159)} `);
   const thread = store.createThread("alice", { commandId: "create" }).unwrap();
   store.acceptInput("alice", prompt(thread.id, "ordinary")).unwrap();
   expect(store.getThread("alice", thread.id).unwrap().preview).toBeUndefined();
+  store.close();
+});
+
+test("DM watchers share a preview read but receive separate objects", () => {
+  const { store, db } = fixture();
+  const dm = store.ensureDirectThread("alice").unwrap();
+  store.acceptInput("alice", prompt(dm.id, "send", "Private")).unwrap();
+  const checkpoint = store.getCheckpoint("alice", dm.id).unwrap();
+  using queries = spyOn(db, "query");
+  const first = store.getThread("alice", dm.id).unwrap().preview;
+  expect(first).toEqual({ role: "user", text: "Private" });
+  expect(store.getThread("bob", dm.id).isErr()).toBe(true);
+  const next = store.getThreadUpdate("alice", dm.id, checkpoint).unwrap().summary.preview;
+  expect(next).toEqual(first);
+  expect(next).not.toBe(first);
+  expect(queries.mock.calls.filter(([sql]) => sql.includes(" AS parts"))).toHaveLength(1);
+  store.close();
+});
+
+test("DM preview uses later parts until the first has 160 visible characters", () => {
+  const { store } = fixture();
+  const dm = store.ensureDirectThread("alice").unwrap();
+  const turn = store.acceptInput("alice", prompt(dm.id, "send")).unwrap();
+  function reply(count: number) {
+    store
+      .appendMessage(dm.id, 0, turn.turnId!, {
+        id: `answer-${count}`,
+        role: "assistant",
+        parts: [
+          { type: "text", text: ` \t${"🪻".repeat(count)}\n\n` },
+          { type: "text", text: "  next" },
+        ],
+      })
+      .unwrap();
+    return store.getThread("alice", dm.id).unwrap().preview?.text;
+  }
+  expect(reply(158)).toBe(`${"🪻".repeat(158)} n`);
+  expect(reply(159)).toBe(`${"🪻".repeat(159)} `);
+  expect(reply(160)).toBe("🪻".repeat(160));
   store.close();
 });
 

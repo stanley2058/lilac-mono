@@ -421,7 +421,7 @@ export class NativeSubagents {
       native: Pick<
         NativeStore,
         | "authorizeThread"
-        | "listCanonicalRequestIds"
+        | "hasCanonicalRequest"
         | "getInputByRequestId"
         | "ensureAgentStream"
         | "findAgentStream"
@@ -456,8 +456,11 @@ export class NativeSubagents {
         const input = yield* this.options.native.getInputByRequestId(target.parentRequestId);
         if (input) {
           if (target.parentSessionId !== `native:${input.threadId}`) return Result.ok(null);
-          const canonical = yield* this.options.native.listCanonicalRequestIds(input.threadId);
-          return Result.ok(input.turnId && canonical.includes(input.requestId) ? input : null);
+          const canonical = yield* this.options.native.hasCanonicalRequest(
+            input.threadId,
+            input.requestId,
+          );
+          return Result.ok(input.turnId && canonical ? input : null);
         }
         const parent = yield* this.parentRun(target);
         if (!parent) return Result.ok(null);
@@ -751,10 +754,13 @@ export class NativeSubagents {
         .listSubagentRuns(`native:${input.threadId}`, offset)
         .mapError(() => nativeFailure("sqlite", "Subagents are unavailable"));
       const listed = runs.slice(0, 100);
-      const followUps = yield* this.followUps(
-        input.threadId,
-        listed.map((run) => run.runId),
-      );
+      const followUps =
+        offset === 0 && runs.length < 2
+          ? undefined
+          : yield* this.followUps(
+              input.threadId,
+              listed.map((run) => run.runId),
+            );
       const items: SubagentSummary[] = [];
       for (const run of listed) {
         const target = run.completionTarget;
@@ -767,7 +773,7 @@ export class NativeSubagents {
           run,
           parent.turnId,
           requestId,
-          followUps.get(run.runId),
+          followUps?.get(run.runId),
         );
         if (summary) items.push(summary);
       }

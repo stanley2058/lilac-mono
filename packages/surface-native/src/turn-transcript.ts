@@ -17,7 +17,7 @@ export function opensNativeTurn(
       ? message.content
       : message.content.find((part) => part.type === "text")?.text;
   if (typeof text !== "string") return false;
-  const header = parseSurfaceMetadataLine(text.split("\n")[0] ?? "");
+  const header = parseSurfaceMetadataLine(text);
   return (
     header?.meta.platform === "native" &&
     header.meta.thread_id === target.threadId &&

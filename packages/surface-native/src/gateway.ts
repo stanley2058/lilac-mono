@@ -33,6 +33,7 @@ const logger = createLogger({ module: "surface:native:gateway" });
 const MAX_LOGGED_PATHS = 10;
 /** JSON takes up to six bytes for a character, and a file that a client saves has up to 2,097,152. */
 const MAX_REQUEST_BYTES = 16 * 1024 * 1024;
+const COMPRESS_TEXT_FROM_CHARS = 4096;
 
 export class NativeGatewayError extends TaggedError("NativeGatewayError")<{ message: string }> {}
 export type NativeGatewayOptions = {
@@ -107,15 +108,18 @@ const nativeFrameSchema = z.union([
   z.object({ i: z.string().min(1).max(128), t: z.literal(4) }),
 ]);
 
-function validateNativeFrame(message: string): Result<void, NativeGatewayError> {
+export type NativeRequestFrame = z.infer<typeof nativeFrameSchema>;
+
+function validateNativeFrame(message: string): Result<NativeRequestFrame, NativeGatewayError> {
   return Result.try({
     try: (): unknown => JSON.parse(message),
     catch: () => new NativeGatewayError({ message: "Invalid socket frame" }),
-  }).andThen((value) =>
-    nativeFrameSchema.safeParse(value).success
-      ? Result.ok()
-      : Result.err(new NativeGatewayError({ message: "Invalid socket frame" })),
-  );
+  }).andThen((value) => {
+    const frame = nativeFrameSchema.safeParse(value);
+    if (!frame.success)
+      return Result.err(new NativeGatewayError({ message: "Invalid socket frame" }));
+    return Result.ok(frame.data);
+  });
 }
 
 type FailedCall = { procedure: readonly string[]; report: (error: Error) => void };
@@ -263,7 +267,7 @@ function withinStaticRoot(root: string, filePath: string): boolean {
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-async function staticFile(root: string, filePath: string): Promise<Bun.BunFile | undefined> {
+async function staticFile(root: string, filePath: string) {
   const resolved = await Result.tryPromise({
     try: () => realpath(filePath),
     catch: () => new Error("Static file unavailable"),
@@ -276,7 +280,24 @@ async function staticFile(root: string, filePath: string): Promise<Bun.BunFile |
   });
   if (metadata.isErr()) return undefined;
   if (!metadata.value.isFile()) return undefined;
-  return Bun.file(resolved.value);
+  return { file: Bun.file(resolved.value), size: metadata.value.size };
+}
+
+function prefersGzip(request: Request): boolean {
+  const accepted = request.headers.get("accept-encoding");
+  if (!accepted || request.headers.has("range")) return false;
+  let gzip = 0;
+  let identity = 0;
+  for (const item of accepted.toLowerCase().split(",")) {
+    const match = /^(gzip|identity)(?:\s*;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/u.exec(
+      item.trim(),
+    );
+    if (!match) continue;
+    const weight = Number(match[2] ?? 1);
+    if (match[1] === "gzip") gzip = weight;
+    else identity = weight;
+  }
+  return gzip > 0 && gzip >= identity;
 }
 
 async function staticResponse(request: Request, webRoot: string | undefined): Promise<Response> {
@@ -300,16 +321,23 @@ async function staticResponse(request: Request, webRoot: string | undefined): Pr
     const asset = await staticFile(root.value, filePath);
     if (!asset) return privateJson({ error: "Not found" }, 404);
     const immutable = pathname.startsWith("/assets/");
-    return new Response(asset, {
+    const compressible = immutable && asset.size >= 4096 && /\.(?:js|css|svg)$/u.test(filePath);
+    const compressed =
+      compressible && prefersGzip(request)
+        ? await staticFile(root.value, `${filePath}.gz`)
+        : undefined;
+    return new Response(compressed?.file ?? asset.file, {
       headers: {
         "cache-control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
         "x-content-type-options": "nosniff",
+        ...(compressible ? { vary: "Accept-Encoding" } : {}),
+        ...(compressed ? { "content-encoding": "gzip", "content-type": asset.file.type } : {}),
       },
     });
   }
   const shell = await staticFile(root.value, path.join(root.value, "index.html"));
   if (!shell) return privateJson({ error: "Web client is not built" }, 503);
-  return new Response(shell, {
+  return new Response(shell.file, {
     headers: { "cache-control": "no-cache", "x-content-type-options": "nosniff" },
   });
 }
@@ -711,9 +739,9 @@ export function createNativeGateway(options: NativeGatewayOptions) {
       socket.close(4408, "Connection limit exceeded");
       return;
     }
-    data.metrics.received(message);
-    const valid = validateNativeFrame(message).match({ ok: () => true, err: () => false });
-    if (!valid) {
+    const frame = validateNativeFrame(message);
+    data.metrics.received(message, frame.unwrapOr(undefined));
+    if (frame.isErr()) {
       socket.close(4400, "Socket protocol failed");
       return;
     }
@@ -744,6 +772,8 @@ export function createNativeGateway(options: NativeGatewayOptions) {
           idleTimeout: 60,
           fetch,
           websocket: {
+            // Shared compression resets between messages and keeps no per-connection dictionary.
+            perMessageDeflate: true,
             maxPayloadLength: MAX_REQUEST_BYTES,
             backpressureLimit: 2 * 1024 * 1024,
             closeOnBackpressureLimit: true,
@@ -787,7 +817,9 @@ export function createNativeGateway(options: NativeGatewayOptions) {
                       return 0;
                     }
                   }
-                  const sent = socket.send(message);
+                  const compress =
+                    typeof message === "string" && message.length >= COMPRESS_TEXT_FROM_CHARS;
+                  const sent = socket.send(message, compress);
                   socket.data.metrics.sent(message, sent);
                   if (socket.data.ending) {
                     socket.data.ending = false;

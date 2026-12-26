@@ -1,15 +1,153 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { Result } from "better-result";
 import { NativeThreadStore } from "../../../../../packages/client/src/thread-store";
 import { wireActivityPart } from "../../../../../packages/native-store/src/activity-text";
 import { outlineStore } from "../../../../../packages/native-store/tests/helpers/outline-store";
 import { ownerThread } from "../../../../../packages/surface-native/tests/helpers/owner-thread";
+import { event, text } from "../../../../../packages/surface-native/tests/helpers/native-output";
 import {
   hydrationSchema,
   replayReplySchema,
   turnPageSchema,
 } from "@stanley2058/lilac-client-protocol";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
+import { projectNativeOutput } from "@stanley2058/lilac-surface-native/output-projection";
+
+test("catch-up joins consecutive appends to one text part and preserves every resume point", () => {
+  const { store, thread, submit } = ownerThread();
+  const turnId = submit("prompt").turnId!;
+  const chunks = [
+    text(1, "a".repeat(8187)),
+    text(1, "漢"),
+    text(1, "😀"),
+    text(1, "🪻second"),
+    text(1, " part"),
+    text(1, "!"),
+    text(2, "another message"),
+    text(2, "x"),
+    text(1, "y"),
+    text(2, "z"),
+  ];
+  const snapshots = chunks.map((chunk, index) => {
+    const before = store.sync("owner", thread.id).unwrap();
+    const output = { ...event(chunk, "attempt", index + 1), threadId: thread.id, turnId };
+    store
+      .projectTurn(thread.id, 0, output.eventId, turnId, (slot, projection) =>
+        Result.ok(projectNativeOutput(slot, output, projection)),
+      )
+      .unwrap();
+    const update = store.sync("owner", thread.id, before.checkpoint).unwrap();
+    return { before, update };
+  });
+  for (const [index, { before }] of snapshots.entries()) {
+    const delta = replayReplySchema.parse(
+      store.sync("owner", thread.id, before.checkpoint).unwrap(),
+    );
+    if (delta.kind !== "delta") throw new Error("Expected a delta");
+    if (index === 0)
+      expect(
+        delta.changes.flatMap((change) => (change.kind === "append-text" ? [change.text] : [])),
+      ).toEqual(["漢😀🪻", " part!", "x", "y", "z"]);
+    const live = new NativeThreadStore();
+    live.replay(before);
+    for (const { update } of snapshots.slice(index)) expect(live.replay(update)).toBe("applied");
+    const client = new NativeThreadStore();
+    expect(client.replay(before)).toBe("applied");
+    expect(client.replay(delta)).toBe("applied");
+    expect(client.get(turnId)).toEqual(live.get(turnId));
+    expect(client.checkpoint).toEqual(live.checkpoint);
+    expect(client.replay(delta)).toBe("ignored");
+  }
+  store.close();
+});
+
+test("catch-up payload size follows the text, independent of how often it streamed", () => {
+  const answer = "漢🪻hello".repeat(640);
+  function replaySize(chunks: number) {
+    const { store, thread, submit } = ownerThread();
+    const turnId = submit("prompt").turnId!;
+    const before = store.sync("owner", thread.id).unwrap();
+    const size = answer.length / chunks;
+    for (let i = 0; i < chunks; i++) {
+      const part = text(1, answer.slice(i * size, (i + 1) * size));
+      const output = { ...event(part, "attempt", i + 1), threadId: thread.id, turnId };
+      store
+        .projectTurn(thread.id, 0, output.eventId, turnId, (slot, projection) =>
+          Result.ok(projectNativeOutput(slot, output, projection)),
+        )
+        .unwrap();
+    }
+    const reply = store.sync("owner", thread.id, before.checkpoint).unwrap();
+    store.close();
+    expect(reply.kind).toBe("delta");
+    const client = new NativeThreadStore();
+    client.replay(before);
+    expect(client.replay(replayReplySchema.parse(reply))).toBe("applied");
+    const loaded = client.get(turnId);
+    if (loaded?.kind !== "ready") throw new Error("Expected a ready turn");
+    expect(
+      loaded.messages
+        .at(-1)
+        ?.parts.map((part) => (part.type === "text" ? part.text : ""))
+        .join(""),
+    ).toBe(answer);
+    return Buffer.byteLength(JSON.stringify(reply));
+  }
+  // One extra append envelope can follow the initial part.
+  expect(replaySize(64)).toBeLessThanOrEqual(replaySize(1) + 512);
+});
+
+test("text beyond the loaded prefix arrives with the next page, even across part boundaries", () => {
+  const { store, thread, submit } = ownerThread();
+  const turnId = submit("long").turnId!;
+  const append = (value: string, sequence: number) => {
+    const output = { ...event(text(1, value), "attempt", sequence), threadId: thread.id, turnId };
+    store
+      .projectTurn(thread.id, 0, output.eventId, turnId, (slot, projection) =>
+        Result.ok(projectNativeOutput(slot, output, projection)),
+      )
+      .unwrap();
+  };
+  const first = "漢".repeat(45_000);
+  const last = "🪻".repeat(5_000);
+  append(first, 1);
+  append(first, 2);
+  const client = new NativeThreadStore();
+  const before = store.sync("owner", thread.id).unwrap();
+  client.replay(before);
+  const slot = client.get(turnId);
+  if (slot?.kind !== "ready" || !slot.partsCursor) throw new Error("Expected a partial answer");
+  const cursor = slot.partsCursor;
+  const page = (projectionRevision: number) =>
+    store
+      .turnPage("owner", {
+        threadId: thread.id,
+        turnId,
+        historyGeneration: 0,
+        projectionRevision,
+        cursor,
+      })
+      .unwrap();
+  const stale = page(before.checkpoint.projectionRevision);
+  append(last, 3);
+  const delta = store.sync("owner", thread.id, before.checkpoint).unwrap();
+  expect(delta.kind).toBe("delta");
+  expect(client.replay(delta)).toBe("applied");
+  expect(client.get(turnId)).toBe(slot);
+  expect(client.turnPage(turnId, cursor, stale)).toBe("ignored");
+  expect(client.turnPage(turnId, cursor, page(delta.checkpoint.projectionRevision))).toBe(
+    "applied",
+  );
+  const loaded = client.get(turnId);
+  if (loaded?.kind !== "ready") throw new Error("Lost turn");
+  expect(loaded.partsCursor).toBeUndefined();
+  const parts = loaded.messages.at(-1)?.parts;
+  expect(parts?.map((part) => (part.type === "text" ? part.text : "")).join("")).toBe(
+    first + first + last,
+  );
+  store.close();
+});
 
 test("huge turns paint recent content then hydrate without duplicate or reordered messages", () => {
   const store = new NativeStore(new Database(":memory:"));
@@ -65,6 +203,7 @@ test("huge turns paint recent content then hydrate without duplicate or reordere
       })
       .unwrap();
     expect(turnPageSchema.safeParse(page).success).toBe(true);
+    if (pages === 0) expect(page.messages[0]?.id).toBe("message_0");
     expect(client.turnPage(slotId, cursor, page)).toBe("applied");
     const next = client.get(slotId);
     if (next?.kind !== "ready") throw new Error("Lost turn");
@@ -276,6 +415,11 @@ for (const oversized of [false, true]) {
           })
           .unwrap();
         expect(turnPageSchema.safeParse(page).success).toBe(true);
+        if (!oversized) {
+          expect(page.messages).toEqual([]);
+          expect(page.chunks?.map((chunk) => chunk.partIndex)).toEqual([128]);
+          expect(page.nextCursor).toBeUndefined();
+        }
         expect(client.turnPage(receipt.turnId!, cursor, page)).toBe("applied");
       }
       throw new Error("paging exceeded bound");
@@ -283,7 +427,7 @@ for (const oversized of [false, true]) {
   );
 }
 
-test("fragment paging restarts after a revision bump and finishes", () => {
+test.each(["rename", "shorter replacement"])("fragment paging finishes after a %s", (edit) => {
   const { store, thread, submit } = ownerThread();
   const receipt = submit("fragment");
   const parts = [
@@ -308,6 +452,7 @@ test("fragment paging restarts after a revision bump and finishes", () => {
     .unwrap();
   const client = new NativeThreadStore();
   client.replay(store.sync("owner", thread.id).unwrap());
+  const expected = edit === "rename" ? parts : [{ type: "text" as const, text: "short" }];
   let cachedCursor: string | undefined;
   client.subscribe((change) => {
     const slot = change.patch?.put.find((value) => value.slot.slotId === receipt.turnId)?.slot;
@@ -318,7 +463,7 @@ test("fragment paging restarts after a revision bump and finishes", () => {
     if (slot?.kind !== "ready") throw new Error("missing turn");
     if (!slot.partsCursor) {
       expect(slot.messages.find((message) => message.id === "assistant")?.parts).toEqual(
-        parts.map(wireActivityPart),
+        expected.map(wireActivityPart),
       );
       store.close();
       return;
@@ -335,10 +480,21 @@ test("fragment paging restarts after a revision bump and finishes", () => {
     client.turnPage(slot.slotId, slot.partsCursor, page);
     if (n !== 0) continue;
     expect(cachedCursor).toBe("p_1_0");
-    store
-      .updateThread("owner", { threadId: thread.id, commandId: "rename", title: "renamed" })
-      .unwrap();
-    client.replay(store.sync("owner", thread.id, client.checkpoint).unwrap());
+    if (edit === "rename")
+      store
+        .updateThread("owner", { threadId: thread.id, commandId: "rename", title: "renamed" })
+        .unwrap();
+    else
+      store
+        .updateSurfaceMessage("owner", thread.id, "assistant", {
+          id: "assistant",
+          role: "assistant",
+          parts: expected,
+        })
+        .unwrap();
+    expect(client.replay(store.sync("owner", thread.id, client.checkpoint).unwrap())).toBe(
+      "applied",
+    );
   }
   throw new Error("fragment paging stuck");
 });

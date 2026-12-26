@@ -8,6 +8,8 @@ import {
 import { nativeOutputEventId } from "@stanley2058/lilac-native-store/identity";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
+import { ACTIVITY_LIMITS } from "./output-projection";
+
 export type NativeTextPhase = "commentary" | "final_answer" | "unspecified";
 export type { NativeOutputEvent, NativeOutputPayload } from "@stanley2058/lilac-event-bus";
 
@@ -242,7 +244,14 @@ export function createNativeOutputPublisher(options: {
     const knownPosition = activityPositions.get(key);
     const activityPosition = knownPosition ?? ++position;
     activityPositions.set(key, activityPosition);
-    emit({ type: "activity", ...input, position: activityPosition });
+    const payload = { type: "activity" as const, ...input, position: activityPosition };
+    // Tool labels double as the detail when the runner didn't send one.
+    const labelLimit =
+      input.kind === "tool" && !input.detail ? ACTIVITY_LIMITS.detail : ACTIVITY_LIMITS.label;
+    if (payload.label) payload.label = payload.label.slice(0, labelLimit);
+    if (payload.detail) payload.detail = payload.detail.slice(0, ACTIVITY_LIMITS.detail);
+    if (payload.output) payload.output = payload.output.slice(0, ACTIVITY_LIMITS.output);
+    emit(payload);
   }
 
   /** Uses its own step so step resets never remove it. */

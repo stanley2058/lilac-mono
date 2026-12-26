@@ -8,6 +8,8 @@ import {
   type NativeOutputPublication,
   type NativeOutputSink,
 } from "../src/output";
+import { projectNativeOutput } from "../src/output-projection";
+import { slot } from "./helpers/native-output";
 
 function fixture(mode: "paragraph" | "complete", sink?: NativeOutputSink) {
   const events: NativeOutputEvent[] = [];
@@ -192,6 +194,33 @@ describe("native semantic output", () => {
     publisher.textDelta("answer", "Done.");
     await publisher.terminal("complete");
     expect(texts(events).map((part) => part.text)).toEqual(["I will inspect the files.", "Done."]);
+  });
+
+  test("only publishes activity text the projector can keep", async () => {
+    const label = "l".repeat(8_191) + "🐈";
+    const detail = "d".repeat(8_191) + "🐈";
+    const output = "o".repeat(4_095) + "🐈";
+    for (const activity of [
+      { kind: "tool", label, detail, output },
+      { kind: "tool", label },
+      { kind: "tool", label, detail: "" },
+      { kind: "thinking", label, detail: "" },
+      { kind: "thinking", detail },
+    ] as const) {
+      const { events, publisher } = fixture("paragraph");
+      const input = { stepId: "step", activityId: "a", state: "complete" as const, ...activity };
+      publisher.activity(input);
+      await publisher.captureBarrier();
+      const event = events[0]!;
+      const payload = event.payload;
+      if (payload.type !== "activity") throw new Error("Expected an activity");
+      const labelLimit = payload.kind === "tool" && !payload.detail ? 8_192 : 256;
+      expect(payload.label?.length ?? 0).toBeLessThanOrEqual(labelLimit);
+      expect(payload.detail?.length ?? 0).toBeLessThanOrEqual(8_192);
+      expect(payload.output?.length ?? 0).toBeLessThanOrEqual(4_096);
+      const original = { ...event, payload: { ...payload, ...input } };
+      expect(projectNativeOutput(slot(), event)).toEqual(projectNativeOutput(slot(), original));
+    }
   });
 
   test("activity and compaction states keep stable position without reasoning content", async () => {

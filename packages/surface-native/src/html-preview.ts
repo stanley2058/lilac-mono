@@ -36,7 +36,10 @@ export function htmlPreviewPaths(texts: readonly string[]): string[] {
     if (path !== undefined) paths.add(path);
     if ("children" in node) for (const child of node.children) inspect(child);
   }
-  for (const text of texts) if (!isCostlyMarkdown(text)) inspect(fromMarkdown(text));
+  for (const text of texts) {
+    if (!text.includes("```") && !text.includes("~~~")) continue;
+    if (!isCostlyMarkdown(text)) inspect(fromMarkdown(text));
+  }
   return [...paths];
 }
 

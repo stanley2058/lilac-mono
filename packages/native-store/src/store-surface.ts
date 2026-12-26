@@ -16,7 +16,13 @@ import type {
 import type { ThreadTimelineView } from "@stanley2058/lilac-surface-contracts/thread-control";
 import { decodeNativeRecord, type NativePersistedRow } from "./codec";
 import { nativeFailure } from "./errors";
-import { NativeStore, nativeStoreTransaction, WINDOW_BYTES, type NativeStoreResult } from "./store";
+import {
+  jsonBytes,
+  NativeStore,
+  nativeStoreTransaction,
+  WINDOW_BYTES,
+  type NativeStoreResult,
+} from "./store";
 
 export type NativeActionInput = {
   threadId: string;
@@ -54,10 +60,6 @@ const SHOWN_IN_VIEW: Record<ThreadTimelineView, string> = {
 
 const logger = createLogger({ module: "surface:native:store-surface" });
 const REPLY_ENVELOPE_BYTES = 8 * 1024;
-
-function jsonBytes(value: object): number {
-  return Buffer.byteLength(JSON.stringify(value));
-}
 
 /**
  * Reactor names join a reply after the store has filled it, so all names of one reply share what

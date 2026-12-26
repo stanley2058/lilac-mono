@@ -24,6 +24,12 @@ describe("html preview fences", () => {
     );
   });
 
+  test("recognizes tilde fences and character references in the language", () => {
+    expect(
+      htmlPreviewPaths(["A plain message.", "~~~~html&#45;preview-file\n./a.html\n~~~~"]),
+    ).toEqual(["./a.html"]);
+  });
+
   test("skips a message too costly to parse and keeps the others", () => {
     const costly = `${">".repeat(32_000)}\n\n\`\`\`html-preview-file\n/tmp/a.html\n\`\`\``;
     expect(htmlPreviewPaths([costly, "```html-preview-file\n/tmp/b.html\n```"])).toEqual([

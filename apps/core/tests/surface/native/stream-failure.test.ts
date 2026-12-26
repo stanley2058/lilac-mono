@@ -15,7 +15,7 @@ beforeEach(async () => {
 });
 afterEach(() => fixture.close());
 
-function failOnce(method: "sync" | "getThread", code: "sqlite" | "not-found") {
+function failOnce(method: "sync" | "getThreadUpdate", code: "sqlite" | "not-found") {
   return spyOn(NativeStore.prototype, method).mockImplementationOnce(() =>
     Result.err(nativeFailure(code, "The read failed")),
   );
@@ -23,7 +23,7 @@ function failOnce(method: "sync" | "getThread", code: "sqlite" | "not-found") {
 
 test("a failed read ends the thread stream as unavailable, not as revoked", async () => {
   const target = { kind: "thread" as const, threadId };
-  using read = failOnce("sync", "sqlite");
+  using read = failOnce("getThreadUpdate", "sqlite");
   const failed = (await client.streams.watch({ target }))[Symbol.asyncIterator]();
   await expect(failed.next()).rejects.toMatchObject({ code: "NOT_READY" });
   expect(read).toHaveBeenCalledTimes(1);
@@ -34,10 +34,11 @@ test("a failed read ends the thread stream as unavailable, not as revoked", asyn
 });
 
 test("a thread that is gone still ends its stream as revoked", async () => {
-  using _read = failOnce("sync", "not-found");
+  using read = failOnce("getThreadUpdate", "not-found");
   const stream = await client.streams.watch({ target: { kind: "thread", threadId } });
   const events = stream[Symbol.asyncIterator]();
   expect(await events.next()).toMatchObject({ value: { kind: "revoked" } });
+  expect(read).toHaveBeenCalledTimes(1);
 });
 
 test("a selected thread that cannot be read does not fail the bootstrap", async () => {

@@ -469,34 +469,36 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
     while (!signal?.aborted) {
       await wake.wait();
       if (signal?.aborted) return;
-      const accessible = streamValue(
+      const update = streamValue(
         Result.gen(function* () {
           yield* auth.checkSession(principal);
-          return store.getThread(principal.userId, input.threadId);
+          const snapshot = yield* store.getThreadUpdate(
+            principal.userId,
+            input.threadId,
+            checkpoint,
+          );
+          const reply = yield* personalizeReplay(principal, input.threadId, snapshot.reply);
+          return Result.ok({ ...snapshot, reply });
         }),
       );
-      if (accessible === null) {
+      if (update === null) {
         yield { kind: "revoked" };
         return;
       }
-      const reply = streamValue(
-        syncThreadReplay(principal, { threadId: input.threadId, checkpoint }),
-      );
-      if (reply === null) {
-        yield { kind: "revoked" };
-        return;
-      }
+      const { reply } = update;
       const afterRevision =
         checkpoint?.historyGeneration === reply.checkpoint.historyGeneration
           ? checkpoint.projectionRevision
           : undefined;
-      const changedInputs = store
-        .listInputReceipts(principal.userId, input.threadId, { afterRevision })
-        .match({ ok: (items) => items, err: () => [] });
+      const changedInputs = update.checkReceipts
+        ? store
+            .listInputReceipts(principal.userId, input.threadId, { afterRevision })
+            .match({ ok: (items) => items, err: () => [] })
+        : [];
       checkpoint = reply.checkpoint;
       if (first || reply.kind !== "unchanged") yield { kind: "replay", reply };
       if (signal?.aborted) return;
-      const signature = summarySignature(accessible);
+      const signature = summarySignature(update.summary);
       if (summary !== signature && !first) {
         const current = streamValue(
           auth
@@ -693,10 +695,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
   }
 
   function catalogThreadSignature(thread: NativeThread): string {
-    const activeRunId = store
-      .getThreadRecord(thread.id)
-      .match({ ok: (record) => record.activeRunId ?? "", err: () => "" });
-    return `${summarySignature(thread)}_${activeRunId}`;
+    return `${summarySignature(thread)}_${thread.activeRunId ?? ""}`;
   }
 
   const success = () => ({ ok: true as const });

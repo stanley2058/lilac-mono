@@ -1,4 +1,5 @@
 import {
+  MAX_REPLAY_TEXT_LENGTH,
   OUTLINE_PAGE_TURNS,
   dmRewindDisabledReason,
   dmRewindReasonText,
@@ -83,7 +84,6 @@ export const WINDOW_BYTES = 224 * 1024;
 const WINDOW_TURNS = 5;
 // One below the slot's message limit, so a turn's first message can rejoin its newest ones.
 const WINDOW_TURN_MESSAGES = 127;
-const encoder = new TextEncoder();
 const sidebarActivity = `COALESCE((SELECT MAX(a.updated_at) FROM native_records a WHERE a.thread_id=r.id AND a.kind IN ('turn','input')),json_extract(r.data_json,'$.value.createdAt'))`;
 
 type OutputAttempt = {
@@ -102,6 +102,15 @@ type SendGroupOutcome = "dropped" | "waiting" | "delivered";
 const SEND_REWOUND = "The destination was rewound after the send";
 
 type StoredRow = NativePersistedRow & { id: string; position: number };
+type DisplayTurnRow = NativePersistedRow & {
+  last_message_index: number;
+  first_created_at: number | null;
+  run_is_visible: number;
+};
+type DisplayTurn = {
+  readonly row: DisplayTurnRow | null;
+  preview?: NativeThread["preview"];
+};
 
 function nativeSqliteFailure(cause: Error): NativeStoreFailure | undefined {
   const classified = classifyBunSqliteError(cause);
@@ -205,7 +214,17 @@ export const NATIVE_SERVICE_USER_ID = "lilac";
 export const NATIVE_AUTO_STEER_COMMAND_PREFIX = "agent-auto-";
 /** An input with this command ID prefix runs its turn without a visible message. */
 export const NATIVE_JOB_WAKE_COMMAND_PREFIX = "job-wake:";
+// Bun's SQLite recompiles these native_records lookups on each binding of a bare
+// thread ID. Casting the first parameter keeps the prepared plan and the column index.
+const THREAD_ID_PARAM = "CAST(?1 AS TEXT)";
 const TURN_VISIBLE = "json_array_length(data_json,'$.value.messages')>0";
+const PENDING_QUESTIONS = `SELECT DISTINCT r.id,r.thread_id,
+    json_extract(p.value,'$.data.respondentId'),json_extract(p.value,'$.data.historyGeneration')
+  FROM native_records r,json_each(r.data_json,'$.value.messages') m,json_each(m.value,'$.parts') p
+  WHERE r.kind='turn'
+    AND (r.data_json GLOB '*"data-question"*' OR r.data_json GLOB '*"data-secret-request"*')
+    AND json_extract(p.value,'$.type') IN ('data-question','data-secret-request')
+    AND json_extract(p.value,'$.data.view.state')='pending'`;
 
 const CANONICAL_INPUT_ATTRIBUTES =
   "json_extract(i.data_json,'$.value.completedAt') IS NOT NULL AND json_extract(i.data_json,'$.value.mode')!='steer' AND json_extract(i.data_json,'$.value.state') IN ('admitted','canceled')";
@@ -215,6 +234,14 @@ function notificationBody(thread: NativeThread, preview: string) {
   if (thread.displayStatus === "error") return "Run failed";
   if (thread.displayStatus === "input" || thread.waitingOn === "input") return "Needs your input";
   return preview || "Response finished";
+}
+
+function dmPreviewText(source: string, complete = true) {
+  const text = source.replace(/\s+/gu, " ").trim();
+  const preview = text.match(complete ? /^.{1,160}/u : /^.{160}/u)?.[0];
+  if (!preview || preview === source) return preview;
+  // Bun can keep the whole answer alive behind a cached substring. Copy its exact code units.
+  return Buffer.from(preview, "utf16le").toString("utf16le");
 }
 
 function titleContextMessages(
@@ -285,6 +312,7 @@ type NativeAcceptInputOptions = {
 };
 
 export class NativeStore {
+  private lastDisplayTurn?: { threadId: string; version: string; display: DisplayTurn };
   private readonly listeners = new Set<(threadId: string) => void>();
   private readonly pendingNotifications = new Set<string>();
   private notificationScheduled = false;
@@ -378,12 +406,12 @@ export class NativeStore {
       this.db.run(`
         CREATE TEMP TABLE IF NOT EXISTS native_pending_questions (turn_id TEXT NOT NULL,thread_id TEXT NOT NULL,respondent_id TEXT NOT NULL,generation INTEGER NOT NULL,PRIMARY KEY(thread_id,respondent_id,generation,turn_id));
         DELETE FROM native_pending_questions;
-        INSERT INTO native_pending_questions SELECT DISTINCT r.id,r.thread_id,json_extract(p.value,'$.data.respondentId'),json_extract(p.value,'$.data.historyGeneration') FROM native_records r,json_each(r.data_json,'$.value.messages') m,json_each(m.value,'$.parts') p WHERE r.kind='turn' AND (instr(r.data_json,'"data-question"')>0 OR instr(r.data_json,'"data-secret-request"')>0) AND json_extract(p.value,'$.type') IN ('data-question','data-secret-request') AND json_extract(p.value,'$.data.view.state')='pending';
+        INSERT INTO native_pending_questions ${PENDING_QUESTIONS};
         CREATE TEMP TRIGGER IF NOT EXISTS native_questions_insert AFTER INSERT ON main.native_records WHEN new.kind='turn' BEGIN
-          INSERT OR IGNORE INTO native_pending_questions SELECT DISTINCT r.id,r.thread_id,json_extract(p.value,'$.data.respondentId'),json_extract(p.value,'$.data.historyGeneration') FROM native_records r,json_each(r.data_json,'$.value.messages') m,json_each(m.value,'$.parts') p WHERE r.kind='turn' AND r.id=new.id AND (instr(r.data_json,'"data-question"')>0 OR instr(r.data_json,'"data-secret-request"')>0) AND json_extract(p.value,'$.type') IN ('data-question','data-secret-request') AND json_extract(p.value,'$.data.view.state')='pending'; END;
+          INSERT OR IGNORE INTO native_pending_questions ${PENDING_QUESTIONS} AND r.id=new.id; END;
         CREATE TEMP TRIGGER IF NOT EXISTS native_questions_update AFTER UPDATE ON main.native_records WHEN new.kind='turn' BEGIN
           DELETE FROM native_pending_questions WHERE turn_id=old.id;
-          INSERT OR IGNORE INTO native_pending_questions SELECT DISTINCT r.id,r.thread_id,json_extract(p.value,'$.data.respondentId'),json_extract(p.value,'$.data.historyGeneration') FROM native_records r,json_each(r.data_json,'$.value.messages') m,json_each(m.value,'$.parts') p WHERE r.kind='turn' AND r.id=new.id AND (instr(r.data_json,'"data-question"')>0 OR instr(r.data_json,'"data-secret-request"')>0) AND json_extract(p.value,'$.type') IN ('data-question','data-secret-request') AND json_extract(p.value,'$.data.view.state')='pending'; END;
+          INSERT OR IGNORE INTO native_pending_questions ${PENDING_QUESTIONS} AND r.id=new.id; END;
         CREATE TEMP TRIGGER IF NOT EXISTS native_questions_delete AFTER DELETE ON main.native_records WHEN old.kind='turn' BEGIN
           DELETE FROM native_pending_questions WHERE turn_id=old.id; END;
       `);
@@ -649,12 +677,14 @@ export class NativeStore {
   }
 
   getThreadRecord(threadId: string): NativeStoreResult<NativeThreadRecord> {
-    return nativeStoreTransaction(this.db, () =>
-      this.readRecord("thread", threadId).andThen((record) =>
-        record?.kind === "thread"
-          ? Result.ok(record.value)
-          : Result.err(nativeFailure("not-found", "Thread is unavailable")),
-      ),
+    return nativeStoreTransaction(this.db, () => this.readThreadRecord(threadId));
+  }
+
+  private readThreadRecord(threadId: string): NativeStoreResult<NativeThreadRecord> {
+    return this.readRecord("thread", threadId).andThen((record) =>
+      record?.kind === "thread"
+        ? Result.ok(record.value)
+        : Result.err(nativeFailure("not-found", "Thread is unavailable")),
     );
   }
 
@@ -870,8 +900,11 @@ export class NativeStore {
       const stream = record.value;
       if (stream.deleted)
         return Result.err(nativeFailure("stale", "Agent stream belongs to discarded history"));
-      const parent = yield* this.getThreadRecord(stream.parentThreadId);
-      if (parent.deleted || !this.hasCanonicalRequest(parent.id, stream.parentRequestId))
+      const canonical = yield* this.hasCanonicalRequest(
+        stream.parentThreadId,
+        stream.parentRequestId,
+      );
+      if (!canonical)
         return Result.err(nativeFailure("stale", "Agent stream belongs to discarded history"));
       return Result.ok(stream);
     }, this);
@@ -903,7 +936,7 @@ export class NativeStore {
   ) {
     return nativeStoreTransaction(this.db, () =>
       this.authorizeAgentStream(actorId, parentThreadId, streamId).andThen((stream) =>
-        this.replay(stream, checkpoint),
+        this.replay(stream, checkpoint).map(({ reply }) => reply),
       ),
     );
   }
@@ -992,43 +1025,68 @@ export class NativeStore {
     threadId: string,
     edit = false,
   ): NativeStoreResult<NativeThreadRecord> {
+    return this.threadAccess(actorId, threadId, edit).map(({ thread }) => thread);
+  }
+
+  private threadAccess(actorId: string, threadId: string, edit: boolean, actor?: NativeUser) {
     return Result.gen(function* () {
-      const user = yield* this.getUser(actorId);
+      const user = actor ?? (yield* this.getUser(actorId));
       const thread = yield* this.getThreadRecord(threadId);
       const grant = this.db
         .query<{ grant_mode: NativeThreadGrant }, [string, string]>(
           "SELECT grant_mode FROM native_grants WHERE thread_id=? AND user_id=?",
         )
         .get(threadId, actorId)?.grant_mode;
-      const capability = nativeThreadCapabilities(user, thread, grant);
-      if (!capability.read || (edit && !capability.edit))
+      const capabilities = nativeThreadCapabilities(user, thread, grant);
+      if (!capabilities.read || (edit && !capabilities.edit))
         return Result.err(nativeFailure("forbidden", "Thread access is denied"));
-      return Result.ok(thread);
+      return Result.ok({ user, thread, capabilities });
     }, this);
+  }
+
+  private displayTurn(threadId: string, reuse: boolean): DisplayTurn {
+    // Multiple watchers read the same turn after a write. Check both this connection's
+    // changes and commits by other connections inside the same transaction as the read.
+    const version = reuse
+      ? this.db
+          .query<{ version: string }, []>(
+            `SELECT total_changes() || ':' || data_version || ':' || schema_version AS version
+             FROM pragma_data_version, pragma_schema_version`,
+          )
+          .get()?.version
+      : undefined;
+    const previous = this.lastDisplayTurn;
+    if (version !== undefined && previous?.threadId === threadId && previous.version === version)
+      return previous.display;
+
+    // Strip the transcript and its projection before extracting the turn for the sidebar.
+    // A wake's run stays hidden until its turn has a message.
+    const row = this.db
+      .query<DisplayTurnRow, [string]>(
+        `SELECT format_version,
+           json_object('kind','turn','value',json_extract(
+             json_replace(data_json,'$.projection',NULL,'$.value.messages',json('[]')),'$.value'
+           )) AS data_json,
+           json_array_length(data_json,'$.value.messages')-1 AS last_message_index,
+           json_extract(data_json,'$.value.messages[0].metadata.createdAt') AS first_created_at,
+           rowid=(SELECT rowid FROM native_records WHERE kind='turn' AND thread_id=${THREAD_ID_PARAM}
+                  ORDER BY position DESC LIMIT 1) AS run_is_visible
+         FROM native_records WHERE kind='turn' AND thread_id=${THREAD_ID_PARAM} AND ${TURN_VISIBLE}
+         ORDER BY position DESC LIMIT 1`,
+      )
+      .get(threadId);
+    const display = { row };
+    if (version !== undefined) this.lastDisplayTurn = { threadId, version, display };
+    return display;
   }
 
   private displayStatus(
     user: NativeUser,
     thread: NativeThreadRecord,
+    row: DisplayTurnRow | null,
   ): NativeStoreResult<Pick<NativeThread, "displayStatus" | "workingSince" | "waitingOn">> {
-    // The sidebar needs turn state and the read frontier, never transcript bodies.
-    const row = this.db
-      .query<
-        NativePersistedRow & { last_message_index: number; first_created_at: number | null },
-        [string]
-      >(
-        `SELECT format_version,json_object('kind','turn','value',json_set(json_extract(data_json,'$.value'),'$.messages',json('[]'))) AS data_json,json_array_length(data_json,'$.value.messages')-1 AS last_message_index,json_extract(data_json,'$.value.messages[0].metadata.createdAt') AS first_created_at FROM native_records WHERE kind='turn' AND thread_id=? AND ${TURN_VISIBLE} ORDER BY position DESC LIMIT 1`,
-      )
-      .get(thread.id);
     if (!row) return Result.ok({ displayStatus: thread.activeRunId ? "working" : "idle" });
     const db = this.db;
-    // A wake's run stays out of the sidebar until the agent writes something.
-    const runIsVisible =
-      this.db
-        .query<{ visible: number }, [string]>(
-          `SELECT ${TURN_VISIBLE} AS visible FROM native_records WHERE kind='turn' AND thread_id=? ORDER BY position DESC LIMIT 1`,
-        )
-        .get(thread.id)?.visible === 1;
     const awaitsAnswer = this.awaitsAnswer(user.id, thread);
     // A run that is still going stays "working" so push and browser notifications see one run end.
     const waitingOn = this.waitingOn(thread, awaitsAnswer);
@@ -1037,7 +1095,7 @@ export class NativeStore {
       if (record.kind !== "turn")
         return Result.err(nativeFailure("invalid", "Thread display projection is not a turn"));
       const turn = record.value;
-      if ((thread.activeRunId && runIsVisible) || turn.state === "running")
+      if ((thread.activeRunId && row.run_is_visible === 1) || turn.state === "running")
         return Result.ok({
           displayStatus: "working" as const,
           workingSince: turn.startedAt ?? row.first_created_at ?? undefined,
@@ -1082,10 +1140,17 @@ export class NativeStore {
     return nativeThreadCapabilities(user, thread, grant);
   }
 
-  private summary(user: NativeUser, thread: NativeThreadRecord): NativeStoreResult<NativeThread> {
+  private summary(
+    user: NativeUser,
+    thread: NativeThreadRecord,
+    capabilities?: NativeThread["capabilities"],
+    reuseTurn = false,
+  ): NativeStoreResult<NativeThread> {
     return Result.gen(function* () {
-      const starter = yield* this.getUser(thread.starterId);
-      const status = yield* this.displayStatus(user, thread);
+      const starter = thread.starterId === user.id ? user : yield* this.getUser(thread.starterId);
+      const display = this.displayTurn(thread.id, reuseTurn);
+      const status = yield* this.displayStatus(user, thread, display.row);
+      if (thread.kind === "dm") display.preview ??= this.latestTextPreview(thread.id);
       return Result.ok({
         id: thread.id,
         kind: thread.kind,
@@ -1101,31 +1166,52 @@ export class NativeStore {
         modelId: thread.modelId,
         reasoning: thread.reasoning,
         activeRunId: thread.activeRunId,
-        capabilities: this.capabilities(user, thread),
-        preview: thread.kind === "dm" ? this.latestTextPreview(thread.id) : undefined,
+        capabilities: capabilities ?? this.capabilities(user, thread),
+        preview: display.preview && { ...display.preview },
       });
     }, this);
   }
 
   private latestTextPreview(threadId: string): NativeThread["preview"] {
+    // The first part often fills the preview. Joining a growing answer on every update
+    // would repeatedly materialize the whole message, including text that cannot fit.
+    const first = this.db
+      .query<{ role: string; text: string | null; parts: number }, [string]>(
+        `SELECT json_extract(data_json,'$.value.messages[#-1].role') AS role,
+           CASE WHEN json_extract(data_json,'$.value.messages[#-1].parts[0].type')='text'
+             THEN json_extract(data_json,'$.value.messages[#-1].parts[0].text') END AS text,
+           json_array_length(data_json,'$.value.messages[#-1].parts') AS parts
+         FROM native_records WHERE kind='turn' AND thread_id=${THREAD_ID_PARAM}
+         ORDER BY position DESC LIMIT 1`,
+      )
+      .get(threadId);
+    if (typeof first?.text === "string" && (first.role === "user" || first.role === "assistant")) {
+      const text = dmPreviewText(first.text, first.parts === 1);
+      if (text) return { role: first.role, text };
+    }
+
     // DMs never end, so read only the newest turns instead of the whole transcript.
     const row = this.db
       .query<{ role: "user" | "assistant"; text: string }, [string]>(
-        `SELECT json_extract(m.value,'$.role') AS role,(SELECT group_concat(json_extract(p.value,'$.text'),' ' ORDER BY p.key) FROM json_each(m.value,'$.parts') p WHERE json_extract(p.value,'$.type')='text') AS text FROM (SELECT position,data_json FROM native_records WHERE kind='turn' AND thread_id=? ORDER BY position DESC LIMIT 4) r,json_each(r.data_json,'$.value.messages') m WHERE json_extract(m.value,'$.role') IN ('user','assistant') AND EXISTS(SELECT 1 FROM json_each(m.value,'$.parts') p WHERE json_extract(p.value,'$.type')='text' AND trim(json_extract(p.value,'$.text'),${SQL_WHITESPACE})<>'') ORDER BY r.position DESC,m.key DESC LIMIT 1`,
+        `SELECT json_extract(m.value,'$.role') AS role,(SELECT group_concat(json_extract(p.value,'$.text'),' ' ORDER BY p.key) FROM json_each(m.value,'$.parts') p WHERE json_extract(p.value,'$.type')='text') AS text FROM (SELECT position,data_json FROM native_records WHERE kind='turn' AND thread_id=${THREAD_ID_PARAM} ORDER BY position DESC LIMIT 4) r,json_each(r.data_json,'$.value.messages') m WHERE json_extract(m.value,'$.role') IN ('user','assistant') AND EXISTS(SELECT 1 FROM json_each(m.value,'$.parts') p WHERE json_extract(p.value,'$.type')='text' AND trim(json_extract(p.value,'$.text'),${SQL_WHITESPACE})<>'') ORDER BY r.position DESC,m.key DESC LIMIT 1`,
       )
       .get(threadId);
     if (!row) return undefined;
-    const text = [...row.text.replace(/\s+/gu, " ").trim()].slice(0, 160).join("");
+    const text = dmPreviewText(row.text);
     return text ? { role: row.role, text } : undefined;
   }
 
+  private threadSummary(actorId: string, threadId: string, reuseTurn: boolean) {
+    return this.threadAccess(actorId, threadId, false).andThen(({ user, thread, capabilities }) =>
+      this.summary(user, thread, capabilities, reuseTurn).map((summary) => ({ thread, summary })),
+    );
+  }
+
   getThread(actorId: string, threadId: string): NativeStoreResult<NativeThread> {
+    // A caller's transaction can roll back after the read without changing total_changes().
+    const standalone = !this.db.inTransaction;
     return nativeStoreTransaction(this.db, () =>
-      Result.gen(function* () {
-        const thread = yield* this.authorizeThread(actorId, threadId);
-        const user = yield* this.getUser(actorId);
-        return this.summary(user, thread);
-      }, this),
+      this.threadSummary(actorId, threadId, standalone).map(({ summary }) => summary),
     );
   }
 
@@ -1368,7 +1454,9 @@ export class NativeStore {
         const cursorId = input.cursor?.slice(separator + 1) ?? "";
         if (input.cursor && (separator < 1 || !Number.isSafeInteger(position) || !cursorId))
           return Result.err(nativeFailure("invalid", "Sidebar cursor is invalid"));
-        const predicate = `FROM native_thread_preferences p JOIN native_records r ON r.kind='thread' AND r.id=p.thread_id
+        // Start with this viewer's section. Otherwise SQLite can scan every thread even
+        // for an empty pinned section or a count of settled threads.
+        const predicate = `FROM native_thread_preferences p CROSS JOIN native_records r ON r.kind='thread' AND r.id=p.thread_id
         WHERE p.user_id=? AND p.section=? AND json_extract(r.data_json,'$.value.deleted')=0 AND json_extract(r.data_json,'$.value.ephemeral') IS NULL AND json_extract(r.data_json,'$.value.kind') IS NULL AND json_extract(r.data_json,'$.value.archived')=0
         AND (?='owner' OR json_extract(r.data_json,'$.value.starterId')=? OR EXISTS(SELECT 1 FROM native_grants g WHERE g.thread_id=r.id AND g.user_id=?))`;
         const params = [actorId, input.section, user.role, actorId, actorId];
@@ -1383,7 +1471,13 @@ export class NativeStore {
           )
           .all(...params, position, position, cursorId, (input.limit ?? 30) + 1);
         const page = rows.slice(0, input.limit ?? 30);
-        const items = yield* Result.all(page.map((row) => this.getThread(actorId, row.thread_id)));
+        const items = yield* Result.all(
+          page.map((row) =>
+            this.threadAccess(actorId, row.thread_id, false, user).andThen(
+              ({ thread, capabilities }) => this.summary(user, thread, capabilities),
+            ),
+          ),
+        );
         const last = page.at(-1);
         return Result.ok({
           items,
@@ -1499,9 +1593,7 @@ export class NativeStore {
       this.writeRecord(next.id, { kind: "agent-stream", value: next }, next.parentThreadId);
     else this.writeRecord(next.id, { kind: "thread", value: next }, next.id);
     const boundedChanges =
-      encoder.encode(JSON.stringify(wired)).byteLength < WINDOW_BYTES &&
-      wired.length <= 128 &&
-      wired.every(isBoundedReplayChange)
+      wired.length <= 128 && wired.every(isBoundedReplayChange) && jsonBytes(wired) < WINDOW_BYTES
         ? wired
         : [];
     const replay: NativeRecord = {
@@ -1518,7 +1610,7 @@ export class NativeStore {
         next.revision,
         next.historyGeneration,
         next.updatedAt,
-        encoder.encode(data).byteLength,
+        Buffer.byteLength(data),
         boundedChanges === wired ? kind : "reset",
         recordId,
         data,
@@ -1944,8 +2036,7 @@ export class NativeStore {
     let bytes = 0;
     for (const record of records) {
       if (record.kind !== "turn") continue;
-      const turn = this.boundedTurn(record.value);
-      const size = encoder.encode(JSON.stringify(turn)).byteLength;
+      const { turn, size } = this.boundedTurn(record.value);
       if (turns.length > 0 && bytes + size > WINDOW_BYTES) break;
       turns.push(turn);
       bytes += size;
@@ -1977,14 +2068,27 @@ export class NativeStore {
     checkpoint?: ReplayCheckpoint,
   ): NativeStoreResult<ReplayReply> {
     return nativeStoreTransaction(this.db, () =>
-      this.authorizeThread(actorId, threadId).andThen((thread) => this.replay(thread, checkpoint)),
+      this.authorizeThread(actorId, threadId).andThen((thread) =>
+        this.replay(thread, checkpoint).map(({ reply }) => reply),
+      ),
+    );
+  }
+
+  getThreadUpdate(actorId: string, threadId: string, checkpoint?: ReplayCheckpoint) {
+    const standalone = !this.db.inTransaction;
+    return nativeStoreTransaction(this.db, () =>
+      Result.gen(function* () {
+        const { thread, summary } = yield* this.threadSummary(actorId, threadId, standalone);
+        const replay = yield* this.replay(thread, checkpoint);
+        return Result.ok({ summary, ...replay });
+      }, this),
     );
   }
 
   private replay(
     thread: ReplayConversation,
     checkpoint?: ReplayCheckpoint,
-  ): NativeStoreResult<ReplayReply> {
+  ): NativeStoreResult<{ reply: ReplayReply; checkReceipts: boolean }> {
     return Result.gen(function* () {
       const next = this.checkpoint(thread);
       if (
@@ -1992,13 +2096,17 @@ export class NativeStore {
         checkpoint.historyGeneration === thread.historyGeneration &&
         checkpoint.projectionRevision === thread.revision
       )
-        return Result.ok({ kind: "unchanged" as const, checkpoint: next });
+        return Result.ok({
+          reply: { kind: "unchanged" as const, checkpoint: next },
+          checkReceipts: false,
+        });
       if (
         checkpoint &&
         checkpoint.cursor ===
           `n_${thread.id}_${checkpoint.historyGeneration}_${checkpoint.projectionRevision}` &&
         checkpoint.historyGeneration === thread.historyGeneration &&
-        checkpoint.projectionRevision < thread.revision
+        checkpoint.projectionRevision < thread.revision &&
+        thread.revision - checkpoint.projectionRevision <= 64
       ) {
         const rows = this.db
           .query<NativePersistedRow & { revision: number; kind: string }, [string, number]>(
@@ -2009,7 +2117,8 @@ export class NativeStore {
           rows.length > 0 &&
           rows.length <= 64 &&
           rows[0]?.revision === checkpoint.projectionRevision + 1 &&
-          rows.at(-1)?.revision === thread.revision
+          rows.at(-1)?.revision === thread.revision &&
+          rows.every((row) => row.kind !== "reset")
         ) {
           // Older Core persisted changes without part-count bounds; an undecodable row falls back
           // to a bounded window instead of failing every sync from this checkpoint.
@@ -2018,22 +2127,23 @@ export class NativeStore {
           const changes = (decoded ?? []).flatMap((record) =>
             record.value.kind === "replay" ? record.value.value.changes.map(wireChange) : [],
           );
-          const complete = decoded !== null && rows.every((row) => row.kind !== "reset");
-          if (
-            complete &&
-            changes.length <= 128 &&
-            encoder.encode(JSON.stringify(changes)).byteLength < WINDOW_BYTES
-          )
+          if (decoded !== null && changes.length <= 128 && jsonBytes(changes) < WINDOW_BYTES)
             return Result.ok({
-              kind: "delta" as const,
-              checkpoint: next,
-              fromRevision: checkpoint.projectionRevision,
-              changes,
+              reply: {
+                kind: "delta" as const,
+                checkpoint: next,
+                fromRevision: checkpoint.projectionRevision,
+                changes: mergeTextAppends(changes),
+              },
+              checkReceipts: rows.some((row) => row.kind === "input"),
             });
         }
       }
       const slots = yield* this.window(thread);
-      return Result.ok({ kind: "window" as const, checkpoint: next, slots });
+      return Result.ok({
+        reply: { kind: "window" as const, checkpoint: next, slots },
+        checkReceipts: true,
+      });
     }, this);
   }
 
@@ -2637,7 +2747,7 @@ export class NativeStore {
         : "i.position DESC";
     return nativeStoreTransaction(this.db, () =>
       this.readRows(
-        `SELECT i.* FROM native_records i INDEXED BY ${index} WHERE i.kind='input' AND i.thread_id=? AND json_extract(i.data_json,'$.value.createdAt')>=? AND i.position<? AND ${CANONICAL_INPUT_FILTER} ORDER BY ${order} LIMIT 1`,
+        `SELECT i.* FROM native_records i INDEXED BY ${index} WHERE i.kind='input' AND i.thread_id=${THREAD_ID_PARAM} AND json_extract(i.data_json,'$.value.createdAt')>=? AND i.position<? AND ${CANONICAL_INPUT_FILTER} ORDER BY ${order} LIMIT 1`,
         [threadId, options.since ?? 0, options.before ?? Number.MAX_SAFE_INTEGER],
       ).map((records) => {
         const record = records[0];
@@ -2709,7 +2819,7 @@ export class NativeStore {
       // that diverges on steers, rewinds, and canceled queued follow-ups. Unary `+` strips
       // TEXT affinity from `t.id` so SQLite uses `native_input_turn`.
       return this.readRows(
-        `SELECT i.* FROM native_records t INDEXED BY native_records_thread_position JOIN native_records i INDEXED BY native_input_turn ON i.kind='input' AND i.thread_id=t.thread_id AND json_extract(i.data_json,'$.value.turnId')=+t.id WHERE t.kind='turn' AND t.thread_id=? AND t.position>=? AND ${CANONICAL_INPUT_ATTRIBUTES} ORDER BY i.position LIMIT 1`,
+        `SELECT i.* FROM native_records t INDEXED BY native_records_thread_position JOIN native_records i INDEXED BY native_input_turn ON i.kind='input' AND i.thread_id=t.thread_id AND json_extract(i.data_json,'$.value.turnId')=+t.id WHERE t.kind='turn' AND t.thread_id=${THREAD_ID_PARAM} AND t.position>=? AND ${CANONICAL_INPUT_ATTRIBUTES} ORDER BY i.position LIMIT 1`,
         [threadId, firstPosition],
       ).map((records) => {
         const record = records[0];
@@ -2879,7 +2989,7 @@ export class NativeStore {
   getLatestCanonicalRequestId(threadId: string): NativeStoreResult<string | null> {
     return nativeStoreTransaction(this.db, () =>
       this.readRows(
-        `SELECT i.* FROM native_records i WHERE i.kind='input' AND i.thread_id=? AND ${CANONICAL_INPUT_FILTER} ORDER BY i.position DESC LIMIT 1`,
+        `SELECT i.* FROM native_records i WHERE i.kind='input' AND i.thread_id=${THREAD_ID_PARAM} AND ${CANONICAL_INPUT_FILTER} ORDER BY i.position DESC LIMIT 1`,
         [threadId],
       ).map((records) => {
         const record = records[0];
@@ -3562,7 +3672,7 @@ export class NativeStore {
         let batch: LiveUpdate["changes"] = [];
         let bytes = 0;
         for (const change of changed.changes) {
-          const size = encoder.encode(JSON.stringify(change)).byteLength;
+          const size = changed.changes.length > 1 ? jsonBytes(change) : 0;
           if (batch.length > 0 && (batch.length >= 64 || bytes + size > WINDOW_BYTES)) {
             current = this.bump(current, "turn", turnId, batch);
             batch = [];
@@ -4378,17 +4488,19 @@ export class NativeStore {
     );
   }
 
-  private boundedTurn(slot: ReadyTurnSlot): ReadyTurnSlot {
+  private boundedTurn(slot: ReadyTurnSlot) {
     const indexed = slot.messages.map((message, position) => ({
       ...wireMessage(message),
       metadata: { ...message.metadata, position },
     }));
-    if (
-      encoder.encode(JSON.stringify(indexed)).byteLength < WINDOW_BYTES &&
-      indexed.length <= WINDOW_TURN_MESSAGES + 1 &&
-      indexed.every((message) => message.parts.length <= 128)
-    )
-      return { ...slot, messages: indexed };
+    if (mayFitWindow(indexed)) {
+      const turn = { ...slot, messages: indexed };
+      const size = jsonBytes(turn);
+      if (size < WINDOW_BYTES) return { turn, size };
+      // A single turn gets the whole budget for its messages. Across turns the wrapper counts too.
+      const overhead = jsonBytes({ ...slot, messages: [] }) - 2;
+      if (size - overhead < WINDOW_BYTES) return { turn, size };
+    }
     const selected: DisplayMessage[] = [];
     let bytes = 0;
     for (let i = indexed.length - 1; i >= 0; i--) {
@@ -4399,7 +4511,7 @@ export class NativeStore {
       for (let p = 0; p < message.parts.length; p++) {
         const part = message.parts[p];
         if (!part) continue;
-        const size = encoder.encode(JSON.stringify(part)).byteLength;
+        const size = jsonBytes(part);
         if (parts.length >= 128 || bytes + partBytes + size > WINDOW_BYTES - 4096) break;
         parts.push(part);
         partBytes += size;
@@ -4409,7 +4521,7 @@ export class NativeStore {
       // Only a newest message too large for the window arrives cut, so clients can tell from
       // message positions whether the turn lacks the messages after its first or its newest tail.
       if (cut && selected.length > 0) break;
-      const size = encoder.encode(JSON.stringify(candidate)).byteLength;
+      const size = jsonBytes(candidate);
       if (bytes + size > WINDOW_BYTES - 2048 || selected.length >= WINDOW_TURN_MESSAGES) break;
       selected.unshift(candidate);
       bytes += size;
@@ -4420,10 +4532,11 @@ export class NativeStore {
       first &&
       first.parts.length <= 128 &&
       selected[0]?.id !== first.id &&
-      bytes + encoder.encode(JSON.stringify(first)).byteLength < WINDOW_BYTES
+      bytes + jsonBytes(first) < WINDOW_BYTES
     )
       selected.unshift(first);
-    return { ...slot, messages: selected, partsCursor: "p_0_0" };
+    const turn = { ...slot, messages: selected, partsCursor: firstMissingPart(indexed, selected) };
+    return { turn, size: jsonBytes(turn) };
   }
 
   turnPage(
@@ -4496,7 +4609,7 @@ export class NativeStore {
             metadata: { ...message.metadata, position: messageIndex },
             parts: [],
           };
-          const size = encoder.encode(JSON.stringify(header)).byteLength;
+          const size = jsonBytes(header);
           if (bytes + size > WINDOW_BYTES || messages.length >= 64) break;
           messages.push(header);
           bytes += size;
@@ -4506,43 +4619,41 @@ export class NativeStore {
           if (!stored) break;
           const part = wireActivityPart(stored);
           const serialized = JSON.stringify(part);
-          const oversized = encoder.encode(serialized).byteLength > WINDOW_BYTES - 8192;
+          const oversized = Buffer.byteLength(serialized) > WINDOW_BYTES - 8192;
           if (fragmentOffset > serialized.length || (!oversized && fragmentOffset !== 0))
             return Result.err(nativeFailure("invalid", "Turn fragment cursor is invalid"));
-          // JSON escaping can expand a UTF-16 code unit to six bytes.
-          const fragmentEnd = Math.min(serialized.length, fragmentOffset + 16_384);
-          const chunk = oversized
-            ? {
-                messageId: message.id,
-                partIndex,
-                part: { type: "text" as const, text: "" },
-                fragment: {
-                  offset: fragmentOffset,
-                  total: serialized.length,
-                  json: serialized.slice(fragmentOffset, fragmentEnd),
-                },
-              }
-            : { messageId: message.id, partIndex, part };
-          const size = encoder.encode(JSON.stringify(chunk)).byteLength;
-          if (bytes + size > WINDOW_BYTES || chunks.length >= 64)
-            return Result.ok({
-              turnId: input.turnId,
-              historyGeneration: thread.historyGeneration,
-              projectionRevision: thread.revision,
-              messages,
-              chunks,
-              nextCursor:
-                fragmentOffset === 0
-                  ? `p_${messageIndex}_${partIndex}`
-                  : `p_${messageIndex}_${partIndex}_${fragmentOffset}`,
-            });
-          chunks.push(chunk);
-          bytes += size;
-          if (oversized && fragmentEnd < serialized.length) {
-            fragmentOffset = fragmentEnd;
-            continue;
-          }
-          fragmentOffset = 0;
+          do {
+            // JSON escaping can expand a UTF-16 code unit to six bytes.
+            const fragmentEnd = Math.min(serialized.length, fragmentOffset + 16_384);
+            const chunk = oversized
+              ? {
+                  messageId: message.id,
+                  partIndex,
+                  part: { type: "text" as const, text: "" },
+                  fragment: {
+                    offset: fragmentOffset,
+                    total: serialized.length,
+                    json: serialized.slice(fragmentOffset, fragmentEnd),
+                  },
+                }
+              : { messageId: message.id, partIndex, part };
+            const size = jsonBytes(chunk);
+            if (bytes + size > WINDOW_BYTES || chunks.length >= 64)
+              return Result.ok({
+                turnId: input.turnId,
+                historyGeneration: thread.historyGeneration,
+                projectionRevision: thread.revision,
+                messages,
+                chunks,
+                nextCursor:
+                  fragmentOffset === 0
+                    ? `p_${messageIndex}_${partIndex}`
+                    : `p_${messageIndex}_${partIndex}_${fragmentOffset}`,
+              });
+            chunks.push(chunk);
+            bytes += size;
+            fragmentOffset = oversized && fragmentEnd < serialized.length ? fragmentEnd : 0;
+          } while (fragmentOffset !== 0);
           partIndex++;
         }
         messageIndex++;
@@ -4692,20 +4803,24 @@ export class NativeStore {
     };
   }
 
-  private hasCanonicalRequest(threadId: string, requestId: string): boolean {
-    return (
-      this.db
-        .query<{ id: string }, [string, string]>(
-          "SELECT i.id FROM native_records i WHERE i.kind='input' AND json_extract(i.data_json,'$.value.requestId')=? AND i.thread_id=? AND json_extract(i.data_json,'$.value.state') IN ('admitted','canceled') AND EXISTS(SELECT 1 FROM native_records t WHERE t.kind='turn' AND t.thread_id=i.thread_id AND t.id=json_extract(i.data_json,'$.value.turnId')) LIMIT 1",
-        )
-        .get(requestId, threadId) !== null
+  hasCanonicalRequest(threadId: string, requestId: string): NativeStoreResult<boolean> {
+    return nativeStoreTransaction(this.db, () =>
+      this.readThreadRecord(threadId).map(
+        (thread) =>
+          !thread.deleted &&
+          this.db
+            .query<{ id: string }, [string, string]>(
+              "SELECT i.id FROM native_records i WHERE i.kind='input' AND json_extract(i.data_json,'$.value.requestId')=? AND i.thread_id=? AND json_extract(i.data_json,'$.value.state') IN ('admitted','canceled') AND EXISTS(SELECT 1 FROM native_records t WHERE t.kind='turn' AND t.thread_id=i.thread_id AND t.id=json_extract(i.data_json,'$.value.turnId')) LIMIT 1",
+            )
+            .get(requestId, thread.id) !== null,
+      ),
     );
   }
 
   listCanonicalRequestIds(threadId: string): NativeStoreResult<string[]> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
-        const thread = yield* this.getThreadRecord(threadId);
+        const thread = yield* this.readThreadRecord(threadId);
         if (thread.deleted) return Result.ok([]);
         const records = yield* this.readRows(
           "SELECT i.* FROM native_records i WHERE i.kind='input' AND i.thread_id=? AND json_extract(i.data_json,'$.value.state') IN ('admitted','canceled') AND EXISTS(SELECT 1 FROM native_records t WHERE t.kind='turn' AND t.thread_id=i.thread_id AND t.id=json_extract(i.data_json,'$.value.turnId')) ORDER BY i.position",
@@ -4998,6 +5113,57 @@ function finalAssistantText(messages: readonly DisplayMessage[]) {
     messages.findLast((message) => message.metadata?.phase === "final" && hasText(message)) ??
     messages.findLast((message) => message.metadata?.phase === undefined && hasText(message));
   return message ? messageText(message) : "";
+}
+
+export function jsonBytes(value: object): number {
+  return Buffer.byteLength(JSON.stringify(value));
+}
+
+function mayFitWindow(messages: DisplayMessage[]) {
+  if (messages.length > WINDOW_TURN_MESSAGES + 1) return false;
+  // JSON takes at least one byte per UTF-16 code unit. Avoid serializing a long answer in full
+  // when its text alone already exceeds the window.
+  let characters = 0;
+  for (const message of messages) {
+    if (message.parts.length > 128) return false;
+    for (const part of message.parts) {
+      if (part.type !== "text") continue;
+      characters += part.text.length;
+      if (characters >= WINDOW_BYTES) return false;
+    }
+  }
+  return true;
+}
+
+function firstMissingPart(messages: DisplayMessage[], selected: DisplayMessage[]) {
+  for (const [index, message] of messages.entries()) {
+    const shown = selected[index];
+    if (shown?.metadata?.position !== index) return `p_${index}_0`;
+    if (shown.parts.length < message.parts.length) return `p_${index}_${shown.parts.length}`;
+  }
+  return undefined;
+}
+
+function mergeTextAppends(changes: LiveUpdate["changes"]): LiveUpdate["changes"] {
+  if (changes.length < 2) return changes;
+  const merged: LiveUpdate["changes"] = [];
+  for (const change of changes) {
+    const previous = merged.at(-1);
+    if (
+      change.kind === "append-text" &&
+      previous?.kind === "append-text" &&
+      previous.turnId === change.turnId &&
+      previous.position === change.position &&
+      previous.messageId === change.messageId &&
+      previous.partIndex === change.partIndex &&
+      previous.text.length + change.text.length <= MAX_REPLAY_TEXT_LENGTH
+    ) {
+      merged[merged.length - 1] = { ...previous, text: previous.text + change.text };
+      continue;
+    }
+    merged.push(change);
+  }
+  return merged;
 }
 
 function isBoundedReplayChange(change: LiveUpdate["changes"][number]): boolean {
