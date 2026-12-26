@@ -111,13 +111,32 @@ export function useTurnPosts(
   }, [snapshot, store]);
 }
 
-/** A card folded into its turn renders in that turn's row, so jumps have to aim there. */
+function postsAfter(store: NativeThreadStore, from: number) {
+  const slots: TurnSlot[] = [];
+  for (let at = from; at < store.size; at++) {
+    const slot = store.at(at);
+    if (!isWorkflowPost(slot)) break;
+    slots.push(slot!);
+  }
+  return slots;
+}
+
+function ownerBefore(store: NativeThreadStore, at: number) {
+  let owner = at - 1;
+  while (owner >= 0 && isWorkflowPost(store.at(owner))) owner--;
+  if (owner < 0) return undefined;
+  return { owner, folded: workflowPostsDuring(store.at(owner), postsAfter(store, owner + 1)) };
+}
+
+/** Page boundaries and jumps must include the row that actually renders a folded card. */
+export function renderedRowStart(store: NativeThreadStore, index: number): number {
+  if (index <= 0 || !isWorkflowPost(store.at(index))) return index;
+  const before = ownerBefore(store, index);
+  return before?.folded.includes(store.slotIds[index]!) ? before.owner : index;
+}
+
 export function renderedRowIndex(store: NativeThreadStore, slotId: string): number {
-  const ids = store.slotIds;
-  let index = ids.indexOf(slotId);
-  while (index > 0 && turnPostsKey(store, ids[index]!, ids[index - 1], ids[index + 1]) === "folded")
-    index -= 1;
-  return index;
+  return renderedRowStart(store, store.slotIds.indexOf(slotId));
 }
 
 // The key carries revisions so a card's progress updates still rerender the turn that shows it.
@@ -134,27 +153,12 @@ export function turnPostsKey(
   const ids = store.slotIds;
   const index = ids.indexOf(slotId);
   if (index < 0) return "";
-  const postsAfter = (from: number) => {
-    const slots: TurnSlot[] = [];
-    for (let at = from; at < ids.length; at++) {
-      const slot = store.get(ids[at]!);
-      if (!isWorkflowPost(slot)) break;
-      slots.push(slot!);
-    }
-    return slots;
-  };
-  const ownerBefore = (at: number) => {
-    let owner = at - 1;
-    while (owner >= 0 && isWorkflowPost(store.get(ids[owner]!))) owner--;
-    if (owner < 0) return undefined;
-    return { owner, folded: workflowPostsDuring(store.get(ids[owner]!), postsAfter(owner + 1)) };
-  };
-  const before = post || afterPost ? ownerBefore(index) : undefined;
+  const before = post || afterPost ? ownerBefore(store, index) : undefined;
   if (post && before?.folded.includes(slotId)) return "folded";
   // Only when every card between them folded does this row sit directly after the owner.
   const previous =
     before && before.folded.length === index - 1 - before.owner ? ids[before.owner]! : null;
-  const posts = post ? [] : workflowPostsDuring(store.get(slotId), postsAfter(index + 1));
+  const posts = post ? [] : workflowPostsDuring(store.get(slotId), postsAfter(store, index + 1));
   if (!posts.length && !previous) return "";
   return JSON.stringify({
     ids: posts,

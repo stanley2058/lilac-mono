@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { Virtualizer } from "@tanstack/react-virtual";
 import {
   bufferedRange,
   resizeCorrection,
   retryClampedShift,
+  rowsChangeCorrection,
   shiftScroll,
 } from "../src/components/use-reading-anchor";
 
@@ -40,6 +42,38 @@ describe("bufferedRange", () => {
       startIndex: 1,
     });
   });
+});
+
+test("prepending DMs compensates for measured turns and a newly revealed timestamp once", () => {
+  const virtual = new Virtualizer<HTMLDivElement, HTMLDivElement>({
+    count: 5,
+    initialRect: { width: 393, height: 852 },
+    measureElement: (row) => row.offsetHeight,
+    getScrollElement: () => null,
+    estimateSize: () => 240,
+    scrollToFn: () => {},
+    observeElementRect: () => {},
+    observeElementOffset: () => {},
+  });
+  virtual.getTotalSize();
+  virtual.resizeItem(1, 179);
+  virtual.isScrolling = true;
+  virtual.elementsCache.set(2, { offsetHeight: 314 } as HTMLDivElement);
+  virtual.elementsCache.set(3, {
+    offsetHeight: 350,
+    getBoundingClientRect: () => ({ top: 100 }),
+  } as HTMLDivElement);
+  const anchor = {
+    key: 3,
+    start: 240,
+    block: {
+      isConnected: true,
+      getBoundingClientRect: () => ({ top: 156 }),
+    } as HTMLElement,
+    inset: 20,
+  };
+  expect(rowsChangeCorrection(virtual, anchor)).toBe(179 + 314 + 36);
+  expect(rowsChangeCorrection(virtual, anchor)).toBe(0);
 });
 
 describe("resizeCorrection", () => {
@@ -105,6 +139,7 @@ describe("shiftScroll", () => {
       scrollHeight: max + 500,
       clientHeight: 500,
       querySelector: () => null,
+      style: { overflowY: "" },
     };
   }
 

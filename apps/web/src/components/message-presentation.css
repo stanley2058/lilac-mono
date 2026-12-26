@@ -470,15 +470,31 @@
   pointer-events: none;
 }
 
+/* A bottom origin lets prepends extend a flick without writing scrollTop. WebKit needs
+   a normal-flow wrapper to keep both sticky bars pinned in a reversed column. */
+.timeline[data-bottom-origin] {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.timeline[data-bottom-origin] > div {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.timeline[data-bottom-origin]:not(.timeline-centered) .virtual-canvas {
+  flex: 1 0 auto;
+}
+
 .timeline-centered {
   display: flex;
   flex-direction: column;
 }
-.timeline-centered > .virtual-canvas {
+.timeline-centered .virtual-canvas {
   flex: none;
   margin: auto auto 0;
 }
-.timeline-centered > .chat-sticky-footer {
+.timeline-centered .chat-sticky-footer {
   position: relative;
   margin-bottom: auto;
   padding-bottom: 12vh;

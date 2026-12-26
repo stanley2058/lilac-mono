@@ -67,6 +67,7 @@ export function useCitationNavigation({
   viewport,
   virtual,
   ready,
+  ids,
   onPosition,
 }: {
   threadId: string;
@@ -75,14 +76,14 @@ export function useCitationNavigation({
   viewport: RefObject<HTMLDivElement | null>;
   virtual: Virtualizer<HTMLDivElement, HTMLDivElement>;
   ready: boolean;
-  onPosition: () => void;
+  ids: readonly string[];
+  onPosition: (slotId: string) => void;
 }) {
   const request = useStore(citationStore, (state) =>
     state.navigation?.citation.threadId === threadId ? state.navigation : undefined,
   );
   const [target, setTarget] = useState<{ key: string; slotId: string }>();
-  const index =
-    request && target?.key === request.key ? store.slotIds.indexOf(target.slotId) + 1 : undefined;
+  const index = request && target?.key === request.key ? ids.indexOf(target.slotId) + 1 : undefined;
   useEffect(() => {
     const citation = parseCitationHref(
       new URLSearchParams(location.hash.slice(1)).get("citation") ?? "",
@@ -102,7 +103,6 @@ export function useCitationNavigation({
       dismissCitation(request.key);
     };
     async function load() {
-      onPosition();
       const slotId = await loadCitationSource({
         threadId,
         messageId: request!.citation.messageId,
@@ -115,6 +115,7 @@ export function useCitationNavigation({
         fail();
         return;
       }
+      onPosition(slotId);
       setTarget({ key: request!.key, slotId });
     }
     void attempt(load, fail);

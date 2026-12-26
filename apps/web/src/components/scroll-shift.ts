@@ -8,22 +8,49 @@ import type { Virtualizer } from "@tanstack/react-virtual";
  */
 const shifts = new WeakMap<object, number>();
 
+/** Viewports that scrolled and haven't come to rest since. */
+const scrolling = new WeakSet<object>();
+/** Viewports under a finger. */
+const touched = new WeakSet<object>();
+/** Momentum can start this long after the finger lifts, before its first scroll event. */
+const MOMENTUM_START_MS = 150;
+
 /** The browser rounds written offsets to physical pixels; the virtualizer allows the same slack. */
 const OFFSET_ROUNDING = 1.5;
 
-export type ShiftViewport = Pick<
-  HTMLElement,
-  "scrollTop" | "scrollHeight" | "clientHeight" | "querySelector"
->;
+type ScrollMetrics = Pick<HTMLElement, "scrollTop" | "scrollHeight" | "clientHeight"> & {
+  dataset?: DOMStringMap;
+};
+
+export type ShiftViewport = ScrollMetrics & Pick<HTMLElement, "querySelector">;
+
+/** In a reversed flex column scrollTop is zero at the bottom and negative above it. */
+export function nativeOffset(viewport: ScrollMetrics, offset: number): number {
+  if (!viewport.dataset?.bottomOrigin) return offset;
+  return offset - (viewport.scrollHeight - viewport.clientHeight);
+}
+
+export function distanceFromEnd(viewport: ScrollMetrics): number {
+  if (viewport.dataset?.bottomOrigin) return Math.max(0, -viewport.scrollTop);
+  return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+}
+
+function canvasOf(viewport: ShiftViewport): HTMLElement | null {
+  return viewport.querySelector<HTMLElement>("[data-timeline-canvas]");
+}
 
 function setShift(viewport: ShiftViewport, shift: number): void {
   shifts.set(viewport, shift);
-  const canvas = viewport.querySelector<HTMLElement>("[data-timeline-canvas]");
-  if (canvas) canvas.style.marginTop = shift ? `${-shift}px` : "";
+  const canvas = canvasOf(viewport);
+  if (!canvas) return;
+  if (viewport.dataset?.bottomOrigin) canvas.style.marginBottom = shift ? `${shift}px` : "";
+  else canvas.style.marginTop = shift ? `${-shift}px` : "";
 }
 
 /** The scroll position in row coordinates, which `scrollTop` differs from during a scroll. */
 export function contentOffset(viewport: ShiftViewport): number {
+  if (viewport.dataset?.bottomOrigin)
+    return viewport.scrollHeight - viewport.clientHeight + viewport.scrollTop;
   return viewport.scrollTop + (shifts.get(viewport) ?? 0);
 }
 
@@ -32,36 +59,37 @@ export function clearShift(viewport: ShiftViewport): void {
   if (shifts.get(viewport)) setShift(viewport, 0);
 }
 
+function isMoving(viewport: ShiftViewport): boolean {
+  return scrolling.has(viewport) || touched.has(viewport);
+}
+
 export function settleShift(viewport: ShiftViewport): void {
   const shift = shifts.get(viewport) ?? 0;
-  if (!shift) return;
-  // Moving the canvas back can clamp `scrollTop`, so read it first. A shift settles a screen before
-  // the top, so finding the top here means the reader jumped to it and should stay there.
-  const target = viewport.scrollTop > 0 ? viewport.scrollTop + shift : 0;
+  if (!shift || (viewport.dataset?.bottomOrigin && isMoving(viewport))) return;
+  const top = viewport.scrollTop;
+  const target = viewport.dataset?.bottomOrigin || top > 0 ? top + shift : 0;
   setShift(viewport, 0);
   viewport.scrollTop = target;
 }
 
-/** A shift hides rows above the first screen, or leaves a gap there, until it settles. */
 function nearTop(viewport: ShiftViewport, shift: number): boolean {
-  const { scrollTop, clientHeight } = viewport;
-  // One Page Up covers almost a screen, and the browser stops it at `scrollTop` 0.
-  return Math.min(scrollTop, scrollTop + shift) < clientHeight;
+  // One Page Up covers almost a screen, and the browser stops it at scrollTop 0.
+  return viewport.scrollTop + Math.min(0, shift) < viewport.clientHeight;
 }
 
 function canAbsorb(viewport: ShiftViewport, by: number): boolean {
   const shift = (shifts.get(viewport) ?? 0) + by;
   if (nearTop(viewport, shift)) return false;
-  // The canvas moves before the list renders at its new height. Without this room the browser would
-  // clamp `scrollTop`, now or when the shift settles.
+  // Without this room the browser would clamp `scrollTop`, now or when the shift settles.
   const room = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-  return room >= Math.max(by, shift);
+  return room >= by;
 }
 
 /** Returns false near either end, where the caller has to write the scroll position instead. */
 export function absorbShift(viewport: ShiftViewport, by: number): boolean {
   if (!canAbsorb(viewport, by)) return false;
-  setShift(viewport, (shifts.get(viewport) ?? 0) + by);
+  const shift = (shifts.get(viewport) ?? 0) + by;
+  setShift(viewport, Math.max(-viewport.scrollTop, shift));
   return true;
 }
 
@@ -92,7 +120,56 @@ export function absorbWhileScrolling(
   by: number,
 ): boolean {
   // A shift during the wait would trigger the retry too early and lose the rest of the write.
-  return virtual.isScrolling && !awaitsRetry(virtual, viewport) && absorbShift(viewport, by);
+  const moving = virtual.isScrolling || isMoving(viewport);
+  return moving && !awaitsRetry(virtual, viewport) && absorbShift(viewport, by);
+}
+
+/** Growth above the reader already extends the native range toward older turns. Only changes
+ * below the reading line need compensating. Avoid writes during a flick, which stop iOS momentum. */
+export function adjustFromBottom(
+  viewport: ShiftViewport,
+  correction: number | undefined,
+  growth: number,
+): number {
+  const by = correction === undefined ? 0 : correction - growth;
+  if (Math.abs(by) > 0.5) {
+    if (isMoving(viewport)) setShift(viewport, (shifts.get(viewport) ?? 0) + by);
+    else viewport.scrollTop += by;
+  }
+  // A bottom-origin offset includes the entire scroll range, even temporary space.
+  releaseRoom(viewport);
+  return contentOffset(viewport);
+}
+
+/** Adds room below the list until `releaseRoom`, so the browser doesn't clamp `scrollTop` meanwhile. */
+export function holdRoom(viewport: ShiftViewport, by: number): void {
+  const canvas = canvasOf(viewport);
+  if (canvas) canvas.style.marginBottom = `${(parseFloat(canvas.style.marginBottom) || 0) + by}px`;
+}
+
+/**
+ * Absorbs a row's height change ahead of the render that shows it. A reader near the end needs the
+ * room which that render is about to add, so a margin stands in for it until `releaseRoom`.
+ */
+export function absorbRowChange(
+  virtual: Pick<Virtualizer<HTMLDivElement, HTMLDivElement>, "scrollOffset" | "isScrolling">,
+  viewport: ShiftViewport,
+  delta: number,
+): boolean {
+  const canvas = canvasOf(viewport);
+  const room = canvas?.style.marginBottom ?? "";
+  if (delta > 0) holdRoom(viewport, delta);
+  if (absorbWhileScrolling(virtual, viewport, delta)) return true;
+  if (canvas) canvas.style.marginBottom = room;
+  return false;
+}
+
+export function releaseRoom(viewport: ShiftViewport): void {
+  const canvas = canvasOf(viewport);
+  if (!canvas) return;
+  // The bottom margin also carries the shift until a bottom-origin flick settles.
+  const shift = viewport.dataset?.bottomOrigin && shifts.get(viewport);
+  canvas.style.marginBottom = shift ? `${shift}px` : "";
 }
 
 export function scrollShifted(
@@ -102,19 +179,85 @@ export function scrollShifted(
 ): void {
   const viewport = instance.scrollElement;
   if (!viewport) return;
-  if (options.adjustments && absorbWhileScrolling(instance, viewport, options.adjustments)) return;
+  if (
+    !viewport.dataset?.bottomOrigin &&
+    options.adjustments &&
+    absorbWhileScrolling(instance, viewport, options.adjustments)
+  )
+    return;
   clearShift(viewport);
-  elementScroll(offset, options, instance);
+  elementScroll(nativeOffset(viewport, offset), options, instance);
+}
+
+/** `onRelease` also covers a drag that ended without momentum, which sends no scroll event. */
+function observeTouch(viewport: HTMLElement, onRelease: () => void): () => void {
+  let settling: ReturnType<typeof setTimeout> | undefined;
+  let target: EventTarget | null = null;
+  const release = () => {
+    target?.removeEventListener("touchend", onTouchEnd);
+    target?.removeEventListener("touchcancel", onTouchEnd);
+    target = null;
+  };
+  const onTouchStart = (event: TouchEvent) => {
+    clearTimeout(settling);
+    touched.add(viewport);
+    release();
+    // Touch events keep going to the element first touched, and stop bubbling once it is removed.
+    target = event.target;
+    target?.addEventListener("touchend", onTouchEnd, { passive: true });
+    target?.addEventListener("touchcancel", onTouchEnd, { passive: true });
+  };
+  const onTouchEnd = (event: Event) => {
+    if ("touches" in event && (event as TouchEvent).touches.length) return;
+    release();
+    settling = setTimeout(() => {
+      touched.delete(viewport);
+      onRelease();
+    }, MOMENTUM_START_MS);
+  };
+  viewport.addEventListener("touchstart", onTouchStart, { passive: true });
+  return () => {
+    clearTimeout(settling);
+    release();
+    touched.delete(viewport);
+    viewport.removeEventListener("touchstart", onTouchStart);
+  };
 }
 
 export function observeShiftedOffset(
   instance: Virtualizer<HTMLDivElement, HTMLDivElement>,
   callback: (offset: number, isScrolling: boolean) => void,
 ): (() => void) | undefined {
-  return observeElementOffset(instance, (scrollTop, isScrolling) => {
-    const viewport = instance.scrollElement;
-    if (!viewport) return callback(scrollTop, isScrolling);
-    if (!isScrolling || nearTop(viewport, shifts.get(viewport) ?? 0)) settleShift(viewport);
+  const viewport = instance.scrollElement;
+  if (!viewport) return undefined;
+  let frame = 0;
+  // After a long task, the timer that reports the end of a scroll can run ahead of the scroll events
+  // still waiting. Those arrive within the next frames, so only a scroll without any has ended.
+  const settleAtRest = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        scrolling.delete(viewport);
+        if (!touched.has(viewport)) settleShift(viewport);
+      });
+    });
+  };
+  const stopTouch = observeTouch(viewport, () => {
+    if (!instance.isScrolling) settleAtRest();
+  });
+  const stopOffset = observeElementOffset(instance, (_, isScrolling) => {
+    if (isScrolling) {
+      cancelAnimationFrame(frame);
+      scrolling.add(viewport);
+    } else settleAtRest();
+    if (!viewport.dataset?.bottomOrigin && nearTop(viewport, shifts.get(viewport) ?? 0))
+      settleShift(viewport);
     callback(contentOffset(viewport), isScrolling);
   });
+  return () => {
+    stopTouch();
+    stopOffset?.();
+    cancelAnimationFrame(frame);
+    scrolling.delete(viewport);
+  };
 }

@@ -13,6 +13,7 @@ import { MessageArrivals } from "../message-arrivals";
 import { MessageArrivalsContext } from "./message-arrivals";
 import { MessageServicesContext } from "./message-services";
 import {
+  Fragment,
   memo,
   useContext,
   type ReactNode,
@@ -25,9 +26,16 @@ import {
   useSyncExternalStore,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
-import { contentOffset, observeShiftedOffset, scrollShifted } from "./scroll-shift";
+import { isIOS } from "../ios";
+import {
+  contentOffset,
+  distanceFromEnd,
+  observeShiftedOffset,
+  scrollShifted,
+} from "./scroll-shift";
 import { bufferedRange, useReadingAnchor } from "./use-reading-anchor";
-import { useTimelineScroll } from "./use-timeline-scroll";
+import { historyLoadTop, useRowLookahead } from "./use-row-lookahead";
+import { TIMELINE_PAGE, useTimelineScroll, useTimelineWindow } from "./use-timeline-scroll";
 import { ChevronDown } from "lucide-react";
 import type { NativeThreadStore } from "@stanley2058/lilac-client";
 import {
@@ -71,6 +79,13 @@ import {
 import { Turn, messageArrivalIds } from "./TimelineTurn";
 import { aroundTurnGap, isTurnLeadIn, loadTurnGap } from "../turn-gap";
 
+type DeferredTurnSlot = Extract<TurnSlot, { kind: "deferred" }>;
+
+const PLACEHOLDER_EXCHANGES = 12;
+// Match SkeletonConversation before measurement so mounting a gap cannot move the reader.
+// Each exchange takes 120px plus a 24px gap. The last gap gives way to 32px of total padding.
+const PLACEHOLDER_HEIGHT = PLACEHOLDER_EXCHANGES * 144 + 8;
+
 type JumpTarget = Pick<MessageTarget, "messageId" | "element">;
 
 function showsMessage(slot: ReadyTurnSlot, messageId: string) {
@@ -95,11 +110,12 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
   const services = useMessageServicesValue(props);
   const store = props.client.thread(props.threadId);
   const storedIds = useSlotIds(store);
+  const { start, showEarlier, showTarget } = useTimelineWindow(store, storedIds);
   const identities = useMemo(() => new OptimisticTurns(), [store]);
   const pending = props.optimisticTurn;
   const ids = useMemo(
-    () => identities.reconcile(storedIds, pending),
-    [identities, storedIds, pending],
+    () => identities.reconcile(start ? storedIds.slice(start) : storedIds, pending),
+    [identities, storedIds, start, pending],
   );
   const confirmed = useSlot(store, pending?.confirmedSlotId);
   useLayoutEffect(() => {
@@ -141,11 +157,15 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
       if (index === 0) return `${props.threadId}:header`;
       if (index === ids.length + 1) return `${props.threadId}:trailing`;
       if (index === ids.length + 2) return `${props.threadId}:footer`;
+      // Each loaded page renames the range above it; a new element would have to paint from nothing.
+      if (index === 1 && store.get(ids[0]!)?.kind === "deferred")
+        return `${props.threadId}:earlier`;
       return identities.key(ids[index - 1]!);
     },
-    [ids, props.threadId, identities],
+    [ids, props.threadId, identities, store],
   );
   const virtualRef = useRef<Virtualizer<HTMLDivElement, HTMLDivElement>>(undefined);
+  const lookaheadRef = useRef<ReturnType<typeof useRowLookahead>>(undefined);
   const virtual = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     // Sticky chrome participates in measurements so the virtual and native scroll extents agree.
     count: ids.length + 3,
@@ -156,14 +176,20 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
       if (index === 0) return headerRef.current?.offsetHeight ?? 32;
       if (index === ids.length + 1) return 0;
       if (index === ids.length + 2) return footerRef.current?.offsetHeight ?? 0;
+      const slot = store.get(ids[index - 1]!);
+      if (slot?.kind === "deferred") return PLACEHOLDER_HEIGHT;
       return 240;
     },
     getItemKey,
     scrollToFn: scrollShifted,
     observeElementOffset: observeShiftedOffset,
+    // Correcting a row resizes the observed canvas. Finish the observer pass before doing that.
+    useAnimationFrameWithResizeObserver: true,
     // Disclosures are measured during layout, before ResizeObserver delivers their new size.
-    measureElement: (element, entry) =>
-      Math.round(entry?.borderBoxSize?.[0]?.blockSize ?? element.offsetHeight),
+    measureElement: (element, entry, instance) => {
+      lookaheadRef.current?.onMeasure(instance.indexFromElement(element));
+      return Math.round(entry?.borderBoxSize?.[0]?.blockSize ?? element.offsetHeight);
+    },
     overscan: 1,
     rangeExtractor: (range) => {
       const buffered = virtualRef.current
@@ -174,11 +200,17 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
             parent.current?.clientHeight ?? 0,
           )
         : range;
-      if (citationIndexRef.current !== undefined && citationIndexRef.current > 0)
-        return [...new Set([...defaultRangeExtractor(buffered), citationIndexRef.current])].sort(
-          (a, b) => a - b,
-        );
-      return defaultRangeExtractor(buffered);
+      const extra = [
+        citationIndexRef.current ?? 0,
+        ...(lookaheadRef.current?.indexes ?? []),
+      ].filter((index) => index > 0);
+      // Overscan can reach across a tall turn. Only the lookahead should request older pages.
+      const indexes = defaultRangeExtractor(buffered).filter(
+        (index) =>
+          index >= range.startIndex || store.get(ids[index - 1] ?? "")?.kind !== "deferred",
+      );
+      if (!extra.length) return indexes;
+      return [...new Set([...indexes, ...extra])].sort((a, b) => a - b);
     },
   });
   virtualRef.current = virtual;
@@ -201,7 +233,23 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     currentMode: scroll.currentMode,
     ids,
   });
-  const positionCitation = scroll.stopFollowing;
+  lookaheadRef.current = useRowLookahead({
+    virtual,
+    viewport: citationViewport,
+    currentMode: scroll.currentMode,
+    ids,
+    kind: (index) => store.get(ids[index - 1] ?? "")?.kind,
+    onNearStart: (gap) => {
+      const earlier = gap ?? storedIds[start - 1];
+      if (earlier && store.get(earlier)?.kind === "deferred")
+        void props.client.hydrate(props.threadId, earlier);
+      if (!gap) showEarlier();
+    },
+  });
+  const positionTarget = useEventCallback((slotId: string) => {
+    scroll.stopFollowing();
+    showTarget(renderedRowIndex(store, slotId));
+  });
   citationIndexRef.current = useCitationNavigation({
     threadId: props.threadId,
     store,
@@ -209,7 +257,8 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     viewport: parent,
     virtual,
     ready: !switching && !!store.checkpoint,
-    onPosition: positionCitation,
+    ids,
+    onPosition: positionTarget,
   });
   useEffect(() => {
     const viewport = parent.current;
@@ -257,17 +306,32 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     setAwayFromEnd(
       !!viewport &&
         viewport.scrollHeight - viewport.clientHeight > 8 &&
-        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 8,
+        distanceFromEnd(viewport) > 8,
     );
   }, [virtual, totalSize, insets]);
   const rows = virtual.getVirtualItems().filter((row) => row.index > 0 && row.index <= ids.length);
+  const viewportHeight = virtual.scrollRect?.height ?? 0;
+  const prefetch =
+    scroll.mode === "follow" &&
+    ids.length < TIMELINE_PAGE &&
+    historyLoadTop(totalSize - viewportHeight, viewportHeight) <= 0;
+  const earlier = useSlot(store, prefetch ? storedIds[start - 1] : undefined);
+  useDeferredHistory(
+    props.client,
+    earlier?.kind === "deferred" ? earlier : undefined,
+    (slot) => void props.client.hydrate(props.threadId, slot.slotId),
+  );
+  useEffect(() => {
+    if (!start || scroll.mode !== "follow" || earlier?.kind === "deferred") return;
+    if (totalSize <= viewportHeight) showEarlier();
+  }, [start, scroll.mode, totalSize, viewportHeight, earlier, showEarlier]);
   // The row stays mounted while empty so it measures zero instead of keeping its last height.
   const trailingRow = virtual.getVirtualItems().find((row) => row.index === ids.length + 1);
   const activatedArrivals = useRef<MessageArrivals>(undefined);
   useLayoutEffect(() => {
     if (activatedArrivals.current === arrivals || !tailHydrated || !store.checkpoint) return;
     arrivals.activate(
-      store.slotIds.flatMap((id) => {
+      ids.flatMap((id) => {
         const slot = store.get(id);
         return slot?.kind === "ready" ? slot.messages.flatMap(messageArrivalIds) : [];
       }),
@@ -334,6 +398,7 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
         () => store.get(slot.slotId),
       );
     if (superseded()) return;
+    positionTarget(slot.slotId);
     setJump({ threadId, slotId: slot.slotId, at: performance.now(), target });
   });
   const selectTurn = useCallback((position: number) => void jumpTo(position), [jumpTo]);
@@ -344,9 +409,12 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
   useEffect(() => {
     if (!messageTarget || !positionReady) return;
     clearMessageTarget();
-    positionCitation();
     void jumpTo(messageTarget.position, messageTarget);
-  }, [messageTarget, positionReady, positionCitation, jumpTo]);
+  }, [messageTarget, positionReady, jumpTo]);
+  const seekTurn = useEventCallback((slotId: string) => {
+    const index = renderedRowIndex(store, slotId) - start;
+    if (index >= 0) virtual.scrollToIndex(index + 1, { align: "start" });
+  });
   const appliedJump = useRef<typeof jump>(undefined);
   useLayoutEffect(() => {
     if (!jump) return;
@@ -358,11 +426,7 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
     // A hidden <Activity> reconnects this effect when the chat is shown again; do not replay the jump.
     if (appliedJump.current === jump) return;
     appliedJump.current = jump;
-    const seek = () => {
-      scroll.stopFollowing();
-      const index = renderedRowIndex(store, jump.slotId);
-      if (index >= 0) virtual.scrollToIndex(index + 1, { align: "start" });
-    };
+    const seek = () => seekTurn(jump.slotId);
     seek();
     if (!jump.target || !parent.current) return;
     if (jump.target.element === "message") setRevealingMessage(jump.target.messageId);
@@ -377,6 +441,8 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
   }, [jump, props.threadId]);
   const empty = ids.length === 0 && !props.trailing;
   const centered = empty && !!props.centerEmpty;
+  const bottomOrigin = isIOS();
+  const Body = bottomOrigin ? "div" : Fragment;
   return (
     <MessageArrivalsContext value={arrivals}>
       <TimelineContext value={timeline}>
@@ -389,13 +455,12 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
                 className={`timeline will-change-scroll overflow-auto overscroll-none min-h-0 flex-1 [overflow-anchor:none] chat-scroll relative overflow-y-auto overflow-x-hidden ${centered ? "timeline-centered" : ""}`}
                 ref={bindViewport}
                 data-timeline-viewport
+                data-bottom-origin={bottomOrigin || undefined}
                 data-messaging={props.timestamps || undefined}
                 onScroll={(event) => {
                   scroll.handlers.onScroll();
                   const viewport = event.currentTarget;
-                  setAwayFromEnd(
-                    viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 8,
-                  );
+                  setAwayFromEnd(distanceFromEnd(viewport) > 8);
                 }}
                 onScrollEnd={scroll.handlers.onScrollEnd}
                 onWheel={scroll.handlers.onWheel}
@@ -423,91 +488,96 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
                 aria-label="Conversation"
                 tabIndex={0}
               >
-                <div
-                  ref={measureHeader}
-                  data-index={0}
-                  className="chat-sticky-header sticky top-0 z-3 shadow-(--ui-header-edge) [background:color-mix(in_srgb,_var(--ui-background)_var(--ui-glass-opacity),_transparent)] [backdrop-filter:blur(var(--ui-glass-blur))]"
-                >
-                  {props.header}
-                </div>
-                <div
-                  data-timeline-canvas
-                  className="virtual-canvas relative w-full timeline-canvas max-w-[var(--ui-chat-width)] m-auto"
-                  style={
-                    centered
-                      ? undefined
-                      : {
-                          height: Math.max(0, totalSize - headerSize - footerSize),
-                          minHeight: `calc(100% - ${insets.top + insets.bottom}px)`,
-                        }
-                  }
-                >
-                  {rows.map((row) => (
+                <Body>
+                  <div
+                    ref={measureHeader}
+                    data-index={0}
+                    className="chat-sticky-header sticky top-0 z-3 shadow-(--ui-header-edge) [background:color-mix(in_srgb,_var(--ui-background)_var(--ui-glass-opacity),_transparent)] [backdrop-filter:blur(var(--ui-glass-blur))]"
+                  >
+                    {props.header}
+                  </div>
+                  <div
+                    data-timeline-canvas
+                    className="virtual-canvas relative w-full timeline-canvas max-w-[var(--ui-chat-width)] m-auto"
+                    style={
+                      centered
+                        ? undefined
+                        : {
+                            height: Math.max(0, totalSize - headerSize - footerSize),
+                            minHeight: `calc(100% - ${insets.top + insets.bottom}px)`,
+                          }
+                    }
+                  >
+                    {rows.map((row) => (
+                      <div
+                        key={row.key}
+                        data-index={row.index}
+                        ref={virtual.measureElement}
+                        className="virtual-row absolute top-0 left-0 w-full"
+                        style={{ transform: `translateY(${row.start - headerSize}px)` }}
+                      >
+                        <SlotRow
+                          slotId={ids[row.index - 1]!}
+                          previousSlotId={
+                            row.index === 1 ? storedIds[start - 1] : ids[row.index - 2]
+                          }
+                          nextSlotId={ids[row.index]}
+                          store={store}
+                          renderKey={identities.key(ids[row.index - 1]!)}
+                          fallback={
+                            ids[row.index - 1] ===
+                            (pending?.confirmedSlotId ?? pending?.slot.slotId)
+                              ? pending?.slot
+                              : undefined
+                          }
+                        />
+                      </div>
+                    ))}
+                    {trailingRow ? (
+                      <div
+                        key={trailingRow.key}
+                        data-index={trailingRow.index}
+                        ref={virtual.measureElement}
+                        className="virtual-row absolute top-0 left-0 w-full"
+                        style={{ transform: `translateY(${trailingRow.start - headerSize}px)` }}
+                      >
+                        {props.trailing}
+                      </div>
+                    ) : null}
+                    {empty
+                      ? (props.emptyContent ?? (
+                          <div className="empty-chat">
+                            {props.emptyMessage ?? "Start a conversation."}
+                          </div>
+                        ))
+                      : null}
+                  </div>
+                  {props.footer ? (
                     <div
-                      key={row.key}
-                      data-index={row.index}
-                      ref={virtual.measureElement}
-                      className="virtual-row absolute top-0 left-0 w-full"
-                      style={{ transform: `translateY(${row.start - headerSize}px)` }}
+                      ref={measureFooter}
+                      data-index={ids.length + 2}
+                      className="chat-sticky-footer sticky bottom-0 z-3"
                     >
-                      <SlotRow
-                        slotId={ids[row.index - 1]!}
-                        previousSlotId={ids[row.index - 2]}
-                        nextSlotId={ids[row.index]}
-                        store={store}
-                        renderKey={identities.key(ids[row.index - 1]!)}
-                        fallback={
-                          ids[row.index - 1] === (pending?.confirmedSlotId ?? pending?.slot.slotId)
-                            ? pending?.slot
-                            : undefined
-                        }
-                      />
-                    </div>
-                  ))}
-                  {trailingRow ? (
-                    <div
-                      key={trailingRow.key}
-                      data-index={trailingRow.index}
-                      ref={virtual.measureElement}
-                      className="virtual-row absolute top-0 left-0 w-full"
-                      style={{ transform: `translateY(${trailingRow.start - headerSize}px)` }}
-                    >
-                      {props.trailing}
+                      <div className="timeline-action absolute bottom-full left-0 right-0 flex justify-center pb-2 pointer-events-none">
+                        <AssistantSelectionToolbar
+                          viewport={citationViewport}
+                          threadId={props.threadId}
+                        />
+                        {awayFromEnd && scroll.mode === "read" ? (
+                          <Button
+                            variant="secondary"
+                            className="[[data-ui=cite-selection]+&]:hidden"
+                            onClick={scroll.followEnd}
+                          >
+                            <ChevronDown />
+                            Scroll to end
+                          </Button>
+                        ) : null}
+                      </div>
+                      {props.footer}
                     </div>
                   ) : null}
-                  {empty
-                    ? (props.emptyContent ?? (
-                        <div className="empty-chat">
-                          {props.emptyMessage ?? "Start a conversation."}
-                        </div>
-                      ))
-                    : null}
-                </div>
-                {props.footer ? (
-                  <div
-                    ref={measureFooter}
-                    data-index={ids.length + 2}
-                    className="chat-sticky-footer sticky bottom-0 z-3"
-                  >
-                    <div className="timeline-action absolute bottom-full left-0 right-0 flex justify-center pb-2 pointer-events-none">
-                      <AssistantSelectionToolbar
-                        viewport={citationViewport}
-                        threadId={props.threadId}
-                      />
-                      {awayFromEnd && scroll.mode === "read" ? (
-                        <Button
-                          variant="secondary"
-                          className="[[data-ui=cite-selection]+&]:hidden"
-                          onClick={scroll.followEnd}
-                        >
-                          <ChevronDown />
-                          Scroll to end
-                        </Button>
-                      ) : null}
-                    </div>
-                    {props.footer}
-                  </div>
-                ) : null}
+                </Body>
               </div>
               {props.outline && !switching ? (
                 <TimelineRail
@@ -654,14 +724,29 @@ const SlotRow = memo(function SlotRow(props: {
 });
 
 /** Loads again once connected if it mounted from the cache while offline. */
+function useDeferredHistory(
+  client: TimelineProps["client"],
+  slot: DeferredTurnSlot | undefined,
+  request: (slot: DeferredTurnSlot) => void,
+) {
+  const load = useEventCallback(request);
+  useEffect(() => {
+    if (!slot) return;
+    load(slot);
+    return client.subscribe((event) => {
+      if (event.kind === "bootstrap") load(slot);
+    });
+  }, [client, load, slot]);
+}
+
 function DeferredSlot(props: {
   store: NativeThreadStore;
-  slot: Extract<TurnSlot, { kind: "deferred" }>;
+  slot: DeferredTurnSlot;
   previousSlotId?: string;
 }) {
   const { client, threadId } = useContext(TimelineContext)!;
   const placeholder = useRef<HTMLDivElement>(null);
-  const load = useEventCallback(() => {
+  useDeferredHistory(client, props.slot, () => {
     void client.hydrate(
       threadId,
       props.slot.slotId,
@@ -670,18 +755,12 @@ function DeferredSlot(props: {
         : undefined,
     );
   });
-  useEffect(() => {
-    load();
-    return client.subscribe((event) => {
-      if (event.kind === "bootstrap") load();
-    });
-  }, [client, load, props.slot]);
   return (
-    <div ref={placeholder}>
+    <div ref={placeholder} style={{ height: PLACEHOLDER_HEIGHT }}>
       <SkeletonConversation
         label="Loading earlier messages"
-        exchanges={1}
-        className="px-6 py-4 max-workspace:px-4"
+        exchanges={PLACEHOLDER_EXCHANGES}
+        className="px-6 py-4 max-workspace:px-4 [&_[data-slot=skeleton]]:animate-none"
       />
     </div>
   );

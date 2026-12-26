@@ -2,6 +2,7 @@ import { Extension } from "@tiptap/core";
 import type { Mark, Node as DocumentNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type EditorState } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
+import { isIOS } from "../ios";
 
 /** Marks the selection-only transactions that redraw the caret, so they skip completion updates. */
 export const caretRefreshKey = new PluginKey("composerCaretRefresh");
@@ -26,14 +27,6 @@ export function caretRefreshPosition(state: EditorState): number | undefined {
   if ($head.pos < $head.end()) return $head.pos + 1;
   if ($head.pos > $head.start()) return $head.pos - 1;
   return undefined;
-}
-
-function isIOS() {
-  return (
-    typeof navigator !== "undefined" &&
-    (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
-      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1))
-  );
 }
 
 // Only a sticky composer stays in place while its scroll container carries the caret away.

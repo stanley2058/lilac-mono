@@ -1,9 +1,19 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { FocusEvent, KeyboardEvent, PointerEvent, TouchEvent, WheelEvent } from "react";
 import type { VirtualItem, Virtualizer } from "@tanstack/react-virtual";
 import type { NativeThreadStore } from "@stanley2058/lilac-client";
 import { useEventCallback } from "../use-event-callback";
-import { clearShift, contentOffset } from "./scroll-shift";
+import { useNarrowWorkspace } from "../workspace-breakpoint";
+import { clearShift, contentOffset, distanceFromEnd, nativeOffset } from "./scroll-shift";
+import { renderedRowStart } from "./timeline-slots";
 
 type TimelineVirtualizer = Virtualizer<HTMLDivElement, HTMLDivElement>;
 
@@ -29,10 +39,84 @@ const EDITABLE = "input, textarea, select, [contenteditable]:not([contenteditabl
 // Memory only, so a reload opens every thread at the bottom. Keying by store forgets evicted threads.
 const savedPositions = new WeakMap<NativeThreadStore, SavedPosition>();
 
-export function distanceFromEnd(
-  viewport: Pick<HTMLElement, "scrollHeight" | "clientHeight" | "scrollTop">,
+export const TIMELINE_PAGE = 10;
+const NARROW_OPENING_TURNS = 3;
+
+export function timelinePageStart(
+  store: NativeThreadStore,
+  ids: readonly string[],
+  end: number,
+  limit = TIMELINE_PAGE,
 ): number {
-  return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+  const start = Math.max(0, end - limit);
+  // Leave gaps out until the reader approaches them. A gap can span thousands of turns.
+  for (let index = end - 1; index >= start; index--) {
+    if (store.get(ids[index]!)?.kind !== "deferred") continue;
+    return index === end - 1 ? index : index + 1;
+  }
+  return start;
+}
+
+type Boundary = { store: NativeThreadStore; before?: string };
+
+/** Leave a page of context above an older destination so a jump can land away from the top edge. */
+export function timelineTargetStart(
+  store: NativeThreadStore,
+  ids: readonly string[],
+  start: number,
+  target: number,
+): number {
+  if (target < 0 || target >= start) return start;
+  return timelinePageStart(store, ids, target + 1);
+}
+
+export function timelineStart(
+  store: NativeThreadStore,
+  ids: readonly string[],
+  boundary?: Boundary,
+  saved?: SavedPosition,
+  narrow = false,
+): number {
+  if (boundary?.store === store) {
+    if (!boundary.before) return 0;
+    const index = ids.lastIndexOf(boundary.before);
+    if (index >= 0) return index + 1;
+  }
+  const start = timelinePageStart(
+    store,
+    ids,
+    ids.length,
+    narrow ? NARROW_OPENING_TURNS : TIMELINE_PAGE,
+  );
+  return saved ? timelineTargetStart(store, ids, start, ids.lastIndexOf(saved.slotId)) : start;
+}
+
+export function useTimelineWindow(store: NativeThreadStore, storedIds: readonly string[]) {
+  // Anchor the boundary to a slot so incoming turns never push the reader's row out of view.
+  const [boundary, setBoundary] = useState<Boundary>();
+  const narrow = useNarrowWorkspace();
+  const first = timelineStart(store, storedIds, boundary, savedPositions.get(store), narrow);
+  // A closing reply can fold the first card into an earlier turn without changing the slot IDs.
+  const subscribe = useCallback((notify: () => void) => store.subscribe(notify), [store]);
+  const snapshot = () => renderedRowStart(store, first);
+  const start = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const before = storedIds[start - 1];
+  if (storedIds.length && (boundary?.store !== store || boundary.before !== before))
+    setBoundary({ store, before });
+  else if (boundary && !storedIds.length) setBoundary(undefined);
+  const showEarlier = useEventCallback(() => {
+    if (!start) return;
+    const next = timelinePageStart(store, storedIds, start);
+    setBoundary({ store, before: storedIds[next - 1] });
+  });
+  const showTarget = useEventCallback((target: number) => {
+    // Resolving a link may have hydrated a gap since the last render.
+    const ids = store.slotIds;
+    const current = timelineStart(store, ids, boundary, savedPositions.get(store), narrow);
+    const next = timelineTargetStart(store, ids, current, target);
+    if (next !== current) setBoundary({ store, before: ids[next - 1] });
+  });
+  return { start, showEarlier, showTarget };
 }
 
 export function scrollOutcome(input: {
@@ -172,15 +256,18 @@ export function useTimelineScroll({
   });
   const place = useEventCallback((element: HTMLDivElement, offset?: number) => {
     clearShift(element);
-    element.scrollTop = offset ?? element.scrollHeight;
+    element.scrollTop = nativeOffset(
+      element,
+      offset ?? element.scrollHeight - element.clientHeight,
+    );
     // The scroll event arrives after paint; the next render should already use the new offset.
-    virtual.scrollOffset = element.scrollTop;
-    pinnedTop.current = element.scrollTop;
+    virtual.scrollOffset = contentOffset(element);
+    pinnedTop.current = virtual.scrollOffset;
   });
   const pin = useEventCallback(() => {
     if (!viewport || currentMode() !== "follow") return;
     if (distanceFromEnd(viewport) > 0) place(viewport);
-    else pinnedTop.current = viewport.scrollTop;
+    else pinnedTop.current = contentOffset(viewport);
   });
   const follow = useEventCallback(() => {
     if (modeRef.current !== "follow") setMode("follow");
@@ -257,7 +344,7 @@ export function useTimelineScroll({
     const outcome = scrollOutcome({
       mode: modeRef.current,
       distance,
-      scrollTop: viewport.scrollTop,
+      scrollTop: contentOffset(viewport),
       pinnedTop: pinnedTop.current,
       dragging: dragging.current,
       leaving: leaving.current,

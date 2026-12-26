@@ -1,15 +1,18 @@
 import { describe, expect, test } from "bun:test";
+import { distanceFromEnd } from "../src/components/scroll-shift";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { Virtualizer } from "@tanstack/react-virtual";
 import { NativeThreadStore } from "@stanley2058/lilac-client";
 import {
-  distanceFromEnd,
   openingOffset,
   readingPosition,
   restoredOffset,
   savedRowIndex,
   scrollOutcome,
+  timelinePageStart,
+  timelineStart,
+  timelineTargetStart,
   useTimelineScroll,
 } from "../src/components/use-timeline-scroll";
 
@@ -71,6 +74,91 @@ describe("saved reading positions", () => {
 
   test("restoredOffset puts the saved point of the row back under the reading line", () => {
     expect(restoredOffset({ slotId: "turn", offset: 40 }, 1000, 64)).toBe(976);
+  });
+});
+
+describe("timeline history window", () => {
+  function cachedThread(count: number, gap = 0) {
+    const store = new NativeThreadStore();
+    store.restore({
+      checkpoint: { protocolVersion: 1, historyGeneration: 0, projectionRevision: 1, cursor: "c" },
+      slots: [
+        ...(gap
+          ? [
+              {
+                revision: 1,
+                slot: { kind: "deferred" as const, slotId: "gap", position: 0, endPosition: gap },
+              },
+            ]
+          : []),
+        ...Array.from({ length: count }, (_, index) => ({
+          revision: 1,
+          slot: {
+            kind: "ready" as const,
+            slotId: String(index),
+            turnId: String(index),
+            position: index + gap,
+            messages: [],
+          },
+        })),
+      ],
+    });
+    return store;
+  }
+
+  test("opens on ten cached turns and expands one page at a time", () => {
+    const store = cachedThread(23);
+    const ids = store.slotIds;
+    const start = timelineStart(store, ids);
+    expect(start).toBe(13);
+    const earlier = timelinePageStart(store, ids, start);
+    expect(earlier).toBe(3);
+    expect(timelinePageStart(store, ids, earlier)).toBe(0);
+  });
+
+  test("keeps a large placeholder out of a short opening page", () => {
+    const store = cachedThread(5, 595);
+    expect(timelineStart(store, store.slotIds)).toBe(1);
+    expect(timelinePageStart(store, store.slotIds, 1)).toBe(0);
+  });
+
+  test("narrow screens open on three turns and expand by a full page", () => {
+    const store = cachedThread(23);
+    const start = timelineStart(store, store.slotIds, undefined, undefined, true);
+    expect(start).toBe(20);
+    expect(timelinePageStart(store, store.slotIds, start)).toBe(10);
+  });
+
+  test("keeps the boundary as turns arrive and forgets it on a thread switch", () => {
+    const store = cachedThread(20);
+    const boundary = { store, before: "9" };
+    expect(timelineStart(store, [...store.slotIds, "new"], boundary)).toBe(10);
+    const other = cachedThread(25);
+    expect(timelineStart(other, other.slotIds, boundary)).toBe(15);
+  });
+
+  test("restores an older reading position only if the slot still exists", () => {
+    const store = cachedThread(25);
+    const start = (slotId: string) =>
+      timelineStart(store, store.slotIds, undefined, { slotId, offset: 50 });
+    expect(start("3")).toBe(0);
+    expect(start("gone")).toBe(15);
+  });
+
+  test("returning to a recent turn keeps the normal opening window", () => {
+    const store = cachedThread(600);
+    const saved = { slotId: "598", offset: 10 };
+    expect(timelineStart(store, store.slotIds, undefined, saved)).toBe(590);
+    expect(timelineStart(store, store.slotIds, undefined, saved, true)).toBe(597);
+    expect(timelineStart(store, store.slotIds, undefined, { ...saved, slotId: "450" })).toBe(441);
+  });
+
+  test("jumps widen the current window only for a resolved, older target", () => {
+    const store = cachedThread(600);
+    const jump = (target: number) => timelineTargetStart(store, store.slotIds, 570, target);
+    expect(jump(-1)).toBe(570);
+    expect(jump(572)).toBe(570);
+    expect(jump(450)).toBe(441);
   });
 });
 

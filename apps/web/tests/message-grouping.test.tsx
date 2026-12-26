@@ -11,6 +11,8 @@ import {
 } from "../src/message-grouping";
 import { agentWorkStages } from "../src/agent-work-fixtures";
 import { turnPostsKey } from "../src/components/Timeline";
+import { renderedRowStart } from "../src/components/timeline-slots";
+import { timelineStart } from "../src/components/use-timeline-scroll";
 import { NativeThreadStore } from "@stanley2058/lilac-client";
 
 const time = new Date(2026, 9, 19, 12).getTime();
@@ -208,6 +210,55 @@ test("an incoming agent message that starts a turn is not mistaken for its reply
     ],
   };
   expect(workflowPostsDuring(triggered, [workflowCard("card", time + 10_000)])).toEqual(["card"]);
+});
+
+test("a closing reply can move the page boundary without changing the slot IDs", () => {
+  const store = new NativeThreadStore();
+  const checkpoint = {
+    protocolVersion: 1,
+    historyGeneration: 0,
+    projectionRevision: 1,
+    cursor: "c",
+  } as const;
+  store.replay({
+    kind: "window",
+    checkpoint,
+    slots: [
+      agentTurn("running", time + 5000),
+      { ...workflowCard("first", time + 10_000), position: 1 },
+      { ...workflowCard("second", time + 20_000), position: 2 },
+      { ...workflowCard("late", time + 90_000), position: 3 },
+      post(4),
+    ],
+  });
+  const ids = store.slotIds;
+  const first = timelineStart(store, ids, undefined, undefined, true);
+  const snapshot = () => renderedRowStart(store, first);
+  expect(snapshot()).toBe(2);
+  const changes: number[] = [];
+  const stop = store.subscribe(() => changes.push(snapshot()));
+  expect(
+    store.update({
+      checkpoint: { ...checkpoint, projectionRevision: 2 },
+      changes: [
+        {
+          kind: "append-message",
+          turnId: "agent",
+          position: 0,
+          message: {
+            id: "closing",
+            role: "assistant",
+            metadata: { createdAt: time + 60_000, phase: "final" },
+            parts: [{ type: "text", text: "Final answer." }],
+          },
+        },
+      ],
+    }),
+  ).toBe("applied");
+  stop();
+  expect(store.slotIds).toBe(ids);
+  expect(changes).toEqual([0]);
+  expect(ids.map((_, index) => renderedRowStart(store, index))).toEqual([0, 0, 0, 3, 4]);
 });
 
 test("rows around folded cards see the owner turn as their visible neighbor", () => {
