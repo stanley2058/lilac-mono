@@ -2,6 +2,8 @@ import "./design-system.css";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
+import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker&inline";
+import YamlWorker from "./components/yaml.worker?worker&inline";
 import {
   ArrowLeft,
   Bell,
@@ -328,6 +330,17 @@ export default function DesignSystem() {
   const hash = useLocation({ select: (location) => location.hash });
   const section = sections.find(([id]) => id === hash) ?? groups.Basics[0];
   const [queries] = useState(createDemoQueries);
+  // Monaco starts its workers on first use, which can be after the gallery loses its connection.
+  useLayoutEffect(() => {
+    const previous = self.MonacoEnvironment;
+    self.MonacoEnvironment = {
+      ...previous,
+      getWorker: (_id, label) => (label === "yaml" ? new YamlWorker() : new EditorWorker()),
+    };
+    return () => {
+      self.MonacoEnvironment = previous;
+    };
+  }, []);
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? "system");
   useEffect(() => {
     const previous = document.documentElement.dataset.theme;

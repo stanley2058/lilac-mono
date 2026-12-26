@@ -813,6 +813,8 @@ test("opening Foundations keeps other specimens unmounted but their editors avai
   page.on("request", (request) => requested.add(new URL(request.url()).pathname));
   await page.goto(`${lane.core.layout.nativeUrl}/design-system`);
   await page.locator("#foundations").waitFor();
+  // Chromium can still fetch worker scripts while the page is offline.
+  await page.context().route("**/*", (route) => route.abort("internetdisconnected"));
   await page.context().setOffline(true);
   expect(await page.locator("main .ds-section").count()).toBe(1);
   expect(await page.locator("main [contenteditable=true], main .monaco-editor").count()).toBe(0);
@@ -822,7 +824,10 @@ test("opening Foundations keeps other specimens unmounted but their editors avai
   await page.getByRole("link", { name: "Composer", exact: true }).click();
   await page.locator("#composer [contenteditable=true]").first().waitFor();
   await page.getByRole("link", { name: "Attachments", exact: true }).click();
-  await page.getByLabel("Example YAML editor", { exact: true }).waitFor();
+  await page.getByLabel("Example YAML editor", { exact: true }).focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("invalid: [}");
+  await page.locator("#attachments .monaco-editor .squiggly-error").first().waitFor();
   expect(await page.locator("main .ds-section").count()).toBe(1);
   expect(errors).toEqual([]);
 });
