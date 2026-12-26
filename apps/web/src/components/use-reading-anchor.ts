@@ -399,7 +399,7 @@ export function useReadingAnchor({
 
   if (
     mode !== "read" ||
-    previous.current === ids ||
+    (previous.current === ids && pendingCorrection.current === 0) ||
     virtual.scrollOffset === null ||
     !virtual.scrollRect
   )

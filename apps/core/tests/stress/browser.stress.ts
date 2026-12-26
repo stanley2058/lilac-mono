@@ -690,7 +690,7 @@ test("returning from Design keeps the reading line through a reflow and a rewind
   const tag = lane.core.model.script("reading", () => ({
     text: "First paragraph.\n\nReading here.\n\n" + "Last paragraph.\n\n".repeat(4),
   }));
-  for (let i = 0; i < 8; i++) await lane.ask(thread, `${tag} Question ${i}`, 30_000);
+  for (let i = 0; i < 10; i++) await lane.ask(thread, `${tag} Question ${i}`, 30_000);
   const tab = await browser.open(lane, thread);
   await using cleanup = new AsyncDisposableStack();
   cleanup.defer(() => tab.close());
@@ -731,36 +731,57 @@ test("returning from Design keeps the reading line through a reflow and a rewind
   expect(Math.abs((await firstTop()) - nearTop)).toBeLessThanOrEqual(1);
   const paragraph = viewport
     .locator("[data-turn-id]")
-    .nth(1)
+    .nth(3)
     .getByText("Reading here.", { exact: true });
   await paragraph.evaluate(scrollToBlock);
   await page.getByRole("button", { name: "Scroll to end" }).waitFor();
-  const top = () => paragraph.evaluate((node) => node.getBoundingClientRect().top);
+  const original = await paragraph.evaluateHandle((node) => node);
+  const top = () => original.evaluate((node) => node.getBoundingClientRect().top);
   const before = await top();
-  const checkParagraph = async () => {
-    await back();
+  const checkLocation = async () => {
+    expect(await original.evaluate((node) => node.isConnected)).toBe(true);
     expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
   };
+  const canvasHeight = () =>
+    viewport
+      .locator("[data-timeline-canvas]")
+      .evaluate((node) => (node as HTMLElement).style.height);
+  const waitForResize = (height: string) =>
+    page.waitForFunction(
+      (old) => document.querySelector<HTMLElement>("[data-timeline-canvas]")?.style.height !== old,
+      height,
+    );
   await openDesign(page);
-  await paragraph.evaluate(moveReadingBlock);
-  await checkParagraph();
+  await original.evaluate(moveReadingBlock);
+  await back();
+  await checkLocation();
+
+  const previous = await viewport
+    .locator("[data-turn-id]")
+    .first()
+    .evaluateHandle((node) => node.closest<HTMLElement>("[data-index]")!);
+  for (const size of [5000, 0]) {
+    const height = await canvasHeight();
+    await previous.evaluate((node, px) => {
+      node.style.paddingBottom = px + "px";
+    }, size);
+    await waitForResize(height);
+    await checkLocation();
+  }
   await openDesign(page);
   await growRow(0);
-  await checkParagraph();
-  const height = await viewport
-    .locator("[data-timeline-canvas]")
-    .evaluate((node) => (node as HTMLElement).style.height);
+  await back();
+  await checkLocation();
+  const height = await canvasHeight();
   await openDesign(page);
   await other.page
     .locator('[aria-label="Rewind to this turn"]')
     .nth(-3)
     .evaluate((node) => (node as HTMLElement).click());
   await other.page.getByRole("button", { name: "Rewind", exact: true }).click();
-  await page.waitForFunction(
-    (old) => document.querySelector<HTMLElement>("[data-timeline-canvas]")?.style.height !== old,
-    height,
-  );
-  await checkParagraph();
+  await waitForResize(height);
+  await back();
+  await checkLocation();
 });
 
 test("opening Foundations keeps other specimens unmounted but their editors available offline", async () => {
