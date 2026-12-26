@@ -756,6 +756,21 @@ test("returning from Design keeps the reading line through a reflow and a rewind
   await back();
   await checkLocation();
 
+  // Move the extra space from row 2 across the reading line in one observer batch.
+  const row = await original.evaluateHandle((node) => node.closest<HTMLElement>("[data-index]")!);
+  const transform = await row.evaluate((node) => {
+    const above = node.previousElementSibling as HTMLElement;
+    const below = node.nextElementSibling as HTMLElement;
+    below.style.paddingBottom = above.style.paddingBottom;
+    above.style.paddingBottom = "";
+    return node.style.transform;
+  });
+  await page.waitForFunction(({ row, transform }) => row.style.transform !== transform, {
+    row,
+    transform,
+  });
+  await checkLocation();
+
   const previous = await viewport
     .locator("[data-turn-id]")
     .first()

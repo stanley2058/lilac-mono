@@ -390,6 +390,8 @@ export function useReadingAnchor({
     totalSize,
     mode,
     virtual,
+    // Rows on opposite sides of the reading line can resize by equal and opposite amounts.
+    virtual.measurementsCache,
     virtual.scrollRect?.height,
     viewport,
     restoreAfterRowsChange,
