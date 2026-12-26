@@ -19,7 +19,7 @@ import {
 } from "../sidebar-queries";
 import { useNativeOnline } from "../queries";
 import {
-  sidebarArchiveChanges,
+  archivedSidebarItems,
   moveInQueues,
   sidebarSections,
   type ThreadMove,
@@ -80,14 +80,14 @@ export const SidebarQueue = memo(function SidebarQueue({
       }))
     : [];
   // Only archival changes affect membership. Mounted cards follow their own live metadata.
-  const archiveChanges = useStore(
+  const archived = useStore(
     threadMetadata,
-    useShallow((state) => sidebarArchiveChanges(pages, state.threads)),
+    useShallow((state) => archivedSidebarItems(pages, state.threads)),
   );
   const queues = sidebarSnapshot(
     pages,
     fallback?.filter((thread) => thread.kind !== "dm"),
-    (id) => archiveChanges.get(id),
+    archived,
   );
   queues.active.unshift(...draftIds.map((id) => ({ id })));
   const totals = {

@@ -732,20 +732,29 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
     skills: readonly ComposerSkill[];
     attachments: readonly Attachment[];
   }>(undefined);
+  function installRewind(editor: Editor, replacement: ComposerReplacement, switched: boolean) {
+    if (switched) replaceEditorDocument(editor, props.draft.text);
+    replacementId.current = replacement.id;
+    documentKey.current = replacement.documentKey;
+    lastText.current = replacement.text;
+    applyEditorRewind(editor, replacement, skills);
+    props.onPlainText(composerText(editor.state.doc), replacement.text);
+    props.onReplacementApplied?.();
+  }
+  function switchDocument(editor: Editor) {
+    documentKey.current = props.documentKey;
+    seenAttachments.current.clear();
+    referencedAttachments.current.clear();
+    historyAttachments.current = new WeakMap();
+    thumbnails.clear();
+    replaceEditorDocument(editor, props.draft.text);
+  }
   useLayoutEffect(() => {
     if (!editor || props.loadingDraft) return;
     const switched = documentKey.current !== props.documentKey;
     const replacement = props.replacement;
     if (replacement && replacementId.current !== replacement.id) {
-      return afterEditorCommit(editor, () => {
-        if (switched) replaceEditorDocument(editor, props.draft.text);
-        replacementId.current = replacement.id;
-        documentKey.current = replacement.documentKey;
-        lastText.current = replacement.text;
-        applyEditorRewind(editor, replacement, skills);
-        props.onPlainText(composerText(editor.state.doc), replacement.text);
-        props.onReplacementApplied?.();
-      });
+      return afterEditorCommit(editor, () => installRewind(editor, replacement, switched));
     }
     const previous = applied.current;
     const reset = switched || previous?.editor !== editor;
@@ -757,14 +766,8 @@ const ComposerEditorInstance = memo(function ComposerEditorInstance(props: Compo
       return;
     }
     return afterEditorCommit(editor, () => {
-      if (switched) {
-        documentKey.current = props.documentKey;
-        seenAttachments.current.clear();
-        referencedAttachments.current.clear();
-        historyAttachments.current = new WeakMap();
-        thumbnails.clear();
-        replaceEditorDocument(editor, props.draft.text);
-      } else if (changed) {
+      if (switched) switchDocument(editor);
+      else if (changed) {
         updateEditorDocument(editor, props.draft.text);
       }
       // Paste can finish its transaction between the file update and this microtask.

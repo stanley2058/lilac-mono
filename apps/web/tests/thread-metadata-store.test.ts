@@ -7,7 +7,7 @@ import {
   followClientThreads,
   threadHeaderDetails,
 } from "../src/thread-metadata-store";
-import { queueSource, sidebarArchiveChanges, sidebarSnapshot } from "../src/sidebar-order";
+import { queueSource, archivedSidebarItems, sidebarSnapshot } from "../src/sidebar-order";
 
 function thread(revision: number, title: string, archived = false): NativeThread {
   // Only the fields the store and the sidebar order compare matter here.
@@ -52,18 +52,15 @@ test("duplicate events keep row identity while viewer changes at the same revisi
   expect(changes).toBe(0);
   expect(store.getState().threads.get(item.id)).toBe(item);
 
-  const rows = () =>
-    sidebarSnapshot([{ section: "active", items: [item], updatedAt: 1 }], [], (id) =>
-      store.getState().threads.get(id),
-    ).active;
+  const row = () => queueSource(item, store.getState().threads.get(item.id));
   const read: NativeThread = { ...item, displayStatus: "idle" };
   store.getState().put([read]);
-  expect(rows()[0]?.source?.displayStatus).toBe("idle");
+  expect(row()?.displayStatus).toBe("idle");
   const restricted = { ...read, capabilities: { ...read.capabilities, edit: false } };
   store.getState().put([restricted, structuredClone(restricted)]);
   expect(changes).toBe(2);
-  expect(rows()[0]?.source?.capabilities.edit).toBe(false);
-  expect(rows()[0]?.source).toBe(rows()[0]?.source);
+  expect(row()?.capabilities.edit).toBe(false);
+  expect(row()).toBe(row());
 });
 
 test("streaming previews leave the chat header and queue subscriptions unchanged", () => {
@@ -83,8 +80,8 @@ test("streaming previews leave the chat header and queue subscriptions unchanged
       headers++;
     if (
       !shallow(
-        sidebarArchiveChanges(pages, next.threads),
-        sidebarArchiveChanges(pages, previous.threads),
+        archivedSidebarItems(pages, next.threads),
+        archivedSidebarItems(pages, previous.threads),
       )
     )
       queues++;
@@ -101,6 +98,10 @@ test("streaming previews leave the chat header and queue subscriptions unchanged
   expect([headers, queues]).toEqual([1, 0]);
   put([{ ...other, revision: 65, archived: true }]);
   expect([headers, queues]).toEqual([1, 1]);
+  put([{ ...other, revision: 66, archived: true, preview: { role: "assistant", text: "Next" } }]);
+  expect([headers, queues]).toEqual([1, 1]);
+  put([{ ...other, revision: 67, archived: false }]);
+  expect([headers, queues]).toEqual([1, 2]);
 });
 
 test("live updates reach the store and the sidebar rows read them over their page", () => {
@@ -113,17 +114,16 @@ test("live updates reach the store and the sidebar rows read them over their pag
     },
   });
   listener!({ kind: "thread", thread: thread(4, "Renamed live") });
-  const page = [thread(2, "Page copy")];
-  const queues = sidebarSnapshot([{ section: "active", items: page, updatedAt: 1 }], [], (id) =>
-    store.getState().threads.get(id),
+  const pages = [{ section: "active" as const, items: [thread(2, "Page copy")], updatedAt: 1 }];
+  const rows = () =>
+    sidebarSnapshot(pages, [], archivedSidebarItems(pages, store.getState().threads)).active;
+  expect(queueSource(rows()[0]?.source, store.getState().threads.get("thread"))?.title).toBe(
+    "Renamed live",
   );
-  expect(queues.active[0]?.source?.title).toBe("Renamed live");
   listener!({ kind: "thread", thread: thread(5, "Archived", true) });
-  expect(
-    sidebarSnapshot([{ section: "active", items: page, updatedAt: 1 }], [], (id) =>
-      store.getState().threads.get(id),
-    ).active,
-  ).toEqual([]);
+  expect(rows()).toEqual([]);
+  pages[0]!.items = [thread(6, "Unarchived")];
+  expect(rows()).toHaveLength(1);
   listener!({ kind: "removed", threadId: "thread" });
   expect(store.getState().threads.has("thread")).toBe(false);
   stop();

@@ -50,33 +50,30 @@ export function dropAction(
   return from === "pinned" ? "Unpin" : "Unsettle";
 }
 
-export function sidebarArchiveChanges(
+export function archivedSidebarItems(
   pages: readonly { items: readonly NativeThread[] }[],
   threads: ReadonlyMap<string, NativeThread>,
 ) {
-  const updates = new Map<string, NativeThread>();
+  const archived = new Set<NativeThread>();
   for (const page of pages) {
     for (const item of page.items) {
       const live = threads.get(item.id);
-      if (live && live.archived !== item.archived) updates.set(item.id, live);
+      if ((live ? newerThread(item, live) : item).archived) archived.add(item);
     }
   }
-  return updates;
+  return archived;
 }
 
 export function sidebarSnapshot(
   snapshots: { section: SidebarSection; items: NativeThread[]; updatedAt: number }[],
   fallback: NativeThread[] = [],
-  /** The newest metadata known for a conversation, which may be newer than its page. */
-  latest?: (id: string) => NativeThread | undefined,
+  archived?: ReadonlySet<NativeThread>,
 ): ThreadQueues {
   const queues: ThreadQueues = { pinned: [], active: [], settled: [] };
   const seen = new Set<string>();
   for (const snapshot of [...snapshots].sort((a, b) => b.updatedAt - a.updatedAt)) {
-    for (const item of snapshot.items) {
-      const live = latest?.(item.id);
-      const source = live ? newerThread(item, live) : item;
-      if (source.archived || seen.has(source.id)) continue;
+    for (const source of snapshot.items) {
+      if ((archived?.has(source) ?? source.archived) || seen.has(source.id)) continue;
       seen.add(source.id);
       queues[snapshot.section].push({ id: source.id, source });
     }
