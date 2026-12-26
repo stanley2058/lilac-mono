@@ -40,11 +40,17 @@ async function docker(...args: string[]): Promise<string> {
   }
 }
 
-async function ready(url: string): Promise<void> {
+async function ready(url: string, name: string): Promise<void> {
   const redis = new Redis(url, { connectTimeout: 1_000, maxRetriesPerRequest: null });
   redis.on("error", () => {});
   try {
-    await withinRedisDeadline(redis.ping(), "isolated Redis readiness");
+    // Another process can take the loopback port while the container is stopped.
+    const config = await withinRedisDeadline(
+      redis.config("GET", "dbfilename"),
+      "isolated Redis readiness",
+    );
+    if (!Array.isArray(config) || config[1] !== `${name}.rdb`)
+      throw new Error("Unexpected Redis on the test port");
   } finally {
     redis.disconnect();
   }
@@ -87,7 +93,8 @@ export function redisContainerArgs(platform: NodeJS.Platform, engine: string, po
 const CONTAINER = `trap '' PIPE
 name=$1
 shift
-docker run --detach --name "$name" "$@" --appendonly yes --appendfsync always --save "" >&2 && echo started && cat
+docker run --detach --name "$name" "$@" --dbfilename "$name.rdb" \
+  --appendonly yes --appendfsync always --save "" >&2 && echo started && cat
 docker rm --force --volumes "$name" >&2`;
 
 export async function createIsolatedRedis() {
@@ -114,7 +121,7 @@ export async function createIsolatedRedis() {
       throw new Error(
         `Isolated Redis requires Docker with redis:7-alpine available: ${await new Response(container.child.stderr).text()}`,
       );
-    await ready(url);
+    await ready(url, name);
   } catch (error) {
     await close().catch(() => undefined);
     throw error;
@@ -128,7 +135,7 @@ export async function createIsolatedRedis() {
     },
     async start() {
       await docker("start", name);
-      await ready(url);
+      await ready(url, name);
     },
     close,
   };
@@ -139,7 +146,7 @@ const MATCHED_BEFORE_CHARS = 1024 * 1024;
 /** A large reply arrives in several parts. `before` is what the same connection received just before. */
 type ReplyMatcher = (reply: string, before: string) => boolean;
 
-export async function createRedisFaultProxy(targetUrl: string) {
+export async function createRedisFaultProxy(targetUrl: string, port = 0) {
   const target = new URL(targetUrl);
   const sockets = new Set<Socket>();
   let closed = false;
@@ -188,7 +195,7 @@ export async function createRedisFaultProxy(targetUrl: string) {
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
+    server.listen(port, "127.0.0.1", resolve);
   });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Proxy has no TCP address");

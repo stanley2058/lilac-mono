@@ -36,8 +36,8 @@ async function isolatedRedis() {
   return server;
 }
 
-async function faultProxy(url: string) {
-  const proxy = await createRedisFaultProxy(url);
+async function faultProxy(url: string, port?: number) {
+  const proxy = await createRedisFaultProxy(url, port);
   cleanups.push(() => proxy.close());
   return proxy;
 }
@@ -71,6 +71,14 @@ async function pending(redis: Redis, stream: string, group: string) {
 }
 
 describe("real Redis connection loss and server restart", () => {
+  it("rejects another Redis answering on a stopped fixture's port", async () => {
+    const server = await isolatedRedis();
+    const other = await isolatedRedis();
+    await server.stop();
+    await faultProxy(other.url, Number(new URL(server.url).port));
+    await expect(server.start()).rejects.toThrow();
+  });
+
   it("recovers publication when Redis committed but the TCP reply was lost", async () => {
     const server = await isolatedRedis();
     const proxy = await faultProxy(server.url);
