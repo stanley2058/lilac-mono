@@ -16,16 +16,16 @@ const nestedCorners = [
 export function Foundations() {
   return (
     <Section id="foundations" title="Foundations">
-      <div className="ds-swatches grid [grid-template-columns:repeat(3,_minmax(0,_1fr))] gap-3">
+      <div className="ds-swatches grid grid-cols-2 gap-x-3 gap-y-5 min-[68rem]:grid-cols-4 mb-5">
         {swatches.map(([label, background, foreground]) => (
-          <div key={label} className="flex flex-col gap-2 text-xs min-w-0">
+          <div key={label} className="flex min-w-0 flex-col gap-2">
             <span
-              className="flex items-center h-12 rounded-md px-3 border border-border"
+              className="flex min-h-14 items-center rounded-lg px-3 py-2 text-sm font-medium ring-1 ring-inset ring-border"
               style={{ background: `var(--ui-${background})`, color: `var(--ui-${foreground})` }}
             >
               {label}
             </span>
-            <code className="wrap-anywhere">
+            <code className="wrap-anywhere text-xs text-muted-foreground">
               {background} / {foreground}
             </code>
           </div>

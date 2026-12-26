@@ -1,3 +1,13 @@
+import { SPINNERS } from "loading-dev";
+import { LoadingSpinner } from "../components/ui/loading-spinner";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
+import { HTML_PREVIEW_BOOTSTRAP_MARKUP } from "@stanley2058/lilac-client-protocol";
 import { AgentAvatar } from "../components/AgentAvatar";
 import { RequestActiveContext } from "../components/ActivityLog";
 import {
@@ -37,10 +47,29 @@ import {
   SkeletonLines,
   SkeletonRows,
 } from "../components/ui/skeleton";
-import { now, noop, identities, messageFixtures, Section, Specimen } from "./shared";
-import { reactionDemoNames } from "./Threads";
-import { galleryPreviewSrc } from "./ComposerSection";
-import { ThinkingSpinnerDemo } from "./Attachments";
+import { now, noop, Section, Specimen } from "./shared";
+import { identities, messageFixtures } from "./message-samples";
+
+const reactionDemoNames = ["Morgan Lee", "Sam Rivera", "Jo Park", "Taylor Kim", "Casey Jones"];
+
+const galleryPreviewBars = [
+  ["Mon", 42],
+  ["Tue", 68],
+  ["Wed", 55],
+  ["Thu", 81],
+  ["Fri", 34],
+] as const;
+// The same bootstrap the preview route adds, so the sample follows the theme and reports its height.
+const galleryPreviewSrc = `data:text/html;charset=utf-8,${encodeURIComponent(
+  `<!doctype html><html><head>${HTML_PREVIEW_BOOTSTRAP_MARKUP}<style>.bars{display:flex;align-items:end;gap:12px;height:160px}.bar{flex:1;border-radius:var(--radius) var(--radius) 0 0}.labels{display:flex;gap:12px;margin-top:6px;color:var(--muted-foreground);font-size:12px}.labels span{flex:1;text-align:center}h4{margin:0 0 12px;font-weight:600}</style></head><body><h4>Runs this week</h4><div class="bars">${galleryPreviewBars
+    .map(
+      ([, value], index) =>
+        `<div class="bar" style="height:${value * 1.8}px;background:var(--chart-${index + 1})"></div>`,
+    )
+    .join("")}</div><div class="labels">${galleryPreviewBars
+    .map(([day]) => `<span>${day}</span>`)
+    .join("")}</div></body></html>`,
+)}`;
 
 export function Messages() {
   const [reactionMessages, setReactionMessages] = useState<DisplayMessage[]>([
@@ -394,5 +423,35 @@ export function Messages() {
         </div>
       </Specimen>
     </Section>
+  );
+}
+
+const spinnerOptions = Object.entries(SPINNERS).map(([value, component]) => ({
+  value,
+  label: value.replaceAll("-", " ").replace(/^./, (letter) => letter.toUpperCase()),
+  component,
+}));
+
+function ThinkingSpinnerDemo() {
+  const [selected, setSelected] = useState<string | null>("morph");
+  const spinner = spinnerOptions.find((option) => option.value === selected)?.component;
+  return (
+    <Specimen title="Thinking spinner">
+      <div className="flex flex-col items-start gap-4" data-ui="thinking-spinner-demo">
+        <Select value={selected} onValueChange={setSelected} items={spinnerOptions}>
+          <SelectTrigger aria-label="Thinking spinner">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {spinnerOptions.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <ThinkingIndicator spinner={<LoadingSpinner spinner={spinner} />} />
+      </div>
+    </Specimen>
   );
 }

@@ -18,6 +18,18 @@ export default defineConfig({
     target: "es2022",
     manifest: true,
     rollupOptions: {
+      output: {
+        codeSplitting: {
+          // Each lazy demo shares a different subset of chat. Group those static imports
+          // together, keeping the standalone computer viewer's dependencies separate.
+          groups: [
+            { name: "viewer", test: /\/src\/computer-viewer\.ts$/ },
+            { name: "ui", test: /\/src\/components\/ui\.tsx$/ },
+            { name: "messages", test: /\/src\/components\/ThreadReferenceView\.tsx$/ },
+            { name: "chat", test: /\/src\/App\.tsx$/ },
+          ],
+        },
+      },
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
         computer: fileURLToPath(new URL("./computer.html", import.meta.url)),

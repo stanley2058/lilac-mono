@@ -2,7 +2,7 @@ import { Button } from "./components/ui/button";
 import { Component, type ReactNode } from "react";
 
 // Without a message, a failed load renders nothing because another boundary reports it.
-export class AccountLoadBoundary extends Component<
+export class LoadBoundary extends Component<
   { children: ReactNode; onReload?: () => void; message?: string },
   { failed: boolean }
 > {

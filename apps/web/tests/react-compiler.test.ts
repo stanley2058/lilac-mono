@@ -7,7 +7,6 @@ import { bailEntries, reactCompilerBails } from "./support/react-compiler-bails"
  * so a hot component must compile or opt out with a `"use no memo"` directive that says why.
  */
 const knownBails = [
-  "src/design-system/Layout.tsx: ComputerDemo: Cannot access refs during render",
   "src/components/ComputerViewer.tsx: ComputerPanel: This value cannot be modified",
   "src/components/ExternalMessages.tsx: ExternalMessages: Use of incompatible library",
   "src/components/MonacoEditor.tsx: MonacoEditor: (BuildHIR::lowerExpression) Handle Import expressions",

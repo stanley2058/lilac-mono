@@ -539,7 +539,11 @@ and WebSocket framing. Metric fields omit credentials and conversation bodies.
 
 ## Design system
 
-Open `/design-system`, or use the palette button in the sidebar, to inspect the real UI components
-with synthetic examples. The page requires no login and makes no requests for conversations or
-configuration. It includes dark/light themes, thread states, messages, composer, attachment previews,
-code blocks, controls, overlays and layout. Question cards use the ordinary composer for answers and attachments; the TUI has no question controls.
+Open `/design-system` or right-click Settings in the sidebar and choose Design. The gallery uses
+production components with synthetic examples. It requires no login and reads no conversations or
+configuration. Back to chat returns to the open conversation and its draft.
+
+Each section has a link, such as `/design-system#composer`. Only the selected section mounts.
+Switching sections resets local demo state and scroll position. The preview theme stays selected
+until you leave the gallery. Question cards use the ordinary composer for answers and attachments.
+The TUI has no question controls.

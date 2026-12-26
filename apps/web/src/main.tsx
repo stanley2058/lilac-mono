@@ -24,7 +24,7 @@ import { closeConnectionNotice, showConnectionNotice } from "./use-connection-no
 import { watchAppUpdates, watchAppUpdateChecks, type AppUpdate } from "./updates";
 import { showAppUpdateToast } from "./app-update-toast";
 import { watchSessionRenewal } from "./session-renewal";
-import { AccountLoadBoundary } from "./AccountLoadBoundary";
+import { LoadBoundary } from "./LoadBoundary";
 import { SignedInDevices } from "./components/SignedInDevices";
 import App from "./App";
 import "./styles.css";
@@ -176,11 +176,11 @@ function Root() {
         !state.logoutFailed &&
         auth?.provider === "clerk" &&
         auth.publishableKey ? (
-          <AccountLoadBoundary onReload={reload} message="Unable to load sign-in.">
+          <LoadBoundary onReload={reload} message="Unable to load sign-in.">
             <Suspense fallback={<ConnectionLoading />}>
               <ClerkLogin publishableKey={auth.publishableKey} onSignedIn={start} />
             </Suspense>
-          </AccountLoadBoundary>
+          </LoadBoundary>
         ) : null}
       </main>
     );
@@ -188,11 +188,11 @@ function Root() {
   const accountProfile =
     auth?.provider === "clerk" && auth.publishableKey ? (
       <div className="grid gap-8">
-        <AccountLoadBoundary onReload={reload} message="Unable to load account settings.">
+        <LoadBoundary onReload={reload} message="Unable to load account settings.">
           <Suspense fallback={<SkeletonLines label="Loading account" lines={5} className="py-2" />}>
             <ClerkAccount publishableKey={auth.publishableKey} onSessionReplaced={reloadPage} />
           </Suspense>
-        </AccountLoadBoundary>
+        </LoadBoundary>
         <SignedInDevices
           load={readSignedInDevices}
           signOutDevice={logoutDeviceHttp}
@@ -219,11 +219,11 @@ function ConnectionCredentials() {
   const publishableKey = clerkPublishableKey(auth);
   if (!publishableKey) return null;
   return (
-    <AccountLoadBoundary>
+    <LoadBoundary>
       <Suspense fallback={null}>
         <ClerkCredentials publishableKey={publishableKey} />
       </Suspense>
-    </AccountLoadBoundary>
+    </LoadBoundary>
   );
 }
 

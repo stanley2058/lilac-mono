@@ -562,6 +562,184 @@ test("a draft in a browser without space", async () => {
   });
 });
 
+test("opening the design system preserves a live chat without loading hidden history", async () => {
+  const id = "browser-gallery";
+  const thread = await lane.session.createThread(id);
+  const template = await Template.record(lane.core, () => seedTurn(lane, thread));
+  const report = reportTo([]);
+  await lane.stop(report);
+  await template.extend(thread, 100);
+  await lane.start(report);
+  const tab = await browser.open(lane, thread);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => tab.close());
+  const { page } = tab;
+  const editor = page.locator('[aria-label="Message"][contenteditable="true"]');
+  await tab.shows("An old answer.", 20_000);
+  await tab.compose("draft");
+  await page.getByRole("button", { name: "Settings", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Design", exact: true }).click();
+  const gallery = page.getByRole("main", { name: "Foundations" });
+  await gallery.waitFor();
+  expect(await gallery.locator(".ds-section").count()).toBe(1);
+  await tab.measure();
+  const tag = lane.core.model.script("gallery", () => ({ text: "A fresh answer." }));
+  await lane.ask(thread, `${tag} Another question.`, 30_000);
+  await page.getByRole("link", { name: "Controls", exact: true }).click();
+  await page.getByRole("main", { name: "Controls" }).locator("#controls").waitFor();
+  expect((await tab.measure()).calls["/streams/hydrate"] ?? 0).toBe(0);
+  await page.getByRole("link", { name: "Back to chat" }).click();
+  await page.getByText("A fresh answer.", { exact: true }).last().waitFor();
+  expect(await editor.textContent()).toBe("draft");
+  await editor.press("Control+z");
+  expect(await editor.textContent()).toBe("");
+});
+
+test("a history page arriving in Design preserves the iPhone reading position", async () => {
+  const thread = await lane.session.createThread("browser-hidden-history");
+  const template = await Template.record(lane.core, () => seedTurn(lane, thread));
+  const report = reportTo([]);
+  await lane.stop(report);
+  await template.extend(thread, 100);
+  await lane.start(report);
+  const tab = await browser.open(lane, thread);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => tab.close());
+  const { page } = tab;
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "iPhone" });
+  });
+  let delay = false;
+  let resume: (() => void) | undefined;
+  await page.routeWebSocket("**/*", (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      if (delay && typeof message === "string" && message.includes('"/streams/hydrate"')) {
+        delay = false;
+        resume = () => server.send(message);
+        return;
+      }
+      server.send(message);
+    });
+  });
+  await page.reload();
+  const viewport = page.locator("[data-timeline-viewport][data-bottom-origin]");
+  await viewport.getByText("An old answer.", { exact: true }).last().waitFor();
+  await page.mouse.move(640, 400);
+  delay = true;
+  const pending = await poll(async () => {
+    if (resume) return true;
+    await page.mouse.wheel(0, -400);
+    return false;
+  }, 10_000);
+  if (!pending || !resume) throw new Error("Expected an earlier page request");
+  const anchor = await viewport.evaluate((element) => {
+    const line = element.getBoundingClientRect().top + element.clientHeight / 2;
+    const turn = [...element.querySelectorAll<HTMLElement>("[data-turn-id]")].find(
+      (node) => node.getBoundingClientRect().bottom > line,
+    );
+    if (!turn) throw new Error("No visible turn");
+    return {
+      id: turn.dataset.turnId,
+      top: turn.getBoundingClientRect().top,
+      height: element.querySelector<HTMLElement>("[data-timeline-canvas]")!.style.height,
+    };
+  });
+  await page.getByRole("button", { name: "Settings", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Design", exact: true }).click();
+  await page.locator("#foundations").waitFor();
+  resume();
+  await page.waitForFunction(
+    (height) =>
+      document.querySelector<HTMLElement>("[data-timeline-canvas]")?.style.height !== height,
+    anchor.height,
+  );
+  await page.getByRole("link", { name: "Back to chat" }).click();
+  await viewport.waitFor();
+  const top = await viewport
+    .locator('[data-turn-id="' + anchor.id + '"]')
+    .evaluate((node) => node.getBoundingClientRect().top);
+  expect(Math.abs(top - anchor.top)).toBeLessThanOrEqual(1);
+});
+
+test("opening Foundations leaves heavier gallery sections on demand", async () => {
+  const thread = await lane.session.createThread("browser-gallery-load");
+  const tab = await browser.open(lane, thread);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => tab.close());
+  const manifest = await Bun.file(`${browser.webRoot}/.vite/manifest.json`).json();
+  const asset = (section: string) => `/${manifest[`src/design-system/${section}.tsx`].file}`;
+  const demos = ["ComposerSection", "Attachments", "ConfigFormDemo", "RichContent"].map(asset);
+  const requested = new Set<string>();
+  const { page } = tab;
+  page.on("request", (request) => requested.add(new URL(request.url()).pathname));
+  await tab.open(`${lane.core.layout.nativeUrl}/design-system`);
+  await page.getByRole("main", { name: "Foundations" }).locator("#foundations").waitFor();
+  expect(demos.filter((path) => requested.has(path))).toEqual([]);
+  await page.getByRole("link", { name: "Composer", exact: true }).click();
+  await page.getByRole("main", { name: "Composer" }).locator("#composer").waitFor();
+  expect(demos.filter((path) => requested.has(path))).toEqual([asset("ComposerSection")]);
+});
+
+test("a missing gallery section keeps navigation and the live chat mounted", async () => {
+  const thread = await lane.session.createThread("browser-gallery-offline");
+  const tab = await browser.open(lane, thread);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => tab.close());
+  const { page } = tab;
+  const editor = page.locator('[aria-label="Message"][contenteditable="true"]');
+  await tab.compose("pending message");
+  const original = await editor.evaluateHandle((node) => node);
+  const open = async () => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Design", exact: true }).click();
+    await page.locator("#foundations").waitFor();
+  };
+  await open();
+  await page.route("**/assets/*.js", (route) => route.abort("internetdisconnected"), { times: 1 });
+  const controls = page.getByRole("link", { name: "Controls", exact: true });
+  await controls.click();
+  const reload = page.getByRole("alert").getByRole("button", { name: "Reload" });
+  await reload.waitFor();
+  await page.getByRole("link", { name: "Overlays", exact: true }).click();
+  await page.locator("#overlays").waitFor();
+  await page.getByRole("link", { name: "Back to chat" }).click();
+  await editor.waitFor();
+  expect(await original.evaluate((node) => node.isConnected)).toBe(true);
+  expect(await editor.textContent()).toBe("pending message");
+  await open();
+  await controls.click();
+  await reload.click();
+  await page.locator("#controls").waitFor();
+});
+
+test("gallery samples survive idle time and leaving a focused editor", async () => {
+  const thread = await lane.session.createThread("browser-gallery-samples");
+  const tab = await browser.open(lane, thread);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => tab.close());
+  const { page } = tab;
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.clock.install();
+  await tab.open(`${lane.core.layout.nativeUrl}/design-system#content`);
+  const activity = page.getByRole("button", { name: "env | sort", exact: true }).first();
+  await activity.waitFor();
+  await page.clock.fastForward(6 * 60_000);
+  await activity.click();
+  await page.getByText("SETTING_23=value-23").waitFor();
+  await page.getByRole("link", { name: "Attachments", exact: true }).click();
+  await page.getByText("Search latency investigation", { exact: true }).first().waitFor();
+  const editor = page.getByLabel("Example YAML editor", { exact: true });
+  // Leave while Monaco still has a pending highlight for the newly focused editor.
+  await editor.evaluate((element) => {
+    (element as HTMLElement).focus();
+    document.querySelector<HTMLAnchorElement>('nav a[href$="#foundations"]')!.click();
+  });
+  await page.getByRole("main", { name: "Foundations" }).locator("#foundations").waitFor();
+  expect(errors).toEqual([]);
+});
+
 test("a scroll back through a long thread", async () => {
   const id = "browser-scroll-back";
   const report = reportTo([]);

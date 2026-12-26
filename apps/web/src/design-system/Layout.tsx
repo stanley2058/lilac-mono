@@ -55,15 +55,15 @@ export function Layout() {
 }
 export function ComputerDemo() {
   const geometry = useRef<ComputerGeometry | undefined>(undefined);
-  const [open, setOpen] = useState(false);
+  const [viewer, setViewer] = useState<{ saved?: ComputerGeometry }>();
   return (
     <Section id="computer" title="Computer viewer">
-      <Button onClick={() => setOpen((value) => !value)}>
-        {open ? "Close demo" : "Open demo"}
+      <Button onClick={() => setViewer(viewer ? undefined : { saved: geometry.current })}>
+        {viewer ? "Close demo" : "Open demo"}
       </Button>
-      {open ? (
+      {viewer ? (
         <ComputerViewer
-          savedGeometry={geometry.current}
+          savedGeometry={viewer.saved}
           onGeometryChange={(value) => {
             geometry.current = value;
           }}

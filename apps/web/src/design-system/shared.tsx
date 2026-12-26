@@ -1,35 +1,17 @@
 import { type ReactNode } from "react";
+import { QueryClient } from "@tanstack/react-query";
 import type {
-  DisplayMessage,
   NativeThread,
   WorkflowCard as WorkflowCardData,
   WorkflowRunSummary,
 } from "@stanley2058/lilac-client-protocol";
-import logo from "../assets/logo.svg";
 import { ThreadSettleButton } from "../components/ThreadSettleButton";
-import { toolActivities } from "../generated/tool-activities";
 
-export const sections = [
-  ["foundations", "Foundations"],
-  ["threads", "Threads"],
-  ["messages", "Messages"],
-  ["agent-work", "Agent work"],
-  ["appearance", "Appearance"],
-  ["notifications", "Notifications"],
-  ["keybindings", "Keybindings"],
-  ["sessions", "Signed-in devices"],
-  ["deployment", "Deployment settings"],
-  ["config-form", "Configuration form"],
-  ["mcp-server-setup", "MCP server setup"],
-  ["composer", "Composer"],
-  ["citations", "Citations"],
-  ["reconnection", "Reconnection"],
-  ["attachments", "Attachments"],
-  ["content", "Rich content"],
-  ["controls", "Controls"],
-  ["overlays", "Overlays"],
-  ["layout", "Layout"],
-] as const;
+export function createDemoQueryClient() {
+  // The gallery has no server to reload a sample after its last observer unmounts.
+  return new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+}
+
 export const now = new Date("2026-09-19T09:00:00Z").getTime();
 export const directThreadBase = {
   id: "demo-dm",
@@ -134,9 +116,9 @@ export const swatches = [
   ["Canvas", "background", "foreground"],
   ["Sidebar", "sidebar", "sidebar-foreground"],
   ["Raised", "surface-raised", "surface-raised-foreground"],
+  ["Input", "input-background", "input-foreground"],
   ["Primary", "primary", "primary-foreground"],
   ["Secondary", "secondary", "secondary-foreground"],
-  ["Input", "input-background", "input-foreground"],
   ["Hover", "surface-hover", "hover-foreground"],
   ["Selection", "selection", "selection-foreground"],
   ["Menu", "menu", "menu-foreground"],
@@ -158,198 +140,8 @@ export const markdownAttachment = [
   "```text\n" + "A long code line should wrap within the preview. ".repeat(8) + "\n```",
   "| Plan | Details |\n| --- | --- |\n| Morning | " + "CoffeeAndBooks".repeat(12) + " |",
 ].join("\n\n");
-export const identities = {
-  viewerId: "alex",
-  agent: { displayName: "Lilac", avatarUrl: logo },
-  users: new Map([
-    ["alex", { displayName: "Alex Chen" }],
-    ["morgan", { displayName: "Morgan Lee" }],
-  ]),
-};
-export const messageFixtures: DisplayMessage[] = [
-  {
-    id: "gallery-user",
-    role: "user",
-    metadata: { authorId: "alex", createdAt: now - 60_000 },
-    parts: [
-      {
-        type: "text",
-        text: "Can you help me plan a quiet weekend? Somewhere with good coffee and a bookstore.",
-      },
-    ],
-  },
-  {
-    id: "gallery-participant",
-    role: "user",
-    metadata: { authorId: "morgan", createdAt: now - 30_000 },
-    parts: [{ type: "text", text: "The riverside sounds good. I'll bring a book to swap." }],
-  },
-  {
-    id: "gallery-user-attachment",
-    role: "user",
-    metadata: { authorId: "alex", createdAt: now - 15_000 },
-    parts: [
-      {
-        type: "text",
-        text: "Use [lilac.svg](/api/resources/gallery-shared-image) for the cover. Keep the plan short enough to share.",
-      },
-      {
-        type: "data-resource",
-        id: "gallery-shared-image",
-        data: {
-          resourceId: "gallery-shared-image",
-          name: "lilac.svg",
-          mediaType: "image/svg+xml",
-          size: 2400,
-          state: "ready",
-        },
-      },
-      {
-        type: "data-resource",
-        id: "gallery-cover-image",
-        data: {
-          resourceId: "gallery-cover-image",
-          name: "cover-option.svg",
-          mediaType: "image/svg+xml",
-          size: 2400,
-          state: "ready",
-        },
-      },
-      {
-        type: "data-resource",
-        id: "gallery-detail-image",
-        data: {
-          resourceId: "gallery-detail-image",
-          name: "detail.svg",
-          mediaType: "image/svg+xml",
-          size: 2400,
-          state: "ready",
-        },
-      },
-      {
-        type: "data-resource",
-        id: "gallery-shared-pdf",
-        data: {
-          resourceId: "gallery-shared-pdf",
-          name: "Weekend_travel_itinerary_and_reservations_2026.pdf",
-          mediaType: "application/pdf",
-          size: 728,
-          state: "ready",
-        },
-      },
-    ],
-  },
-  {
-    id: "gallery-long-user",
-    role: "user",
-    metadata: { authorId: "alex", createdAt: now - 10_000 },
-    parts: [
-      {
-        type: "text",
-        text: Array.from(
-          { length: 14 },
-          () =>
-            `Leave room for a riverside walk, a bookstore visit, and an unhurried coffee. Keep the afternoon flexible so everyone can choose their own pace.`,
-        ).join("\n\n"),
-      },
-    ],
-  },
-  {
-    id: "gallery-agent",
-    role: "assistant",
-    metadata: { authorId: "lilac", createdAt: now },
-    parts: [
-      {
-        type: "text",
-        text: "Start with the riverside walk, then stop at **Chapter House** for coffee. The bookstore next door stays open until six.\n\nLeave the afternoon free. You won't need reservations.\n\nSave `weekend.md` and check [the itinerary](/tmp/weekend.md) or [meeting-room](/?ref=discord:meeting-room&message=demo).",
-      },
-    ],
-  },
-  {
-    id: "gallery-work",
-    role: "assistant",
-    metadata: { createdAt: now },
-    parts: [
-      {
-        type: "data-activity",
-        id: "gallery-think",
-        data: {
-          kind: "thinking",
-          label: "Thinking",
-          state: "complete",
-          detail: "Comparing opening hours and walking distances.",
-          durationMs: 2100,
-        },
-      },
-      { type: "data-activity", id: "gallery-search", data: toolActivities.nearby.settled },
-      {
-        type: "data-activity",
-        id: "gallery-cli-search",
-        data: {
-          kind: "tool",
-          label: 'bash tools search "Kyoto bookstore opening hours"',
-          state: "complete",
-        },
-      },
-      {
-        type: "data-activity",
-        id: "gallery-cli-fetch",
-        data: {
-          kind: "tool",
-          label: "bash tools fetch 'https://example.com/bookstore'",
-          state: "complete",
-        },
-      },
-      {
-        type: "text",
-        text: "The café opens earlier than the bookstore, so that order works well.",
-      },
-    ],
-  },
-  {
-    id: "gallery-files",
-    role: "assistant",
-    parts: [
-      {
-        type: "data-resource",
-        id: "gallery-logo",
-        data: {
-          resourceId: "gallery-logo",
-          name: "lilac.svg",
-          mediaType: "image/svg+xml",
-          size: 2400,
-          state: "ready",
-        },
-      },
-      {
-        type: "data-resource",
-        id: "gallery-upload",
-        data: {
-          resourceId: "gallery-upload",
-          name: "weekend-notes.txt",
-          mediaType: "text/plain",
-          size: 48000,
-          state: "pending",
-          progress: 0.6,
-        },
-      },
-      {
-        type: "data-resource",
-        id: "gallery-failed",
-        data: {
-          resourceId: "gallery-failed",
-          name: "map.pdf",
-          mediaType: "application/pdf",
-          size: 340000,
-          state: "failed",
-          error: "Upload interrupted",
-        },
-      },
-    ],
-  },
-];
 export const richText =
-  '### A small plan\n\nUse **bold**, *italic*, ~~strikethrough~~, and `inline code`. Links include a favicon: [GitHub](https://github.com).\n\n> Leave **enough room** to change your mind.\n\n- [x] Pick a place\n- [ ] Check the weather\n\n| Time | Plan |\n| --- | --- |\n| Morning | Coffee and a walk |\n| Afternoon | Bookstore |\n\n```typescript\nconst weekend = { pace: "slow", reservations: false };\nconsole.log("There is time to stop and explore", weekend);\n```\n\n```bash\nbun run dev:web\n```\n\nCurrency stays prose: your $10 suggestion makes sense over $7.\n\n**注意：**粗體與~~刪除線：~~在全形標點後也能正確結束。\n\nInline math: $a^2 + b^2 = c^2$.\n\n$$\n\\int_0^1 x^2\\,dx = \\frac{1}{3}\n$$\n\nLaTeX delimiters: \\(e^{i\\pi} + 1 = 0\\)\n\n\\[\n\\sum_{n=1}^{\\infty} \\frac{1}{n^2} = \\frac{\\pi^2}{6}\n\\]\n\nEscaped brackets stay literal: array\\[0\\] and see \\[1\\].\n\n```mermaid\nflowchart TD\n  Coffee["Coffee and a slow start"] --> Weather{"What does the weather look like?"}\n  Weather -->|Clear| Walk["A long walk through the neighborhood"]\n  Weather -->|Rain| Bookstore["Find a book and somewhere warm to read"]\n```';
+  '### A small plan\n\nUse **bold**, *italic*, ~~strikethrough~~, and `inline code`. Open [GitHub](https://github.com).\n\n> Leave **enough room** to change your mind.\n\n- [x] Pick a place\n- [ ] Check the weather\n\n| Time | Plan |\n| --- | --- |\n| Morning | Coffee and a walk |\n| Afternoon | Bookstore |\n\n```typescript\nconst weekend = { pace: "slow", reservations: false };\nconsole.log("There is time to stop and explore", weekend);\n```\n\n```bash\nbun run dev:web\n```\n\nCurrency stays prose: your $10 suggestion makes sense over $7.\n\n**注意：**粗體與~~刪除線：~~在全形標點後也能正確結束。\n\nInline math: $a^2 + b^2 = c^2$.\n\n$$\n\\int_0^1 x^2\\,dx = \\frac{1}{3}\n$$\n\nLaTeX delimiters: \\(e^{i\\pi} + 1 = 0\\)\n\n\\[\n\\sum_{n=1}^{\\infty} \\frac{1}{n^2} = \\frac{\\pi^2}{6}\n\\]\n\nEscaped brackets stay literal: array\\[0\\] and see \\[1\\].\n\n```mermaid\nflowchart TD\n  Coffee["Coffee and a slow start"] --> Weather{"What does the weather look like?"}\n  Weather -->|Clear| Walk["A long walk through the neighborhood"]\n  Weather -->|Rain| Bookstore["Find a book and somewhere warm to read"]\n```';
 
 export const tableExample = [
   "| Restaurant | Location | Budget per person | Why consider it |",
@@ -378,9 +170,11 @@ export function Section({
   children: ReactNode;
 }) {
   return (
-    <section id={id} className="ds-section py-8 scroll-mt-6" aria-labelledby={`${id}-title`}>
+    <section id={id} className="ds-section min-w-0" aria-labelledby={`${id}-title`}>
       <header className="ds-section-heading mb-6">
-        <h2 id={`${id}-title`}>{title}</h2>
+        <h2 className="mb-1 text-2xl font-semibold tracking-tight" id={`${id}-title`}>
+          {title}
+        </h2>
         {description ? <p>{description}</p> : null}
       </header>
       {children}

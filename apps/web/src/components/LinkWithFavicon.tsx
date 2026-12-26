@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from "react";
+import { createContext, useContext, type ReactNode, type Ref } from "react";
 import { useImageFailure } from "../image-retry";
 import { SkeletonLines } from "./ui/skeleton";
 import { Globe } from "lucide-react";
@@ -87,9 +87,14 @@ function failedSources(src: string) {
   return githubFaviconSources.has(src) ? [...githubFaviconSources] : [src];
 }
 
+export const FaviconFallbackContext = createContext(true);
+
 function LinkIcon({ icon, fallback }: { icon?: string; fallback?: string }) {
+  const allowFallback = useContext(FaviconFallbackContext);
   const [failed = [], fail] = useImageFailure<string[]>();
-  const src = [icon, fallback].find((candidate) => candidate && !failed.includes(candidate));
+  const src = [icon, allowFallback ? fallback : undefined].find(
+    (candidate) => candidate && !failed.includes(candidate),
+  );
   return (
     <span className="link-favicon" aria-hidden="true">
       {src ? (

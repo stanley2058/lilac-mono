@@ -350,17 +350,3 @@ export function Threads() {
     </Section>
   );
 }
-export const demoWorkingIndicators = [
-  "Brewing",
-  "Photosynthesizing",
-  "Tiptoeing",
-  "Tuning",
-  "Waltzing",
-];
-export const reactionDemoNames = [
-  "Morgan Lee",
-  "Sam Rivera",
-  "Jo Park",
-  "Taylor Kim",
-  "Casey Jones",
-];

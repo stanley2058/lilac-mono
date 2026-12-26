@@ -1,19 +1,11 @@
-import { WorkspaceTreeView } from "../components/WorkspaceTree";
 import { ModelSelectorDemo } from "../components/ModelSelectorDemo";
 import { FloatingChatMenu } from "../components/FloatingChatMenu";
-import { ConversationBadge } from "../components/ConversationReference";
-import { useStore } from "zustand";
-import { createPanelStore, defaultPanelTabs, defaultRightPanel } from "../panel-store";
-import { FileDownload, RightPanelTabs } from "../components/FileViewer";
-import { FileSource } from "../components/FileSource";
-import { RightPanelToggle, SubagentPanelView } from "../components/SubagentPanel";
 import { useDeferredValue, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import logo from "../assets/logo.svg";
 import type { Attachment } from "../types";
 import { referencedAttachment } from "../attachment-reference";
 import type { DisplayCatalog } from "@stanley2058/lilac-client-protocol";
-import { HTML_PREVIEW_BOOTSTRAP_MARKUP } from "@stanley2058/lilac-client-protocol";
 import { SkillCatalogContext } from "../components/skill-mentions";
 import { toast } from "../components/ui/toast";
 import { Button } from "../components/ui/button";
@@ -23,27 +15,8 @@ import { Composer } from "../components/Composer";
 import { DictationPill, RecordingMeter, VoiceInputButton } from "../components/ComposerDictation";
 import type { DictationPhase, VoiceMode } from "../voice-dictation";
 import { noop, Section, Specimen } from "./shared";
-import { editorDemoPaths } from "./SettingsDemos";
 import { MESSAGE_TEXT_LIMIT } from "../pasted-file";
 
-export const galleryPreviewBars = [
-  ["Mon", 42],
-  ["Tue", 68],
-  ["Wed", 55],
-  ["Thu", 81],
-  ["Fri", 34],
-] as const;
-// The same bootstrap the preview route adds, so the sample follows the theme and reports its height.
-export const galleryPreviewSrc = `data:text/html;charset=utf-8,${encodeURIComponent(
-  `<!doctype html><html><head>${HTML_PREVIEW_BOOTSTRAP_MARKUP}<style>.bars{display:flex;align-items:end;gap:12px;height:160px}.bar{flex:1;border-radius:var(--radius) var(--radius) 0 0}.labels{display:flex;gap:12px;margin-top:6px;color:var(--muted-foreground);font-size:12px}.labels span{flex:1;text-align:center}h4{margin:0 0 12px;font-weight:600}</style></head><body><h4>Runs this week</h4><div class="bars">${galleryPreviewBars
-    .map(
-      ([, value], index) =>
-        `<div class="bar" style="height:${value * 1.8}px;background:var(--chart-${index + 1})"></div>`,
-    )
-    .join("")}</div><div class="labels">${galleryPreviewBars
-    .map(([day]) => `<span>${day}</span>`)
-    .join("")}</div></body></html>`,
-)}`;
 export const composerCatalog: DisplayCatalog = {
   revision: "design-system",
   models: [],
@@ -290,98 +263,6 @@ function VoiceInputDemo() {
           </div>
         </div>
       ))}
-    </div>
-  );
-}
-
-function demoFileText(name: string) {
-  return name.endsWith(".md")
-    ? Array.from<number, string>(
-        { length: 25 },
-        (_, index) => `- Note ${index + 1}: Each file keeps its own view.`,
-      ).join("\n")
-    : Array.from<number, string>(
-        { length: 180 },
-        (_, index) => `export const line${index + 1} = "A longer source file";`,
-      ).join("\n");
-}
-
-export function FileTabsDemo() {
-  const [store] = useState(() => {
-    const store = createPanelStore();
-    store
-      .getState()
-      .openFile("demo", { type: "path", path: "/workspace/README.md", name: "README.md" });
-    store
-      .getState()
-      .openFile("demo", { type: "path", path: "/workspace/src/app.ts", name: "app.ts" });
-    store
-      .getState()
-      .openThread(
-        "demo",
-        { surface: "native", sessionId: "example-thread" },
-        "Example conversation",
-      );
-    return store;
-  });
-  const tabs = useStore(store, (state) => state.tabs.get("demo") ?? defaultPanelTabs);
-  const open = useStore(store, (state) => (state.threads.get("demo") ?? defaultRightPanel).open);
-  const actions = store.getState();
-  const activeTab = tabs.items.find((tab) => tab.id === tabs.activeId);
-  const activePath = activeTab?.type === "file" ? activeTab.target.path : undefined;
-  const tree = (selectedPath?: string) => (
-    <WorkspaceTreeView
-      paths={editorDemoPaths}
-      root="/workspace"
-      selectedPath={selectedPath}
-      onOpen={(path) =>
-        actions.openFile("demo", {
-          type: "path",
-          path: `/workspace/${path}`,
-          name: path.split("/").at(-1) ?? path,
-        })
-      }
-    />
-  );
-  return (
-    <div className="relative" style={{ height: 420 }}>
-      <RightPanelToggle open={open} onToggle={() => actions.toggle("demo")} />
-      <div className="h-full" hidden={!open}>
-        <RightPanelTabs
-          tabs={tabs}
-          visible={open}
-          onFocus={(id) => actions.focusTab("demo", id)}
-          onClose={(id) => actions.closeTab("demo", id)}
-          onAgents={() => actions.openAgents("demo")}
-          onFiles={() => actions.openFiles("demo")}
-          expandedSidebar={(tab) =>
-            tab.type === "files" ? null : tree(activePath?.replace(/^\/workspace\//, ""))
-          }
-          renderTab={(tab) => {
-            if (tab.type === "thread") return <ConversationBadge target={tab.target} />;
-            if (tab.type === "files") return tree();
-            if (tab.type === "agent") return null;
-            if (tab.type === "agents")
-              return <SubagentPanelView embedded items={[]} onSelect={noop} />;
-            const text = demoFileText(tab.target.name);
-            return (
-              <FileSource
-                name={tab.target.name}
-                heading={
-                  <span>{tab.target.type === "path" ? tab.target.path : tab.target.name}</span>
-                }
-                actions={
-                  <FileDownload
-                    name={tab.target.name}
-                    href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`}
-                  />
-                }
-                text={{ status: "ready", text, truncated: false }}
-              />
-            );
-          }}
-        />
-      </div>
     </div>
   );
 }

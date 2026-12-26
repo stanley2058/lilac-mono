@@ -1,5 +1,7 @@
-import { SPINNERS } from "loading-dev";
-import { LoadingSpinner } from "../components/ui/loading-spinner";
+import { useStore } from "zustand";
+import { createPanelStore, defaultPanelTabs, defaultRightPanel } from "../panel-store";
+import { FileDownload, RightPanelTabs } from "../components/FileViewer";
+import { RightPanelToggle, SubagentPanelView } from "../components/SubagentPanel";
 import { ConversationBadge } from "../components/ConversationReference";
 import { FileIcon } from "../components/FileIcon";
 import { FileSource } from "../components/FileSource";
@@ -9,20 +11,13 @@ import motion from "../assets/design-system/motion.mp4";
 import tone from "../assets/design-system/tone.wav";
 import weekendPdf from "../assets/design-system/weekend.pdf";
 import { AttachmentPreviewBody, ReadyAttachment } from "../components/ResourcePreview";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../components/ui/select";
-import { ThinkingIndicator } from "../components/Timeline";
 import { WorkflowRunBadge, WorkflowRunChip } from "../components/WorkflowRunChip";
-import { workflowRunSamples, markdownAttachment, Section, Specimen } from "./shared";
-import { FileTabsDemo } from "./ComposerSection";
+import { workflowRunSamples, markdownAttachment, noop, Section, Specimen } from "./shared";
 import { referenceSamples } from "./reference-samples";
-import { editorDemoPaths, WorkspaceEditorDemo } from "./SettingsDemos";
+import { CodeEditor } from "../components/CodeEditor";
 import { WorkspaceTreeView } from "../components/WorkspaceTree";
+
+const editorDemoPaths = ["src/app.ts", "src/settings.yaml", "README.md"];
 
 export function Attachments() {
   return (
@@ -191,32 +186,111 @@ export function Attachments() {
     </Section>
   );
 }
-export const spinnerOptions = Object.entries(SPINNERS).map(([value, component]) => ({
-  value,
-  label: value.replaceAll("-", " ").replace(/^./, (letter) => letter.toUpperCase()),
-  component,
-}));
 
-export function ThinkingSpinnerDemo() {
-  const [selected, setSelected] = useState<string | null>("morph");
-  const spinner = spinnerOptions.find((option) => option.value === selected)?.component;
+function WorkspaceEditorDemo() {
+  const [text, setText] = useState(
+    '# YAML editor\nname: "Lilac"\nproviders: [firecrawl, exa]\nenabled: true\nretries: 3\nqueueTtl: 3s\n',
+  );
+  const [selected, setSelected] = useState("src/settings.yaml");
   return (
-    <Specimen title="Thinking spinner">
-      <div className="flex flex-col items-start gap-4" data-ui="thinking-spinner-demo">
-        <Select value={selected} onValueChange={setSelected} items={spinnerOptions}>
-          <SelectTrigger aria-label="Thinking spinner">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {spinnerOptions.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <ThinkingIndicator spinner={<LoadingSpinner spinner={spinner} />} />
+    <div className="flex flex-col h-96 min-h-0 bg-background text-foreground">
+      <div className="flex h-40 min-h-0">
+        <WorkspaceTreeView paths={editorDemoPaths} onOpen={setSelected} />
       </div>
-    </Specimen>
+      <div className="px-3 py-1 text-xs text-muted-foreground">{selected}</div>
+      <CodeEditor value={text} onChange={setText} language="yaml" label="Example YAML editor" />
+    </div>
+  );
+}
+
+function demoFileText(name: string) {
+  return name.endsWith(".md")
+    ? Array.from<number, string>(
+        { length: 25 },
+        (_, index) => `- Note ${index + 1}: Each file keeps its own view.`,
+      ).join("\n")
+    : Array.from<number, string>(
+        { length: 180 },
+        (_, index) => `export const line${index + 1} = "A longer source file";`,
+      ).join("\n");
+}
+
+function FileTabsDemo() {
+  const [store] = useState(() => {
+    const store = createPanelStore();
+    store
+      .getState()
+      .openFile("demo", { type: "path", path: "/workspace/README.md", name: "README.md" });
+    store
+      .getState()
+      .openFile("demo", { type: "path", path: "/workspace/src/app.ts", name: "app.ts" });
+    store
+      .getState()
+      .openThread(
+        "demo",
+        { surface: "native", sessionId: "example-thread" },
+        "Example conversation",
+      );
+    return store;
+  });
+  const tabs = useStore(store, (state) => state.tabs.get("demo") ?? defaultPanelTabs);
+  const open = useStore(store, (state) => (state.threads.get("demo") ?? defaultRightPanel).open);
+  const actions = store.getState();
+  const activeTab = tabs.items.find((tab) => tab.id === tabs.activeId);
+  const activePath = activeTab?.type === "file" ? activeTab.target.path : undefined;
+  const tree = (selectedPath?: string) => (
+    <WorkspaceTreeView
+      paths={editorDemoPaths}
+      root="/workspace"
+      selectedPath={selectedPath}
+      onOpen={(path) =>
+        actions.openFile("demo", {
+          type: "path",
+          path: `/workspace/${path}`,
+          name: path.split("/").at(-1) ?? path,
+        })
+      }
+    />
+  );
+  return (
+    <div className="relative" style={{ height: 420 }}>
+      <RightPanelToggle open={open} onToggle={() => actions.toggle("demo")} />
+      <div className="h-full" hidden={!open}>
+        <RightPanelTabs
+          tabs={tabs}
+          visible={open}
+          onFocus={(id) => actions.focusTab("demo", id)}
+          onClose={(id) => actions.closeTab("demo", id)}
+          onAgents={() => actions.openAgents("demo")}
+          onFiles={() => actions.openFiles("demo")}
+          expandedSidebar={(tab) =>
+            tab.type === "files" ? null : tree(activePath?.replace(/^\/workspace\//, ""))
+          }
+          renderTab={(tab) => {
+            if (tab.type === "thread") return <ConversationBadge target={tab.target} />;
+            if (tab.type === "files") return tree();
+            if (tab.type === "agent") return null;
+            if (tab.type === "agents")
+              return <SubagentPanelView embedded items={[]} onSelect={noop} />;
+            const text = demoFileText(tab.target.name);
+            return (
+              <FileSource
+                name={tab.target.name}
+                heading={
+                  <span>{tab.target.type === "path" ? tab.target.path : tab.target.name}</span>
+                }
+                actions={
+                  <FileDownload
+                    name={tab.target.name}
+                    href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`}
+                  />
+                }
+                text={{ status: "ready", text, truncated: false }}
+              />
+            );
+          }}
+        />
+      </div>
+    </div>
   );
 }
