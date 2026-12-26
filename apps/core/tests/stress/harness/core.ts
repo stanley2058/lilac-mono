@@ -34,9 +34,10 @@ systemctl --user kill --signal=KILL "$2-*.scope"
 systemctl --user stop "$2-*.scope" && exec rm -rf "$1"`;
 
 const scopePrefix = (directory: string) => `lilac-stress-${path.basename(directory)}`;
+const scopeName = (directory: string, name: string) => `${scopePrefix(directory)}-${name}`;
 
 export function inScope(directory: string, name: string, properties: string[] = []): string[] {
-  const unit = `--unit=${scopePrefix(directory)}-${name}`;
+  const unit = `--unit=${scopeName(directory, name)}`;
   // A scope that appears after the removal looked for them does not run its command.
   const whileOpen = ["sh", "-c", 'test -e "$0" && exec "$@"', path.join(directory, "open")];
   const flags = properties.map((property) => `--property=${property}`);
@@ -76,9 +77,19 @@ function requireIsolation(): void {
   );
 }
 
-async function cgroupPids(cgroup: string): Promise<number[]> {
-  const listed = await readFile(`/sys/fs/cgroup${cgroup}/cgroup.procs`, "utf8").catch(() => "");
-  return listed.split("\n").filter(Boolean).map(Number);
+export async function coreScopePids(
+  core: Pick<StressCore, "directory" | "launches">,
+  cgroup: string,
+  read: (file: string) => Promise<string> = (file) => readFile(file, "utf8"),
+): Promise<number[]> {
+  // If Core exits before discovery, its empty cgroup would resolve to the host's root cgroup.
+  const unit = scopeName(core.directory, String(core.launches));
+  if (!cgroup.startsWith("/") || !cgroup.endsWith(`/${unit}.scope`)) return [];
+  const listed = await read(`/sys/fs/cgroup${cgroup}/cgroup.procs`).catch(() => "");
+  return listed
+    .split("\n")
+    .map(Number)
+    .filter((pid) => Number.isSafeInteger(pid) && pid > 0);
 }
 
 type Launched = { child: Bun.Subprocess; pid: number; cgroup: string; startMs: number };
@@ -306,8 +317,7 @@ export class StressCore {
       if (child.exitCode !== null) return true;
       const listed = await readFile(`/proc/${child.pid}/cgroup`, "utf8").catch(() => "");
       const cgroup = listed.trim().slice("0::".length);
-      if (!cgroup.includes("lilac-stress-")) return false;
-      for (const pid of await cgroupPids(cgroup)) {
+      for (const pid of await coreScopePids(this, cgroup)) {
         const command = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "");
         if (!command.split("\0")[2]?.endsWith("runtime/main.ts")) continue;
         found = { pid, cgroup };
@@ -327,7 +337,7 @@ export class StressCore {
   }
 
   async leftoverProcesses(): Promise<string[]> {
-    const pids = await cgroupPids(this.running.cgroup);
+    const pids = await coreScopePids(this, this.running.cgroup);
     return Promise.all(
       pids.map(async (pid) =>
         (await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => `${pid}`)).replaceAll(
@@ -525,7 +535,7 @@ export class StressCore {
     this.counter?.child.kill();
     if (!this.launched) return;
     if (this.exitCode === null) process.kill(this.pid, "SIGKILL");
-    for (const pid of await cgroupPids(this.running.cgroup)) {
+    for (const pid of await coreScopePids(this, this.running.cgroup)) {
       try {
         process.kill(pid, "SIGKILL");
       } catch {}
