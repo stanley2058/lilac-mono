@@ -479,6 +479,8 @@ export const Timeline = memo(function Timeline(props: TimelineProps) {
                 onKeyDown={scroll.handlers.onKeyDown}
                 onTouchStart={scroll.handlers.onTouchStart}
                 onTouchMove={scroll.handlers.onTouchMove}
+                onTouchEnd={scroll.handlers.onTouchEnd}
+                onTouchCancel={scroll.handlers.onTouchEnd}
                 onPointerDown={scroll.handlers.onPointerDown}
                 onFocus={scroll.handlers.onFocus}
                 onClickCapture={(event) => {

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useReducer,
   useRef,
@@ -12,7 +13,15 @@ import type { VirtualItem, Virtualizer } from "@tanstack/react-virtual";
 import type { NativeThreadStore } from "@stanley2058/lilac-client";
 import { useEventCallback } from "../use-event-callback";
 import { useNarrowWorkspace } from "../workspace-breakpoint";
-import { clearShift, contentOffset, distanceFromEnd, nativeOffset } from "./scroll-shift";
+import {
+  clearShift,
+  contentOffset,
+  distanceFromEnd,
+  nativeOffset,
+  atResizedEnd,
+  resetBottomPosition,
+  syncBottomPosition,
+} from "./scroll-shift";
 import { renderedRowStart } from "./timeline-slots";
 
 type TimelineVirtualizer = Virtualizer<HTMLDivElement, HTMLDivElement>;
@@ -33,8 +42,32 @@ export type ScrollMode = "position" | "follow" | "read";
 const END_SLACK = 1;
 /** Opening settles in a few renders; the cap only stops a layout that never settles. */
 const MAX_POSITION_PASSES = 20;
+const TOWARD_END_KEYS = new Set(["ArrowDown", "PageDown", "End"]);
 const LEAVE_END_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
 const EDITABLE = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
+
+// React also bubbles events from portals such as the attachment preview.
+function outsideScroller(event: {
+  currentTarget?: EventTarget | null;
+  target?: EventTarget | null;
+}) {
+  return (
+    event.currentTarget instanceof Node &&
+    event.target instanceof Node &&
+    !event.currentTarget.contains(event.target)
+  );
+}
+
+function scrollsInsideTimeline(viewport: HTMLElement, target: EventTarget | null | undefined) {
+  if (!(target instanceof Element) || !viewport.contains(target)) return false;
+  if (target.closest(EDITABLE)) return true;
+  for (let node: Element | null = target; node && node !== viewport; node = node.parentElement) {
+    if (node.scrollHeight <= node.clientHeight) continue;
+    const overflow = getComputedStyle(node).overflowY;
+    if (overflow === "auto" || overflow === "scroll") return true;
+  }
+  return false;
+}
 
 // Memory only, so a reload opens every thread at the bottom. Keying by store forgets evicted threads.
 const savedPositions = new WeakMap<NativeThreadStore, SavedPosition>();
@@ -239,7 +272,7 @@ export function useTimelineScroll({
   const dragging = useRef(false);
   // A wheel notch animates from frames under 1px, so its first scroll events still sit at the bottom.
   const leaving = useRef(false);
-  const touchY = useRef<number>(undefined);
+  const gesture = useRef<{ x: number; y: number; lastY: number } | undefined>(undefined);
   const opening = useRef<{
     threadId: string;
     saved: SavedPosition | undefined;
@@ -267,6 +300,7 @@ export function useTimelineScroll({
     // The scroll event arrives after paint; the next render should already use the new offset.
     virtual.scrollOffset = contentOffset(element);
     pinnedTop.current = virtual.scrollOffset;
+    resetBottomPosition(element);
   });
   const pin = useEventCallback(() => {
     if (!viewport || currentMode() !== "follow") return;
@@ -274,7 +308,10 @@ export function useTimelineScroll({
     else pinnedTop.current = contentOffset(viewport);
   });
   const follow = useEventCallback(() => {
-    if (modeRef.current !== "follow") setMode("follow");
+    if (modeRef.current === "follow") return pin();
+    setMode("follow");
+    // A pending margin can put the last message in view while native scroll room remains.
+    if (viewport?.dataset.bottomOrigin) return place(viewport);
     pin();
   });
   const positionAgain = useEventCallback((state: string) => {
@@ -315,12 +352,30 @@ export function useTimelineScroll({
     pin();
   });
 
+  const onResize = useEffectEvent((reconnecting: boolean) => {
+    if (!viewport) return;
+    if (currentMode() === "read") {
+      syncBottomPosition(viewport, virtual, reconnecting);
+      return;
+    }
+    pin();
+    resetBottomPosition(viewport);
+  });
   useLayoutEffect(() => {
     if (!viewport) return;
-    const observer = new ResizeObserver(() => pin());
+    // Design hides the same viewport. Reconcile its height before the observer's first frame.
+    onResize(true);
+    const resize = () => onResize(false);
+    const observer = new ResizeObserver(resize);
     observer.observe(viewport);
-    return () => observer.disconnect();
-  }, [viewport, pin]);
+    // Safari can report successive keyboard heights within one observer pass.
+    const visual = viewport.dataset.bottomOrigin ? window.visualViewport : null;
+    visual?.addEventListener("resize", resize);
+    return () => {
+      observer.disconnect();
+      visual?.removeEventListener("resize", resize);
+    };
+  }, [viewport]);
 
   useEffect(() => {
     const release = () => {
@@ -343,41 +398,91 @@ export function useTimelineScroll({
 
   const onScroll = useEventCallback(() => {
     if (!viewport || currentMode() === "position") return;
+    // A resize can place the reader within the follow threshold without a gesture.
+    const resized = modeRef.current === "read" && syncBottomPosition(viewport, virtual);
     const distance = distanceFromEnd(viewport);
+    const offset = contentOffset(viewport);
     if (distance > END_SLACK) leaving.current = false;
     const outcome = scrollOutcome({
       mode: modeRef.current,
       distance,
-      scrollTop: contentOffset(viewport),
+      scrollTop: offset,
       pinnedTop: pinnedTop.current,
       dragging: dragging.current,
-      leaving: leaving.current,
+      leaving: leaving.current || resized,
     });
     if (outcome !== "read") {
       follow();
       return;
     }
-    if (modeRef.current !== "read") setMode("read");
-    const line = contentOffset(viewport) + readingInset;
+    if (modeRef.current !== "read") {
+      resetBottomPosition(viewport);
+      setMode("read");
+    }
+    const line = offset + readingInset;
     const position = readingPosition(ids, virtual.getVirtualItemForOffset(line), line);
     if (position) savedPositions.set(store, position);
   });
 
   // Wheel and key scrolling animate, so leaving before the first frame keeps a pin from cancelling it.
-  const onWheel = useEventCallback((event: Pick<WheelEvent, "deltaY">) => {
-    if (event.deltaY < 0) leaveEnd();
+  const scrollIntent = useEventCallback((delta: number, target?: EventTarget | null) => {
+    if (delta < 0) return leaveEnd();
+    // At the end a gesture toward newer messages cannot produce another scroll event.
+    if (!delta || !viewport || currentMode() !== "read" || !atResizedEnd(viewport)) return;
+    if (!scrollsInsideTimeline(viewport, target)) follow();
   });
+  const onWheel = useEventCallback(
+    (
+      event: Pick<WheelEvent, "deltaY"> &
+        Partial<Pick<WheelEvent, "target" | "currentTarget" | "ctrlKey" | "deltaX">>,
+    ) => {
+      if (
+        outsideScroller(event) ||
+        event.ctrlKey ||
+        (event.deltaY > 0 && event.deltaY <= Math.abs(event.deltaX ?? 0))
+      )
+        return;
+      scrollIntent(event.deltaY, event.target);
+    },
+  );
   const onKeyDown = useEventCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target instanceof Element && event.target.closest(EDITABLE)) return;
-    if (LEAVE_END_KEYS.has(event.key) || (event.key === " " && event.shiftKey)) leaveEnd();
+    if (
+      outsideScroller(event) ||
+      event.defaultPrevented ||
+      (event.target instanceof Element && event.target.closest(EDITABLE))
+    )
+      return;
+    if (LEAVE_END_KEYS.has(event.key) || (event.key === " " && event.shiftKey)) return leaveEnd();
+    if (
+      TOWARD_END_KEYS.has(event.key) ||
+      (event.key === " " && event.target === event.currentTarget)
+    )
+      scrollIntent(1, event.target);
   });
   const onTouchStart = useEventCallback((event: TouchEvent<HTMLDivElement>) => {
-    touchY.current = event.touches[0]?.clientY;
+    const point =
+      !outsideScroller(event) && event.touches.length === 1 ? event.touches[0] : undefined;
+    gesture.current = point
+      ? { x: point.clientX, y: point.clientY, lastY: point.clientY }
+      : undefined;
+  });
+  const onTouchEnd = useEventCallback(() => {
+    gesture.current = undefined;
   });
   const onTouchMove = useEventCallback((event: TouchEvent<HTMLDivElement>) => {
-    const y = event.touches[0]?.clientY;
-    if (y !== undefined && touchY.current !== undefined && y > touchY.current) leaveEnd();
-    touchY.current = y;
+    const start = gesture.current;
+    const point = event.touches[0];
+    if (!start) return;
+    if (!point || event.touches.length !== 1 || outsideScroller(event)) return onTouchEnd();
+    const delta = start.lastY - point.clientY;
+    start.lastY = point.clientY;
+    const dx = Math.abs(start.x - point.clientX);
+    const dy = start.y - point.clientY;
+    // Use the message touch menu's 10 px movement threshold. Once a pan
+    // belongs to a wide block, reversing it must not resume follow.
+    if (dx > 10 && dx >= Math.abs(dy)) return onTouchEnd();
+    if (delta > 0 && dy <= 10) return;
+    scrollIntent(delta, event.target);
   });
   const onPointerDown = useEventCallback((event: PointerEvent<HTMLDivElement>) => {
     // A selection drag past the edge scrolls the conversation; one inside the composer scrolls the composer.
@@ -413,6 +518,7 @@ export function useTimelineScroll({
       onKeyDown,
       onTouchStart,
       onTouchMove,
+      onTouchEnd,
       onPointerDown,
       onFocus,
     },

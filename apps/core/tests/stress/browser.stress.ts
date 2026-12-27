@@ -604,7 +604,12 @@ async function openDesign(page: Tab["page"]) {
 function scrollToBlock(node: Element) {
   const element = node.closest("[data-timeline-viewport]")!;
   const line = element.querySelector(".chat-sticky-header")!.getBoundingClientRect().bottom;
+  const before = element.scrollTop;
   element.scrollTop += node.getBoundingClientRect().top + 5 - line;
+  if (element.scrollTop === before) return;
+  return new Promise<void>((resolve) =>
+    element.addEventListener("scroll", () => resolve(), { once: true }),
+  );
 }
 
 // Simulate reflow without changing the row's total height or its ID.
@@ -672,6 +677,7 @@ test("a history page arriving in Design preserves the iPhone reading position", 
     .evaluate((node) => (node as HTMLElement).style.height);
   await openDesign(page);
   await original.evaluate(moveReadingBlock);
+  await page.setViewportSize({ width: 1280, height: 760 });
   resume();
   await page.waitForFunction(
     (old) => document.querySelector<HTMLElement>("[data-timeline-canvas]")?.style.height !== old,
@@ -683,6 +689,217 @@ test("a history page arriving in Design preserves the iPhone reading position", 
   expect(await original.evaluate((node) => node.isConnected)).toBe(true);
   const top = await original.evaluate((node) => node.getBoundingClientRect().top);
   expect(Math.abs(top - before)).toBeLessThanOrEqual(1);
+});
+
+test("the iPhone timeline keeps the reading line or follows the end as the viewport resizes", async () => {
+  const thread = await lane.session.createThread("browser-viewport-height");
+  const tag = lane.core.model.script("height", () => ({
+    text: "Reading here.\n\n" + "Another paragraph.\n\n".repeat(5),
+  }));
+  for (let i = 0; i < 8; i++) await lane.ask(thread, `${tag} Question ${i}`, 30_000);
+  const tab = await browser.open(lane, thread);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => tab.close());
+  const { page } = tab;
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "iPhone" });
+  });
+  await page.reload();
+  const viewport = page.locator("[data-timeline-viewport][data-bottom-origin]");
+  const paragraphs = viewport.getByText("Reading here.", { exact: true });
+  await paragraphs.last().waitFor();
+  const resize = async (height: number) => {
+    const old = await viewport.evaluate((node) => node.clientHeight);
+    await page.setViewportSize({ width: 1280, height });
+    await viewport.evaluate(
+      (node, before) =>
+        new Promise<void>((resolve) => {
+          const observer = new ResizeObserver(() => {
+            if (node.clientHeight === before) return;
+            observer.disconnect();
+            resolve();
+          });
+          observer.observe(node);
+        }),
+      old,
+    );
+  };
+  await resize(750);
+  expect(await viewport.evaluate((node) => node.scrollTop)).toBe(0);
+  await viewport.evaluate((node) => {
+    node.dispatchEvent(new WheelEvent("wheel", { deltaY: -700, bubbles: true }));
+    node.scrollTop = node.clientHeight - node.scrollHeight + 20;
+    return new Promise<void>((resolve) =>
+      node.addEventListener("scroll", () => resolve(), { once: true }),
+    );
+  });
+  await page.getByRole("button", { name: "Scroll to end" }).waitFor();
+  const first = await paragraphs.first().evaluateHandle((node) => node);
+  const nearTop = await first.evaluate((node) => node.getBoundingClientRect().top);
+  // Two visual viewport events can leave the same final height before ResizeObserver runs.
+  await viewport.evaluate((node) => {
+    const height = node.clientHeight;
+    node.style.flex = "none";
+    node.style.height = height + 150 + "px";
+    window.visualViewport!.dispatchEvent(new Event("resize"));
+    void node.scrollTop;
+    node.style.removeProperty("height");
+    node.style.removeProperty("flex");
+    window.visualViewport!.dispatchEvent(new Event("resize"));
+  });
+  expect(
+    Math.abs((await first.evaluate((node) => node.getBoundingClientRect().top)) - nearTop),
+  ).toBeLessThanOrEqual(1);
+  await resize(900);
+  expect(
+    Math.abs((await first.evaluate((node) => node.getBoundingClientRect().top)) - nearTop),
+  ).toBeLessThanOrEqual(1);
+  // Growth above the reader changes the offset from the top without a native scroll event.
+  const second = await paragraphs.nth(1).evaluateHandle((node) => node);
+  await second.evaluate(scrollToBlock);
+  const secondTop = () => second.evaluate((node) => node.getBoundingClientRect().top);
+  const beforeGrowth = await secondTop();
+  const row = await second.evaluateHandle((node) => node.closest<HTMLElement>("[data-index]")!);
+  const transform = await row.evaluate((node) => {
+    (node.previousElementSibling as HTMLElement).style.paddingBottom = "60px";
+    return node.style.transform;
+  });
+  await page.waitForFunction(({ row, transform }) => row.style.transform !== transform, {
+    row,
+    transform,
+  });
+  await resize(1550);
+  expect(Math.abs((await secondTop()) - beforeGrowth)).toBeLessThanOrEqual(1);
+  await resize(900);
+  const paragraph = await paragraphs.nth(3).evaluateHandle((node) => node);
+  await paragraph.evaluate(scrollToBlock);
+  const top = () => paragraph.evaluate((node) => node.getBoundingClientRect().top);
+  const before = await top();
+  for (const height of [750, 950, 900]) {
+    await resize(height);
+    expect(await paragraph.evaluate((node) => node.isConnected)).toBe(true);
+    expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+  }
+  await openDesign(page);
+  await page.setViewportSize({ width: 1280, height: 750 });
+  await page.getByRole("link", { name: "Back to chat" }).click();
+  await viewport.waitFor();
+  expect(await paragraph.evaluate((node) => node.isConnected)).toBe(true);
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+
+  const readNearEnd = () =>
+    viewport.evaluate((node) => {
+      node.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+      node.scrollTop = -120;
+      return new Promise<void>((resolve) =>
+        node.addEventListener("scroll", () => resolve(), { once: true }),
+      );
+    });
+  const settleResize = async (height: number) => {
+    await resize(height);
+    await page.waitForFunction(
+      () => !document.querySelector<HTMLElement>("[data-timeline-canvas]")?.style.marginBottom,
+    );
+  };
+  // A resize can land within the follow threshold or temporarily pass the last message.
+  await readNearEnd();
+  for (const height of [869, 900, 950]) {
+    await settleResize(height);
+    await settleResize(750);
+    expect(await viewport.evaluate((node) => node.scrollTop)).toBe(-120);
+  }
+  await viewport.evaluate((node) =>
+    node.dispatchEvent(new TouchEvent("touchstart", { bubbles: true })),
+  );
+  await resize(950);
+  expect(
+    await viewport.locator("[data-timeline-canvas]").evaluate((node) => node.style.marginBottom),
+  ).toBe("120px");
+  await openDesign(page);
+  await viewport.evaluate((node) =>
+    node.dispatchEvent(new TouchEvent("touchend", { bubbles: true })),
+  );
+  await page.setViewportSize({ width: 1280, height: 750 });
+  await page.getByRole("link", { name: "Back to chat" }).click();
+  await viewport.waitFor();
+  expect(await viewport.evaluate((node) => node.scrollTop)).toBe(-120);
+
+  await settleResize(870);
+  const editor = viewport.locator('[aria-label="Message"][contenteditable="true"]');
+  await editor.dispatchEvent("wheel", { deltaY: 60 });
+  await settleResize(750);
+  expect(await viewport.evaluate((node) => node.scrollTop)).toBe(-120);
+
+  const swipe = (...moves: [number, number, number?][]) =>
+    viewport.evaluate((node, moves) => {
+      const touch = (clientX: number, clientY: number, identifier = 0) =>
+        new Touch({ identifier, target: node, clientX, clientY });
+      const send = (type: string, touches: Touch[]) =>
+        node.dispatchEvent(new TouchEvent(type, { touches, bubbles: true }));
+      send("touchstart", [touch(200, 200)]);
+      for (const [x, y, fingers] of moves) {
+        const touches = [touch(200 + x, 200 + y)];
+        if (fingers === 2) touches.push(touch(300, 300, 1));
+        send("touchmove", touches);
+      }
+      send("touchend", []);
+    }, moves);
+  await settleResize(950);
+  await swipe([60, -2], [1, -4]);
+  await swipe([2, -60, 2], [6, -60]);
+  await viewport.dispatchEvent("wheel", { deltaX: 60, deltaY: 2 });
+  await settleResize(750);
+  expect(await viewport.evaluate((node) => node.scrollTop)).toBe(-120);
+  await settleResize(950);
+  await swipe([2, -60]);
+  await settleResize(750);
+  expect(await viewport.evaluate((node) => node.scrollTop)).toBe(0);
+
+  await readNearEnd();
+  await viewport.evaluate((node) =>
+    node.dispatchEvent(new TouchEvent("touchstart", { bubbles: true })),
+  );
+  await resize(870);
+  await viewport.evaluate((node) => {
+    node.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
+    node.dispatchEvent(new TouchEvent("touchend", { bubbles: true }));
+  });
+  expect(await viewport.evaluate((node) => node.scrollTop)).toBe(0);
+  await settleResize(750);
+  expect(await viewport.evaluate((node) => node.scrollTop)).toBe(0);
+
+  for (const key of ["End", "PageDown", "ArrowDown", " "]) {
+    await readNearEnd();
+    await settleResize(870);
+    await viewport.dispatchEvent("keydown", { key });
+    await settleResize(750);
+    expect(await viewport.evaluate((node) => node.scrollTop)).toBe(0);
+  }
+
+  await editor.focus();
+  await page.locator('input[type="file"][aria-label="Attach files"]').setInputFiles({
+    name: "reading.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("A long preview.\n".repeat(150)),
+  });
+  await editor.locator('[data-ui="composer-attachment-chip"][data-state="ready"]').waitFor();
+  await swipe([2, 60]);
+  await readNearEnd();
+  await settleResize(950);
+  await editor.getByLabel("Preview reading.txt").click();
+  const preview = page.locator(".resource-preview-dialog");
+  await preview.waitFor();
+  await preview.evaluate((node) => {
+    const point = (clientY: number) =>
+      new Touch({ identifier: 1, target: node, clientX: 200, clientY });
+    node.dispatchEvent(new TouchEvent("touchstart", { touches: [point(300)], bubbles: true }));
+    node.dispatchEvent(new TouchEvent("touchmove", { touches: [point(180)], bubbles: true }));
+    node.dispatchEvent(new TouchEvent("touchend", { bubbles: true }));
+  });
+  await page.keyboard.press("Escape");
+  await preview.waitFor({ state: "hidden" });
+  await settleResize(750);
+  expect(await viewport.evaluate((node) => node.scrollTop)).toBe(-120);
 });
 
 test("returning from Design keeps the reading line through a reflow and a rewind", async () => {
@@ -791,10 +1008,19 @@ test("returning from Design keeps the reading line through a reflow and a rewind
   await openDesign(page);
   await other.page
     .locator('[aria-label="Rewind to this turn"]')
-    .nth(-3)
+    .nth(-4)
     .evaluate((node) => (node as HTMLElement).click());
   await other.page.getByRole("button", { name: "Rewind", exact: true }).click();
   await waitForResize(height);
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await back();
+  await checkLocation();
+
+  const afterRewind = await canvasHeight();
+  await openDesign(page);
+  await lane.ask(thread, `${tag} Another question`, 30_000);
+  await waitForResize(afterRewind);
+  await page.setViewportSize({ width: 1280, height: 900 });
   await back();
   await checkLocation();
 });

@@ -4,6 +4,7 @@ import type { Range, VirtualItem, Virtualizer } from "@tanstack/react-virtual";
 import { useEventCallback } from "../use-event-callback";
 import {
   absorbRowChange,
+  accountForHiddenGrowth,
   adjustFromBottom,
   absorbWhileScrolling,
   contentOffset,
@@ -362,10 +363,16 @@ export function useReadingAnchor({
   // the top on iOS, before we can compensate for the part that moved the reading line.
   useInsertionEffect(() => {
     if (!viewport) return;
-    // TanStack restores the top offset on reconnect. Its write already includes
-    // hidden growth, and holdRoom keeps a shrink out of the range until layout.
-    if (viewport.dataset.bottomOrigin && !virtual.scrollElement)
-      previousSize.current = Math.max(previousSize.current, totalSize);
+    // TanStack restores from the top. Include the same growth in the bottom
+    // coordinate so reconnecting at a new height preserves that restoration.
+    if (
+      viewport.dataset.bottomOrigin &&
+      !virtual.scrollElement &&
+      totalSize > previousSize.current
+    ) {
+      accountForHiddenGrowth(viewport, totalSize - previousSize.current);
+      previousSize.current = totalSize;
+    }
     const shrunk = committedSize.current - totalSize;
     committedSize.current = totalSize;
     if (shrunk > 0 && mode === "read") holdRoom(viewport, shrunk);

@@ -7,6 +7,8 @@ import type { Virtualizer } from "@tanstack/react-virtual";
  * The move becomes real scroll distance once the scroll stops.
  */
 const shifts = new WeakMap<object, number>();
+// A pending row shrink and a touch shift can share the same bottom margin.
+const heldRoom = new WeakMap<object, number>();
 
 /** Viewports that scrolled and haven't come to rest since. */
 const scrolling = new WeakSet<object>();
@@ -30,8 +32,14 @@ export function nativeOffset(viewport: ScrollMetrics, offset: number): number {
   return offset - (viewport.scrollHeight - viewport.clientHeight);
 }
 
+// On reconnect the virtualizer replaces the temporary margin with real scroll
+// distance. Both forms must give the same position to the resize observer.
+function bottomOffset(viewport: ScrollMetrics) {
+  return viewport.scrollTop + (shifts.get(viewport) ?? 0);
+}
+
 export function distanceFromEnd(viewport: ScrollMetrics): number {
-  if (viewport.dataset?.bottomOrigin) return Math.max(0, -viewport.scrollTop);
+  if (viewport.dataset?.bottomOrigin) return Math.max(0, -bottomOffset(viewport));
   return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
 }
 
@@ -43,8 +51,12 @@ function setShift(viewport: ShiftViewport, shift: number): void {
   shifts.set(viewport, shift);
   const canvas = canvasOf(viewport);
   if (!canvas) return;
-  if (viewport.dataset?.bottomOrigin) canvas.style.marginBottom = shift ? `${shift}px` : "";
-  else canvas.style.marginTop = shift ? `${-shift}px` : "";
+  if (viewport.dataset?.bottomOrigin) {
+    const margin = shift + (heldRoom.get(viewport) ?? 0);
+    canvas.style.marginBottom = margin ? `${margin}px` : "";
+    return;
+  }
+  canvas.style.marginTop = shift ? `${-shift}px` : "";
 }
 
 /** The scroll position in row coordinates, which `scrollTop` differs from during a scroll. */
@@ -70,6 +82,7 @@ export function settleShift(viewport: ShiftViewport): void {
   const target = viewport.dataset?.bottomOrigin || top > 0 ? top + shift : 0;
   setShift(viewport, 0);
   viewport.scrollTop = target;
+  rememberBottomOffset(viewport);
 }
 
 function nearTop(viewport: ShiftViewport, shift: number): boolean {
@@ -131,20 +144,107 @@ export function adjustFromBottom(
   correction: number | undefined,
   growth: number,
 ): number {
-  const by = correction === undefined ? 0 : correction - growth;
-  if (Math.abs(by) > 0.5) {
-    if (isMoving(viewport)) setShift(viewport, (shifts.get(viewport) ?? 0) + by);
-    else viewport.scrollTop += by;
+  let by = correction === undefined ? 0 : correction - growth;
+  const previous = bottomPositions.get(viewport);
+  if (previous && Math.abs(by) > 0.5) {
+    previous.endY -= by;
+    // A reply can make a resize-clamped line reachable before the next resize.
+    if (previous.resized && previous.offset === bottomOffset(viewport))
+      by = bottomTarget(previous) - previous.offset;
   }
-  // A bottom-origin offset includes the entire scroll range, even temporary space.
+  moveFromBottom(viewport, by);
+  // Only the row adjustment consumes the space retained through a shrink.
   releaseRoom(viewport);
   return contentOffset(viewport);
+}
+
+function moveFromBottom(viewport: ShiftViewport, by: number) {
+  if (Math.abs(by) <= 0.5) return;
+  const shift = shifts.get(viewport) ?? 0;
+  // After touch release the shift can still be waiting for its settlement frame.
+  if (isMoving(viewport) || shift) setShift(viewport, shift + by);
+  else viewport.scrollTop += by;
+  rememberBottomOffset(viewport);
+}
+
+type BottomViewport = ShiftViewport & { getBoundingClientRect(): Pick<DOMRect, "height"> };
+
+// A browser may clamp the native position at an intermediate height, before
+// reporting either scroll or resize. Keep the last observed position across both.
+const bottomPositions = new WeakMap<
+  ShiftViewport,
+  {
+    height: number;
+    offset: number;
+    resized: boolean;
+    // Keep the end's intended screen coordinate even when the viewport is
+    // temporarily too tall to put it there or the browser rounds a write.
+    endY: number;
+  }
+>();
+
+export function resetBottomPosition(viewport: BottomViewport) {
+  if (!viewport.dataset?.bottomOrigin) return;
+  const height = viewport.getBoundingClientRect().height;
+  const offset = bottomOffset(viewport);
+  bottomPositions.set(viewport, { height, offset, resized: false, endY: height - offset });
+}
+
+export function accountForHiddenGrowth(viewport: ShiftViewport, growth: number) {
+  const previous = bottomPositions.get(viewport);
+  if (previous) previous.endY += growth;
+}
+
+function bottomTarget(position: { height: number; endY: number }) {
+  return Math.min(0, position.height - position.endY);
+}
+
+function rememberBottomOffset(viewport: ShiftViewport) {
+  const previous = bottomPositions.get(viewport);
+  if (previous) previous.offset = bottomOffset(viewport);
+}
+
+export function syncBottomPosition(
+  viewport: BottomViewport,
+  virtual: Pick<Virtualizer<HTMLDivElement, HTMLDivElement>, "scrollOffset">,
+  reconnecting = false,
+): boolean {
+  const previous = bottomPositions.get(viewport);
+  if (!previous) {
+    resetBottomPosition(viewport);
+    return false;
+  }
+  const height = viewport.getBoundingClientRect().height;
+  const offset = bottomOffset(viewport);
+  // Reconnecting can round a fractional shift through integer scrollHeight,
+  // even if the viewport returned at exactly the same height.
+  if (height !== previous.height || (reconnecting && previous.resized)) {
+    previous.height = height;
+    moveFromBottom(viewport, bottomTarget(previous) - offset);
+    virtual.scrollOffset = contentOffset(viewport);
+    previous.resized = true;
+    previous.offset = bottomOffset(viewport);
+    return true;
+  }
+  if (previous.offset !== offset) {
+    // The first frame toward older messages may still be within the follow threshold.
+    if (offset > previous.offset) previous.resized = false;
+    previous.endY = height - offset;
+    previous.offset = offset;
+  }
+  return previous.resized;
+}
+
+export function atResizedEnd(viewport: ShiftViewport) {
+  return bottomPositions.get(viewport)?.resized === true && distanceFromEnd(viewport) === 0;
 }
 
 /** Adds room below the list until `releaseRoom`, so the browser doesn't clamp `scrollTop` meanwhile. */
 export function holdRoom(viewport: ShiftViewport, by: number): void {
   const canvas = canvasOf(viewport);
-  if (canvas) canvas.style.marginBottom = `${(parseFloat(canvas.style.marginBottom) || 0) + by}px`;
+  if (!canvas) return;
+  if (viewport.dataset?.bottomOrigin) heldRoom.set(viewport, (heldRoom.get(viewport) ?? 0) + by);
+  canvas.style.marginBottom = `${(parseFloat(canvas.style.marginBottom) || 0) + by}px`;
 }
 
 /**
@@ -165,6 +265,7 @@ export function absorbRowChange(
 }
 
 export function releaseRoom(viewport: ShiftViewport): void {
+  if (viewport.dataset?.bottomOrigin) heldRoom.delete(viewport);
   const canvas = canvasOf(viewport);
   if (!canvas) return;
   // The bottom margin also carries the shift until a bottom-origin flick settles.
@@ -238,7 +339,11 @@ export function observeShiftedOffset(
     frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
         scrolling.delete(viewport);
-        if (!touched.has(viewport)) settleShift(viewport);
+        if (touched.has(viewport)) return;
+        // The height can already have changed before ResizeObserver runs this frame.
+        if (viewport.dataset?.bottomOrigin && shifts.get(viewport))
+          syncBottomPosition(viewport, instance);
+        settleShift(viewport);
       });
     });
   };
