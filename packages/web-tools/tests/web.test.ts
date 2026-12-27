@@ -5,7 +5,11 @@ import { Result } from "better-result";
 
 import { fetchPublicUrl, resolvePublicAddress } from "@stanley2058/lilac-utils/public-resource";
 import { Web, type WebDependencies } from "../src/web";
-import { createDefaultWebSearchProviders, type WebSearchProvider } from "../src/web-search";
+import {
+  createDefaultWebSearchProviders,
+  FirecrawlWebSearchProvider,
+  type WebSearchProvider,
+} from "../src/web-search";
 import { FirecrawlPermitPool } from "../src/web-search/firecrawl-permit-pool";
 import {
   createBrowserPageAcquisition,
@@ -821,6 +825,107 @@ describe("web provider extraction", () => {
       error: { kind: "denied", message: "401 unauthorized" },
     });
     expect(calls).toEqual(["tavily"]);
+  });
+});
+
+describe("Firecrawl HTTP failure fallback", () => {
+  const serverFailures: Array<[string, () => Response]> = [
+    ["a non-JSON body", () => new Response("<html>upstream down</html>", { status: 502 })],
+    ["an unexpected JSON body", () => Response.json("upstream down", { status: 502 })],
+    ["a Firecrawl error body", () => Response.json({ success: false }, { status: 501 })],
+  ];
+
+  it.each(serverFailures)("retries search, then falls back, on %s", async (_name, respond) => {
+    let firecrawlRequests = 0;
+    const server = startServer(() => {
+      firecrawlRequests += 1;
+      return respond();
+    });
+    const results = [
+      { url: "https://example.com", title: "Fallback", content: "Fallback result", score: null },
+    ];
+    const tool = createTool({
+      providers: [
+        new FirecrawlWebSearchProvider({
+          apiKey: "firecrawl-test-key",
+          apiBaseUrl: server.url.origin,
+        }),
+        configuredProvider("exa", async () => results),
+      ],
+    });
+
+    await expect(toolValue(tool.call("search", { query: "fallback" }))).resolves.toEqual(results);
+    expect(firecrawlRequests).toBe(2);
+  });
+
+  function createFirecrawlExtractTool(respond: () => Response) {
+    const server = startServer(respond);
+    const extractor = createProviderPageExtractor({
+      getEnvironment: () => ({
+        ...emptyEnvironment,
+        firecrawl: { apiKey: "firecrawl-test-key", apiBaseUrl: server.url.origin },
+      }),
+      firecrawlPermits: new FirecrawlPermitPool("fetch"),
+    });
+    const calls: string[] = [];
+    const tool = createTool({
+      providers: [configuredProvider("firecrawl"), configuredProvider("exa")],
+      extract: async (providerId, input, opts) => {
+        calls.push(providerId);
+        if (providerId === "firecrawl") return extractor.extract(providerId, input, opts);
+        return { isError: false, content: content("Fallback page") };
+      },
+    });
+    return { tool, calls };
+  }
+
+  it.each(serverFailures)("falls back from extraction on %s", async (_name, respond) => {
+    const { tool, calls } = createFirecrawlExtractTool(respond);
+
+    await expect(
+      toolValue(tool.call("fetch", { url: "https://example.com", mode: "provider-only" })),
+    ).resolves.toMatchObject({ isError: false, content: "Fallback page" });
+    expect(calls).toEqual(["firecrawl", "exa"]);
+  });
+
+  it("does not fall back from extraction when Firecrawl denies the request", async () => {
+    const { tool, calls } = createFirecrawlExtractTool(() =>
+      Response.json({ success: false }, { status: 403 }),
+    );
+
+    await expect(
+      tool.call("fetch", { url: "https://example.com", mode: "provider-only" }),
+    ).resolves.toMatchObject({ status: "error", error: { kind: "denied", code: "web_denied" } });
+    expect(calls).toEqual(["firecrawl"]);
+  });
+
+  it("stops extraction and browser fallback when the caller cancels during a 502", async () => {
+    const caller = new AbortController();
+    const calls: string[] = [];
+    const tool = createTool({
+      providers: [configuredProvider("firecrawl"), configuredProvider("exa")],
+      extract: async (providerId) => {
+        calls.push(providerId);
+        caller.abort();
+        return { isError: true, error: "Firecrawl scrape failed (502).", status: 502 };
+      },
+      browser: async () => {
+        calls.push("browser");
+        return { isError: false, content: content("Browser page") };
+      },
+    });
+
+    await expect(
+      tool.call(
+        "fetch",
+        { url: "https://example.com", mode: "extract" },
+        { signal: caller.signal },
+      ),
+    ).resolves.toMatchObject({
+      status: "error",
+      error: { kind: "cancelled", code: "web_cancelled" },
+    });
+    expect(calls).toEqual(["firecrawl"]);
   });
 });
 

@@ -58,6 +58,7 @@ export class FirecrawlSearchResponseInvalid extends TaggedError("FirecrawlSearch
 
 class FirecrawlSearchFailure extends TaggedError("FirecrawlSearchFailure")<{
   readonly message: string;
+  readonly status?: number;
 }> {}
 
 export function decodeFirecrawlSearchResponse(
@@ -74,7 +75,7 @@ function adaptFirecrawlSearchResultToProviderHost<TValue>(
   result: ResultType<TValue, FirecrawlSearchFailure>,
 ): TValue {
   if (result.isErr()) {
-    throw new Error(result.error.message);
+    throw Object.assign(new Error(result.error.message), { status: result.error.status });
   }
   return result.value;
 }
@@ -96,6 +97,7 @@ async function captureFirecrawlResponseJson(
     catch: () =>
       new FirecrawlSearchFailure({
         message: `Firecrawl search failed (${response.status}): invalid JSON response.`,
+        status: response.status,
       }),
   });
 }
@@ -108,6 +110,7 @@ function decodeFirecrawlSearchOutcome(
     return Result.err(
       new FirecrawlSearchFailure({
         message: `Firecrawl search failed (${response.status}): ${response.statusText || "request failed"}`,
+        status: response.status,
       }),
     );
   }
@@ -309,6 +312,7 @@ export class FirecrawlWebSearchProvider implements WebSearchProvider {
           () =>
             new FirecrawlSearchFailure({
               message: `Firecrawl search failed (${response.status}): invalid response contract.`,
+              status: response.status,
             }),
         )
         .andThen((value) => decodeFirecrawlSearchOutcome(response, value)),
