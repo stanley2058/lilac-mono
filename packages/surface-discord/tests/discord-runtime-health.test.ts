@@ -29,11 +29,11 @@ describe("Discord runtime health", () => {
     expect(contribution.checks.map((check) => [check.name, check.ok, check.impact])).toEqual([
       ["discord.ready", true, "ready"],
       ["discord.connection", true, "live"],
-      ["discord.gateway", true, "live"],
+      ["discord.gateway", true, "ready"],
     ]);
   });
 
-  it("preserves disconnect grace and stale gateway policy", async () => {
+  it("fails liveness for a terminal disconnect but only readiness for a stale gateway", async () => {
     const disconnected = await createDiscordRuntimeHealthPort(
       provider({
         connectionState: "disconnected",
@@ -53,7 +53,7 @@ describe("Discord runtime health", () => {
         impact: "live",
         details: { disconnectedForMs: 60_001, thresholdMs: 60_000 },
       },
-      { name: "discord.gateway", ok: true, impact: "live" },
+      { name: "discord.gateway", ok: true, impact: "ready" },
     ]);
 
     const stale = await createDiscordRuntimeHealthPort(
@@ -72,13 +72,32 @@ describe("Discord runtime health", () => {
     expect(stale.checks[2]).toMatchObject({
       name: "discord.gateway",
       ok: false,
-      impact: "live",
+      impact: "ready",
       details: {
         eventStaleForMs: 60_001,
         pingStaleForMs: 60_001,
         thresholdMs: 60_000,
       },
     });
+  });
+
+  it("keeps Core live while discord.js reconnects", async () => {
+    const reconnecting = await createDiscordRuntimeHealthPort(
+      provider({
+        connectionState: "connecting",
+        isReady: false,
+        lastGatewayEventAt: 1,
+        lastGatewayPingAt: 1,
+        gatewayPingMs: 10,
+      }),
+    ).getContribution({
+      now: 600_000,
+      runtimeFullyStarted: true,
+      includeMemoryDiagnostics: false,
+    });
+
+    const failed = reconnecting.checks.filter((check) => !check.ok);
+    expect(failed.map((check) => [check.name, check.impact])).toEqual([["discord.ready", "ready"]]);
   });
 
   it("returns the adapter snapshot and optional cache diagnostics unchanged", async () => {

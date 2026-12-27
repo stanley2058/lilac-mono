@@ -60,7 +60,8 @@ export function createDiscordRuntimeHealthPort(
           {
             name: "discord.gateway",
             ok: !runtimeFullyStarted || !discord.isReady || gatewayEventFresh || gatewayPingFresh,
-            impact: "live",
+            // discord.js reconnects by itself, so a network outage must not restart Core.
+            impact: "ready",
             reason:
               !runtimeFullyStarted || !discord.isReady || gatewayEventFresh || gatewayPingFresh
                 ? undefined

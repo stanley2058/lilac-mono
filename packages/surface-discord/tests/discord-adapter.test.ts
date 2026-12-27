@@ -6,6 +6,7 @@ import {
   Client,
   Collection,
   DMChannel,
+  HTTPError,
   type GuildMember,
   MessageType,
   type Message,
@@ -2094,6 +2095,125 @@ describe("DiscordAdapter failure reasons", () => {
       delete process.env.LILAC_TEST_DISCORD_TOKEN;
       await adapter.disconnect();
     }
+  });
+
+  async function withLoginConfig(run: (config: CoreConfig) => Promise<void>): Promise<void> {
+    const config = testConfigWithStatusMessage();
+    config.surface.discord.dbPath = ":memory:";
+    config.surface.discord.tokenEnv = "LILAC_TEST_DISCORD_TOKEN";
+    process.env.LILAC_TEST_DISCORD_TOKEN = "token";
+    try {
+      await run(config);
+    } finally {
+      delete process.env.LILAC_TEST_DISCORD_TOKEN;
+    }
+  }
+
+  it.each([
+    ["DNS failure", Object.assign(new Error("getaddrinfo EAI_AGAIN"), { code: "EAI_AGAIN" })],
+    [
+      "Discord server error",
+      new HTTPError(503, "Service Unavailable", "GET", "https://discord.com/api", {}),
+    ],
+  ])("retries the login with a new client after a %s", async (_name, failure) => {
+    await withLoginConfig(async (config) => {
+      const clients: Client[] = [];
+      const login = spyOn(Client.prototype, "login").mockImplementation(async function (
+        this: Client,
+      ) {
+        clients.push(this);
+        if (clients.length === 1) throw failure;
+        return "token";
+      });
+      const adapter = createTestDiscordAdapter({ config });
+      try {
+        await adapter.connect();
+        expect(clients).toHaveLength(2);
+        expect(clients[1]).not.toBe(clients[0]);
+        expect((adapter as unknown as { client: Client | null }).client).toBe(clients[1]!);
+      } finally {
+        login.mockRestore();
+        await adapter.disconnect();
+      }
+    });
+  });
+
+  it("stops retrying the login when the adapter disconnects", async () => {
+    await withLoginConfig(async (config) => {
+      const login = spyOn(Client.prototype, "login").mockRejectedValue(
+        Object.assign(new Error("getaddrinfo EAI_AGAIN"), { code: "EAI_AGAIN" }),
+      );
+      const adapter = createTestDiscordAdapter({ config });
+      const { logger } = adapter as unknown as { logger: Logger };
+      const retrying = Promise.withResolvers<void>();
+      spyOn(logger, "warn").mockImplementation(() => retrying.resolve());
+      try {
+        const connected = adapter.connect();
+        const rejected = expect(connected).rejects.toThrow();
+        await retrying.promise;
+        await adapter.disconnect();
+        await rejected;
+        expect(login).toHaveBeenCalledTimes(1);
+      } finally {
+        login.mockRestore();
+      }
+    });
+  });
+
+  it("does not adopt a login that succeeds after the adapter disconnects", async () => {
+    await withLoginConfig(async (config) => {
+      const started = Promise.withResolvers<void>();
+      const pending = Promise.withResolvers<string>();
+      const login = spyOn(Client.prototype, "login").mockImplementation(() => {
+        started.resolve();
+        return pending.promise;
+      });
+      const destroy = spyOn(Client.prototype, "destroy");
+      const adapter = createTestDiscordAdapter({ config });
+      try {
+        const rejected = expect(adapter.connect()).rejects.toThrow("Discord adapter disconnected");
+        await started.promise;
+        await adapter.disconnect();
+        pending.resolve("token");
+        await rejected;
+        expect((adapter as unknown as { client: Client | null }).client).toBeNull();
+        expect(destroy).toHaveBeenCalledTimes(1);
+      } finally {
+        login.mockRestore();
+        destroy.mockRestore();
+      }
+    });
+  });
+
+  it("reports a lost gateway as not ready until discord.js reconnects", async () => {
+    await withLoginConfig(async (config) => {
+      const clients: Client[] = [];
+      const login = spyOn(Client.prototype, "login").mockImplementation(async function (
+        this: Client,
+      ) {
+        clients.push(this);
+        return "token";
+      });
+      const adapter = createTestDiscordAdapter({ config });
+      try {
+        await adapter.connect();
+        const client = clients[0]!;
+        client.emit("shardReady", 0, undefined);
+        client.emit("shardReconnecting", 0);
+        expect(adapter.getHealthSnapshot()).toMatchObject({
+          connectionState: "connecting",
+          isReady: false,
+        });
+        client.emit("shardResume", 0, 0);
+        expect(adapter.getHealthSnapshot()).toMatchObject({
+          connectionState: "ready",
+          isReady: true,
+        });
+      } finally {
+        login.mockRestore();
+        await adapter.disconnect();
+      }
+    });
   });
 
   it("logs each different core-config error once", async () => {

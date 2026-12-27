@@ -15,6 +15,7 @@ import {
   type GuildMember,
   type ChatInputCommandInteraction,
   GatewayIntentBits,
+  HTTPError,
   MessageFlags,
   type MessageContextMenuCommandInteraction,
   type ModalMessageModalSubmitInteraction,
@@ -31,6 +32,11 @@ import {
 } from "discord.js";
 import { z } from "zod";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
+import {
+  createRetryBackoffBudget,
+  type RetryBackoffAborted,
+  type RetryBackoffDelayFailed,
+} from "@stanley2058/lilac-agent";
 import type { CoreConfig, CustomCommandArgDef } from "@stanley2058/lilac-utils";
 import {
   CUSTOM_COMMAND_PROMPT_ARG_KEY,
@@ -44,6 +50,7 @@ import {
   resolveDiscordDbPath,
   resolveDiscordTokenResult,
 } from "@stanley2058/lilac-utils";
+import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 import { isNetworkFailure } from "@stanley2058/lilac-utils/oauth-refresh";
 import type {
   ContentOpts,
@@ -94,6 +101,7 @@ import { splitByDiscordWindowOldestToNewest } from "@stanley2058/lilac-discord-s
 import { DiscordOutputStream, sendDiscordStyledMessage } from "./output/discord-output-stream";
 import { DiscordTableImageRenderer } from "./output/discord-table-image-renderer";
 import { parseCancelCustomId } from "./discord-cancel";
+import { DiscordGatewayStrategy } from "./discord-gateway-strategy";
 import { compareSnowflakes } from "./discord-message-position";
 import {
   callOr,
@@ -186,6 +194,20 @@ function isDiscordConnectionFailure(error: Error): boolean {
   return error.name === "AbortError" || isNetworkFailure(error);
 }
 
+class DiscordLoginFailed extends TaggedError("DiscordLoginFailed")<{
+  readonly message: string;
+  readonly transient: boolean;
+}> {}
+
+function discordLoginFailure({ cause }: CapturedError): DiscordLoginFailed {
+  rethrowPanic(cause);
+  return new DiscordLoginFailed({
+    message: discordExternalCallFailure("client.login", cause).message,
+    // discord.js raises HTTPError only for a 5xx response.
+    transient: isDiscordConnectionFailure(cause) || cause instanceof HTTPError,
+  });
+}
+
 export function classifyDiscordSurfaceError(
   operation: SurfaceOperation,
   error: unknown,
@@ -234,6 +256,13 @@ export function classifyDiscordSurfaceError(
   }
   return null;
 }
+
+const DISCORD_LOGIN_RETRY = {
+  enabled: true,
+  maxRetries: Number.POSITIVE_INFINITY,
+  baseDelayMs: 1_000,
+  maxDelayMs: 60_000,
+};
 
 const DISCORD_EMBED_DESCRIPTION_MAX_CHARS = 4096;
 
@@ -293,7 +322,7 @@ import type { MarkdownTableRenderOptions } from "./output/markdown-table-rendere
 import type { DiscordMarkdownMathRenderOptions } from "./output/discord-markdown-math-renderer";
 import { type CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
-import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { captureError, type CapturedError } from "@stanley2058/lilac-utils/error-capture";
 import { getSessionMode, resolveSessionConfigId } from "./discord-request-router/common";
 import {
   DISCORD_RELAY_MAX_MESSAGE_CHARS,
@@ -695,6 +724,8 @@ export class DiscordAdapter
 {
   private readonly tableImageRenderer = new DiscordTableImageRenderer();
   private client: Client | null = null;
+  private connectAbort: AbortController | null = null;
+  private gatewayLost = false;
   private store: DiscordSurfaceStore | null = null;
   private cfg: CoreConfig | null = null;
   private entityMapper: EntityMapper | null = null;
@@ -754,6 +785,69 @@ export class DiscordAdapter
 
     const token = adaptToolResultToHost(resolveDiscordTokenResult(cfg));
 
+    adaptToolResultToHost(await this.loginWithRetry(cfg, token));
+
+    this.logger.debug("login ok");
+
+    await this.tableImageRenderer.setEnabled(
+      resolveMarkdownTableRenderOptions(cfg)?.style === "image",
+    );
+  }
+
+  private async loginWithRetry(
+    cfg: CoreConfig,
+    token: string,
+  ): Promise<ResultType<void, DiscordLoginFailed | RetryBackoffAborted | RetryBackoffDelayFailed>> {
+    const retry = createRetryBackoffBudget(DISCORD_LOGIN_RETRY);
+    const abort = new AbortController();
+    this.connectAbort = abort;
+
+    while (true) {
+      const attempted = await this.attemptLogin(cfg, token, abort.signal);
+      const login = attempted.tryRecover((failure): ResultType<"retry", DiscordLoginFailed> => {
+        if (!failure.transient) return Result.err(failure);
+        this.logger.warn("Discord login failed; retrying", {
+          attempt: retry.attempts + 1,
+          ...formatTaggedErrorForLog(failure),
+        });
+        return Result.ok("retry");
+      });
+      if (login.isErr()) return Result.err(login.error);
+      if (login.value === "connected") return Result.ok(undefined);
+
+      const waited = await retry.next(abort.signal);
+      if (waited.isErr()) return Result.err(waited.error);
+    }
+  }
+
+  /** discord.js destroys a client whose login fails, so each attempt needs a new one. */
+  private async attemptLogin(
+    cfg: CoreConfig,
+    token: string,
+    signal: AbortSignal,
+  ): Promise<ResultType<"connected", DiscordLoginFailed>> {
+    const client = this.createGatewayClient(cfg, signal);
+    const aborted = Promise.withResolvers<never>();
+    const onAbort = () => aborted.reject(signal.reason);
+    signal.addEventListener("abort", onAbort);
+    const login = await Result.tryPromise({
+      try: () => Promise.race([client.login(token), aborted.promise]),
+      catch: captureError,
+    });
+    signal.removeEventListener("abort", onAbort);
+    if (signal.aborted) {
+      void callOr(() => client.destroy(), undefined);
+      return Result.err(discordLoginFailure(captureError(signal.reason)));
+    }
+    return login
+      .map(() => {
+        this.client = client;
+        return "connected" as const;
+      })
+      .mapError(discordLoginFailure);
+  }
+
+  private createGatewayClient(cfg: CoreConfig, signal: AbortSignal): Client {
     const intents = [
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildMessages,
@@ -765,7 +859,7 @@ export class DiscordAdapter
       intents.push(GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildPresences);
     }
 
-    const client = new Client({
+    const client: Client = new Client({
       intents,
       partials: [
         Partials.User,
@@ -781,6 +875,7 @@ export class DiscordAdapter
       failIfNotExists: false,
       // discord.js also discovers the gateway URL through this REST origin.
       ...(env.discord.apiBaseUrl ? { rest: { api: env.discord.apiBaseUrl } } : {}),
+      ws: { buildStrategy: (manager) => new DiscordGatewayStrategy(manager, client, signal) },
     });
 
     client.on("clientReady", () => {
@@ -856,6 +951,7 @@ export class DiscordAdapter
 
     client.on("shardReady", () => {
       this.noteGatewayEvent("shardReady");
+      this.noteGatewayRestored();
       this.healthState = {
         ...this.healthState,
         connectionState: "ready",
@@ -867,6 +963,7 @@ export class DiscordAdapter
 
     client.on("shardResume", () => {
       this.noteGatewayEvent("shardResume");
+      this.noteGatewayRestored();
       this.healthState = {
         ...this.healthState,
         connectionState: "ready",
@@ -874,6 +971,18 @@ export class DiscordAdapter
         lastResumeAt: Date.now(),
       };
       this.refreshGatewayPing(client);
+    });
+
+    client.on("shardReconnecting", () => {
+      // discord.js repeats this event for every attempt until the gateway is back.
+      if (this.gatewayLost || this.connectAbort?.signal.aborted) return;
+      this.gatewayLost = true;
+      this.logger.warn("Discord gateway connection lost; reconnecting");
+      this.healthState = {
+        ...this.healthState,
+        connectionState: "connecting",
+        isReady: false,
+      };
     });
 
     client.on("shardDisconnect", (event) => {
@@ -965,18 +1074,12 @@ export class DiscordAdapter
       );
     });
 
-    adaptToolResultToHost(await captureExternalCall("client.login", () => client.login(token)));
-
-    this.logger.debug("login ok");
-
-    this.client = client;
-    await this.tableImageRenderer.setEnabled(
-      resolveMarkdownTableRenderOptions(cfg)?.style === "image",
-    );
+    return client;
   }
 
   async disconnect(): Promise<void> {
     this.logger.info("disconnecting");
+    this.connectAbort?.abort(new Error("Discord adapter disconnected"));
     this.presence.stop();
 
     if (this.presenceTimer) {
@@ -2423,6 +2526,12 @@ export class DiscordAdapter
     if (read.isErr()) return Result.err(read.error);
 
     return Result.ok(store.getMessageRelation(msgRef.channelId, msgRef.messageId));
+  }
+
+  private noteGatewayRestored() {
+    if (!this.gatewayLost) return;
+    this.gatewayLost = false;
+    this.logger.info("Discord gateway reconnected");
   }
 
   private noteGatewayEvent(_event: string) {
