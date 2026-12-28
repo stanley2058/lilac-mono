@@ -856,6 +856,8 @@ export type TranscriptStore = {
     requestId: string;
     created: readonly MsgRef[];
     last: MsgRef;
+    /** Cursor of the final answer before the run that posted the messages. Absent for the first run. */
+    outputStart?: string;
   }): void;
 
   getTranscriptBySurfaceMessage(input: {
@@ -973,7 +975,7 @@ export type TranscriptStore = {
     attemptIndex: number;
   }): ResultType<boolean, CoreClaudeAttemptMutationError>;
 
-  listSurfaceMessagesForRequest?(input: { requestId: string }): MsgRef[];
+  listSurfaceMessagesForRequest?(input: { requestId: string; firstRunOnly?: boolean }): MsgRef[];
 
   listRecentAgentWrites?(input?: {
     limit?: number;
@@ -3315,6 +3317,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     requestId: string;
     created: readonly MsgRef[];
     last: MsgRef;
+    outputStart?: string;
   }): void {
     const now = Date.now();
     const all = [...input.created];
@@ -3333,11 +3336,18 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       this.db.run(
         `
         INSERT INTO surface_message_to_request (
-          platform, channel_id, message_id, request_id, created_ts
-        ) VALUES (?, ?, ?, ?, ?)
+          platform, channel_id, message_id, request_id, created_ts, output_start
+        ) VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(platform, channel_id, message_id) DO NOTHING;
         `,
-        [ref.platform, ref.channelId, ref.messageId, input.requestId, now],
+        [
+          ref.platform,
+          ref.channelId,
+          ref.messageId,
+          input.requestId,
+          now,
+          input.outputStart ?? null,
+        ],
       );
     }
   }
@@ -4149,17 +4159,17 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     );
   }
 
-  listSurfaceMessagesForRequest(input: { requestId: string }): MsgRef[] {
+  listSurfaceMessagesForRequest(input: { requestId: string; firstRunOnly?: boolean }): MsgRef[] {
     const rows = this.db
-      .query<PersistedSurfaceMessageLinkRow, [string]>(
+      .query<PersistedSurfaceMessageLinkRow, [string, number]>(
         `
         SELECT request_id, platform, channel_id, message_id
         FROM surface_message_to_request
-        WHERE request_id = ? AND deleted_ts IS NULL
+        WHERE request_id = ? AND deleted_ts IS NULL AND (? = 0 OR output_start IS NULL)
         ORDER BY created_ts ASC, rowid ASC
         `,
       )
-      .all(input.requestId);
+      .all(input.requestId, input.firstRunOnly ? 1 : 0);
 
     const refs: MsgRef[] = [];
     for (const row of rows) {

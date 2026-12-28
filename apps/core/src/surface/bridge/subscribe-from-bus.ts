@@ -1041,7 +1041,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const listSurfaceMessages = params.transcriptStore?.listSurfaceMessagesForRequest;
       if (!listSurfaceMessages || !params.transcriptStore) return [];
       const listed = Result.try({
-        try: () => listSurfaceMessages.call(params.transcriptStore, { requestId }),
+        try: () =>
+          listSurfaceMessages.call(params.transcriptStore, {
+            requestId,
+            firstRunOnly: true,
+          }),
         catch: captureError,
       });
       if (listed.isErr()) {
@@ -1066,7 +1070,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       }
       return refs;
     };
-    // The links do not tell which run posted a message, and a later run must not edit an earlier answer.
+    // Only the first run takes its messages over. A late reply event of it must not edit a later answer.
     let recoveredOutputRefs = input.outputStart ? [] : resolveRecoveredOutputRefs();
     const recoveredOutputRef = recoveredOutputRefs.at(-1);
 
@@ -1145,6 +1149,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
               requestId,
               created: [...endedLaneOutputRefs, msgRef],
               last: msgRef,
+              outputStart: input.outputStart,
             }),
           catch: captureError,
         });
@@ -1452,7 +1457,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       await runBusToAdapterBestEffort({
         operation: "link-transcript",
         effect: async () => {
-          transcriptStore.linkSurfaceMessagesToRequest({ requestId, created, last });
+          transcriptStore.linkSurfaceMessagesToRequest({
+            requestId,
+            created,
+            last,
+            outputStart: input.outputStart,
+          });
         },
         logger,
         logLevel: "error",

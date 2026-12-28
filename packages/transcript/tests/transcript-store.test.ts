@@ -1646,6 +1646,31 @@ describe("SqliteTranscriptStore", () => {
     ]);
   });
 
+  it("tells the messages of the first run from later ones, also in a file from before the column", async () => {
+    await using temp = await temporaryTranscripts();
+    const created = temp.openStore();
+    linkDiscordOutputs(created, "request", "chan", "older-build");
+    created.close();
+    temp.runRaw("ALTER TABLE surface_message_to_request DROP COLUMN output_start");
+
+    const store = temp.openStore();
+    const later = discordRef("chan", "later-run");
+    store.linkSurfaceMessagesToRequest({
+      requestId: "request",
+      created: [later],
+      last: later,
+      outputStart: "100-0",
+    });
+    linkDiscordOutputs(store, "request", "chan", "first-run");
+    const ids = (firstRunOnly?: boolean) =>
+      store
+        .listSurfaceMessagesForRequest({ requestId: "request", firstRunOnly })
+        .map((ref) => ref.messageId);
+
+    expect(ids()).toEqual(["older-build", "later-run", "first-run"]);
+    expect(ids(true)).toEqual(["older-build", "first-run"]);
+  });
+
   it("keeps the first admitted surface projection and its owned blob immutable", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();

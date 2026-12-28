@@ -45,6 +45,7 @@ import {
   outReqTopic,
   type LilacDataForType,
   type LilacEventType,
+  type RawBus,
 } from "@stanley2058/lilac-event-bus";
 import {
   clearGithubAck,
@@ -336,23 +337,28 @@ async function startRelay(
 ) {
   const raw = createInMemoryRawBus(onDelivery, undefined, failStartForTopic);
   const requestEventDeliveries: Array<() => Promise<unknown>> = [];
+  let handleRequestEvent: Parameters<RawBus["subscribe"]>[2] | undefined;
   const bus = createLilacBus({
     ...raw,
-    subscribe: (topic, opts, handler) =>
-      raw.subscribe(topic, opts, (message, context) => {
-        const deliver = () => handler(message, context);
-        if (topic === "evt.request") requestEventDeliveries.push(deliver);
-        return deliver();
-      }),
+    subscribe: (topic, opts, handler) => {
+      if (topic !== "evt.request") return raw.subscribe(topic, opts, handler);
+      handleRequestEvent = handler;
+      return raw.subscribe(topic, opts, (message, context) => {
+        requestEventDeliveries.push(() => handleRequestEvent!(message, context));
+        return handler(message, context);
+      });
+    },
   });
-  const bridge = await bridgeBusToAdapter({
-    adapter,
-    bus,
-    platform,
-    subscriptionId: "relay-test",
-    idleTimeoutMs: 10_000,
-    ...options,
-  });
+  const startBridge = (bridgeAdapter: FakeAdapter) =>
+    bridgeBusToAdapter({
+      adapter: bridgeAdapter,
+      bus,
+      platform,
+      subscriptionId: "relay-test",
+      idleTimeoutMs: 10_000,
+      ...options,
+    });
+  const bridge = await startBridge(adapter);
   const headers = { request_id: requestId, session_id: sessionId, request_client: platform };
   const publishOutput = <TType extends LilacEventType>(
     type: TType,
@@ -364,6 +370,8 @@ async function startRelay(
     bridge,
     publishOutput,
     publishReply: () => bus.publish(lilacEventTypes.EvtRequestReply, {}, { headers }),
+    /** Starts the bridge of a restarted Core, which gets the events that are delivered from now on. */
+    startBridge,
     /** Delivers a recorded evt.request event again, as after a lost acknowledgement. */
     redeliverRequestEvent: (index: number) => requestEventDeliveries[index]!(),
     publishReanchor: () =>
@@ -1026,6 +1034,29 @@ describe("bridgeBusToAdapter", () => {
       expect(adapter.starts).toHaveLength(2);
       expect(finishedAnswers(adapter)).toEqual(["Answer one.", "Answer two."]);
       await bridge.stop();
+    });
+
+    it("keeps the later answer when a restarted Core gets the first reply event again", async () => {
+      using transcriptStore = new TemporaryTranscriptStore();
+      const { adapter, bridge, publishReply, publishFinal, redeliverRequestEvent, startBridge } =
+        await startRelay("discord:chan:restart_redelivered_reply", { transcriptStore });
+      for (const messageId of ["m_answer_one", "m_answer_two"]) {
+        await publishReply();
+        const last: MsgRef = { platform: "discord", channelId: "chan", messageId };
+        adapter.stream!.finishResult = { created: [last], last };
+        await publishFinal(messageId);
+      }
+      await bridge.stop();
+
+      const restarted = new FakeAdapter();
+      const restartedBridge = await startBridge(restarted);
+      await redeliverRequestEvent(0);
+
+      expect(restarted.starts.map(({ opts }) => opts?.resumeAt?.messageId)).toEqual([
+        "m_answer_one",
+      ]);
+      expect(finishedAnswers(restarted)).toEqual(["m_answer_one"]);
+      await restartedBridge.stop();
     });
 
     it("recovers a later run without editing or repeating the earlier answer", async () => {

@@ -43,7 +43,7 @@ reject newer checkpoints, events, and records even when the schema version match
 | Store | Current version | Older builds |
 | --- | --- | --- |
 | Workflow database | 29 | Reject it |
-| `agent-transcripts.db` | 15 | Reject it |
+| `agent-transcripts.db` | 15 | Reject it, unless they support schema 15 |
 | `native-surface.db` | 8 | Reject it |
 | Agent-run journal in `request-delivery.db` | 2 | Recreate the journal and restart active runs from their accepted messages |
 | Computer-use gateway SQLite | 1 | Have no gateway store |
@@ -208,6 +208,14 @@ it, and keeps that record for 7 days in `workflow_adapter_event_suppressions`. T
 Empty run and operation IDs mean that the router got the message. An older Core reads each record as "a
 workflow took it", so after a rollback it ignores such a message if the bus delivers it again. To avoid that,
 restore the databases from before the upgrade.
+
+### Which run posted a message
+
+`surface_message_to_request` in `agent-transcripts.db` has a new column, `output_start`. It tells which run of a
+request posted a message, so that a reply event that arrives late cannot replace the answer of a later run. Core
+adds the column at startup. The schema version stays 15, so older builds that support schema 15 can still open the
+file. Links that an older build writes have no value there, so Core treats their messages as those of the first
+run, as before.
 
 ### Tool server, login and review hardening
 
