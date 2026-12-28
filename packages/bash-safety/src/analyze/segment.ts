@@ -291,6 +291,7 @@ export function analyzeSegment(
   const filesystemResult = analyzeDestructiveFilesystemCommand(
     stripped.slice(commandIndex),
     commandEffectiveCwd,
+    options.onOtherHost,
   );
   if (filesystemResult) return filesystemResult;
 
@@ -385,6 +386,7 @@ export function analyzeSegment(
             originalCwd,
             paranoid: options.paranoidRm,
             allowTmpdirVar,
+            remoteHome: options.remoteHome,
           },
         )
       : null;
@@ -397,7 +399,9 @@ export function analyzeSegment(
   if (isFind) {
     const findResult = analyzeFind(stripped, {
       cwd: commandEffectiveCwd ?? (commandEffectiveCwd === null ? null : options.cwd),
+      originalCwd: options.cwd,
       allowTmpdirVar,
+      remoteHome: options.remoteHome,
       analyzeCommand: (command, cwdUnknown) =>
         analyzeSegment(
           command.map((token) => token.replaceAll("{}", DYNAMIC_EXPANSION_MARKER)),

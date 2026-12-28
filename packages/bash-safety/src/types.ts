@@ -33,6 +33,10 @@ export function bashSafetyViolation(
 
 export interface AnalyzeOptions {
   cwd?: string;
+  /** The command runs on a host whose files this process cannot read. */
+  onOtherHost?: boolean;
+  /** The home directory on the other host. The default is the one of this process. */
+  remoteHome?: string;
   /** Absolute paths. */
   protectedPaths?: readonly string[];
   /** Block non-temp rm -rf even within cwd */

@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { normalize, resolve } from "node:path";
+import { basename, dirname, normalize, resolve } from "node:path";
 
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
@@ -23,6 +23,7 @@ export interface AnalyzeRmOptions {
   paranoid?: boolean;
   allowTmpdirVar?: boolean;
   tmpdirOverridden?: boolean;
+  remoteHome?: string;
 }
 
 interface RmContext {
@@ -30,6 +31,7 @@ interface RmContext {
   readonly resolvedCwd: string | null;
   readonly paranoid: boolean;
   readonly trustTmpdirVar: boolean;
+  readonly remoteHome: string | undefined;
 }
 
 class RmPathResolutionFailed extends TaggedError("RmPathResolutionFailed")<{
@@ -73,12 +75,14 @@ export function analyzeRm(
     paranoid = false,
     allowTmpdirVar = true,
     tmpdirOverridden = false,
+    remoteHome,
   } = options;
   const ctx: RmContext = {
     anchoredCwd: originalCwd ?? cwd ?? null,
     resolvedCwd: cwd ?? null,
     paranoid,
     trustTmpdirVar: allowTmpdirVar && !tmpdirOverridden,
+    remoteHome,
   };
 
   for (const target of extractPositionals(tokens)) {
@@ -90,9 +94,12 @@ export function analyzeRm(
 
 function analyzeRmTarget(
   target: string,
-  { anchoredCwd, resolvedCwd, paranoid, trustTmpdirVar }: RmContext,
+  { anchoredCwd, resolvedCwd, paranoid, trustTmpdirVar, remoteHome }: RmContext,
 ): BashSafetyViolation | null {
   if (ROOT_OR_HOME_TARGET_RE.test(target.trim())) return rootOrHomeViolation();
+  // A remote command starts in the home directory by default, so only the removal of all of it is blocked.
+  if (remoteHome && resolvedCwd && isEverythingIn(remoteHome, resolve(resolvedCwd, target)))
+    return rootOrHomeViolation();
   if (anchoredCwd && isCwdSelfTarget(target, anchoredCwd, resolvedCwd)) return cwdSelfViolation();
   if (isTempTarget(target, trustTmpdirVar)) return null;
   if (!resolvedCwd && !target.startsWith("/")) {
@@ -128,6 +135,12 @@ function rootOrHomeViolation(): BashSafetyViolation {
 
 function cwdSelfViolation(): BashSafetyViolation {
   return bashSafetyViolation("delete_current_cwd", REASON_RM_RF, HINT_LITERAL_CHILD_DELETE);
+}
+
+/** Whether the path is a glob for all names in the directory, such as `*`, `?*` or `.[!.]*`. */
+export function isEverythingIn(directory: string, path: string): boolean {
+  const glob = basename(path).replace(/\[[!^][^\]]+\]/gu, "?");
+  return dirname(path) === directory && /^\.?\?*\*[*?]*$/u.test(glob);
 }
 
 export function isTempTarget(path: string, allowTmpdirVar: boolean): boolean {

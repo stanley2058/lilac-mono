@@ -1264,56 +1264,14 @@ export function fsTool(
     return parts.join(" ");
   }
 
-  const remoteFileAccessByResolvedPath = new Map<string, string>();
-  const remoteResolvedPathByLookup = new Map<string, string>();
+  const remoteReadHashesByHost = new Map<string, Map<string, string>>();
 
-  function remoteResolvedPathKey(host: string, resolvedPath: string): string {
-    return `${host}|${resolvedPath}`;
-  }
-
-  function remoteLookupKey(host: string, remoteCwd: string, inputPath: string): string {
-    return `${host}|${remoteCwd}|${inputPath}`;
-  }
-
-  function normalizeRemoteLookupInputPath(inputPath: string): string {
-    return inputPath.replace(/^\.\//, "");
-  }
-
-  function recordRemoteFileAccess(params: {
-    host: string;
-    remoteCwd: string;
-    inputPath: string;
-    resolvedPath: string;
-    fileHash: string;
-  }) {
-    remoteFileAccessByResolvedPath.set(
-      remoteResolvedPathKey(params.host, params.resolvedPath),
-      params.fileHash,
-    );
-    remoteResolvedPathByLookup.set(
-      remoteLookupKey(
-        params.host,
-        params.remoteCwd,
-        normalizeRemoteLookupInputPath(params.inputPath),
-      ),
-      params.resolvedPath,
-    );
-  }
-
-  function lookupRemoteReadHash(params: {
-    host: string;
-    remoteCwd: string;
-    inputPath: string;
-  }): string | undefined {
-    const resolvedPath = remoteResolvedPathByLookup.get(
-      remoteLookupKey(
-        params.host,
-        params.remoteCwd,
-        normalizeRemoteLookupInputPath(params.inputPath),
-      ),
-    );
-    if (!resolvedPath) return undefined;
-    return remoteFileAccessByResolvedPath.get(remoteResolvedPathKey(params.host, resolvedPath));
+  function remoteReadHashes(host: string): Map<string, string> {
+    const existing = remoteReadHashesByHost.get(host);
+    if (existing) return existing;
+    const created = new Map<string, string>();
+    remoteReadHashesByHost.set(host, created);
+    return created;
   }
 
   const baseTools = {
@@ -1447,6 +1405,7 @@ export function fsTool(
                   cwd: cwdTarget.cwd,
                   filePath: input.path,
                   denyPaths: remoteDenyPaths,
+                  readHashes: remoteReadHashes(cwdTarget.host),
                   maxBytes,
                   signal: options.abortSignal,
                 });
@@ -1481,15 +1440,6 @@ export function fsTool(
               }
 
               const { resolvedPath, fileHash } = bytesRes;
-              if (cwdTarget.kind === "ssh") {
-                recordRemoteFileAccess({
-                  host: cwdTarget.host,
-                  remoteCwd: cwdTarget.cwd,
-                  inputPath: input.path,
-                  resolvedPath,
-                  fileHash,
-                });
-              }
               const attachment = await finalizeAttachmentRead({
                 source: "file",
                 resolvedPath:
@@ -1533,17 +1483,9 @@ export function fsTool(
                   maxBytes: maxOutputBytes,
                 },
                 denyPaths: remoteDenyPaths,
+                readHashes: remoteReadHashes(cwdTarget.host),
                 signal: options.abortSignal,
               });
-              if (remoteOutput.success) {
-                recordRemoteFileAccess({
-                  host: cwdTarget.host,
-                  remoteCwd: cwdTarget.cwd,
-                  inputPath: input.path,
-                  resolvedPath: remoteOutput.resolvedPath,
-                  fileHash: remoteOutput.fileHash,
-                });
-              }
               return remoteOutput;
             }
             return await fileSystem.readFile(
@@ -1839,20 +1781,9 @@ export function fsTool(
               mode,
             },
             denyPaths: remoteDenyPaths,
+            readHashes: remoteReadHashes(pathTarget.host),
             signal: options.abortSignal,
           });
-
-          if (res.mode === "hashline") {
-            for (const match of res.results) {
-              recordRemoteFileAccess({
-                host: pathTarget.host,
-                remoteCwd: pathTarget.cwd,
-                inputPath: match.file,
-                resolvedPath: match.resolvedPath,
-                fileHash: match.fileHash,
-              });
-            }
-          }
 
           return boundGrepOutput(res, maxOutputBytes);
         }
@@ -1917,23 +1848,9 @@ export function fsTool(
           dangerouslyAllow: dangerouslyAllow === true,
         });
 
-        const { path: filePath } = input;
+        const { path: filePath, expectedHash } = input;
         if (cwdTarget.kind === "ssh") {
           const { host, cwd: remoteCwd } = cwdTarget;
-          const debugPath = toRemoteDebugPath(host, filePath);
-          const expectedHash =
-            input.expectedHash || lookupRemoteReadHash({ host, remoteCwd, inputPath: filePath });
-          if (!expectedHash) {
-            return {
-              success: false as const,
-              resolvedPath: debugPath,
-              error: {
-                code: "NOT_READ" as const,
-                message: `File must be read before editing: ${debugPath}`,
-              },
-            };
-          }
-
           const remoteOutput = await remoteEditFile({
             host,
             cwd: remoteCwd,
@@ -1941,24 +1858,15 @@ export function fsTool(
               ? { path: filePath, edits: [legacyFileEdit(input)], expectedHash, mode: "legacy" }
               : { path: filePath, edits: input.edits, expectedHash, mode: "hashline" },
             denyPaths: remoteDenyPaths,
+            readHashes: remoteReadHashes(host),
             signal: options.abortSignal,
           });
-          if (remoteOutput.success) {
-            recordRemoteFileAccess({
-              host,
-              remoteCwd,
-              inputPath: filePath,
-              resolvedPath: remoteOutput.resolvedPath,
-              fileHash: remoteOutput.newHash,
-            });
-          }
           return normalizeEditOutput({
             ...remoteOutput,
             resolvedPath: toRemoteDebugPath(host, remoteOutput.resolvedPath),
           });
         }
 
-        const { expectedHash } = input;
         return normalizeEditOutput(
           isLegacy
             ? await fileSystem.editFile(

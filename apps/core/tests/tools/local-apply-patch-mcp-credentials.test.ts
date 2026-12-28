@@ -182,7 +182,7 @@ describe("local patch MCP credential guards", () => {
         }),
       );
       expect(allowed).toMatchObject({ status: "completed" });
-      expect(await fs.readFile(allowedPath, "utf8")).toBe("allowed");
+      expect(await fs.readFile(allowedPath, "utf8")).toBe("allowed\n");
     } finally {
       await manager.destroy();
     }

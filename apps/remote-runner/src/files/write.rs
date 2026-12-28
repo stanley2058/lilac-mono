@@ -35,7 +35,7 @@ pub fn write_file(
     context: &OperationContext,
 ) -> Result<Reply, FsError> {
     let path = &request.target.path;
-    let failed = |error: FsError| Reply::json(&Failure::from_fs(path, error));
+    let failed = |error: FsError| Reply::for_file(None, &Failure::from_fs(path, error));
     let canonical = match request.target.resolve_for_writing("writeFile") {
         Ok(canonical) => canonical,
         Err(error) => return failed(error),
@@ -47,7 +47,7 @@ pub fn write_file(
         Err(error) => return failed(error),
     };
     if let Some(refusal) = refuse(request, current_hash.as_deref()) {
-        return Reply::json(&refusal);
+        return Reply::for_file(None, &refusal);
     }
     let permit = context.start_write()?;
     let written = write_text(&canonical, &request.content, request.create_parents);
@@ -55,13 +55,14 @@ pub fn write_file(
     if let Err(error) = written {
         return failed(error);
     }
-    Reply::json(&Written {
+    let result = Written {
         success: true,
         resolved_path: path,
         created: current_hash.is_none(),
         overwritten: current_hash.is_some(),
         file_hash: sha256_hex(request.content.as_bytes()),
-    })
+    };
+    Reply::for_file(Some(&canonical), &result)
 }
 
 fn refuse(request: &WriteFileRequest, current_hash: Option<&str>) -> Option<Failure> {

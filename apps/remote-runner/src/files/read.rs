@@ -1,6 +1,7 @@
 //! Reads: a window of a text file, a window of text that Core streams, and plain bytes.
 
 use std::io::Read;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -139,7 +140,7 @@ enum Content {
 
 pub fn read_file(request: &ReadFileRequest, context: &OperationContext) -> Result<Reply, FsError> {
     let path = &request.target.path;
-    let failed = |error: FsError| Reply::json(&Failure::from_fs(path, error));
+    let failed = |error: FsError| Reply::for_file(None, &Failure::from_fs(path, error));
     let canonical = match request.target.resolve_existing("readFile") {
         Ok(canonical) => canonical,
         Err(error) => return failed(error),
@@ -148,21 +149,15 @@ pub fn read_file(request: &ReadFileRequest, context: &OperationContext) -> Resul
         .max_bytes
         .is_some_and(|limit| limit < MIN_READ_BYTES)
     {
-        return Reply::json(&Failure::new(
-            path,
-            "UNKNOWN",
-            "readFile maxBytes must be at least 4 to fit one Unicode character",
-        ));
+        let message = "readFile maxBytes must be at least 4 to fit one Unicode character";
+        return Reply::for_file(None, &Failure::new(path, "UNKNOWN", message));
     }
     match scan_file(&canonical, &request.window, context) {
-        Ok((scan, hash)) => Reply::json(&render(
-            &request.window,
-            scan,
-            path,
-            hash,
-            request.max_bytes.unwrap_or(u64::MAX),
-            request.format,
-        )),
+        Ok((scan, hash)) => {
+            let max_bytes = request.max_bytes.unwrap_or(u64::MAX);
+            let shown = render(&request.window, scan, path, hash, max_bytes, request.format);
+            Reply::for_file(Some(&canonical), &shown)
+        }
         Err(error) => failed(error),
     }
 }
@@ -232,8 +227,12 @@ pub fn read_file_bytes(
     let path = &request.target.path;
     context.check_cancelled()?;
     match load_bytes(request) {
-        Ok(LoadedBytes::Refused(failure)) => Reply::json(&failure),
-        Ok(LoadedBytes::Loaded { bytes, total_bytes }) => {
+        Ok(LoadedBytes::Refused(failure)) => Reply::for_file(None, &failure),
+        Ok(LoadedBytes::Loaded {
+            canonical,
+            bytes,
+            total_bytes,
+        }) => {
             let loaded = BytesRead {
                 success: true,
                 resolved_path: path,
@@ -241,9 +240,9 @@ pub fn read_file_bytes(
                 bytes_length: bytes.len(),
                 total_bytes,
             };
-            Reply::with_bytes(&loaded, bytes)
+            Reply::for_file_with_bytes(Some(&canonical), &loaded, bytes)
         }
-        Err(error) => Reply::json(&Failure::from_fs(path, error)),
+        Err(error) => Reply::for_file(None, &Failure::from_fs(path, error)),
     }
 }
 
@@ -261,6 +260,7 @@ struct BytesRead<'a> {
 enum LoadedBytes {
     Refused(Failure),
     Loaded {
+        canonical: PathBuf,
         bytes: Vec<u8>,
         /// The size of the file when only its start was read.
         total_bytes: Option<u64>,
@@ -280,6 +280,7 @@ fn load_bytes(request: &ReadFileBytesRequest) -> Result<LoadedBytes, FsError> {
         }
         let (bytes, total) = read_prefix(&canonical, limit)?;
         return Ok(LoadedBytes::Loaded {
+            canonical,
             bytes,
             total_bytes: Some(total),
         });
@@ -299,6 +300,7 @@ fn load_bytes(request: &ReadFileBytesRequest) -> Result<LoadedBytes, FsError> {
     }
     Ok(LoadedBytes::Loaded {
         bytes: read_all(&canonical)?,
+        canonical,
         total_bytes: None,
     })
 }

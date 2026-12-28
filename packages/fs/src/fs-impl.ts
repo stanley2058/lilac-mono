@@ -10,10 +10,11 @@ import {
 import { Result, type Result as ResultType } from "better-result";
 
 import {
-  editFileReplySchema,
+  editFileStepSchema,
+  fileReplySchema,
   globResultSchema,
   grepReplySchema,
-  readFileBytesReplySchema,
+  readFileBytesResultSchema,
   readFileResultSchema,
   writeFileResultSchema,
   type EditFileResult,
@@ -156,7 +157,8 @@ function describeChangeFailure(failure: RunnerFailure): string {
  * which version of a file was read, because a runner can disappear.
  */
 export class FileSystem {
-  private readonly fileAccessRecord = new Map<string, string>();
+  /** By real path, because several paths can lead to one file. */
+  private readonly readHashes: Map<string, string>;
   private readonly denyPaths: readonly string[];
   private readonly runner: RunnerConnection;
 
@@ -166,8 +168,11 @@ export class FileSystem {
       /** Absolute or ~ paths. */
       denyPaths?: readonly string[];
       runner?: RunnerConnection;
+      /** The hashes of read files, for instances that share the files of one host. */
+      readHashes?: Map<string, string>;
     },
   ) {
+    this.readHashes = opts?.readHashes ?? new Map();
     this.runner = opts?.runner ?? localRunner;
     this.denyPaths = opts?.denyPaths ?? [];
   }
@@ -195,6 +200,10 @@ export class FileSystem {
     }));
   }
 
+  private remember(realPath: string | undefined, hash: string): void {
+    if (realPath !== undefined) this.readHashes.set(realPath, hash);
+  }
+
   async readFile(
     { path, ...opts }: ReadFileOptions & { path: string },
     cwd?: string,
@@ -215,13 +224,13 @@ export class FileSystem {
           : {}),
         format,
       },
-      readFileResultSchema,
+      fileReplySchema(readFileResultSchema),
       { effect: "read", signal: opts.signal },
     );
     if (read.isErr()) return unknownFailure(resolvedPath, read.error.message);
-    const { value } = read.value;
-    if (value.success) this.fileAccessRecord.set(resolvedPath, value.fileHash);
-    return value;
+    const { result, realPath } = read.value.value;
+    if (result.success) this.remember(realPath, result.fileHash);
+    return result;
   }
 
   async readFileBytes(
@@ -257,14 +266,15 @@ export class FileSystem {
           ? {}
           : { prefixBytes: Number.isSafeInteger(prefixBytes) ? Math.max(0, prefixBytes) : 0 }),
       },
-      readFileBytesReplySchema,
+      fileReplySchema(readFileBytesResultSchema),
       { effect: "read", signal },
     );
     if (read.isErr()) return unknownFailure(resolvedPath, read.error.message);
     const { value, bytes } = read.value;
-    if (!value.success) return value;
-    if (prefixBytes === undefined) this.fileAccessRecord.set(resolvedPath, value.fileHash);
-    return { ...value, bytes: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) };
+    const { result, realPath } = value;
+    if (!result.success) return result;
+    if (prefixBytes === undefined) this.remember(realPath, result.fileHash);
+    return { ...result, bytes: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) };
   }
 
   async writeFile(
@@ -296,13 +306,13 @@ export class FileSystem {
         expectedHash,
         createParents,
       },
-      writeFileResultSchema,
+      fileReplySchema(writeFileResultSchema),
       { effect: "write" },
     );
     if (written.isErr()) return unknownFailure(resolvedPath, describeChangeFailure(written.error));
-    const { value } = written.value;
-    if (value.success) this.fileAccessRecord.set(resolvedPath, value.fileHash);
-    return value;
+    const { result, realPath } = written.value.value;
+    if (result.success) this.remember(realPath, result.fileHash);
+    return result;
   }
 
   /** By default, edits are atomic: if any edit fails, the file is not written. */
@@ -328,8 +338,9 @@ export class FileSystem {
     if (target.isErr()) return unknownFailure(path, describeChangeFailure(target.error));
     const { path: resolvedPath, denyPaths } = target.value;
     const edits: (Edit & { search?: RegexSearch })[] = [...options.edits];
-    // A read during a search must not make matches of the earlier text valid for the new one.
-    const lastSeenHash = this.fileAccessRecord.get(resolvedPath);
+    // Set once, because a read during a search must not make matches of the earlier text valid for the
+    // new one.
+    let lastSeen: { readonly realPath: string; readonly hash: string } | undefined;
     while (true) {
       const edited = await this.runner.call(
         {
@@ -339,22 +350,30 @@ export class FileSystem {
           dangerouslyAllow,
           edits,
           expectedHash,
-          lastSeenHash,
+          lastSeen,
         },
-        editFileReplySchema,
+        fileReplySchema(editFileStepSchema),
         { effect: "write", signal },
       );
       if (edited.isErr()) return unknownFailure(resolvedPath, describeChangeFailure(edited.error));
       const { value, bytes } = edited.value;
-      if ("success" in value) {
-        if (value.success) this.fileAccessRecord.set(resolvedPath, value.newHash);
-        return value;
+      const { result, realPath } = value;
+      if ("success" in result) {
+        if (result.success) {
+          this.remember(realPath, result.newHash);
+          return result;
+        }
+        if (result.error.code !== "NOT_READ" || lastSeen || realPath === undefined) return result;
+        const hash = this.readHashes.get(realPath);
+        if (hash === undefined) return result;
+        lastSeen = { realPath, hash };
+        continue;
       }
-      const edit = edits[value.searchForEdit];
+      const edit = edits[result.searchForEdit];
       if (!search || !edit || edit.search)
         return unknownFailure(resolvedPath, "The runner asked for an unknown search");
       const content = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      edits[value.searchForEdit] = { ...edit, search: search(content.toString("utf16le"), edit) };
+      edits[result.searchForEdit] = { ...edit, search: search(content.toString("utf16le"), edit) };
     }
   }
 
@@ -405,7 +424,7 @@ export class FileSystem {
     );
     if (searched.isErr()) return grepFailure(mode, searched.error.message);
     const { result, fileHashes } = searched.value.value;
-    for (const [file, hash] of Object.entries(fileHashes)) this.fileAccessRecord.set(file, hash);
+    for (const [file, hash] of Object.entries(fileHashes)) this.remember(file, hash);
     return result;
   }
 }

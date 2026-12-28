@@ -13,6 +13,7 @@ import {
   remoteReadFileBytes,
   remoteReadTextFile,
 } from "../../src/fs/remote-fs";
+import { fsTool } from "../../src/fs/fs";
 import { resetSshRunner } from "../../src/ssh/ssh-runner";
 
 // Runs each filesystem operation locally and over the SSH shim, on the same files, and expects
@@ -313,6 +314,44 @@ describe("remote filesystem parity", () => {
       expect(await readFile(path.join(remoteTree, "plain.txt"), "utf8")).toBe(
         await readFile(path.join(localTree, "plain.txt"), "utf8"),
       );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "edits a file that was read by another path",
+    async () => {
+      const root = path.join(tempDir, "read-paths");
+      const file = path.join(root, "src/a.txt");
+      await mkdir(path.join(root, "src"), { recursive: true });
+      await symlink("src/a.txt", path.join(root, "link"));
+      const src = path.join(root, "src");
+      const cases = [
+        { read: [root, "src/a.txt"], edit: [root, "src/a.txt"] },
+        { read: [root, file], edit: [root, "src/a.txt"] },
+        { read: [root, "src/a.txt"], edit: [src, "a.txt"] },
+        { read: [root, "link"], edit: [root, "src/a.txt"] },
+        { read: [root, "src/a.txt"], edit: [root, "link"] },
+      ] as const;
+      const call = { toolCallId: "call", messages: [], context: {} };
+      for (const prefix of ["", `${HOST}:`]) {
+        for (const { read, edit } of cases) {
+          await writeFile(file, "old\n");
+          const tools = fsTool(root, { includeEditFile: true, loadInstructions: false });
+          if (!("edit" in tools)) throw new Error("expected the edit tool");
+          const change = () =>
+            tools.edit.execute!(
+              { cwd: prefix + edit[0], path: edit[1], oldText: "old", newText: "new" },
+              call,
+            );
+          expect(await change()).toMatchObject({ success: false, error: { code: "NOT_READ" } });
+          await tools.read.execute!({ cwd: prefix + read[0], path: read[1] }, call);
+          expect(await change(), `${prefix} ${read[1]} ${edit[1]}`).toMatchObject({
+            success: true,
+          });
+          expect(await readFile(file, "utf8")).toBe("new\n");
+        }
+      }
     },
     TEST_TIMEOUT_MS,
   );

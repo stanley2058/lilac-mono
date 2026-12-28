@@ -252,7 +252,9 @@ impl Plan<'_> {
         let target = self.resolve(path);
         self.check_allowed(&target)?;
         let change = format!("A {}", self.display_path(&target));
-        self.plan_write(target, contents.to_string(), change)
+        let ends_line = contents.is_empty() || contents.ends_with('\n');
+        let content = format!("{contents}{}", if ends_line { "" } else { "\n" });
+        self.plan_write(target, content, change)
     }
 
     fn plan_delete(&mut self, path: &str) -> Result<(), PatchFailure> {

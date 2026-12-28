@@ -2,7 +2,7 @@
 //! file as it was.
 
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -39,8 +39,17 @@ struct EditAccess {
     #[serde(flatten)]
     target: Target,
     expected_hash: Option<String>,
-    /// The hash that Core remembers from the last read or edit.
-    last_seen_hash: Option<String>,
+    /// What Core remembers from the last read or edit. Core looks it up by the real path in a `NOT_READ`
+    /// reply, and then asks again.
+    last_seen: Option<LastSeen>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LastSeen {
+    /// A link can lead to another file since Core looked this up.
+    real_path: PathBuf,
+    hash: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -193,7 +202,6 @@ pub fn hashline_edit_file(
 }
 
 struct LoadedFile {
-    canonical: PathBuf,
     text: String,
     hash: String,
 }
@@ -204,9 +212,14 @@ fn change_file(
     edit: impl FnOnce(&str) -> Result<(String, usize), Unfinished>,
 ) -> Result<Reply, FsError> {
     let path = &access.target.path;
-    let loaded = match load(access) {
+    let canonical = match access.target.resolve_existing("editFile") {
+        Ok(canonical) => canonical,
+        Err(error) => return Reply::for_file(None, &Failure::from_fs(path, error)),
+    };
+    let failed = |failure: Failure| Reply::for_file(Some(&canonical), &failure);
+    let loaded = match load(access, &canonical) {
         Ok(loaded) => loaded,
-        Err(failure) => return Reply::json(&failure),
+        Err(failure) => return failed(failure),
     };
     let edited = edit(&loaded.text);
     context.check_cancelled()?;
@@ -214,16 +227,14 @@ fn change_file(
         Ok(edited) => edited,
         Err(Unfinished::NeedsSearch { edit, content }) => {
             let content = content.iter().flat_map(|unit| unit.to_le_bytes()).collect();
-            return Reply::with_bytes(
-                &SearchNeeded {
-                    search_for_edit: edit,
-                },
-                content,
-            );
+            let needed = SearchNeeded {
+                search_for_edit: edit,
+            };
+            return Reply::for_file_with_bytes(Some(&canonical), &needed, content);
         }
         Err(Unfinished::Failed(failure)) => {
-            return Reply::json(
-                &Failure::new(path, failure.code, failure.message).with_current_hash(&loaded.hash),
+            return failed(
+                Failure::new(path, failure.code, failure.message).with_current_hash(&loaded.hash),
             );
         }
     };
@@ -231,33 +242,35 @@ fn change_file(
     let changes_made = new_hash != loaded.hash;
     if changes_made {
         let _permit = context.start_write()?;
-        if let Err(error) = write_text(&loaded.canonical, &text, false) {
-            return Reply::json(&Failure::from_fs(path, error));
+        if let Err(error) = write_text(&canonical, &text, false) {
+            return failed(Failure::from_fs(path, error));
         }
     }
-    Reply::json(&Edited {
+    let result = Edited {
         success: true,
         resolved_path: path,
         old_hash: &loaded.hash,
         new_hash,
         changes_made,
         replacements_made,
-    })
+    };
+    Reply::for_file(Some(&canonical), &result)
 }
 
-fn load(access: &EditAccess) -> Result<LoadedFile, Failure> {
+fn load(access: &EditAccess, canonical: &Path) -> Result<LoadedFile, Failure> {
     let path = &access.target.path;
-    let canonical = access
-        .target
-        .resolve_existing("editFile")
-        .map_err(|error| Failure::from_fs(path, error))?;
-    let text = read_text(&canonical).map_err(|error| Failure::from_fs(path, error))?;
+    let text = read_text(canonical).map_err(|error| Failure::from_fs(path, error))?;
     let hash = sha256_hex(text.as_bytes());
     let given = access
         .expected_hash
         .as_ref()
         .filter(|hash| !hash.is_empty());
-    let Some(required) = given.or(access.last_seen_hash.as_ref()) else {
+    let last_seen = access
+        .last_seen
+        .as_ref()
+        .filter(|seen| seen.real_path == canonical)
+        .map(|seen| &seen.hash);
+    let Some(required) = given.or(last_seen) else {
         return Err(Failure::new(
             path,
             "NOT_READ",
@@ -273,11 +286,7 @@ fn load(access: &EditAccess) -> Result<LoadedFile, Failure> {
         )
         .with_current_hash(&hash));
     }
-    Ok(LoadedFile {
-        canonical,
-        text,
-        hash,
-    })
+    Ok(LoadedFile { text, hash })
 }
 
 struct Change {

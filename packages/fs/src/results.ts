@@ -99,7 +99,7 @@ export const readFileResultSchema = z.union([
 ]);
 export type ReadFileResult = z.infer<typeof readFileResultSchema>;
 
-export const readFileBytesReplySchema = z.discriminatedUnion("success", [
+export const readFileBytesResultSchema = z.discriminatedUnion("success", [
   z.object({
     success: z.literal(true),
     resolvedPath: z.string(),
@@ -109,10 +109,10 @@ export const readFileBytesReplySchema = z.discriminatedUnion("success", [
   }),
   failureSchema([...READ_ERROR_CODES, "MEDIA_TOO_LARGE"]),
 ]);
-type ReadFileBytesReply = z.infer<typeof readFileBytesReplySchema>;
+type ReadFileBytesDetails = z.infer<typeof readFileBytesResultSchema>;
 export type ReadFileBytesResult =
-  | (Extract<ReadFileBytesReply, { success: true }> & { bytes: Buffer })
-  | Extract<ReadFileBytesReply, { success: false }>;
+  | (Extract<ReadFileBytesDetails, { success: true }> & { bytes: Buffer })
+  | Extract<ReadFileBytesDetails, { success: false }>;
 
 export const writeFileResultSchema = z.discriminatedUnion("success", [
   z.object({
@@ -139,10 +139,15 @@ export const editFileResultSchema = z.discriminatedUnion("success", [
 ]);
 export type EditFileResult = z.infer<typeof editFileResultSchema>;
 /** Before a regex edit, the runner asks for its matches in the text that comes with the reply. */
-export const editFileReplySchema = z.union([
+export const editFileStepSchema = z.union([
   editFileResultSchema,
   z.object({ searchForEdit: z.number() }),
 ]);
+
+/** What the runner answers about one file. It leaves out the real path when it could not use the file. */
+export function fileReplySchema<Result extends z.ZodType>(result: Result) {
+  return z.object({ result, realPath: z.string().optional() });
+}
 
 export const SEARCH_MODES = ["default", "detailed"] as const;
 export type SearchMode = (typeof SEARCH_MODES)[number];
@@ -228,7 +233,7 @@ const grepResultSchema = z.discriminatedUnion("mode", [
 ]);
 export type GrepResult = z.infer<typeof grepResultSchema>;
 
-/** `fileHashes` has the version of each file whose lines were found, by absolute path. */
+/** `fileHashes` has the version of each file whose lines were found, by real path. */
 export const grepReplySchema = z.object({
   result: grepResultSchema,
   fileHashes: z.record(z.string(), z.string()),

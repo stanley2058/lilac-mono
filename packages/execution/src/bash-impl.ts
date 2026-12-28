@@ -27,7 +27,11 @@ import type {
   RunnerProcess,
 } from "@stanley2058/lilac-remote-runner";
 
-import { parseSshCwdTarget, toBashSafetyCwdForRemote } from "./ssh/ssh-cwd";
+import {
+  parseSshCwdTarget,
+  REMOTE_HOME_PLACEHOLDER,
+  toBashSafetyCwdForRemote,
+} from "./ssh/ssh-cwd";
 import {
   describeUnreportedEnd,
   describeStartFailure,
@@ -856,7 +860,7 @@ export function resolveBashPlace(cwd: string | undefined): BashPlace {
       displayCwd: `${parsed.host}:${parsed.cwd}`,
     };
   }
-  const resolved = parsed.cwd ? expandTilde(parsed.cwd) : process.cwd();
+  const resolved = path.resolve(expandTilde(parsed.cwd ?? "."));
   return { target: LOCAL_TARGET, cwd: resolved, displayCwd: resolved };
 }
 
@@ -866,6 +870,9 @@ function blockUnsafeCommand(
 ): BashToolOutput | undefined {
   const blocked = analyzeBashCommand(command, {
     cwd: target.kind === "ssh" ? toBashSafetyCwdForRemote(cwd) : cwd,
+    onOtherHost: target.kind === "ssh",
+    // Core cannot tell whether an absolute path is in the remote home, unless both homes are the same.
+    remoteHome: target.kind === "ssh" && cwd.startsWith("~") ? REMOTE_HOME_PLACEHOLDER : undefined,
     protectedPaths: target.kind === "local" ? [path.resolve(env.dataDir, "secret")] : undefined,
   });
   if (!blocked) return undefined;
@@ -949,8 +956,7 @@ async function buildBashCommand(params: {
     literalSecrets,
     spec: {
       args: params.localArgs,
-      // The runner has a working directory of its own. `resolve` would drop a `..` that follows a link.
-      cwd: path.isAbsolute(place.cwd) ? place.cwd : `${process.cwd()}/${place.cwd}`,
+      cwd: place.cwd,
       env: childEnv,
       inheritEnv: false,
       killTree: false,

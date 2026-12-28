@@ -24,20 +24,22 @@ export type RemoteEditInput =
   | {
       path: string;
       edits: FileEdit[];
-      expectedHash: string;
+      expectedHash?: string;
       mode?: "legacy";
     }
   | {
       path: string;
       edits: readonly HashlineEdit[];
       mode: "hashline";
-      expectedHash: string;
+      expectedHash?: string;
     };
 
 type RemoteTarget = {
   readonly host: string;
   readonly cwd: string;
   readonly denyPaths: readonly string[];
+  /** Give the same map to every call that can edit what an earlier one read on this host. */
+  readonly readHashes?: Map<string, string>;
   readonly signal?: AbortSignal;
 };
 
@@ -45,11 +47,11 @@ const TIMEOUT_MS = 2 * 60 * 1000;
 
 /** `explain` puts the message in a result that failed, because the runner only knows that it was told to stop. */
 async function onRemote<T>(
-  { host, cwd, denyPaths, signal }: RemoteTarget,
+  { host, cwd, denyPaths, readHashes, signal }: RemoteTarget,
   run: (fileSystem: FileSystem, signal: AbortSignal) => Promise<T>,
   explain: (result: T, message: string) => T,
 ): Promise<T> {
-  const fileSystem = new FileSystem(cwd, { denyPaths, runner: sshRunner(host) });
+  const fileSystem = new FileSystem(cwd, { denyPaths, readHashes, runner: sshRunner(host) });
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
   const result = await run(fileSystem, signal ? AbortSignal.any([signal, timeout]) : timeout);
   if (!timeout.aborted || signal?.aborted) return result;

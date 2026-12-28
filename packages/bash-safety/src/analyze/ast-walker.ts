@@ -617,7 +617,7 @@ function resolveRedirections(
 
     const violation =
       (OUTPUT_REDIRECTION_OPERATORS.has(operator)
-        ? analyzeGitMetadataOutputPath(analyzed.value.text, state.cwd)
+        ? analyzeGitMetadataOutputPath(analyzed.value.text, state.cwd, context.options.onOtherHost)
         : null) ??
       analyzeSensitiveTokens([analyzed.value.text]) ??
       analyzeProtectedPathTokens([analyzed.value.text], {
@@ -826,7 +826,7 @@ function updateEffectiveCwd(
   let targetIndex = headIndex + 1;
   if (unwrapped[targetIndex] === "--") targetIndex++;
   let target = unwrapped[targetIndex];
-  const home = process.env.HOME ?? homedir();
+  const home = options.remoteHome ?? process.env.HOME ?? homedir();
   if (!target && !rawUnwrapped[targetIndex] && head === "cd") target = home;
   if (target === "~" || target?.startsWith("~/")) target = home + target.slice(1);
   target = target?.replace(/^\$(?:HOME|\{HOME\})(?=\/|$)/, home);

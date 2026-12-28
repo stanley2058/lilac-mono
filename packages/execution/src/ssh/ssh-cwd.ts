@@ -97,19 +97,22 @@ export function parseSshCwdTarget(cwd?: string): SshCwdTarget {
   };
 }
 
+/** Stands in for the home directory of a remote user, which Core does not know. */
+export const REMOTE_HOME_PLACEHOLDER = "/__remote_home__";
+
 /**
  * Map a remote cwd into a stable, fake absolute path for bash safety analysis.
  *
  * We can't know the remote user's real home path, but the analyzer mostly needs
  * a consistent absolute anchor so it can reason about "within cwd". We treat
- * "~" as "/__remote_home__".
+ * "~" as `REMOTE_HOME_PLACEHOLDER`.
  */
 export function toBashSafetyCwdForRemote(remoteCwd: string): string {
   const c = normalizeRemoteCwd(remoteCwd);
   if (c.startsWith("/")) return c;
-  if (c === "~") return "/__remote_home__";
-  if (c.startsWith("~/")) return `/__remote_home__/${c.slice(2)}`;
-  return `/__remote_home__/${c.replace(/^~\/?/, "")}`;
+  if (c === "~") return REMOTE_HOME_PLACEHOLDER;
+  if (c.startsWith("~/")) return `${REMOTE_HOME_PLACEHOLDER}/${c.slice(2)}`;
+  return `${REMOTE_HOME_PLACEHOLDER}/${c.replace(/^~\/?/, "")}`;
 }
 
 export function abbreviateSshHostForDisplay(host: string): string {

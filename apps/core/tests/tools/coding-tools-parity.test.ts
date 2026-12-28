@@ -161,6 +161,16 @@ describe("Core coding-tools parity", () => {
     }
   }
 
+  it.each([
+    [["+a", "+b"], "a\nb\n"],
+    [["+a", "+"], "a\n"],
+    [["+a", "+", "+"], "a\n\n"],
+    [["+"], ""],
+  ])("ends the last line of an added file: %j", async (lines, expected) => {
+    const { message, after } = await patchFiles({}, ["*** Add File: new.txt", ...lines]);
+    expect({ message, text: after["new.txt"] }).toEqual({ message: "", text: expected });
+  });
+
   it("changes no file when a later hunk does not fit", async () => {
     const files = { "a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n" };
     const { message, after, links } = await patchFiles(files, [

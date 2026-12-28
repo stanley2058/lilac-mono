@@ -148,7 +148,7 @@ impl GrepResult {
     }
 }
 
-/// `file_hashes` is what Core remembers as read. Its keys are absolute paths.
+/// `file_hashes` is what Core remembers as read. Its keys are real paths.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GrepReply {
@@ -287,6 +287,12 @@ fn hashline_result(
             &Path::new(&request.target.path).join(file),
         ))
     };
+    let real_path = |file: &str| {
+        if scope.is_file {
+            return path_text(&scope.canonical);
+        }
+        path_text(&lexical_resolve(&scope.canonical.join(file)))
+    };
     let mut hashes: BTreeMap<String, String> = BTreeMap::new();
     let mut warnings = Vec::new();
     let mut results = Vec::new();
@@ -297,25 +303,19 @@ fn hashline_result(
             warnings.push(HashlineWarning::new(entry.line, length as u64));
             continue;
         }
-        let resolved_path = resolve(&entry.file);
-        let file_hash = match hashes.get(&resolved_path) {
+        let real_path = real_path(&entry.file);
+        let file_hash = match hashes.get(&real_path) {
             Some(hash) => hash.clone(),
-            None => hash_text_file(&resolved_path)?,
+            None => hash_text_file(&real_path)?,
         };
-        hashes.insert(resolved_path.clone(), file_hash.clone());
+        hashes.insert(real_path, file_hash.clone());
         results.push(HashlineMatch {
             file: entry.file.clone(),
-            resolved_path,
+            resolved_path: resolve(&entry.file),
             file_hash,
             line: entry.line,
             text: format_line(entry.line, text),
         });
-    }
-    if scope.is_file
-        && let Some(hash) = hashes.values().next().cloned()
-    {
-        // The target can be a symlink to the file that was searched.
-        hashes.insert(request.target.path.clone(), hash);
     }
     *file_hashes = hashes;
     if warnings.is_empty() {

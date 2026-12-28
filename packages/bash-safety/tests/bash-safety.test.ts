@@ -181,6 +181,92 @@ describe("analyzeBashCommand", () => {
     expect(analyzeBashCommand('rm "$target"', { cwd: ordinaryRepo })).toBeNull();
   });
 
+  it("protects .git by its path alone on a host whose files it cannot read", () => {
+    const remote = { cwd: "/__remote_home__/project/src", onOtherHost: true };
+    const blocked = [
+      "rmdir .git",
+      "rm -rf .git",
+      "rm -r ../.git/objects",
+      "printf corrupt > ../.git/config",
+      "cp source .git/config &&",
+      "bash -c 'rm -rf .git'",
+      "cd /srv/app && rm -rf .git",
+      "rm -rf /__remote_home__/project/.git",
+    ];
+    const allowed = [
+      "rm -rf build",
+      "cd package && rm -rf node_modules dist",
+      "rm -rf vendor/library/.git",
+      "cat .git/config",
+      "cp .git/config backup",
+      "mv .gitignore .gitignore.old",
+      "printf ok > .github/note",
+      "git status > output.txt",
+      "rmdir empty",
+    ];
+    for (const command of blocked) {
+      expect(analyzeBashCommand(command, remote)?.code, command).toBe("protected_git_metadata");
+    }
+    for (const command of allowed) {
+      expect(analyzeBashCommand(command, remote), command).toBeNull();
+    }
+    // A repository at the same path on this host says nothing about the other one.
+    const elsewhere = { cwd: linkedRepo, onOtherHost: true };
+    const index = JSON.stringify(join(linkedGitDir, "index"));
+    expect(analyzeBashCommand(`truncate -s 0 ${index}`, elsewhere)).toBeNull();
+  });
+
+  it("finds the home directory of the host that runs the command", () => {
+    const remoteHome = "/__remote_home__";
+    const allowed = [
+      ["cd ~/project && rm -rf build", remoteHome],
+      ["cd ~/project && rm -rf build", `${remoteHome}/project`],
+      ["cd $HOME/project && rm -rf build", `${remoteHome}/project`],
+      ["bash -c 'cd ~/project && rm -rf build'", remoteHome],
+      ["find ~/project/build -delete", remoteHome],
+      // The default directory of a remote command is its home.
+      ["rm -rf build", remoteHome],
+      ["find . -name '*.log' -delete", remoteHome],
+      ["find . -maxdepth 1 -type f -empty -delete", remoteHome],
+      ["find . -type f -mtime +30 -delete", remoteHome],
+      ["find * -name '*.log' -delete", remoteHome],
+      ["cd ~ && find * -name '*.log' -delete", `${remoteHome}/project`],
+    ] as const;
+    const blocked = [
+      ["rm -rf *", remoteHome],
+      ["cd ~ && rm -rf *", remoteHome],
+      ["cd ~ && rm -rf ./*", `${remoteHome}/project`],
+      ["cd && rm -rf *", remoteHome],
+      ["cd ~ && rm -rf project", `${remoteHome}/project`],
+      ["cd ~/other && rm -rf build", `${remoteHome}/project`],
+      ["rm -rf ~", remoteHome],
+      ["find ~ -name '*.log' -delete", remoteHome],
+      ["find . -delete", remoteHome],
+      ["rm -rf */", remoteHome],
+      ["cd ~ && find . -type f -delete", `${remoteHome}/project`],
+      ["cd ~ && find . -type f -delete", remoteHome],
+      ["find ~/* -delete", remoteHome],
+      ["find ~/project/../* -delete", remoteHome],
+      ["cd ~ && find . -name '*' -delete", remoteHome],
+      ["cd ~ && find . ! -name keep -delete", remoteHome],
+      ["cd ~ && rm -rf ?*", remoteHome],
+      ["cd ~ && rm -rf .[!.]*", remoteHome],
+      ["cd .. && rm -rf project/../*", `${remoteHome}/project`],
+    ] as const;
+    for (const [command, cwd] of allowed) {
+      expect(
+        analyzeBashCommand(command, { cwd, onOtherHost: true, remoteHome }),
+        `${cwd}: ${command}`,
+      ).toBeNull();
+    }
+    for (const [command, cwd] of blocked) {
+      expect(
+        analyzeBashCommand(command, { cwd, onOtherHost: true, remoteHome }),
+        `${cwd}: ${command}`,
+      ).not.toBeNull();
+    }
+  });
+
   it("protects real linked-worktree common metadata and containing trees", () => {
     const commands = [
       `truncate -s 0 ${JSON.stringify(join(realCommonGitDir, "index"))}`,

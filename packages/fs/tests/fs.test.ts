@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileSystem, type ReadFileStart } from "../src";
@@ -419,6 +419,62 @@ describe("fs tool", () => {
 
     expect(ok.success).toBe(true);
     expect(await readFile(join(baseDir, "c.txt"), "utf-8")).toBe("x\na\nb");
+  });
+
+  describe("a file that several paths lead to", () => {
+    const edits = [{ type: "replace_snippet" as const, target: "old", newText: "new" }];
+
+    beforeEach(async () => {
+      await mkdir(join(baseDir, "src"));
+      await writeFile(join(baseDir, "src/a.txt"), "old\n");
+      await symlink("src/a.txt", join(baseDir, "file-link"));
+      await symlink("src", join(baseDir, "folder-link"));
+    });
+
+    it.each([
+      ["file-link", "src/a.txt"],
+      ["src/a.txt", "file-link"],
+      ["folder-link/a.txt", "file-link"],
+    ])("can be read as %s and edited as %s", async (readPath, editPath) => {
+      expect(await fsTool.readFile({ path: readPath })).toMatchObject({ success: true });
+      expect(await fsTool.editFile({ path: editPath, edits })).toMatchObject({
+        success: true,
+        resolvedPath: join(baseDir, editPath),
+      });
+      expect(await readFile(join(baseDir, "src/a.txt"), "utf-8")).toBe("new\n");
+    });
+
+    it("can be edited after a search through a linked folder", async () => {
+      const found = await fsTool.grep({
+        pattern: "old",
+        baseDir: "folder-link",
+        mode: "hashline",
+      });
+      expect(found).toMatchObject({
+        results: [{ resolvedPath: join(baseDir, "folder-link/a.txt") }],
+      });
+      expect(await fsTool.editFile({ path: "src/a.txt", edits })).toMatchObject({ success: true });
+    });
+
+    it("is still refused when it changed after the read", async () => {
+      await fsTool.readFile({ path: "file-link" });
+      await writeFile(join(baseDir, "src/a.txt"), "old and changed\n");
+      expect(await fsTool.editFile({ path: "src/a.txt", edits })).toMatchObject({
+        success: false,
+        error: { code: "HASH_MISMATCH" },
+      });
+    });
+
+    it("is not the file that a link leads to later", async () => {
+      await fsTool.readFile({ path: "file-link" });
+      await writeFile(join(baseDir, "other.txt"), "old\n");
+      await rm(join(baseDir, "file-link"));
+      await symlink("other.txt", join(baseDir, "file-link"));
+      expect(await fsTool.editFile({ path: "file-link", edits })).toMatchObject({
+        success: false,
+        error: { code: "NOT_READ" },
+      });
+    });
   });
 
   it("editFile applies edits in order and writes none when one fails", async () => {

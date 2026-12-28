@@ -467,7 +467,7 @@ rmdir "$media_dir"`,
     expect(result.executionError).toMatchObject({ type: "exception", code: "connection_lost" });
   });
 
-  it("follows a link in the cwd before its parent", async () => {
+  it("reads `..` after a link in the cwd as text, as the file tools and SSH hosts do", async () => {
     const root = await fs.mkdtemp(path.join(await fs.realpath(tmpdir()), "lilac-bash-link-"));
     try {
       await fs.mkdir(path.join(root, "other/child"), { recursive: true });
@@ -475,7 +475,7 @@ rmdir "$media_dir"`,
       for (const base of [root, path.relative(process.cwd(), root)]) {
         const cwd = `${base}/link/..`;
         const result = await executeBash({ command: "pwd -P", cwd }, { environmentProvider });
-        expect(result.stdout.trim()).toBe(path.join(root, "other"));
+        expect(result.stdout.trim()).toBe(root);
       }
     } finally {
       await fs.rm(root, { recursive: true, force: true });

@@ -661,10 +661,13 @@ fn a_regex_edit_waits_for_the_matches_that_core_finds() {
     };
     let mut runner = Runner::start(&[]);
     let id = runner.request(edit(Value::Null));
-    assert_eq!(runner.reply(id)["value"], json!({ "searchForEdit": 0 }));
+    assert_eq!(
+        runner.reply(id)["value"]["result"],
+        json!({ "searchForEdit": 0 })
+    );
     let found = json!({ "count": 1, "changes": [{ "start": 4, "end": 5, "text": "2" }] });
     let id = runner.request(edit(found));
-    assert_eq!(runner.reply(id)["value"]["success"], true);
+    assert_eq!(runner.reply(id)["value"]["result"]["success"], true);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "key=2\r\n");
 }
 
@@ -756,7 +759,7 @@ fn reports_a_failed_write_as_a_write() {
     }));
     let reply = runner.reply(id);
     assert_eq!(
-        reply["value"]["error"]["message"], "EFBIG: file too large, write",
+        reply["value"]["result"]["error"]["message"], "EFBIG: file too large, write",
         "{reply}"
     );
 }

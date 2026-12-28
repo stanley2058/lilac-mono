@@ -19,10 +19,13 @@ pub mod search_paths;
 pub mod text;
 pub mod write;
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 use crate::context::OperationContext;
 use crate::errors::FsError;
+use fsops::path_text;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -50,7 +53,30 @@ pub struct Reply {
     pub bytes: Vec<u8>,
 }
 
+/// The result for a file, with its real path once that is known. Core remembers by real path which
+/// files were read, because several paths can lead to one file.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileReply<'a, T> {
+    result: &'a T,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    real_path: Option<String>,
+}
+
 impl Reply {
+    pub fn for_file(file: Option<&Path>, result: &impl Serialize) -> Result<Self, FsError> {
+        Self::for_file_with_bytes(file, result, Vec::new())
+    }
+
+    pub fn for_file_with_bytes(
+        file: Option<&Path>,
+        result: &impl Serialize,
+        bytes: Vec<u8>,
+    ) -> Result<Self, FsError> {
+        let real_path = file.map(path_text);
+        Self::with_bytes(&FileReply { result, real_path }, bytes)
+    }
+
     pub fn json(value: &impl Serialize) -> Result<Self, FsError> {
         Self::with_bytes(value, Vec::new())
     }

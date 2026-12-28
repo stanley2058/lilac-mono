@@ -126,11 +126,18 @@ function nextEnds(text: string, word: RegExp, previous: readonly number[], barri
 
 export function dangerousReasonInText(
   text: string,
-  options: Pick<AnalyzeOptions, "allowTmpdirVar" | "cwd" | "paranoidRm"> = {},
+  options: Pick<
+    AnalyzeOptions,
+    "allowTmpdirVar" | "cwd" | "onOtherHost" | "paranoidRm" | "remoteHome"
+  > = {},
 ): BashSafetyViolation | null {
   for (const match of text.matchAll(/\brm\b([^\n;|&)]*)/giu)) {
     const tokens = ["rm", ...tokenizeStaticText(match[1] ?? "")];
-    const filesystemReason = analyzeDestructiveFilesystemCommand(tokens, options.cwd);
+    const filesystemReason = analyzeDestructiveFilesystemCommand(
+      tokens,
+      options.cwd,
+      options.onOtherHost,
+    );
     if (filesystemReason) return filesystemReason;
     if (!hasRecursiveFlag(tokens)) continue;
     const hasDynamicTarget = hasDynamicRmOperand(tokens);
@@ -148,6 +155,7 @@ export function dangerousReasonInText(
       originalCwd: options.cwd,
       paranoid: options.paranoidRm,
       allowTmpdirVar: options.allowTmpdirVar,
+      remoteHome: options.remoteHome,
     });
     if (reason) return reason;
   }
@@ -165,6 +173,7 @@ export function dangerousReasonInText(
     const reason = analyzeDestructiveFilesystemCommand(
       [command, ...tokenizeStaticText(match[2] ?? "")],
       options.cwd,
+      options.onOtherHost,
     );
     if (reason) return reason;
   }

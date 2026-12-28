@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { env } from "@stanley2058/lilac-utils";
@@ -57,6 +57,33 @@ describe("bash on an SSH host", () => {
       expect(lines).toContain("LILAC_TOOL_CALL_ID=call");
       expect(result.stdout).not.toContain("LILAC_CONTROL_CAPABILITY");
       expect(result.stdout).not.toContain("GITHUB_TOKEN");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "refuses to remove .git, which Core cannot see, and lets other removals through",
+    async () => {
+      const host = hosts.freshHost();
+      const made = await run(host, { command: "mkdir -p project/.git project/build" });
+      expect(made.exitCode).toBe(0);
+      const cwd = "~/project";
+      expect(await run(host, { command: "rmdir .git", cwd })).toMatchObject({
+        executionError: { type: "blocked", code: "protected_git_metadata" },
+      });
+      const cleaned = await run(host, { command: "rm -rf build && ls -A", cwd });
+      expect(cleaned).toMatchObject({ exitCode: 0, stdout: ".git\n" });
+      const fromHome = "mkdir ~/project/build && cd ~/project && rm -rf build && ls -A";
+      expect(await run(host, { command: fromHome })).toMatchObject({
+        exitCode: 0,
+        stdout: ".git\n",
+      });
+      // The user on the host can have the same home path as Core. This directory does not exist.
+      const absolute = await run(host, {
+        command: "cd ~/lilac-absent && rm -rf build",
+        cwd: path.join(process.env.HOME ?? homedir(), "lilac-absent"),
+      });
+      expect(absolute.executionError?.type).not.toBe("blocked");
     },
     TEST_TIMEOUT_MS,
   );

@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { localRunner } from "@stanley2058/lilac-remote-runner";
@@ -108,11 +108,12 @@ test("a regex edit refuses text that changed during its search, also when it was
     const fs = new FileSystem(root);
     await fs.readFile({ path: file });
     const call = localRunner.call.bind(localRunner);
+    // The first call finds the file's real path, the second one asks for the search.
     let edits = 0;
     using _call = spyOn(localRunner, "call").mockImplementation(
       async (request, schema, options) => {
         const reply = await call(request, schema, options);
-        if (request.op === "edit_file" && edits++ === 0) {
+        if (request.op === "edit_file" && ++edits === 2) {
           await writeFile(file, "a much longer one two");
           await fs.readFile({ path: file });
         }
@@ -123,9 +124,42 @@ test("a regex edit refuses text that changed during its search, also when it was
       path: file,
       edits: [{ type: "replace_snippet", target: "t.o", matching: "regex", newText: "2" }],
     });
-    expect(edited.success).toBe(false);
-    expect(edits).toBe(2);
+    expect(edited).toMatchObject({ success: false, error: { code: "HASH_MISMATCH" } });
+    expect(edits).toBe(3);
     expect(await readFile(file, "utf8")).toBe("a much longer one two");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an edit refuses an unread file that a link leads to since the check, even with the same text", async () => {
+  const root = await mkdtemp(join(tmpdir(), "audit-link-"));
+  try {
+    const link = join(root, "link.txt");
+    await writeFile(join(root, "read.txt"), "old");
+    await writeFile(join(root, "unread.txt"), "old");
+    await symlink("read.txt", link);
+    const fs = new FileSystem(root);
+    await fs.readFile({ path: link });
+    const call = localRunner.call.bind(localRunner);
+    let edits = 0;
+    using _call = spyOn(localRunner, "call").mockImplementation(
+      async (request, schema, options) => {
+        const reply = await call(request, schema, options);
+        if (request.op === "edit_file" && ++edits === 1) {
+          await rm(link);
+          await symlink("unread.txt", link);
+        }
+        return reply;
+      },
+    );
+    const edited = await fs.editFile({
+      path: link,
+      edits: [{ type: "replace_snippet", target: "old", newText: "new" }],
+    });
+    expect(edited).toMatchObject({ success: false, error: { code: "NOT_READ" } });
+    expect(edits).toBe(2);
+    expect(await readFile(join(root, "unread.txt"), "utf8")).toBe("old");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
