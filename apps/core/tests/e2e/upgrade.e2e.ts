@@ -209,6 +209,6 @@ test("a question asked before the upgrade can be answered after it", async () =>
 }, 60_000);
 
 test("the previous release is the one that wrote the data", () => {
-  expect(previous.tag).toMatch(/^build-/u);
+  expect(previous.commit).toMatch(/^[0-9a-f]{40}$/u);
   expect(previous.root).not.toBe(path.resolve(import.meta.dir, "../../../.."));
 });

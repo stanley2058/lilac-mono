@@ -284,6 +284,11 @@ To debug a failure, keep Core's output with `LILAC_E2E_LOG_DIR=<dir>` and raise 
 land as `test.failing` with a comment that names it; its fix flips the test back. Like the resilience
 cases, these need Docker and the `redis:7-alpine` image. CI runs them after the resilience cases.
 
+`upgrade.e2e.ts` starts the release pinned in `apps/core/tests/e2e/harness/previous-release.ts`, then upgrades
+its data to HEAD. Move `PREVIOUS_RELEASE_COMMIT` when you refresh the
+[client schema snapshot](#client-wire-compatibility), and always after a release that changes a stored data
+contract. To test another release once, set `LILAC_E2E_PREVIOUS_TAG` to its tag or full commit ID.
+
 ### Stress harness
 
 `apps/core/tests/stress` sends large and awkward data through the production entry point, then audits every
@@ -401,11 +406,10 @@ committed projection rows, against frozen JSON Schemas in
 `packages/client-protocol/compat/previous-release`. Docker is required. Payloads stay
 in memory and failures report the kind, JSON Pointer and upgrade guidance.
 
-The baseline comes from the newest `build-*` release tag older than HEAD (currently
-`build-1bf249baeb8b-42575334640-1`): the codegen extracts that release, as the upgrade scenario
-does, and exports its schemas there. Released clients decode only the bootstrap reply and IndexedDB
-cache rows (which hold every display part) with their strict schemas, so those payloads must match
-the baseline exactly. Other oRPC results reach clients unvalidated; for them the gate allows added
+The baseline comes from a release (currently `build-1bf249baeb8b-42575334640-1`): the codegen
+extracts the release that the upgrade scenario pins and exports its schemas there. Released clients
+decode only the bootstrap reply and IndexedDB cache rows (which hold every display part) with their
+strict schemas, so those payloads must match the baseline exactly. Other oRPC results reach clients unvalidated; for them the gate allows added
 properties but fails on a removed, renamed or retyped field.
 It includes all exported protocol schemas and every oRPC output, including inline
 outputs and subscription yields. Names with the same schema share one file, and
@@ -418,8 +422,9 @@ streams, failed turns and rewind. Workflow list replies are covered; creating a
 workflow card is left to the workflow tests. This gate checks old-client decoding;
 it does not freeze execution semantics or provide a historical payload corpus.
 
-After each release, run `bun run codegen:client-protocol-compat`, review and commit the
-snapshot, and update the release tag above. Keep the
+After each release, move `PREVIOUS_RELEASE_COMMIT` to it, run
+`bun run codegen:client-protocol-compat`, review and commit the snapshot, and update the release
+tag above. Keep the
 previous-release snapshot frozen during development. For an intentional breaking
 change, first bump the protocol or cache projection version so affected clients
 reload or discard old rows, document deployment/rollback in `MIGRATIONS.md`, then

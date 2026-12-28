@@ -2,7 +2,8 @@
 
 Read this before changing deployed binaries or stored-data formats. Configuration-file conversions are
 in [Core configuration upgrades](docs/core-config-migrations.md); native setup is in
-[Native surface](docs/native-surface.md).
+[Native surface](docs/native-surface.md). After a release that changes a stored data contract, move the
+[upgrade test's pinned release](DEVELOPMENT.md#end-to-end-agent-scenarios) to it.
 
 This file covers upgrades from release `build-36f8bfddc577-46383573740-1` (2026-11-30) or later. An older
 installation must run that release first; see
