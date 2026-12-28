@@ -29,7 +29,7 @@ import type {
 
 import { parseSshCwdTarget, toBashSafetyCwdForRemote } from "./ssh/ssh-cwd";
 import {
-  describeLostCommand,
+  describeUnreportedEnd,
   describeStartFailure,
   LOCAL_TARGET,
   remoteCommandSpec,
@@ -1073,7 +1073,7 @@ function describeFailedRun(
   stdout: BashCapture[0],
   stderr: BashCapture[1],
   exit: ProcessExit | undefined,
-  outputLost: boolean,
+  command: RunnerProcess,
 ):
   | {
       readonly log: string;
@@ -1081,7 +1081,7 @@ function describeFailedRun(
       readonly error: Extract<BashExecutionError, { type: "exception" }>;
     }
   | undefined {
-  if (exit?.lost || outputLost) {
+  if (exit?.lost || command.outputLost) {
     return {
       log: "bash connection lost",
       fields: target.kind === "ssh" ? { sshHost: target.host } : {},
@@ -1089,7 +1089,7 @@ function describeFailedRun(
         type: "exception",
         code: "connection_lost",
         phase: "unknown",
-        message: describeLostCommand(target),
+        message: describeUnreportedEnd(target, command),
       },
     };
   }
@@ -1577,7 +1577,8 @@ export async function executeBash(
       literalSecrets,
     );
 
-    if (termination) {
+    // A stop counts only when the host reported the end of the command.
+    if (termination && !exit?.lost) {
       return Result.ok(
         finishTerminated(termination, output, {
           exitCode,
@@ -1587,7 +1588,7 @@ export async function executeBash(
       );
     }
 
-    const failed = describeFailedRun(target, stdoutResult, stderrResult, exit, child.outputLost);
+    const failed = describeFailedRun(target, stdoutResult, stderrResult, exit, child);
     if (failed) {
       logBashError(failed.log, {
         durationMs,

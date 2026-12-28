@@ -98,6 +98,18 @@ describe("the local runner", () => {
     TEST_TIMEOUT_MS,
   );
 
+  it.skipIf(process.platform !== "linux")(
+    "reports only the command lost when something kills its supervisor",
+    async () => {
+      const command = (await localRunner.spawn(bash("exec sleep 300"))).unwrap();
+      process.kill(parentOf(command.pid), "SIGKILL");
+      expect(await command.exited).toMatchObject({ lost: true });
+      expect(command.exitLost).toBeFalse();
+      command.release();
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   it(
     "does not keep an idle process alive",
     async () => {

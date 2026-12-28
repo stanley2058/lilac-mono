@@ -1,6 +1,8 @@
 //! Talks to `lilac-remote serve` the way Core does.
 
-use std::io::{BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -668,6 +670,14 @@ fn a_command_cancelled_before_its_start_never_runs() {
 }
 
 #[test]
+fn a_cancellation_that_crosses_the_start_ends_the_command() {
+    let mut runner = Runner::start(&[]);
+    let id = runner.spawn(script("sleep 300"));
+    runner.send(CANCEL, id, &[]);
+    assert_eq!(runner.finish(id).signal.as_deref(), Some("SIGTERM"));
+}
+
+#[test]
 fn the_end_of_one_session_leaves_the_commands_of_another() {
     let dir = TempDir::new();
     let gate = dir.join("gate");
@@ -725,4 +735,45 @@ fn reports_a_failed_write_as_a_write() {
         reply["value"]["error"]["message"], "EFBIG: file too large, write",
         "{reply}"
     );
+}
+
+#[test]
+fn a_supervisor_whose_input_ends_reports_the_exit_after_the_cleanup() {
+    // The shell itself ends at once, and one child ignores the signal.
+    assert_exit_follows_cleanup(&format!(
+        "(trap '' TERM; exec sleep 300) & a=$!; {DETACH}sleep 301 & echo \"$a $!\" > $PIDS; wait"
+    ));
+}
+
+#[test]
+fn a_supervisor_whose_input_ends_reports_a_command_that_only_a_kill_ends() {
+    assert_exit_follows_cleanup("trap '' TERM; echo $$ > $PIDS; exec sleep 300");
+}
+
+fn assert_exit_follows_cleanup(command: &str) {
+    let dir = TempDir::new();
+    let pids = dir.join("pids");
+    let (mut control, supervisor_end) = UnixStream::pair().unwrap();
+    let mut supervisor = Command::new(env!("CARGO_BIN_EXE_lilac-remote"))
+        .arg("supervise")
+        .stdin(Stdio::from(OwnedFd::from(supervisor_end)))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let spec = script(&format!("PIDS={}; {command}", pids.display())).to_string();
+    control
+        .write_all(&(spec.len() as u32).to_be_bytes())
+        .unwrap();
+    control.write_all(spec.as_bytes()).unwrap();
+    let mut statuses = BufReader::new(control.try_clone().unwrap()).lines();
+    assert!(statuses.next().unwrap().unwrap().contains("started"));
+    let recorded = read_pids(&pids);
+    control.shutdown(std::net::Shutdown::Write).unwrap();
+    let status = statuses.next().unwrap().unwrap();
+    assert!(status.contains("exited"), "{status}");
+    for pid in recorded {
+        assert!(!process_exists(pid), "process {pid} survived");
+    }
+    supervisor.wait().unwrap();
 }

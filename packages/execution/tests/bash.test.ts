@@ -12,7 +12,8 @@ import {
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Panic } from "better-result";
+import { localRunner, RunnerProcess } from "@stanley2058/lilac-remote-runner";
+import { Panic, Result } from "better-result";
 
 import { getTestBlobStore } from "../../blob-storage/tests/helpers/blob-store";
 import { isAlive, SETSID, useShortGracePeriods } from "./ssh/remote-runner-hosts";
@@ -442,6 +443,28 @@ rmdir "$media_dir"`,
       const result = await executeBash({ command: "pwd -P", cwd }, { environmentProvider });
       expect(result.stdout.trim()).toBe(expected);
     }
+  });
+
+  it.each([
+    ["the connection drops", (command: RunnerProcess) => command.lose()],
+    ["Core gives up", (command: RunnerProcess) => command.release()],
+  ])("does not call a command cancelled when %s before it ends", async (_case, leave) => {
+    const controller = new AbortController();
+    const ignore = () => undefined;
+    using _spawn = spyOn(localRunner, "spawn").mockImplementation(async () => {
+      const command: RunnerProcess = new RunnerProcess(
+        1,
+        { acknowledge: ignore, terminate: () => leave(command), kill: ignore, release: ignore },
+        ignore,
+      );
+      queueMicrotask(() => controller.abort());
+      return Result.ok(command);
+    });
+    const result = await executeBash(
+      { command: "true" },
+      { environmentProvider, abortSignal: controller.signal },
+    );
+    expect(result.executionError).toMatchObject({ type: "exception", code: "connection_lost" });
   });
 
   it("follows a link in the cwd before its parent", async () => {

@@ -6,6 +6,7 @@ import { PROTOCOL_VERSION, readUint32 } from "./frames";
 
 export type RunnerReply<T> = { readonly value: T; readonly bytes: Uint8Array };
 
+/** The code is null when something killed the supervisor, so nobody saw the command end. */
 export type ReportedExit = { readonly code: number | null; readonly signal: string | null };
 
 const helloSchema = z.object({ protocol: z.literal(PROTOCOL_VERSION), home: z.string() });

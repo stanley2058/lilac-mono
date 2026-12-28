@@ -22,7 +22,7 @@ export type ProcessExit = {
   /** A shell's exit code: 128 plus the signal number for a signalled command. */
   readonly exitCode: number;
   readonly signal: string | null;
-  /** The session or the caller left before the command ended, so its supervisor ends it. */
+  /** Nobody saw the command end, so it can still run. */
   readonly lost: boolean;
 };
 
@@ -35,8 +35,6 @@ export type ProcessControls = {
 
 export type OutputStreamName = "stdout" | "stderr";
 
-/** Without its supervisor, the runner kills the command and nobody learns how it ended. */
-const SUPERVISOR_KILLED_EXIT_CODE = 128 + 9;
 const LOST_EXIT: ProcessExit = { exitCode: -1, signal: null, lost: true };
 
 /** Tells the runner that output was used only when a reader took it. */
@@ -112,6 +110,8 @@ export class RunnerProcess {
   readonly #exit = Promise.withResolvers<ProcessExit>();
   readonly #streams: Record<OutputStreamName, OutputStream>;
   #released = false;
+  #hasExited = false;
+  #exitLost = false;
   #outputLost = false;
 
   constructor(
@@ -124,6 +124,11 @@ export class RunnerProcess {
       stdout: new OutputStream((bytes) => controls.acknowledge("stdout", bytes)),
       stderr: new OutputStream((bytes) => controls.acknowledge("stderr", bytes)),
     };
+  }
+
+  /** The session ended before the command did, so nobody knows how it ended. False after `release`. */
+  get exitLost(): boolean {
+    return this.#exitLost;
   }
 
   /** The session ended while output was still to come, which can also be after the command's exit. */
@@ -173,14 +178,13 @@ export class RunnerProcess {
   }
 
   receiveExit(exit: ReportedExit): void {
-    this.#exit.resolve({
-      exitCode: exit.code ?? SUPERVISOR_KILLED_EXIT_CODE,
-      signal: exit.signal,
-      lost: false,
-    });
+    this.#hasExited = true;
+    if (exit.code === null) return this.#exit.resolve(LOST_EXIT);
+    this.#exit.resolve({ exitCode: exit.code, signal: exit.signal, lost: false });
   }
 
   lose(): void {
+    this.#exitLost = !this.#hasExited;
     this.#outputLost = !this.#streams.stdout.isEnded || !this.#streams.stderr.isEnded;
     this.#finish();
   }

@@ -116,7 +116,7 @@ describe("bash on an SSH host", () => {
         executionError: {
           type: "exception",
           code: "connection_lost",
-          message: `The connection to ${host} was lost while the command ran. The command may have partly run. Its unfinished processes are stopped. Check the state before you run it again.`,
+          message: `The connection to ${host} was lost while the command ran. The command may have partly run. Its host stops what is unfinished. Check the state before you run it again.`,
         },
         truncation: { completeOutputRetained: false },
       });
@@ -236,7 +236,7 @@ describe("jobs on an SSH host", () => {
         outputTruncated: true,
       });
       expect(projectJob(ended).outcome).toBe(
-        "was stopped because the connection to its host was lost, and may have partly run",
+        "was lost because its host disconnected or did not confirm that the command ended, and may have partly run",
       );
     },
     TEST_TIMEOUT_MS,

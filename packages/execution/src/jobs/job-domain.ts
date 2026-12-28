@@ -116,9 +116,8 @@ export function jobLogFileName(jobId: string): string {
 /** A job without a local process ID runs on an SSH host. */
 function describeLoss(job: Pick<JobRecord, "stopReason" | "pid">): string {
   if (job.stopReason !== "connection_lost") return "was lost when Core restarted";
-  const cause =
-    job.pid === null ? "the connection to its host was lost" : "the local command runner ended";
-  return `was stopped because ${cause}, and may have partly run`;
+  const host = job.pid === null ? "its host" : "the local command runner";
+  return `was lost because ${host} disconnected or did not confirm that the command ended, and may have partly run`;
 }
 
 export function describeJobOutcome(

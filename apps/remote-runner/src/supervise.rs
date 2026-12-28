@@ -192,6 +192,14 @@ impl Exit {
         self.lock().has_exited
     }
 
+    /// The command is gone a moment before the reaper reports it, and the report ends with this process.
+    fn wait_until_reported(&self) {
+        let deadline = Instant::now() + KILL_GRACE;
+        while !self.has_happened() && Instant::now() < deadline {
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+
     fn record(&self, status: Status) {
         let mut state = self.lock();
         state.has_exited = true;
@@ -286,15 +294,15 @@ impl Supervisor {
 
     /// The runner is gone or gave the command up.
     fn finish(self) {
-        if self.owns_tree() && self.termination.is_none() {
-            return end_tree(self.group);
-        }
+        let owns_tree = self.owns_tree();
         match self.termination {
             Some(termination) => {
                 let _ = termination.join();
             }
+            None if owns_tree => self.exit.hold_during(|| end_tree(self.group)),
             None => end_group(self.group),
         }
+        self.exit.wait_until_reported();
     }
 }
 

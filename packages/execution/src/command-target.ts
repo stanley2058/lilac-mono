@@ -1,4 +1,5 @@
 import {
+  CANCEL_UNCONFIRMED,
   localRunner,
   type CommandSpec,
   type RunnerConnection,
@@ -43,7 +44,7 @@ export function remoteCommandSpec(params: {
 
 export type CommandHandle = Pick<
   RunnerProcess,
-  "pid" | "exited" | "outputLost" | "terminate" | "kill" | "release"
+  "pid" | "exited" | "exitLost" | "outputLost" | "terminate" | "kill" | "release"
 >;
 
 /**
@@ -73,9 +74,16 @@ export function releaseIfStuck(command: CommandHandle): void {
 }
 
 const PARTLY_RUN_NOTE =
-  "The command may have partly run. Its unfinished processes are stopped. Check the state before you run it again.";
+  "The command may have partly run. Its host stops what is unfinished. Check the state before you run it again.";
 
-export function describeLostCommand(target: CommandTarget): string {
+/** For a command that was stopped or lost without a report of its end. */
+export function describeUnreportedEnd(target: CommandTarget, command: CommandHandle): string {
+  if (command.exitLost || command.outputLost) return describeLostCommand(target);
+  const host = target.kind === "ssh" ? target.host : "The local command runner";
+  return `${host} did not confirm that the command ended. It may still run. Check the state before you run it again.`;
+}
+
+function describeLostCommand(target: CommandTarget): string {
   if (target.kind === "ssh")
     return `The connection to ${target.host} was lost while the command ran. ${PARTLY_RUN_NOTE}`;
   return `The local command runner ended while the command ran. ${PARTLY_RUN_NOTE}`;
@@ -96,7 +104,13 @@ export function describeStartFailure(
     case "connect":
       return { kind: "not-started", message: failure.message };
     case "lost":
-      return { kind: "lost", message: describeLostCommand(target) };
+      return {
+        kind: "lost",
+        message:
+          failure.code === CANCEL_UNCONFIRMED
+            ? `${failure.message}. ${PARTLY_RUN_NOTE}`
+            : describeLostCommand(target),
+      };
     case "reply":
       break;
   }

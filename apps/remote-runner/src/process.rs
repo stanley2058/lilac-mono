@@ -52,24 +52,22 @@ struct StartingState {
 }
 
 impl StartingProcess {
-    /// The supervisor does not start the command anymore, or ends it when it just did.
+    /// The supervisor sees the end of its input. Then it does not start the command, or ends it.
     pub fn cancel(&self) {
         let mut state = self.lock();
         state.cancelled = true;
-        if let Some(control) = &mut state.control {
-            let _ = control.write_all(&[CONTROL_TERMINATE]);
+        if let Some(control) = &state.control {
+            let _ = control.shutdown(std::net::Shutdown::Write);
         }
     }
 
-    /// Holds the lock, so that a cancellation comes either before the spec, which then stays here, or
-    /// after it, where the supervisor finds it before it starts the command.
-    fn send_spec(&self, mut control: &UnixStream, spec: &[u8]) -> io::Result<()> {
+    /// Comes before the spec, so that a cancellation finds the socket while the spec is on its way.
+    /// Writing the spec can block, so it happens without the lock.
+    fn begin(&self, control: &UnixStream) -> io::Result<()> {
         let mut state = self.lock();
         if state.cancelled {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        control.write_all(&(spec.len() as u32).to_be_bytes())?;
-        control.write_all(spec)?;
         state.control = Some(control.try_clone()?);
         Ok(())
     }
@@ -124,7 +122,10 @@ pub fn run(
         let stdout = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let stderr = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let outputs = [OwnedFd::from(stdout), OwnedFd::from(stderr)];
-        starting.send_spec(&control, &encoded)?;
+        starting.begin(&control)?;
+        let mut writer = &control;
+        writer.write_all(&(encoded.len() as u32).to_be_bytes())?;
+        writer.write_all(&encoded)?;
         let mut statuses = BufReader::new(control.try_clone()?);
         let first = read_status(&mut statuses)?;
         let (wake_reader, wake) = {
@@ -403,5 +404,34 @@ impl RunningProcess {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancellation_does_not_wait_for_a_spec_that_nobody_reads() {
+        let (control, mut supervisor) = UnixStream::pair().unwrap();
+        let starting = StartingProcess::default();
+        starting.begin(&control).unwrap();
+        let spec = vec![0u8; 16 * 1024 * 1024];
+        let sent = spec.len();
+        let writer = std::thread::spawn(move || (&control).write_all(&spec));
+        supervisor.read_exact(&mut [0]).unwrap();
+        starting.cancel();
+        let mut rest = Vec::new();
+        supervisor.read_to_end(&mut rest).unwrap();
+        assert!(rest.len() + 1 < sent);
+        assert!(writer.join().unwrap().is_err());
+    }
+
+    #[test]
+    fn a_cancelled_start_sends_nothing() {
+        let (control, _supervisor) = UnixStream::pair().unwrap();
+        let starting = StartingProcess::default();
+        starting.cancel();
+        assert!(starting.begin(&control).is_err());
     }
 }

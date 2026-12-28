@@ -13,6 +13,7 @@ import {
 import { createBashOutputSanitizer } from "../bash-output-sanitizer";
 import {
   describeStartFailure,
+  describeUnreportedEnd,
   killCommand,
   stopCommand,
   releaseIfStuck,
@@ -815,15 +816,15 @@ export class JobService {
     const { job, launch, logHandle } = input;
     const started = await runnerFor(launch.target).spawn(launch.spec, starting.controller.signal);
     const isWanted = starting.requestedStop === null && !this.#closing;
-    // From here on, a stop finds the running job.
-    if (isWanted) this.#starting.delete(job.jobId);
     return started.match<Promise<ResultType<JobRecord, JobServiceError>>>({
       ok: async (command) => {
         const timeoutMs = this.#remainingMs(job);
         if (isWanted) return this.#runProcess({ ...input, timeoutMs, command });
         stopCommand(command, () => undefined);
-        await command.exited;
+        const exit = await command.exited;
         await closeLog(logHandle);
+        if (exit.lost && !this.#closing)
+          return this.#failSpawn(job, describeUnreportedEnd(launch.target, command), true);
         return this.#endUnstarted(job, starting.requestedStop);
       },
       err: async (error) => {
@@ -832,7 +833,7 @@ export class JobService {
         const failure = describeStartFailure(launch.target, cwd, error);
         const isLost = failure.kind === "lost";
         // A host that did not confirm a stop can still have run the command.
-        if (!isWanted && (this.#closing || !isLost))
+        if (isLost ? this.#closing : !isWanted)
           return this.#endUnstarted(job, starting.requestedStop);
         return this.#failSpawn(job, failure.message, isLost);
       },
@@ -844,7 +845,7 @@ export class JobService {
     job: JobRecord,
     stop: RequestedStop | null,
   ): ResultType<JobRecord, JobServiceError> {
-    if (!stop) return this.#currentJob(job.jobId);
+    if (!stop || this.#closing) return this.#currentJob(job.jobId);
     logger.info("job stopped before it started", jobLogFields(job));
     const finished = this.#store.finish(job.jobId, {
       ...stop,
@@ -888,6 +889,8 @@ export class JobService {
       return this.#failSpawn(job, "Could not record the job process");
     }
 
+    // From here on, a stop finds the running job.
+    this.#starting.delete(job.jobId);
     this.#trackProcess({ job, process, log, timeoutMs });
     logger.info("job spawned", { ...jobLogFields(job), pid: command.pid, timeoutMs });
     return this.#currentJob(job.jobId);
@@ -988,7 +991,13 @@ export class JobService {
         if (late.kind === "panic") this.#reportPanic(late.panic);
       });
     }
-    this.#recordEnd({ job, running, exitCode: isLost ? null : exit.exitCode, log });
+    this.#recordEnd({
+      job,
+      running,
+      exitCode: isLost ? null : exit.exitCode,
+      isEndUnknown: exit.lost,
+      log,
+    });
   }
 
   /** Restricted Bash cannot stream, so its output reaches the log when the command ends. */
@@ -1051,18 +1060,20 @@ export class JobService {
     readonly running: RunningJob;
     /** Null when the connection to the command was lost. */
     readonly exitCode: number | null;
+    /** Nobody reported the end of the command, so it can still run. */
+    readonly isEndUnknown?: boolean;
     readonly log: JobOutputLog;
   }): void {
-    const { job, running, exitCode, log } = input;
+    const { job, running, exitCode, isEndUnknown = false, log } = input;
     this.#running.delete(job.jobId);
     if (this.#closing) return;
 
-    const stop = running.requestedStop;
+    const stop = isEndUnknown ? null : running.requestedStop;
     const ending = {
       status: stop?.status ?? (exitCode === null ? "lost" : "exited"),
       exitCode: stop ? null : exitCode,
       stopReason: stop?.stopReason ?? (exitCode === null ? "connection_lost" : null),
-      delivery: stop?.delivery ?? "pending",
+      delivery: running.requestedStop?.delivery ?? "pending",
       outputBytes: log.bytes,
       outputTruncated: log.isTruncated,
     } as const;

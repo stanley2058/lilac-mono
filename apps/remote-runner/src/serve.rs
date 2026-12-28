@@ -58,14 +58,7 @@ pub struct Session {
 }
 
 pub fn serve(liveness: Option<Duration>) -> ExitCode {
-    let session = Arc::new(Session {
-        calls: Mutex::new(HashMap::new()),
-        processes_changed: Condvar::new(),
-        writes: Arc::default(),
-        started: Instant::now(),
-        last_received_ms: AtomicU64::new(0),
-        ending: OnceLock::new(),
-    });
+    let session = Arc::new(Session::new());
     let mut stdout = io::stdout();
     if stdout
         .write_all(MAGIC)
@@ -171,6 +164,17 @@ impl<R: Read> Read for Watched<R> {
 }
 
 impl Session {
+    fn new() -> Self {
+        Self {
+            calls: Mutex::new(HashMap::new()),
+            processes_changed: Condvar::new(),
+            writes: Arc::default(),
+            started: Instant::now(),
+            last_received_ms: AtomicU64::new(0),
+            ending: OnceLock::new(),
+        }
+    }
+
     fn elapsed_ms(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
     }
@@ -208,7 +212,10 @@ impl Session {
             (Some(Call::Files(context)), client::CANCEL) => context.cancel(),
             (Some(Call::Starting(process)), client::CANCEL) => process.cancel(),
             (Some(Call::Process(process)), client::ACK) => process.acknowledge(&frame.payload),
-            (Some(Call::Process(process)), client::TERMINATE) => process.terminate(),
+            // Core cancels a start until it learns that the command runs.
+            (Some(Call::Process(process)), client::TERMINATE | client::CANCEL) => {
+                process.terminate();
+            }
             (Some(Call::Process(process)), client::KILL) => process.kill(),
             (Some(Call::Process(process)), client::RELEASE) => process.release(),
             _ => {}
@@ -231,10 +238,22 @@ impl Session {
         }
     }
 
+    /// False once the session ends, because its end looks at the calls only once.
+    fn admit(&self, id: u32, call: Call) -> bool {
+        let mut calls = lock(&self.calls);
+        if self.ending.get().is_some() {
+            return false;
+        }
+        calls.insert(id, call);
+        true
+    }
+
     /// Starting looks at the working directory, which can hang on a network mount.
     fn start_process(self: &Arc<Self>, id: u32, spec: CommandSpec, frames: &FrameSender) {
         let starting = Arc::new(StartingProcess::default());
-        lock(&self.calls).insert(id, Call::Starting(Arc::clone(&starting)));
+        if !self.admit(id, Call::Starting(Arc::clone(&starting))) {
+            return;
+        }
         let session = Arc::clone(self);
         let frames = frames.clone();
         self.start_thread(id, &frames.clone(), move || {
@@ -274,7 +293,9 @@ impl Session {
             }),
             Arc::clone(&self.writes),
         );
-        lock(&self.calls).insert(id, Call::Files(context.clone()));
+        if !self.admit(id, Call::Files(context.clone())) {
+            return;
+        }
         let session = Arc::clone(self);
         let frames = frames.clone();
         self.start_thread(id, &frames.clone(), move || {
@@ -341,4 +362,18 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admits_no_call_once_the_session_ends() {
+        let session = Session::new();
+        assert!(session.admit(1, Call::Starting(Arc::default())));
+        session.ending.set(()).unwrap();
+        assert!(!session.admit(2, Call::Starting(Arc::default())));
+        assert_eq!(lock(&session.calls).len(), 1);
+    }
 }

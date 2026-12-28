@@ -536,6 +536,98 @@ describe("JobService", () => {
     expect(await untilEnded(slow, job.jobId)).toMatchObject({ status: "timed_out" });
   });
 
+  function lostCommand(whenStopped: (command: RunnerProcess) => void): RunnerProcess {
+    const ignore = () => undefined;
+    const command: RunnerProcess = new RunnerProcess(
+      1,
+      { acknowledge: ignore, terminate: () => whenStopped(command), kill: ignore, release: ignore },
+      ignore,
+    );
+    return command;
+  }
+
+  it("does not call a job stopped when the connection drops before the command ends", async () => {
+    using _spawn = spyOn(localRunner, "spawn").mockImplementation(async () =>
+      Result.ok(lostCommand((command) => command.lose())),
+    );
+    const job = (await start(service, "true")).unwrap();
+    const stopped = (await service.stop(owner.sessionId, job.jobId)).unwrap();
+    expect(stopped).toMatchObject({ status: "lost", stopReason: "connection_lost" });
+  });
+
+  it("does not call a job stopped when Core gives up before the command ends", async () => {
+    using _spawn = spyOn(localRunner, "spawn").mockImplementation(async () =>
+      Result.ok(lostCommand((command) => command.release())),
+    );
+    const job = (await start(service, "true")).unwrap();
+    const stopped = (await service.stop(owner.sessionId, job.jobId)).unwrap();
+    expect(stopped).toMatchObject({ status: "lost", stopReason: "connection_lost" });
+  });
+
+  it("waits at shutdown for a job whose start has just failed", async () => {
+    const spawning = Promise.withResolvers<void>();
+    const failed = Promise.withResolvers<void>();
+    using _spawn = spyOn(localRunner, "spawn").mockImplementation(async () => {
+      spawning.resolve();
+      await failed.promise;
+      return Result.err(new RunnerFailure({ phase: "reply", code: "ENOENT", message: "no bash" }));
+    });
+    const starting = start(service, "true");
+    await spawning.promise;
+    failed.resolve();
+    // The service sees the failure within these turns, but closing the log needs real I/O.
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    await service.close();
+    const [log] = readdirSync(path.join(dir, "logs"));
+    expect(store.get(path.parse(log!).name).unwrap()?.status).toBe("failed");
+    expect((await starting).isErr()).toBeTrue();
+  });
+
+  it("waits at shutdown for a job whose start cannot be recorded", async () => {
+    const closed = Promise.withResolvers<JobRecord | null>();
+    using _marked = spyOn(store, "markRunning").mockImplementationOnce((jobId) => {
+      void service.close().then(() => closed.resolve(store.get(jobId).unwrap()));
+      return Result.err(new JobStoreFailed({ code: "SQLITE_FULL", message: "disk full" }));
+    });
+    expect((await start(service, "sleep 60")).isErr()).toBeTrue();
+    expect((await closed.promise)?.status).toBe("failed");
+  });
+
+  it("closes the output of a job that is lost while a stop cancels its start", async () => {
+    using _spawn = spyOn(localRunner, "spawn").mockImplementation(async (_spec, signal) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      signal?.addEventListener("abort", () => resolve());
+      await promise;
+      return Result.ok(lostCommand((command) => command.lose()));
+    });
+    const options = { timeoutMs: 50, toolCallId: "lost-start" };
+    expect((await start(service, "true", options)).isErr()).toBeTrue();
+    const job = (await start(service, "true", options)).unwrap();
+    expect(job).toMatchObject({ status: "lost", stopReason: "connection_lost" });
+    const logPath = path.join(dir, "logs", `${job.jobId}.log`);
+    const open = readdirSync("/proc/self/fd").filter((entry) => {
+      try {
+        return readlinkSync(`/proc/self/fd/${entry}`) === logPath;
+      } catch {
+        return false;
+      }
+    });
+    expect(open).toEqual([]);
+  });
+
+  it("leaves a job that starts while Core closes for the next start", async () => {
+    const closing = createService();
+    using _spawn = spyOn(localRunner, "spawn").mockImplementation(async (_spec, signal) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      signal?.addEventListener("abort", () => resolve());
+      await promise;
+      void closing.close();
+      return Result.ok(lostCommand((command) => command.lose()));
+    });
+    const job = (await start(closing, "true", { timeoutMs: 50 })).unwrap();
+    expect(job.status).toBe("starting");
+  });
+
   it("does not report success when the end of the output is lost", async () => {
     using _spawn = spyOn(localRunner, "spawn").mockImplementation(async () => {
       const ignore = () => undefined;

@@ -83,6 +83,8 @@ type ActiveCall =
   | StartingProcess
   | { readonly kind: "process"; readonly process: RunnerProcess };
 
+/** The failure of a cancelled call that the runner did not answer in time. */
+export const CANCEL_UNCONFIRMED = "ECANCELUNCONFIRMED";
 const MISSED_PINGS = 3;
 /** A cancelled call that hangs, for example on a dead network mount, must not hold its caller. */
 const CANCEL_CONFIRMATION_LIMIT_MS = 10_000;
@@ -458,7 +460,11 @@ function sessionLost(message: string): RunnerFailure {
 }
 
 function cancellationUnconfirmed(): RunnerFailure {
-  return sessionLost("The host did not confirm the cancellation");
+  return new RunnerFailure({
+    phase: "lost",
+    code: CANCEL_UNCONFIRMED,
+    message: "The host did not confirm the cancellation",
+  });
 }
 
 /** For a call that found the session already gone. */

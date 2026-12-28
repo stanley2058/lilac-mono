@@ -136,6 +136,7 @@ describe("a lost session", () => {
     await new Response(cut.command.stderr).text();
     expect(cut.command.outputLost).toBeTrue();
     expect(complete.command.outputLost).toBeFalse();
+    expect(cut.command.exitLost).toBeFalse();
   });
 
   it("stops waiting for a cancelled write that the host does not answer", async () => {

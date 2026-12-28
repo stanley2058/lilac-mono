@@ -7,7 +7,7 @@ import {
   type SanitizedStreamTextResult,
 } from "../bash-output-sanitizer";
 import {
-  describeLostCommand,
+  describeUnreportedEnd,
   describeStartFailure,
   remoteCommandSpec,
   runnerFor,
@@ -80,14 +80,16 @@ export async function sshExecBash(params: {
       : setTimeout(() => stop("timeout"), params.timeoutMs);
   const finish = (
     result: Pick<SshExecResult, "stdout" | "stderr" | "exitCode" | "capped" | "errors">,
+    isEndKnown: boolean,
   ): SshExecResult => {
     clearTimeout(timer);
     params.signal?.removeEventListener("abort", onAbort);
     return {
       ...result,
       durationMs: Date.now() - startedAt,
-      timedOut: termination === "timeout",
-      aborted: termination === "aborted",
+      // A stop counts only when the host reported the end of the command.
+      timedOut: isEndKnown && termination === "timeout",
+      aborted: isEndKnown && termination === "aborted",
     };
   };
 
@@ -95,8 +97,10 @@ export async function sshExecBash(params: {
     remoteCommandSpec({ command: params.cmd, cwd }),
     stopped.signal,
   );
-  if (started.isErr())
-    return finish(notStarted(describeStartFailure(target, cwd, started.error).message));
+  if (started.isErr()) {
+    const failure = describeStartFailure(target, cwd, started.error);
+    return finish(notStarted(failure.message), failure.kind !== "lost");
+  }
   const command = started.value;
 
   const outputStop = new AbortController();
@@ -118,18 +122,21 @@ export async function sshExecBash(params: {
   ]);
   stopped.signal.removeEventListener("abort", onStop);
   command.release();
-  const isLost = (exit.lost || command.outputLost) && termination === undefined;
-  return finish({
-    stdout: stdout.text,
-    stderr: stderr.text,
-    exitCode: exit.exitCode,
-    capped: { stdout: stdout.capped, stderr: stderr.capped },
-    errors: {
-      ...(stdout.failure === undefined ? {} : { stdoutRead: stdout.failure }),
-      ...(stderr.failure === undefined ? {} : { stderrRead: stderr.failure }),
-      ...(isLost ? { connection: describeLostCommand(target) } : {}),
+  const isLost = exit.lost || (command.outputLost && termination === undefined);
+  return finish(
+    {
+      stdout: stdout.text,
+      stderr: stderr.text,
+      exitCode: exit.exitCode,
+      capped: { stdout: stdout.capped, stderr: stderr.capped },
+      errors: {
+        ...(stdout.failure === undefined ? {} : { stdoutRead: stdout.failure }),
+        ...(stderr.failure === undefined ? {} : { stderrRead: stderr.failure }),
+        ...(isLost ? { connection: describeUnreportedEnd(target, command) } : {}),
+      },
     },
-  });
+    !exit.lost,
+  );
 }
 
 function notStarted(
