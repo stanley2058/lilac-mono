@@ -1687,7 +1687,7 @@ export async function startBusAgentRunner(params: {
     const acceptedDelivery =
       requestDelivery && !pendingRecord
         ? await captureBusAgentRunnerOperation("durable request delivery admission", () =>
-            requestDelivery.handleDelivery(msg.data.requestDeliveryId),
+            requestDelivery.handleDelivery(msg.data.requestDeliveryId, msg.id),
           )
         : null;
     type DurableAdmissionDecision =

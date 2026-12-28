@@ -496,6 +496,73 @@ describe("durable request delivery", () => {
     await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
   });
 
+  test.each(["accepted", "terminal"] as const)(
+    "a producer that lost the reply and sends an %s request again gets its publication",
+    async (state) => {
+      const store = createStore();
+      const blobs = await memoryBlobStore();
+      const delivery = coordinator({ store, blobStore: blobs, now: () => 100 });
+      let publications = 0;
+      const requestDeliveryId = crypto.randomUUID();
+      const durableBus = createDurableCoreRequestBus({
+        transportBus: createLilacBus(claimRawBus(() => "unused")),
+        coordinator: delivery,
+        publisher: {
+          ...publicationClaimMethods(),
+          publish: async () => {
+            publications += 1;
+            return Result.err(new Error("The reply was lost"));
+          },
+          classifyFailure: () => ({ certainty: "ambiguous", code: "transport" }),
+        },
+      });
+      const { data, headers } = envelope({ requestDeliveryId, requestId: "request-reply-lost" });
+      const publish = () =>
+        durableBus.publish(lilacEventTypes.CmdRequestMessage, data, { headers });
+
+      expect((await publish()).match({ ok: () => null, err: (error) => error })).toMatchObject({
+        pending: true,
+      });
+      await delivery.handleDelivery(requestDeliveryId, "100-0");
+      if (state === "terminal")
+        (
+          await delivery.terminalize({ requestDeliveryId, outcome: { kind: "completed" } })
+        ).unwrap();
+      expect(store.load(requestDeliveryId).unwrap().state).toBe(state);
+      expect((await publish()).unwrap()).toMatchObject({ id: "100-0", duplicate: true });
+      expect(publications).toBe(1);
+      await close(store, blobs);
+    },
+  );
+
+  test("fails a request that is sent again after its publication failed for good", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const delivery = coordinator({ store, blobStore: blobs });
+    const requestDeliveryId = crypto.randomUUID();
+    const requestId = "request-publication-refused";
+    const publish = () =>
+      delivery.prepareAndPublish(
+        {
+          requestDeliveryId,
+          requestId,
+          envelope: envelope({ requestDeliveryId, requestId }),
+          inputHandles: [],
+        },
+        {
+          ...publicationClaimMethods(),
+          publish: async () => Result.err(new Error("Redis refused the entry")),
+          classifyFailure: () => ({ certainty: "known", code: "refused" }),
+        },
+      );
+
+    expect((await publish()).unwrap().status).toBe("terminalized");
+    expect((await publish()).match({ ok: () => null, err: (error) => error.name })).toBe(
+      "RequestDeliveryConflict",
+    );
+    await close(store, blobs);
+  });
+
   test("publishes active cancel, steer, interrupt, and workflow controls with one request ID", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();

@@ -497,7 +497,10 @@ export class RequestDeliveryCoordinator<
    * Accepted and terminal records return before any blob operation, so Redis redelivery cannot
    * hydrate or apply work twice.
    */
-  async handleDelivery(requestDeliveryId: string): Promise<RequestDeliveryHandleOutcome<TWork>> {
+  async handleDelivery(
+    requestDeliveryId: string,
+    streamId?: string,
+  ): Promise<RequestDeliveryHandleOutcome<TWork>> {
     const loaded = this.#store.load(requestDeliveryId);
     if (loaded.isErr()) {
       if (
@@ -510,6 +513,16 @@ export class RequestDeliveryCoordinator<
     const record = loaded.value;
     if (record.state === "terminal") return { disposition: "commit", reason: "already-terminal" };
     if (record.state === "accepted") return { disposition: "commit", reason: "already-accepted" };
+    // The producer may have lost the reply to its publication. It can then send this request again only
+    // if the publication is recorded before the request leaves the prepared state.
+    if (streamId !== undefined && !record.publication) {
+      const recorded = this.#store.recordPublication({
+        requestDeliveryId,
+        streamId,
+        recordedAt: this.#now(),
+      });
+      if (recorded.isErr()) return { disposition: "park", error: recorded.error };
+    }
     this.#activity?.requestStarted(requestDeliveryId);
     const outcome = await this.#handlePrepared(record);
     if (outcome.disposition === "park") this.#activity?.requestSettled(requestDeliveryId);

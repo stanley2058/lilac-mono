@@ -1262,9 +1262,11 @@ describe("storage errors at intake", () => {
   function failingDelivery(failures: (requestDeliveryId: string, attempt: number) => boolean) {
     const attempts = new Map<string, number>();
     const outcomes: unknown[] = [];
+    const streamIds: (string | undefined)[] = [];
     const accepted = new Map<string, Parameters<typeof acceptedRunnerDelivery>[0]>();
     const requestDelivery = {
-      handleDelivery: async (requestDeliveryId: string) => {
+      handleDelivery: async (requestDeliveryId: string, streamId?: string) => {
+        streamIds.push(streamId);
         const attempt = (attempts.get(requestDeliveryId) ?? 0) + 1;
         attempts.set(requestDeliveryId, attempt);
         const record = accepted.get(requestDeliveryId);
@@ -1278,7 +1280,7 @@ describe("storage errors at intake", () => {
         return Result.ok(undefined);
       },
     } as unknown as BusAgentRunnerRequestDelivery;
-    return { accepted, attempts, outcomes, requestDelivery };
+    return { accepted, attempts, outcomes, requestDelivery, streamIds };
   }
 
   async function observeOutput(bus: ReturnType<typeof createLilacBus>, requestId: string) {
@@ -1321,6 +1323,7 @@ describe("storage errors at intake", () => {
     });
     await expect(lifecycle.terminal).resolves.toBe("resolved");
     expect(storage.attempts.get(requestDeliveryId)).toBe(2);
+    expect(storage.streamIds).toEqual([expect.any(String), storage.streamIds[0]]);
   });
 
   it("ends a request as failed with a visible text after the last attempt", async () => {
