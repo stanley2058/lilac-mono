@@ -161,6 +161,47 @@ describe("native store authority and admission", () => {
     store.finishMutation(thread.id, 1).unwrap();
     expect(store.acceptInput("alice", prompt(thread.id, "post-rewind", "x", 1)).isOk()).toBe(true);
   });
+  test("rewind keeps output on its way to a kept turn and refuses that of a discarded one", () => {
+    const { store } = fixture();
+    const thread = store.createThread("alice", { commandId: "new" }).unwrap();
+    const run = (commandId: string) => {
+      const { inputId } = store.acceptInput("alice", prompt(thread.id, commandId)).unwrap();
+      const input = store.prepareInput(inputId).unwrap()!;
+      store.settleInput(inputId, "admitted").unwrap();
+      const attempt = store.beginOutputAttempt(input.requestId).unwrap();
+      store.markInputCompleted(inputId).unwrap();
+      store.setActiveRun(thread.id, 0).unwrap();
+      return attempt;
+    };
+    const kept = run("kept");
+    const discarded = run("discarded");
+    const complete = ({ turnId, generation }: typeof kept) =>
+      store
+        .projectTurn(thread.id, generation, `end-${turnId}`, turnId, (slot) =>
+          Result.ok({ slot: { ...slot, state: "complete" }, changes: [] }),
+        )
+        .match({ ok: () => "projected", err: (error) => error.message });
+
+    const { revision } = store.getThreadRecord(thread.id).unwrap();
+    store
+      .beginRewind("alice", {
+        threadId: thread.id,
+        commandId: "rewind",
+        turnId: discarded.turnId,
+        historyGeneration: 0,
+        revision,
+      })
+      .unwrap();
+    expect(complete(discarded)).toBe("Output belongs to discarded history");
+    expect(complete(kept)).toBe("projected");
+    store.finishMutation(thread.id, 1).unwrap();
+
+    expect(complete(discarded)).toBe("Output belongs to discarded history");
+    const reply = store.sync("alice", thread.id).unwrap();
+    expect(reply.kind === "window" && reply.slots).toMatchObject([
+      { turnId: kept.turnId, state: "complete" },
+    ]);
+  });
   test("latest window uses deferred history and unchanged cursor stays tiny after pruning", () => {
     const { store, db } = fixture();
     const thread = store.createThread("alice", { commandId: "new" }).unwrap();

@@ -492,6 +492,75 @@ describe("native runtime integration", () => {
     }
   });
 
+  test("an attachment on its way to a kept turn is shown after a rewind", async () => {
+    const fixture = await createNativeIntegrationFixture();
+    try {
+      const { store, runtime } = fixture;
+      const thread = store.createThread("owner", { commandId: "rewound" }).unwrap();
+      const run = (text: string) => {
+        const { inputId } = store.acceptInput("owner", nativePrompt(thread.id, text)).unwrap();
+        const { requestId } = store.getInput(inputId).unwrap();
+        store.settleInput(inputId, "admitted").unwrap();
+        const attempt = store.beginOutputAttempt(requestId).unwrap();
+        store.markInputCompleted(inputId).unwrap();
+        store.setActiveRun(thread.id, 0).unwrap();
+        return { ...attempt, requestId };
+      };
+      const kept = run("Kept");
+      const discarded = run("Discarded");
+      const upload = async (filename: string) => {
+        const bytes = new TextEncoder().encode(filename);
+        const input = {
+          threadId: thread.id,
+          filename,
+          mediaType: "text/plain",
+          size: bytes.byteLength,
+        };
+        const { id } = runtime.resources.reserve("owner", input).unwrap();
+        return (await runtime.resources.upload("owner", id, new Response(bytes).body!)).unwrap();
+      };
+      const lost = await upload("discarded.txt");
+      const report = await upload("kept.txt");
+      const { revision } = store.getThreadRecord(thread.id).unwrap();
+      const rewind = { threadId: thread.id, commandId: "rewind", historyGeneration: 0, revision };
+      store.beginRewind("owner", { ...rewind, turnId: discarded.turnId }).unwrap();
+
+      const attach = async (turn: typeof kept, { id, filename, mediaType, size }: typeof report) =>
+        (
+          await createNativeBusOutputSink(fixture.bus)({
+            threadId: thread.id,
+            turnId: turn.turnId,
+            generation: turn.generation,
+            requestId: turn.requestId,
+            attemptId: turn.attemptId,
+            sequence: 1,
+            ordinal: 1,
+            eventId: `attach-${id}`,
+            occurredAt: 100,
+            payload: {
+              type: "resource",
+              stepId: "step",
+              position: 1,
+              resourceId: id,
+              filename,
+              mediaType,
+              size,
+            },
+          })
+        ).unwrap();
+      await attach(discarded, lost);
+      await attach(kept, report);
+      await waitForStore(store, () => store.getUpload(report.id).unwrap().published);
+      store.finishMutation(thread.id, 1).unwrap();
+
+      expect(store.getUpload(lost.id).unwrap().published).toBe(false);
+      expect(JSON.stringify(store.sync("owner", thread.id).unwrap())).toContain(report.id);
+      expect(fixture.fatalErrors).toEqual([]);
+    } finally {
+      await fixture.close();
+    }
+  });
+
   test("delivery, startup and maintenance get past deferred sends that cannot be delivered or linked", async () => {
     let database!: Database;
     const fixture = await createNativeIntegrationFixture({

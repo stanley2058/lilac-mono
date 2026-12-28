@@ -3616,17 +3616,15 @@ export class NativeStore {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
         const thread = yield* this.getOutputConversation(threadId);
-        if (
-          thread.deleted ||
-          thread.mutationPending ||
-          thread.historyGeneration !== historyGeneration
-        )
+        const record = yield* this.readRecord("turn", turnId);
+        // A rewind deletes the turns that it discards. A turn that it keeps can still have output on its way.
+        const discarded = !record && thread.historyGeneration !== historyGeneration;
+        if (thread.deleted || discarded)
           return Result.err(nativeFailure("stale", "Output belongs to discarded history"));
         if (this.db.query("SELECT 1 FROM native_projection_receipts WHERE event_id=?").get(eventId))
           return Result.ok({ relink: true });
         if (output && (yield* this.isSupersededOutput(thread, output)))
           return Result.ok({ relink: false });
-        const record = yield* this.readRecord("turn", turnId);
         if (record?.kind !== "turn")
           return Result.err(nativeFailure("not-found", "Output turn is unavailable"));
         const owner = this.db
@@ -4677,7 +4675,11 @@ export class NativeStore {
     }, this);
   }
 
-  private publishableUpload(actorId: string, id: string): NativeStoreResult<NativeUploadRecord> {
+  private publishableUpload(
+    actorId: string,
+    id: string,
+    turnKept = false,
+  ): NativeStoreResult<NativeUploadRecord> {
     return Result.gen(function* () {
       const upload = yield* this.getUpload(id);
       const thread = yield* this.authorizeThread(actorId, upload.threadId, !upload.published);
@@ -4685,7 +4687,9 @@ export class NativeStore {
       const user = yield* this.getUser(actorId);
       if (upload.ownerId !== actorId && user.role !== "owner")
         return Result.err(nativeFailure("forbidden", "Upload belongs to another user"));
-      if (thread.historyGeneration !== upload.historyGeneration || thread.mutationPending)
+      const rewound =
+        thread.historyGeneration !== upload.historyGeneration || thread.mutationPending;
+      if (rewound && !turnKept)
         return Result.err(nativeFailure("stale", "Upload belongs to discarded history"));
       if (upload.state !== "ready")
         return Result.err(nativeFailure("invalid", "Only completed resources can be published"));
@@ -4693,10 +4697,15 @@ export class NativeStore {
     }, this);
   }
 
-  publishUpload(actorId: string, id: string): NativeStoreResult<void> {
+  /** `turnKept` publishes output of a turn that a rewind kept. */
+  publishUpload(
+    actorId: string,
+    id: string,
+    options?: { readonly turnKept: boolean },
+  ): NativeStoreResult<void> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
-        const upload = yield* this.publishableUpload(actorId, id);
+        const upload = yield* this.publishableUpload(actorId, id, options?.turnKept);
         if (upload.published) return Result.ok(undefined);
         this.writeRecord(
           id,

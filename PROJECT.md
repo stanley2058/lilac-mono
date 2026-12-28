@@ -100,7 +100,7 @@ Invariants:
 - Starter authority and history generation are rechecked at admission. Each user's permanent DM is readable only by that user.
 - Each primary transcript row holds one turn. `execution.ts` rebuilds model context by joining rows from the newest full row, which is a compaction checkpoint or a row from before turn rows.
 - Output uses the nonexpiring `evt.native.output` topic. Projection and deduplication receipts commit before bus acknowledgement, and a WAL checkpoint waits for the output it covers.
-- Rewind fences the discarded generation, waits for the runner to cancel, and finishes its persisted mutation before new work is admitted. Startup resumes unfinished mutations before recovering requests.
+- Rewind fences the output of the turns that it discards, waits for the runner to cancel, and finishes its persisted mutation before new work is admitted. Startup resumes unfinished mutations before recovering requests.
 - A question reply and the acceptance of its input commit together.
 - Surface-tool sends default to `triggerRun=false`. They are stored in request groups and delivered atomically in first-group order once the destination is idle.
 - Subagent streams reuse the thread replay and display path, stay out of the sidebar, and inherit read access through verified workflow ancestry.

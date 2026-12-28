@@ -632,7 +632,10 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
             }
             if (event.payload.type === "resource") {
               const thread = yield* store.getDisplayThread(event.threadId);
-              yield* store.publishUpload(thread.starterId, event.payload.resourceId);
+              // projectTurn has already refused the output of discarded turns.
+              yield* store.publishUpload(thread.starterId, event.payload.resourceId, {
+                turnKept: true,
+              });
             }
             if (event.payload.type !== "text")
               return Result.ok(projectNativeOutput(slot, event, projection));
