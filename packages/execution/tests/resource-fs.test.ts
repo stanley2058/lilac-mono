@@ -3,7 +3,8 @@ import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { localRunner, RunnerFailure } from "@stanley2058/lilac-remote-runner";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { Result, type Result as ResultType } from "better-result";
 
 import {
@@ -610,6 +611,24 @@ describe("resource-aware filesystem tools", () => {
       resolvedPath: URI,
       error: { message: "Resource bytes failed terminal verification" },
     });
+  });
+
+  it("reports why the runner stopped reading a resource", async () => {
+    const call = spyOn(localRunner, "call").mockImplementation(
+      async (_request, _schema, options) => {
+        for await (const _chunk of options.input ?? []) break;
+        return Result.err(
+          new RunnerFailure({ phase: "lost", code: "ECONNLOST", message: "the runner is gone" }),
+        );
+      },
+    );
+    const { access } = textFixture("text that needs more than one chunk");
+    const output = await fsTool(baseDir, { resourceAccess: access }).read.execute!(
+      { path: URI },
+      { toolCallId: "resource-lost", messages: [], context: {} },
+    );
+    call.mockRestore();
+    expect(output).toMatchObject({ success: false, error: { message: "the runner is gone" } });
   });
 
   it("greps verified resource text through a private temporary file and removes it", async () => {

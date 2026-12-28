@@ -1,20 +1,8 @@
-import path from "node:path";
-
-/** `scripts/build-remote-runner.ts` builds each one. */
-export const REMOTE_RUNNER_TARGETS = [
-  "x86_64-unknown-linux-musl",
-  "aarch64-unknown-linux-musl",
-  "x86_64-apple-darwin",
-  "aarch64-apple-darwin",
-] as const;
-
-export type RemoteRunnerTarget = (typeof REMOTE_RUNNER_TARGETS)[number];
-
-export const REMOTE_RUNNER_BINARY_NAME = "lilac-remote";
-
-/** The layout is the same in a checkout and in the image. */
-export const REMOTE_RUNNER_DIST_DIR = path.join(import.meta.dir, "dist");
-
-export function remoteRunnerBinaryPath(target: RemoteRunnerTarget): string {
-  return path.join(REMOTE_RUNNER_DIST_DIR, target, REMOTE_RUNNER_BINARY_NAME);
-}
+export * from "./binaries";
+export * from "./client/connection";
+export * from "./client/failure";
+export * from "./client/local";
+export type { RunnerReply } from "./client/messages";
+export * from "./client/process";
+export * from "./client/session";
+export * from "./client/transport";

@@ -19,6 +19,7 @@ export type ConfiguredSshHosts = {
   readonly configPath: string;
   readonly hosts: string[];
   readonly exists: boolean;
+  readonly text: string;
 };
 
 export type SshConfigReadDependencies = {
@@ -94,9 +95,14 @@ export async function readConfiguredSshHostsResult(
     const captured = await Result.tryPromise({
       try: async () => {
         exists = await dependencies.exists(configPath);
-        if (!exists) return Result.ok({ configPath, hosts: [], exists: false });
+        if (!exists) return Result.ok({ configPath, hosts: [], exists: false, text: "" });
         const text = await dependencies.readText(configPath);
-        return Result.ok({ configPath, hosts: parseSshHostsFromConfigText(text), exists: true });
+        return Result.ok({
+          configPath,
+          hosts: parseSshHostsFromConfigText(text),
+          exists: true,
+          text,
+        });
       },
       catch: captureError,
     });
@@ -128,7 +134,7 @@ export async function readConfiguredSshHosts(
 }> {
   const read = await readConfiguredSshHostsResult(dependencies);
   return read.match({
-    ok: (value) => value,
+    ok: ({ configPath, hosts, exists }) => ({ configPath, hosts, exists }),
     err: (error) => ({
       configPath: error.configPath,
       hosts: [],
@@ -138,9 +144,10 @@ export async function readConfiguredSshHosts(
   });
 }
 
+/** Returns the text of the SSH config that has the host. */
 export async function requireConfiguredSshHostResult(
   host: string,
-): Promise<ResultType<void, SshHostRequirementError>> {
+): Promise<ResultType<string, SshHostRequirementError>> {
   const configured = await readConfiguredSshHostsResult();
   return configured.andThen((value) => {
     if (value.hosts.length === 0) {
@@ -158,7 +165,7 @@ export async function requireConfiguredSshHostResult(
         }),
       );
     }
-    return Result.ok(undefined);
+    return Result.ok(value.text);
   });
 }
 

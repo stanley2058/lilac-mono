@@ -33,7 +33,6 @@ describe("grep single-file targets", () => {
 
     expect(result.error).toBeUndefined();
     expect(result.mode).toBe("detailed");
-    expect(result.effectiveBackend).toBe("node-rg");
     if (result.mode !== "detailed") throw new Error("expected detailed grep output");
     expect(result.results).toHaveLength(1);
     expect(result.results[0]).toMatchObject({

@@ -1,10 +1,6 @@
-import fs from "node:fs/promises";
-import path from "node:path";
-
 import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { toolTemporaryDirectory } from "@stanley2058/lilac-utils/core-temporary-files";
 import {
   captureToolOperation,
   captureToolPromise,
@@ -14,7 +10,6 @@ const DEFAULT_CONNECT_TIMEOUT_SECS = 10;
 const HARD_KILL_DELAY_MS = 2000;
 const OUTPUT_DRAIN_AFTER_TERMINATION_MS = 2000;
 const logger = createLogger({ module: "ssh-command" });
-let sshControlDirectory: Promise<string> | undefined;
 
 export class SshProcessSignalError extends TaggedError("SshProcessSignalError")<{
   readonly cause: unknown;
@@ -35,21 +30,18 @@ export type SshCommandOutcome = {
   readonly stderr: string;
   readonly exitCode: number;
   readonly timedOut: boolean;
-  readonly aborted: boolean;
 };
 
-export async function buildSshArgs(host: string, remoteArgs: readonly string[]): Promise<string[]> {
-  sshControlDirectory ??= toolTemporaryDirectory().then((directory) =>
-    fs.mkdtemp(path.join(directory, "ssh-")),
-  );
-  const controlDirectory = await sshControlDirectory;
+/**
+ * Each connection is its own, because a shared one that stalls also blocks the attempt to replace
+ * it. Core needs few of them: one runner session serves every call for a host.
+ */
+export function buildSshArgs(host: string, remoteArgs: readonly string[]): string[] {
   return [
     "-o",
-    "ControlMaster=auto",
+    "ControlMaster=no",
     "-o",
-    "ControlPersist=60",
-    "-o",
-    `ControlPath=${controlDirectory}/%C`,
+    "ControlPath=none",
     "-T",
     "-o",
     "BatchMode=yes",
@@ -98,7 +90,7 @@ function signalSshProcess(
   });
 }
 
-export function killProcessGroupBestEffort(
+function killProcessGroupBestEffort(
   pid: number,
   signal: "SIGTERM" | "SIGKILL",
 ): ResultType<void, SshProcessCleanupError> {
@@ -115,9 +107,7 @@ export function killProcessGroupBestEffort(
   );
 }
 
-export function observeBestEffortProcessCleanup(
-  cleanup: ResultType<void, SshProcessCleanupError>,
-): void {
+function observeBestEffortProcessCleanup(cleanup: ResultType<void, SshProcessCleanupError>): void {
   cleanup.match({
     ok: () => undefined,
     err: (error) =>
@@ -196,9 +186,7 @@ function readCommandOutput(
   });
 }
 
-export function waitForCommandExit(
-  exit: Promise<number>,
-): Promise<ResultType<number, SshCommandError>> {
+function waitForCommandExit(exit: Promise<number>): Promise<ResultType<number, SshCommandError>> {
   return captureToolPromise({
     run: () => exit,
     fallback: "Opaque SSH exit wait failure",
@@ -206,36 +194,31 @@ export function waitForCommandExit(
   });
 }
 
-/**
- * For runner deployment, where outputs are a few lines and no streaming, caps or activity reporting
- * are needed.
- */
+/** For runner deployment, where outputs are a few lines. */
 export async function runSshCommand(params: {
   readonly host: string;
   readonly remoteArgs: readonly string[];
   readonly stdin: Blob;
   readonly timeoutMs: number;
-  readonly signal?: AbortSignal;
 }): Promise<ResultType<SshCommandOutcome, SshCommandError>> {
-  const args = await buildSshArgs(params.host, params.remoteArgs);
+  const args = buildSshArgs(params.host, params.remoteArgs);
   const spawned = spawnSshCommand(args, params.stdin);
   if (spawned.isErr()) return Result.err(spawned.error);
   const child = spawned.value;
 
-  let termination: "timeout" | "aborted" | undefined;
+  let timedOut = false;
   let hardKill: ReturnType<typeof setTimeout> | undefined;
   let exited = false;
   let drain: ReturnType<typeof setTimeout> | undefined;
   const outputStop = new AbortController();
-  // A ControlMaster can hold a terminated client's output open, so stop reading it after a grace.
+  // A helper such as a proxy command can hold a killed client's output open.
   const scheduleOutputStop = () => {
-    if (!termination || !exited || drain) return;
+    if (!timedOut || !exited || drain) return;
     drain = setTimeout(() => outputStop.abort(), OUTPUT_DRAIN_AFTER_TERMINATION_MS);
     drain.unref?.();
   };
-  const terminate = (reason: "timeout" | "aborted") => {
-    if (termination) return;
-    termination = reason;
+  const terminate = () => {
+    timedOut = true;
     scheduleOutputStop();
     observeBestEffortProcessCleanup(killProcessGroupBestEffort(child.pid, "SIGTERM"));
     hardKill = setTimeout(
@@ -244,11 +227,8 @@ export async function runSshCommand(params: {
     );
     hardKill.unref?.();
   };
-  const timer = setTimeout(() => terminate("timeout"), params.timeoutMs);
+  const timer = setTimeout(terminate, params.timeoutMs);
   timer.unref?.();
-  const onAbort = () => terminate("aborted");
-  if (params.signal?.aborted) onAbort();
-  params.signal?.addEventListener("abort", onAbort, { once: true });
 
   const [stdout, stderr, exit] = await Promise.all([
     readCommandOutput(child.stdout, outputStop.signal),
@@ -261,14 +241,11 @@ export async function runSshCommand(params: {
   ]);
   clearTimeout(timer);
   if (drain) clearTimeout(drain);
-  if (hardKill && !termination) clearTimeout(hardKill);
-  params.signal?.removeEventListener("abort", onAbort);
 
   return Result.all([stdout, stderr, exit]).map(([stdoutText, stderrText, exitCode]) => ({
     stdout: stdoutText,
     stderr: stderrText,
     exitCode,
-    timedOut: termination === "timeout",
-    aborted: termination === "aborted",
+    timedOut,
   }));
 }

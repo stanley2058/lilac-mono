@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isAbsolute, resolve, extname, relative, sep } from "node:path";
 import { posix as posixPath } from "node:path";
 
-import { expandTilde } from "./fs-impl";
+import { expandTilde } from "./tilde";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 const RESTRICTED_TMP_ROOT = "/tmp/lilac-restricted";

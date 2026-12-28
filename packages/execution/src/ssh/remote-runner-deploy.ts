@@ -1,49 +1,38 @@
-import { REMOTE_RUNNER_TARGETS, type RemoteRunnerTarget } from "@stanley2058/lilac-remote-runner";
-import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
-import { Panic, Result, type Result as ResultType } from "better-result";
+import { REMOTE_RUNNER_TARGETS, RunnerFailure } from "@stanley2058/lilac-remote-runner";
+import { createLogger } from "@stanley2058/lilac-utils";
+import { Result, type Result as ResultType } from "better-result";
 
-import {
-  captureRuntimeError,
-  projectCapturedRuntimeError,
-} from "@stanley2058/lilac-utils/runtime-error-format";
-import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   loadRemoteRunnerBinary,
   remoteRunnerTargetFor,
   type RemoteRunnerBinary,
 } from "./remote-runner-binaries";
-import { runSshCommand, SshCommandError, type SshCommandOutcome } from "./ssh-command";
+import { runSshCommand, type SshCommandOutcome } from "./ssh-command";
+import { describeSshFailure } from "./ssh-failure";
 
 const logger = createLogger({ module: "remote-runner-deploy" });
 
 const UNSUPPORTED_RETRY_MS = 10 * 60 * 1000;
-/** Deployment is shared by concurrent callers, so it runs on its own deadline. */
 const DEPLOY_TIMEOUT_MS = 2 * 60 * 1000;
+/** An older Core or another deployment can still use a version, so only unused ones go. */
+const UNUSED_VERSION_DAYS = 30;
 
-export type RemoteRunnerDeployment =
-  | {
-      readonly kind: "runner";
-      /** Remote command words that start the runner; the caller appends its missing-runner token. */
-      readonly command: readonly string[];
-    }
-  | { readonly kind: "unsupported"; readonly reason: string };
-
-export type RemoteRunnerDeployFailure =
-  | { readonly kind: "ssh"; readonly outcome: SshCommandOutcome }
-  | { readonly kind: "command"; readonly error: SshCommandError }
-  | { readonly kind: "aborted" }
-  | { readonly kind: "timed_out" };
+/** Remote command words that start the runner. The caller appends its missing-runner token. */
+export type RemoteRunnerCommand = readonly string[];
 
 type CachedDeployment = {
-  readonly deployment: RemoteRunnerDeployment;
+  readonly result: ResultType<RemoteRunnerCommand, RunnerFailure>;
   readonly expiresAt: number;
 };
 
 const deployments = new Map<string, CachedDeployment>();
-const deploymentGates = new Map<string, Promise<SharedDeployment>>();
+/** Counts the invalidations of a host, so that a deployment from before one is not remembered. */
+const invalidations = new Map<string, number>();
 
-// The probe and upload scripts reach the remote login shell, which may not be a POSIX shell, so
-// they run under `sh` and are passed as single-quoted words without quotes or backslashes inside.
+// The scripts reach the remote login shell, which may not be a POSIX shell, so they run under `sh`
+// and are passed as single-quoted words without quotes or backslashes inside. The probe also removes
+// unused versions. The launch script updates the time of a version's directory, which shows its last
+// use.
 const PROBE_SCRIPT = `
 os=$(uname -s 2>/dev/null) || os=unknown
 machine=$(uname -m 2>/dev/null) || machine=unknown
@@ -55,12 +44,22 @@ for hash in "$@"; do
   bin="$base/$hash/lilac-remote"
   if [ -x "$bin" ] && "$bin" --version >/dev/null 2>&1; then echo "installed $hash"; fi
 done
+for old in "$base"/*; do
+  name=\${old##*/}
+  case "$name" in *[!0-9a-f]*) continue ;; esac
+  case " $* " in *" $name "*) continue ;; esac
+  [ "\${#name}" = 64 ] || continue
+  unused=$(find "$old" -prune -type d -mtime +${UNUSED_VERSION_DAYS} 2>/dev/null) || continue
+  if [ -n "$unused" ]; then rm -rf "$old" 2>/dev/null || :; fi
+done
+exit 0
 `;
 
 const UPLOAD_SCRIPT = `
 set -e
 umask 077
-dir="\${XDG_CACHE_HOME:-$HOME/.cache}/lilac/remote-runner/$1"
+base="\${XDG_CACHE_HOME:-$HOME/.cache}/lilac/remote-runner"
+dir="$base/$1"
 mkdir -p "$dir"
 tmp=$(mktemp "$dir/upload.XXXXXX")
 if [ "$2" = gzip ]; then
@@ -75,12 +74,16 @@ echo "$version"
 `;
 
 /**
- * Printed with the call's token by the launch wrapper when the cached binary is gone, before any
- * command runs. The token is unpredictable, so a command cannot imitate the wrapper.
+ * Printed with the call's token by the launch script when the cached binary is gone. The token is
+ * unpredictable, so text from the host cannot imitate it.
  */
-export const REMOTE_RUNNER_MISSING_MARKER = "lilac-remote-runner-missing";
+const REMOTE_RUNNER_MISSING_MARKER = "lilac-remote-runner-missing";
 
-const LAUNCH_SCRIPT = `[ -x "$0" ] || { echo "${REMOTE_RUNNER_MISSING_MARKER}:$1" >&2; exit 127; }; exec "$0" rpc`;
+const LAUNCH_SCRIPT = `[ -x "$0" ] || { echo "${REMOTE_RUNNER_MISSING_MARKER}:$1" >&2; exit 127; }; touch -c "\${0%/*}" 2>/dev/null; exec "$0" serve --liveness-ms 30000`;
+
+export function isMissingRunner(stderr: string, token: string): boolean {
+  return stderr.includes(`${REMOTE_RUNNER_MISSING_MARKER}:${token}`);
+}
 
 export function quoteRemoteWord(value: string): string | undefined {
   if (value.includes("'") || value.includes("\\")) return undefined;
@@ -112,213 +115,128 @@ function parseProbe(stdout: string): ProbeReport | undefined {
   return { os, machine, base, gzip, installed };
 }
 
-async function loadAvailableBinaries(): Promise<Map<RemoteRunnerTarget, RemoteRunnerBinary>> {
-  const available = new Map<RemoteRunnerTarget, RemoteRunnerBinary>();
-  for (const target of REMOTE_RUNNER_TARGETS) {
-    const binary = await loadRemoteRunnerBinary(target);
-    binary.match({
-      ok: (value) => {
-        available.set(target, value);
-      },
-      err: (error) =>
-        logger.debug("remote runner binary unavailable", formatTaggedErrorForLog(error)),
-    });
-  }
-  return available;
-}
-
-function sshFailure(
-  outcome: ResultType<SshCommandOutcome, SshCommandError>,
-): RemoteRunnerDeployFailure | SshCommandOutcome {
-  return outcome.match<RemoteRunnerDeployFailure | SshCommandOutcome>({
-    ok: (value) =>
-      value.timedOut || value.aborted || value.exitCode === 255
-        ? { kind: "ssh", outcome: value }
-        : value,
-    err: (error) => ({ kind: "command", error }),
+function unsupported(host: string, reason: string): RunnerFailure {
+  return new RunnerFailure({
+    phase: "connect",
+    code: "EUNSUPPORTED",
+    message: `Commands and file tools cannot run on ${host}: ${reason}`,
   });
 }
 
-function isDeployFailure(
-  value: RemoteRunnerDeployFailure | SshCommandOutcome,
-): value is RemoteRunnerDeployFailure {
-  return "kind" in value;
-}
-
-async function deploy(params: {
+async function runDeployCommand(params: {
   readonly host: string;
   readonly deadline: number;
-}): Promise<ResultType<RemoteRunnerDeployment, RemoteRunnerDeployFailure>> {
-  const binaries = await loadAvailableBinaries();
-  if (binaries.size === 0) {
-    return Result.ok({ kind: "unsupported", reason: "no remote runner binaries are built" });
-  }
-  const probeScript = quoteRemoteWord(PROBE_SCRIPT);
-  const probed = sshFailure(
-    await runSshCommand({
-      host: params.host,
-      remoteArgs: [
-        "sh",
-        "-c",
-        probeScript ?? "",
-        "lilac-probe",
-        ...[...binaries.values()].map((binary) => binary.hash),
-      ],
-      stdin: new Blob([]),
-      timeoutMs: Math.max(1, params.deadline - Date.now()),
-    }),
-  );
-  if (isDeployFailure(probed)) return Result.err(probed);
-  // A failing probe is a connection or shell failure, which the caller reports like any SSH error.
-  if (probed.exitCode !== 0) return Result.err({ kind: "ssh", outcome: probed });
-  const report = parseProbe(probed.stdout);
-  if (!report) {
-    return Result.ok({ kind: "unsupported", reason: "the host did not answer the runner probe" });
-  }
-  const target = remoteRunnerTargetFor(report.os, report.machine);
-  const binary = target ? binaries.get(target) : undefined;
-  if (!target || !binary) {
-    return Result.ok({
-      kind: "unsupported",
-      reason: `no remote runner is bundled for ${report.os} ${report.machine}`,
-    });
-  }
-  const runnerPath = quoteRemoteWord(`${report.base}/${binary.hash}/lilac-remote`);
-  if (!runnerPath) {
-    return Result.ok({ kind: "unsupported", reason: "the remote cache path cannot be quoted" });
-  }
-  const deployment: RemoteRunnerDeployment = {
-    kind: "runner",
-    command: ["sh", "-c", quoteRemoteWord(LAUNCH_SCRIPT) ?? "", runnerPath],
-  };
-  if (report.installed.has(binary.hash)) return Result.ok(deployment);
+  readonly script: string;
+  readonly args: readonly string[];
+  readonly stdin: Blob;
+}): Promise<ResultType<SshCommandOutcome, RunnerFailure>> {
+  const { host } = params;
+  const ran = await runSshCommand({
+    host,
+    remoteArgs: ["sh", "-c", quoteRemoteWord(params.script) ?? "", ...params.args],
+    stdin: params.stdin,
+    timeoutMs: Math.max(1, params.deadline - Date.now()),
+  });
+  return ran
+    .mapError((error) => describeSshFailure(host, { exitCode: -1, stderr: error.message }))
+    .andThen((outcome) =>
+      outcome.timedOut || outcome.exitCode === 255
+        ? Result.err(describeSshFailure(host, outcome))
+        : Result.ok(outcome),
+    );
+}
 
-  const uploadScript = quoteRemoteWord(UPLOAD_SCRIPT);
-  const uploaded = sshFailure(
-    await runSshCommand({
-      host: params.host,
-      remoteArgs: [
-        "sh",
-        "-c",
-        uploadScript ?? "",
-        "lilac-upload",
-        binary.hash,
-        report.gzip ? "gzip" : "raw",
-      ],
-      stdin: new Blob([report.gzip ? binary.gzipped : binary.raw]),
-      timeoutMs: Math.max(1, params.deadline - Date.now()),
-    }),
-  );
-  if (isDeployFailure(uploaded)) return Result.err(uploaded);
-  if (uploaded.exitCode !== 0 || !uploaded.stdout.startsWith("lilac-remote ")) {
-    const detail = uploaded.stderr.trim().split("\n").at(-1) ?? "";
-    return Result.ok({
-      kind: "unsupported",
-      reason: `the remote runner could not be installed or started${detail ? `: ${detail}` : ""}`,
-    });
+async function chooseBinary(
+  host: string,
+  report: ProbeReport,
+): Promise<ResultType<RemoteRunnerBinary, RunnerFailure>> {
+  const platform = `${report.os} ${report.machine}`;
+  const target = remoteRunnerTargetFor(report.os, report.machine);
+  if (!target) {
+    const reason = `its platform is ${platform}, and only Linux and macOS on x86_64 or arm64 are supported`;
+    return Result.err(unsupported(host, reason));
   }
-  logger.info("remote runner installed", { host: params.host });
-  return Result.ok(deployment);
+  return (await loadRemoteRunnerBinary(target)).mapError((error) =>
+    unsupported(host, `its platform is ${platform}. ${error.message}`),
+  );
+}
+
+async function availableHashes(): Promise<readonly string[]> {
+  const loaded = await Promise.all(REMOTE_RUNNER_TARGETS.map(loadRemoteRunnerBinary));
+  return loaded.flatMap((binary) => binary.match({ ok: ({ hash }) => [hash], err: () => [] }));
+}
+
+async function upload(params: {
+  readonly host: string;
+  readonly deadline: number;
+  readonly binary: RemoteRunnerBinary;
+  readonly gzip: boolean;
+}): Promise<ResultType<void, RunnerFailure>> {
+  const { host, deadline, binary, gzip } = params;
+  const uploaded = await runDeployCommand({
+    host,
+    deadline,
+    script: UPLOAD_SCRIPT,
+    args: ["lilac-upload", binary.hash, gzip ? "gzip" : "raw"],
+    stdin: new Blob([gzip ? binary.gzipped : binary.raw]),
+  });
+  return uploaded.andThen(({ exitCode, stdout, stderr }) => {
+    if (exitCode === 0 && /^lilac-remote /mu.test(stdout)) return Result.ok();
+    const detail = stderr.trim().split("\n").at(-1);
+    return Result.err(
+      unsupported(
+        host,
+        `the runner could not be installed or started${detail ? `: ${detail}` : ""}`,
+      ),
+    );
+  });
+}
+
+async function deploy(host: string): Promise<ResultType<RemoteRunnerCommand, RunnerFailure>> {
+  const deadline = Date.now() + DEPLOY_TIMEOUT_MS;
+  return Result.gen(async function* () {
+    const probed = yield* await runDeployCommand({
+      host,
+      deadline,
+      script: PROBE_SCRIPT,
+      args: ["lilac-probe", ...(await availableHashes())],
+      stdin: new Blob([]),
+    });
+    if (probed.exitCode !== 0) return Result.err(describeSshFailure(host, probed));
+    const report = parseProbe(probed.stdout);
+    if (!report) return Result.err(unsupported(host, "it did not answer the platform probe"));
+    const binary = yield* await chooseBinary(host, report);
+    const runnerPath = quoteRemoteWord(`${report.base}/${binary.hash}/lilac-remote`);
+    if (!runnerPath) return Result.err(unsupported(host, "its cache path cannot be quoted"));
+    if (!report.installed.has(binary.hash)) {
+      yield* await upload({ host, deadline, binary, gzip: report.gzip });
+      logger.info("remote runner installed", { host });
+    }
+    return Result.ok(["sh", "-c", quoteRemoteWord(LAUNCH_SCRIPT) ?? "", runnerPath]);
+  });
 }
 
 /**
- * Concurrent callers for one host share a single deployment. Failures that come from SSH itself are
- * not cached.
+ * Callers for one host share a runner connection, so only one deployment runs for it at a time.
+ * Failures that come from SSH itself are not cached.
  */
-export async function resolveRemoteRunner(params: {
-  readonly host: string;
-  readonly deadline: number;
-  readonly signal?: AbortSignal;
-}): Promise<ResultType<RemoteRunnerDeployment, RemoteRunnerDeployFailure>> {
-  const cached = deployments.get(params.host);
-  if (cached && cached.expiresAt > Date.now()) return Result.ok(cached.deployment);
-  const shared = deploymentGates.get(params.host) ?? startDeployment(params.host);
-  const outcome = await waitForDeployment(shared, params.deadline, params.signal);
-  if (outcome.kind === "panic") return preserveToolPanic(outcome.panic);
-  return outcome.result;
-}
-
-/** Never rejects, so every waiter can observe a Panic. */
-type SharedDeployment =
-  | {
-      readonly kind: "result";
-      readonly result: ResultType<RemoteRunnerDeployment, RemoteRunnerDeployFailure>;
-    }
-  | { readonly kind: "panic"; readonly panic: Panic };
-
-async function settleDeployment(params: {
-  readonly host: string;
-  readonly deadline: number;
-}): Promise<SharedDeployment> {
-  const captured = await Result.tryPromise({
-    try: () => deploy(params),
-    catch: captureRuntimeError,
+export async function resolveRemoteRunner(
+  host: string,
+): Promise<ResultType<RemoteRunnerCommand, RunnerFailure>> {
+  const cached = deployments.get(host);
+  if (cached && cached.expiresAt > Date.now()) return cached.result;
+  const invalidationsBefore = invalidations.get(host);
+  const result = await deploy(host);
+  if (invalidations.get(host) !== invalidationsBefore) return result;
+  const reuseMs = result.match({
+    ok: () => Number.POSITIVE_INFINITY,
+    err: ({ code }) => (code === "EUNSUPPORTED" ? UNSUPPORTED_RETRY_MS : 0),
   });
-  return captured.match<SharedDeployment>({
-    ok: (result) => ({ kind: "result", result }),
-    err: (capture) => {
-      const failure = projectCapturedRuntimeError(
-        capture,
-        "Opaque remote runner deployment failure",
-      );
-      if (Panic.is(failure)) return { kind: "panic", panic: failure };
-      return {
-        kind: "result",
-        result: Result.err({
-          kind: "command",
-          error: new SshCommandError({
-            cause: failure,
-            message: failure.message,
-          }),
-        }),
-      };
-    },
-  });
-}
-
-function startDeployment(host: string): Promise<SharedDeployment> {
-  const params = { host, deadline: Date.now() + DEPLOY_TIMEOUT_MS };
-  const started = settleDeployment(params).then((outcome) => {
-    if (deploymentGates.get(host) === started) deploymentGates.delete(host);
-    if (outcome.kind === "panic") return outcome;
-    outcome.result.match({
-      ok: (deployment) =>
-        deployments.set(params.host, {
-          deployment,
-          expiresAt:
-            deployment.kind === "runner"
-              ? Number.POSITIVE_INFINITY
-              : Date.now() + UNSUPPORTED_RETRY_MS,
-        }),
-      err: () => undefined,
-    });
-    return outcome;
-  });
-  deploymentGates.set(host, started);
-  return started;
-}
-
-async function waitForDeployment(
-  shared: Promise<SharedDeployment>,
-  deadline: number,
-  signal: AbortSignal | undefined,
-): Promise<SharedDeployment> {
-  if (signal?.aborted) return { kind: "result", result: Result.err({ kind: "aborted" }) };
-  const settled = Promise.withResolvers<SharedDeployment>();
-  const onAbort = () =>
-    settled.resolve({ kind: "result", result: Result.err({ kind: "aborted" }) });
-  const timer = setTimeout(
-    () => settled.resolve({ kind: "result", result: Result.err({ kind: "timed_out" }) }),
-    Math.max(0, deadline - Date.now()),
-  );
-  signal?.addEventListener("abort", onAbort, { once: true });
-  void shared.then(settled.resolve);
-  return await settled.promise.finally(() => {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", onAbort);
-  });
+  if (reuseMs > 0) deployments.set(host, { result, expiresAt: Date.now() + reuseMs });
+  return result;
 }
 
 export function invalidateRemoteRunner(host: string): void {
   deployments.delete(host);
+  invalidations.set(host, (invalidations.get(host) ?? 0) + 1);
 }

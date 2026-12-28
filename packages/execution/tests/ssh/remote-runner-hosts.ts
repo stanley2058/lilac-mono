@@ -6,10 +6,11 @@ import path from "node:path";
 import { afterAll, beforeAll, spyOn } from "bun:test";
 
 import { sshExecBash } from "../../src/ssh/ssh-exec";
+import { resetSshRunner } from "../../src/ssh/ssh-runner";
 
 // The shim stands in for a remote host: it drops the OpenSSH options and hands the remote command
 // words to `sh -c`, joined by spaces, the way sshd hands them to the login shell.
-const HOST_COUNT = 8;
+const HOST_COUNT = 10;
 export const TEST_TIMEOUT_MS = 30_000;
 
 export type RemoteRunnerHosts = {
@@ -60,12 +61,6 @@ export function useRemoteRunnerHosts(prefix: string): RemoteRunnerHosts {
       path.join(plan9BinDir, "uname"),
       `#!/bin/sh\nif [ "$1" = "-s" ]; then echo Plan9; else echo x86_64; fi\n`,
     );
-    // The shell fallback waits with `sleep 2` between SIGTERM and SIGKILL. The requested times are
-    // logged so a test can check that this is still the real wait.
-    await writeExecutable(
-      path.join(plan9BinDir, "sleep"),
-      `#!/bin/sh\necho "$1" >> "$HOME/sleeps"\nif [ "$1" = 2 ]; then set -- 0.2; fi\nexec ${JSON.stringify(Bun.which("sleep"))} "$@"\n`,
-    );
     await writeExecutable(
       path.join(binDir, "ssh"),
       `#!/bin/sh
@@ -91,13 +86,12 @@ if [ -e ${JSON.stringify(tempDir)}/"$host".holdall ]; then
   exec sleep 600
 fi
 case "$*" in
-  *'exec "$0" rpc'*)
+  *'exec "$0" serve'*)
     if [ -e ${JSON.stringify(tempDir)}/"$host".wedged ]; then
       # A wedged connection: it ignores stdin EOF, and a process outside its group keeps stderr
-      # open, the way an OpenSSH ControlMaster holds a terminated client's descriptors.
+      # open, the way a helper that ssh started can.
       ${SETSID} sleep 600 </dev/null >/dev/null &
       echo $! > ${JSON.stringify(tempDir)}/"$host".holder
-      echo started
       exec sleep 600
     fi
     ;;
@@ -118,6 +112,8 @@ exec sh -c "$*"
   });
 
   afterAll(async () => {
+    const used = Array.from({ length: nextHost }, (_, index) => `${prefix}-host-${index + 1}`);
+    await Promise.all(used.map(resetSshRunner));
     process.env.PATH = previousPath;
     if (previousSshConfigPath === undefined) delete process.env.LILAC_SSH_CONFIG_PATH;
     else process.env.LILAC_SSH_CONFIG_PATH = previousSshConfigPath;
@@ -182,7 +178,7 @@ export async function runUntilReady(params: {
   host: string;
   cmd: string;
   abortAfterReady?: boolean;
-  onReady?: () => void;
+  onReady?: () => unknown;
   timeoutMs?: number;
 }) {
   const controller = new AbortController();
@@ -197,7 +193,7 @@ export async function runUntilReady(params: {
   });
   await Promise.race([ready.promise, execution]);
   if (params.abortAfterReady) controller.abort();
-  params.onReady?.();
+  await params.onReady?.();
   return await execution;
 }
 

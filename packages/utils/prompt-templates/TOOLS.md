@@ -18,7 +18,7 @@
 - Python: use `uv run` (e.g. `uv run --with pillow python script.py`) and `uvx`; treat system Python as stdlib-only.
 - Find files by name with `rg --files -g '<glob>'` in `bash`.
 - `tools` CLI: `--flag=value`, `--input=@file`, or `--stdin`.
-- Remote hosts: use native `bash`/`read`/`edit`/`patch` with `cwd="<host>:<path>"` (`path="<host>:<path>"` on `grep`). For silent commands exceeding 3m, run local `ssh` in a background job when both trusted local Bash and background jobs are available.
+- Remote hosts: use native `bash`/`read`/`edit`/`patch` with `cwd="<host>:<path>"` (`path="<host>:<path>"` on `grep`).
 - `<redacted>` in output is display-only (runtime value unchanged); keep secrets out of output.
 
 ## Conversation links

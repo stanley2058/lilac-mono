@@ -32,9 +32,11 @@ function sshFailure(kind: ServerToolFailure["kind"], message: string): ServerToo
 }
 
 async function requireSshHost(host: string): Promise<ResultType<void, ServerToolFailure>> {
-  return (await requireConfiguredSshHostResult(host)).mapError((error) =>
-    sshFailure(error._tag === "SshConfigReadError" ? "unavailable" : "not_found", error.message),
-  );
+  return (await requireConfiguredSshHostResult(host))
+    .map(() => undefined)
+    .mapError((error) =>
+      sshFailure(error._tag === "SshConfigReadError" ? "unavailable" : "not_found", error.message),
+    );
 }
 
 const sshProbeOutputSchema = z.strictObject({
@@ -180,7 +182,9 @@ export class SSH extends DefinedServerTool {
     });
     if (result.timedOut) return Result.err(sshFailure("timeout", "SSH probe timed out"));
     if (result.aborted) return Result.err(sshFailure("cancelled", "SSH probe was cancelled"));
-    if (result.errors?.stdoutRead || result.errors?.stderrRead || result.errors?.exitRead)
+    const unavailable = result.errors?.start ?? result.errors?.connection;
+    if (unavailable) return Result.err(sshFailure("unavailable", unavailable));
+    if (result.errors?.stdoutRead || result.errors?.stderrRead)
       return Result.ok({ ok: false, errors: result.errors, parseError: undefined });
     if (result.exitCode !== 0)
       return Result.err(sshFailure("unavailable", result.stderr || "SSH probe failed"));

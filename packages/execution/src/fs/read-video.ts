@@ -6,7 +6,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import { mediaInputOptions, probeMedia } from "@stanley2058/lilac-transcript/resource/media-probe";
 import { readVideoInputSchema, type ReadVideoInput } from "@stanley2058/lilac-coding-tools/schemas";
-import { expandTilde, isDeniedPathIn, nodeFileSystemHost } from "@stanley2058/lilac-fs";
+import { canonicalizeDenyPaths, expandTilde, isDeniedPathIn } from "@stanley2058/lilac-fs";
 import { settlePromiseResult } from "@stanley2058/lilac-utils/runtime-utils";
 import type { ToolResultOutput } from "@stanley2058/lilac-tool-results/core-output-normalizer";
 import { RESOURCE_MAX_BYTES, type ResourceAccess } from "@stanley2058/lilac-transcript/resource";
@@ -81,9 +81,7 @@ async function videoPath(
   if (options.resourceOnly) return { error: "Restricted sessions require a resource:// URI." };
   if (parseSshCwdTarget(options.cwd).kind === "ssh" || parseSshCwdTarget(input).kind === "ssh")
     return { error: "Use a local video path or a resource:// URI." };
-  const denied = options.denyPaths.flatMap((entry) =>
-    nodeFileSystemHost.canonicalizeDenyPath(path.resolve(expandTilde(entry))),
-  );
+  const denied = canonicalizeDenyPaths(options.denyPaths);
   const local = path.resolve(expandTilde(options.cwd), expandTilde(input));
   if (isDeniedPathIn(local, denied)) return { error: "Access denied for this video path." };
   const canonical = await fs.realpath(local);

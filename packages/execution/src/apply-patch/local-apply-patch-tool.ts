@@ -8,11 +8,11 @@ import { parseSshCwdTarget } from "../ssh/ssh-cwd";
 import {
   ApplyPatchAccessDenied,
   ApplyPatchOperationError,
-  applyHunksResult,
-  parsePatchResult as parseCorePatchResult,
+  applyPatch,
+  parsePatch,
   type PatchHunk,
   type ApplyPatchError,
-} from "@stanley2058/lilac-coding-tools/apply-patch-core";
+} from "@stanley2058/lilac-coding-tools/apply-patch";
 import { remoteApplyPatch } from "./remote-apply-patch";
 
 const REMOTE_DENY_RELATIVE_DIRS = [".ssh", ".aws", ".gnupg"] as const;
@@ -71,32 +71,18 @@ function decodeOptionalToolContext(context: unknown): Partial<ToolContext> | und
   return decoded.success ? decoded.data : undefined;
 }
 
-function parsePatchResult(patchText: string): ResultType<PatchHunk[], ApplyPatchError> {
-  return parseCorePatchResult(patchText).mapError(
-    (error) =>
-      new ApplyPatchOperationError({
-        operation: "parsing the patch",
-        cause: error,
-        message: error.message,
-      }),
-  );
-}
-
 async function executeApplyPatchResult(params: {
   readonly input: PatchInput;
+  readonly hunks: readonly PatchHunk[];
   readonly defaultCwd: string;
   readonly denyPaths?: readonly string[];
   readonly abortSignal?: AbortSignal;
-}): Promise<ResultType<{ output: string; hunkCount: number }, ApplyPatchError>> {
+}): Promise<ResultType<string, ApplyPatchError>> {
   const cwd = params.input.cwd ?? params.defaultCwd;
   const cwdTarget = parseSshCwdTarget(cwd);
-  const parsed = parsePatchResult(params.input.patchText);
-  const hunks = parsed.unwrapOr(null);
-  if (!hunks) return parsed.map(() => ({ output: "", hunkCount: 0 }));
-
   if (cwdTarget.kind === "ssh") {
     if (!params.input.dangerouslyAllow) {
-      for (const hunk of hunks) {
+      for (const hunk of params.hunks) {
         const deniedPath = deniedRemoteHunkPath(cwdTarget.cwd, hunk);
         if (deniedPath) {
           return Result.err(
@@ -115,23 +101,22 @@ async function executeApplyPatchResult(params: {
       dangerouslyAllow: params.input.dangerouslyAllow,
       signal: params.abortSignal,
     });
-    if (!remote.ok) {
-      return Result.err(
+    return remote.mapError(
+      (error) =>
         new ApplyPatchOperationError({
           operation: "applying the remote patch",
-          cause: new Error(remote.error),
-          message: remote.error,
+          cause: error,
+          message: error.message,
         }),
-      );
-    }
-    return Result.ok({ output: remote.output, hunkCount: hunks.length });
+    );
   }
 
-  const applied = await applyHunksResult(cwd, hunks, {
+  return await applyPatch({
+    baseDir: cwd,
+    patchText: params.input.patchText,
     denyPaths: params.input.dangerouslyAllow === true ? undefined : params.denyPaths,
     signal: params.abortSignal,
   });
-  return applied.map((output) => ({ output, hunkCount: hunks.length }));
 }
 
 export function localApplyPatchTool(
@@ -154,7 +139,7 @@ export function localApplyPatchTool(
       ) => {
         const ctx = decodeOptionalToolContext(context);
         const cwd = input.cwd ?? defaultCwd;
-        const parsed = parsePatchResult(input.patchText);
+        const parsed = await parsePatch(input.patchText);
         const hunks = parsed.match({ ok: (value) => value, err: () => [] });
         logger.info("apply_patch start", {
           requestId: ctx?.requestId,
@@ -170,12 +155,15 @@ export function localApplyPatchTool(
           pathsTruncated: hunks.length > 20,
         });
 
-        const applied = await executeApplyPatchResult({
-          input,
-          defaultCwd,
-          denyPaths: options?.denyPaths,
-          abortSignal,
-        });
+        const applied = await parsed.andThenAsync((parsedHunks) =>
+          executeApplyPatchResult({
+            input,
+            hunks: parsedHunks,
+            defaultCwd,
+            denyPaths: options?.denyPaths,
+            abortSignal,
+          }),
+        );
         if (applied.isErr()) {
           logger.error("apply_patch failed", {
             requestId: ctx?.requestId,
@@ -185,7 +173,7 @@ export function localApplyPatchTool(
           });
           return { status: "failed" as const, output: applied.error.message };
         }
-        const outputLines = applied.value.output.split("\n");
+        const outputLines = applied.value.split("\n");
         const changedLines = outputLines
           .slice(1)
           .map((line) => line.trim())
@@ -198,7 +186,7 @@ export function localApplyPatchTool(
           changed: changedLines.slice(0, 20),
           changedTruncated: changedLines.length > 20,
         });
-        return { status: "completed" as const, output: applied.value.output };
+        return { status: "completed" as const, output: applied.value };
       },
     }),
   };

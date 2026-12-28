@@ -57,7 +57,7 @@ export function planJobEventBoundary(input: {
 }
 
 export function formatJobWakeText(
-  jobs: readonly Pick<JobRecord, "label" | "status" | "exitCode">[],
+  jobs: readonly Pick<JobRecord, "label" | "status" | "exitCode" | "stopReason" | "pid">[],
 ): string {
   const lines = jobs.map((job) => `- ${job.label} ${describeJobOutcome(job)}`);
   return [

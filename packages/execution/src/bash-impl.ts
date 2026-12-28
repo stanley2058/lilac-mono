@@ -20,13 +20,23 @@ import {
   redactSecrets,
 } from "@stanley2058/lilac-tool-results/secret-redaction";
 import { expandTilde } from "@stanley2058/lilac-fs";
+import type {
+  CommandSpec,
+  ProcessExit,
+  RunnerFailure,
+  RunnerProcess,
+} from "@stanley2058/lilac-remote-runner";
 
+import { parseSshCwdTarget, toBashSafetyCwdForRemote } from "./ssh/ssh-cwd";
 import {
-  formatRemoteDisplayPath,
-  parseSshCwdTarget,
-  toBashSafetyCwdForRemote,
-} from "./ssh/ssh-cwd";
-import { sshExecBash } from "./ssh/ssh-exec";
+  describeLostCommand,
+  describeStartFailure,
+  LOCAL_TARGET,
+  remoteCommandSpec,
+  runnerFor,
+  stopCommand,
+  type CommandTarget,
+} from "./command-target";
 import {
   BashOutputCleanupError,
   BashOutputStreamError,
@@ -35,7 +45,7 @@ import {
   type SanitizedStreamTextResult,
 } from "./bash-output-sanitizer";
 import { toolTemporaryDirectory } from "@stanley2058/lilac-utils/core-temporary-files";
-import { useRequestedSecrets } from "./requested-secrets";
+import { requestedSecretFiles, useRequestedSecrets } from "./requested-secrets";
 import { loadToolEnv } from "./tool-env";
 import type { ToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import type {
@@ -104,6 +114,7 @@ export type BashSpawnErrno = "EACCES" | "ENOENT" | "ENOTDIR" | "EPERM";
 
 export type BashExceptionCode =
   | "cleanup_failed"
+  | "connection_lost"
   | "execution_failed"
   | "exit_status_read_failed"
   | "spawn_cwd_missing"
@@ -146,8 +157,6 @@ type BashTermination =
 
 type CapturedBashStream = {
   readonly text: string;
-  /** The text to persist, when it differs from the text to show. */
-  readonly artifactText?: string;
   readonly capped: boolean;
   readonly wasStopped?: boolean;
   readonly overflowPath?: string;
@@ -176,6 +185,8 @@ export type BashToolOutput = {
 class BashAdapterError extends TaggedError("BashAdapterError")<{
   readonly cause: unknown;
   readonly errno?: BashSpawnErrno;
+  /** Set when the runner reported why the command did not start. */
+  readonly executionError?: BashExecutionError;
   readonly message: string;
 }> {}
 
@@ -196,31 +207,21 @@ function mapCapturedBashExecutionFailure(
 ): BashAdapterError | Panic {
   if (capture.kind === "panic") return capture.panic;
   const caught = projectCapturedRuntimeError(capture, "Opaque Bash execution failure");
-  const code = errorCode(caught);
-  let errno: BashSpawnErrno | undefined;
-  switch (code) {
-    case "EACCES":
-    case "ENOENT":
-    case "ENOTDIR":
-    case "EPERM":
-      errno = code;
-      break;
-  }
   return new BashAdapterError({
     cause: caught,
-    errno,
+    errno: bashSpawnErrno(errorCode(caught)),
     message: "Bash execution failed",
   });
 }
 
 async function settleBashExecution(
-  run: () => Promise<BashToolOutput>,
+  run: () => Promise<ResultType<BashToolOutput, BashAdapterError>>,
 ): Promise<ResultType<BashToolOutput, BashAdapterError | Panic>> {
   const captured = await Result.tryPromise({
     try: run,
     catch: captureRuntimeError,
   });
-  return captured.mapError(mapCapturedBashExecutionFailure);
+  return captured.mapError(mapCapturedBashExecutionFailure).andThen((result) => result);
 }
 
 async function cleanupBashSpills(
@@ -299,56 +300,41 @@ function surfaceBashCleanupFailure(
   };
 }
 
-async function failedSpawnCwdIsMissing(resolvedCwd: string): Promise<boolean> {
-  const inspected = await Result.tryPromise({
-    try: () => fs.stat(resolvedCwd),
-    catch: captureRuntimeError,
-  });
-  const outcome = inspected.match<
-    | { readonly kind: "stat"; readonly isDirectory: boolean }
-    | { readonly kind: "error"; readonly captured: ReturnType<typeof captureRuntimeError> }
-  >({
-    ok: (stat) => ({ kind: "stat", isDirectory: stat.isDirectory() }),
-    err: (captured) => ({ kind: "error", captured }),
-  });
-  if (outcome.kind === "stat") return !outcome.isDirectory;
-
-  const cause = projectCapturedRuntimeError(outcome.captured, "Opaque Bash cwd inspection failure");
-  preserveToolPanic(cause);
-  const code = errorCode(cause);
-  return code === "ENOENT" || code === "ENOTDIR";
+function bashSpawnErrno(code: string | undefined): BashSpawnErrno | undefined {
+  switch (code) {
+    case "EACCES":
+    case "ENOENT":
+    case "ENOTDIR":
+    case "EPERM":
+      return code;
+    default:
+      return undefined;
+  }
 }
 
-async function toFailedExecutionError(
-  termination: BashTermination | undefined,
-  errno: BashSpawnErrno | undefined,
-  resolvedCwd: string,
-  local: boolean,
-): Promise<BashExecutionError> {
-  if (!termination) {
-    const cwdMissing =
-      local &&
-      (errno === "ENOENT" || errno === "ENOTDIR") &&
-      (await failedSpawnCwdIsMissing(resolvedCwd));
-    if (cwdMissing) {
-      return {
-        type: "exception",
-        code: "spawn_cwd_missing",
-        phase: "spawn",
-        message: `Bash cwd does not exist or is not a directory: ${resolvedCwd}`,
-        errno,
-        cwd: resolvedCwd,
-      };
-    }
+function toStartError({ target, cwd }: BashPlace, failure: RunnerFailure): BashExecutionError {
+  const described = describeStartFailure(target, cwd, failure);
+  if (described.kind === "lost") {
     return {
       type: "exception",
-      code: "spawn_failed",
+      code: "connection_lost",
       phase: "spawn",
-      message: "Bash process could not be started",
-      ...(errno ? { errno } : {}),
-      cwd: resolvedCwd,
+      message: described.message,
+      cwd,
     };
   }
+  const errno = bashSpawnErrno(described.errno);
+  return {
+    type: "exception",
+    code: described.kind === "cwd-missing" ? "spawn_cwd_missing" : "spawn_failed",
+    phase: "spawn",
+    message: described.message,
+    ...(errno ? { errno } : {}),
+    cwd,
+  };
+}
+
+function toTerminatedError(termination: BashTermination): BashExecutionError {
   switch (termination.type) {
     case "timeout":
       return {
@@ -446,7 +432,6 @@ async function buildTruncatedOutputPaths(params: {
   requestId?: string;
   toolCallId?: string;
 }): Promise<{
-  outputPath: string;
   stdoutOverflowPath: string;
   stderrOverflowPath: string;
 }> {
@@ -455,7 +440,6 @@ async function buildTruncatedOutputPaths(params: {
   const fileName = `${requestToken}-${toolToken}-${randomUUID()}.log`;
   const outputPath = path.join(await toolTemporaryDirectory(), fileName);
   return {
-    outputPath,
     stdoutOverflowPath: `${outputPath}.stdout.part`,
     stderrOverflowPath: `${outputPath}.stderr.part`,
   };
@@ -529,21 +513,6 @@ function previewStream(value: string, maxBytes: number): string {
   const tail = takeUtf8Edge(value, Math.floor(contentBudget / 2), true);
   const omitted = Math.max(0, totalCharacters - Array.from(head).length - Array.from(tail).length);
   return `${head}\n...[${omitted} characters omitted]...\n${tail}`;
-}
-
-function combineTerminations(
-  local: BashTermination | undefined,
-  remote: { aborted: boolean; timedOut: boolean; durationMs: number },
-  timeoutMs: number | undefined,
-): BashTermination | undefined {
-  if (local?.type === "timeout") return local;
-  if (local || remote.aborted) return { type: "aborted" };
-  if (!remote.timedOut) return undefined;
-  return {
-    type: "timeout",
-    timeoutKind: "wall_clock",
-    timeoutMs: timeoutMs ?? remote.durationMs,
-  };
 }
 
 async function overflowStreamBytes(captured: string, overflowPath?: string): Promise<number> {
@@ -853,42 +822,140 @@ async function persistTruncatedOutput(params: {
   return { uri: artifact.value.uri };
 }
 
-function buildBashChildEnv(params: {
-  toolEnv: Record<string, string>;
-  providedEnv: Record<string, string>;
-  vcsEnv: Record<string, string>;
-  context?: {
-    requestId: string;
-    requestDeliveryId?: string;
-    sessionId: string;
-    requestClient: string;
-    currentTurnUserId?: string;
+type BashPlace = {
+  readonly target: CommandTarget;
+  /** The working directory on the target. */
+  readonly cwd: string;
+  readonly displayCwd: string;
+};
+
+type BashCommand = {
+  readonly spec: CommandSpec;
+  readonly literalSecrets: readonly string[];
+};
+
+type BashRunContext = {
+  readonly context?: {
+    readonly requestId: string;
+    readonly requestDeliveryId?: string;
+    readonly sessionId: string;
+    readonly requestClient: string;
+    readonly currentTurnUserId?: string;
   };
-  resolvedCwd: string;
-  toolCallId?: string;
-  controlCapability?: string;
-  subagentProfile?: string;
-}): NodeJS.ProcessEnv {
+  readonly toolCallId?: string;
+  readonly controlCapability?: string;
+  readonly subagentProfile?: string;
+};
+
+export function resolveBashPlace(cwd: string | undefined): BashPlace {
+  const parsed = parseSshCwdTarget(cwd);
+  if (parsed.kind === "ssh") {
+    return {
+      target: { kind: "ssh", host: parsed.host },
+      cwd: parsed.cwd,
+      displayCwd: `${parsed.host}:${parsed.cwd}`,
+    };
+  }
+  const resolved = parsed.cwd ? expandTilde(parsed.cwd) : process.cwd();
+  return { target: LOCAL_TARGET, cwd: resolved, displayCwd: resolved };
+}
+
+function blockUnsafeCommand(
+  command: string,
+  { target, cwd }: BashPlace,
+): BashToolOutput | undefined {
+  const blocked = analyzeBashCommand(command, {
+    cwd: target.kind === "ssh" ? toBashSafetyCwdForRemote(cwd) : cwd,
+    protectedPaths: target.kind === "local" ? [path.resolve(env.dataDir, "secret")] : undefined,
+  });
+  if (!blocked) return undefined;
+  return {
+    stdout: "",
+    stderr: formatBlockedMessage({
+      reason: blocked.reason,
+      hint: blocked.hint,
+      command,
+      segment: blocked.segment,
+      redact: redactSecrets,
+    }),
+    exitCode: -1,
+    executionError: {
+      type: "blocked",
+      code: blocked.code,
+      reason: blocked.reason,
+      hint: blocked.hint,
+      ...(blocked.segment ? { segment: redactSecrets(blocked.segment) } : {}),
+    },
+  };
+}
+
+/** Which call runs the command. None of it grants access. */
+function describeRunInEnv(run: BashRunContext, cwd: string): CommandSpec["env"] {
+  return {
+    LILAC_REQUEST_ID: run.context?.requestId,
+    LILAC_REQUEST_DELIVERY_ID: run.context?.requestDeliveryId,
+    LILAC_SESSION_ID: run.context?.sessionId,
+    LILAC_REQUEST_CLIENT: run.context?.requestClient,
+    LILAC_CURRENT_TURN_USER_ID: run.context?.currentTurnUserId,
+    LILAC_CWD: cwd,
+    LILAC_TOOL_CALL_ID: run.toolCallId,
+    LILAC_SUBAGENT_PROFILE: run.subagentProfile,
+  };
+}
+
+/** Core's own environment and credentials stay on Core's host. */
+async function buildBashCommand(params: {
+  readonly command: string;
+  readonly localArgs: readonly string[];
+  readonly place: BashPlace;
+  readonly providedEnv: Record<string, string>;
+  readonly vcsEnv: Record<string, string>;
+  readonly run: BashRunContext;
+}): Promise<BashCommand> {
+  const { command, place, providedEnv, run } = params;
+  const toolEnv = await loadToolEnv(env.dataDir);
+  const requestedSecrets = await useRequestedSecrets(env.dataDir, command);
+  const literalSecrets = [
+    ...Object.values(toolEnv),
+    ...requestedSecrets,
+    ...Object.entries(providedEnv)
+      .filter(([name]) => name.includes("TOKEN"))
+      .map(([, value]) => value),
+  ].map(stripAnsiEscapeSequences);
+  const runEnv = describeRunInEnv(run, place.cwd);
+  if (place.target.kind === "ssh") {
+    return {
+      literalSecrets,
+      spec: remoteCommandSpec({
+        command,
+        cwd: place.cwd,
+        env: runEnv,
+        files: await requestedSecretFiles(env.dataDir, command),
+      }),
+    };
+  }
+
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
-    ...params.toolEnv,
-    ...params.providedEnv,
+    ...toolEnv,
+    ...providedEnv,
     ...params.vcsEnv,
-    LILAC_REQUEST_ID: params.context?.requestId,
-    LILAC_REQUEST_DELIVERY_ID: params.context?.requestDeliveryId,
-    LILAC_SESSION_ID: params.context?.sessionId,
-    LILAC_REQUEST_CLIENT: params.context?.requestClient,
-    LILAC_CURRENT_TURN_USER_ID: params.context?.currentTurnUserId,
-    LILAC_CWD: params.resolvedCwd,
-    LILAC_TOOL_CALL_ID: params.toolCallId,
-    LILAC_CONTROL_CAPABILITY: params.controlCapability,
-    LILAC_SUBAGENT_PROFILE: params.subagentProfile,
+    ...runEnv,
+    LILAC_CONTROL_CAPABILITY: run.controlCapability,
+    NO_COLOR: "1",
   };
-
   delete childEnv.FORCE_COLOR;
-  childEnv.NO_COLOR = "1";
-
-  return childEnv;
+  return {
+    literalSecrets,
+    spec: {
+      args: params.localArgs,
+      // The runner has a working directory of its own. `resolve` would drop a `..` that follows a link.
+      cwd: path.isAbsolute(place.cwd) ? place.cwd : `${process.cwd()}/${place.cwd}`,
+      env: childEnv,
+      inheritEnv: false,
+      killTree: false,
+    },
+  };
 }
 
 function buildLocalSpawnArgs(command: string, stdinMode: BashStdinMode): string[] {
@@ -941,76 +1008,34 @@ export async function prepareBackgroundBashLaunch(
     subagentProfile?: string;
   },
 ): Promise<BackgroundBashLaunch> {
-  const cwdTarget = parseSshCwdTarget(cwd);
-  if (cwdTarget.kind === "ssh") {
-    return { kind: "unsupported", message: "Background commands cannot run on SSH targets." };
-  }
-  const args = buildLocalSpawnArgs(command, stdinMode ?? DEFAULT_BASH_STDIN_MODE);
-  const oversized = describeOversizedCommand(args);
+  const place = resolveBashPlace(cwd);
+  const localArgs = buildLocalSpawnArgs(command, stdinMode ?? DEFAULT_BASH_STDIN_MODE);
+  const oversized = place.target.kind === "local" ? describeOversizedCommand(localArgs) : undefined;
   if (oversized) return { kind: "unsupported", message: oversized };
-  const resolvedCwd = cwdTarget.cwd ? expandTilde(cwdTarget.cwd) : process.cwd();
-  if (!dangerouslyAllow) {
-    const blocked = analyzeBashCommand(command, {
-      cwd: resolvedCwd,
-      protectedPaths: [path.resolve(env.dataDir, "secret")],
-    });
-    if (blocked) {
-      return {
-        kind: "blocked",
-        output: {
-          stdout: "",
-          stderr: formatBlockedMessage({
-            reason: blocked.reason,
-            hint: blocked.hint,
-            command,
-            segment: blocked.segment,
-            redact: redactSecrets,
-          }),
-          exitCode: -1,
-          executionError: {
-            type: "blocked",
-            code: blocked.code,
-            reason: blocked.reason,
-            hint: blocked.hint,
-            ...(blocked.segment ? { segment: redactSecrets(blocked.segment) } : {}),
-          },
-        },
-      };
-    }
-  }
-  const providedEnv = await environmentProvider({ dataDir: env.dataDir });
-  const vcsEnv = resolveVcsEnv({ dataDir: env.dataDir });
-  const toolEnv = await loadToolEnv(env.dataDir);
-  const requestedSecrets = await useRequestedSecrets(env.dataDir, command);
+  const blocked = dangerouslyAllow ? undefined : blockUnsafeCommand(command, place);
+  if (blocked) return { kind: "blocked", output: blocked };
+  const { spec, literalSecrets } = await buildBashCommand({
+    command,
+    localArgs,
+    place,
+    providedEnv: await environmentProvider({ dataDir: env.dataDir }),
+    vcsEnv: resolveVcsEnv({ dataDir: env.dataDir }),
+    run: { context, toolCallId, controlCapability, subagentProfile },
+  });
   return {
     kind: "ready",
     launch: {
       kind: "process",
-      args,
-      cwd: resolvedCwd,
-      env: buildBashChildEnv({
-        toolEnv,
-        providedEnv,
-        vcsEnv,
-        context,
-        resolvedCwd,
-        toolCallId,
-        controlCapability,
-        subagentProfile,
-      }),
-      literalSecrets: [
-        ...Object.values(toolEnv),
-        ...requestedSecrets,
-        ...Object.entries(providedEnv)
-          .filter(([name]) => name.includes("TOKEN"))
-          .map(([, value]) => value),
-      ].map(stripAnsiEscapeSequences),
+      target: place.target,
+      spec,
+      cwd: place.displayCwd,
+      literalSecrets,
       redactedCommand: redactSecrets(command),
     },
   };
 }
 
-/** Moves a command that takes long to a background job. Only commands that run locally can move. */
+/** Moves a command that takes long to a background job. */
 export type BashDetachment = {
   readonly afterMs: number;
   readonly candidate: Pick<JobCandidate, "output" | "prepare" | "discard">;
@@ -1024,7 +1049,7 @@ export type BashDetachment = {
 type BashCapture = readonly [
   stdout: PromiseSettledResult<SanitizedStreamTextResult>,
   stderr: PromiseSettledResult<SanitizedStreamTextResult>,
-  exit: PromiseSettledResult<number>,
+  exit: PromiseSettledResult<ProcessExit>,
 ];
 
 function describeCapture(capture: BashCapture): JobCaptureOutcome {
@@ -1041,6 +1066,58 @@ function describeCapture(capture: BashCapture): JobCaptureOutcome {
     (stream) => stream.status === "fulfilled" && stream.value.wasStopped,
   );
   return { kind: reasons.length > 0 || wasStopped ? "incomplete" : "complete" };
+}
+
+function describeFailedRun(
+  target: CommandTarget,
+  stdout: BashCapture[0],
+  stderr: BashCapture[1],
+  exit: ProcessExit | undefined,
+  outputLost: boolean,
+):
+  | {
+      readonly log: string;
+      readonly fields: BashLogFields;
+      readonly error: Extract<BashExecutionError, { type: "exception" }>;
+    }
+  | undefined {
+  if (exit?.lost || outputLost) {
+    return {
+      log: "bash connection lost",
+      fields: target.kind === "ssh" ? { sshHost: target.host } : {},
+      error: {
+        type: "exception",
+        code: "connection_lost",
+        phase: "unknown",
+        message: describeLostCommand(target),
+      },
+    };
+  }
+  if (stdout.status === "rejected") {
+    return {
+      log: "bash stdout read failed",
+      fields: formatBashStreamFailureForLog(stdout.reason),
+      error: {
+        type: "exception",
+        code: "stdout_read_failed",
+        phase: "stdout",
+        message: "Bash stdout read failed",
+      },
+    };
+  }
+  if (stderr.status === "rejected") {
+    return {
+      log: "bash stderr read failed",
+      fields: formatBashStreamFailureForLog(stderr.reason),
+      error: {
+        type: "exception",
+        code: "stderr_read_failed",
+        phase: "stderr",
+        message: "Bash stderr read failed",
+      },
+    };
+  }
+  return undefined;
 }
 
 export async function executeBash(
@@ -1081,18 +1158,8 @@ export async function executeBash(
     detachment?: BashDetachment;
   },
 ): Promise<BashToolOutput> {
-  const cwdTarget = parseSshCwdTarget(cwd);
-  let resolvedCwd: string;
-  if (cwdTarget.kind === "local") {
-    resolvedCwd = cwdTarget.cwd ? expandTilde(cwdTarget.cwd) : process.cwd();
-  } else {
-    resolvedCwd = cwdTarget.cwd;
-  }
-  const displayCwd =
-    cwdTarget.kind === "ssh" ? formatRemoteDisplayPath(cwdTarget.host, cwdTarget.cwd) : resolvedCwd;
-  const remoteLogMeta =
-    cwdTarget.kind === "ssh" ? { sshHost: cwdTarget.host, remoteCwd: cwdTarget.cwd } : {};
-
+  const place = resolveBashPlace(cwd);
+  const { target } = place;
   const redactedCommand = redactSecrets(command);
   const effectiveStdinMode = stdinMode ?? DEFAULT_BASH_STDIN_MODE;
   const startedAt = Date.now();
@@ -1103,9 +1170,9 @@ export async function executeBash(
 
   logger.info("bash exec", {
     command: redactedCommand,
-    cwd: displayCwd,
-    target: cwdTarget.kind,
-    ...remoteLogMeta,
+    cwd: place.displayCwd,
+    target: target.kind,
+    ...(target.kind === "ssh" ? { sshHost: target.host, remoteCwd: place.cwd } : {}),
     timeoutMs,
     noOutputTimeoutMs: BASH_NO_OUTPUT_TIMEOUT_MS,
     stdinMode: effectiveStdinMode,
@@ -1117,7 +1184,7 @@ export async function executeBash(
   });
 
   const localArgs = buildLocalSpawnArgs(command, effectiveStdinMode);
-  const oversized = cwdTarget.kind === "local" ? describeOversizedCommand(localArgs) : undefined;
+  const oversized = target.kind === "local" ? describeOversizedCommand(localArgs) : undefined;
   if (oversized) {
     logger.warn("bash command too large", {
       commandBytes: Buffer.byteLength(command, "utf8"),
@@ -1133,47 +1200,21 @@ export async function executeBash(
         code: "spawn_failed",
         phase: "spawn",
         message: oversized,
-        cwd: resolvedCwd,
+        cwd: place.cwd,
       },
     };
   }
 
-  if (!dangerouslyAllow) {
-    const safetyCwd =
-      cwdTarget.kind === "ssh" ? toBashSafetyCwdForRemote(cwdTarget.cwd) : resolvedCwd;
-    const blocked = analyzeBashCommand(command, {
-      cwd: safetyCwd,
-      protectedPaths:
-        cwdTarget.kind === "local" ? [path.resolve(env.dataDir, "secret")] : undefined,
+  const blocked = dangerouslyAllow ? undefined : blockUnsafeCommand(command, place);
+  if (blocked) {
+    logger.warn("bash blocked", {
+      ...(blocked.executionError?.type === "blocked"
+        ? { reason: blocked.executionError.reason, segment: blocked.executionError.segment }
+        : {}),
+      requestId: context?.requestId,
+      toolCallId,
     });
-    if (blocked) {
-      const segment = redactSecrets(blocked.segment);
-      logger.warn("bash blocked", {
-        reason: blocked.reason,
-        segment,
-        requestId: context?.requestId,
-        toolCallId,
-      });
-
-      return {
-        stdout: "",
-        stderr: formatBlockedMessage({
-          reason: blocked.reason,
-          hint: blocked.hint,
-          command,
-          segment: blocked.segment,
-          redact: redactSecrets,
-        }),
-        exitCode: -1,
-        executionError: {
-          type: "blocked",
-          code: blocked.code,
-          reason: blocked.reason,
-          hint: blocked.hint,
-          segment,
-        },
-      };
-    }
+    return blocked;
   }
 
   const providedEnv = await environmentProvider({ dataDir: env.dataDir });
@@ -1182,45 +1223,7 @@ export async function executeBash(
   const controller = new AbortController();
   let termination: BashTermination | undefined;
 
-  let child: ReturnType<typeof Bun.spawn> | null = null;
-
-  const killProcessGroupBestEffort = (pid: number, signal: "SIGTERM" | "SIGKILL") => {
-    // Requires the child to be spawned as a new process group leader. Negative pid means "process
-    // group" on POSIX.
-    const groupKill = Result.try({
-      try: () => process.kill(-pid, signal),
-      catch: captureRuntimeError,
-    }).mapError((captured) =>
-      projectCapturedRuntimeError(captured, "Opaque Bash process-group termination failure"),
-    );
-    const processKill = Result.try({
-      try: () => process.kill(pid, signal),
-      catch: captureRuntimeError,
-    }).mapError((captured) =>
-      projectCapturedRuntimeError(captured, "Opaque Bash process termination failure"),
-    );
-    if (groupKill.isErr()) {
-      preserveToolPanic(groupKill.error);
-    }
-    if (processKill.isErr()) {
-      preserveToolPanic(processKill.error);
-    }
-  };
-
-  const HARD_KILL_DELAY_MS = 2000;
-  let hardKillTimer: ReturnType<typeof setTimeout> | null = null;
-  const scheduleHardKill = () => {
-    if (hardKillTimer) return;
-    hardKillTimer = setTimeout(() => {
-      const pid = child?.pid;
-      if (typeof pid === "number" && pid > 0) {
-        killProcessGroupBestEffort(pid, "SIGKILL");
-        // A writer in a separate session can outlive both signals.
-        outputStop.abort();
-      }
-    }, HARD_KILL_DELAY_MS);
-    hardKillTimer.unref?.();
-  };
+  let child: RunnerProcess | null = null;
 
   const HANDOFF_AFTER_EXIT_MS = 2000;
   const outputStop = new AbortController();
@@ -1236,11 +1239,7 @@ export async function executeBash(
     if (termination) return;
     termination = reason;
     controller.abort();
-    const pid = child?.pid;
-    if (pid) {
-      killProcessGroupBestEffort(pid, "SIGTERM");
-      scheduleHardKill();
-    }
+    if (child) stopCommand(child, () => outputStop.abort());
   };
 
   let abortListener: (() => void) | null = null;
@@ -1295,10 +1294,6 @@ export async function executeBash(
       clearTimeout(wallClockTimer);
       wallClockTimer = null;
     }
-    if (hardKillTimer && !termination) {
-      clearTimeout(hardKillTimer);
-      hardKillTimer = null;
-    }
     if (handoffTimer) {
       clearTimeout(handoffTimer);
       handoffTimer = null;
@@ -1307,11 +1302,7 @@ export async function executeBash(
     abortListener = null;
   };
 
-  const detachWhenSlow = async (
-    pid: number,
-    exited: Promise<number>,
-    captured: Promise<BashCapture>,
-  ) => {
+  const detachWhenSlow = async (command: RunnerProcess, captured: Promise<BashCapture>) => {
     if (!detachment) return null;
     const spawnedAt = Date.now();
     let complete = false;
@@ -1326,8 +1317,8 @@ export async function executeBash(
     if (complete || termination) return null;
     const adopted = detachment.adopt(
       {
-        pid,
-        exited,
+        command,
+        isRemote: target.kind === "ssh",
         outputEnded: captured.then(describeCapture),
         stopCapture: () => outputStop.abort(),
       },
@@ -1348,7 +1339,7 @@ export async function executeBash(
     const stdoutTextBytes = Buffer.byteLength(stdout.text, "utf8");
     const stderrTextBytes = Buffer.byteLength(stderr.text, "utf8");
     const limitOptions = {
-      captureStopped: stdout.wasStopped || stderr.wasStopped,
+      captureStopped: stdout.wasStopped || stderr.wasStopped || child?.outputLost === true,
       truncated:
         stdout.capped ||
         stderr.capped ||
@@ -1395,8 +1386,8 @@ export async function executeBash(
           context,
           toolCallId,
           literalSecrets,
-          stdout: stdout.artifactText ?? stdout.text,
-          stderr: stderr.artifactText ?? stderr.text,
+          stdout: stdout.text,
+          stderr: stderr.text,
           stdoutOverflowPath: stdout.overflowPath,
           stderrOverflowPath: stderr.overflowPath,
         });
@@ -1497,101 +1488,43 @@ export async function executeBash(
     return withLimitedBashOutput({ stdout, stderr, exitCode }, limitOptions);
   };
 
-  const runExecution = async (): Promise<BashToolOutput> => {
+  const runExecution = async (): Promise<ResultType<BashToolOutput, BashAdapterError>> => {
     resetNoOutputTimer();
-    const execResult =
-      cwdTarget.kind === "ssh"
-        ? await sshExecBash({
-            host: cwdTarget.host,
-            cmd: command,
-            cwd: cwdTarget.cwd,
-            signal: controller.signal,
-            maxOutputChars: outputConfig.maxPreviewBytes,
-            overflowOutputPath: truncatedOutputPaths.outputPath,
-            onActivity: onRawOutput,
-          })
-        : null;
-
-    if (cwdTarget.kind === "ssh" && execResult) {
-      stopWatchingExecution();
-      const { stdout, stderr, exitCode, durationMs, capped, overflowPaths } = execResult;
-      const output = await limitOutput(
-        {
-          text: redactSecrets(stripAnsiEscapeSequences(stdout)),
-          artifactText: stdout,
-          capped: capped.stdout,
-          overflowPath: overflowPaths.stdout,
-        },
-        {
-          text: redactSecrets(stripAnsiEscapeSequences(stderr)),
-          artifactText: stderr,
-          capped: capped.stderr,
-          overflowPath: overflowPaths.stderr,
-        },
-        [],
-      );
-
-      const remoteTermination = combineTerminations(termination, execResult, timeoutMs);
-      if (remoteTermination) {
-        return finishTerminated(remoteTermination, output, {
-          exitCode,
-          durationMs,
-          signal: DEFAULT_KILL_SIGNAL,
-        });
-      }
-
-      return finishCompleted(output, {
-        exitCode,
-        durationMs,
-        stdoutChars: stdout.length,
-        stderrChars: stderr.length,
-        stdoutCapped: capped.stdout,
-        stderrCapped: capped.stderr,
-      });
-    }
-
-    // Avoid a login shell: it sources /etc/profile (and friends), which can clobber PATH and
-    // diverge from the process environment we want the tool to inherit.
-    const toolEnv = await loadToolEnv(env.dataDir);
-    const requestedSecrets = await useRequestedSecrets(env.dataDir, command);
-    const outputSecrets = [
-      ...Object.values(toolEnv),
-      ...requestedSecrets,
-      ...Object.entries(providedEnv)
-        .filter(([name]) => name.includes("TOKEN"))
-        .map(([, value]) => value),
-    ].map(stripAnsiEscapeSequences);
-    child = Bun.spawn(localArgs, {
-      cwd: resolvedCwd,
-      stdout: "pipe",
-      stderr: "pipe",
-      stdin: "ignore",
-      signal: controller.signal,
-      killSignal: DEFAULT_KILL_SIGNAL,
-      detached: true,
-      env: buildBashChildEnv({
-        toolEnv,
-        providedEnv,
-        vcsEnv,
-        context,
-        resolvedCwd,
-        toolCallId,
-        controlCapability,
-        subagentProfile,
-      }),
+    // A login shell would source /etc/profile (and friends), which can clobber PATH and diverge from
+    // the process environment we want the tool to inherit.
+    const { spec, literalSecrets } = await buildBashCommand({
+      command,
+      localArgs,
+      place,
+      providedEnv,
+      vcsEnv,
+      run: { context, toolCallId, controlCapability, subagentProfile },
     });
+    const started = await runnerFor(target).spawn(spec, controller.signal);
+    if (started.isErr()) {
+      return Result.err(
+        new BashAdapterError({
+          cause: started.error,
+          executionError: toStartError(place, started.error),
+          message: "Bash execution failed",
+        }),
+      );
+    }
+    child = started.value;
+    // The call can end between the start and this line.
+    if (termination) stopCommand(child, () => outputStop.abort());
 
     const captured = Promise.allSettled([
       readSanitizedStreamTextCapped(child.stdout, outputConfig.maxPreviewBytes, {
         overflowFilePath: truncatedOutputPaths.stdoutOverflowPath,
-        literalSecrets: outputSecrets,
+        literalSecrets,
         onActivity: onRawOutput,
         stopSignal: outputStop.signal,
         handoff: handoffFor("stdout"),
       }),
       readSanitizedStreamTextCapped(child.stderr, outputConfig.maxPreviewBytes, {
         overflowFilePath: truncatedOutputPaths.stderrOverflowPath,
-        literalSecrets: outputSecrets,
+        literalSecrets,
         onActivity: onRawOutput,
         stopSignal: outputStop.signal,
         handoff: handoffFor("stderr"),
@@ -1604,10 +1537,11 @@ export async function executeBash(
         handoffTimer.unref?.();
       }),
     ]);
-    const detached = await detachWhenSlow(child.pid, child.exited, captured);
-    if (detached) return await detached.report();
+    const detached = await detachWhenSlow(child, captured);
+    if (detached) return Result.ok(await detached.report());
     const [stdoutResult, stderrResult, exitResult] = await captured;
     stopWatchingExecution();
+    if (!termination) child.release();
     if (stdoutResult.status === "rejected" && isPanic(stdoutResult.reason)) {
       preserveToolPanic(stdoutResult.reason);
     }
@@ -1622,7 +1556,8 @@ export async function executeBash(
     const stderrCapture = stderrResult.status === "fulfilled" ? stderrResult.value : undefined;
     const stdout = stdoutCapture?.text ?? "";
     const stderr = stderrCapture?.text ?? "";
-    const exitCode = exitResult.status === "fulfilled" ? exitResult.value : -1;
+    const exit = exitResult.status === "fulfilled" ? exitResult.value : undefined;
+    const exitCode = exit?.exitCode ?? -1;
     const durationMs = Date.now() - startedAt;
     const output = await limitOutput(
       {
@@ -1639,99 +1574,52 @@ export async function executeBash(
         overflowPath: stderrCapture?.overflowFilePath,
         totalBytes: stderrCapture?.totalBytes,
       },
-      outputSecrets,
+      literalSecrets,
     );
 
     if (termination) {
-      return finishTerminated(termination, output, {
+      return Result.ok(
+        finishTerminated(termination, output, {
+          exitCode,
+          durationMs,
+          signal: exit?.signal ?? DEFAULT_KILL_SIGNAL,
+        }),
+      );
+    }
+
+    const failed = describeFailedRun(target, stdoutResult, stderrResult, exit, child.outputLost);
+    if (failed) {
+      logBashError(failed.log, {
+        durationMs,
+        requestId: context?.requestId,
+        toolCallId,
+        ...failed.fields,
+      });
+      return Result.ok(
+        withLimitedBashOutput(
+          {
+            stdout: output.stdout,
+            stderr: output.stderr,
+            exitCode: -1,
+            executionError: failed.error,
+          },
+          output.limitOptions,
+        ),
+      );
+    }
+
+    return Result.ok(
+      finishCompleted(output, {
         exitCode,
         durationMs,
-        signal: String(child.signalCode ?? DEFAULT_KILL_SIGNAL),
-      });
-    }
-
-    if (stdoutResult.status === "rejected") {
-      logBashError("bash stdout read failed", {
-        durationMs,
-        requestId: context?.requestId,
-        toolCallId,
-        ...formatBashStreamFailureForLog(stdoutResult.reason),
-      });
-
-      return withLimitedBashOutput(
-        {
-          stdout: output.stdout,
-          stderr: output.stderr,
-          exitCode: -1,
-          executionError: {
-            type: "exception",
-            code: "stdout_read_failed",
-            phase: "stdout",
-            message: "Bash stdout read failed",
-          },
-        },
-        output.limitOptions,
-      );
-    }
-
-    if (stderrResult.status === "rejected") {
-      logBashError("bash stderr read failed", {
-        durationMs,
-        requestId: context?.requestId,
-        toolCallId,
-        ...formatBashStreamFailureForLog(stderrResult.reason),
-      });
-
-      return withLimitedBashOutput(
-        {
-          stdout: output.stdout,
-          stderr: output.stderr,
-          exitCode: -1,
-          executionError: {
-            type: "exception",
-            code: "stderr_read_failed",
-            phase: "stderr",
-            message: "Bash stderr read failed",
-          },
-        },
-        output.limitOptions,
-      );
-    }
-
-    if (exitResult.status === "rejected") {
-      logBashError("bash exit status read failed", {
-        durationMs,
-        requestId: context?.requestId,
-        toolCallId,
-        failureMessage: "Bash exit status operation failed",
-      });
-
-      return withLimitedBashOutput(
-        {
-          stdout: output.stdout,
-          stderr: output.stderr,
-          exitCode: -1,
-          executionError: {
-            type: "exception",
-            code: "exit_status_read_failed",
-            phase: "unknown",
-            message: "Bash exit status read failed",
-          },
-        },
-        output.limitOptions,
-      );
-    }
-
-    return finishCompleted(output, {
-      exitCode,
-      durationMs,
-      stdoutChars: stdout.length,
-      stderrChars: stderr.length,
-      stdoutTotalChars: stdoutResult.value.totalChars,
-      stderrTotalChars: stderrResult.value.totalChars,
-      stdoutCapped: stdoutResult.value.capped,
-      stderrCapped: stderrResult.value.capped,
-    });
+        stdoutChars: stdout.length,
+        stderrChars: stderr.length,
+        stdoutTotalChars: stdoutCapture?.totalChars,
+        stderrTotalChars: stderrCapture?.totalChars,
+        stdoutCapped: stdoutCapture?.capped ?? false,
+        stderrCapped: stderrCapture?.capped ?? false,
+      }),
+    );
   };
   const executed = await settleBashExecution(runExecution);
   const cleanup = await cleanupBashSpills(
@@ -1748,12 +1636,20 @@ export async function executeBash(
 
   if (executionFailure) {
     const durationMs = Date.now() - startedAt;
-    const executionError = await toFailedExecutionError(
-      termination,
-      executionFailure.errno,
-      resolvedCwd,
-      cwdTarget.kind === "local",
-    );
+    const startError = executionFailure.executionError;
+    // Nobody knows whether a command ran whose cancellation the host did not confirm.
+    const isUnconfirmed = startError?.type === "exception" && startError.code === "connection_lost";
+    const executionError: BashExecutionError =
+      termination && !isUnconfirmed
+        ? toTerminatedError(termination)
+        : (executionFailure.executionError ?? {
+            type: "exception",
+            code: "spawn_failed",
+            phase: "spawn",
+            message: "Bash process could not be started",
+            ...(executionFailure.errno ? { errno: executionFailure.errno } : {}),
+            cwd: place.cwd,
+          });
     if (cleanupFailure) {
       const executionMessage =
         executionError.type === "exception" ? executionError.message : "Bash execution failed";

@@ -307,6 +307,24 @@ loads them instead.
   retired tools.
 - Stored loaded-tool lists can contain IDs with the new source `builtin`. Older builds ignore them.
 
+### Commands and files through one runner session
+
+Core runs Bash, jobs, and file tools through the `lilac-remote` runner, also on its own host. The Docker
+image includes it. A checkout needs `bun run build:remote-runner` before Core can run commands or read files.
+
+- A background job can end with the new stored stop reason `connection_lost`. The jobs database schema is
+  unchanged, and old rows stay readable. An older build rejects rows with the new value, so restore the jobs
+  database from before the upgrade [to roll back](#roll-back).
+- A job on an SSH host stores no process ID.
+- The bash tool can return the new error code `connection_lost`.
+- Commands on an SSH host get the host's own environment, the non-secret `LILAC_*` values, and the requested
+  secret files that the command names.
+- SSH hosts other than Linux and macOS on x86_64 or aarch64 can no longer run commands. They had a shell
+  fallback before.
+- The per-call `rpc` protocol is gone. Core uploads the new runner on first use. When it first connects to
+  a host, it deletes the runner versions in `${XDG_CACHE_HOME:-~/.cache}/lilac/remote-runner` that no session
+  started from for 30 days.
+
 ### Secret requests in web
 
 Agents on the native surface can load `request_secret`, which asks for passwords, keys, tokens, or a

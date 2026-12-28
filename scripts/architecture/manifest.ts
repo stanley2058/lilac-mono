@@ -1008,7 +1008,7 @@ const ARCHITECTURE_WORKSPACES = ACTIVE_WORKSPACES.map(([root, packageName]) => {
 
 /** Reviewed together with the registrations. A changed exception adapter needs the new digest here. */
 export const APPROVED_EXCEPTION_ADAPTERS_SHA256 =
-  "ab9b75763c2dbf7cabbd6e2f9f3a50540e85f4b5afb0f08cda5d93cc2de8969a";
+  "aedfec60fb0cd694eccdcf2e03b98ae3a0e387c0910bfdf9aeffacd9c6c37a58";
 
 function exceptionAdaptersSha256(workspaces: readonly WorkspaceArchitecture[]): string {
   const hash = createHash("sha256");

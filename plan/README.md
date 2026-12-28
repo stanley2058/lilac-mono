@@ -7,8 +7,6 @@ facts are incorporated into those documents and remain available in Git history.
 
 ## Active
 
-- [Native remote runner](remote-runner.md): replace the JS SSH runners with a Rust binary that Core
-  uploads, and make remote commands cancellable.
 - [Stress harness](stress-harness.md): send large data through a real Core and every surface, and report where
   it loses data, stops, or cannot start again. The first lane has shipped.
 

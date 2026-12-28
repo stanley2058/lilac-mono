@@ -130,6 +130,26 @@ export async function sweepRequestedSecrets(
 }
 
 /**
+ * The live files that the command names, for a host that cannot read Core's disk. Run it after
+ * `useRequestedSecrets`, which deletes expired files.
+ */
+export async function requestedSecretFiles(
+  dataDir: string,
+  command: string,
+): Promise<readonly { readonly path: string; readonly content: string }[]> {
+  const directory = requestedSecretsDir(dataDir);
+  const names = (await fileOrNull("list", () => fs.readdir(directory))) ?? [];
+  const files: { readonly path: string; readonly content: string }[] = [];
+  for (const name of names) {
+    const file = path.join(directory, name);
+    if (!FILE_NAME_PATTERN.test(name) || !command.includes(file)) continue;
+    const content = await fileOrNull("read", () => fs.readFile(file, "utf8"));
+    if (content !== null) files.push({ path: file, content });
+  }
+  return files;
+}
+
+/**
  * Restarts the idle limit of each file the command names and returns every live secret, so Bash can
  * redact them. The modification time records use because redaction reads the files as well.
  */

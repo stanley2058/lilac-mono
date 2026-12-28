@@ -171,9 +171,15 @@ describe("deferred questions in the production runner", () => {
 
     const launch = (command: string) => ({
       kind: "process" as const,
-      args: ["bash", "-c", command],
+      target: { kind: "local" as const },
+      spec: {
+        args: ["bash", "-c", command],
+        cwd: tmpdir(),
+        env: process.env,
+        inheritEnv: false,
+        killTree: false,
+      },
       cwd: tmpdir(),
-      env: process.env,
       literalSecrets: [],
       redactedCommand: command,
     });

@@ -58,6 +58,7 @@ const bashExecutionErrorSchema = z.discriminatedUnion("type", [
     type: z.literal("exception"),
     code: z.enum([
       "cleanup_failed",
+      "connection_lost",
       "execution_failed",
       "exit_status_read_failed",
       "spawn_cwd_missing",

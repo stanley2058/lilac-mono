@@ -8,12 +8,8 @@ import {
   type ReadFileResult,
   type ReadFileStart,
 } from "@stanley2058/lilac-fs";
-import { Result, type Result as ResultType } from "better-result";
 
-import {
-  createRemoteFileSystemHost,
-  type RemoteHostUnavailableError,
-} from "../ssh/remote-filesystem-host";
+import { sshRunner } from "../ssh/ssh-runner";
 
 export type RemoteReadTextInput = {
   path: string;
@@ -38,101 +34,85 @@ export type RemoteEditInput =
       expectedHash: string;
     };
 
+type RemoteTarget = {
+  readonly host: string;
+  readonly cwd: string;
+  readonly denyPaths: readonly string[];
+  readonly signal?: AbortSignal;
+};
+
 const TIMEOUT_MS = 2 * 60 * 1000;
 
-async function withRemoteFileSystem<T>(
-  params: {
-    host: string;
-    cwd: string;
-    denyPaths: readonly string[];
-    signal?: AbortSignal;
+/** `explain` puts the message in a result that failed, because the runner only knows that it was told to stop. */
+async function onRemote<T>(
+  { host, cwd, denyPaths, signal }: RemoteTarget,
+  run: (fileSystem: FileSystem, signal: AbortSignal) => Promise<T>,
+  explain: (result: T, message: string) => T,
+): Promise<T> {
+  const fileSystem = new FileSystem(cwd, { denyPaths, runner: sshRunner(host) });
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const result = await run(fileSystem, signal ? AbortSignal.any([signal, timeout]) : timeout);
+  if (!timeout.aborted || signal?.aborted) return result;
+  return explain(result, `The file operation on ${host} timed out after ${TIMEOUT_MS / 1000}s`);
+}
+
+export async function remoteReadTextFile(
+  params: RemoteTarget & { readonly input: RemoteReadTextInput },
+): Promise<ReadFileResult> {
+  return await onRemote<ReadFileResult>(
+    params,
+    (fileSystem, signal) => fileSystem.readFile({ ...params.input, signal }),
+    (result, message) =>
+      result.success ? result : { ...result, error: { ...result.error, message } },
+  );
+}
+
+export async function remoteReadFileBytes(
+  params: RemoteTarget & {
+    readonly filePath: string;
+    readonly maxBytes: number;
+    readonly prefixBytes?: number;
   },
-  run: (fileSystem: FileSystem) => Promise<T>,
-): Promise<ResultType<T, RemoteHostUnavailableError>> {
-  const created = await createRemoteFileSystemHost({
-    host: params.host,
-    denyPaths: params.denyPaths,
-    timeoutMs: TIMEOUT_MS,
-    signal: params.signal,
-  });
-  if (created.isErr()) return Result.err(created.error);
-  const host = created.value;
-  return Result.ok(await run(new FileSystem(params.cwd, { denyPaths: params.denyPaths, host })));
-}
-
-export async function remoteReadTextFile(params: {
-  host: string;
-  cwd: string;
-  input: RemoteReadTextInput;
-  denyPaths: readonly string[];
-  signal?: AbortSignal;
-}): Promise<ResultType<ReadFileResult, RemoteHostUnavailableError>> {
-  return await withRemoteFileSystem(params, (fileSystem) =>
-    fileSystem.readFile({
-      path: params.input.path,
-      start: params.input.start,
-      maxLines: params.input.maxLines,
-      maxCharacters: params.input.maxCharacters,
-      maxBytes: params.input.maxBytes,
-      format: params.input.format ?? "raw",
-    }),
+): Promise<ReadFileBytesResult> {
+  const { filePath: path, maxBytes, prefixBytes } = params;
+  return await onRemote<ReadFileBytesResult>(
+    params,
+    (fileSystem, signal) => fileSystem.readFileBytes({ path, maxBytes, prefixBytes, signal }),
+    (result, message) =>
+      result.success ? result : { ...result, error: { ...result.error, message } },
   );
 }
 
-export async function remoteReadFileBytes(params: {
-  host: string;
-  cwd: string;
-  filePath: string;
-  denyPaths: readonly string[];
-  maxBytes: number;
-  prefixBytes?: number;
-  signal?: AbortSignal;
-}): Promise<ResultType<ReadFileBytesResult, RemoteHostUnavailableError>> {
-  return await withRemoteFileSystem(params, (fileSystem) =>
-    fileSystem.readFileBytes({
-      path: params.filePath,
-      maxBytes: params.maxBytes,
-      prefixBytes: params.prefixBytes,
-    }),
+export async function remoteGrep(
+  params: RemoteTarget & {
+    readonly input: {
+      pattern: string;
+      regex?: boolean;
+      maxResults?: number;
+      fileExtensions?: string[];
+      mode?: "default" | "detailed" | "hashline";
+    };
+  },
+): Promise<GrepResult> {
+  return await onRemote<GrepResult>(
+    params,
+    (fileSystem, signal) => fileSystem.grep({ ...params.input, signal }),
+    (result, message) => (result.error === undefined ? result : { ...result, error: message }),
   );
 }
 
-export async function remoteGrep(params: {
-  host: string;
-  cwd: string;
-  input: {
-    pattern: string;
-    regex?: boolean;
-    maxResults?: number;
-    fileExtensions?: readonly string[];
-    mode?: "default" | "detailed" | "hashline";
-  };
-  denyPaths: readonly string[];
-  signal?: AbortSignal;
-}): Promise<ResultType<GrepResult, RemoteHostUnavailableError>> {
-  return await withRemoteFileSystem(params, (fileSystem) =>
-    fileSystem.grep({
-      pattern: params.input.pattern,
-      baseDir: params.cwd,
-      reportedFilePath: params.cwd,
-      regex: params.input.regex,
-      maxResults: params.input.maxResults,
-      fileExtensions: params.input.fileExtensions?.map((extension) => extension.replace(/^\./, "")),
-      mode: params.input.mode ?? "default",
-    }),
-  );
-}
-
-export async function remoteEditFile(params: {
-  host: string;
-  cwd: string;
-  input: RemoteEditInput;
-  denyPaths: readonly string[];
-  signal?: AbortSignal;
-}): Promise<ResultType<EditFileResult, RemoteHostUnavailableError>> {
+export async function remoteEditFile(
+  params: RemoteTarget & { readonly input: RemoteEditInput },
+): Promise<EditFileResult> {
   const { input } = params;
-  return await withRemoteFileSystem(params, (fileSystem) =>
-    input.mode === "hashline" ? fileSystem.hashlineEditFile(input) : fileSystem.editFile(input),
+  return await onRemote<EditFileResult>(
+    params,
+    (fileSystem, signal) =>
+      input.mode === "hashline"
+        ? fileSystem.hashlineEditFile({ ...input, signal })
+        : fileSystem.editFile({ ...input, signal }),
+    (result, message) =>
+      result.success ? result : { ...result, error: { ...result.error, message } },
   );
 }
 

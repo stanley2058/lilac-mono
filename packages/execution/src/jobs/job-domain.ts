@@ -56,6 +56,7 @@ export const jobStopReasonSchema = z.enum([
   "user_stop",
   "time_limit",
   "core_restart",
+  "connection_lost",
   "spawn_failed",
   "request_ended",
   "subagent_ended",
@@ -112,14 +113,24 @@ export function jobLogFileName(jobId: string): string {
   return `${jobId}.log`;
 }
 
-export function describeJobOutcome(job: Pick<JobRecord, "status" | "exitCode">): string {
+/** A job without a local process ID runs on an SSH host. */
+function describeLoss(job: Pick<JobRecord, "stopReason" | "pid">): string {
+  if (job.stopReason !== "connection_lost") return "was lost when Core restarted";
+  const cause =
+    job.pid === null ? "the connection to its host was lost" : "the local command runner ended";
+  return `was stopped because ${cause}, and may have partly run`;
+}
+
+export function describeJobOutcome(
+  job: Pick<JobRecord, "status" | "exitCode" | "stopReason" | "pid">,
+): string {
   switch (job.status) {
     case "exited":
       return `exited with code ${job.exitCode ?? "unknown"}`;
     case "timed_out":
       return "reached its time limit and was stopped";
     case "lost":
-      return "was lost when Core restarted";
+      return describeLoss(job);
     case "stopped":
       return "was stopped";
     case "failed":

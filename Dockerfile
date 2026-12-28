@@ -220,7 +220,7 @@ COPY packages/utils/build-info.ts packages/utils/find-root.ts packages/utils/run
      packages/utils/tsconfig.json packages/utils/
 RUN (cd apps/tool-bridge && bun build.ts --worker-only)
 
-# The native runner Core uploads to SSH hosts. Linux targets link with rust-lld and macOS targets
+# The native runner that Core starts here and uploads to SSH hosts. Linux targets link with rust-lld and macOS targets
 # with zig, so one Linux builder produces all four binaries.
 FROM rust:1.100-slim-trixie AS remote-runner
 ARG ZIG_VERSION=0.17.1
@@ -242,7 +242,7 @@ RUN ZIG_PLATFORM="$(uname -m)-linux" \
   && rm /tmp/zig.tar.xz
 COPY --from=tools /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /build
-COPY apps/remote-runner/Cargo.toml apps/remote-runner/Cargo.lock apps/remote-runner/index.ts \
+COPY apps/remote-runner/Cargo.toml apps/remote-runner/Cargo.lock apps/remote-runner/binaries.ts \
      apps/remote-runner/
 COPY apps/remote-runner/src apps/remote-runner/src
 COPY scripts/build-remote-runner.ts scripts/
@@ -297,7 +297,8 @@ COPY packages/coding-tools packages/coding-tools
 COPY packages/event-bus packages/event-bus
 COPY packages/fs packages/fs
 COPY packages/plugin-runtime packages/plugin-runtime
-COPY apps/remote-runner/index.ts apps/remote-runner/package.json apps/remote-runner/
+COPY apps/remote-runner/binaries.ts apps/remote-runner/index.ts apps/remote-runner/package.json apps/remote-runner/
+COPY apps/remote-runner/client apps/remote-runner/client
 COPY packages/tool-results packages/tool-results
 COPY packages/mcp packages/mcp
 COPY packages/surface-contracts packages/surface-contracts

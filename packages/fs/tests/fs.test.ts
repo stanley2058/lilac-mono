@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FileSystem, type ReadFileStart } from "../src/fs-impl";
+import { FileSystem, type ReadFileStart } from "../src";
 
 describe("fs tool", () => {
   let baseDir: string;

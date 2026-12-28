@@ -119,6 +119,13 @@ export const BOUNDARY_DECODERS: Readonly<
     ],
     "apps/core/src/tool-server/tools/ssh.ts": ["decodeSshProbeOutput"],
     "apps/installer/src/discord.ts": ["requestDiscord", "stringList"],
+    "apps/remote-runner/client/messages.ts": [
+      "decodeHello",
+      "decodeStarted",
+      "decodeExit",
+      "decodeReply",
+      "decodeValue",
+    ],
     "apps/tool-bridge/client.ts": [
       "decodeListPayload",
       "decodeCallableIdListPayload",
@@ -206,8 +213,6 @@ export const BOUNDARY_DECODERS: Readonly<
       "decodeRedisRangeResponse",
       "decodeSubscriptionMaintenance",
     ],
-    "packages/execution/src/ssh/remote-filesystem-host.ts": ["decodeRemoteRunnerEnvelope"],
-    "packages/fs/src/ripgrep.ts": ["decodeRipgrepMatchLine"],
     "packages/mcp/src/session-context.ts": ["decodeMcpRequestMethod"],
     "packages/request-delivery/src/core-integration.ts": [
       "createRequestDeliveryPostCommitObserver.observe",

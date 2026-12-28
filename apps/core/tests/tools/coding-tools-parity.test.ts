@@ -19,17 +19,10 @@ import {
   LEVEL1_TOOL_NAMES,
   applyPatchInputSchema,
 } from "@stanley2058/lilac-coding-tools/schemas";
-import { parsePatchResult as parseSharedPatch } from "@stanley2058/lilac-coding-tools/apply-patch";
-import {
-  FileSystemOperationFailed,
-  nodeFileSystemHost,
-  type FileSystemHost,
-} from "@stanley2058/lilac-fs";
-import { Result } from "better-result";
+import { applyPatch } from "@stanley2058/lilac-coding-tools/apply-patch";
 
 import { BUILTIN_LEVEL1_TOOLS, createLocalToolSpecs } from "../../src/plugins/builtin/local-tools";
 
-import { applyHunksResult } from "@stanley2058/lilac-coding-tools/apply-patch-core";
 import { bashInputSchema } from "@stanley2058/lilac-execution/bash";
 
 describe("Core coding-tools parity", () => {
@@ -102,7 +95,7 @@ describe("Core coding-tools parity", () => {
     try {
       await mkdir(coreDir);
       await writeFile(path.join(coreDir, "file.txt"), "target\n");
-      (await applyHunksResult(coreDir, parseSharedPatch(patchText).unwrap())).unwrap();
+      (await applyPatch({ baseDir: coreDir, patchText })).unwrap();
       expect(await readFile(path.join(coreDir, "file.txt"), "utf8")).toBe("changed\n");
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -112,21 +105,19 @@ describe("Core coding-tools parity", () => {
     const root = await mkdtemp(path.join(tmpdir(), "lilac-core-patch-mutations-"));
     try {
       await writeFile(path.join(root, "old.txt"), "old\n");
-      const hunks = parseSharedPatch(
-        [
-          "*** Begin Patch",
-          "*** Add File: added.txt",
-          "+added",
-          "*** Update File: old.txt",
-          "*** Move to: moved.txt",
-          "@@",
-          "-old",
-          "+new",
-          "*** Delete File: added.txt",
-          "*** End Patch",
-        ].join("\n"),
-      ).unwrap();
-      (await applyHunksResult(root, hunks)).unwrap();
+      const patchText = [
+        "*** Begin Patch",
+        "*** Add File: added.txt",
+        "+added",
+        "*** Update File: old.txt",
+        "*** Move to: moved.txt",
+        "@@",
+        "-old",
+        "+new",
+        "*** Delete File: added.txt",
+        "*** End Patch",
+      ].join("\n");
+      (await applyPatch({ baseDir: root, patchText })).unwrap();
       expect(await readFile(path.join(root, "moved.txt"), "utf8")).toBe("new\n");
       await expect(readFile(path.join(root, "old.txt"))).rejects.toMatchObject({ code: "ENOENT" });
       await expect(readFile(path.join(root, "added.txt"))).rejects.toMatchObject({
@@ -134,7 +125,8 @@ describe("Core coding-tools parity", () => {
       });
 
       await mkdir(path.join(root, "directory"));
-      expect(await applyHunksResult(root, [{ type: "delete", path: "directory" }])).toMatchObject({
+      const deletion = "*** Begin Patch\n*** Delete File: directory\n*** End Patch";
+      expect(await applyPatch({ baseDir: root, patchText: deletion })).toMatchObject({
         status: "error",
         error: { _tag: "ApplyPatchDirectoryDeleteDenied" },
       });
@@ -145,7 +137,7 @@ describe("Core coding-tools parity", () => {
 
   const allLinks = { "link.txt": "a.txt", "outer.txt": "link.txt" };
 
-  async function patchFiles(files: Record<string, string>, hunks: string[], host?: FileSystemHost) {
+  async function patchFiles(files: Record<string, string>, hunks: string[]) {
     const root = await mkdtemp(path.join(tmpdir(), "lilac-core-patch-plan-"));
     try {
       for (const [name, text] of Object.entries(files)) {
@@ -153,8 +145,8 @@ describe("Core coding-tools parity", () => {
       }
       for (const [name, target] of Object.entries(allLinks))
         await symlink(target, path.join(root, name));
-      const patch = ["*** Begin Patch", ...hunks, "*** End Patch"].join("\n");
-      const result = await applyHunksResult(root, parseSharedPatch(patch).unwrap(), { host });
+      const patchText = ["*** Begin Patch", ...hunks, "*** End Patch"].join("\n");
+      const result = await applyPatch({ baseDir: root, patchText });
       const after: Record<string, string> = {};
       const links: Record<string, string> = {};
       for (const entry of await readdir(root, { withFileTypes: true })) {
@@ -304,65 +296,21 @@ describe("Core coding-tools parity", () => {
   });
 
   it("names the files that have changed when a write fails", async () => {
-    const host: FileSystemHost = {
-      ...nodeFileSystemHost,
-      async writeText(file, content, options) {
-        if (!file.endsWith("full.txt"))
-          return await nodeFileSystemHost.writeText(file, content, options);
-        return Result.err(
-          new FileSystemOperationFailed({
-            code: "ENOSPC",
-            message: "ENOSPC: no space left on device, write",
-          }),
-        );
-      },
-    };
     const hunks = [
       "*** Update File: a.txt",
       "*** Move to: moved.txt",
       "@@",
       "-a",
       "+A",
-      "*** Add File: full.txt",
-      "+full",
+      "*** Add File: moved.txt/child",
+      "+child",
       "*** Add File: later.txt",
       "+later",
     ];
-    const { message, after } = await patchFiles({ "a.txt": "a\n" }, hunks, host);
+    const { message, after } = await patchFiles({ "a.txt": "a\n" }, hunks);
     expect(message).toBe(
-      "ENOSPC: no space left on device, write\nThe patch stopped while writing full.txt. It has already changed these files:\nM moved.txt\nD a.txt",
+      "EEXIST: file already exists, mkdir 'moved.txt'\nThe patch stopped while writing moved.txt/child. It has already changed these files:\nM moved.txt\nD a.txt",
     );
     expect(after).toEqual({ "moved.txt": "A\n" });
-  });
-
-  it("stops before the next hunk when cancelled after a completed write", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "lilac-core-patch-cancellation-"));
-    const controller = new AbortController();
-    const host: FileSystemHost = {
-      ...nodeFileSystemHost,
-      async writeText(file, content, options) {
-        const written = await nodeFileSystemHost.writeText(file, content, options);
-        controller.abort();
-        return written;
-      },
-    };
-    try {
-      const result = await applyHunksResult(
-        root,
-        [
-          { type: "add", path: "first.txt", contents: "first" },
-          { type: "add", path: "later.txt", contents: "later" },
-        ],
-        { signal: controller.signal, host },
-      );
-      expect(result).toMatchObject({ status: "error", error: { _tag: "ApplyPatchCancelled" } });
-      expect(result.isErr() && result.error.message).toEndWith("\nA first.txt");
-      expect(await readFile(path.join(root, "first.txt"), "utf8")).toBe("first");
-      await expect(readFile(path.join(root, "later.txt"))).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
   });
 });

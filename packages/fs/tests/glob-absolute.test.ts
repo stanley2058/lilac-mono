@@ -92,7 +92,7 @@ describe("absolute glob patterns", () => {
     expectDefaultPaths(result, []);
   });
 
-  it("keeps matching directories and symlinks on the native glob path", async () => {
+  it("lists matching directories and symlinks", async () => {
     await mkdir(path.join(baseDir, "src", "generated.ts"));
     await symlink(path.join(baseDir, "src", "a.ts"), path.join(baseDir, "src", "alias.ts"));
 
@@ -102,7 +102,6 @@ describe("absolute glob patterns", () => {
     });
 
     expectDefaultPaths(result, ["src/a.ts", "src/alias.ts", "src/b.ts", "src/generated.ts"]);
-    expect(result.effectiveBackend).toBe("node-rg");
 
     const rooted = await new FileSystem(baseDir).glob({
       patterns: ["src/**"],
@@ -111,7 +110,7 @@ describe("absolute glob patterns", () => {
     expect(rooted.mode === "default" && rooted.paths).toContain("src");
   });
 
-  it("skips a broken symlink in detailed native glob results", async () => {
+  it("skips a broken symlink in detailed results", async () => {
     await symlink(path.join(baseDir, "missing.ts"), path.join(baseDir, "broken.ts"));
 
     const defaults = await new FileSystem(baseDir).glob({
@@ -130,7 +129,7 @@ describe("absolute glob patterns", () => {
     ).not.toContain("broken.ts");
   });
 
-  it("preserves zero-length terminal glob matches on the native path", async () => {
+  it("lets a trailing wildcard match nothing", async () => {
     await mkdir(path.join(baseDir, "src", "a"));
     await mkdir(path.join(baseDir, "src", "b"));
 
@@ -154,18 +153,32 @@ describe("absolute glob patterns", () => {
         mode: "default",
       });
       expectDefaultPaths(result, expected);
-      expect(result.effectiveBackend).toBe("node-rg");
     }
   });
 
-  it("returns native empty results without falling back to the filesystem walker", async () => {
+  it("returns an empty list when nothing matches", async () => {
     const result = await new FileSystem(baseDir).glob({
       patterns: ["**/*.missing"],
       mode: "default",
     });
 
     expectDefaultPaths(result, []);
-    expect(result.effectiveBackend).toBe("node-rg");
+  });
+
+  it("matches names that start with a dot", async () => {
+    await mkdir(path.join(baseDir, "src", ".cache"));
+    for (const name of [".env", ".hidden.ts", "src/.cache/x"])
+      await writeFile(path.join(baseDir, name), "");
+
+    for (const [pattern, expected] of [
+      ["*", [".env", ".hidden.ts", "root.txt", "src"]],
+      ["*.ts", [".hidden.ts"]],
+      ["**/.*", [".env", ".hidden.ts", "src/.cache"]],
+      ["src/.cache/**", ["src/.cache", "src/.cache/x"]],
+    ] as const) {
+      const result = await new FileSystem(baseDir).glob({ patterns: [pattern], mode: "default" });
+      expectDefaultPaths(result, [...expected]);
+    }
   });
 
   it("lists a new file at once, and no longer lists it once it is gone", async () => {

@@ -22,17 +22,18 @@
     "./search-output": {
       "import": "./src/search-output.ts",
       "types": "./src/search-output.ts"
-    },
-    "./apply-patch-core": "./src/apply-patch-core.ts"
+    }
   },
   "private": true,
   "license": "MIT",
   "scripts": {
-    "test": "bun test",
-    "test:isolated": "bun test --parallel=2"
+    "build:remote-runner": "bun ../../scripts/build-remote-runner.ts",
+    "test": "bun run build:remote-runner && bun test",
+    "test:isolated": "bun run build:remote-runner && bun test --parallel=2"
   },
   "dependencies": {
     "@stanley2058/lilac-fs": "workspace:*",
+    "@stanley2058/lilac-remote-runner": "workspace:*",
     "@stanley2058/lilac-utils": "workspace:*",
     "ai": "^7.0.130",
     "better-result": "catalog:",

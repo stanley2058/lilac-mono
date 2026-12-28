@@ -14,13 +14,15 @@
   "private": false,
   "license": "MIT",
   "scripts": {
-    "test": "LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate",
-    "test:isolated": "bun test --parallel=2"
+    "build:remote-runner": "bun ../../scripts/build-remote-runner.ts",
+    "test": "bun run build:remote-runner && LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=2 --no-isolate",
+    "test:isolated": "bun run build:remote-runner && bun test --parallel=2"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0"
   },
   "dependencies": {
+    "@stanley2058/lilac-remote-runner": "workspace:*",
     "better-result": "catalog:",
     "zod": "^4.3.6"
   }

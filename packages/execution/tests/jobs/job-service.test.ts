@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test";
 import {
   existsSync,
   mkdtempSync,
@@ -11,8 +11,10 @@ import {
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { localRunner, RunnerFailure, RunnerProcess } from "@stanley2058/lilac-remote-runner";
 import { Panic, Result } from "better-result";
 
+import { LOCAL_TARGET } from "../../src/command-target";
 import { JOB_LIMITS, type JobOwner, type JobRecord } from "../../src/jobs/job-domain";
 import { JobOutputLog } from "../../src/jobs/job-output-log";
 import {
@@ -35,9 +37,15 @@ const owner: JobOwner = {
 function launch(command: string, literalSecrets: readonly string[] = []) {
   return {
     kind: "process" as const,
-    args: ["bash", "-c", command],
+    target: LOCAL_TARGET,
+    spec: {
+      args: ["bash", "-c", command],
+      cwd: tmpdir(),
+      env: process.env,
+      inheritEnv: false,
+      killTree: false,
+    },
     cwd: tmpdir(),
-    env: process.env,
     literalSecrets,
     redactedCommand: command,
   };
@@ -138,7 +146,8 @@ describe("JobService", () => {
       const candidate = target.createCandidate();
       await candidate.output.append("stdout", "early\n");
       await candidate.prepare();
-      const child = Bun.spawn(["true"], { detached: true });
+      const { spec } = launch("true");
+      const command = (await localRunner.spawn(spec)).unwrap();
       return candidate.adopt({
         owner,
         toolCallId: crypto.randomUUID(),
@@ -146,7 +155,7 @@ describe("JobService", () => {
         redactedCommand: "true",
         cwd: tmpdir(),
         startedAt: Date.now(),
-        process: { pid: child.pid, exited: child.exited, outputEnded },
+        process: { command, isRemote: false, outputEnded },
       });
     }
 
@@ -466,6 +475,85 @@ describe("JobService", () => {
     expect(refused.match({ ok: () => "ok", err: (error) => error._tag })).toBe(
       "JobCapacityExceeded",
     );
+  });
+
+  it("applies the time limit while the command is still starting", async () => {
+    const spawn = spyOn(localRunner, "spawn").mockImplementation(async (_spec, signal) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      signal?.addEventListener("abort", () => resolve());
+      await promise;
+      return Result.err(
+        new RunnerFailure({ phase: "connect", code: "ABORT_ERR", message: "aborted" }),
+      );
+    });
+    const notified = jest.fn();
+    service.subscribe(notified);
+    const job = (await start(service, "true", { timeoutMs: 50 })).unwrap();
+    spawn.mockRestore();
+    expect(job).toMatchObject({ status: "timed_out", stopReason: "time_limit" });
+    expect(notified).toHaveBeenCalled();
+  });
+
+  it("records a job as lost when the host does not confirm that a stop prevented the start", async () => {
+    using _spawn = spyOn(localRunner, "spawn").mockImplementation(async (_spec, signal) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      signal?.addEventListener("abort", () => resolve());
+      await promise;
+      return Result.err(
+        new RunnerFailure({ phase: "lost", code: "ECONNLOST", message: "not confirmed" }),
+      );
+    });
+    const options = { timeoutMs: 50, toolCallId: "unconfirmed" };
+    expect((await start(service, "true", options)).isErr()).toBeTrue();
+    expect((await start(service, "true", options)).unwrap()).toMatchObject({
+      status: "lost",
+      stopReason: "connection_lost",
+    });
+  });
+
+  it("records a job as lost when the connection drops before the start is confirmed", async () => {
+    using _spawn = spyOn(localRunner, "spawn").mockImplementation(async () =>
+      Result.err(new RunnerFailure({ phase: "lost", code: "ECONNLOST", message: "gone" })),
+    );
+    const failed = await start(service, "true", { toolCallId: "lost" });
+    expect(failed).toMatchObject({
+      error: { message: expect.stringContaining("may have partly") },
+    });
+    const again = (await start(service, "true", { toolCallId: "lost" })).unwrap();
+    expect(again).toMatchObject({ status: "lost", stopReason: "connection_lost", exitCode: null });
+  });
+
+  it("counts the time that a command needed to start toward its time limit", async () => {
+    let now = Date.now();
+    const slow = createService({ now: () => now });
+    const { spec } = launch("sleep 60");
+    const command = (await localRunner.spawn(spec)).unwrap();
+    using _spawn = spyOn(localRunner, "spawn").mockImplementation(async () => {
+      now += 60_000;
+      return Result.ok(command);
+    });
+    const job = (await start(slow, "sleep 60", { timeoutMs: 60_000 })).unwrap();
+    expect(await untilEnded(slow, job.jobId)).toMatchObject({ status: "timed_out" });
+  });
+
+  it("does not report success when the end of the output is lost", async () => {
+    using _spawn = spyOn(localRunner, "spawn").mockImplementation(async () => {
+      const ignore = () => undefined;
+      const command = new RunnerProcess(
+        1,
+        { acknowledge: ignore, terminate: ignore, kill: ignore, release: ignore },
+        ignore,
+      );
+      command.receiveExit({ code: 0, signal: null });
+      command.lose();
+      return Result.ok(command);
+    });
+    const job = (await start(service, "true")).unwrap();
+    expect(await untilEnded(service, job.jobId)).toMatchObject({
+      status: "lost",
+      stopReason: "connection_lost",
+      exitCode: null,
+    });
   });
 
   it("stops a job at its time limit and tells the agent", async () => {

@@ -1,37 +1,73 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  FileSystem,
-  createStreamingTextWindow,
-  applyHashlineEdits,
-  formatHashlineLine,
-} from "../src";
+import { localRunner } from "@stanley2058/lilac-remote-runner";
+import { FileSystem, readTextWindow } from "../src";
 
-test("streamed windows normalize CRLF across chunks and preserve Unicode paging", () => {
-  const window = createStreamingTextWindow({
+test("streamed windows normalize CRLF across chunks and preserve Unicode paging", async () => {
+  async function* chunks() {
+    for (const chunk of ["a\r", "\n😀", "\r\nb"]) yield Buffer.from(chunk);
+  }
+  const window = await readTextWindow({
+    chunks: chunks(),
     resolvedPath: "resource://test",
     fileHash: "hash",
     maxOutputBytes: 100,
     maxCharacters: 3,
   });
-  for (const chunk of ["a\r", "\n😀", "\r\nb"]) window.consume(Buffer.from(chunk));
-  expect(window.finish()).toMatchObject({
+  expect(window.unwrap()).toMatchObject({
     content: "a\n😀",
     totalLines: 3,
     nextStart: { type: "line", line: 2, column: 1 },
   });
 });
 
-test("hashline anchors and replacement preserve CRLF", () => {
-  expect(
-    applyHashlineEdits({
-      content: "one\r\ntwo\r\n",
-      edits: [{ op: "replace", pos: formatHashlineLine(2, "two"), lines: "new" }],
-    }).unwrap().content,
-  ).toBe("one\r\nnew\r\n");
+test("streamed windows refuse text that is not valid UTF-8", async () => {
+  async function* chunks() {
+    yield Buffer.from([0x61, 0xff]);
+  }
+  const window = await readTextWindow({
+    chunks: chunks(),
+    resolvedPath: "resource://test",
+    fileHash: "hash",
+    maxOutputBytes: 100,
+  });
+  expect(window).toMatchObject({
+    status: "error",
+    error: { message: "The encoded data was not valid for encoding utf-8" },
+  });
 });
+
+for (const [name, content, line, expected] of [
+  ["CRLF", "one\r\ntwo\r\n", 2, "one\r\nnew\r\n"],
+  ["each mixed terminator", "a\r\nb\nc\r\nd\n", 4, "a\r\nb\nc\r\nnew\n"],
+] as const) {
+  test(`hashline anchors and replacement preserve ${name}`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "audit-hashline-"));
+    try {
+      const file = join(root, "a.txt");
+      await writeFile(file, content);
+      const fs = new FileSystem(root);
+      const read = await fs.readFile({
+        path: file,
+        format: "hashline",
+        start: { type: "line", line },
+        maxLines: 1,
+      });
+      if (!read.success || read.format !== "hashline") throw new Error("fixture read failed");
+      expect(
+        await fs.hashlineEditFile({
+          path: file,
+          edits: [{ op: "replace", pos: read.hashlineContent, lines: "new" }],
+        }),
+      ).toMatchObject({ success: true });
+      expect(await readFile(file, "utf8")).toBe(expected);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test("regex edits use multiline and native replacement tokens, retaining CRLF", async () => {
   const root = await mkdtemp(join(tmpdir(), "audit-text-"));
@@ -59,6 +95,37 @@ test("regex edits use multiline and native replacement tokens, retaining CRLF", 
       }),
     ).toMatchObject({ success: true });
     expect(await readFile(file, "utf8")).toBe("ba:ab:$\r\nba:ab:$\r\n");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a regex edit refuses text that changed during its search, also when it was read again", async () => {
+  const root = await mkdtemp(join(tmpdir(), "audit-race-"));
+  try {
+    const file = join(root, "a.txt");
+    await writeFile(file, "one two");
+    const fs = new FileSystem(root);
+    await fs.readFile({ path: file });
+    const call = localRunner.call.bind(localRunner);
+    let edits = 0;
+    using _call = spyOn(localRunner, "call").mockImplementation(
+      async (request, schema, options) => {
+        const reply = await call(request, schema, options);
+        if (request.op === "edit_file" && edits++ === 0) {
+          await writeFile(file, "a much longer one two");
+          await fs.readFile({ path: file });
+        }
+        return reply;
+      },
+    );
+    const edited = await fs.editFile({
+      path: file,
+      edits: [{ type: "replace_snippet", target: "t.o", matching: "regex", newText: "2" }],
+    });
+    expect(edited.success).toBe(false);
+    expect(edits).toBe(2);
+    expect(await readFile(file, "utf8")).toBe("a much longer one two");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -149,11 +216,55 @@ test("rejects a CRLF snippet edit whose newText equals its target", async () => 
     await rm(root, { recursive: true, force: true });
   }
 });
-test("hashline preserves each mixed terminator", () => {
-  expect(
-    applyHashlineEdits({
-      content: "a\r\nb\nc\r\nd\n",
-      edits: [{ op: "replace", pos: formatHashlineLine(4, "d"), lines: "D" }],
-    }).unwrap().content,
-  ).toBe("a\r\nb\nc\r\nD\n");
+
+test("regex edits build on earlier edits and can cut a surrogate pair", async () => {
+  const root = await mkdtemp(join(tmpdir(), "regex-edits-"));
+  try {
+    const file = join(root, "a");
+    await writeFile(file, "one \u{1f600}\n");
+    const fs = new FileSystem(root);
+    const read = await fs.readFile({ path: file });
+    if (!read.success) throw new Error("fixture read failed");
+    const edit = (target: string, newText: string, matching: "exact" | "regex" = "regex") => ({
+      type: "replace_snippet" as const,
+      target,
+      newText,
+      matching,
+    });
+    const edits = [
+      edit("one", "two", "exact"),
+      edit("^t(\\w+)", "s$1"),
+      edit("(\\ud83d)(\\ude00)", "$1-$2"),
+      edit("\\ud83d-(?=\\ude00)", "\u{1f601}$&"),
+      edit("(\\ud83d)-", "$1"),
+    ];
+    expect(await fs.editFile({ path: file, edits })).toMatchObject({
+      success: true,
+      replacementsMade: 5,
+    });
+    expect(await readFile(file, "utf8")).toBe("swo \u{1f601}\u{1f600}\n");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a regex with nested quantifiers finishes on a large file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "regex-speed-"));
+  try {
+    const file = join(root, "a");
+    await writeFile(file, `${"some words, ".repeat(5_000)}\n`);
+    const fs = new FileSystem(root);
+    await fs.readFile({ path: file });
+    const edits = [
+      {
+        type: "replace_snippet" as const,
+        target: "^(\\s*\\w+,?)+\\s*$",
+        newText: "x",
+        matching: "regex" as const,
+      },
+    ];
+    expect(await fs.editFile({ path: file, edits })).toMatchObject({ success: true });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

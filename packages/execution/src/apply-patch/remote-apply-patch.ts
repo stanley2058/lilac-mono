@@ -1,13 +1,15 @@
-import { DEFAULT_FS_DENY_PATHS } from "../fs/deny-paths";
-
-import { createRemoteFileSystemHost } from "../ssh/remote-filesystem-host";
 import {
-  applyHunksResult,
-  parsePatchResult,
-} from "@stanley2058/lilac-coding-tools/apply-patch-core";
+  applyPatch,
+  ApplyPatchCancelled,
+  ApplyPatchOperationError,
+  type ApplyPatchError,
+} from "@stanley2058/lilac-coding-tools/apply-patch";
+import type { Result } from "better-result";
 
-const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
-const REMOTE_ALLOW_ALL_PATHS: readonly string[] = [];
+import { DEFAULT_FS_DENY_PATHS } from "../fs/deny-paths";
+import { sshRunner } from "../ssh/ssh-runner";
+
+const TIMEOUT_MS = 10 * 60 * 1000;
 
 export async function remoteApplyPatch(params: {
   host: string;
@@ -15,30 +17,22 @@ export async function remoteApplyPatch(params: {
   patchText: string;
   signal?: AbortSignal;
   dangerouslyAllow?: boolean;
-}): Promise<{ ok: true; output: string } | { ok: false; error: string }> {
-  const denyPaths =
-    params.dangerouslyAllow === true ? REMOTE_ALLOW_ALL_PATHS : DEFAULT_FS_DENY_PATHS;
-  const hunks = parsePatchResult(params.patchText);
-  if (hunks.isErr()) return { ok: false, error: hunks.error.message };
-
-  const created = await createRemoteFileSystemHost({
-    host: params.host,
-    denyPaths,
-    timeoutMs: DEFAULT_TIMEOUT_MS,
-    signal: params.signal,
+}): Promise<Result<string, ApplyPatchError>> {
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const applied = await applyPatch({
+    baseDir: params.cwd,
+    patchText: params.patchText,
+    denyPaths: params.dangerouslyAllow === true ? [] : DEFAULT_FS_DENY_PATHS,
+    runner: sshRunner(params.host),
+    signal: params.signal ? AbortSignal.any([params.signal, timeout]) : timeout,
   });
-  if (created.isErr()) return { ok: false, error: created.error.message };
-  const host = created.value;
-  const parsed = hunks.value;
-  if (!host) return { ok: false, error: "remote host unavailable" };
-
-  const applied = await applyHunksResult(params.cwd, parsed, {
-    denyPaths,
-    signal: params.signal,
-    host,
-  });
-  return applied.match<{ ok: true; output: string } | { ok: false; error: string }>({
-    ok: (output) => ({ ok: true, output }),
-    err: (error) => ({ ok: false, error: error.message }),
+  // The runner only knows that it was told to stop. Its message names the files that it changed.
+  return applied.mapError((error) => {
+    if (!ApplyPatchCancelled.is(error) || !timeout.aborted || params.signal?.aborted) return error;
+    return new ApplyPatchOperationError({
+      operation: "applying the patch",
+      cause: error,
+      message: `The patch on ${params.host} timed out after ${TIMEOUT_MS / 1000}s: ${error.message}`,
+    });
   });
 }

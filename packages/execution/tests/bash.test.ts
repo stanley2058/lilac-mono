@@ -433,6 +433,32 @@ rmdir "$media_dir"`,
     });
   });
 
+  it("resolves a relative cwd against Core's working directory", async () => {
+    const parent = path.basename(process.cwd());
+    for (const [cwd, expected] of [
+      [".", process.cwd()],
+      [`../${parent}`, process.cwd()],
+    ] as const) {
+      const result = await executeBash({ command: "pwd -P", cwd }, { environmentProvider });
+      expect(result.stdout.trim()).toBe(expected);
+    }
+  });
+
+  it("follows a link in the cwd before its parent", async () => {
+    const root = await fs.mkdtemp(path.join(await fs.realpath(tmpdir()), "lilac-bash-link-"));
+    try {
+      await fs.mkdir(path.join(root, "other/child"), { recursive: true });
+      await fs.symlink("other/child", path.join(root, "link"));
+      for (const base of [root, path.relative(process.cwd(), root)]) {
+        const cwd = `${base}/link/..`;
+        const result = await executeBash({ command: "pwd -P", cwd }, { environmentProvider });
+        expect(result.stdout.trim()).toBe(path.join(root, "other"));
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("returns an exception executionError when cwd is invalid", async () => {
     const res = await executeBash({
       command: "echo hi",

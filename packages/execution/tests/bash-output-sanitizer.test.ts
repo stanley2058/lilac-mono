@@ -565,6 +565,31 @@ describe("bash output sanitizer stream", () => {
     }
   });
 
+  it("spills a byte order mark and malformed UTF-8 unchanged into a private file", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-output-sanitizer-"));
+    const overflowFilePath = path.join(tempDir, "overflow.log");
+    const bytes = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from("é"),
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from("tail"),
+    ]);
+
+    try {
+      const result = await readSanitizedStreamTextCapped(
+        streamFromBytes([bytes.subarray(0, 4), bytes.subarray(4, 7), bytes.subarray(7)]),
+        2,
+        { overflowFilePath },
+      );
+
+      expect(result.capped).toBeTrue();
+      expect(await fs.readFile(overflowFilePath)).toEqual(bytes);
+      expect((await fs.stat(overflowFilePath)).mode & 0o777).toBe(0o600);
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it("does not create an overflow file below the sanitized cap", async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-output-sanitizer-"));
     const overflowFilePath = path.join(tempDir, "overflow.log");

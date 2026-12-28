@@ -4,10 +4,11 @@ import path from "node:path";
 import { describe, expect, it } from "bun:test";
 
 import { runSshCommand } from "../../src/ssh/ssh-command";
+import { sshExecBash } from "../../src/ssh/ssh-exec";
+import { resetSshRunner } from "../../src/ssh/ssh-runner";
 import {
   TEST_TIMEOUT_MS,
   isAlive,
-  runUntilReady,
   useRemoteRunnerHosts,
   useShortGracePeriods,
 } from "./remote-runner-hosts";
@@ -19,25 +20,31 @@ function delaysFrom(delayMs: number): number[] {
   return requestedDelays.slice(requestedDelays.lastIndexOf(delayMs));
 }
 
+async function killHolder(host: string): Promise<void> {
+  const holder = Number(
+    (await readFile(path.join(hosts.tempDir, `${host}.holder`), "utf8")).trim(),
+  );
+  if (holder > 0 && isAlive(holder)) process.kill(holder, "SIGKILL");
+}
+
 describe("remote runner output held open after termination", () => {
   it(
-    "settles a cancelled call whose connection keeps its output open",
+    "settles a call whose connection never starts a session",
     async () => {
       const host = hosts.freshHost();
       await writeFile(path.join(hosts.tempDir, `${host}.wedged`), "");
-      const started = Date.now();
       try {
-        const result = await runUntilReady({ host, cmd: "true", abortAfterReady: true });
-        expect(result.aborted).toBeTrue();
-        expect(result.stdout).toBe("started\n");
-        expect(Date.now() - started).toBeLessThan(15_000);
-        // Five seconds for the remote side to finish, then two until SIGKILL and two to drain output.
-        expect(delaysFrom(5_000)).toEqual([5_000, 2_000, 2_000]);
+        const result = await sshExecBash({
+          host,
+          cmd: "true",
+          timeoutMs: 1_000,
+          maxOutputChars: 100,
+        });
+        expect(result).toMatchObject({ timedOut: true, exitCode: -1 });
+        // Closing ends the client although a process outside its group keeps its output open.
+        await resetSshRunner(host);
       } finally {
-        const holder = Number(
-          (await readFile(path.join(hosts.tempDir, `${host}.holder`), "utf8")).trim(),
-        );
-        if (holder > 0 && isAlive(holder)) process.kill(holder, "SIGKILL");
+        await killHolder(host);
       }
     },
     TEST_TIMEOUT_MS,
@@ -59,10 +66,7 @@ describe("remote runner output held open after termination", () => {
         // After the timeout, two seconds until SIGKILL and two to drain output.
         expect(delaysFrom(200)).toEqual([200, 2_000, 2_000]);
       } finally {
-        const holder = Number(
-          (await readFile(path.join(hosts.tempDir, `${host}.holder`), "utf8")).trim(),
-        );
-        if (holder > 0 && isAlive(holder)) process.kill(holder, "SIGKILL");
+        await killHolder(host);
       }
     },
     TEST_TIMEOUT_MS,

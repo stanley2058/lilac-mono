@@ -1,5 +1,4 @@
 import { bashInputSchema } from "@stanley2058/lilac-coding-tools/schemas";
-import { expandTilde } from "@stanley2058/lilac-fs";
 import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 import { z } from "zod";
@@ -8,6 +7,7 @@ import { JOB_LIMITS, type JobMode, type JobOwner, type JobRecord } from "./jobs/
 import type { JobService } from "./jobs/job-service";
 import {
   prepareBackgroundBashLaunch,
+  resolveBashPlace,
   type BashDetachment,
   type BashEnvironmentProvider,
   type BashToolInput,
@@ -104,8 +104,8 @@ export function describeBashBackground(
   return [
     restricted
       ? "Run restricted Bash (foreground: no streaming, 3m wall-clock cap; background captures output only on exit)."
-      : `Run Bash locally or over SSH. Local commands become await jobs after ${JOB_LIMITS.detachAfterMs / 1000}s or when a child keeps output open after the shell exits (exitCode: null, job, output so far). SSH or at-limit foreground calls time out after 3m without output.`,
-    "Set background for an immediate job (manage with job; completion arrives as job_event; stops at deadline or Core restart; unavailable on SSH):",
+      : `Run Bash locally or over SSH. Commands become await jobs after ${JOB_LIMITS.detachAfterMs / 1000}s or when a child keeps output open after the shell exits (exitCode: null, job, output so far). At the job limit, foreground calls time out after 3m without output.`,
+    "Set background for an immediate job (manage with job; completion arrives as job_event; stops at deadline, Core restart, or a lost SSH connection):",
     ...modes.map((mode) => modeGuidance(mode, isPrimary)),
     ...subagentGuidance,
     `When truncated and truncation.completeOutputRetained is true, inspect truncation.artifactUri with ${recoveryTools}.`,
@@ -161,7 +161,7 @@ export function createBashDetachment(input: {
         toolCallId,
         label: args.label ?? defaultLabel(args.command),
         redactedCommand: redactSecrets(args.command),
-        cwd: expandTilde(args.cwd),
+        cwd: resolveBashPlace(args.cwd).displayCwd,
         startedAt,
         ...(args.timeoutMs === undefined ? {} : { timeoutMs: args.timeoutMs }),
         process,

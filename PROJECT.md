@@ -37,7 +37,7 @@ The fail-closed workspace inventory is `ACTIVE_WORKSPACES` in `scripts/architect
 - `apps/computer-use-gateway`: optional authenticated MCP desktop gateway, Docker lifecycle, and session/port SQLite bookkeeping.
 - `apps/core`: Core composition and process lifetime: the runtime root, the bus agent runner and relays, plugin exposure, the Level 2 tool server, and heartbeat. It composes the packages below.
 - `apps/installer`: standalone setup CLI, provider and Discord onboarding, configuration updates, and published-image Compose deployment. See `docs/installation.md` for installation and release operations.
-- `apps/remote-runner`: the Rust `lilac-remote` binary Core uploads to SSH hosts, and the TypeScript module that locates its built targets.
+- `apps/remote-runner`: the Rust `lilac-remote` binary that runs commands and file operations for Core, on its own host and on SSH hosts, and the TypeScript client for it.
 - `apps/tui`: OpenTUI/Solid container-local operator console with temporary conversations and plaintext presentation. It reuses `packages/client`; Core owns execution and server history.
 - `apps/tool-bridge`: the native `tools` launcher, its resident Bun HTTP client, and the reduced dev-mode Core tool server entry.
 - `apps/web`: React/Vite native chat UI. Core serves its built assets from the native gateway.
@@ -58,8 +58,8 @@ The fail-closed workspace inventory is `ACTIVE_WORKSPACES` in `scripts/architect
 - `packages/conversation-memory`: indexing, summaries, embeddings, search, automatic recall, and discovery over Discord and native conversations, with their SQLite workers.
 - `packages/discord-store`: Discord message cache, search store, and relay records, with the text, embed, and attachment projections that read them.
 - `packages/event-bus`: event catalog, codecs, typed bus, delivery policy, dead letters, and Redis Streams transport.
-- `packages/execution`: Core's Bash, file, patch, and background-job tools, and SSH execution through the remote runner.
-- `packages/fs`: filesystem operations, search backends, edit/hashline primitives, and the `FileSystemHost` interface with its local implementation.
+- `packages/execution`: Core's Bash, file, patch, and background-job tools, and the deployment of the runner to SSH hosts.
+- `packages/fs`: `FileSystem`, which sends file operations to a runner and remembers which version of a file was read.
 - `packages/mcp`: MCP configuration, credentials, OAuth, the client registry, and result validation.
 - `packages/native-store`: native SQLite state, its codecs, access rules, search, and upload staging.
 - `packages/plugin-runtime`: generic Level 1/Level 2 plugin capability contracts, discovery, loading, lifecycle, and reload management.
@@ -136,7 +136,9 @@ Level 1 tools are model-callable AI SDK tools assembled for each run. `packages/
 
 Native Bash runs with the Core service user's authority. Static Bash checks, denied paths, redaction, `network`, and `workspaceWrites` are guardrails, not security boundaries. Use restricted execution or OS isolation when same-user files, secrets, or network access must be unavailable.
 
-Tools aimed at an SSH host run through `apps/remote-runner`. Core uploads the matching binary by content hash and starts it once per call (`packages/execution/src/ssh/remote-runner-deploy.ts`). Stdin stays open for the call; closing it makes the runner kill the command's process group. File tools run the same `FileSystem` code as local calls, with I/O through `packages/execution/src/ssh/remote-filesystem-host.ts`. Hosts without a bundled target get a shell fallback for commands and no file tools.
+Native Bash, its jobs, and file tools run through `apps/remote-runner`. Restricted Bash runs inside Core. Core keeps one `lilac-remote serve` session per host and sends every call over its stdin and stdout: a child process for its own host, and `ssh` for a remote one, after it uploaded the matching binary by content hash (`packages/execution/src/ssh/remote-runner-deploy.ts`). `apps/remote-runner/src/frame.rs` defines the frames. Several Core deployments can use one host, because each has its own session.
+
+Each command has a supervisor process, so a lost session ends its unfinished commands and nothing else. What a finished command leaves behind is up to its caller: Bash lets it run, and a job stops its process group. On macOS, which has no subreaper, a process that leaves its process group can outlive its command. For an edit with a regular expression, the runner sends the text to Core, whose JavaScript engine finds the matches. `apps/remote-runner/client/connection.ts` decides what Core repeats after a lost connection. An SSH host keeps its own environment and gets only the non-secret `LILAC_*` values of the request and the requested secret files that the command names. Hosts other than Linux and macOS on x86_64 or aarch64 are not supported.
 
 ### Background jobs
 

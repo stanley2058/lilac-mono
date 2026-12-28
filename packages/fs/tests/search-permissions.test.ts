@@ -39,8 +39,6 @@ describe("search permission handling", () => {
     }
     expect(result.paths.map((p) => p.replace(/^\.\//, "")).sort()).toEqual(["ok/package.json"]);
     expect(result.truncated).toBe(false);
-    expect(result.effectiveBackend).toBeDefined();
-    expect(["node-rg", "node-fs"]).toContain(result.effectiveBackend!);
   });
 
   it("grep reports the matches it can read beside an inaccessible subdirectory", async () => {

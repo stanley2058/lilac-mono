@@ -2,7 +2,7 @@
   "name": "@stanley2058/lilac-remote-runner",
   "version": "0.1.0",
   "private": true,
-  "description": "Native runner that Lilac Core uploads to SSH hosts.",
+  "description": "Native runner for commands and files, on Core's host and on SSH hosts.",
   "license": "MIT",
   "type": "module",
   "module": "index.ts",
@@ -15,10 +15,14 @@
   },
   "scripts": {
     "build": "bun ../../scripts/build-remote-runner.ts",
-    "test": "sh -c 'cargo fmt --check && cargo test --locked' --",
+    "test": "sh -c 'cargo fmt --check && cargo test --locked && bun run build && bun test tests' --",
     "typecheck": "tsrs --noEmit -p tsconfig.json"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0"
+  },
+  "dependencies": {
+    "better-result": "catalog:",
+    "zod": "^4.3.6"
   }
 }

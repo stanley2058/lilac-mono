@@ -57,9 +57,15 @@ async function harness(reply: (call: number) => string = () => "NO_REPLY") {
         label: "dev server",
         launch: {
           kind: "process" as const,
-          args: ["bash", "-c", "sleep 60"],
+          target: { kind: "local" as const },
+          spec: {
+            args: ["bash", "-c", "sleep 60"],
+            cwd: tmpdir(),
+            env: process.env,
+            inheritEnv: false,
+            killTree: false,
+          },
           cwd: tmpdir(),
-          env: process.env,
           literalSecrets: [],
           redactedCommand: "sleep 60",
         },

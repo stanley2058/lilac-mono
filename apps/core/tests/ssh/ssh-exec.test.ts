@@ -1,13 +1,13 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { z } from "zod";
 import type { Tool } from "ai";
 
-import { invalidateRemoteRunner } from "../../../../packages/execution/src/ssh/remote-runner-deploy";
-import { readStreamTextCapped, sshExecBash } from "@stanley2058/lilac-execution/ssh/ssh-exec";
+import { resetSshRunner } from "../../../../packages/execution/src/ssh/ssh-runner";
+import { sshExecBash } from "@stanley2058/lilac-execution/ssh/ssh-exec";
 import { remoteReadTextFile } from "@stanley2058/lilac-execution/fs/remote-fs";
 import { SSH } from "../../src/tool-server/tools/ssh";
 import { fsTool } from "@stanley2058/lilac-execution/fs/fs";
@@ -76,8 +76,8 @@ exec sh -c "$*"
   });
 
   afterEach(async () => {
-    // The deployment cache outlives this file; its runner lives in the temp dir removed below.
-    invalidateRemoteRunner("fakehost");
+    // The connection outlives this file; its runner lives in the temp dir removed below.
+    await resetSshRunner("fakehost");
     process.env.PATH = previousPath;
 
     if (previousSshConfigPath === undefined) {
@@ -215,7 +215,7 @@ exit 0
         ),
       );
 
-    expect(output.error.message).toBe("aborted");
+    expect(output.error.message).toBe("The operation was aborted");
   });
 
   it("preserves empty positional parameters for remote commands", async () => {
@@ -231,166 +231,7 @@ exit 0
     expect(result.stdout).toBe("missing");
   });
 
-  it("does not copy raw stream chunks when overflow retention is disabled", async () => {
-    const bytes = new TextEncoder().encode("ab😀Z");
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(bytes.slice(0, 3));
-        controller.enqueue(bytes.slice(3));
-        controller.close();
-      },
-    });
-    const bufferFromSpy = spyOn(Buffer, "from");
-    let rawCopyCalls = 0;
-
-    try {
-      const captured = await readStreamTextCapped(stream, 4);
-      rawCopyCalls = bufferFromSpy.mock.calls.length;
-
-      expect(captured.status).toBe("ok");
-      if (captured.status === "error") throw new Error(captured.error.message);
-      expect(captured.value).toEqual({ text: "ab😀", totalChars: 5, totalBytes: 7, capped: true });
-    } finally {
-      bufferFromSpy.mockRestore();
-    }
-
-    expect(rawCopyCalls).toBe(0);
-  });
-
-  it("reports activity only for non-empty raw chunks", async () => {
-    let activityCount = 0;
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new Uint8Array());
-        controller.enqueue(new TextEncoder().encode("output"));
-        controller.close();
-      },
-    });
-
-    const captured = await readStreamTextCapped(stream, 100, {
-      onActivity: () => {
-        activityCount += 1;
-      },
-    });
-
-    expect(captured.status).toBe("ok");
-    if (captured.status === "error") throw new Error(captured.error.message);
-    expect(captured.value.text).toBe("output");
-    expect(activityCount).toBe(1);
-  });
-
-  it("creates secure byte-exact SSH overflow files only after the cap", async () => {
-    const underLimitBase = path.join(tempDir, "under-limit");
-    const underLimit = await sshExecBash({
-      host: "fakehost",
-      cmd: "printf small",
-      timeoutMs: 5_000,
-      maxOutputChars: 100,
-      overflowOutputPath: underLimitBase,
-    });
-
-    expect(underLimit.capped).toEqual({ stdout: false, stderr: false });
-    await expect(stat(`${underLimitBase}.stdout.part`)).rejects.toThrow();
-    await expect(stat(`${underLimitBase}.stderr.part`)).rejects.toThrow();
-
-    const overflowBase = path.join(tempDir, "overflow");
-    const overflow = await sshExecBash({
-      host: "fakehost",
-      cmd: "printf stdout-content; printf stderr-content >&2",
-      timeoutMs: 5_000,
-      maxOutputChars: 5,
-      overflowOutputPath: overflowBase,
-    });
-    const stdoutPath = `${overflowBase}.stdout.part`;
-    const stderrPath = `${overflowBase}.stderr.part`;
-
-    expect(overflow.stdout).toBe("stdou");
-    expect(overflow.stderr).toBe("stder");
-    expect(overflow.capped).toEqual({ stdout: true, stderr: true });
-    expect(overflow.overflowPaths).toEqual({ stdout: stdoutPath, stderr: stderrPath });
-    expect(await readFile(stdoutPath, "utf8")).toBe("stdout-content");
-    expect(await readFile(stderrPath, "utf8")).toBe("stderr-content");
-    expect((await stat(stdoutPath)).mode & 0o777).toBe(0o600);
-    expect((await stat(stderrPath)).mode & 0o777).toBe(0o600);
-  });
-
-  it("retains exact non-ASCII, BOM, and malformed UTF-8 bytes in streaming overflow", async () => {
-    const overflowPath = path.join(tempDir, "stream-bytes.part");
-    const bytes = Uint8Array.from([
-      0xef,
-      0xbb,
-      0xbf,
-      ...Buffer.from("é", "utf8"),
-      0xff,
-      0xfe,
-      ...Buffer.from("tail", "utf8"),
-    ]);
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(bytes.slice(0, 4));
-        controller.enqueue(bytes.slice(4, 7));
-        controller.enqueue(bytes.slice(7));
-        controller.close();
-      },
-    });
-
-    const captured = await readStreamTextCapped(stream, 2, { overflowFilePath: overflowPath });
-
-    expect(captured.status).toBe("ok");
-    if (captured.status === "error") throw new Error(captured.error.message);
-    expect(captured.value.capped).toBeTrue();
-    expect(captured.value.text).toBe("é�");
-    expect(captured.value.overflowFilePath).toBe(overflowPath);
-    expect(await readFile(overflowPath)).toEqual(Buffer.from(bytes));
-  });
-
-  it("retains exact non-ASCII, BOM, and malformed UTF-8 bytes in non-stream overflow", async () => {
-    const overflowPath = path.join(tempDir, "fallback-bytes.part");
-    const bytes = Uint8Array.from([
-      0xef,
-      0xbb,
-      0xbf,
-      ...Buffer.from("é", "utf8"),
-      0xff,
-      ...Buffer.from("tail", "utf8"),
-    ]);
-
-    const captured = await readStreamTextCapped(new Blob([bytes]), 1, {
-      overflowFilePath: overflowPath,
-    });
-
-    expect(captured.status).toBe("ok");
-    if (captured.status === "error") throw new Error(captured.error.message);
-    expect(captured.value.capped).toBeTrue();
-    expect(captured.value.text).toBe("é");
-    expect(captured.value.overflowFilePath).toBe(overflowPath);
-    expect(await readFile(overflowPath)).toEqual(Buffer.from(bytes));
-  });
-
-  it("does not clobber or remove pre-existing SSH overflow targets", async () => {
-    const overflowBase = path.join(tempDir, "existing-overflow");
-    const stdoutPath = `${overflowBase}.stdout.part`;
-    const stderrPath = `${overflowBase}.stderr.part`;
-    await writeFile(stdoutPath, "existing stdout", { mode: 0o640 });
-    await writeFile(stderrPath, "existing stderr", { mode: 0o640 });
-
-    const result = await sshExecBash({
-      host: "fakehost",
-      cmd: "printf stdout-content; printf stderr-content >&2",
-      timeoutMs: 5_000,
-      maxOutputChars: 5,
-      overflowOutputPath: overflowBase,
-    });
-
-    expect(result.capped).toEqual({ stdout: true, stderr: true });
-    expect(result.overflowPaths).toEqual({});
-    expect(await readFile(stdoutPath, "utf8")).toBe("existing stdout");
-    expect(await readFile(stderrPath, "utf8")).toBe("existing stderr");
-    expect((await stat(stdoutPath)).mode & 0o777).toBe(0o640);
-    expect((await stat(stderrPath)).mode & 0o777).toBe(0o640);
-  });
-
-  it("keeps operation-specific filesystem failures inside an Ok response", async () => {
+  it("reports a missing remote file as a failed read", async () => {
     const result = await remoteReadTextFile({
       host: "fakehost",
       cwd: tempDir,
@@ -398,11 +239,7 @@ exit 0
       denyPaths: [],
     });
 
-    expect(result.status).toBe("ok");
-    if (result.status === "error") throw new Error(result.error.message);
-    expect(result.value.success).toBeFalse();
-    if (result.value.success) throw new Error("expected missing read to fail");
-    expect(result.value.error.code).toBe("NOT_FOUND");
+    expect(result).toMatchObject({ success: false, error: { code: "NOT_FOUND" } });
   });
 
   it("maps SSH transport Err values to existing Core tool failure shapes", async () => {
@@ -432,7 +269,6 @@ exit 0
     // Depending on what is cached for the host, the failure surfaces before or after path resolution.
     expect(readOutput.resolvedPath).toMatch(/^ssh:\/\/fakehost\/(.*\/)?missing\.ts$/);
     expect(readOutput.error.message).toContain("code 23");
-    expect(patchOutput.ok).toBeFalse();
-    if (!patchOutput.ok) expect(patchOutput.error).toContain("code 23");
+    expect(patchOutput.isErr() && patchOutput.error.message).toContain("code 23");
   });
 });

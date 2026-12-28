@@ -8,7 +8,6 @@ These tests have failed inside `bun run check` with no related change, then pass
 | --- | --- |
 | `apps/core/tests/tool-server-create-tool-server.test.ts` | Health returns 503, or `live` or `ready` is false. Liveness reads the memory of the test process |
 | `packages/execution/tests/jobs/job-service.test.ts` | A killed child is still alive |
-| `packages/execution/tests/ssh/remote-runner-shell-fallback.test.ts` | A killed child is still alive |
 | `apps/core/tests/surface/bridge/bus-agent-runner-deferred-questions.test.ts`, "stops await jobs when an interrupt cancels the run" | `stopReason` is null |
 | `apps/core/tests/surface/native/integration-history.test.ts`, "permanent DM compacts through the real runner" | No complete compaction part |
 

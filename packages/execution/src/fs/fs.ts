@@ -6,17 +6,16 @@ import { RemoteMediaTooLarge } from "./remote-media-download";
 import { tool } from "ai";
 import { z } from "zod/v4";
 import {
-  createStreamingTextWindow,
   EDIT_ERROR_CODES,
   FileSystem,
   READ_ERROR_CODES,
   expandTilde,
   grepText,
-  type EffectiveSearchBackend,
   type FileEdit,
   type GrepMode,
   type ReadFileBytesResult,
   type ReadFileStart,
+  readTextWindow,
 } from "@stanley2058/lilac-fs";
 import { createLogger, env } from "@stanley2058/lilac-utils";
 import { boundGrepOutput } from "@stanley2058/lilac-coding-tools/search-output";
@@ -239,13 +238,6 @@ function grepFailure(mode: GrepMode, error: string): GrepOutput {
     case "hashline":
       return { mode, truncated: false, results: [], error };
   }
-}
-
-type SearchBackendMetadata = { effectiveBackend?: EffectiveSearchBackend };
-
-function stripGrepMetadata(output: GrepOutput & SearchBackendMetadata): GrepOutput {
-  const { effectiveBackend: _effectiveBackend, ...rest } = output;
-  return rest;
 }
 
 function buildInlineMediaLimitMessage(params: {
@@ -511,16 +503,40 @@ async function cancelVerifiedResource(read: VerifiedResourceRead): Promise<void>
   if (completion.kind === "defect") return adaptToolResultToHost(Result.err(completion.error));
 }
 
-function createResourceTextWindow(params: {
+async function readResourceText(params: {
+  readonly read: VerifiedResourceRead;
   readonly uri: string;
-  readonly fileHash: string;
   readonly start?: ReadFileStart;
   readonly maxLines?: number;
   readonly maxCharacters?: number;
   readonly maxOutputBytes: number;
   readonly format?: "raw" | "numbered";
+  readonly signal?: AbortSignal;
 }) {
-  return createStreamingTextWindow({ ...params, resolvedPath: params.uri });
+  const { read, uri, signal, ...request } = params;
+  const input = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = input.writable.getWriter();
+  const window = readTextWindow({
+    ...request,
+    chunks: input.readable,
+    resolvedPath: uri,
+    fileHash: read.blob.sha256,
+  });
+  // A call that fails stops reading, which would leave the next write waiting.
+  void window.then((result) => result.tapErrorAsync((failure) => writer.abort(failure)));
+  return await consumeVerifiedResource({
+    read,
+    signal,
+    consume: async (chunk) => {
+      const written = await captureResourceFsOperation(() => writer.write(chunk));
+      // The runner stopped reading, so its answer has the reason.
+      if (written.kind !== "completed") adaptToolResultToHost(await window);
+    },
+    finish: async () => {
+      await writer.close();
+      return adaptToolResultToHost(await window);
+    },
+  }).finally(() => writer.abort());
 }
 
 async function writeResourceChunk(
@@ -913,20 +929,15 @@ export function fsTool(
           },
         };
       }
-      const window = createResourceTextWindow({
+      const consumed = await readResourceText({
+        read,
         uri,
-        fileHash: read.blob.sha256,
         start: input.start,
         maxLines: input.maxLines,
         maxCharacters: input.maxCharacters,
         maxOutputBytes,
         format: input.format,
-      });
-      const consumed = await consumeVerifiedResource({
-        read,
         signal: options.abortSignal,
-        consume: window.consume,
-        finish: window.finish,
       });
       return consumed.ok
         ? consumed.value
@@ -1195,7 +1206,7 @@ export function fsTool(
       } else if (options.abortSignal?.aborted) {
         resourceOutput = grepFailure(mode, "Resource search was cancelled");
       } else {
-        const searched = await fileSystem.grep({
+        resourceOutput = await fileSystem.grep({
           pattern: input.pattern,
           regex: input.regex,
           maxResults: input.maxResults,
@@ -1205,7 +1216,6 @@ export function fsTool(
           mode,
           signal: options.abortSignal,
         });
-        resourceOutput = stripGrepMetadata(searched);
       }
     }
 
@@ -1432,7 +1442,7 @@ export function fsTool(
               const maxBytes = inlineMediaMaxBytes(ext);
               let bytesRes: ReadFileBytesResult;
               if (cwdTarget.kind === "ssh") {
-                const remoteRes = await remoteReadFileBytes({
+                bytesRes = await remoteReadFileBytes({
                   host: cwdTarget.host,
                   cwd: cwdTarget.cwd,
                   filePath: input.path,
@@ -1440,14 +1450,6 @@ export function fsTool(
                   maxBytes,
                   signal: options.abortSignal,
                 });
-                if (remoteRes.isErr()) {
-                  return {
-                    success: false,
-                    resolvedPath: toRemoteDebugPath(cwdTarget.host, input.path),
-                    error: { code: "UNKNOWN", message: remoteRes.error.message },
-                  };
-                }
-                bytesRes = remoteRes.value;
               } else {
                 bytesRes = await fileSystem.readFileBytes(
                   { path: input.path, dangerouslyAllow, maxBytes },
@@ -1522,7 +1524,7 @@ export function fsTool(
               };
             }
             if (cwdTarget.kind === "ssh") {
-              const remoteRes = await remoteReadTextFile({
+              const remoteOutput = await remoteReadTextFile({
                 host: cwdTarget.host,
                 cwd: cwdTarget.cwd,
                 input: {
@@ -1533,14 +1535,6 @@ export function fsTool(
                 denyPaths: remoteDenyPaths,
                 signal: options.abortSignal,
               });
-              if (remoteRes.isErr()) {
-                return {
-                  success: false,
-                  resolvedPath: input.path,
-                  error: { code: "UNKNOWN", message: remoteRes.error.message },
-                };
-              }
-              const remoteOutput = adaptToolResultToHost(remoteRes);
               if (remoteOutput.success) {
                 recordRemoteFileAccess({
                   host: cwdTarget.host,
@@ -1758,7 +1752,6 @@ export function fsTool(
             truncated: result.truncated,
             failureMessage: result.error,
             mode: result.mode,
-            effectiveBackend: "resource",
           });
           return result;
         }
@@ -1835,7 +1828,7 @@ export function fsTool(
         });
 
         if (pathTarget.kind === "ssh") {
-          const remoteResult = await remoteGrep({
+          const res = await remoteGrep({
             host: pathTarget.host,
             cwd: pathTarget.cwd,
             input: {
@@ -1847,19 +1840,6 @@ export function fsTool(
             },
             denyPaths: remoteDenyPaths,
             signal: options.abortSignal,
-          });
-          const res = remoteResult.match({
-            ok: (value) => value,
-            err: (error) => {
-              switch (mode) {
-                case "default":
-                  return { mode, truncated: false, results: [], error: error.message };
-                case "detailed":
-                  return { mode, truncated: false, results: [], error: error.message };
-                case "hashline":
-                  return { mode, truncated: false, results: [], error: error.message };
-              }
-            },
           });
 
           if (res.mode === "hashline") {
@@ -1874,7 +1854,7 @@ export function fsTool(
             }
           }
 
-          return boundGrepOutput(stripGrepMetadata(res), maxOutputBytes);
+          return boundGrepOutput(res, maxOutputBytes);
         }
 
         const res = await fileSystem.grep({
@@ -1893,10 +1873,9 @@ export function fsTool(
           truncated: res.truncated,
           failureMessage: res.error,
           mode: res.mode,
-          effectiveBackend: res.effectiveBackend,
         });
 
-        return boundGrepOutput(stripGrepMetadata(res), maxOutputBytes);
+        return boundGrepOutput(res, maxOutputBytes);
       },
       toModelOutput: ({ output }): ToolResultOutput =>
         hasSearchFailure(output)
@@ -1955,7 +1934,7 @@ export function fsTool(
             };
           }
 
-          const remoteRes = await remoteEditFile({
+          const remoteOutput = await remoteEditFile({
             host,
             cwd: remoteCwd,
             input: isLegacy
@@ -1964,14 +1943,6 @@ export function fsTool(
             denyPaths: remoteDenyPaths,
             signal: options.abortSignal,
           });
-          if (remoteRes.isErr()) {
-            return normalizeEditOutput({
-              success: false,
-              resolvedPath: debugPath,
-              error: { code: "UNKNOWN", message: remoteRes.error.message },
-            });
-          }
-          const remoteOutput = adaptToolResultToHost(remoteRes);
           if (remoteOutput.success) {
             recordRemoteFileAccess({
               host,
@@ -1991,11 +1962,23 @@ export function fsTool(
         return normalizeEditOutput(
           isLegacy
             ? await fileSystem.editFile(
-                { path: filePath, edits: [legacyFileEdit(input)], expectedHash, dangerouslyAllow },
+                {
+                  path: filePath,
+                  edits: [legacyFileEdit(input)],
+                  expectedHash,
+                  dangerouslyAllow,
+                  signal: options.abortSignal,
+                },
                 opCwd,
               )
             : await fileSystem.hashlineEditFile(
-                { path: filePath, edits: input.edits, expectedHash, dangerouslyAllow },
+                {
+                  path: filePath,
+                  edits: input.edits,
+                  expectedHash,
+                  dangerouslyAllow,
+                  signal: options.abortSignal,
+                },
                 opCwd,
               ),
         );

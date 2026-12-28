@@ -287,9 +287,6 @@ export const PRECISE_EXCEPTION_IDENTITIES: Readonly<
   "packages/fs": [
     ["src/filesystem-operation.ts", "captureFilesystemOperation"],
     ["src/filesystem-operation.ts", "captureFilesystemOperationSync"],
-    ["src/fs-impl.ts", "compileEditRegex"],
-    ["src/ripgrep.ts", "decodeRipgrepMatchLine"],
-    ["src/ripgrep.ts", "ripgrep"],
   ],
   "packages/plugin-runtime": [
     ["capabilities.ts", "capturePluginInspection"],

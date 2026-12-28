@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
 
-import { parsePatchResult } from "../src/apply-patch";
+import { parsePatch } from "../src/apply-patch";
 import { decodePreviouslyLoadedInstructionPaths } from "../src/instructions";
 
 describe("Stage 7 Result boundaries", () => {
-  it("returns owned errors for invalid patch input", () => {
-    const patch = parsePatchResult("not a patch");
+  it("returns owned errors for invalid patch input", async () => {
+    const patch = await parsePatch("not a patch");
     expect(patch.status).toBe("error");
-    if (patch.status === "error") expect(patch.error._tag).toBe("PatchRejected");
+    if (patch.status === "error") expect(patch.error._tag).toBe("ApplyPatchOperationError");
   });
 
   it("decodes only supported instruction history shapes", () => {

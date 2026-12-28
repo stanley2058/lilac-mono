@@ -301,19 +301,15 @@ export class NativeLiveFileService {
           nativeFailure("forbidden", "Remote file preview is unavailable for this thread"),
         );
       if (target.kind === "ssh") {
-        const read = yield* Result.await(
-          remoteReadFileBytes({
-            host: target.host,
-            cwd: target.cwd,
-            filePath: reference.path,
-            denyPaths: this.dependencies.remoteDenyPaths,
-            maxBytes: preview ? NATIVE_TEXT_PREVIEW_BYTES : RESOURCE_MAX_BYTES,
-            ...(preview ? { prefixBytes: NATIVE_TEXT_PREVIEW_BYTES } : {}),
-            ...(signal ? { signal } : {}),
-          }).then((result) =>
-            result.mapError(() => nativeFailure("not-found", "File is missing or unreadable")),
-          ),
-        );
+        const read = await remoteReadFileBytes({
+          host: target.host,
+          cwd: target.cwd,
+          filePath: reference.path,
+          denyPaths: this.dependencies.remoteDenyPaths,
+          maxBytes: preview ? NATIVE_TEXT_PREVIEW_BYTES : RESOURCE_MAX_BYTES,
+          ...(preview ? { prefixBytes: NATIVE_TEXT_PREVIEW_BYTES } : {}),
+          ...(signal ? { signal } : {}),
+        });
         if (!read.success)
           return Result.err(nativeFailure("not-found", "File is missing or unreadable"));
         if (read.bytes.byteLength > RESOURCE_MAX_BYTES)

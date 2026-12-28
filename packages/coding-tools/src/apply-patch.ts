@@ -1,200 +1,189 @@
-import { Result, TaggedError, type Result as ResultType } from "better-result";
+import path from "node:path";
 
-export type UpdateFileChunk = {
-  oldLines: string[];
-  newLines: string[];
-  changeContext?: string;
-  isEndOfFile?: boolean;
-};
+import { expandTilde } from "@stanley2058/lilac-fs";
+import {
+  localRunner,
+  type RunnerConnection,
+  type RunnerFailure,
+} from "@stanley2058/lilac-remote-runner";
+import { Result, TaggedError, type Result as ResultType } from "better-result";
+import { z } from "zod";
 
 export type PatchHunk =
-  | { type: "add"; path: string; contents: string }
+  | { type: "add"; path: string }
   | { type: "delete"; path: string }
-  | { type: "update"; path: string; movePath?: string; chunks: UpdateFileChunk[] };
+  | { type: "update"; path: string; movePath?: string };
 
-export class PatchRejected extends TaggedError("PatchRejected")<{
+export class ApplyPatchOperationError extends TaggedError("ApplyPatchOperationError")<{
+  readonly operation: string;
+  readonly cause: unknown;
   readonly message: string;
 }> {}
 
-function stripHeredoc(input: string): string {
-  const match = input.match(/^(?:cat\s+)?<<['"]?(\w+)['"]?\s*\n([\s\S]*?)\n\1\s*$/);
-  return match?.[2] ?? input;
-}
+export class ApplyPatchCancelled extends TaggedError("ApplyPatchCancelled")<{
+  readonly cause: unknown;
+  readonly message: string;
+}> {}
 
-function parsePatchHeader(
-  lines: readonly string[],
-  startIndex: number,
-): {
-  kind: "add" | "delete" | "update";
-  filePath: string;
-  movePath?: string;
-  nextIndex: number;
-} | null {
-  const line = lines[startIndex];
-  if (line === undefined) return null;
+export class ApplyPatchContentMismatch extends TaggedError("ApplyPatchContentMismatch")<{
+  readonly message: string;
+}> {}
 
-  if (line.startsWith("*** Add File:")) {
-    const filePath = line.slice(line.indexOf(":") + 1).trim();
-    return filePath ? { kind: "add", filePath, nextIndex: startIndex + 1 } : null;
-  }
-  if (line.startsWith("*** Delete File:")) {
-    const filePath = line.slice(line.indexOf(":") + 1).trim();
-    return filePath ? { kind: "delete", filePath, nextIndex: startIndex + 1 } : null;
-  }
-  if (!line.startsWith("*** Update File:")) return null;
+export class ApplyPatchAccessDenied extends TaggedError("ApplyPatchAccessDenied")<{
+  readonly message: string;
+}> {}
 
-  const filePath = line.slice(line.indexOf(":") + 1).trim();
-  let movePath: string | undefined;
-  let nextIndex = startIndex + 1;
-  if (lines[nextIndex]?.startsWith("*** Move to:")) {
-    movePath = lines[nextIndex]!.slice("*** Move to:".length).trim();
-    nextIndex++;
-  }
-  return filePath ? { kind: "update", filePath, movePath, nextIndex } : null;
-}
+export class ApplyPatchDirectoryDeleteDenied extends TaggedError(
+  "ApplyPatchDirectoryDeleteDenied",
+)<{
+  readonly message: string;
+}> {}
 
-// Precomputed so that skipping a blank separator stays linear in the number of blank lines.
-function followingContentLines(lines: readonly string[]): string[] {
-  const following = Array.from({ length: lines.length }, () => "");
-  let next = "";
-  for (let index = lines.length - 1; index >= 0; index--) {
-    following[index] = next;
-    if (lines[index]!.trim() !== "") next = lines[index]!;
-  }
-  return following;
-}
+export class ApplyPatchSpecialFileDeleteDenied extends TaggedError(
+  "ApplyPatchSpecialFileDeleteDenied",
+)<{
+  readonly message: string;
+}> {}
 
-function parseAddFileContent(
-  lines: readonly string[],
-  following: readonly string[],
-  startIndex: number,
-): { contents: string; nextIndex: number } {
-  let contents = "";
-  let index = startIndex;
-  while (index < lines.length && !lines[index]!.startsWith("***")) {
-    const line = lines[index]!;
-    if (line.trim() === "" && following[index]!.startsWith("***")) {
-      index++;
-      continue;
-    }
-    if (line !== "" && !line.startsWith("+")) return { contents: "", nextIndex: lines.length };
-    contents += `${line.slice(1)}\n`;
-    index++;
-  }
-  if (contents.endsWith("\n")) contents = contents.slice(0, -1);
-  return { contents, nextIndex: index };
-}
+export type ApplyPatchError =
+  | ApplyPatchOperationError
+  | ApplyPatchCancelled
+  | ApplyPatchContentMismatch
+  | ApplyPatchAccessDenied
+  | ApplyPatchDirectoryDeleteDenied
+  | ApplyPatchSpecialFileDeleteDenied;
 
-function parseUpdateChunks(
-  lines: readonly string[],
-  following: readonly string[],
-  startIndex: number,
-): { chunks: UpdateFileChunk[]; nextIndex: number } {
-  const chunks: UpdateFileChunk[] = [];
-  let index = startIndex;
-  while (index < lines.length && !lines[index]!.startsWith("***")) {
-    if (lines[index]!.trim() === "") {
-      index++;
-      continue;
-    }
-    const header = lines[index]!;
-    if (!header.startsWith("@@")) return { chunks: [], nextIndex: lines.length };
-    const changeContext = header.slice(2).trim();
-    index++;
-    const oldLines: string[] = [];
-    const newLines: string[] = [];
-    let isEndOfFile = false;
-    while (
-      index < lines.length &&
-      !lines[index]!.startsWith("@@") &&
-      (!lines[index]!.startsWith("***") || lines[index] === "*** End of File")
-    ) {
-      const line = lines[index]!;
-      if (line === "*** End of File") {
-        isEndOfFile = true;
-        index++;
-        break;
-      }
-      // Only a truly empty line can be a separator; " " is an empty context line.
-      if (line === "" && /^(?:@@|\*\*\*)/.test(following[index]!)) {
-        index++;
-        continue;
-      }
-      const prefix = line[0];
-      if (line === "") {
-        oldLines.push("");
-        newLines.push("");
-      } else if (prefix === " ") {
-        oldLines.push(line.slice(1));
-        newLines.push(line.slice(1));
-      } else if (prefix === "-") {
-        oldLines.push(line.slice(1));
-      } else if (prefix === "+") {
-        newLines.push(line.slice(1));
-      } else {
-        return { chunks: [], nextIndex: lines.length };
-      }
-      index++;
-    }
-    chunks.push({
-      oldLines,
-      newLines,
-      changeContext: changeContext || undefined,
-      isEndOfFile: isEndOfFile || undefined,
-    });
-  }
-  return { chunks, nextIndex: index };
-}
+const parseReplySchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("parsed"),
+    hunks: z.array(
+      z.discriminatedUnion("type", [
+        z.object({ type: z.literal("add"), path: z.string() }),
+        z.object({ type: z.literal("delete"), path: z.string() }),
+        z.object({
+          type: z.literal("update"),
+          path: z.string(),
+          movePath: z.string().optional(),
+        }),
+      ]),
+    ),
+  }),
+  z.object({ status: z.literal("rejected"), message: z.string() }),
+]);
 
-export function parsePatchResult(patchText: string): ResultType<PatchHunk[], PatchRejected> {
-  const lines = stripHeredoc(patchText.trim().replace(/\r\n/g, "\n")).split("\n");
-  const begin = lines.findIndex((line) => line.trim() === "*** Begin Patch");
-  const end = lines.findIndex((line) => line.trim() === "*** End Patch");
-  if (begin < 0 || end < 0 || begin >= end) {
-    return Result.err(
-      new PatchRejected({ message: "Invalid patch format: missing Begin/End markers" }),
+const applyFailureSchema = z.object({
+  status: z.literal("failed"),
+  kind: z.enum([
+    "rejected",
+    "operation",
+    "cancelled",
+    "content_mismatch",
+    "access_denied",
+    "directory_delete_denied",
+    "special_file_delete_denied",
+  ]),
+  operation: z.string().optional(),
+  message: z.string(),
+});
+type ApplyFailure = z.infer<typeof applyFailureSchema>;
+
+const applyReplySchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("applied"), output: z.string() }),
+  applyFailureSchema,
+]);
+
+const PARSING = "parsing the patch";
+const APPLYING = "applying the patch";
+
+/** The files that a patch names, in order. */
+export async function parsePatch(
+  patchText: string,
+): Promise<ResultType<PatchHunk[], ApplyPatchOperationError>> {
+  const reply = await localRunner.call({ op: "parse_patch", patchText }, parseReplySchema, {
+    effect: "read",
+  });
+  return reply
+    .mapError((failure) => operationError(PARSING, failure))
+    .andThen(({ value }) =>
+      value.status === "parsed" ? Result.ok(value.hunks) : Result.err(rejected(value.message)),
     );
-  }
+}
 
-  const following = followingContentLines(lines);
-  const hunks: PatchHunk[] = [];
-  let index = begin + 1;
-  while (index < end) {
-    const header = parsePatchHeader(lines, index);
-    if (!header) {
-      index++;
-      continue;
-    }
+/** Changes files on the host of `runner`. Checks every hunk before it changes the first file. */
+export async function applyPatch(params: {
+  readonly baseDir: string;
+  readonly patchText: string;
+  /** Absolute or ~ paths. */
+  readonly denyPaths?: readonly string[];
+  readonly runner?: RunnerConnection;
+  readonly signal?: AbortSignal;
+}): Promise<ResultType<string, ApplyPatchError>> {
+  const { runner = localRunner, signal } = params;
+  // The local runner can be older than a change of `$HOME`.
+  const home = runner === localRunner ? Result.ok(undefined) : await runner.home(signal);
+  if (home.isErr()) return Result.err(describeRunnerFailure(home.error));
+  const absolute = (target: string) => path.resolve(expandTilde(target, home.value));
+  const reply = await runner.call(
+    {
+      op: "apply_patch",
+      patchText: params.patchText,
+      baseDir: absolute(params.baseDir),
+      denyPaths: (params.denyPaths ?? []).map(absolute),
+    },
+    applyReplySchema,
+    { effect: "write", signal },
+  );
+  return reply
+    .mapError<ApplyPatchError>(describeRunnerFailure)
+    .andThen(({ value }) =>
+      value.status === "applied"
+        ? Result.ok(value.output)
+        : Result.err(describeApplyFailure(value)),
+    );
+}
 
-    if (header.kind === "add") {
-      const parsed = parseAddFileContent(lines, following, header.nextIndex);
-      if (parsed.nextIndex === lines.length)
-        return Result.err(new PatchRejected({ message: "Invalid add line: expected + prefix" }));
-      hunks.push({ type: "add", path: header.filePath, contents: parsed.contents });
-      index = parsed.nextIndex;
-      continue;
-    }
-    if (header.kind === "delete") {
-      hunks.push({ type: "delete", path: header.filePath });
-      index = header.nextIndex;
-      continue;
-    }
-    const parsed = parseUpdateChunks(lines, following, header.nextIndex);
-    if (parsed.chunks.length === 0)
-      return Result.err(
-        new PatchRejected({ message: "Invalid update chunk: expected prefixed lines" }),
-      );
-    hunks.push({
-      type: "update",
-      path: header.filePath,
-      movePath: header.movePath,
-      chunks: parsed.chunks,
+function rejected(message: string): ApplyPatchOperationError {
+  return new ApplyPatchOperationError({ operation: PARSING, cause: new Error(message), message });
+}
+
+function operationError(operation: string, failure: RunnerFailure): ApplyPatchOperationError {
+  return new ApplyPatchOperationError({ operation, cause: failure, message: failure.message });
+}
+
+function describeRunnerFailure(
+  failure: RunnerFailure,
+): ApplyPatchOperationError | ApplyPatchCancelled {
+  if (failure.phase === "lost") {
+    return new ApplyPatchOperationError({
+      operation: APPLYING,
+      cause: failure,
+      message: `The connection was lost during the patch: ${failure.message}. Some or all of its files may have changed. Read the files again.`,
     });
-    index = parsed.nextIndex;
   }
+  if (failure.code === "ABORT_ERR")
+    return new ApplyPatchCancelled({ cause: failure, message: "patch was cancelled" });
+  return operationError(APPLYING, failure);
+}
 
-  if (hunks.length === 0) {
-    return Result.err(new PatchRejected({ message: "patch rejected: empty patch" }));
+function describeApplyFailure({ kind, operation, message }: ApplyFailure): ApplyPatchError {
+  switch (kind) {
+    case "rejected":
+      return rejected(message);
+    case "operation":
+      return new ApplyPatchOperationError({
+        operation: operation ?? APPLYING,
+        cause: new Error(message),
+        message,
+      });
+    case "cancelled":
+      return new ApplyPatchCancelled({ cause: new Error(message), message });
+    case "content_mismatch":
+      return new ApplyPatchContentMismatch({ message });
+    case "access_denied":
+      return new ApplyPatchAccessDenied({ message });
+    case "directory_delete_denied":
+      return new ApplyPatchDirectoryDeleteDenied({ message });
+    case "special_file_delete_denied":
+      return new ApplyPatchSpecialFileDeleteDenied({ message });
   }
-  return Result.ok(hunks);
 }

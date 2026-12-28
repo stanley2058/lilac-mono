@@ -150,7 +150,7 @@ export const OPERATIONAL_RESULT_APIS: Readonly<Record<string, readonly string[]>
     "mapToolResultOutputToMcpResult",
     "createClaudeCodeToolBridgeResult.closeResult",
   ],
-  "packages/coding-tools/src/apply-patch.ts": ["parsePatchResult"],
+  "packages/coding-tools/src/apply-patch.ts": ["parsePatch", "applyPatch"],
   "packages/conversation-memory/src/discovery-service.ts": [
     "parseRelativeDurationMs",
     "parseEpochMs",
@@ -192,12 +192,6 @@ export const OPERATIONAL_RESULT_APIS: Readonly<Record<string, readonly string[]>
     "decryptRedisEventDeadLetterRecoveryValue",
     "decryptRedisEventDeadLetterRecord",
   ],
-  "packages/execution/src/fs/remote-fs.ts": [
-    "remoteReadTextFile",
-    "remoteReadFileBytes",
-    "remoteGrep",
-    "remoteEditFile",
-  ],
   "packages/execution/src/ssh/ssh-config.ts": [
     "readConfiguredSshHostsResult",
     "requireConfiguredSshHostResult",
@@ -207,10 +201,6 @@ export const OPERATIONAL_RESULT_APIS: Readonly<Record<string, readonly string[]>
     "captureFilesystemOperation",
     "captureFilesystemOperationSync",
   ],
-  "packages/fs/src/fs-impl.ts": ["compileEditRegex"],
-  "packages/fs/src/hashline.ts": ["applyHashlineEdits"],
-  "packages/fs/src/node-host.ts": ["canonicalizeLocalPathAsFarAsExists"],
-  "packages/fs/src/ripgrep.ts": ["decodeRipgrepMatchLine", "ripgrep"],
   "packages/mcp/src/config-file.ts": ["withMcpConfigMutationLock", "readMcpConfigFile"],
   "packages/mcp/src/credential-file.ts": [
     "resolveMcpOAuthCredentialPathResult",

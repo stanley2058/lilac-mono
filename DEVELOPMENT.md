@@ -50,11 +50,12 @@ Discord channel/server allowlists before starting Core. The
 [configuration guide](docs/core-config.md) explains editor hover documentation and completion;
 [config migrations](docs/core-config-migrations.md) documents version changes.
 
-Build the library that parses workflow scripts. Core does not start without it. This needs `cargo`.
-Build it again after you pull a change to `packages/workflow/native`:
+Build the library that parses workflow scripts and the runner for commands and files. Core does not
+start without the first, and cannot run commands or read files without the second. This needs `cargo`.
+Build them again after you pull a change to `packages/workflow/native` or `apps/remote-runner`:
 
 ```sh
-bun run build:workflow-parser
+bun run build:native
 ```
 
 Start the runtime:
@@ -355,25 +356,26 @@ docker stop lilac-rustfs-test
 `bun run test:s3` fails when the variables are unset instead of skipping. The bucket `PUT` is
 idempotent. Each test writes under its own random prefix, so reruns need no cleanup.
 
-### Remote runner
+### Runner
 
-`apps/remote-runner` is a Rust crate that builds `lilac-remote`, the binary Core uploads to SSH hosts.
+`apps/remote-runner` is a Rust crate that builds `lilac-remote`. Core starts it to run local commands and file
+operations, and uploads it to SSH hosts. Build it before you run Core from a checkout, and again after a
+change to the crate.
 Its toolchain, `rustfmt` and targets are pinned in `apps/remote-runner/rust-toolchain.toml`. `cargo`
 must be on `PATH`; Homebrew's `rustup` installs it in `/opt/homebrew/opt/rustup/bin`, which Homebrew
 does not link.
 
 - `bun run build:remote-runner` builds the target for this machine into
-  `apps/remote-runner/dist/<target>/lilac-remote`. The execution and Core test scripts run it first, because the SSH
-  tests drive the real binary through a shim that stands in for `ssh`.
+  `apps/remote-runner/dist/<target>/lilac-remote`. The test scripts of the packages that use the runner build it
+  first. The SSH tests drive the real binary through a shim that stands in for `ssh`.
 - `bun run build:remote-runner -- --all` builds every target, as the Docker image does. Linux targets
   link with `rust-lld`. macOS targets need `zig` on `PATH` when built off a Mac.
-- `bun --cwd=apps/remote-runner run test` runs `cargo fmt --check` and the crate's tests.
+- `bun --cwd=apps/remote-runner run test` runs `cargo fmt --check` and the tests of the crate and the client.
 
 The runner protocol is private to one Core build and the binaries built with it, so it needs no
-version bump or compatibility window. `packages/execution/tests/ssh/remote-filesystem-parity.test.ts` runs
-every file operation locally and through the runner on the same fixtures and expects identical
-results. It catches behavior changes in the cases it covers; `plan/remote-runner.md` lists known
-differences outside them.
+compatibility window. Raise `PROTOCOL_VERSION` in `src/frame.rs` and `client/frames.ts` when you change it, so
+that a stale local build is reported. `packages/execution/tests/ssh/remote-filesystem-parity.test.ts` expects
+the same results from a local and a remote runner.
 
 ### Workflow parser
 

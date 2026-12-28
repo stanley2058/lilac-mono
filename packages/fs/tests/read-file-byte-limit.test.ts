@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import fs, { mkdtemp, open, rm, stat, writeFile } from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -137,15 +137,14 @@ describe("readFile UTF-8 byte limit", () => {
     });
   });
 
-  it("bounds buffered line reads of a file that grew after its size was read", async () => {
-    await writeFile(path.join(root, "empty.txt"), "");
-    const emptyStats = await stat(path.join(root, "empty.txt"));
-    await writeFile(path.join(root, "grown.txt"), Buffer.alloc(17 * 1024 * 1024, 0x61));
+  it("bounds the output of a large file that has one line", async () => {
+    await writeFile(path.join(root, "line.txt"), Buffer.alloc(17 * 1024 * 1024, 0x61));
 
-    const statFile = spyOn(fs, "stat").mockResolvedValueOnce(emptyStats);
-    const result = await new FileSystem(root)
-      .readFile({ path: "grown.txt", maxLines: 1, maxCharacters: 10 })
-      .finally(() => statFile.mockRestore());
+    const result = await new FileSystem(root).readFile({
+      path: "line.txt",
+      maxLines: 1,
+      maxCharacters: 10,
+    });
     expect(result).toMatchObject({
       success: true,
       content: "aaaaaaaaaa",
