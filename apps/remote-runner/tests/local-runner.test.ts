@@ -1,9 +1,13 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, describe, expect, it } from "bun:test";
 
-import { localRunner, type CommandSpec, type RunnerProcess } from "../index";
+import { z } from "zod";
+
+import { LocalRunner, localRunner, type CommandSpec, type RunnerProcess } from "../index";
 
 const TEST_TIMEOUT_MS = 20_000;
 
@@ -31,6 +35,40 @@ const run = async (command: string) => finish((await localRunner.spawn(bash(comm
 function parentOf(pid: number): number {
   const status = readFileSync(`/proc/${pid}/status`, "utf8");
   return Number(/^PPid:\s+(\d+)/mu.exec(status)?.[1]);
+}
+
+/** The runners that this process started, without the zombies. */
+function runners(): number[] {
+  const children = readFileSync(`/proc/${process.pid}/task/${process.pid}/children`, "utf8");
+  return children
+    .split(" ")
+    .filter(Boolean)
+    .map(Number)
+    .filter((pid) => stateOf(pid)?.name === "lilac-remote");
+}
+
+function stateOf(pid: number): { readonly name: string; readonly state: string } | undefined {
+  try {
+    const status = readFileSync(`/proc/${pid}/status`, "utf8");
+    const field = (name: string) => new RegExp(`^${name}:\\s+(\\S+)`, "mu").exec(status)?.[1] ?? "";
+    return field("State") === "Z" ? undefined : { name: field("Name"), state: field("State") };
+  } catch {
+    return undefined;
+  }
+}
+
+async function until(done: () => boolean): Promise<void> {
+  while (!done()) await new Promise((resolve) => setImmediate(resolve));
+}
+
+function parsePatch(runner: LocalRunner) {
+  return runner.call({ op: "parse_patch", patchText: "" }, z.unknown(), { effect: "read" });
+}
+
+/** A command that ends when the test creates its file. */
+async function startWaiting(runner: LocalRunner, release: string): Promise<RunnerProcess> {
+  const command = bash(`until [ -e ${release} ]; do sleep 0.01; done; echo survived`);
+  return (await runner.spawn(command)).unwrap();
 }
 
 afterAll(() => localRunner.close());
@@ -124,6 +162,178 @@ describe("the local runner", () => {
         stderr: "inherit",
       });
       expect(await new Response(child.stdout).text()).toBe("hi\n 0\n");
+      expect(await child.exited).toBe(0);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe.skipIf(process.platform !== "linux")("a failing local runner", () => {
+  async function withTempDir(use: (dir: string) => Promise<void>): Promise<void> {
+    const dir = await mkdtemp(path.join(tmpdir(), "lilac-local-runner-"));
+    await use(dir).finally(() => rm(dir, { recursive: true, force: true }));
+  }
+
+  it(
+    "ends only its own command when something kills it",
+    () =>
+      withTempDir(async (dir) => {
+        const before = new Set(runners());
+        const runner = new LocalRunner();
+        expect((await parsePatch(runner)).isOk()).toBeTrue();
+        const [files] = runners().filter((pid) => !before.has(pid));
+        const release = path.join(dir, "release");
+        const other = await startWaiting(runner, release);
+        const lost = (await runner.spawn(bash("exec sleep 300"))).unwrap();
+        process.kill(parentOf(parentOf(lost.pid)), "SIGKILL");
+        expect(await lost.exited).toMatchObject({ lost: true });
+
+        expect((await parsePatch(runner)).isOk()).toBeTrue();
+        const filesAndOther = [files!, parentOf(parentOf(other.pid))];
+        await until(() => runners().filter((pid) => !before.has(pid)).length === 2);
+        expect(runners()).toEqual(expect.arrayContaining(filesAndOther));
+        writeFileSync(release, "");
+        expect(await finish(other)).toMatchObject({ stdout: "survived\n", exitCode: 0 });
+        await runner.close();
+      }),
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "leaves commands alone when the one for files is killed, and starts again",
+    () =>
+      withTempDir(async (dir) => {
+        const before = new Set(runners());
+        const runner = new LocalRunner();
+        expect((await parsePatch(runner)).isOk()).toBeTrue();
+        const [files] = runners().filter((pid) => !before.has(pid));
+        const release = path.join(dir, "release");
+        const command = await startWaiting(runner, release);
+        process.kill(files!, "SIGKILL");
+        await until(() => stateOf(files!) === undefined);
+
+        expect((await parsePatch(runner)).isOk()).toBeTrue();
+        writeFileSync(release, "");
+        expect(await finish(command)).toMatchObject({ stdout: "survived\n", exitCode: 0 });
+        await runner.close();
+      }),
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "is replaced when it freezes, and ends once it can",
+    async () => {
+      const before = new Set(runners());
+      const runner = new LocalRunner({ pingIntervalMs: 50 });
+      expect((await parsePatch(runner)).isOk()).toBeTrue();
+      const [files] = runners().filter((pid) => !before.has(pid));
+      process.kill(files!, "SIGSTOP");
+      await until(() => stateOf(files!)?.state === "T");
+      expect((await parsePatch(runner)).isOk()).toBeTrue();
+      expect(runners().filter((pid) => !before.has(pid))).toHaveLength(2);
+
+      process.kill(files!, "SIGCONT");
+      await until(() => stateOf(files!) === undefined);
+      await runner.close();
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "is killed when it stays frozen, which ends its command",
+    async () => {
+      const runner = new LocalRunner({ pingIntervalMs: 50, commandEndGraceMs: 200 });
+      const command = (await runner.spawn(bash("exec sleep 300"))).unwrap();
+      const frozen = parentOf(parentOf(command.pid));
+      process.kill(frozen, "SIGSTOP");
+      expect(await command.exited).toMatchObject({ lost: true });
+      await until(() => stateOf(command.pid) === undefined);
+      expect(stateOf(frozen)).toBeUndefined();
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "is ended when its command is cancelled before it answers",
+    async () => {
+      const before = new Set(runners());
+      const runner = new LocalRunner({ commandEndGraceMs: 200 });
+      const controller = new AbortController();
+      const started = runner.spawn(bash("exec sleep 300"), controller.signal);
+      const mine = () => runners().filter((pid) => !before.has(pid));
+      await Promise.resolve();
+      const [runnerPid] = mine();
+      process.kill(runnerPid!, "SIGSTOP");
+      controller.abort();
+      const failure = await started;
+      expect(failure.isErr() && failure.error.code).toBe("ABORT_ERR");
+      await until(() => mine().length === 0);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "leaves nothing behind after many losses",
+    async () => {
+      const openFiles = () => readdirSync("/proc/self/fd").length;
+      const before = new Set(runners());
+      const runner = new LocalRunner();
+      const loseBoth = async () => {
+        expect((await parsePatch(runner)).isOk()).toBeTrue();
+        const command = (await runner.spawn(bash("exec sleep 300"))).unwrap();
+        for (const pid of runners()) if (!before.has(pid)) process.kill(pid, "SIGKILL");
+        await command.exited;
+        command.release();
+      };
+      await loseBoth();
+      const filesBefore = openFiles();
+      for (let round = 0; round < 25; round += 1) await loseBoth();
+      await until(() => runners().every((pid) => before.has(pid)));
+      await until(() => openFiles() <= filesBefore + 3);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "keeps what a finished command left running",
+    async () => {
+      const before = new Set(runners());
+      const result = await run("sleep 300 >/dev/null 2>&1 & echo $!");
+      const left = Number(result.stdout);
+      expect(result.exitCode).toBe(0);
+      await until(() => runners().every((pid) => before.has(pid)));
+      expect(stateOf(left)?.name).toBe("sleep");
+      process.kill(left, "SIGKILL");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "fails calls while Core has no file descriptors to spare, and works again after that",
+    async () => {
+      const script = `
+        import { closeSync, openSync } from "node:fs";
+        import { localRunner } from ${JSON.stringify(path.resolve(import.meta.dir, "../index.ts"))};
+        const spec = ${JSON.stringify(bash("echo hi"))};
+        const warm = (await localRunner.spawn(spec)).unwrap();
+        await warm.exited;
+        warm.release();
+        const taken = [];
+        try { while (true) taken.push(openSync("/dev/null", "r")); } catch {}
+        const starved = await Promise.all([localRunner.spawn(spec), localRunner.home()]);
+        for (const fd of taken) closeSync(fd);
+        console.log(starved.map((it) => it.isErr() && it.error.phase + " " + it.error.message.includes("EMFILE")).join());
+        const command = (await localRunner.spawn(spec)).unwrap();
+        console.log(await new Response(command.stdout).text(), (await localRunner.home()).isOk());
+        command.release();
+      `;
+      const child = Bun.spawn(
+        ["bash", "-c", 'ulimit -n 128; exec "$0" --eval "$1"', process.execPath, script],
+        { stdout: "pipe", stderr: "inherit" },
+      );
+      expect(await new Response(child.stdout).text()).toBe(
+        "connect true,connect true\nhi\n true\n",
+      );
       expect(await child.exited).toBe(0);
     },
     TEST_TIMEOUT_MS,

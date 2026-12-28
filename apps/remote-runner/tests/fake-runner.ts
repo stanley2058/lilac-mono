@@ -1,5 +1,5 @@
 import { ClientFrame, SESSION_MAGIC } from "../client/frames";
-import type { RunnerTransport } from "../client/session";
+import type { RunnerTransport, TransportExit } from "../client/session";
 
 export type SentFrame = { readonly kind: number; readonly id: number; readonly payload: Buffer };
 
@@ -7,10 +7,10 @@ export type SentFrame = { readonly kind: number; readonly id: number; readonly p
 export class FakeRunner implements RunnerTransport {
   readonly sent: SentFrame[] = [];
   readonly output: ReadableStream<Uint8Array>;
-  readonly exited: Promise<number>;
+  readonly exited: Promise<TransportExit>;
   readonly ended: Promise<void>;
   isReferenced = true;
-  readonly #exit = Promise.withResolvers<number>();
+  readonly #exit = Promise.withResolvers<TransportExit>();
   readonly #end = Promise.withResolvers<void>();
   readonly #waiting: (() => void)[] = [];
   #controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -67,7 +67,7 @@ export class FakeRunner implements RunnerTransport {
   /** The connection breaks without a word. */
   drop(exitCode = 255): void {
     this.#controller.close();
-    this.#exit.resolve(exitCode);
+    this.#exit.resolve({ exitCode, signal: null });
   }
 
   /** The next frame of this kind that the test has not taken yet. */
@@ -93,7 +93,7 @@ export class FakeRunner implements RunnerTransport {
 
   end(): void {
     this.#end.resolve();
-    this.#exit.resolve(0);
+    this.#exit.resolve({ exitCode: 0, signal: null });
   }
 
   ref(): void {

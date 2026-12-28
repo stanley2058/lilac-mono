@@ -22,8 +22,9 @@ use crate::files;
 use crate::frame::{
     Frame, FrameSender, MAGIC, PROTOCOL_VERSION, client, read_frame, server, start_writer,
 };
+use crate::panics::{AbortOnPanic, contain, warn};
 use crate::process::{self, RunningProcess, StartingProcess};
-use crate::supervise::CommandSpec;
+use crate::supervise::{CommandSpec, Status};
 
 const WRITE_FINISH_LIMIT: Duration = Duration::from_secs(30);
 /// Longer than a supervisor needs to end its command.
@@ -58,7 +59,13 @@ pub struct Session {
 }
 
 pub fn serve(liveness: Option<Duration>) -> ExitCode {
+    let _guard = AbortOnPanic;
     let session = Arc::new(Session::new());
+    // Comes before the greeting, which tells Core that calls can start.
+    if let Err(error) = start_watching(&session, liveness) {
+        warn(&format!("could not start: {error}"));
+        return ExitCode::FAILURE;
+    }
     let mut stdout = io::stdout();
     if stdout
         .write_all(MAGIC)
@@ -82,9 +89,6 @@ pub fn serve(liveness: Option<Duration>) -> ExitCode {
     if let Ok(payload) = serde_json::to_vec(&hello) {
         let _ = frames.send(server::HELLO, 0, &payload);
     }
-    if start_watching(&session, liveness).is_err() {
-        return ExitCode::FAILURE;
-    }
 
     let mut input = io::BufReader::with_capacity(
         64 * 1024,
@@ -98,7 +102,7 @@ pub fn serve(liveness: Option<Duration>) -> ExitCode {
             Ok(Some(frame)) => session.receive(frame, &frames),
             Ok(None) => break,
             Err(error) => {
-                eprintln!("lilac-remote: lost the session: {error}");
+                warn(&format!("lost the session: {error}"));
                 break;
             }
         }
@@ -112,6 +116,7 @@ fn start_watching(session: &Arc<Session>, liveness: Option<Duration>) -> io::Res
     std::thread::Builder::new().spawn({
         let session = Arc::clone(session);
         move || {
+            let _guard = AbortOnPanic;
             if stops.read_exact(&mut [0]).is_ok() {
                 session.end();
             }
@@ -121,7 +126,10 @@ fn start_watching(session: &Arc<Session>, liveness: Option<Duration>) -> io::Res
         return Ok(());
     };
     let session = Arc::clone(session);
-    std::thread::Builder::new().spawn(move || session.end_after_silence(limit))?;
+    std::thread::Builder::new().spawn(move || {
+        let _guard = AbortOnPanic;
+        session.end_after_silence(limit);
+    })?;
     Ok(())
 }
 
@@ -186,7 +194,7 @@ impl Session {
                 .elapsed_ms()
                 .saturating_sub(self.last_received_ms.load(Ordering::Relaxed));
             if silence >= limit {
-                eprintln!("lilac-remote: Core has been silent for {silence} ms");
+                warn(&format!("Core has been silent for {silence} ms"));
                 self.end();
             }
             std::thread::sleep(Duration::from_millis(limit - silence));
@@ -260,10 +268,14 @@ impl Session {
             let register = |process| {
                 lock(&session.calls).insert(id, Call::Process(process));
             };
-            let ended = process::run(id, &spec, &starting, &frames, register);
-            session.finish_call(id);
-            if let Err(error) = ended {
-                let _ = reply(&frames, id, Err(error));
+            let ended = contain(|| process::run(id, &spec, &starting, &frames, register));
+            let call = session.finish_call(id);
+            match (ended, call) {
+                (Ok(()), _) => {}
+                (Err(_), Some(Call::Process(process))) => give_up(id, &process, &frames),
+                (Err(error), _) => {
+                    let _ = reply(&frames, id, Err(error));
+                }
             }
         });
     }
@@ -299,15 +311,16 @@ impl Session {
         let session = Arc::clone(self);
         let frames = frames.clone();
         self.start_thread(id, &frames.clone(), move || {
-            let result = files::handle(request, &context);
+            let result = contain(|| files::handle(request, &context));
             session.finish_call(id);
             let _ = reply(&frames, id, result);
         });
     }
 
-    fn finish_call(&self, id: u32) {
-        lock(&self.calls).remove(&id);
+    fn finish_call(&self, id: u32) -> Option<Call> {
+        let call = lock(&self.calls).remove(&id);
         self.processes_changed.notify_all();
+        call
     }
 
     /// Runs once. A second caller waits for the exit.
@@ -333,6 +346,18 @@ impl Session {
             });
         self.writes.wait_until_idle(WRITE_FINISH_LIMIT);
         std::process::exit(0)
+    }
+}
+
+/// Core knows that the command runs, but nobody follows it anymore.
+fn give_up(id: u32, process: &RunningProcess, frames: &FrameSender) {
+    process.disconnect();
+    let unknown = Status::Exited {
+        code: None,
+        signal: None,
+    };
+    if let Ok(payload) = serde_json::to_vec(&unknown) {
+        let _ = frames.send(server::EXIT, id, &payload);
     }
 }
 

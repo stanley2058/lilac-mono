@@ -7,6 +7,7 @@ import { RunnerConnection } from "../client/connection";
 import { RunnerFailure } from "../client/failure";
 import { ClientFrame, ServerFrame } from "../client/frames";
 import type { CommandSpec } from "../client/process";
+import { RunnerSession, type SessionLoss } from "../client/session";
 import { spawnTransport } from "../client/transport";
 import { FakeRunner } from "./fake-runner";
 
@@ -18,6 +19,7 @@ function connectionTo(
 ) {
   let attempts = 0;
   const connection = new RunnerConnection({
+    name: "test",
     ...options,
     connect: async () => {
       const runner = runners[attempts++];
@@ -52,6 +54,29 @@ describe("a lost session", () => {
     first.drop();
     second.reply((await second.takeRequest()).id, { value: 7 });
     expect((await read).unwrap().value).toBe(7);
+  });
+
+  it("is reported with its cause and the operations that ran", async () => {
+    const losses: SessionLoss[] = [];
+    const onLost = (loss: SessionLoss) => void losses.push(loss);
+    const lost = FakeRunner.ready();
+    const session = (await RunnerSession.open(lost, { onLost })).unwrap();
+    const read = session.call({ op: "stat" }, { effect: "read" });
+    const command = session.spawn(COMMAND);
+    lost.drop(9);
+    await Promise.all([read, command]);
+    expect(losses).toMatchObject([
+      {
+        failure: { message: "the fake runner ended" },
+        exit: { exitCode: 9 },
+        operations: ["stat", "spawn"],
+      },
+    ]);
+
+    const closed = (await RunnerSession.open(FakeRunner.ready(), { onLost })).unwrap();
+    closed.close();
+    await closed.closed;
+    expect(losses).toHaveLength(1);
   });
 
   it("fails a read whose second session is lost too", async () => {
@@ -252,6 +277,7 @@ describe("connecting", () => {
   it("asks for permission before every call", async () => {
     let allowed = true;
     const connection = new RunnerConnection({
+      name: "test",
       connect: async () => Result.ok(FakeRunner.ready()),
       authorize: async () =>
         allowed
@@ -279,6 +305,7 @@ describe("connecting", () => {
 describe("a transport process", () => {
   function connectionThrough(command: string, args: readonly string[]) {
     return new RunnerConnection({
+      name: "test",
       connect: async () =>
         Result.ok(
           spawnTransport({
@@ -372,7 +399,7 @@ describe("a quiet session", () => {
     expect(failureOf(await write)).toEqual({
       phase: "lost",
       code: "ECONNLOST",
-      message: "The host stopped answering",
+      message: "The runner stopped answering",
     } as never);
     await runner.ended;
   });

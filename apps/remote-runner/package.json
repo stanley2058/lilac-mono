@@ -22,6 +22,7 @@
     "@types/bun": "^1.5.0"
   },
   "dependencies": {
+    "@stanley2058/lilac-utils": "workspace:*",
     "better-result": "catalog:",
     "zod": "^4.3.6"
   }

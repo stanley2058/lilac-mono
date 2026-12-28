@@ -5,6 +5,7 @@ mod context;
 mod errors;
 mod files;
 mod frame;
+mod panics;
 mod process;
 mod serve;
 mod supervise;
@@ -15,6 +16,7 @@ use std::time::Duration;
 const EXIT_USAGE: u8 = 70;
 
 fn main() -> ExitCode {
+    panics::install_hook();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {

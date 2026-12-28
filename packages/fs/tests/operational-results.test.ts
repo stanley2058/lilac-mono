@@ -3,7 +3,11 @@ import { chmod, mkdir, mkdtempDisposable, symlink, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { RunnerConnection, RunnerFailure } from "@stanley2058/lilac-remote-runner";
+import {
+  RunnerConnection,
+  RunnerFailure,
+  RUNNER_INTERNAL_ERROR,
+} from "@stanley2058/lilac-remote-runner";
 import { Result } from "better-result";
 
 import { FileSystem } from "../src";
@@ -88,6 +92,7 @@ describe("search results", () => {
 describe("a runner that does not answer", () => {
   const failing = (message: string) =>
     new RunnerConnection({
+      name: "test",
       connect: async () =>
         Result.err(new RunnerFailure({ phase: "connect", code: "ERUNNER", message })),
     });
@@ -119,10 +124,13 @@ describe("a runner that does not answer", () => {
     });
   });
 
-  it("says that a change may have been made when the connection is lost", async () => {
+  it.each([
+    { phase: "lost", code: "ECONNLOST" },
+    { phase: "reply", code: RUNNER_INTERNAL_ERROR },
+  ] as const)("says that a change may have been made after $code", async (end) => {
     const runner = failing("unused");
     const fileSystem = new FileSystem("/root", { runner });
-    const lost = new RunnerFailure({ phase: "lost", code: "ECONNLOST", message: "it broke" });
+    const lost = new RunnerFailure({ ...end, message: "it broke" });
     using _home = spyOn(runner, "home").mockResolvedValue(Result.ok("/home/user"));
     using _call = spyOn(runner, "call").mockResolvedValue(Result.err(lost));
     const edits = [{ type: "replace_snippet" as const, target: "a", newText: "b" }];
@@ -135,7 +143,7 @@ describe("a runner that does not answer", () => {
         error: {
           code: "UNKNOWN",
           message:
-            "The connection was lost during the change: it broke. The change may or may not have been made. Read the file again.",
+            "The runner failed during the change: it broke. The change may or may not have been made. Read the file again.",
         },
       });
     }

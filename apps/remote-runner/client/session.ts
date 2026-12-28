@@ -29,14 +29,19 @@ export type RunnerTransport = {
   /** Closes the runner's stdin, which ends the session, and kills the process if it stays. */
   end(): void;
   readonly output: AsyncIterable<Uint8Array>;
-  readonly exited: Promise<number>;
+  readonly exited: Promise<TransportExit>;
   ref(): void;
   unref(): void;
   explainEnd(end: TransportEnd): TransportEndExplanation;
 };
 
-export type TransportEnd = {
-  readonly exitCode: number;
+export type TransportExit = {
+  /** Negative when the process did not start, and null when a signal ended it. */
+  readonly exitCode: number | null;
+  readonly signal: string | null;
+};
+
+export type TransportEnd = TransportExit & {
   /** False when the runner never introduced itself. */
   readonly opened: boolean;
   /** What came before the session on stdout. */
@@ -47,6 +52,15 @@ export type TransportEndExplanation = {
   readonly message: string;
   readonly code?: string;
   readonly retryable?: boolean;
+};
+
+/** An open session that ended by itself. */
+export type SessionLoss = {
+  readonly failure: RunnerFailure;
+  /** Undefined when Core gave the session up while its process still ran. */
+  readonly exit?: TransportExit;
+  /** The operations that were running. */
+  readonly operations: readonly string[];
 };
 
 export type RunnerRequest = { readonly op: string; readonly [field: string]: unknown };
@@ -65,6 +79,7 @@ type ReplyResult = ResultType<RunnerReply<unknown>, RunnerFailure>;
 
 type PendingReply = {
   readonly kind: "reply";
+  readonly op: string;
   readonly parts: Uint8Array[];
   readonly finish: (result: ReplyResult) => void;
   readonly acknowledgeInput: (bytes: number) => void;
@@ -105,6 +120,7 @@ export class RunnerSession {
   private constructor(
     private readonly transport: RunnerTransport,
     private readonly onIdleChange: (idle: boolean) => void,
+    private readonly onLost: (loss: SessionLoss) => void,
   ) {
     this.closed = this.#closed.promise;
   }
@@ -116,9 +132,15 @@ export class RunnerSession {
       /** Needed when a broken connection would otherwise go unnoticed. */
       readonly pingIntervalMs?: number;
       readonly onIdleChange?: (idle: boolean) => void;
+      /** Runs once, unless Core closed the session. */
+      readonly onLost?: (loss: SessionLoss) => void;
     } = {},
   ): Promise<ResultType<RunnerSession, RunnerFailure>> {
-    const session = new RunnerSession(transport, options.onIdleChange ?? (() => {}));
+    const session = new RunnerSession(
+      transport,
+      options.onIdleChange ?? (() => {}),
+      options.onLost ?? (() => {}),
+    );
     void session.#receive();
     if (options.pingIntervalMs !== undefined) session.#watch(options.pingIntervalMs);
     const hello = await session.#hello.promise;
@@ -147,6 +169,7 @@ export class RunnerSession {
     const input = new InputWindow();
     this.#add(id, {
       kind: "reply",
+      op: request.op,
       parts: [],
       finish: reply.resolve,
       acknowledgeInput: (bytes) => input.acknowledge(bytes),
@@ -289,14 +312,26 @@ export class RunnerSession {
     });
     if (this.#lost) return;
     this.transport.end();
+    const exit = await this.transport.exited;
     const explained = this.transport.explainEnd({
-      exitCode: await this.transport.exited,
+      ...exit,
       opened: this.#home !== undefined,
       preamble: this.#decoder.preamble,
     });
-    this.#end(
+    this.#lose(
       new RunnerFailure({ phase: "lost", code: explained.code ?? "ECONNLOST", ...explained }),
+      exit,
     );
+  }
+
+  #lose(failure: RunnerFailure, exit?: TransportExit): void {
+    if (this.#lost) return;
+    const operations = [...this.#calls.values()].map((call) =>
+      call.kind === "reply" ? call.op : "spawn",
+    );
+    const wasOpen = this.#home !== undefined;
+    this.#end(failure);
+    if (wasOpen) this.onLost({ failure, exit, operations });
   }
 
   #watch(intervalMs: number): void {
@@ -304,7 +339,7 @@ export class RunnerSession {
       this.#missedPings = this.#receivedSincePing ? 0 : this.#missedPings + 1;
       this.#receivedSincePing = false;
       if (this.#missedPings >= MISSED_PINGS) {
-        this.#end(sessionLost("The host stopped answering"));
+        this.#lose(sessionLost("The runner stopped answering"));
         return;
       }
       this.#send(ClientFrame.ping, 0);

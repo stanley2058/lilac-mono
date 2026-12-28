@@ -31,6 +31,7 @@ export function sshRunner(host: string): RunnerConnection {
   let config: string | undefined;
   let connectedConfig: string | undefined;
   const connection = new RunnerConnection({
+    name: host,
     connect: () => {
       connectedConfig = config;
       return connectSsh(host);

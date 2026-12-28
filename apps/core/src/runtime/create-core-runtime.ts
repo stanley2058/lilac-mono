@@ -1,3 +1,4 @@
+import { checkLocalRunner } from "@stanley2058/lilac-execution/check-local-runner";
 import { formatJobWakeText } from "@stanley2058/lilac-execution/jobs/job-events";
 import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
@@ -1493,6 +1494,8 @@ export async function createCoreRuntime(
     fullCleanupPending = true;
     routerSubscriptionHealthy = true;
     conversationThreadSummarizationStopping = false;
+    // Core also starts without it, because each later call tries again.
+    void checkLocalRunner();
 
     const startup = (
       await Result.tryPromise({

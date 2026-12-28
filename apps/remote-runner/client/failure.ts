@@ -18,6 +18,14 @@ export class RunnerFailure extends TaggedError("RunnerFailure")<{
   readonly cause?: unknown;
 }> {}
 
+/** The code of a call that a bug in the runner ended. */
+export const RUNNER_INTERNAL_ERROR = "EINTERNAL";
+
+/** For a failed write: it may have had part of its effect. */
+export function mayHaveChanged(failure: RunnerFailure): boolean {
+  return failure.phase === "lost" || failure.code === RUNNER_INTERNAL_ERROR;
+}
+
 export function abortedFailure(): RunnerFailure {
   return new RunnerFailure({
     phase: "reply",

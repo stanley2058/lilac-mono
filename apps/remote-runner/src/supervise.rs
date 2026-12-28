@@ -30,6 +30,7 @@ use nix::unistd::{Pid, setsid};
 use serde::{Deserialize, Serialize};
 
 use crate::errors::errno_name;
+use crate::panics::AbortOnPanic;
 
 const KILL_GRACE: Duration = Duration::from_secs(2);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -81,6 +82,7 @@ pub enum Status {
 }
 
 pub fn run() -> ExitCode {
+    let _guard = AbortOnPanic;
     // SAFETY: the runner starts this process with the socket as fd 0, and nothing else owns it.
     let mut control = UnixStream::from(unsafe { OwnedFd::from_raw_fd(0) });
     let Some(spec) = read_spec(&mut control) else {
@@ -94,6 +96,7 @@ pub fn run() -> ExitCode {
     // The thread comes first, because nothing may fail after the command has started.
     let (commands, to_reap) = channel::<(Pid, Arc<Exit>)>();
     let reaper = std::thread::Builder::new().spawn(move || {
+        let _guard = AbortOnPanic;
         if let Ok((group, exit)) = to_reap.recv() {
             reap(group, &exit);
         }
@@ -265,6 +268,7 @@ impl Supervisor {
         let group = self.group;
         let exit = Arc::clone(&self.exit);
         let termination = std::thread::Builder::new().spawn(move || {
+            let _guard = AbortOnPanic;
             exit.hold_during(|| end_tree(group));
         });
         match termination {

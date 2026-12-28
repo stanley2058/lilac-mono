@@ -3,6 +3,7 @@ import path from "node:path";
 import { expandTilde } from "@stanley2058/lilac-fs";
 import {
   localRunner,
+  mayHaveChanged,
   type RunnerConnection,
   type RunnerFailure,
 } from "@stanley2058/lilac-remote-runner";
@@ -153,11 +154,11 @@ function operationError(operation: string, failure: RunnerFailure): ApplyPatchOp
 function describeRunnerFailure(
   failure: RunnerFailure,
 ): ApplyPatchOperationError | ApplyPatchCancelled {
-  if (failure.phase === "lost") {
+  if (mayHaveChanged(failure)) {
     return new ApplyPatchOperationError({
       operation: APPLYING,
       cause: failure,
-      message: `The connection was lost during the patch: ${failure.message}. Some or all of its files may have changed. Read the files again.`,
+      message: `The runner failed during the patch: ${failure.message}. Some or all of its files may have changed. Read the files again.`,
     });
   }
   if (failure.code === "ABORT_ERR")

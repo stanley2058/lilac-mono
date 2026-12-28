@@ -40,6 +40,9 @@ pub enum Request {
     Grep(grep::GrepRequest),
     /// Searches text that Core streams as input.
     GrepText(grep::GrepTextRequest),
+    /// Lets a test see that a bug in one call leaves the others alone.
+    #[cfg(debug_assertions)]
+    Panic,
 }
 
 pub struct Reply {
@@ -73,5 +76,10 @@ pub fn handle(request: Request, context: &OperationContext) -> Result<Reply, FsE
         Request::Glob(request) => glob::glob(&request, context),
         Request::Grep(request) => grep::grep(&request, context),
         Request::GrepText(request) => grep::grep_text(&request, context),
+        #[cfg(debug_assertions)]
+        Request::Panic => std::thread::scope(|scope| {
+            let worker = scope.spawn(|| panic!("a secret from a file"));
+            worker.join().unwrap()
+        }),
     }
 }

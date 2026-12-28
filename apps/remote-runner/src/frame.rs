@@ -8,6 +8,8 @@ use std::io::{self, Read, Write};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::JoinHandle;
 
+use crate::panics::AbortOnPanic;
+
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const MAGIC: &[u8] = b"\0lilac-remote-session\n";
 const HEADER_BYTES: usize = 9;
@@ -129,6 +131,7 @@ pub fn start_writer(
 ) -> io::Result<(FrameSender, JoinHandle<()>)> {
     let (queue, frames): (SyncSender<Vec<u8>>, Receiver<Vec<u8>>) = sync_channel(16);
     let writer = std::thread::Builder::new().spawn(move || {
+        let _guard = AbortOnPanic;
         for frame in frames {
             if output
                 .write_all(&frame)

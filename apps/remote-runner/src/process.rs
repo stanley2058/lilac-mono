@@ -14,6 +14,7 @@ use nix::unistd::Pid;
 use crate::context::aborted;
 use crate::errors::FsError;
 use crate::frame::{CHUNK_BYTES, FrameSender, STREAM_WINDOW_BYTES, server};
+use crate::panics::AbortOnPanic;
 use crate::supervise::{CONTROL_KILL, CONTROL_RELEASE, CONTROL_TERMINATE, CommandSpec, Status};
 
 /// macOS cannot create a pipe that is closed on exec in one step, so starts take turns there.
@@ -202,6 +203,7 @@ fn start_readers(
         let frames = frames.clone();
         let wake_reader = Arc::clone(&wake_reader);
         std::thread::Builder::new().spawn(move || {
+            let _guard = AbortOnPanic;
             pump(id, &stream, output, &wake_reader, &shared, &frames);
             shared.update(|progress| progress.open_streams -= 1);
             let _ = frames.send(stream.end_kind, id, &[]);

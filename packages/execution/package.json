@@ -8,6 +8,7 @@
     "./bash": "./src/bash.ts",
     "./bash-background": "./src/bash-background.ts",
     "./bash-output-sanitizer": "./src/bash-output-sanitizer.ts",
+    "./check-local-runner": "./src/check-local-runner.ts",
     "./fs/fs": "./src/fs/fs.ts",
     "./fs/read-video": "./src/fs/read-video.ts",
     "./fs/remote-fs": "./src/fs/remote-fs.ts",

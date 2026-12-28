@@ -1,7 +1,7 @@
 import { RunnerFailure } from "@stanley2058/lilac-remote-runner";
 
 type SshEnd = {
-  readonly exitCode: number;
+  readonly exitCode: number | null;
   readonly stderr: string;
   readonly timedOut?: boolean;
 };
@@ -35,10 +35,11 @@ export function describeSshFailure(host: string, end: SshEnd): RunnerFailure {
   const reason = [inferred?.message, detail === inferred?.message ? undefined : detail]
     .filter(Boolean)
     .join(": ");
+  const exit = end.exitCode === null ? "ssh was killed" : `ssh exited with code ${end.exitCode}`;
   return new RunnerFailure({
     phase: "connect",
     code: inferred?.code ?? "ESSH",
-    message: `Could not connect to ${host}: ${reason || `ssh exited with code ${end.exitCode}`}`,
+    message: `Could not connect to ${host}: ${reason || exit}`,
     retryable: wasInterrupted(end.stderr),
   });
 }

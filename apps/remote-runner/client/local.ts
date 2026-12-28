@@ -5,13 +5,24 @@ import { Result, type Result as ResultType } from "better-result";
 import { hostRunnerTarget, remoteRunnerBinaryPath } from "../binaries";
 import { RunnerConnection } from "./connection";
 import { RunnerFailure } from "./failure";
-import type { RunnerTransport } from "./session";
+import type { CommandSpec, RunnerProcess } from "./process";
+import type { RunnerTransport, TransportExit } from "./session";
 import { spawnTransport } from "./transport";
 
-/** Longer than the runner waits for a file write in progress. */
-const END_GRACE_MS = 40_000;
+const PING_INTERVAL_MS = 10_000;
+/** Longer than the runner waits for a file write in progress, which a kill would leave half done. */
+const FILES_END_GRACE_MS = 40_000;
+/** Longer than the runner needs to end its command. A frozen runner keeps the command alive. */
+const COMMAND_END_GRACE_MS = 8_000;
 
-async function connectLocal(): Promise<ResultType<RunnerTransport, RunnerFailure>> {
+type LocalRunnerLimits = {
+  readonly pingIntervalMs: number;
+  readonly commandEndGraceMs: number;
+};
+
+async function connectLocal(
+  endGraceMs: number,
+): Promise<ResultType<RunnerTransport, RunnerFailure>> {
   const target = hostRunnerTarget();
   if (!target) return Result.err(unavailable(`${process.platform}-${process.arch} is unsupported`));
   const binary = remoteRunnerBinaryPath(target);
@@ -22,14 +33,20 @@ async function connectLocal(): Promise<ResultType<RunnerTransport, RunnerFailure
       command: binary,
       args: ["serve"],
       cwd: "/",
-      endGraceMs: END_GRACE_MS,
-      explainEnd: ({ exitCode, stderr }) => ({
-        message: [`The local runner ended with exit code ${exitCode}`, stderr.trim()]
-          .filter(Boolean)
-          .join(": "),
+      endGraceMs,
+      explainEnd: ({ stderr, ...exit }) => ({
+        message: [describeExit(exit), stderr.trim()].filter(Boolean).join(": "),
+        // Only counts before the session opens, when nothing ran yet.
+        retryable: true,
       }),
     }),
   );
+}
+
+function describeExit({ exitCode, signal }: TransportExit): string {
+  if (signal) return `The local runner was ended by ${signal}`;
+  if (exitCode === null || exitCode < 0) return "The local runner could not be started";
+  return `The local runner ended with exit code ${exitCode}`;
 }
 
 function unavailable(reason: string): RunnerFailure {
@@ -40,5 +57,47 @@ function unavailable(reason: string): RunnerFailure {
   });
 }
 
-/** The runner for Core's own host. */
-export const localRunner = new RunnerConnection({ connect: connectLocal });
+/**
+ * The runner for Core's own host. File operations share one session. Each command gets its own, so
+ * that losing one runner ends neither another command nor a file operation. `close` ends the
+ * session for files only.
+ */
+export class LocalRunner extends RunnerConnection {
+  readonly #commandLimits: LocalRunnerLimits;
+
+  constructor({
+    pingIntervalMs = PING_INTERVAL_MS,
+    commandEndGraceMs = COMMAND_END_GRACE_MS,
+  }: Partial<LocalRunnerLimits> = {}) {
+    super({
+      name: "local files",
+      connect: () => connectLocal(FILES_END_GRACE_MS),
+      pingIntervalMs,
+    });
+    this.#commandLimits = { pingIntervalMs, commandEndGraceMs };
+  }
+
+  override async spawn(
+    spec: CommandSpec,
+    signal?: AbortSignal,
+  ): Promise<ResultType<RunnerProcess, RunnerFailure>> {
+    const { pingIntervalMs, commandEndGraceMs } = this.#commandLimits;
+    const connection = new RunnerConnection({
+      name: "local command",
+      connect: () => connectLocal(commandEndGraceMs),
+      pingIntervalMs,
+    });
+    const started = await connection.spawn(spec, signal);
+    return started
+      .tap(() => {
+        // The session closes when the command is released.
+        connection.retire();
+      })
+      .tapError(() => {
+        // A runner that still starts, or a start that nobody waits for anymore, ends too.
+        void connection.close();
+      });
+  }
+}
+
+export const localRunner = new LocalRunner();

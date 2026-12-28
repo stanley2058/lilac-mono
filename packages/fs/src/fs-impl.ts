@@ -3,6 +3,7 @@ import { isAbsolute, resolve } from "node:path";
 
 import {
   localRunner,
+  mayHaveChanged,
   type RunnerFailure,
   type RunnerConnection,
 } from "@stanley2058/lilac-remote-runner";
@@ -146,8 +147,8 @@ function unknownFailure(resolvedPath: string, message: string) {
 }
 
 function describeChangeFailure(failure: RunnerFailure): string {
-  if (failure.phase !== "lost") return failure.message;
-  return `The connection was lost during the change: ${failure.message}. The change may or may not have been made. Read the file again.`;
+  if (!mayHaveChanged(failure)) return failure.message;
+  return `The runner failed during the change: ${failure.message}. The change may or may not have been made. Read the file again.`;
 }
 
 /**

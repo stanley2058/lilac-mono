@@ -611,6 +611,30 @@ fn rejects_an_unknown_request_and_keeps_the_session() {
     assert_eq!(runner.finish(id).stdout, "still here\n");
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn a_bug_in_one_call_leaves_the_others_alone() {
+    let temp = TempDir::new();
+    let release = temp.join("release");
+    let mut runner = Runner::start(&[]);
+    let command = runner.spawn(script(&format!(
+        "until [ -e {} ]; do sleep 0.01; done; echo survived",
+        release.display()
+    )));
+    let broken = runner.request(json!({ "op": "panic" }));
+    let failure = runner.failure(broken);
+    assert_eq!(failure["code"], "EINTERNAL");
+    let message = failure["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("The runner hit an internal error at src/files/mod.rs:"),
+        "{message}"
+    );
+    std::fs::write(release, "").unwrap();
+    assert_eq!(runner.finish(command).stdout, "survived\n");
+    let next = runner.request(json!({ "op": "parse_patch", "patchText": "" }));
+    assert!(runner.reply(next)["value"].is_object());
+}
+
 #[test]
 fn a_regex_edit_waits_for_the_matches_that_core_finds() {
     let dir = TempDir::new();

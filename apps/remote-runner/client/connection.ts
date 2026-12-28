@@ -1,7 +1,9 @@
 import { Result, type Result as ResultType } from "better-result";
+import { createLogger } from "@stanley2058/lilac-utils/logging";
+import { formatTaggedErrorForLog } from "@stanley2058/lilac-utils/tagged-error-log";
 import type { z } from "zod";
 
-import { abortedFailure, RunnerFailure } from "./failure";
+import { abortedFailure, RUNNER_INTERNAL_ERROR, RunnerFailure } from "./failure";
 import { decodeValue, type RunnerReply } from "./messages";
 import type { CommandSpec, RunnerProcess } from "./process";
 import {
@@ -9,7 +11,10 @@ import {
   type RunnerRequest,
   RunnerSession,
   type RunnerTransport,
+  type SessionLoss,
 } from "./session";
+
+const logger = createLogger({ module: "runner-connection" });
 
 type SessionResult = ResultType<RunnerSession, RunnerFailure>;
 
@@ -27,6 +32,8 @@ export class RunnerConnection {
 
   constructor(
     private readonly options: {
+      /** Names the connection in the log. */
+      readonly name: string;
       readonly connect: () => Promise<ResultType<RunnerTransport, RunnerFailure>>;
       /** Runs before every call, also when a session is open. */
       readonly authorize?: () => Promise<ResultType<void, RunnerFailure>>;
@@ -51,6 +58,7 @@ export class RunnerConnection {
     const reply = await this.#use({ signal: options.signal, canRepeat }, (session) =>
       session.call(request, options),
     );
+    this.#reportInternalError(request.op, reply);
     return reply.andThen((answered) => decodeValue(answered, schema));
   }
 
@@ -62,7 +70,11 @@ export class RunnerConnection {
     spec: CommandSpec,
     signal?: AbortSignal,
   ): Promise<ResultType<RunnerProcess, RunnerFailure>> {
-    return this.#use({ signal, canRepeat: false }, (session) => session.spawn(spec, signal));
+    const started = await this.#use({ signal, canRepeat: false }, (session) =>
+      session.spawn(spec, signal),
+    );
+    this.#reportInternalError("spawn", started);
+    return started;
   }
 
   /**
@@ -134,11 +146,33 @@ export class RunnerConnection {
     const session = await RunnerSession.open(transport.value, {
       ...(pingIntervalMs === undefined ? {} : { pingIntervalMs }),
       onIdleChange: (idle) => this.#scheduleIdleClose(attempt, idle),
+      onLost: (loss) => this.#reportLoss(loss),
     });
     if (session.isErr()) return session;
     attempt.opened = session.value;
     this.#scheduleIdleClose(attempt, true);
     return session;
+  }
+
+  #reportLoss({ failure, exit, operations }: SessionLoss): void {
+    logger.warn("runner session lost", {
+      runner: this.options.name,
+      ...formatTaggedErrorForLog(failure),
+      exitCode: exit?.exitCode,
+      signal: exit?.signal,
+      operations,
+    });
+  }
+
+  #reportInternalError(op: string, result: ResultType<unknown, RunnerFailure>): void {
+    result.tapError((failure) => {
+      if (failure.code !== RUNNER_INTERNAL_ERROR) return;
+      logger.error("runner hit an internal error", {
+        runner: this.options.name,
+        op,
+        ...formatTaggedErrorForLog(failure),
+      });
+    });
   }
 
   #scheduleIdleClose(attempt: Attempt, idle: boolean): void {
