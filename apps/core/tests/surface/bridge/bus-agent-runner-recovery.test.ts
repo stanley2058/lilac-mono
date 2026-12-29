@@ -935,9 +935,11 @@ describe("durable accepted runner recovery", () => {
   describe("when the bus refuses events at the end of a finished answer", () => {
     async function answerWhile(
       refuses: (event: { state?: string; finalText?: string }) => boolean,
+      options: { readonly untilEnd?: boolean } = {},
     ) {
       const events: Array<{ state?: string; finalText?: string }> = [];
       const attempted: string[] = [];
+      const ended = Promise.withResolvers<void>();
       const bus = createLilacBus(
         createInMemoryRawBus({
           onPublish: (_type, data) => {
@@ -945,6 +947,7 @@ describe("durable accepted runner recovery", () => {
             if (event.finalText !== undefined) attempted.push(event.finalText);
             if (refuses(event)) throw new Error("injected publication failure");
             events.push(event);
+            if (event.state === "resolved") ended.resolve(undefined);
           },
         }),
       );
@@ -969,6 +972,7 @@ describe("durable accepted runner recovery", () => {
       await harness.publish({ ...request, requestDeliveryId, text: "question" });
       await modelCalled.promise;
       await harness.runner.waitForIdle();
+      if (options.untilEnd) await ended.promise;
       return {
         attempted,
         finalTexts: events.flatMap(({ finalText }) => (finalText === undefined ? [] : [finalText])),
@@ -1006,6 +1010,17 @@ describe("durable accepted runner recovery", () => {
       });
     });
 
+    it("sends the end later when the bus takes it again", async () => {
+      let refusals = 2;
+      const refusesTwice = ({ state }: { state?: string }) =>
+        state === "resolved" && refusals-- > 0;
+      expect(await answerWhile(refusesTwice, { untilEnd: true })).toMatchObject({
+        finalTexts: ["the answer"],
+        ends: ["resolved"],
+        delivery: "terminal",
+      });
+    });
+
     it("sends the answer again and not an error when it was refused", async () => {
       expect(await answerWhile(once(({ finalText }) => finalText !== undefined))).toMatchObject({
         finalTexts: ["the answer"],
@@ -1018,6 +1033,18 @@ describe("durable accepted runner recovery", () => {
       expect(await answerWhile(({ finalText }) => finalText !== undefined)).toMatchObject({
         attempted: ["the answer", "the answer"],
         finalTexts: [],
+        delivery: "accepted",
+      });
+    });
+
+    it("sends the refused end when the answer cannot be sent", async () => {
+      let refusals = 3;
+      const refusesUntilTheBusIsBack = ({ state, finalText }: Partial<Record<string, string>>) =>
+        (state === "resolved" || finalText !== undefined) && refusals-- > 0;
+      expect(await answerWhile(refusesUntilTheBusIsBack)).toMatchObject({
+        attempted: ["the answer", "the answer"],
+        finalTexts: [],
+        ends: ["resolved"],
         delivery: "accepted",
       });
     });

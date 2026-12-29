@@ -557,6 +557,7 @@ async function composeSelectedDiscordChain(input: {
   adapter: SurfaceAdapter;
   sessionId: string;
   botUserId: string;
+  botMentionNames: readonly string[];
   chain: readonly ReplyChainMessage[];
   checkpointSelection: ReturnType<typeof selectNewestReachableCheckpoint<ReplyChainMessage>>;
   currentMessageIds: readonly string[];
@@ -566,6 +567,7 @@ async function composeSelectedDiscordChain(input: {
   resourceRegistry?: ResourceRegistry;
   resolvedProjections?: ReadonlyMap<string, CoreSurfaceProjection | null>;
   leftOutMessageIds?: readonly string[];
+  endedRequestId?: string;
 }): Promise<
   ResultType<
     {
@@ -804,14 +806,30 @@ async function composeSelectedDiscordChain(input: {
           )
         : [],
     );
+    const { endedRequestId } = input;
+    const showsEndedRequest =
+      !endedRequestId ||
+      [...transcriptSnapshotByMessageId.values(), input.checkpointSelection.checkpoint].some(
+        (snapshot) => snapshot?.requestId === endedRequestId && snapshot.messages.length > 0,
+      ) ||
+      [...skipsByMessageId.values()].some((skipped) => skipped.requestId === endedRequestId);
+    const endedTurn = showsEndedRequest
+      ? null
+      : (input.transcriptStore
+          ?.getRequestTranscript?.({ requestId: endedRequestId })
+          .unwrapOr(null) ?? null);
     const joinedInput = discordInputKeys(
-      [...transcriptSnapshotByMessageId.values(), input.checkpointSelection.checkpoint].flatMap(
-        (snapshot) => snapshot?.messages ?? [],
-      ),
+      [
+        ...transcriptSnapshotByMessageId.values(),
+        input.checkpointSelection.checkpoint,
+        endedTurn,
+      ].flatMap((snapshot) => snapshot?.messages ?? []),
     );
-    const joinedIncludedRequest = (messageId: string): boolean =>
-      !currentMessageIds.has(messageId) &&
-      withoutDiscordInput(projectedByMessageId.get(messageId) ?? [], joinedInput).length === 0;
+    const joinedIncludedRequest = (messageId: string): boolean => {
+      const projected = projectedByMessageId.get(messageId) ?? [];
+      if (currentMessageIds.has(messageId) || projected.length === 0) return false;
+      return withoutDiscordInput(projected, joinedInput, input.botMentionNames).length === 0;
+    };
     for (const chunk of merged) {
       const appendSurfaceSegment = (messageIds: readonly string[]): void => {
         if (messageIds.length === 0) return;
@@ -903,12 +921,20 @@ async function composeSelectedDiscordChain(input: {
       flushSurface();
     }
 
-    const currentSegmentIndex = segmentInputs.findIndex((segment) =>
+    let currentSegmentIndex = segmentInputs.findIndex((segment) =>
       segment.atoms.some(
         (atom) => atom.kind === "surface" && currentMessageIds.has(atom.messageId),
       ),
     );
     if (currentSegmentIndex < 0) lineageComplete = false;
+    if (endedTurn?.messages.length && currentSegmentIndex >= 0) {
+      segmentInputs.splice(currentSegmentIndex, 0, {
+        atoms: [],
+        canonicalMessages: endedTurn.messages,
+      });
+      currentSegmentIndex += 1;
+      lineageComplete = false;
+    }
     if (input.leftOutMessageIds?.length) {
       segmentInputs.splice(Math.max(0, currentSegmentIndex), 0, {
         atoms: [],
@@ -1664,7 +1690,7 @@ export async function composeRequestMessages(
     return stripContinueDirectiveFromReplyChainMessage({
       message: transformed,
       botUserId: opts.botUserId,
-      botMentionNames: [opts.botName],
+      botMentionNames: opts.botMentionNames ?? [opts.botName],
     });
   });
 
@@ -1687,6 +1713,7 @@ export async function composeRequestMessages(
     adapter,
     sessionId: opts.trigger.msgRef.channelId,
     botUserId: opts.botUserId,
+    botMentionNames: opts.botMentionNames ?? [opts.botName],
     chain: checkpointSelection.descendants,
     checkpointSelection,
     currentMessageIds: opts.currentMessageIds ?? [opts.trigger.msgRef.messageId],
@@ -1695,6 +1722,7 @@ export async function composeRequestMessages(
     blobStore: opts.blobStore,
     resourceRegistry: opts.resourceRegistry,
     resolvedProjections: layered.projections,
+    endedRequestId: opts.endedRequestId,
   });
   return composed.map((value) => ({
     messages: value.messages,
@@ -1822,6 +1850,7 @@ export async function composeRecentChannelMessages(
           adapter,
           sessionId: opts.sessionId,
           botUserId: opts.botUserId,
+          botMentionNames: opts.botMentionNames ?? [opts.botName],
           chain: checkpointSelection.descendants,
           checkpointSelection,
           currentMessageIds: opts.currentMessageIds ?? [triggerMsg.ref.messageId],
@@ -1831,6 +1860,7 @@ export async function composeRecentChannelMessages(
           resourceRegistry: opts.resourceRegistry,
           resolvedProjections: layered.projections,
           leftOutMessageIds: findLeftOutMessageIds(opts.currentMessageIds, transformedAnchored),
+          endedRequestId: opts.endedRequestId,
         });
         return composed.map((value) => ({
           messages: value.messages,
@@ -2011,6 +2041,7 @@ export async function composeRecentChannelMessages(
     adapter,
     sessionId: opts.sessionId,
     botUserId: opts.botUserId,
+    botMentionNames: opts.botMentionNames ?? [opts.botName],
     chain: checkpointSelection.descendants,
     checkpointSelection,
     currentMessageIds,
@@ -2020,6 +2051,7 @@ export async function composeRecentChannelMessages(
     resourceRegistry: opts.resourceRegistry,
     resolvedProjections: layered.projections,
     leftOutMessageIds: findLeftOutMessageIds(opts.currentMessageIds, chain),
+    endedRequestId: opts.endedRequestId,
   });
   return composed.map((value) => ({
     messages: value.messages,
@@ -2090,6 +2122,7 @@ export async function composeSingleMessageWithLineage(
     adapter,
     sessionId: opts.msgRef.channelId,
     botUserId: opts.botUserId,
+    botMentionNames: opts.botMentionNames ?? [opts.botName],
     chain: checkpointSelection.descendants,
     checkpointSelection,
     currentMessageIds: opts.currentMessageIds ?? [message.ref.messageId],
@@ -2124,6 +2157,7 @@ export async function composeDiscordThreadSegments(
     readonly target: MsgRef;
     readonly botUserId: string;
     readonly botName: string;
+    readonly botMentionNames: readonly string[];
     readonly transcriptStore?: TranscriptStore;
     readonly discordUserAliasById?: ReadonlyMap<string, string>;
   },
@@ -2212,7 +2246,7 @@ export async function composeDiscordThreadSegments(
     segments.filter(
       ({ anchorMessageId, messages }) =>
         requestAnchorIds.has(anchorMessageId) ||
-        withoutDiscordInput(messages, joinedInput).length > 0,
+        withoutDiscordInput(messages, joinedInput, opts.botMentionNames).length > 0,
     ),
   );
 }

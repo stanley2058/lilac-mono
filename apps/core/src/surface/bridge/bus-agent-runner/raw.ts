@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { MsgRefFor } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import {
   isRecord,
   MODEL_REASONING_EFFORTS,
@@ -276,6 +277,26 @@ export function controlsDispatchOf(
 
 export function parseBufferedForActiveRequestIdFromRaw(raw: unknown): string | null {
   return parseRouterRaw(raw)?.bufferedForActiveRequestId ?? null;
+}
+
+const discordInputOriginSchema = z
+  .object({
+    authenticatedOrigin: z
+      .object({
+        messageRef: z.object({
+          platform: z.literal("discord"),
+          channelId: z.string().min(1),
+          messageId: z.string().min(1),
+        }),
+      })
+      .loose(),
+  })
+  .loose();
+
+/** The projected origin belongs to the request and can name another message. */
+export function parseDiscordInputRefFromRaw(raw: unknown): MsgRefFor<"discord"> | null {
+  const parsed = discordInputOriginSchema.safeParse(raw);
+  return parsed.success ? parsed.data.authenticatedOrigin.messageRef : null;
 }
 
 export function getChainMessageIdsFromRaw(raw: unknown): readonly string[] {

@@ -34,6 +34,7 @@ import { LineageToolAuthority } from "./lineage-tool-authority";
 import {
   controlsDispatchOf,
   parseBufferedForActiveRequestIdFromRaw,
+  parseDiscordInputRefFromRaw,
   parseRequestControlFromRaw,
   requestRawReferencesMessage,
   type AgentRunProfile,
@@ -98,10 +99,43 @@ export type Enqueued = {
   acceptedCurrentTurnUserId?: string;
   retainedRequestDeliveries?: readonly AgentRunnerRetainedRequestDelivery[];
   journalHandle?: AgentRunJournalHandle;
+  /** Buffered messages that this input took along. Their own deliveries have ended. */
+  absorbedMessageRefs?: readonly MsgRef[];
 };
+
+/** An input for a request that is no longer there to take it. */
+export type MissedDiscordInput = {
+  readonly endedRequestId: string;
+  readonly messageRef: MsgRef | null;
+};
+
+/** A request starts once, so an input that missed its request does not start it again. */
+export function missedDiscordInput(
+  entry: Enqueued,
+  queue: readonly Enqueued[],
+): MissedDiscordInput | null {
+  const canMiss = entry.requestClient === "discord" && !isCancelControlEntry(entry);
+  // An earlier version could give such an input a run of its own, which a restart resumes.
+  if (!canMiss || entry.recovery || entry.journalHandle) return null;
+  const bufferedFor = parseBufferedForActiveRequestIdFromRaw(entry.raw);
+  if (entry.queue === "prompt" && bufferedFor === null) return null;
+  const endedRequestId = bufferedFor ?? entry.requestId;
+  const requestWaits = queue.some(
+    (queued) =>
+      queued !== entry &&
+      queued.requestId === endedRequestId &&
+      (queued.queue === "prompt" || queued.recovery !== undefined),
+  );
+  if (requestWaits) return null;
+  return { endedRequestId, messageRef: parseDiscordInputRefFromRaw(entry.raw) };
+}
 
 type QueueCancellationGroup = {
   readonly requestId: string;
+  /** Its request ended without it. */
+  readonly isMissedInput: boolean;
+  /** The entry started the request, so nothing else publishes the end. */
+  readonly isOwnRequest: boolean;
   readonly requestClient: AdapterPlatform;
   readonly entries: readonly Enqueued[];
 };
@@ -111,7 +145,7 @@ export type QueueLifecycleAttempt = {
   readonly controlRequestId: string;
   readonly controlRequestClient: AdapterPlatform;
   readonly sessionId: string;
-  readonly kind: "queued-cancellation" | "transferred-cancellation" | "buffered-absorption";
+  readonly kind: "queued-cancellation" | "missed-input-cancellation" | "buffered-absorption";
   readonly detail: string;
   pendingGroups: QueueCancellationGroup[];
   controlApplied: boolean;
@@ -174,8 +208,10 @@ export function removeQueuedEntriesByReference(
   return before - queue.length;
 }
 
+/** Missed input comes first, because a new request can take it over until its delivery ends. */
 export function groupQueueCancellationEntries(
   entries: readonly Enqueued[],
+  isMissedInput: (entry: Enqueued) => boolean,
 ): QueueCancellationGroup[] {
   const groups = new Map<string, QueueCancellationGroup>();
   for (const entry of entries) {
@@ -189,17 +225,19 @@ export function groupQueueCancellationEntries(
     }
     groups.set(entry.requestId, {
       requestId: entry.requestId,
+      isMissedInput: isMissedInput(entry),
+      isOwnRequest: entry.queue === "prompt",
       requestClient: entry.requestClient,
       entries: [entry],
     });
   }
-  return [...groups.values()];
+  return [...groups.values()].sort((a, b) => Number(b.isMissedInput) - Number(a.isMissedInput));
 }
 
 export type UnconsumedControlDisposition = "requeue" | "abandon" | "release";
 
 /**
- * Unconsumed controls normally run as the session's next prompts. A run left for recovery keeps
+ * Unconsumed controls normally go back to the session queue. A run left for recovery keeps
  * them, and a cancel that landed during cleanup has cleared them. A workflow request runs only
  * under its dispatch authority, so its controls cannot start another run and end with it instead.
  */
@@ -298,12 +336,10 @@ export type SessionQueue = {
     retainedRequestDeliveryByInputId: Map<AgentInputQueueId, string>;
     /** The Discord messages that the request has, whether or not compaction removed them since. */
     heldDiscordInput: Set<string>;
-    /** Rerun as the next prompt if the run never takes them. */
+    /** Go back to the session queue if the run never takes them. */
     queuedControlEntries: Map<AgentInputQueueId, Enqueued>;
     /** Merged into a restarted run, which has not asked the model since. */
     unreadRecoveredControls: readonly Enqueued[];
-    /** Moved to the session queue while this run finalized. */
-    transferredControls: readonly Enqueued[];
     journalHandle: AgentRunJournalHandle | null;
     nativeOutput: NativeOutputPublisher | undefined;
     checkpointWriter: {

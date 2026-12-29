@@ -26,6 +26,7 @@ import {
   type RequestDeliverySerializedValue,
   type RequestDeliveryState,
   type RequestDeliveryStoreError,
+  type RequestDeliveryTakeover,
   type RequestDeliveryTerminalOutcome,
   type RequestDeliveryTerminalizeResult,
   type RequestDeliveryValueCodec,
@@ -372,6 +373,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     readonly envelope: TEnvelope;
     readonly inputHandles: readonly BlobHandleV1[];
     readonly createdAt: number;
+    readonly takesOver?: RequestDeliveryTakeover;
   }): ResultType<RequestDeliveryPrepareResult<TEnvelope>, RequestDeliveryStoreError> {
     if (!requiredString(input.requestDeliveryId) || !requiredString(input.requestId)) {
       return Result.err(
@@ -426,7 +428,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     ) VALUES (?, ?, 'prepared', ?, ?, ?)`,
           [input.requestDeliveryId, input.requestId, envelopeJson, handlesJson, input.createdAt],
         );
-        return Result.ok({
+        const created = {
           status: "created",
           record: {
             state: "prepared",
@@ -436,7 +438,12 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
             inputHandles: input.inputHandles,
             createdAt: input.createdAt,
           },
-        } as const);
+        } as const;
+        if (!input.takesOver) return Result.ok(created);
+        return this.#endTakenOver(input.takesOver, input.createdAt).map((ended) => ({
+          ...created,
+          ended,
+        }));
       },
     );
   }
@@ -778,6 +785,23 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
           record,
         }));
       },
+    );
+  }
+
+  /** Runs as a savepoint of the transaction that prepares the new request. */
+  #endTakenOver(
+    takeover: RequestDeliveryTakeover,
+    terminalAt: number,
+  ): ResultType<TerminalRequestDelivery, RequestDeliveryStoreError> {
+    if (this.#selectRow(takeover.requestDeliveryId)?.state !== "accepted") {
+      return Result.err(
+        new RequestDeliveryInvalidTransition({
+          message: "Only an accepted request delivery can be taken over",
+        }),
+      );
+    }
+    return this.terminalize({ ...takeover, terminalAt, transportCommitRequired: true }).map(
+      ({ record }) => record,
     );
   }
 

@@ -1720,6 +1720,60 @@ describe("durable request delivery", () => {
     await blobs.close({ deadlineAtMs: Date.now() + 1_000 });
   });
 
+  test("prepares a request and ends the delivery that it takes over in one step", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const settled: string[] = [];
+    const delivery = coordinator({
+      store,
+      blobStore: blobs,
+      activity: { requestStarted: () => undefined, requestSettled: (id) => settled.push(id) },
+    });
+    const missed = { requestDeliveryId: crypto.randomUUID(), requestId: "ended-request" };
+    prepareRequest(store, missed);
+    await delivery.handleDelivery(missed.requestDeliveryId);
+    const takesOver = {
+      requestDeliveryId: missed.requestDeliveryId,
+      outcome: { kind: "abandoned", code: "target-ended" },
+    } as const;
+    const stateWhilePublishing: string[] = [];
+    const publisher: RequestDeliveryPublisher<CorePreparedRequestEnvelope> = {
+      ...publicationClaimMethods(),
+      publish: async () => {
+        stateWhilePublishing.push(store.state(missed.requestDeliveryId).unwrap().state);
+        return Result.err(new Error("connection lost"));
+      },
+      classifyFailure: () => ({ certainty: "ambiguous", code: "transport" }),
+    };
+    const request = (requestId: string) => {
+      const requestDeliveryId = crypto.randomUUID();
+      return {
+        requestDeliveryId,
+        requestId,
+        envelope: envelope({ requestDeliveryId, requestId }),
+        inputHandles: [],
+        takesOver,
+      };
+    };
+
+    const first = request("new-request");
+    (await delivery.prepareAndPublish(first, publisher)).unwrap();
+    expect(stateWhilePublishing).toEqual(["terminal"]);
+    expect(store.state(missed.requestDeliveryId).unwrap()).toEqual({
+      state: "terminal",
+      outcome: { kind: "abandoned", code: "target-ended" },
+    });
+    expect(store.state(first.requestDeliveryId).unwrap()).toEqual({ state: "prepared" });
+    expect(settled).toEqual([missed.requestDeliveryId]);
+
+    const second = request("second-request");
+    expect((await delivery.prepareAndPublish(second, publisher)).isErr()).toBe(true);
+    expect(
+      store.load(second.requestDeliveryId).match({ ok: () => "found", err: (e) => e._tag }),
+    ).toBe("RequestDeliveryNotFound");
+    await close(store, blobs);
+  });
+
   test("records a receipt when a request is accepted before its publication is recorded", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();

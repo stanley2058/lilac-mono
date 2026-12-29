@@ -35,6 +35,8 @@ export type ComposeRecentChannelMessagesOpts = RequestCompositionDependencies & 
   limit: number;
   transcriptStore?: TranscriptStore;
   currentRequestId?: string;
+  /** The current input missed this request, so the history includes its turn even without a post. */
+  endedRequestId?: string;
   currentMessageIds?: readonly string[];
   discordUserAliasById?: ReadonlyMap<string, string>;
   /** Force-included (mention/reply). */
@@ -48,6 +50,7 @@ export type ComposeSingleMessageOpts = RequestCompositionDependencies & {
   platform: "discord";
   botUserId: string;
   botName: string;
+  botMentionNames?: readonly string[];
   msgRef: MsgRef;
   discordUserAliasById?: ReadonlyMap<string, string>;
   transcriptStore?: TranscriptStore;
@@ -59,8 +62,11 @@ export type ComposeRequestOpts = RequestCompositionDependencies & {
   platform: "discord";
   botUserId: string;
   botName: string;
+  botMentionNames?: readonly string[];
   transcriptStore?: TranscriptStore;
   currentRequestId?: string;
+  /** The current input missed this request, so the history includes its turn even without a post. */
+  endedRequestId?: string;
   currentMessageIds?: readonly string[];
   discordUserAliasById?: ReadonlyMap<string, string>;
   trigger: {

@@ -40,7 +40,7 @@ import {
   type DiscordRelayPort,
   type DiscordRouterView,
 } from "@stanley2058/lilac-discord-store/discord-relay";
-import { buildDiscordUserAliasById } from "./discord-request-router/common";
+import { buildDiscordUserAliasById, resolveBotMentionNames } from "./discord-request-router/common";
 import { composeDiscordThreadSegments } from "./request-composition";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 
@@ -211,6 +211,7 @@ export function createDiscordThreadControl(input: {
           target: { platform: "discord", channelId: target.channelId, messageId: target.messageId },
           botUserId: self,
           botName: config.surface.discord.botName,
+          botMentionNames: resolveBotMentionNames({ cfg: config, botUserId: self }),
           transcriptStore: input.transcriptStore?.(),
           discordUserAliasById: buildDiscordUserAliasById(config),
         }),

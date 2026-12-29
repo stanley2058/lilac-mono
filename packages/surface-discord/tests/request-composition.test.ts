@@ -2203,6 +2203,7 @@ describe("request-composition of answers and the messages that joined them", () 
   async function composeAfterJoining(
     transcriptOf: (joined: StoredMessageV1) => Partial<TranscriptSnapshot>,
     channel: readonly SurfaceMessage[] = [question, slowAnswer, early, unrelated],
+    botMentionNames?: readonly string[],
   ) {
     const joined = { role: "user" as const, content: await composeUserText(early) };
     const out = await composeChannel(new ChannelAdapter(channel), {
@@ -2213,6 +2214,7 @@ describe("request-composition of answers and the messages that joined them", () 
           : null,
       ),
       triggerMsgRef: unrelated.ref,
+      botMentionNames,
     });
     return combinedText(out.messages);
   }
@@ -2226,6 +2228,46 @@ describe("request-composition of answers and the messages that joined them", () 
     expect(occurrences(text, `"message_id":"${early.ref.messageId}"`)).toBe(1);
     expect(text).toContain("QUESTION");
     expect(text).toContain("UNRELATED");
+  });
+
+  it.each(["!int", "!m:fast"])(
+    "has a message once when routing took %p out of it",
+    async (word) => {
+      const routed = await composeUserText({ ...early, text: "<@bot> EARLY" });
+      const text = await composeAfterJoining(
+        () => ({ messages: [said("SLOW"), { role: "user", content: routed }] }),
+        [question, slowAnswer, { ...early, text: `<@bot> ${word} EARLY` }, unrelated],
+      );
+      expect(occurrences(text, "EARLY")).toBe(1);
+    },
+  );
+
+  it("has a message once when it calls the bot by its second alias", async () => {
+    const routed = await composeUserText({ ...early, text: "<@helper> EARLY" });
+    const text = await composeAfterJoining(
+      () => ({ messages: [said("SLOW"), { role: "user", content: routed }] }),
+      [question, slowAnswer, { ...early, text: "<@helper> !int EARLY" }, unrelated],
+      ["bot", "assistant", "helper"],
+    );
+    expect(occurrences(text, "EARLY")).toBe(1);
+  });
+
+  it("has a message once when it joined the ended request that the new one follows", async () => {
+    const joined = { role: "user" as const, content: await composeUserText(early) };
+    const ended = { ...slowTranscript, messages: [joined, said("ANSWER TO EARLY")] };
+    const out = await composeChannel(new ChannelAdapter([question, early, unrelated]), {
+      limit: 8,
+      transcriptStore: {
+        ...transcriptStoreFor(() => null),
+        getRequestTranscript: () => Result.ok(ended),
+      },
+      triggerMsgRef: unrelated.ref,
+      currentMessageIds: [unrelated.ref.messageId],
+      endedRequestId: ended.requestId,
+    });
+    const text = combinedText(out.messages);
+    expect(occurrences(text, `"message_id":"${early.ref.messageId}"`)).toBe(1);
+    expect(text).toContain("ANSWER TO EARLY");
   });
 
   it("keeps the message when the transcript no longer has it", async () => {

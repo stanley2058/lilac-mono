@@ -29,6 +29,12 @@ export type RequestDeliveryTerminalOutcome = {
   readonly code?: string;
 };
 
+/** Ends an accepted delivery whose input the new request takes over. */
+export type RequestDeliveryTakeover = {
+  readonly requestDeliveryId: string;
+  readonly outcome: RequestDeliveryTerminalOutcome;
+};
+
 export type RequestDeliveryPublication = {
   readonly streamId: string;
   readonly recordedAt: number;
@@ -158,6 +164,7 @@ export type RequestDeliveryStoreError =
 export type RequestDeliveryPrepareResult<TEnvelope> = {
   readonly status: "created" | "existing";
   readonly record: PreparedRequestDelivery<TEnvelope>;
+  readonly ended?: TerminalRequestDelivery;
 };
 
 export type RequestDeliveryAcceptanceResult<TWork> = {

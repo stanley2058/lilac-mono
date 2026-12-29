@@ -952,12 +952,15 @@ describe("bridgeBusToAdapter", () => {
   it("does not start a relay twice for duplicate reply events", async () => {
     const requestId = "discord:chan:msg_2";
 
-    const { adapter, bridge, publishReply, publishFinal } = await startRelay(requestId);
+    const { adapter, bridge, publishReply, publishFinal, redeliverRequestEvent } =
+      await startRelay(requestId);
 
     await publishReply();
     await publishReply();
     await publishFinal("done");
+    await redeliverRequestEvent(0);
 
+    expect(adapter.starts).toHaveLength(1);
     expect(adapter.lastStart).not.toBeNull();
     expect(adapter.stream?.finished).toBe(true);
 
@@ -967,87 +970,21 @@ describe("bridgeBusToAdapter", () => {
     await bridge.stop();
   });
 
-  describe("several runs under one request ID", () => {
-    /** The first answer is published, but its message is still being posted. */
-    async function startSlowFirstAnswer(requestId: string) {
-      const relay = await startRelay(requestId);
-      await relay.publishReply();
-      const finishing = Promise.withResolvers<void>();
-      const posted = Promise.withResolvers<void>();
-      relay.adapter.stream!.waitToFinish = () => {
-        finishing.resolve();
-        return posted.promise;
-      };
-      const firstAnswer = relay.publishFinal("Answer one.");
-      await finishing.promise;
-      return { ...relay, firstAnswer, postFirstAnswer: posted.resolve };
-    }
-
-    it("posts the answer of a run that starts after the first relay ended", async () => {
-      const { adapter, bridge, publishReply, publishDelta, publishFinal } =
-        await startRelay("discord:chan:second_run");
-
-      await publishReply();
-      await publishFinal("Answer one.");
-      await publishReply();
-      await publishDelta("Answer");
-      await publishFinal("Answer two.");
-
-      expect(finishedAnswers(adapter)).toEqual(["Answer one.", "Answer two."]);
-      await bridge.stop();
-    });
-
-    it("posts the answers of runs that wait for a slow relay, in order", async () => {
-      const { adapter, bridge, publishReply, publishFinal, firstAnswer, postFirstAnswer } =
-        await startSlowFirstAnswer("discord:chan:slow_relay");
-
-      // A publication of output ends only when the slow relay has taken it.
-      const published = [firstAnswer];
-      await publishReply();
-      published.push(publishFinal("Error: provider unavailable"));
-      await publishReply();
-      published.push(publishFinal("Answer three."));
-      expect(adapter.starts).toHaveLength(1);
-      postFirstAnswer();
-      await Promise.all(published);
-      await bridge.beginDrain();
-
-      expect(finishedAnswers(adapter)).toEqual([
-        "Answer one.",
-        "Error: provider unavailable",
-        "Answer three.",
-      ]);
-      await bridge.stop();
-    });
-
-    it("ignores a reply event that is delivered again after its answer was posted", async () => {
-      const { adapter, bridge, publishReply, publishFinal, redeliverRequestEvent } =
-        await startRelay("discord:chan:redelivered_reply");
-
-      await publishReply();
-      await publishFinal("Answer one.");
-      await publishReply();
-      await redeliverRequestEvent(0);
-      await publishFinal("Answer two.");
-      await redeliverRequestEvent(0);
-      await redeliverRequestEvent(1);
-
-      expect(adapter.starts).toHaveLength(2);
-      expect(finishedAnswers(adapter)).toEqual(["Answer one.", "Answer two."]);
-      await bridge.stop();
-    });
-
+  describe("a request that an earlier version ran twice", () => {
     it("keeps the later answer when a restarted Core gets the first reply event again", async () => {
       using transcriptStore = new TemporaryTranscriptStore();
-      const { adapter, bridge, publishReply, publishFinal, redeliverRequestEvent, startBridge } =
+      const { bridge, publishReply, publishFinal, redeliverRequestEvent, startBridge } =
         await startRelay("discord:chan:restart_redelivered_reply", { transcriptStore });
+      await bridge.stop();
       for (const messageId of ["m_answer_one", "m_answer_two"]) {
+        const runAdapter = new FakeAdapter();
+        const runBridge = await startBridge(runAdapter);
         await publishReply();
         const last: MsgRef = { platform: "discord", channelId: "chan", messageId };
-        adapter.stream!.finishResult = { created: [last], last };
+        runAdapter.stream!.finishResult = { created: [last], last };
         await publishFinal(messageId);
+        await runBridge.stop();
       }
-      await bridge.stop();
 
       const restarted = new FakeAdapter();
       const restartedBridge = await startBridge(restarted);
@@ -1079,44 +1016,6 @@ describe("bridgeBusToAdapter", () => {
       expect(adapter.starts).toHaveLength(1);
       expect(adapter.lastStart?.opts?.resumeAt).toBeUndefined();
       expect(finishedAnswers(adapter)).toEqual(["Answer two."]);
-      await bridge.stop();
-    });
-
-    it("lets a cancel of a waiting run leave the earlier answer alone", async () => {
-      const requestId = "discord:chan:cancel_waiting_run";
-      const { bus, adapter, bridge, publishReply, publishFinal, firstAnswer, postFirstAnswer } =
-        await startSlowFirstAnswer(requestId);
-
-      await publishReply();
-      await bus.publish(lilacEventTypes.CmdRequestMessage, interruptRequest({ cancel: true }), {
-        headers: discordHeaders(requestId),
-      });
-      const cancelled = publishFinal("Cancelled.");
-      postFirstAnswer();
-      await Promise.all([firstAnswer, cancelled]);
-      await bridge.beginDrain();
-
-      expect(finishedAnswers(adapter)).toEqual(["Answer one.", "Cancelled."]);
-      await bridge.stop();
-    });
-
-    it("lets a cancel of the newest run leave a complete answer that still waits", async () => {
-      const requestId = "discord:chan:cancel_newest_run";
-      const { bus, adapter, bridge, publishReply, publishFinal, firstAnswer, postFirstAnswer } =
-        await startSlowFirstAnswer(requestId);
-
-      await publishReply();
-      const secondAnswer = publishFinal("Answer two.");
-      await publishReply();
-      await bus.publish(lilacEventTypes.CmdRequestMessage, interruptRequest({ cancel: true }), {
-        headers: discordHeaders(requestId),
-      });
-      const cancelled = publishFinal("Cancelled.");
-      postFirstAnswer();
-      await Promise.all([firstAnswer, secondAnswer, cancelled]);
-      await bridge.beginDrain();
-
-      expect(finishedAnswers(adapter)).toEqual(["Answer one.", "Answer two.", "Cancelled."]);
       await bridge.stop();
     });
   });

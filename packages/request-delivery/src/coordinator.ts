@@ -29,6 +29,7 @@ import {
   type RequestPublicationClaim,
   type RequestDeliveryRecord,
   type RequestDeliveryStoreError,
+  type RequestDeliveryTakeover,
   type RequestDeliveryTerminalOutcome,
   type RequestDeliveryTerminalizeResult,
   type RequestOutputLifecycle,
@@ -40,6 +41,7 @@ type RequestToPublish<TEnvelope> = {
   readonly requestId: string;
   readonly envelope: TEnvelope;
   readonly inputHandles: readonly BlobHandleV1[];
+  readonly takesOver?: RequestDeliveryTakeover;
 };
 
 type PublicationRecoveryOptions = {
@@ -187,6 +189,11 @@ export class RequestDeliveryCoordinator<
   ): Promise<ResultType<PrepareAndPublishOutcome<TEnvelope, TWork>, RequestDeliveryStoreError>> {
     const prepared = this.#store.prepare({ ...input, createdAt: this.#now() });
     if (prepared.isErr()) return this.#settleFailedPreparation(input, prepared.error, publisher);
+    const { ended } = prepared.value;
+    if (ended) {
+      this.#activity?.requestSettled(ended.requestDeliveryId);
+      await this.#deleteInputTargets(ended);
+    }
     return this.#publishAfterEarlier(prepared.value.record, publisher);
   }
 

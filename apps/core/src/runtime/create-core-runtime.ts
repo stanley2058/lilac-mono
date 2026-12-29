@@ -1616,7 +1616,9 @@ export async function createCoreRuntime(
               return (
                 await requestDeliveryCoordinator.prepareAndPublish(input, requestDeliveryPublisher)
               )
-                .map(() => undefined)
+                .map(({ status }) =>
+                  status === "already-published" ? ("already-handled" as const) : undefined,
+                )
                 .mapError(
                   (error) =>
                     new DiscordRequestDeliveryFailed({
@@ -2414,6 +2416,8 @@ export async function createCoreRuntime(
                   logger.warn("Native deferred sends delayed", formatTaggedErrorForLog(error)),
               });
             },
+            resubmitMissedInput: async (input) =>
+              (await stopRouter?.resubmitMissedInput(input)) ?? "deferred",
             ...(agentRunJournal ? { agentRunJournal } : {}),
             subscriptionId: agentRunnerSubscriptionId,
             reportFatalPanic: reportFatalError,
