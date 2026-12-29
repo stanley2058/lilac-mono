@@ -618,6 +618,14 @@ export class RequestDeliveryCoordinator<
     return this.#store.replaceAcceptedWork(input);
   }
 
+  loadAccepted(
+    requestDeliveryId: string,
+  ): ResultType<AcceptedRequestDelivery<TWork> | null, RequestDeliveryStoreError> {
+    return this.#store
+      .load(requestDeliveryId)
+      .map((record) => (record.state === "accepted" ? record : null));
+  }
+
   observeTransportCommit(
     requestDeliveryId: string,
     streamId?: string,

@@ -117,6 +117,7 @@ export function createRunCheckpointWriter(context: {
     messages: readonly ModelMessage[],
     canonicalInputIds: readonly AgentInputQueueId[],
     identityProjection: StoredMessageIdentityProjectionV1,
+    publishedText: string,
     nativeOutputFrontier?: NativeOutputFrontier,
     anthropicThinkingRepaired?: boolean,
     finishedReply?: FinishedReply,
@@ -160,6 +161,7 @@ export function createRunCheckpointWriter(context: {
       loadedCatalogIds: run.toolAuthority.snapshot(),
       anthropicThinkingRepaired,
       finishedReply,
+      publishedText,
       questionResultIds: run.questionContinuation.checkpoint(messages),
       ...(run.currentTurnUserId ? { currentTurnUserId: run.currentTurnUserId } : {}),
       retainedRequestDeliveries: [...run.retainedRequestDeliveries]
@@ -261,6 +263,7 @@ export function createRunCheckpointWriter(context: {
       nativeOutputFrontier: nativeCheckpoint?.frontier,
       anthropicThinkingRepaired: run.anthropicThinkingRepaired,
       finishedReply: messages.at(-1)?.role === "assistant" ? run.finishedReply : undefined,
+      publishedText: run.partialText,
     };
     startRunCheckpointWriter(run);
   };
@@ -339,6 +342,7 @@ export function createRunCheckpointWriter(context: {
         pending.messages,
         [...canonicalInputIds],
         pending.identityProjection,
+        pending.publishedText,
         pending.nativeOutputFrontier,
         pending.anthropicThinkingRepaired,
         pending.finishedReply,
@@ -474,6 +478,7 @@ export function createRunCheckpointWriter(context: {
     input.recovery.nativeOutputFrontier = input.checkpoint.nativeOutput;
     input.recovery.anthropicThinkingRepaired = input.checkpoint.anthropicThinkingRepaired;
     input.recovery.finishedReply = input.checkpoint.finishedReply;
+    input.recovery.partialText = input.checkpoint.publishedText;
     input.entry.questionResultIds = input.checkpoint.questionResultIds;
     input.entry.storedRecoveryCheckpoint = [...input.checkpoint.messages];
     input.entry.recoveryMcpImages = input.checkpoint.mcpImages;

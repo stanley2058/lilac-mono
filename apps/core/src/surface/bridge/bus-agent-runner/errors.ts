@@ -70,6 +70,7 @@ export class BusAgentRunnerOperationFailed extends TaggedError("BusAgentRunnerOp
     | "shutdown-draining"
     | "event-bus-unavailable"
     | "other";
+  readonly outputTransportFailed?: boolean;
   readonly displayMessage: string;
   readonly details?: ReturnType<typeof extractAiErrorLogDetails>;
   readonly causeTag?: string;
@@ -107,6 +108,9 @@ export async function captureBusAgentRunnerOperation<T>(
       new BusAgentRunnerOperationFailed({
         cause,
         failureKind,
+        outputTransportFailed:
+          cause instanceof AgentOutputPublishFailed &&
+          cause.errorTag === "EventPublishTransportFailed",
         displayMessage: formatUnknownErrorForDisplay(cause),
         details: projection.details,
         ...(projection.causeTag ? { causeTag: projection.causeTag } : {}),

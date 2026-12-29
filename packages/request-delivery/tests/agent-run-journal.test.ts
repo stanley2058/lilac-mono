@@ -293,6 +293,7 @@ describe("SqliteAgentRunJournal", () => {
         loadedCatalogIds: [`catalog-${step}`],
         anthropicThinkingRepaired: step >= 1,
         finishedReply: step === 3 ? { start: 1, text: "step 3" } : undefined,
+        publishedText: `step ${step}`,
       });
       checkpoints.push(checkpoint);
       handle = journal.writeCheckpoint(handle, checkpoint).unwrap();

@@ -526,7 +526,7 @@ export function createInMemoryRawBus(
   options: {
     readonly waitForActiveHandlersOnStop?: boolean;
     readonly onWorkDeliveryStarted?: () => void;
-    readonly onPublish?: (eventType: string) => void;
+    readonly onPublish?: (eventType: string, data: unknown) => void;
   } = {},
 ): RunnerTestRawBus {
   const topics = new Map<string, Array<Message<unknown>>>();
@@ -541,7 +541,7 @@ export function createInMemoryRawBus(
   const raw: RunnerTestRawBus = {
     subscribe: subscribeForTest,
     publish: async <TData>(msg: Omit<Message<TData>, "id" | "ts">, opts: PublishOptions) => {
-      options.onPublish?.(opts.type);
+      options.onPublish?.(opts.type, msg.data);
       if (
         rejectNextQueuedLifecycle &&
         opts.type === lilacEventTypes.EvtRequestLifecycleChanged &&

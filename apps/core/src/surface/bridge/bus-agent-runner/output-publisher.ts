@@ -84,6 +84,7 @@ export function createAgentOutputPublisher(params: {
   let publicationTail: Promise<ResultType<void, never>> = Promise.resolve(Result.ok(undefined));
   let reportedPanic: Panic | null = null;
   let finalReplayDeadline: number | undefined;
+  let textSeq = 0;
 
   const enqueue = (
     label: string,
@@ -140,10 +141,12 @@ export function createAgentOutputPublisher(params: {
     if (!output) return;
 
     if (output.type === "text") {
+      textSeq += 1;
+      const data = { ...output.data, seq: textSeq };
       void enqueue("text delta", async () => {
         return toAgentOutputPublishResult(
           "text delta",
-          await params.bus.publish(lilacEventTypes.EvtAgentOutputDeltaText, output.data, {
+          await params.bus.publish(lilacEventTypes.EvtAgentOutputDeltaText, data, {
             headers: params.headers,
           }),
         );

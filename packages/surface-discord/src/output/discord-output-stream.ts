@@ -1231,6 +1231,19 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     return this.starting;
   }
 
+  private hasDisplayContent(): boolean {
+    const hasText = this.usesFlatPreviewFinalText()
+      ? this.getStreamingDisplayText(true).length > 0
+      : this.textAcc.length > 0;
+    return (
+      hasText ||
+      this.toolLines.length > 0 ||
+      this.subagentLines.length > 0 ||
+      this.hasReasoningStatus ||
+      this.statsForNerdsLine !== null
+    );
+  }
+
   private async ensureStarted(): Promise<void> {
     if (this.running) return;
 
@@ -1295,18 +1308,9 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       return message;
     };
 
-    // When the preview has no displayable text or progress, use one placeholder instead of
-    // starting an embed pusher that has nothing to create yet.
-    const hasInitialDisplayText = this.usesFlatPreviewFinalText()
-      ? this.getStreamingDisplayText(true).length > 0
-      : this.textAcc.length > 0;
-    if (
-      !hasInitialDisplayText &&
-      this.toolLines.length === 0 &&
-      this.subagentLines.length === 0 &&
-      !this.hasReasoningStatus &&
-      this.statsForNerdsLine === null
-    ) {
+    // An output that ends without displayable text or progress gets one placeholder, because an
+    // embed pusher has nothing to create.
+    if (!this.hasDisplayContent()) {
       const first =
         (await claimRecoveredMessage({
           content: "*Replying...*",
@@ -1430,6 +1434,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
   private async pushOutput(part: SurfaceOutputPart): Promise<SurfaceOutputPartDisposition> {
     const disposition = this.applyOutputPartLocally(part);
+    // An inline output stays in the message that it starts with, and the placeholder never changes.
+    if (!this.isPreviewMode() && !this.running && !this.hasDisplayContent()) return disposition;
     if (
       part.type !== "attachment.add" &&
       !(part.type === "reasoning.status" && this.deps.reasoningDisplayMode === "none")
@@ -2049,7 +2055,11 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     }
 
     const isStartOverdue = this.unfetchedRecoveredRef !== null && !this.finishing;
-    const cancelNeedsMessage = isCancel && (this.pendingAttachments.length > 0 || isUnseenCancel);
+    const cancelNeedsMessage =
+      isCancel &&
+      (this.pendingAttachments.length > 0 ||
+        isUnseenCancel ||
+        this.deps.opts?.resumeAt !== undefined);
     if ((isStartOverdue || cancelNeedsMessage) && !this.firstMsg) {
       // Ensure there is a message that shows the cancel or the text no push could show, and that
       // anchors buffered attachments.

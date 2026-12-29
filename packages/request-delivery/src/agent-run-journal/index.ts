@@ -64,6 +64,7 @@ export const agentRunCheckpointV1Schema = z
     currentTurnUserId: z.string().optional(),
     anthropicThinkingRepaired: z.boolean().optional(),
     finishedReply: finishedReplySchema.optional(),
+    publishedText: z.string().optional(),
     retainedRequestDeliveries: z.array(retainedDeliverySchema),
   })
   .refine(validMcpImageCheckpointReferences, {
@@ -85,6 +86,7 @@ const agentRunCheckpointDeltaSchema = z.strictObject({
   currentTurnUserId: z.string().optional(),
   anthropicThinkingRepaired: z.boolean().optional(),
   finishedReply: finishedReplySchema.optional(),
+  publishedText: z.string().optional(),
   retainedRequestDeliveries: z.array(retainedDeliverySchema),
 });
 
@@ -1103,6 +1105,8 @@ export function createAgentRunCheckpoint(input: {
   readonly currentTurnUserId?: string;
   readonly anthropicThinkingRepaired?: boolean;
   readonly finishedReply?: FinishedReply;
+  /** Reply text that the run had published when it reached this checkpoint. */
+  readonly publishedText?: string;
   readonly retainedRequestDeliveries?: readonly {
     readonly requestDeliveryId: string;
     readonly outcome: RequestDeliveryTerminalOutcome;
@@ -1118,6 +1122,7 @@ export function createAgentRunCheckpoint(input: {
     ...(input.questionResultIds ? { questionResultIds: [...input.questionResultIds] } : {}),
     ...(input.anthropicThinkingRepaired ? { anthropicThinkingRepaired: true } : {}),
     ...(input.finishedReply ? { finishedReply: input.finishedReply } : {}),
+    ...(input.publishedText === undefined ? {} : { publishedText: input.publishedText }),
     ...(input.currentTurnUserId ? { currentTurnUserId: input.currentTurnUserId } : {}),
     retainedRequestDeliveries: [...(input.retainedRequestDeliveries ?? [])],
   };

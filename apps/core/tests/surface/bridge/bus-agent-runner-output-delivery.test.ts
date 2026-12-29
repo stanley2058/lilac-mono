@@ -247,6 +247,7 @@ describe("startBusAgentRunner production path", () => {
       delta: string;
       phase?: "commentary" | "final_answer";
       phaseBoundaryPrefixChars?: number;
+      seq?: number;
     }> = [];
     const outputSubscriptionResult = await bus.subscribeTopic(
       outReqTopic(requestId),
@@ -274,11 +275,12 @@ describe("startBusAgentRunner production path", () => {
     await expect(lifecycle.terminal).resolves.toBe("resolved");
     await responsePublished.promise;
     expect(textDeltas).toEqual([
-      { delta: "Commentary.", phase: "commentary" },
+      { delta: "Commentary.", phase: "commentary", seq: 1 },
       {
         delta: "\n\nFinal answer.",
         phase: "final_answer",
         phaseBoundaryPrefixChars: 2,
+        seq: 2,
       },
     ]);
 
@@ -322,7 +324,7 @@ describe("startBusAgentRunner production path", () => {
       finalText: "",
       delivery: "skip",
     });
-    expect(skippedDeltas).toEqual([{ delta: "Commentary.", phase: "commentary" }]);
+    expect(skippedDeltas).toEqual([{ delta: "Commentary.", phase: "commentary", seq: 1 }]);
     expect(skippedResets).toEqual([""]);
 
     const skippedOutputStopped = await skippedOutputSubscription.stop();

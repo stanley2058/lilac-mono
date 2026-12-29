@@ -932,6 +932,238 @@ describe("durable accepted runner recovery", () => {
     }
   });
 
+  describe("when the bus refuses events at the end of a finished answer", () => {
+    async function answerWhile(
+      refuses: (event: { state?: string; finalText?: string }) => boolean,
+    ) {
+      const events: Array<{ state?: string; finalText?: string }> = [];
+      const attempted: string[] = [];
+      const bus = createLilacBus(
+        createInMemoryRawBus({
+          onPublish: (_type, data) => {
+            const event = data as { state?: string; finalText?: string };
+            if (event.finalText !== undefined) attempted.push(event.finalText);
+            if (refuses(event)) throw new Error("injected publication failure");
+            events.push(event);
+          },
+        }),
+      );
+      using delivery = openRequestDelivery();
+      const requestDeliveryId = crypto.randomUUID();
+      const request = { requestId: "github:refused-end:request", sessionId: "refused-end" };
+      prepareGithubRequest(delivery.store, {
+        ...request,
+        requestDeliveryId,
+        messages: [{ role: "user", content: "question" }],
+      });
+      const modelCalled = Promise.withResolvers<void>();
+      await using harness = await startScriptedRunner({
+        bus,
+        requestDelivery: delivery.requestDelivery,
+        reportFatalPanic: () => undefined,
+        doStream: async () => {
+          modelCalled.resolve(undefined);
+          return level1TextStep("the answer");
+        },
+      });
+      await harness.publish({ ...request, requestDeliveryId, text: "question" });
+      await modelCalled.promise;
+      await harness.runner.waitForIdle();
+      return {
+        attempted,
+        finalTexts: events.flatMap(({ finalText }) => (finalText === undefined ? [] : [finalText])),
+        ends: events.flatMap(({ state }) =>
+          state === "resolved" || state === "failed" || state === "cancelled" ? [state] : [],
+        ),
+        delivery: delivery.store.load(requestDeliveryId).unwrap().state,
+      };
+    }
+
+    const once = <T>(matches: (event: T) => boolean) => {
+      let refused = false;
+      return (event: T) => {
+        if (refused || !matches(event)) return false;
+        refused = true;
+        return true;
+      };
+    };
+
+    it("sends the answer and then the end that was refused", async () => {
+      expect(await answerWhile(once(({ state }) => state === "resolved"))).toMatchObject({
+        finalTexts: ["the answer"],
+        ends: ["resolved"],
+        delivery: "terminal",
+      });
+    });
+
+    it("sends the answer when no end can be sent", async () => {
+      const refusesEnds = ({ state }: { state?: string }) =>
+        state === "resolved" || state === "failed";
+      expect(await answerWhile(refusesEnds)).toMatchObject({
+        finalTexts: ["the answer"],
+        ends: [],
+        delivery: "terminal",
+      });
+    });
+
+    it("sends the answer again and not an error when it was refused", async () => {
+      expect(await answerWhile(once(({ finalText }) => finalText !== undefined))).toMatchObject({
+        finalTexts: ["the answer"],
+        ends: ["resolved"],
+        delivery: "terminal",
+      });
+    });
+
+    it("keeps the request for the next start when the answer cannot be sent", async () => {
+      expect(await answerWhile(({ finalText }) => finalText !== undefined)).toMatchObject({
+        attempted: ["the answer", "the answer"],
+        finalTexts: [],
+        delivery: "accepted",
+      });
+    });
+  });
+
+  describe("when a checkpoint that holds a steer cannot be loaded", () => {
+    const missingBlob = {
+      type: "blob" as const,
+      blob: {
+        version: 1 as const,
+        objectId: `b1_${"11".repeat(16)}`,
+        sha256: "22".repeat(32),
+        byteLength: 1,
+      },
+      mediaType: "image/png",
+      filename: "missing.png",
+    };
+    const original: StoredMessageV1 = { role: "user", content: "original question" };
+
+    async function recoverSteeredRun(
+      input: { previousMessages?: StoredMessageV1[]; lostAttachment?: boolean } = {},
+    ) {
+      const attachment = input.lostAttachment
+        ? (
+            await TEST_BLOB_STORE.startUpload({
+              source: new TextEncoder().encode("attachment"),
+              retention: { kind: "durable" },
+            })
+          ).unwrap()
+        : undefined;
+      const attachmentRef = attachment ? (await attachment.completion).unwrap() : undefined;
+      using delivery = openRequestDelivery();
+      const { store, requestDelivery } = delivery;
+      const request = { requestId: "github:lost-steer:request", sessionId: "lost-steer" };
+      const ownerId = crypto.randomUUID();
+      const steerId = crypto.randomUUID();
+      prepareGithubRequest(store, {
+        ...request,
+        requestDeliveryId: ownerId,
+        messages: [original],
+      });
+      prepareGithubRequest(store, {
+        ...request,
+        requestDeliveryId: steerId,
+        queue: "steer",
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "steer text" },
+              ...(attachment
+                ? [{ type: "blob" as const, blob: attachment.handle, mediaType: "text/plain" }]
+                : []),
+            ],
+          },
+        ],
+        raw: { requiresActive: true },
+        inputHandles: attachment ? [attachment.handle] : [],
+        createdAt: 2,
+      });
+      await requestDelivery.handleDelivery(ownerId, "1-0");
+      await requestDelivery.handleDelivery(steerId, "2-0");
+      const owner = requestDelivery.loadAccepted(ownerId).unwrap();
+      if (!owner) throw new Error("The request is not accepted");
+      if (attachmentRef) (await TEST_BLOB_STORE.delete(attachmentRef)).unwrap();
+
+      const prompts: string[] = [];
+      const notices: string[] = [];
+      const bus = createLilacBus(
+        createInMemoryRawBus({
+          onPublish: (_type, data) => {
+            const { error } = data as { error?: string };
+            if (error !== undefined) notices.push(error);
+          },
+        }),
+      );
+      await using harness = await startScriptedRunner({
+        bus,
+        startPaused: true,
+        requestDelivery,
+        agentRunJournal: testJournal({ promotePreviousCheckpoint: advanceJournal }),
+        reportFatalPanic: () => undefined,
+        doStream: async ({ prompt }) => {
+          prompts.push(JSON.stringify(prompt.filter(({ role }) => role !== "system")));
+          return level1TextStep("done");
+        },
+      });
+      const lost: AgentRunCheckpointV1 = {
+        version: 1,
+        messages: [original, { role: "user", content: [missingBlob] }],
+        retainedRequestDeliveries: [
+          {
+            requestDeliveryId: steerId,
+            outcome: { kind: "completed", code: "active-input-applied" },
+          },
+        ],
+      };
+      const head = activeRecoveryHead(owner, 3, {
+        checkpoint: lost,
+        ...(input.previousMessages
+          ? {
+              previousCheckpoint: {
+                version: 1,
+                messages: input.previousMessages,
+                retainedRequestDeliveries: [],
+              },
+            }
+          : {}),
+      });
+      const lifecycle = await harness.observe(request.requestId);
+      (await harness.runner.resumeAcceptedDelivery(owner, head)).unwrap();
+      harness.runner.activate();
+      await lifecycle.terminal;
+      await harness.runner.waitForIdle();
+      return {
+        prompts,
+        notices,
+        owner: store.load(ownerId).unwrap().state,
+        steer: store.load(steerId).unwrap().state,
+      };
+    }
+
+    it("gives the steer to the run that starts again from its accepted message", async () => {
+      const recovered = await recoverSteeredRun();
+      expect(recovered.prompts.at(-1)).toContain("original question");
+      expect(recovered.prompts.at(-1)?.split("steer text")).toHaveLength(2);
+      expect(recovered).toMatchObject({ owner: "terminal", steer: "terminal" });
+    });
+
+    it("gives the steer to the run that continues from the checkpoint before it", async () => {
+      const recovered = await recoverSteeredRun({
+        previousMessages: [original, { role: "assistant", content: "earlier work" }],
+      });
+      expect(recovered.prompts.at(-1)).toContain("earlier work");
+      expect(recovered.prompts.at(-1)?.split("steer text")).toHaveLength(2);
+      expect(recovered).toMatchObject({ owner: "terminal", steer: "terminal" });
+    });
+
+    it("tells the user when the steer itself cannot be loaded", async () => {
+      const recovered = await recoverSteeredRun({ lostAttachment: true });
+      expect(recovered.prompts.at(-1)).toContain("original question");
+      expect(recovered.notices).toHaveLength(1);
+      expect(recovered).toMatchObject({ owner: "terminal", steer: "terminal" });
+    });
+  });
+
   it("marks the terminal journal head before a blocked live-parent cleanup", async () => {
     const order: string[] = [];
     const cleanupStarted = Promise.withResolvers<void>();
@@ -2277,6 +2509,7 @@ describe("restart after a finished answer", () => {
   }) {
     const prompts: string[] = [];
     const finalTexts: string[] = [];
+    const publishedTexts: Array<{ delta: string } | { reset: string }> = [];
     const nativeEvents: NativeOutputEvent[] = [];
     const checkpoints: AgentRunCheckpointV1[] = [];
     let recoveredTexts: readonly string[] | undefined;
@@ -2321,6 +2554,10 @@ describe("restart after a finished answer", () => {
         async (message) => {
           if (message.type === lilacEventTypes.EvtAgentOutputResponseText)
             finalTexts.push(message.data.finalText);
+          if (message.type === lilacEventTypes.EvtAgentOutputDeltaText)
+            publishedTexts.push({ delta: message.data.delta });
+          if (message.type === lilacEventTypes.EvtAgentOutputTextReset)
+            publishedTexts.push({ reset: message.data.text });
           return Result.ok(undefined);
         },
         () => "dead-letter",
@@ -2356,6 +2593,7 @@ describe("restart after a finished answer", () => {
     return {
       prompts,
       finalTexts,
+      publishedTexts,
       recoveredTexts,
       nativeTexts: nativeEvents.flatMap(({ payload }) =>
         payload.type === "text" ? [payload.text] : [],
@@ -2699,6 +2937,58 @@ describe("restart after a finished answer", () => {
     expect(resumed.prompts).toHaveLength(1);
     expect(resumed.recoveredTexts).toBeUndefined();
     expect(resumed.prompts[0]).toContain("the server restarted");
+    expect(resumed.finalTexts).toEqual(["first half\n\nsecond answer"]);
+    expect(resumed.publishedTexts).toEqual([
+      { reset: "first half" },
+      { delta: "\n\nsecond answer" },
+    ]);
+  });
+
+  it("takes back what the ended process published after its last checkpoint", async () => {
+    const requestId = "github:restarted:after-checkpoint";
+    const answering = Promise.withResolvers<void>();
+    let step = 0;
+    const checkpoint = await lastCheckpointOf({
+      requestId,
+      doStream: async ({ abortSignal }) => {
+        step += 1;
+        if (step === 1)
+          return level1TextAndToolCallStep("Checking first.", {
+            toolCallId: "check",
+            toolName: "builtin",
+          });
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              abortSignal?.addEventListener("abort", () => controller.error(abortSignal.reason));
+              answering.resolve(undefined);
+            },
+          }),
+        };
+      },
+      modelStarted: answering.promise,
+    });
+    expect(checkpoint.publishedText).toBe("Checking first.");
+    const resumed = await resume({ requestId, checkpoint });
+
+    expect(resumed.publishedTexts).toEqual([
+      { reset: "Checking first." },
+      { delta: "\n\nsecond answer" },
+    ]);
+    expect(resumed.finalTexts).toEqual(["Checking first.\n\nsecond answer"]);
+  });
+
+  it("leaves the output as it is when the checkpoint does not tell what was published", async () => {
+    const resumed = await resume({
+      requestId: "github:restarted:older-version",
+      checkpoint: {
+        version: 1,
+        messages: [question, ...calledTool(said("Looking."))],
+        retainedRequestDeliveries: [],
+      },
+    });
+
+    expect(resumed.publishedTexts).toEqual([{ delta: "second answer" }]);
     expect(resumed.finalTexts).toEqual(["second answer"]);
   });
 });

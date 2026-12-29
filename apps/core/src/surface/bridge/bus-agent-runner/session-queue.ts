@@ -62,6 +62,8 @@ export type Enqueued = {
   sessionId: string;
   requestClient: AdapterPlatform;
   queue: RequestQueueMode;
+  /** Queued from the store, so an earlier process can have published output for it. */
+  resumed?: boolean;
   runPolicy: RequestRunPolicy;
   messages: ModelMessage[];
   storedMessages: StoredMessageV1[];
@@ -77,7 +79,8 @@ export type Enqueued = {
   nativeResolvedModelRequest?: DurableResolvedModelRequest;
   recovery?: {
     checkpointMessages: ModelMessage[];
-    partialText: string;
+    /** Reply text that the output already has. Unknown for a checkpoint of an older version. */
+    partialText: string | undefined;
     nativeOutputFrontier?: NativeOutputFrontier;
     anthropicThinkingRepaired?: boolean;
     finishedReply?: FinishedReply;
@@ -307,6 +310,7 @@ export type SessionQueue = {
         readonly nativeOutputFrontier?: NativeOutputFrontier;
         readonly anthropicThinkingRepaired?: boolean;
         readonly finishedReply?: FinishedReply;
+        readonly publishedText: string;
       } | null;
       operation: Promise<void> | null;
       closed: boolean;

@@ -191,7 +191,7 @@ describe.concurrent("attachment single-event safety", () => {
 
   it.each(["cancel", "reanchor"])("fits the text of a %s into one message", async (reason) => {
     const { client, operations } = createFakeDiscordClient();
-    const out = createTestOutput(client);
+    const out = createTestOutput(client, { outputMode: "preview" });
 
     await out.push({ type: "text.delta", delta: "" });
     await out.push({ type: "text.delta", delta: `${"a".repeat(3_000)} the end` });

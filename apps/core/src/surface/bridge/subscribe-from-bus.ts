@@ -42,6 +42,7 @@ import { requireSurfaceRelayPolicyRefs } from "@stanley2058/lilac-surface-contra
 import { parseRequestControlFromRaw } from "./bus-agent-runner/raw";
 import { resolveReplyDeliveryFromFinalText } from "@stanley2058/lilac-surface-contracts/reply-directive";
 
+import { withBlankLineBetweenTextParts } from "@stanley2058/lilac-transcript/assistant-text-history";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
@@ -393,6 +394,13 @@ export function mergeContinuationText(existing: string, continuation: string): s
   if (continuation.startsWith(existing)) return continuation;
 
   const overlap = longestSuffixPrefixOverlap(existing, continuation);
+  if (overlap === 0) {
+    return `${existing}${withBlankLineBetweenTextParts({
+      accumulatedText: existing,
+      delta: continuation,
+      partChanged: true,
+    })}`;
+  }
   return `${existing}${continuation.slice(overlap)}`;
 }
 

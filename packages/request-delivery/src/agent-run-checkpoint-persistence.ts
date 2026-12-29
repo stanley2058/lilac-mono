@@ -223,6 +223,7 @@ export async function persistBlobBackedAgentRunCheckpoint(input: {
   readonly currentTurnUserId?: string;
   readonly anthropicThinkingRepaired?: boolean;
   readonly finishedReply?: FinishedReply;
+  readonly publishedText?: string;
   readonly retainedRequestDeliveries: readonly {
     readonly requestDeliveryId: string;
     readonly outcome: RequestDeliveryTerminalOutcome;
@@ -294,6 +295,7 @@ export async function persistBlobBackedAgentRunCheckpoint(input: {
     ...(input.questionResultIds ? { questionResultIds: input.questionResultIds } : {}),
     ...(input.anthropicThinkingRepaired ? { anthropicThinkingRepaired: true } : {}),
     ...(input.finishedReply ? { finishedReply: input.finishedReply } : {}),
+    ...(input.publishedText === undefined ? {} : { publishedText: input.publishedText }),
     ...(input.currentTurnUserId ? { currentTurnUserId: input.currentTurnUserId } : {}),
     retainedRequestDeliveries: input.retainedRequestDeliveries,
   });

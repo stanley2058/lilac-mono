@@ -160,6 +160,18 @@ the reply, such as a queued message or a job that has ended. Checkpoints without
 An older build rejects a checkpoint that has it and restarts the run from its accepted message. Before a
 rollback, let active runs finish.
 
+### Published text
+
+A stored run checkpoint can now have `publishedText`, the reply text of the run at that point.
+A restarted Core sets the reply back to that text before it continues. Checkpoints without the field
+resume as before. An older build rejects a checkpoint that has it and restarts the run from its accepted
+message. Before a rollback, let active runs finish.
+
+### Discord delivery IDs
+
+The delivery ID of a Discord message now comes from the message, and was random before. An event that Core
+handled but did not acknowledge before an upgrade or a rollback can start a second request for its message.
+
 ### Text that looks like a data URL
 
 Core now accepts a `cmd.request` message in which a text starts with `data:` and has a comma. It refuses

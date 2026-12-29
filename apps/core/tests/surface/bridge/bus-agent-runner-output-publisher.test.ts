@@ -144,12 +144,13 @@ describe("request-local agent output publisher", () => {
     await publisher.drain();
 
     expect(raw.messages.map((message) => message.data)).toEqual([
-      { delta: "commentary continues", phase: "commentary" },
-      { delta: " ", phase: "final_answer" },
+      { delta: "commentary continues", phase: "commentary", seq: 1 },
+      { delta: " ", phase: "final_answer", seq: 2 },
       {
         delta: "\n\nfinal answer",
         phase: "final_answer",
         phaseBoundaryPrefixChars: 2,
+        seq: 3,
       },
     ]);
   });
@@ -164,7 +165,7 @@ describe("request-local agent output publisher", () => {
     expect(raw.messages.map((message) => ({ type: message.type, data: message.data }))).toEqual([
       {
         type: lilacEventTypes.EvtAgentOutputDeltaText,
-        data: { delta: "transient commentary", phase: "commentary" },
+        data: { delta: "transient commentary", phase: "commentary", seq: 1 },
       },
       { type: lilacEventTypes.EvtAgentOutputTextReset, data: { text: "" } },
     ]);
@@ -189,7 +190,7 @@ describe("request-local agent output publisher", () => {
         type: lilacEventTypes.EvtAgentOutputDeltaReasoning,
         data: { delta: "first second", seq: 2 },
       },
-      { type: lilacEventTypes.EvtAgentOutputDeltaText, data: { delta: "answer" } },
+      { type: lilacEventTypes.EvtAgentOutputDeltaText, data: { delta: "answer", seq: 1 } },
       {
         type: lilacEventTypes.EvtAgentOutputResponseText,
         data: { finalText: "answer" },
@@ -252,7 +253,7 @@ describe("request-local agent output publisher", () => {
       lilacEventTypes.EvtAgentOutputDeltaText,
       lilacEventTypes.EvtAgentOutputToolCall,
     ]);
-    expect(raw.messages[0]?.data).toEqual({ delta: text });
+    expect(raw.messages[0]?.data).toEqual({ delta: text, seq: 1 });
   });
 
   it("continues ordered publication after a best-effort failure", async () => {

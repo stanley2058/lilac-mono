@@ -434,14 +434,15 @@ describe("mergeContinuationText", () => {
     expect(mergeContinuationText("hello wor", "world")).toBe("hello world");
     expect(mergeContinuationText("abab", "ababc")).toBe("ababc");
     expect(mergeContinuationText("aaab", "abaa")).toBe("aaabaa");
-    expect(mergeContinuationText("first", "second")).toBe("firstsecond");
+    expect(mergeContinuationText("first", "second")).toBe("first\n\nsecond");
+    expect(mergeContinuationText("first\n", "second")).toBe("first\n\nsecond");
     expect(mergeContinuationText("", "next")).toBe("next");
     expect(mergeContinuationText("kept", "")).toBe("kept");
   });
 
   it("merges long repeated continuations at the longest overlap", () => {
     const replayed = "a".repeat(200_000);
-    expect(mergeContinuationText(`${replayed}b`, replayed)).toBe(`${replayed}b${replayed}`);
+    expect(mergeContinuationText(`${replayed}b`, replayed)).toBe(`${replayed}b\n\n${replayed}`);
     expect(mergeContinuationText(replayed, `${replayed.slice(1)}c`)).toBe(`${replayed}c`);
   });
 });

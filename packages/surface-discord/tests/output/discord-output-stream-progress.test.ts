@@ -435,6 +435,25 @@ describe.concurrent("Discord initial output", () => {
     expect((await recovered.finish()).unwrap().last).toEqual(originalResult.last);
   });
 
+  it("marks a recovered inline message as cancelled when nothing new came", async () => {
+    const { client, operations } = createFakeDiscordClient();
+    const original = createTestOutput(client, { outputMode: "inline" });
+    await original.push({ type: "text.delta", delta: "before crash" });
+    const { last } = (await original.finish()).unwrap();
+    const recovered = createTestOutput(client, {
+      outputMode: "inline",
+      opts: { requestId: "discord:chan:request", resumeAt: last },
+    });
+
+    await recovered.push({ type: "text.set", text: "" });
+    await recovered.abort("cancel");
+
+    const shown = operations.flatMap(({ kind, options }) =>
+      kind === "edit" ? embedDescriptionsFromOptions(options) : [],
+    );
+    expect(shown.at(-1)).toContain("Cancelled.");
+  });
+
   describe("a recovered output message that Discord cannot serve for a while", () => {
     async function recoverDuringOutage(input: {
       outputMode: "inline" | "preview";
@@ -682,6 +701,22 @@ describe.concurrent("Discord compact progress integration", () => {
     expect(embedFieldValuesFromOptions(finalEdit?.options)).toEqual([]);
   });
 });
+
+it.each(["finish", "cancel"] as const)(
+  "shows an inline answer that begins with an empty text, on %s",
+  async (ending) => {
+    const { client, operations } = createFakeDiscordClient();
+    const out = createTestOutput(client, { outputMode: "inline" });
+
+    await out.push({ type: "text.set", text: "" });
+    await out.push({ type: "text.delta", delta: "the answer" });
+    if (ending === "finish") (await out.finish()).unwrap();
+    else await out.abort("cancel");
+
+    const shown = operations.flatMap(({ options }) => embedDescriptionsFromOptions(options));
+    expect(shown.at(-1)).toContain("the answer");
+  },
+);
 
 describe.concurrent("preview reanchor behavior", () => {
   it("reports hidden reasoning as terminal without rendering it", async () => {

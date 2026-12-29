@@ -348,6 +348,7 @@ import {
   validateCorePrimaryLineageAtRunnerIntake,
 } from "./bus-agent-runner/lineage";
 import {
+  type AgentRunnerRetainedRequestDelivery,
   type Enqueued,
   type QueueLifecycleAttempt,
   type SessionQueue,
@@ -471,12 +472,12 @@ export async function projectTranscriptMessagesForPersistence(input: {
   return projection.messages;
 }
 
-function buildResumePrompt(partialText: string): ModelMessage {
+function buildResumePrompt(partialText = ""): ModelMessage {
   const base =
     "System notice: the server restarted during your previous turn. Continue from the last stable boundary. If a tool was interrupted, treat it as failed with error: server restarted, and proceed safely.";
   const content =
     partialText.trim().length > 0
-      ? `${base}\n\nPartial response already shown to user:\n\n${partialText}\n\nContinue from there without duplicating already visible text.`
+      ? `${base}\n\nThe user already sees what you wrote before the restart. Continue from there without duplicating already visible text.`
       : `${base}\n\nNo visible partial response was persisted.`;
 
   return {
@@ -820,7 +821,7 @@ export type BusAgentRunnerRequestDelivery = Pick<
     CoreAcceptedRequestWork,
     CoreRequestOutputMetadata
   >,
-  "handleDelivery" | "replaceAcceptedWork" | "terminalize"
+  "handleDelivery" | "loadAccepted" | "replaceAcceptedWork" | "terminalize"
 >;
 
 const AGENT_TIMEOUT_ABORT_GRACE_MS = 5_000;
@@ -2843,6 +2844,71 @@ export async function startBusAgentRunner(params: {
     state.queue.unshift(...controls);
   }
 
+  /** Only the lost checkpoint held the input of these controls, so the run has to take them again. */
+  async function requeueControlsOfLostCheckpoint(
+    owner: Enqueued,
+    state: SessionQueue,
+    retainedByCheckpoint: readonly AgentRunnerRetainedRequestDelivery[],
+  ): Promise<void> {
+    const kept = [...(owner.retainedRequestDeliveries ?? [])];
+    const keptIds = new Set(kept.map(({ requestDeliveryId }) => requestDeliveryId));
+    const requeuedIds = new Set<string>();
+    for (const retained of retainedByCheckpoint) {
+      if (keptIds.has(retained.requestDeliveryId)) continue;
+      if (retained.outcome.kind !== "completed") {
+        kept.push(retained);
+        continue;
+      }
+      const requeued = await requeueAcceptedControl(retained.requestDeliveryId);
+      requeued.match({
+        ok: () => {
+          requeuedIds.add(retained.requestDeliveryId);
+        },
+        err: (error) => {
+          logger.error(
+            "could not requeue a control of a lost checkpoint",
+            formatBridgeTaggedErrorForLog(error, {
+              requestId: owner.requestId,
+              sessionId: owner.sessionId,
+              requestDeliveryId: retained.requestDeliveryId,
+            }),
+          );
+        },
+      });
+    }
+    owner.retainedRequestDeliveries = kept;
+    const requeued = state.queue.filter(
+      ({ requestDeliveryId }) => requestDeliveryId && requeuedIds.has(requestDeliveryId),
+    );
+    removeQueuedEntriesByReference(state.queue, requeued);
+    state.queue.unshift(...requeued);
+  }
+
+  async function requeueAcceptedControl(
+    requestDeliveryId: string,
+  ): Promise<ResultType<void, Error>> {
+    const loaded = params.requestDelivery?.loadAccepted(requestDeliveryId);
+    if (!loaded) return Result.ok(undefined);
+    if (loaded.isErr()) return Result.err(loaded.error);
+    const record = loaded.value;
+    if (!record) return Result.ok(undefined);
+    const materialized = await materializeStoredMessagesV1({
+      messages: record.work.data.messages,
+      blobStore: params.blobStore,
+      identityProjection: storedMessageIdentity,
+    });
+    if (materialized.isErr()) {
+      return endFailedIntake(
+        acceptedRequestMessage(record),
+        new BusAgentRunnerIntakeFailed({
+          cause: materialized.error,
+          message: "Accepted control messages could not be loaded",
+        }),
+      );
+    }
+    return resumeAcceptedDelivery(record);
+  }
+
   async function followUpMissedSteer(entry: Enqueued): Promise<"started" | "skipped" | "failed"> {
     const store = params.durableWorkflowStore;
     const dispatcher = params.workflowSubagentDispatcher;
@@ -3025,6 +3091,7 @@ export async function startBusAgentRunner(params: {
     const admittedDiscordMessageIds = new Set<string>();
 
     if (next.recovery && next.storedRecoveryCheckpoint) {
+      const retainedByCheckpoint = next.retainedRequestDeliveries ?? [];
       const materialized = await materializeMcpImageCheckpoint({
         imageRegistry: mcpImages,
         mcpImages: next.recoveryMcpImages,
@@ -3050,6 +3117,7 @@ export async function startBusAgentRunner(params: {
         } else {
           fallBackRunCheckpointToAcceptedWork({ entry: next, error: materialized.error });
         }
+        await requeueControlsOfLostCheckpoint(next, state, retainedByCheckpoint);
       } else {
         next.recovery.checkpointMessages = materialized.value;
       }
@@ -3262,7 +3330,7 @@ export async function startBusAgentRunner(params: {
       prompt: userInputText(next.messages),
     });
     let nativeStep = 0;
-    let nativeHasText = recoveredReply !== undefined;
+    let nativeHasText = Boolean(recoveredReply || next.recovery?.partialText);
     const nativeStepId = (): string => `${next.requestId}:step:${nativeStep}`;
     const outputPublisher = createAgentOutputPublisher({
       bus,
@@ -3324,6 +3392,8 @@ export async function startBusAgentRunner(params: {
       });
     };
     let auxiliaryOutputTail = Promise.resolve();
+    /** Set when the bus did not take the terminal lifecycle. The final text does not wait for it. */
+    let republishTerminalLifecycle: (() => Promise<void>) | null = null;
     const publishCurrentLifecycle = async (input: {
       state: RequestLifecycleState;
       detail?: string;
@@ -3358,7 +3428,23 @@ export async function startBusAgentRunner(params: {
           );
         }
       }
-      await publishLifecycle({ bus, headers, ...input });
+      const publish = () => publishLifecycle({ bus, headers, ...input });
+      if (input.state !== "resolved" && input.state !== "failed" && input.state !== "cancelled")
+        return publish();
+      const published = await captureBusAgentRunnerOperation(
+        "terminal lifecycle publication",
+        publish,
+      );
+      const publishError = published.match({ ok: () => null, err: (error) => error });
+      if (!publishError) return;
+      republishTerminalLifecycle = publish;
+      logger.error(
+        "failed to publish the end of a request before its final text",
+        formatBridgeTaggedErrorForLog(publishError, {
+          requestId: headers.request_id,
+          sessionId: headers.session_id,
+        }),
+      );
     };
     const reportAgentActivityError = (cause: unknown): void => {
       const error = projectBusAgentRunnerError(cause, "Agent activity publish failed");
@@ -3712,6 +3798,7 @@ export async function startBusAgentRunner(params: {
     let terminalMarkerOperation: Promise<void> | null = null;
     let terminalSurfaceWriteAttempted = false;
     let terminalSurfaceWriteInitiated = false;
+    let finishedAnswerUnsent = false;
     let nativeTerminalPublished = nativeOutput === undefined;
     const publishNativeTerminal = async (kind: typeof requestTerminalKind): Promise<boolean> => {
       if (!nativeOutput || nativeTerminalPublished) return true;
@@ -3777,6 +3864,23 @@ export async function startBusAgentRunner(params: {
       requestTerminalKind = terminalKind;
       markActiveRunTerminal();
       await terminalMarkerOperation;
+      if (!republishTerminalLifecycle) return;
+      const republished = await captureBusAgentRunnerOperation(
+        "terminal lifecycle republication",
+        republishTerminalLifecycle,
+      );
+      republished.match({
+        ok: () => undefined,
+        err: (error) => {
+          logger.error(
+            "failed to publish the end of a request",
+            formatBridgeTaggedErrorForLog(error, {
+              requestId: headers.request_id,
+              sessionId: headers.session_id,
+            }),
+          );
+        },
+      });
     };
     const outcome = await (async () => {
       const runResult = await captureBusAgentRunnerOperation(
@@ -3944,6 +4048,17 @@ export async function startBusAgentRunner(params: {
             { headers },
           );
           unwrapOrSignalHostFailure(replyPublished);
+          const recoveredPhase = next.recovery?.partialText
+            ? next.recovery.checkpointMessages.flatMap(assistantTextParts).at(-1)?.phase
+            : undefined;
+          // The output still has what the ended process published after its last checkpoint, and this run
+          // writes that part again. A checkpoint of an older version does not tell how much it covers.
+          if (next.resumed && (!next.recovery || next.recovery.partialText !== undefined)) {
+            await outputPublisher.publishTextReset({
+              text: next.recovery?.partialText ?? "",
+              ...(recoveredPhase === undefined ? {} : { phase: recoveredPhase }),
+            });
+          }
 
           if (parsedCustomCommand) {
             if (runProfile === "primary" && next.requestClient === "discord") {
@@ -5500,7 +5615,7 @@ export async function startBusAgentRunner(params: {
 
           state.agent = agent;
 
-          let finalText = recoveredReply?.text ?? "";
+          let finalText = recoveredReply?.text ?? next.recovery?.partialText ?? "";
           let stableFinalText = finalText;
           let stablePartialText = state.activeRun?.partialText ?? "";
           let attemptStartPhase: ReturnType<typeof openAIMessagePhase>;
@@ -5528,7 +5643,7 @@ export async function startBusAgentRunner(params: {
             ? finalAnswerOf(next.recovery?.checkpointMessages.at(-1))
             : undefined;
           let currentTextPhase: ReturnType<typeof openAIMessagePhase>;
-          let retainedTextPhase: ReturnType<typeof openAIMessagePhase>;
+          let retainedTextPhase: ReturnType<typeof openAIMessagePhase> = recoveredPhase;
           const publishSkipPreviewReset = () => {
             if (next.requestClient !== "discord") return;
             return outputPublisher.publishTextReset({
@@ -5815,7 +5930,7 @@ export async function startBusAgentRunner(params: {
                   text:
                     state.activeRun?.requestId === next.requestId
                       ? state.activeRun.partialText
-                      : `${next.recovery?.partialText ?? ""}${finalText}`,
+                      : finalText,
                   ...(retainedTextPhase === undefined ? {} : { phase: retainedTextPhase }),
                 });
                 pendingSilentTurnStartIndex =
@@ -7030,21 +7145,33 @@ export async function startBusAgentRunner(params: {
               : undefined,
           });
 
-          await publishTerminalResponseText(
-            {
-              finalText,
-              delivery,
-              statsForNerdsLine,
-              usage: runStats.totalUsage
-                ? {
-                    inputTokens: runStats.totalUsage.inputTokens ?? 0,
-                    outputTokens: runStats.totalUsage.outputTokens ?? 0,
-                    totalTokens: runStats.totalUsage.totalTokens ?? 0,
-                  }
-                : undefined,
-            },
-            isCancelled ? "cancelled" : "completed",
+          const publishAnswer = () =>
+            publishTerminalResponseText(
+              {
+                finalText,
+                delivery,
+                statsForNerdsLine,
+                usage: runStats.totalUsage
+                  ? {
+                      inputTokens: runStats.totalUsage.inputTokens ?? 0,
+                      outputTokens: runStats.totalUsage.outputTokens ?? 0,
+                      totalTokens: runStats.totalUsage.totalTokens ?? 0,
+                    }
+                  : undefined,
+              },
+              isCancelled ? "cancelled" : "completed",
+            );
+          const answered = await captureBusAgentRunnerOperation(
+            "final answer publication",
+            publishAnswer,
           );
+          if (answered.isErr()) {
+            if (!answered.error.outputTransportFailed)
+              return signalBusAgentRunnerHostFailure(answered.error);
+            finishedAnswerUnsent = true;
+            await publishAnswer();
+            finishedAnswerUnsent = false;
+          }
           emitTelemetryAgentRun({
             status: isCancelled ? "cancelled" : "resolved",
             durationMs: Date.now() - runStartedAt,
@@ -7176,6 +7303,20 @@ export async function startBusAgentRunner(params: {
             sessionId: headers.session_id,
             durationMs: Date.now() - runStartedAt,
           });
+          return { status: "return", value: undefined } as const;
+        }
+
+        const storedAnswerUnsent =
+          recoveredReply !== undefined && failure.failureKind === "event-bus-unavailable";
+        if (finishedAnswerUnsent || storedAnswerUnsent) {
+          if (!terminalSurfaceWriteAttempted) shouldTerminalizeRequest = false;
+          logger.error(
+            "finished answer waits for the next start",
+            formatBridgeTaggedErrorForLog(failure, {
+              requestId: headers.request_id,
+              sessionId: headers.session_id,
+            }),
+          );
           return { status: "return", value: undefined } as const;
         }
 
@@ -8290,6 +8431,20 @@ export async function startBusAgentRunner(params: {
     return Result.ok(undefined);
   }
 
+  function acceptedRequestMessage(
+    record: AcceptedRequestDelivery<CoreAcceptedRequestWork>,
+  ): CmdRequestMessage {
+    return {
+      id: record.publication?.streamId ?? `accepted:${record.requestDeliveryId}`,
+      topic: "cmd.request",
+      type: lilacEventTypes.CmdRequestMessage,
+      ts: record.acceptedAt,
+      key: record.work.requestId,
+      headers: record.work.headers,
+      data: record.work.data,
+    };
+  }
+
   function restoreAcceptedRequestIdentity(
     record: AcceptedRequestDelivery<CoreAcceptedRequestWork>,
   ):
@@ -8299,16 +8454,8 @@ export async function startBusAgentRunner(params: {
       }
     | undefined {
     const work = record.work;
-    const eventId = record.publication?.streamId ?? `accepted:${record.requestDeliveryId}`;
-    const message: CmdRequestMessage = {
-      id: eventId,
-      topic: "cmd.request",
-      type: lilacEventTypes.CmdRequestMessage,
-      ts: record.acceptedAt,
-      key: work.requestId,
-      headers: work.headers,
-      data: work.data,
-    };
+    const message = acceptedRequestMessage(record);
+    const eventId = message.id;
     const projected = (params.projectAuthenticatedRequest ?? projectAuthenticatedRequest)(message);
     const projectionError = projected.match<AuthenticatedRequestProjectionInvalid | undefined>({
       ok: () => undefined,
@@ -8451,6 +8598,7 @@ export async function startBusAgentRunner(params: {
       sessionId: work.sessionId,
       requestClient: work.requestClient,
       queue: work.data.queue,
+      resumed: true,
       runPolicy: work.data.runPolicy ?? "normal",
       messages: [],
       storedMessages: [...work.data.messages],
@@ -8481,7 +8629,7 @@ export async function startBusAgentRunner(params: {
         ? {
             recovery: {
               checkpointMessages: [],
-              partialText: "",
+              partialText: recoveryHead.checkpoint.publishedText,
               nativeOutputFrontier: recoveryHead.checkpoint.nativeOutput,
               anthropicThinkingRepaired: recoveryHead.checkpoint.anthropicThinkingRepaired,
               finishedReply: recoveryHead.checkpoint.finishedReply,
