@@ -433,7 +433,7 @@ test("catalog lists text models and marks families from an earlier generation as
   });
   const config = parseCoreConfigV3ToUniversal({
     configVersion: 3,
-    models: { catalog: { providers: { codex: "enabled" } } },
+    models: { catalog: { providers: { codex: "enabled", openrouter: "disabled" } } },
   });
   const models = projectModelCatalog(
     config,

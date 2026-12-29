@@ -4,6 +4,7 @@ import manifest from "../package.json";
 import {
   buildGates,
   discoverWorkspaces,
+  gateEnvironment,
   gateSettings,
   parseOptions,
   runWithinBudget,
@@ -105,6 +106,21 @@ describe("check gates", () => {
     breaks.reject(new Error("could not start"));
     await expect(done).rejects.toThrow("could not start");
     expect(started).toEqual(["passes", "breaks", "next"]);
+  });
+
+  test("gates do not see provider keys from the host", () => {
+    const host = {
+      PATH: "/bin",
+      REDIS_URL: "redis://host",
+      LILAC_STRESS_TIER: "full",
+      OPENROUTER_API_KEY: "key",
+    };
+    expect(gateEnvironment({ env: { RAYON_NUM_THREADS: "4" } }, host)).toEqual({
+      PATH: "/bin",
+      REDIS_URL: "redis://host",
+      LILAC_STRESS_TIER: "full",
+      RAYON_NUM_THREADS: "4",
+    });
   });
 
   test("worker counts fit the machine", () => {
