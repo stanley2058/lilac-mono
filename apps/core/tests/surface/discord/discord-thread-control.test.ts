@@ -493,6 +493,51 @@ describe("Discord thread control", () => {
     expect(activity.items[1]?.text).toContain("README.md");
   });
 
+  it("reads a message once that joined the request it replied to", async () => {
+    const transcriptStore = (joined: string) =>
+      ({
+        getTranscriptBySurfaceMessage: (ref: { messageId: string }) =>
+          Result.ok(
+            ref.messageId === "2"
+              ? {
+                  requestId: "discord:111:1",
+                  requestClient: "discord",
+                  sessionId: CHANNEL_ID,
+                  updatedTs: 40,
+                  messages: [
+                    { role: "assistant", content: "Working." },
+                    { role: "user", content: joined },
+                    { role: "assistant", content: "Done." },
+                  ],
+                }
+              : null,
+          ),
+      }) as unknown as TranscriptStore;
+    const readWith = async (joined: string) => {
+      const { port } = control(
+        [
+          message("1", { userId: "user-1", text: "list files", ts: 10 }),
+          message("2", { userId: "bot", text: "Done.", ts: 20 }),
+          message("3", { userId: "user-1", text: "hidden ones too", ts: 30 }),
+        ],
+        { transcriptStore: transcriptStore(joined), replyChains: { "3": ["1", "2", "3"] } },
+      );
+      const read = await port.read(CALLER, `discord:${CHANNEL_ID}:3`, {
+        ...READ,
+        limit: 10,
+        maxCharsPerItem: 4000,
+      });
+      return read.unwrap().items.map(({ text }) => text);
+    };
+
+    const separate = await readWith("something else");
+    const input = separate.find((text) => text.endsWith("hidden ones too"))!;
+    expect(input).toContain('"message_id":"3"');
+    const joined = await readWith(input);
+    expect(joined.filter((text) => text === input)).toHaveLength(1);
+    expect(joined.at(-1)).toBe("Done.");
+  });
+
   it("rejects queue mode and callers without a native source", async () => {
     const { relay, sent } = fakeRelay();
     const { port } = control([], { relay });

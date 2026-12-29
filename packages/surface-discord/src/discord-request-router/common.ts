@@ -14,8 +14,10 @@ import {
   formatQueuedRequestId,
 } from "@stanley2058/lilac-surface-contracts/request-ids";
 import {
+  parseLeadingContinueDirective,
   sanitizeUserToken,
   stripLeadingBotMentionPrefix,
+  stripLeadingContinueDirective,
 } from "@stanley2058/lilac-discord-store/directives";
 
 export type SessionMode = "mention" | "active";
@@ -142,6 +144,49 @@ export function stripLeadingInterruptDirective(input: {
     .replace(LEADING_INTERRUPT_COMMAND_RE, "")
     .replace(/^\s+/u, "");
   return `${strippedMention.mentionPrefix}${remainder}`;
+}
+
+export function combineTextTransforms(
+  ...transforms: Array<((text: string) => string) | undefined>
+): ((text: string) => string) | undefined {
+  const activeTransforms = transforms.filter(
+    (transform): transform is (text: string) => string => typeof transform === "function",
+  );
+  if (activeTransforms.length === 0) return undefined;
+  return (text: string) => activeTransforms.reduce((acc, transform) => transform(acc), text);
+}
+
+export function stripCurrentContinueDirective(input: {
+  text: string;
+  botNames: readonly string[];
+  continueCount?: number;
+}): ((text: string) => string) | undefined {
+  if (input.continueCount === undefined) return undefined;
+  return (text: string) =>
+    stripLeadingContinueDirective({
+      text,
+      botNames: input.botNames,
+    });
+}
+
+/** Undefined when the text has no directive that routing applies. */
+export function stripRoutingDirectives(
+  text: string,
+  botNames: readonly string[],
+): ((text: string) => string) | undefined {
+  return combineTextTransforms(
+    parseLeadingModelOverride({ text, botNames })
+      ? (value) => stripLeadingModelOverrideDirective({ text: value, botNames })
+      : undefined,
+    stripCurrentContinueDirective({
+      text,
+      botNames,
+      continueCount: parseLeadingContinueDirective({ text, botNames }),
+    }),
+    parseSteerDirectiveMode({ text, botNames }) === "interrupt"
+      ? (value) => stripLeadingInterruptDirective({ text: value, botNames })
+      : undefined,
+  );
 }
 
 export function shouldRunDirectReplyMentionGate(input: {

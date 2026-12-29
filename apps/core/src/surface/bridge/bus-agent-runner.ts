@@ -1,3 +1,4 @@
+import { discordInputKeys } from "@stanley2058/lilac-surface-discord/discord-input";
 import { recoverAnthropicThinking } from "../../agent/anthropic-thinking-recovery";
 import { createModelMediaFilter } from "../../agent/model-media-filter";
 import { findCatalogModel } from "@stanley2058/lilac-utils";
@@ -3161,7 +3162,7 @@ export async function startBusAgentRunner(params: {
       );
       const checkpointOrigin = latestDiscordInput(next.recovery.checkpointMessages);
       if (checkpointOrigin) admittedDiscordMessageIds.add(checkpointOrigin);
-      for (const entry of mergedControls.reapplied) {
+      for (const entry of [...mergedControls.reapplied, ...mergedControls.repeated]) {
         const ref = entry.currentTurnMessageRef;
         if (ref?.platform === "discord" && ref.channelId === sessionId)
           admittedDiscordMessageIds.add(ref.messageId);
@@ -3669,6 +3670,10 @@ export async function startBusAgentRunner(params: {
         next.retainedRequestDeliveries?.map(({ requestDeliveryId }) => requestDeliveryId),
       ),
       retainedRequestDeliveryByInputId: new Map(),
+      heldDiscordInput: discordInputKeys([
+        ...(next.storedRecoveryCheckpoint ?? []),
+        ...next.storedMessages,
+      ]),
       queuedControlEntries: new Map(),
       unreadRecoveredControls,
       transferredControls: [],
@@ -6444,6 +6449,8 @@ export async function startBusAgentRunner(params: {
             // Merge messages queued for the same request id before the run started, so they don't
             // become separate runs.
             const coalesced = mergeQueuedForSameRequest(next, state.queue, reservedQueueEntries);
+            for (const key of discordInputKeys(coalesced.storedMessages))
+              state.activeRun?.heldDiscordInput.add(key);
             const mergedInitial = await materializeForBinding(
               coalesced.storedMessages,
               activeBinding,

@@ -2,8 +2,12 @@ import { type ModelMessage, type ToolSet, type UserContent } from "ai";
 import { Result } from "better-result";
 import { type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { AiSdkPiAgent, type AgentInputQueueId } from "@stanley2058/lilac-agent";
+import {
+  discordInputKeys,
+  withoutDiscordInput,
+} from "@stanley2058/lilac-surface-discord/discord-input";
 import { parseRequestControlFromRaw } from "./raw";
-import { type Enqueued, type SessionQueue } from "./session-queue";
+import { holdsAllInput, type Enqueued, type SessionQueue } from "./session-queue";
 
 /** Checked again after each await before the agent is used. */
 export type RunningAgentControlTarget = {
@@ -22,7 +26,7 @@ export async function applyToRunningAgent(
   entry: Enqueued,
   cancelledByRequestId: Set<string>,
   activeRun: SessionQueue["activeRun"],
-  retainAppliedControl: (
+  retainControl: (
     checkpoint:
       | { readonly kind: "canonical" }
       | { readonly kind: "queued"; readonly inputId: AgentInputQueueId }
@@ -35,21 +39,31 @@ export async function applyToRunningAgent(
   const liveParent = activeRun?.liveParent;
   const notifyWaiters = activeRun?.notifyWaiters;
   const cancel = parseRequestControlFromRaw(entry.raw).cancel;
+  const heldInput = activeRun?.heldDiscordInput ?? new Set<string>();
+  const storedMessages = cancel
+    ? entry.storedMessages
+    : withoutDiscordInput(entry.storedMessages, heldInput);
   const providerMessages =
     !cancel && activeRun?.materializeStoredMessages
-      ? await activeRun.materializeStoredMessages(entry.storedMessages)
+      ? await activeRun.materializeStoredMessages(storedMessages)
       : entry.messages;
   // An idle agent whose run already finalized would start a model run nobody owns.
   if (!target.isCurrent()) return "target-ended";
+  if (holdsAllInput(entry.storedMessages, storedMessages)) {
+    retainControl({ kind: "canonical" });
+    return "applied";
+  }
   // A finalizing run can still be cancelled, but input would start a model call it never reads.
   if (!cancel && !target.acceptsInput()) return "target-ended";
   const merged = mergeToSingleUserMessage(providerMessages);
   if (!cancel) {
-    activeRun?.rememberStoredMessages(
-      [merged],
-      [mergeToSingleStoredUserMessage(entry.storedMessages)],
-    );
+    activeRun?.rememberStoredMessages([merged], [mergeToSingleStoredUserMessage(storedMessages)]);
   }
+  const retainAppliedControl: typeof retainControl = (checkpoint) => {
+    retainControl(checkpoint);
+    if (cancel) return;
+    for (const key of discordInputKeys(storedMessages)) heldInput.add(key);
+  };
   const queueWhileIdle = (mode: "followUp" | "steer") => {
     const inputId = mode === "steer" ? agent.steer(merged) : agent.followUp(merged);
     retainAppliedControl({ kind: "queued", inputId });

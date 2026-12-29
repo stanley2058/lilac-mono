@@ -1,3 +1,10 @@
+import { SnowflakeUtil } from "discord.js";
+
+/** The time at which Discord got the message, which its ID holds. */
+export function discordMessageTs(messageId: string): number | undefined {
+  return /^\d{17,20}$/u.test(messageId) ? SnowflakeUtil.timestampFrom(messageId) : undefined;
+}
+
 export function compareSnowflakes(a: string, b: string): number {
   if (!/^\d+$/u.test(a) || !/^\d+$/u.test(b)) return a.localeCompare(b);
   const left = BigInt(a);

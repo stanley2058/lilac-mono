@@ -1,0 +1,144 @@
+import { isGeneratedMessage } from "@stanley2058/lilac-agent";
+import type { BusMessageV2, StoredMessageV1 } from "@stanley2058/lilac-event-bus";
+import {
+  parseSurfaceMetadataLine,
+  SURFACE_METADATA_OPEN_TAG,
+} from "@stanley2058/lilac-surface-contracts/surface-metadata";
+
+import { stripRoutingDirectives } from "./discord-request-router/common";
+
+type UserMessage = Extract<StoredMessageV1, { readonly role: "user" }>;
+type UserPart = Exclude<UserMessage["content"], string>[number];
+type InputSection = { readonly messageId: string | undefined; readonly parts: UserPart[] };
+
+const SECTION_SEPARATOR = "\n\n";
+
+function discordMessageIdOf(text: string): string | undefined {
+  const meta = parseSurfaceMetadataLine(text)?.meta;
+  return meta?.platform === "discord" && typeof meta.message_id === "string"
+    ? meta.message_id
+    : undefined;
+}
+
+/** Text of users cannot have the tag, because it is escaped there. */
+function splitSections(text: string): string[] {
+  return text
+    .split(`${SECTION_SEPARATOR}${SURFACE_METADATA_OPEN_TAG}`)
+    .map((section, index) => (index === 0 ? section : `${SURFACE_METADATA_OPEN_TAG}${section}`));
+}
+
+/** One user message can hold several Discord messages, each with its metadata line first. */
+function splitInput(message: UserMessage): InputSection[] {
+  const parts: readonly UserPart[] =
+    typeof message.content === "string"
+      ? [{ type: "text", text: message.content }]
+      : message.content;
+  const sections: InputSection[] = [];
+  for (const part of parts) {
+    if (part.type === "text" && part.text === SECTION_SEPARATOR) continue;
+    if (part.type !== "text" || discordMessageIdOf(part.text) === undefined) {
+      const current = sections.at(-1);
+      if (current) current.parts.push(part);
+      else sections.push({ messageId: undefined, parts: [part] });
+      continue;
+    }
+    for (const text of splitSections(part.text)) {
+      sections.push({ messageId: discordMessageIdOf(text), parts: [{ ...part, text }] });
+    }
+  }
+  return sections;
+}
+
+/** Routing takes directives out of the input of a request, and history shows them. */
+function asRouted(section: InputSection, botNames: readonly string[]): InputSection {
+  const [first, ...rest] = section.parts;
+  if (first?.type !== "text") return section;
+  const bodyAt = first.text.indexOf("\n") + 1;
+  const body = first.text.slice(bodyAt);
+  const strip = bodyAt > 0 ? stripRoutingDirectives(body, botNames) : undefined;
+  if (!strip) return section;
+  const text = `${first.text.slice(0, bodyAt)}${strip(body)}`;
+  return { ...section, parts: [{ ...first, text }, ...rest] };
+}
+
+const LEADING_MENTION_RE = /^\s*@([^\s,:]+)/u;
+
+/** The name of the bot is not known here, so any leading mention counts as one of the bot. */
+function mentionedName(section: InputSection): string[] {
+  const [first] = section.parts;
+  if (first?.type !== "text") return [];
+  const name = LEADING_MENTION_RE.exec(first.text.slice(first.text.indexOf("\n") + 1))?.[1];
+  return name === undefined ? [] : [name];
+}
+
+function sectionKey(section: InputSection): string | undefined {
+  if (section.messageId === undefined) return undefined;
+  return JSON.stringify(
+    section.parts.map((part) => {
+      if (part.type === "text") return part.text.trim();
+      return part.type === "resource" ? part.uri : part;
+    }),
+  );
+}
+
+/**
+ * A key covers the text and attachments too, so an edited message differs from its first version.
+ * Input from history also gets the key that it has when routing took its directives out.
+ */
+export function discordInputKeys(messages: readonly StoredMessageV1[]): Set<string> {
+  return new Set(
+    messages.flatMap((message) => {
+      if (message.role !== "user" || isGeneratedMessage(message)) return [];
+      return splitInput(message).flatMap((section) =>
+        [section, asRouted(section, mentionedName(section))].flatMap(
+          (one) => sectionKey(one) ?? [],
+        ),
+      );
+    }),
+  );
+}
+
+/** The history of a prompt can leave out messages that its reply chain has. */
+export function discordInputMessageIds(
+  messages: readonly (BusMessageV2 | StoredMessageV1)[],
+): Set<string> {
+  return new Set(
+    messages.flatMap((message) => {
+      if (message.role !== "user" || isGeneratedMessage(message)) return [];
+      const parts =
+        typeof message.content === "string"
+          ? [{ type: "text" as const, text: message.content }]
+          : message.content;
+      return parts.flatMap((part) =>
+        part.type === "text"
+          ? splitSections(part.text).flatMap((text) => discordMessageIdOf(text) ?? [])
+          : [],
+      );
+    }),
+  );
+}
+
+export function withoutDiscordInput(
+  messages: readonly StoredMessageV1[],
+  held: ReadonlySet<string>,
+  botNames: readonly string[] = [],
+): StoredMessageV1[] {
+  const isHeld = (section: InputSection): boolean => {
+    const key = sectionKey(section);
+    return key !== undefined && held.has(key);
+  };
+  return messages.flatMap((message) => {
+    if (message.role !== "user" || isGeneratedMessage(message)) return [message];
+    const sections = splitInput(message);
+    const kept = sections.filter(
+      (section) => !isHeld(section) && !isHeld(asRouted(section, botNames)),
+    );
+    if (kept.length === sections.length) return [message];
+    if (kept.length === 0) return [];
+    const content = kept.flatMap((section, index): UserPart[] =>
+      index === 0 ? section.parts : [{ type: "text", text: SECTION_SEPARATOR }, ...section.parts],
+    );
+    const texts = content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+    return [{ ...message, content: texts.length === content.length ? texts.join("") : content }];
+  });
+}

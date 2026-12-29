@@ -49,6 +49,10 @@ import type {
   NativeOutputPublication,
 } from "@stanley2058/lilac-surface-native/output";
 import { joinCorePrimaryLineages } from "./lineage";
+import {
+  discordInputKeys,
+  withoutDiscordInput,
+} from "@stanley2058/lilac-surface-discord/discord-input";
 
 export type AgentRunnerRetainedRequestDelivery = {
   readonly requestDeliveryId: string;
@@ -292,6 +296,8 @@ export type SessionQueue = {
     retainedRequestDeliveries: Map<string, RequestDeliveryTerminalOutcome>;
     checkpointedRetainedRequestDeliveryIds: Set<string>;
     retainedRequestDeliveryByInputId: Map<AgentInputQueueId, string>;
+    /** The Discord messages that the request has, whether or not compaction removed them since. */
+    heldDiscordInput: Set<string>;
     /** Rerun as the next prompt if the run never takes them. */
     queuedControlEntries: Map<AgentInputQueueId, Enqueued>;
     /** Merged into a restarted run, which has not asked the model since. */
@@ -357,6 +363,15 @@ export function takeRecoveredCancel(
   return { cancel, cancelledInput };
 }
 
+/** Whether the input had messages of users, and the request has all of them. */
+export function holdsAllInput(
+  input: readonly StoredMessageV1[],
+  missing: readonly StoredMessageV1[],
+): boolean {
+  const isUser = ({ role }: StoredMessageV1) => role === "user";
+  return input.some(isUser) && !missing.some(isUser);
+}
+
 export function mergeQueuedControlsForRecovery(
   first: Enqueued,
   queue: Enqueued[],
@@ -364,6 +379,8 @@ export function mergeQueuedControlsForRecovery(
 ): {
   readonly storedMessages: readonly StoredMessageV1[];
   readonly reapplied: readonly Enqueued[];
+  /** The recovered run has their input already. */
+  readonly repeated: readonly Enqueued[];
   readonly discarded: readonly Enqueued[];
 } {
   const retainedRequestDeliveryIds = new Set(
@@ -371,6 +388,11 @@ export function mergeQueuedControlsForRecovery(
   );
   const storedMessages: StoredMessageV1[] = [];
   const reapplied: Enqueued[] = [];
+  const repeated: Enqueued[] = [];
+  const heldInput = discordInputKeys([
+    ...(first.storedRecoveryCheckpoint ?? []),
+    ...first.storedMessages,
+  ]);
   const discarded: Enqueued[] = [];
 
   for (let index = 0; index < queue.length;) {
@@ -386,17 +408,22 @@ export function mergeQueuedControlsForRecovery(
     const alreadyRetained =
       entry.requestDeliveryId !== undefined &&
       retainedRequestDeliveryIds.has(entry.requestDeliveryId);
-    if (!alreadyRetained) {
-      storedMessages.push(...entry.storedMessages);
-      reapplied.push(entry);
-      first.currentTurnUserId = entry.currentTurnUserId;
-      first.currentTurnMessageRef = entry.currentTurnMessageRef;
-    }
     discarded.push(entry);
     queue.splice(index, 1);
+    if (alreadyRetained) continue;
+    const missing = withoutDiscordInput(entry.storedMessages, heldInput);
+    if (holdsAllInput(entry.storedMessages, missing)) {
+      repeated.push(entry);
+      continue;
+    }
+    for (const key of discordInputKeys(missing)) heldInput.add(key);
+    storedMessages.push(...missing);
+    reapplied.push(entry);
+    first.currentTurnUserId = entry.currentTurnUserId;
+    first.currentTurnMessageRef = entry.currentTurnMessageRef;
   }
 
-  return { storedMessages, reapplied, discarded };
+  return { storedMessages, reapplied, repeated, discarded };
 }
 
 export function mergeQueuedForSameRequest(
@@ -404,13 +431,13 @@ export function mergeQueuedForSameRequest(
   queue: Enqueued[],
   reservedQueueEntries: ReadonlySet<Enqueued>,
 ): {
-  readonly messages: ModelMessage[];
   readonly storedMessages: StoredMessageV1[];
   readonly discarded: readonly Enqueued[];
 } {
-  const merged: ModelMessage[] = [...first.messages];
   const storedMessages: StoredMessageV1[] = [...first.storedMessages];
   const discarded: Enqueued[] = [];
+  const joinedLineages: Enqueued["corePrimaryLineage"][] = [];
+  const heldInput = discordInputKeys(first.storedMessages);
 
   for (let i = 0; i < queue.length;) {
     const next = queue[i]!;
@@ -419,20 +446,23 @@ export function mergeQueuedForSameRequest(
       continue;
     }
 
-    merged.push(...next.messages);
-    storedMessages.push(...next.storedMessages);
-    first.currentTurnUserId = next.currentTurnUserId;
-    first.currentTurnMessageRef = next.currentTurnMessageRef;
     discarded.push(next);
     queue.splice(i, 1);
+    const missing = withoutDiscordInput(next.storedMessages, heldInput);
+    if (holdsAllInput(next.storedMessages, missing)) continue;
+    for (const key of discordInputKeys(missing)) heldInput.add(key);
+    storedMessages.push(...missing);
+    const isWhole =
+      missing.length === next.storedMessages.length &&
+      missing.every((message, index) => message === next.storedMessages[index]);
+    joinedLineages.push(isWhole ? next.corePrimaryLineage : undefined);
+    first.currentTurnUserId = next.currentTurnUserId;
+    first.currentTurnMessageRef = next.currentTurnMessageRef;
   }
 
-  if (discarded.length > 0) {
-    first.corePrimaryLineage = joinCorePrimaryLineages(
-      first.corePrimaryLineage,
-      discarded.map(({ corePrimaryLineage }) => corePrimaryLineage),
-    );
+  if (joinedLineages.length > 0) {
+    first.corePrimaryLineage = joinCorePrimaryLineages(first.corePrimaryLineage, joinedLineages);
   }
 
-  return { messages: merged, storedMessages, discarded };
+  return { storedMessages, discarded };
 }

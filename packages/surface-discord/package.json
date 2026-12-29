@@ -7,6 +7,7 @@
     "./discord-adapter": "./src/discord-adapter.ts",
     "./discord-command-projection": "./src/discord-command-projection.ts",
     "./discord-context-command": "./src/discord-context-command.ts",
+    "./discord-input": "./src/discord-input.ts",
     "./discord-question-port": "./src/discord-question-port.ts",
     "./discord-reference-enrichment": "./src/discord-reference-enrichment.ts",
     "./discord-request-router": "./src/discord-request-router.ts",

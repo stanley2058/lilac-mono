@@ -7,6 +7,7 @@ import {
 } from "../src/request-composition";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { Result } from "better-result";
+import { SnowflakeUtil } from "discord.js";
 import type { SurfaceOperationResult } from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   SurfaceOperationUnsupported,
@@ -2095,5 +2096,153 @@ describe("request-composition session divider", () => {
     const out = await compose();
 
     expect(out.chainMessageIds).toEqual(["root", "m1", "m2", "m3"]);
+  });
+});
+
+describe("request-composition of answers and the messages that joined them", () => {
+  const START = Date.UTC(2026, 0, 1);
+  const idAt = (seconds: number) =>
+    SnowflakeUtil.generate({ timestamp: START + seconds * 1000, increment: 0n }).toString();
+  const messageAt = (seconds: number, text: string, overrides = {}) =>
+    postedMessage(idAt(seconds), text, START + seconds * 1000, { ...user1, ...overrides });
+
+  class ChannelAdapter extends HistoryAdapter {
+    override async getReplyContext(
+      msgRef: MsgRef,
+      opts?: LimitOpts,
+    ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
+      return Result.ok(messagesAround(this.messages, msgRef, opts?.limit ?? 20));
+    }
+
+    override async listMsg(
+      _sessionRef: SessionRef,
+      opts?: LimitOpts,
+    ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
+      const before = opts?.beforeMessageId;
+      return Result.ok(
+        this.messages.filter(({ ref }) => !before || BigInt(ref.messageId) < BigInt(before)),
+      );
+    }
+  }
+
+  function answerOf(
+    requestId: string,
+    endedAt: number,
+    messages: StoredMessageV1[],
+  ): TranscriptSnapshot {
+    return {
+      requestId,
+      sessionId: "c",
+      requestClient: "discord",
+      createdTs: START,
+      updatedTs: START + endedAt * 1000,
+      messages,
+    };
+  }
+
+  const said = (content: string): StoredMessageV1 => ({ role: "assistant", content });
+
+  // The first answer takes a minute, and the user replies to it meanwhile.
+  const question = messageAt(1, "QUESTION");
+  const slowAnswer = messageAt(2, "SLOW", { ...bot, ...replyTo(question.ref.messageId) });
+  const early = messageAt(30, "EARLY", replyTo(slowAnswer.ref.messageId));
+  const later = messageAt(40, "<@bot> LATER", replyTo(slowAnswer.ref.messageId));
+  const conversation = [question, slowAnswer, early, later];
+  const unrelated = messageAt(50, "UNRELATED");
+  const slowTranscript = answerOf("slow", 60, [said("SLOW")]);
+
+  it.each([
+    ["linked to its request", undefined],
+    ["stored with the time at which its request ended", START + 60_000],
+  ])("puts an answer where the chat has it when it is %s", async (_, storedTs) => {
+    const read: string[] = [];
+    const adapter = new ChannelAdapter(conversation);
+    spyOn(adapter, "planMergeBlockEndingAt").mockResolvedValue(
+      Result.ok([slowAnswer.ref, early.ref, later.ref]),
+    );
+    const readMsg = adapter.readMsg.bind(adapter);
+    spyOn(adapter, "readMsg").mockImplementation((ref) => {
+      read.push(ref.messageId);
+      return readMsg(ref);
+    });
+    const transcriptStore = {
+      ...transcriptStoreFor(({ messageId }) =>
+        messageId === slowAnswer.ref.messageId ? slowTranscript : null,
+      ),
+      admitCoreSurfaceProjection: (input: AdmitCoreSurfaceProjection) =>
+        Result.ok({ ...input, createdAt: 0 }),
+      getCoreSurfaceProjection: (
+        input: Parameters<NonNullable<TranscriptStore["getCoreSurfaceProjection"]>>[0],
+      ) =>
+        Result.ok(
+          storedTs !== undefined && input.messageId === slowAnswer.ref.messageId
+            ? {
+                ...input,
+                canonicalMessages: [said("SLOW")],
+                sourceFacts: { authorId: "bot", authorName: "lilac", messageTs: storedTs },
+                ownedBlobs: [],
+                createdAt: 0,
+              }
+            : null,
+        ),
+    } satisfies TranscriptStore;
+
+    const out = await composeRequestMessages(adapter, {
+      ...discordBot,
+      transcriptStore,
+      trigger: { type: "mention", msgRef: later.ref },
+    });
+
+    expect(out.messages.at(-1)?.role).toBe("user");
+    const ids = out.chainMessageIds;
+    expect(ids.indexOf(slowAnswer.ref.messageId)).toBeLessThan(ids.indexOf(early.ref.messageId));
+    expect(ids.at(-1)).toBe(later.ref.messageId);
+    expect(read).not.toContain(slowAnswer.ref.messageId);
+  });
+
+  async function composeAfterJoining(
+    transcriptOf: (joined: StoredMessageV1) => Partial<TranscriptSnapshot>,
+    channel: readonly SurfaceMessage[] = [question, slowAnswer, early, unrelated],
+  ) {
+    const joined = { role: "user" as const, content: await composeUserText(early) };
+    const out = await composeChannel(new ChannelAdapter(channel), {
+      limit: 8,
+      transcriptStore: transcriptStoreFor(({ messageId }) =>
+        messageId === slowAnswer.ref.messageId
+          ? { ...slowTranscript, ...transcriptOf(joined) }
+          : null,
+      ),
+      triggerMsgRef: unrelated.ref,
+    });
+    return combinedText(out.messages);
+  }
+
+  const occurrences = (text: string, part: string) => text.split(part).length - 1;
+
+  it("has a message that joined an answered request once", async () => {
+    const text = await composeAfterJoining((joined) => ({
+      messages: [said("SLOW"), joined, said("ANSWER TO EARLY")],
+    }));
+    expect(occurrences(text, `"message_id":"${early.ref.messageId}"`)).toBe(1);
+    expect(text).toContain("QUESTION");
+    expect(text).toContain("UNRELATED");
+  });
+
+  it("keeps the message when the transcript no longer has it", async () => {
+    const text = await composeAfterJoining(() => ({
+      messages: [{ role: "user", content: "SUMMARY" }],
+      contextMeta: { type: "compaction", formatVersion: 1 },
+    }));
+    expect(text).toContain("SUMMARY");
+    expect(occurrences(text, "EARLY")).toBe(1);
+  });
+
+  it("keeps an edited version of a message that joined", async () => {
+    const edited = { ...early, text: "EARLY, EDITED" };
+    const text = await composeAfterJoining(
+      (joined) => ({ messages: [said("SLOW"), joined] }),
+      [question, slowAnswer, edited, unrelated],
+    );
+    expect(text).toContain("EARLY, EDITED");
   });
 });

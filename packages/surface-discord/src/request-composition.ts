@@ -1,4 +1,9 @@
-import { compareMessagePosition, compareSnowflakes } from "./discord-message-position";
+import { discordInputKeys, withoutDiscordInput } from "./discord-input";
+import {
+  compareMessagePosition,
+  compareSnowflakes,
+  discordMessageTs,
+} from "./discord-message-position";
 import { mapWithConcurrency } from "./map-with-concurrency";
 import { collectSkipReplyKeys, skipReplyKey, discordSkippedReply } from "./skip-reply";
 import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
@@ -199,7 +204,7 @@ function surfaceMessageFromStoredProjection(input: {
     userId: authorId,
     ...(typeof authorName === "string" ? { userName: authorName } : {}),
     text: storedProjectionText(input.projection),
-    ts: messageTs,
+    ts: discordMessageTs(input.messageId) ?? messageTs,
     raw: { discord: { isChat: true, attachments: [] } },
   };
 }
@@ -224,7 +229,7 @@ function surfaceMessageFromLinkedTranscript(input: {
     userId: input.botUserId,
     userName: input.botName,
     text: assistant.content,
-    ts: input.snapshot.updatedTs,
+    ts: discordMessageTs(input.messageId) ?? input.snapshot.updatedTs,
     raw: { discord: { isChat: true, attachments: [] } },
   };
 }
@@ -601,7 +606,9 @@ async function composeSelectedDiscordChain(input: {
         ...message,
         authorId: storedStringFact(projection, "authorId", message.authorId),
         authorName: storedStringFact(projection, "authorName", message.authorName),
-        ts: storedNumberFact(projection, "messageTs", message.ts),
+        ts:
+          discordMessageTs(message.messageId) ??
+          storedNumberFact(projection, "messageTs", message.ts),
       };
     });
     const hardBreaks = collectStoredBoundaryBreaks({
@@ -797,6 +804,14 @@ async function composeSelectedDiscordChain(input: {
           )
         : [],
     );
+    const joinedInput = discordInputKeys(
+      [...transcriptSnapshotByMessageId.values(), input.checkpointSelection.checkpoint].flatMap(
+        (snapshot) => snapshot?.messages ?? [],
+      ),
+    );
+    const joinedIncludedRequest = (messageId: string): boolean =>
+      !currentMessageIds.has(messageId) &&
+      withoutDiscordInput(projectedByMessageId.get(messageId) ?? [], joinedInput).length === 0;
     for (const chunk of merged) {
       const appendSurfaceSegment = (messageIds: readonly string[]): void => {
         if (messageIds.length === 0) return;
@@ -820,7 +835,7 @@ async function composeSelectedDiscordChain(input: {
       const pendingSurfaceIds: string[] = [];
       const flushSurface = () => appendSurfaceSegment(pendingSurfaceIds.splice(0));
       const appendSurfaceMessage = (messageId: string) => {
-        pendingSurfaceIds.push(messageId);
+        if (!joinedIncludedRequest(messageId)) pendingSurfaceIds.push(messageId);
         const skipped = skipsByMessageId.get(messageId);
         if (!skipped || includedSkips.has(skipReplyKey(skipped))) return;
         flushSurface();
@@ -2167,6 +2182,9 @@ export async function composeDiscordThreadSegments(
     getMessageId: (message) => message.messageId,
   });
   const segments: DiscordThreadSegment[] = [];
+  const requestAnchorIds = new Set(
+    chain.flatMap(({ authorId, messageId }) => (authorId === opts.botUserId ? [messageId] : [])),
+  );
   const checkpointAnchor = chain[selection.discardedSurfaceCount - 1]?.messageId;
   if (selection.checkpoint && checkpointAnchor) {
     segments.push({ anchorMessageId: checkpointAnchor, messages: selection.checkpointMessages });
@@ -2185,7 +2203,18 @@ export async function composeDiscordThreadSegments(
     });
     if (segment) segments.push(segment);
   }
-  return Result.ok(segments);
+  const joinedInput = discordInputKeys(
+    segments.flatMap(({ anchorMessageId, messages }) =>
+      requestAnchorIds.has(anchorMessageId) ? messages : [],
+    ),
+  );
+  return Result.ok(
+    segments.filter(
+      ({ anchorMessageId, messages }) =>
+        requestAnchorIds.has(anchorMessageId) ||
+        withoutDiscordInput(messages, joinedInput).length > 0,
+    ),
+  );
 }
 
 function threadSegmentFor(input: {

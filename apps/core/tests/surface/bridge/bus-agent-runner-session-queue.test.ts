@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { createLilacBus, type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
+import {
+  buildCoreLineageManifestV2,
+  createLilacBus,
+  type StoredMessageV1,
+} from "@stanley2058/lilac-event-bus";
 import { jsonSchema, tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Panic, Result } from "better-result";
@@ -7,6 +11,7 @@ import { type BlobStore } from "@stanley2058/lilac-blob-storage";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { mergeToSingleUserMessage } from "../../../src/surface/bridge/bus-agent-runner/controls";
 import {
+  mergeQueuedForSameRequest,
   shouldCancelRunPolicyRequest,
   shouldCancelIdleOnlyGlobalRequest,
   unconsumedControlDisposition,
@@ -21,6 +26,7 @@ import {
   type Enqueued,
 } from "../../../src/surface/bridge/bus-agent-runner/session-queue";
 import type { AgentRunRecoveryHead } from "@stanley2058/lilac-request-delivery/agent-run-journal";
+import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { ResourceNotFound } from "@stanley2058/lilac-transcript/resource/errors";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
 import {
@@ -75,6 +81,125 @@ function recordingDelivery(
     },
   } as unknown as BusAgentRunnerRequestDelivery;
 }
+
+function discordText(messageId: string, body: string) {
+  return `${formatSurfaceMetadataLine({ platform: "discord", user_id: "u", message_id: messageId })}\n${body}`;
+}
+
+describe("messages that a run has before they join it", () => {
+  it("skips them, and ends their delivery with the run", async () => {
+    const sessionId = "held-input";
+    const requestId = "github:held-input:request";
+    const context = discordText("1", "context");
+    const inputs = [
+      { queue: "prompt", text: `${context}\n\n${discordText("2", "question")}` },
+      { queue: "steer", text: context },
+      { queue: "followUp", text: `${context}\n\n${discordText("3", "news")}` },
+      { queue: "steer", text: discordText("1", "context, edited") },
+    ] as const;
+    const deliveries = inputs.map(({ queue, text }) =>
+      acceptedRunnerDelivery({
+        requestDeliveryId: crypto.randomUUID(),
+        requestId,
+        sessionId,
+        queue,
+        messages: [{ role: "user", content: text }],
+      }),
+    );
+    const terminalized: TerminalizedDelivery[] = [];
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const prompts: string[] = [];
+    await using harness = await startScriptedRunner({
+      requestDelivery: recordingDelivery(
+        terminalized,
+        new Map(deliveries.map((delivery) => [delivery.requestDeliveryId, delivery])),
+      ),
+      doStream: async ({ prompt }) => {
+        prompts.push(JSON.stringify(prompt.filter(({ role }) => role === "user")));
+        firstStarted.resolve(undefined);
+        await releaseFirst.promise;
+        return level1TextStep("done");
+      },
+    });
+    const send = (index: number) =>
+      harness.publish({
+        requestDeliveryId: deliveries[index]!.requestDeliveryId,
+        requestId,
+        sessionId,
+        queue: inputs[index]!.queue,
+        text: inputs[index]!.text,
+      });
+    try {
+      await send(0);
+      await firstStarted.promise;
+      await send(1);
+      expect(terminalized).toEqual([]);
+      await send(2);
+      await send(3);
+    } finally {
+      releaseFirst.resolve(undefined);
+    }
+    await harness.runner.waitForIdle();
+
+    expect(
+      prompts
+        .at(-1)!
+        .match(/context(, edited)?|question|news/gu)
+        ?.toSorted(),
+    ).toEqual(["context", "context, edited", "news", "question"]);
+    expect(terminalized).toEqual([
+      { requestDeliveryId: deliveries[0]!.requestDeliveryId, kind: "completed", code: undefined },
+      ...[1, 2, 3].map((index) => ({
+        requestDeliveryId: deliveries[index]!.requestDeliveryId,
+        kind: "completed",
+        code: "active-input-applied",
+      })),
+    ]);
+  });
+});
+
+describe("lineage of queued input that a request has already", () => {
+  const user = (messageId: string): StoredMessageV1 => ({
+    role: "user",
+    content: discordText(messageId, "text"),
+  });
+  const queuedEntry = (messageIds: readonly string[]) => {
+    const corePrimaryLineage = buildCoreLineageManifestV2(
+      messageIds.map((messageId) => ({
+        atoms: [
+          {
+            kind: "surface" as const,
+            requestClient: "discord",
+            surfaceId: "discord:c",
+            sessionId: "c",
+            messageId,
+          },
+        ],
+        canonicalMessages: [user(messageId)],
+      })),
+    ).unwrap();
+    return {
+      requestId: "request",
+      storedMessages: messageIds.map(user),
+      corePrimaryLineage,
+    } as unknown as Enqueued;
+  };
+
+  it("stays complete when nothing is new, and gives way when a part is left out", () => {
+    const repeated = queuedEntry(["1", "2"]);
+    const lineage = repeated.corePrimaryLineage;
+    const same = mergeQueuedForSameRequest(repeated, [queuedEntry(["1"])], new Set());
+    expect(same.storedMessages).toEqual([user("1"), user("2")]);
+    expect(same.discarded).toHaveLength(1);
+    expect(repeated.corePrimaryLineage).toBe(lineage);
+
+    const partly = queuedEntry(["1", "2"]);
+    const merged = mergeQueuedForSameRequest(partly, [queuedEntry(["3", "2"])], new Set());
+    expect(merged.storedMessages).toEqual([user("1"), user("2"), user("3")]);
+    expect(partly.corePrimaryLineage?.state).toBe("fresh-only");
+  });
+});
 
 describe("session queue admission", () => {
   function gatedBlobStore() {
@@ -1474,6 +1599,7 @@ describe("controls that a restart recovers", () => {
       readonly raw?: unknown;
     }[];
     readonly firstRaw?: unknown;
+    readonly firstText?: string;
     readonly failFirstRun?: boolean;
   }) {
     const terminalized: TerminalizedDelivery[] = [];
@@ -1516,7 +1642,7 @@ describe("controls that a restart recovers", () => {
       requestId,
       sessionId,
       queue: "prompt",
-      messages: [{ role: "user", content: "first request" }],
+      messages: [{ role: "user", content: input.firstText ?? "first request" }],
       raw: input.firstRaw,
     });
     const lifecycle = await harness.observe(requestId);
@@ -1531,7 +1657,7 @@ describe("controls that a restart recovers", () => {
               updatedAt: 1,
               checkpoint: {
                 version: 1,
-                messages: [{ role: "user", content: "first request" }],
+                messages: [{ role: "user", content: input.firstText ?? "first request" }],
                 retainedRequestDeliveries: [],
               },
             }
@@ -1590,6 +1716,31 @@ describe("controls that a restart recovers", () => {
       "control-2": "completed",
     });
   });
+
+  it.each([
+    { checkpointed: true, outcome: "completed active-control-projection-recovered" },
+    { checkpointed: false, outcome: "completed coalesced-into-active-run" },
+  ])(
+    "reads a message once that the run had before its steer (checkpoint: $checkpointed)",
+    async ({ checkpointed, outcome }) => {
+      const recovered = await recover({
+        checkpointed,
+        firstText: `${discordText("1", "context")}\n\n${discordText("2", "question")}`,
+        controls: [
+          { queue: "steer", text: discordText("1", "context") },
+          { queue: "steer", text: discordText("3", "news") },
+        ],
+      });
+      expect(recovered.prompts).toHaveLength(1);
+      expect(recovered.prompts[0]!.split("context")).toHaveLength(2);
+      expect(recovered.prompts[0]).toContain("news");
+      expect(recovered.outcomes).toEqual({
+        first: "completed",
+        "control-0": outcome,
+        "control-1": outcome,
+      });
+    },
+  );
 
   it("cancels a recovered run that the cancel names by its message", async () => {
     const recovered = await recover({
