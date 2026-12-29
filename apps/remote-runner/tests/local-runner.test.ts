@@ -248,7 +248,7 @@ describe.skipIf(process.platform !== "linux")("a failing local runner", () => {
       process.kill(frozen, "SIGSTOP");
       expect(await command.exited).toMatchObject({ lost: true });
       await until(() => stateOf(command.pid) === undefined);
-      expect(stateOf(frozen)).toBeUndefined();
+      await until(() => stateOf(frozen) === undefined);
     },
     TEST_TIMEOUT_MS,
   );

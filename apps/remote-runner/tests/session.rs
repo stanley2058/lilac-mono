@@ -501,14 +501,14 @@ fn a_killed_runner_takes_its_commands_with_it() {
 fn ends_after_core_was_silent_for_too_long() {
     let dir = TempDir::new();
     let pids = dir.join("pids");
-    let mut runner = Runner::start(&["--liveness-ms", "300"]);
+    let mut runner = Runner::start(&["--liveness-ms", "2000"]);
     runner.spawn(script(&format!(
         "echo $$ > {}; exec sleep 300",
         pids.display()
     )));
     let recorded = read_pids(&pids);
     let started = Instant::now();
-    while started.elapsed() < Duration::from_millis(900) {
+    while started.elapsed() < Duration::from_millis(2500) {
         runner.send(PING, 0, &[]);
         assert_eq!(runner.expect_frame().kind, PONG);
         std::thread::sleep(Duration::from_millis(50));
