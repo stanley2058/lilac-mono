@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Result } from "better-result";
 import { lilacEventTypes } from "@stanley2058/lilac-event-bus";
 import {
+  REQUEST_DELIVERY_RECEIPT_RETENTION_MS,
   RequestDeliveryCoordinator,
   SqliteRequestDeliveryStore,
   coreRequestDeliveryCodecs,
@@ -39,6 +40,10 @@ function reopen(fixture: Fixture) {
     admission: createCoreRequestDeliveryAdmission(fixture.blobs),
   });
   return { store, coordinator };
+}
+
+function afterRetention() {
+  return Date.now() + REQUEST_DELIVERY_RECEIPT_RETENTION_MS + 1_000;
 }
 
 async function expireProducerClaim(fixture: Fixture, requestDeliveryId: string) {
@@ -137,6 +142,40 @@ describe("durable request delivery through Redis and SQLite", () => {
     });
   }
 
+  test("publishes a request again after Redis lost its entry, and keeps one that still waits", async () => {
+    const fixture = await createRealCoreBusFixture();
+    try {
+      const stream = `${fixture.keyPrefix}:v2:cmd.request`;
+      const waiting = preparedRequest();
+      const lost = preparedRequest();
+      for (const request of [waiting, lost])
+        (await fixture.coordinator.prepareAndPublish(request, fixture.publisher)).unwrap();
+      const waitingId = fixture.store.load(waiting.requestDeliveryId).unwrap()
+        .publication!.streamId;
+      const lostId = fixture.store.load(lost.requestDeliveryId).unwrap().publication!.streamId;
+      expect(await fixture.redis.xdel(stream, lostId)).toBe(1);
+
+      const restarted = reopen(fixture);
+      try {
+        const recovered = (
+          await restarted.coordinator.recoverPreparedPublications(fixture.publisher)
+        ).unwrap();
+        expect(recovered).toMatchObject({ published: 1, alreadyPublished: 1, failures: [] });
+        const again = restarted.store.load(lost.requestDeliveryId).unwrap().publication!.streamId;
+        expect(again).not.toBe(lostId);
+        const entries = await fixture.redis.xrange(stream, "-", "+");
+        expect(entries.map(([id]) => id)).toEqual([waitingId, again]);
+        expect(
+          (await restarted.coordinator.handleDelivery(lost.requestDeliveryId, again)).disposition,
+        ).toBe("accepted");
+      } finally {
+        restarted.store.close();
+      }
+    } finally {
+      await fixture.close();
+    }
+  });
+
   test("retains a terminal tombstone until the real consumer commits before the producer receives its reply", async () => {
     const fixture = await createRealCoreBusFixture();
     try {
@@ -159,7 +198,7 @@ describe("durable request delivery through Redis and SQLite", () => {
               })
             ).unwrap();
             expect(
-              (await fixture.coordinator.maintain({ now: Date.now() + 1_000 })).unwrap()
+              (await fixture.coordinator.maintain({ now: afterRetention() })).unwrap()
                 .tombstonesDeleted,
             ).toBe(0);
             handled.resolve();
@@ -185,7 +224,7 @@ describe("durable request delivery through Redis and SQLite", () => {
         expect(published.record.transportCommittedAt).toBeDefined();
         expect(published.record.publication?.streamId).toBeDefined();
         expect(
-          (await fixture.coordinator.maintain({ now: Date.now() + 1_000 })).unwrap()
+          (await fixture.coordinator.maintain({ now: afterRetention() })).unwrap()
             .tombstonesDeleted,
         ).toBe(1);
         expect(fixture.store.load(request.requestDeliveryId).isErr()).toBe(true);

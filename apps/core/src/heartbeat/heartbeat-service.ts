@@ -46,6 +46,8 @@ type HeartbeatLifecycleSubscription = {
 };
 
 const DEFAULT_HEARTBEAT_CRON = "*/30 * * * *";
+/** A longer timeout fires at once. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 export class HeartbeatLifecycleEventInvalid extends TaggedError("HeartbeatLifecycleEventInvalid")<{
   readonly message: string;
@@ -236,6 +238,7 @@ export async function startHeartbeatServiceResult(params: {
       timers.clearTimeout(scheduledWakeHandle);
     }
 
+    const delayMs = Math.max(0, nextWakeAtMs - baseNowMs);
     scheduledWakeAtMs = nextWakeAtMs;
     scheduledWakeHandle = timers.setTimeout(
       () => {
@@ -243,9 +246,10 @@ export async function startHeartbeatServiceResult(params: {
         scheduledWakeHandle = null;
         scheduledWakeAtMs = null;
         ensureScheduledWake(callbackNowMs);
-        void tick("interval");
+        const isDue = delayMs <= MAX_TIMER_DELAY_MS || callbackNowMs >= nextWakeAtMs;
+        if (isDue) void tick("interval");
       },
-      Math.max(0, nextWakeAtMs - baseNowMs),
+      Math.min(delayMs, MAX_TIMER_DELAY_MS),
     );
   }
 

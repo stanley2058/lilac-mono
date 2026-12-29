@@ -13,6 +13,7 @@ import {
   type RawBus,
 } from "@stanley2058/lilac-event-bus";
 
+import { computeNextCronAtMs } from "@stanley2058/lilac-workflow/cron";
 import { startHeartbeatServiceResult } from "../../src/heartbeat/heartbeat-service";
 import { getHeartbeatQuietState } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
@@ -285,6 +286,65 @@ describe("heartbeat service", () => {
     expect(listTimeoutsMs(fakeTimers)).toEqual([25 * 60 * 1000]);
 
     await service.stop();
+  });
+
+  it.each([true, false])(
+    "waits for a wake that is further away than a timer reaches (enabled: %p)",
+    async (enabled) => {
+      const fakeTimers = createFakeTimers();
+      const config = createHeartbeatConfig();
+      config.surface.heartbeat.enabled = enabled;
+      config.surface.heartbeat.cron = "0 0 1 1 *";
+      let nowMs = Date.UTC(2025, 10, 20);
+      const wakeAtMs = computeNextCronAtMs({ expr: "0 0 1 1 *" }, nowMs);
+      const { requests, service, stop } = await startHeartbeatWithRequests({
+        config,
+        now: () => nowMs,
+        timers: fakeTimers.timers,
+      });
+
+      const delays: number[] = [];
+      while (nowMs < wakeAtMs) {
+        const [wake] = fakeTimers.timeouts.values();
+        if (!wake || wake.ms <= 0) throw new Error("Heartbeat has no timer for its next wake");
+        expect(requests).toEqual([]);
+        delays.push(wake.ms);
+        nowMs += wake.ms;
+        wake.fn();
+      }
+      expect(delays).toHaveLength(2);
+      expect(Math.max(...delays)).toBeLessThanOrEqual(2_147_483_647);
+      expect(nowMs).toBe(wakeAtMs);
+      if (enabled) {
+        await service.tick("interval");
+        expect(requests).toHaveLength(1);
+      }
+      await stop();
+      expect(requests).toHaveLength(enabled ? 1 : 0);
+    },
+  );
+
+  it("does not skip a wake that a late timer passed", async () => {
+    const fakeTimers = createFakeTimers();
+    const config = createHeartbeatConfig();
+    config.surface.heartbeat.cron = "0 0 1 1 *";
+    let nowMs = Date.UTC(2025, 10, 20);
+    const wakeAtMs = computeNextCronAtMs({ expr: "0 0 1 1 *" }, nowMs);
+    const { requests, service, stop } = await startHeartbeatWithRequests({
+      config,
+      now: () => nowMs,
+      timers: fakeTimers.timers,
+    });
+
+    const [wake] = fakeTimers.timeouts.values();
+    nowMs = wakeAtMs + 60_000;
+    wake!.fn();
+    await service.tick("retry");
+    await stop();
+
+    expect(requests.map(({ data }) => data.origin)).toEqual([
+      { kind: "heartbeat", reason: "interval" },
+    ]);
   });
 
   it("publishes an internal heartbeat request when idle", async () => {

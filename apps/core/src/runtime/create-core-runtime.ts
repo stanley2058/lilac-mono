@@ -244,7 +244,10 @@ import {
   stopCoreResidualDiscordRequestRouter,
   superviseCoreRouterDone,
 } from "./residual-discord-router";
-import { createCoreRuntimeCleanupSupervisor } from "./core-runtime-cleanup";
+import {
+  createCoreRuntimeCleanupSupervisor,
+  type CoreRuntimeCleanupSupervisor,
+} from "./core-runtime-cleanup";
 import { createRedisHealthPing } from "./redis-health-ping";
 import {
   DiscordContextReportFailed,
@@ -457,6 +460,22 @@ export function resolveCoreGracefulDrainDeadlineMs(input: {
       input.configuredDrainDeadlineMs,
       input.hardDeadlineAtMs - CORE_BLOB_STORE_CLEANUP_SLICE_MS - input.nowMs,
     ),
+  );
+}
+
+export async function stopConversationThreadWorkers(input: {
+  readonly runCleanup: CoreRuntimeCleanupSupervisor["run"];
+  readonly labelPrefix: "" | "graceful.";
+  readonly periodicWorker: { stop(): Promise<void> } | null;
+  readonly summarizationWorker: { stop(): Promise<void> } | null;
+}): Promise<void> {
+  // The periodic worker waits for its summarization, which can take minutes unless its worker ends.
+  await input.runCleanup(
+    `${input.labelPrefix}conversationThreadSummarizationWorker.stop`,
+    async () => input.summarizationWorker?.stop(),
+  );
+  await input.runCleanup(`${input.labelPrefix}conversationThreadWorker.stop`, async () =>
+    input.periodicWorker?.stop(),
   );
 }
 
@@ -2573,7 +2592,6 @@ export async function createCoreRuntime(
             journalRecoveryJoin.recoverableRootParentRequestIds;
           await workflowLiveParentBridge.enableOrphanHandling({
             protectedParentRequestIds: recoverableRootParentRequestIds,
-            protectionMs: GRACEFUL_DRAIN_DEADLINE_MS,
           });
           const initialHeartbeatExternalState = {
             activeRequestIds: recoverableRootParentRequestIds,
@@ -2821,16 +2839,13 @@ export async function createCoreRuntime(
           );
           stopHeartbeat = null;
 
-          await safe(
-            "graceful.conversationThreadWorker.stop",
-            () => stopConversationThreadWorker?.stop() ?? Promise.resolve(),
-          );
+          await stopConversationThreadWorkers({
+            runCleanup: safe,
+            labelPrefix: "graceful.",
+            periodicWorker: stopConversationThreadWorker,
+            summarizationWorker: stopConversationThreadSummarizationWorker,
+          });
           stopConversationThreadWorker = null;
-
-          await safe(
-            "graceful.conversationThreadSummarizationWorker.stop",
-            () => stopConversationThreadSummarizationWorker?.stop() ?? Promise.resolve(),
-          );
           stopConversationThreadSummarizationWorker = null;
           conversationThreadSummarizationRunner = null;
         },
@@ -2864,14 +2879,12 @@ export async function createCoreRuntime(
       );
       workflowLiveParentBridge = null;
       workflowSubagentDispatcher = null;
-      await safe(
-        "conversationThreadWorker.stop",
-        () => stopConversationThreadWorker?.stop() ?? Promise.resolve(),
-      );
-      await safe(
-        "conversationThreadSummarizationWorker.stop",
-        () => stopConversationThreadSummarizationWorker?.stop() ?? Promise.resolve(),
-      );
+      await stopConversationThreadWorkers({
+        runCleanup: safe,
+        labelPrefix: "",
+        periodicWorker: stopConversationThreadWorker,
+        summarizationWorker: stopConversationThreadSummarizationWorker,
+      });
       conversationThreadSummarizationRunner = null;
       const heartbeat = stopHeartbeat;
       await cleanup.runOutcome(

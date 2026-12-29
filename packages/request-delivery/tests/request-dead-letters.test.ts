@@ -10,6 +10,7 @@ import { Result, type Result as ResultType } from "better-result";
 import {
   createCoreRequestDelivery,
   createRequestDeadLetters,
+  REQUEST_DELIVERY_RECEIPT_RETENTION_MS,
   RequestDeliveryCodecFailure,
   RequestDeliverySqliteFailure,
   type EndDeadLetteredRequest,
@@ -106,7 +107,10 @@ describe("dead-lettered requests", () => {
       state: "terminal",
       outcome: { kind: "failed", code: "intake-failed" },
     });
-    expect(value(await delivery.coordinator.maintain()).tombstonesDeleted).toBe(1);
+    const afterRetention = Date.now() + REQUEST_DELIVERY_RECEIPT_RETENTION_MS + 1_000;
+    expect(
+      value(await delivery.coordinator.maintain({ now: afterRetention })).tombstonesDeleted,
+    ).toBe(1);
     expect(errors).toEqual([]);
   });
 

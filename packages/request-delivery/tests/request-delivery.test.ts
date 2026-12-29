@@ -1372,13 +1372,15 @@ describe("durable request delivery", () => {
     expect(store.load(requestDeliveryId).unwrap().state).toBe("terminal");
 
     delivery.observeTransportCommit(requestDeliveryId, "transport:request-4").unwrap();
-    const afterCommit = (await delivery.maintain({ now: 10 })).unwrap();
+    const afterCommit = (
+      await delivery.maintain({ now: 10 + REQUEST_DELIVERY_RECEIPT_RETENTION_MS })
+    ).unwrap();
     expect(afterCommit.tombstonesDeleted).toBe(1);
     expect(store.load(requestDeliveryId).match({ ok: () => false, err: () => true })).toBe(true);
     await close(store, blobs);
   });
 
-  test("keeps a publication receipt after its record is deleted and the store reopens", async () => {
+  test("keeps an ended record and its receipt for the retention time after the store reopens", async () => {
     const directory = mkdtempSync(path.join(tmpdir(), "request-delivery-receipts-"));
     const dbPath = path.join(directory, "deliveries.db");
     const blobs = await memoryBlobStore();
@@ -1400,8 +1402,7 @@ describe("durable request delivery", () => {
       })
     ).unwrap();
     const completed = (await delivery.maintain({ now: 10 })).unwrap();
-    expect(completed).toMatchObject({ tombstonesDeleted: 1, receiptsDeleted: 0 });
-    expect(store.load(requestDeliveryId).match({ ok: () => false, err: () => true })).toBe(true);
+    expect(completed).toMatchObject({ tombstonesDeleted: 0, receiptsDeleted: 0 });
     store.close();
 
     const reopened = createStore(dbPath);
@@ -1410,18 +1411,245 @@ describe("durable request delivery", () => {
     const retained = (
       await restarted.maintain({ now: 2 + REQUEST_DELIVERY_RECEIPT_RETENTION_MS })
     ).unwrap();
-    expect(retained.receiptsDeleted).toBe(0);
+    expect(retained).toMatchObject({ tombstonesDeleted: 0, receiptsDeleted: 0 });
     expect(reopened.hasReceipt(requestDeliveryId).unwrap()).toBe(true);
+    expect(reopened.state(requestDeliveryId).unwrap().state).toBe("terminal");
     const expired = (
-      await restarted.maintain({ now: 3 + REQUEST_DELIVERY_RECEIPT_RETENTION_MS })
+      await restarted.maintain({ now: 4 + REQUEST_DELIVERY_RECEIPT_RETENTION_MS })
     ).unwrap();
-    expect(expired.receiptsDeleted).toBe(1);
+    expect(expired).toMatchObject({ tombstonesDeleted: 1, receiptsDeleted: 1 });
+    expect(reopened.load(requestDeliveryId).isErr()).toBe(true);
     expect(reopened.hasReceipt(requestDeliveryId).unwrap()).toBe(false);
     await close(reopened, blobs);
     rmSync(directory, { recursive: true, force: true });
   });
 
-  test("ends a request that is sent again after its record was deleted", async () => {
+  test("publishes nothing when an ended request is sent again after maintenance", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const delivery = coordinator({ store, blobStore: blobs });
+    const requestDeliveryId = crypto.randomUUID();
+    const requestId = "request-repeated";
+    const first = envelope({ requestDeliveryId, requestId });
+    let publications = 0;
+    const publisher: RequestDeliveryPublisher<CorePreparedRequestEnvelope> = {
+      ...publicationClaimMethods(),
+      publish: async () => {
+        publications += 1;
+        return Result.ok({ streamId: `${publications}-0` });
+      },
+      classifyFailure: () => ({ certainty: "ambiguous", code: "transport" }),
+    };
+    const send = (sent: CorePreparedRequestEnvelope) =>
+      delivery.prepareAndPublish(
+        { requestDeliveryId, requestId, envelope: sent, inputHandles: [] },
+        publisher,
+      );
+    (await send(first)).unwrap();
+    await delivery.handleDelivery(requestDeliveryId, "1-0");
+    (await delivery.terminalize({ requestDeliveryId, outcome: { kind: "completed" } })).unwrap();
+    delivery.observeTransportCommit(requestDeliveryId, "1-0").unwrap();
+    (await delivery.maintain()).unwrap();
+
+    const recomposed = {
+      ...first,
+      data: { ...first.data, messages: [{ role: "user" as const, content: "composed again" }] },
+    };
+    for (const sent of [first, recomposed]) {
+      expect((await send(sent)).unwrap()).toMatchObject({
+        status: "already-published",
+        record: {
+          state: "terminal",
+          outcome: { kind: "completed" },
+          publication: { streamId: "1-0" },
+        },
+      });
+    }
+    expect(publications).toBe(1);
+    await close(store, blobs);
+  });
+
+  test("deletes the blobs that only a repeated request has", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const delivery = coordinator({ store, blobStore: blobs });
+    const requestDeliveryId = crypto.randomUUID();
+    const requestId = "request-repeated-with-blobs";
+    const publisher: RequestDeliveryPublisher<CorePreparedRequestEnvelope> = {
+      ...publicationClaimMethods(),
+      publish: async () => Result.ok({ streamId: "1-0" }),
+      classifyFailure: () => ({ certainty: "ambiguous", code: "transport" }),
+    };
+    const send = async () => {
+      const upload = await resultValue(
+        blobs.startUpload({
+          source: new TextEncoder().encode("attachment"),
+          retention: { kind: "durable" },
+        }),
+      );
+      const outcome = await delivery.prepareAndPublish(
+        {
+          requestDeliveryId,
+          requestId,
+          envelope: envelope({ requestDeliveryId, requestId, handle: upload.handle }),
+          inputHandles: [upload.handle],
+        },
+        publisher,
+      );
+      const resolved = await blobs.resolve(upload.handle, { timeoutMs: 1_000 });
+      return { status: outcome.unwrap().status, kept: resolved.isOk() };
+    };
+    expect(await send()).toEqual({ status: "published", kept: true });
+    expect(await send()).toEqual({ status: "already-published", kept: false });
+    expect((await delivery.handleDelivery(requestDeliveryId, "1-0")).disposition).toBe("accepted");
+    expect(await send()).toEqual({ status: "already-published", kept: false });
+    await close(store, blobs);
+  });
+
+  test("lets a request that was never published be sent again after maintenance", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const delivery = coordinator({ store, blobStore: blobs });
+    const requestDeliveryId = crypto.randomUUID();
+    prepareRequest(store, { requestDeliveryId, requestId: "request-not-published" });
+    (
+      await delivery.terminalize({
+        requestDeliveryId,
+        outcome: { kind: "publication-failed", code: "contract" },
+        transportCommitRequired: false,
+      })
+    ).unwrap();
+    expect((await delivery.maintain()).unwrap().tombstonesDeleted).toBe(1);
+    await close(store, blobs);
+  });
+
+  test("leaves a request alone that the runner is taking in when Redis loses its entry", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const admitting = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let intakes = 0;
+    const delivery = coordinator({
+      store,
+      blobStore: {
+        resolve: async (...args) => {
+          intakes += 1;
+          if (intakes === 2) throw new Error("injected intake failure");
+          admitting.resolve();
+          await release.promise;
+          return blobs.resolve(...args);
+        },
+        open: (...args) => blobs.open(...args),
+        delete: (...args) => blobs.delete(...args),
+      },
+    });
+    const requestDeliveryId = crypto.randomUUID();
+    const requestId = "request-in-intake";
+    const { handle, completion } = await resultValue(
+      blobs.startUpload({
+        source: new TextEncoder().encode("attachment"),
+        retention: { kind: "durable" },
+      }),
+    );
+    await resultValue(completion);
+    const published: string[] = [];
+    let lost = false;
+    const publisher: RequestDeliveryPublisher<CorePreparedRequestEnvelope> = {
+      ...publicationClaimMethods(),
+      publish: async () => {
+        published.push(requestDeliveryId);
+        return Result.ok({ streamId: `${published.length}-0` });
+      },
+      confirm: async ({ streamId }) =>
+        Result.ok(lost && streamId === "1-0" ? "entry-missing" : "confirmed"),
+      classifyFailure: () => ({ certainty: "ambiguous", code: "transport" }),
+    };
+    (
+      await delivery.prepareAndPublish(
+        {
+          requestDeliveryId,
+          requestId,
+          envelope: envelope({ requestDeliveryId, requestId, handle }),
+          inputHandles: [handle],
+        },
+        publisher,
+      )
+    ).unwrap();
+    const handled = delivery.handleDelivery(requestDeliveryId, "1-0");
+    await admitting.promise;
+    await delivery.handleDelivery(requestDeliveryId, "1-0").catch(() => undefined);
+    lost = true;
+
+    (await delivery.recoverPreparedPublications(publisher)).unwrap();
+    release.resolve();
+
+    expect((await handled).disposition).toBe("accepted");
+    expect(published).toHaveLength(1);
+    expect(store.load(requestDeliveryId).unwrap()).toMatchObject({
+      state: "accepted",
+      publication: { streamId: "1-0" },
+    });
+    await close(store, blobs);
+  });
+
+  test("publishes a request again when Redis lost its entry before the runner took it", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const delivery = coordinator({ store, blobStore: blobs });
+    const lost = crypto.randomUUID();
+    const taken = crypto.randomUUID();
+    const stream = new Set<string>();
+    const published: string[] = [];
+    const publisher: RequestDeliveryPublisher<CorePreparedRequestEnvelope> = {
+      ...publicationClaimMethods(),
+      publish: async ({ requestDeliveryId }) => {
+        published.push(requestDeliveryId);
+        const streamId = `${published.length}-0`;
+        stream.add(streamId);
+        return Result.ok({ streamId });
+      },
+      confirm: async ({ streamId }) =>
+        Result.ok(stream.has(streamId) ? ("confirmed" as const) : ("entry-missing" as const)),
+      classifyFailure: () => ({ certainty: "ambiguous", code: "transport" }),
+    };
+    for (const requestDeliveryId of [lost, taken]) {
+      const requestId = `request-${requestDeliveryId}`;
+      const sent = envelope({ requestDeliveryId, requestId });
+      (
+        await delivery.prepareAndPublish(
+          { requestDeliveryId, requestId, envelope: sent, inputHandles: [] },
+          publisher,
+        )
+      ).unwrap();
+    }
+    stream.clear();
+    const confirm = publisher.confirm;
+    const summary = (
+      await delivery.recoverPreparedPublications({
+        ...publisher,
+        async confirm(input) {
+          // The runner takes this entry after recovery read the record as prepared.
+          if (input.streamId === "2-0") await delivery.handleDelivery(taken, "2-0");
+          return confirm(input);
+        },
+      })
+    ).unwrap();
+
+    expect(summary).toMatchObject({ published: 1, alreadyPublished: 1, failures: [] });
+    expect(published).toEqual([lost, taken, lost]);
+    expect(store.load(lost).unwrap()).toMatchObject({
+      state: "prepared",
+      publication: { streamId: "3-0" },
+    });
+    expect((await delivery.handleDelivery(lost, "3-0")).disposition).toBe("accepted");
+    expect(store.load(taken).unwrap()).toMatchObject({
+      state: "accepted",
+      publication: { streamId: "2-0" },
+    });
+    await close(store, blobs);
+  });
+
+  test("ends a request that is sent again after an older Core deleted its record", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();
     const delivery = coordinator({ store, blobStore: blobs });
@@ -1447,13 +1675,17 @@ describe("durable request delivery", () => {
         transportCommitRequired: false,
       })
     ).unwrap();
-    expect((await delivery.maintain()).unwrap().tombstonesDeleted).toBe(1);
+    const deleteRecord = () =>
+      expect(
+        store.deleteEligibleTombstones({ endedBefore: Number.MAX_SAFE_INTEGER }).unwrap(),
+      ).toBe(1);
+    deleteRecord();
 
     const again = (await delivery.prepareAndPublish(request, publisher)).unwrap();
     expect(again.status).toBe("already-published");
     expect(again.record.publication?.streamId).toBe("1-0");
     expect(store.state(requestDeliveryId).unwrap().state).toBe("terminal");
-    expect((await delivery.maintain()).unwrap().tombstonesDeleted).toBe(1);
+    deleteRecord();
     const maintainDuring: RequestDeliveryPublisher<CorePreparedRequestEnvelope> = {
       ...publisher,
       acquire: async (input) => {
@@ -1472,13 +1704,13 @@ describe("durable request delivery", () => {
         record: { state: "terminal", publication: { streamId: "1-0" } },
       });
     }
-    expect((await delivery.maintain()).unwrap().tombstonesDeleted).toBe(1);
+    deleteRecord();
     const [, overlapping] = await Promise.all([
       delivery.prepareAndPublish(request, publisher).then(() => delivery.maintain()),
       delivery.prepareAndPublish(request, publisher),
     ]);
     expect(overlapping.unwrap().status).toBe("already-published");
-    expect((await delivery.maintain()).unwrap().tombstonesDeleted).toBe(1);
+    deleteRecord();
     // The second entry can arrive after that.
     expect(await delivery.handleDelivery(requestDeliveryId)).toEqual({
       disposition: "commit",
@@ -1515,7 +1747,10 @@ describe("durable request delivery", () => {
       })
     ).unwrap();
     delivery.observeTransportCommit(requestDeliveryId, streamId).unwrap();
-    expect((await delivery.maintain({ now: 10 })).unwrap().tombstonesDeleted).toBe(1);
+    const maintained = await delivery.maintain({
+      now: 10 + REQUEST_DELIVERY_RECEIPT_RETENTION_MS,
+    });
+    expect(maintained.unwrap().tombstonesDeleted).toBe(1);
 
     const observer = createRequestDeliveryPostCommitObserver({
       observeTransportCommit: (deliveryId, observedStreamId) =>
@@ -1898,7 +2133,6 @@ describe("durable request delivery", () => {
 
     const due = (await delivery.maintain({ now: 1_000 })).unwrap();
     expect(due.outputObjectsDeleted).toBe(1);
-    expect(due.tombstonesDeleted).toBe(1);
     expect(
       (await blobs.open(outputReference)).match({
         ok: () => false,

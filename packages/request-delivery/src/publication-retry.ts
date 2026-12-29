@@ -10,6 +10,7 @@ import type {
 import type { RequestDeliveryPublisher } from "./types";
 
 const RETRY_INTERVAL_MS = 5_000;
+const RECHECK_PUBLISHED_AFTER_MS = 30_000;
 
 type LogContext = Readonly<Record<string, unknown>>;
 
@@ -61,6 +62,7 @@ export function startRequestPublicationRetry(input: {
   async function pass(): Promise<void> {
     const recovered = await input.coordinator.recoverPreparedPublications(input.publisher, {
       unpublishedOnly: true,
+      recheckPublishedAfterMs: RECHECK_PUBLISHED_AFTER_MS,
       signal: stopping.signal,
     });
     recovered.match({

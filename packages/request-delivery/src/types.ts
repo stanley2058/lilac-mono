@@ -5,9 +5,9 @@ import { TaggedError, type Result } from "better-result";
 export const REQUEST_DELIVERY_RESOLVE_TIMEOUT_MS = 60_000 as const;
 
 /**
- * GitHub lets users redeliver a webhook delivery for 3 days after it was sent. Keeping receipts for
- * 7 days covers that window with margin for clock skew and late maintenance, while bounding the
- * table to one week of published request IDs.
+ * How long a published request ID counts as handled: receipts from the publication, ended records from
+ * their end. GitHub lets users redeliver a webhook delivery for 3 days after it was sent. 7 days covers
+ * that window with margin for clock skew and late maintenance, while bounding the tables to one week.
  */
 export const REQUEST_DELIVERY_RECEIPT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -203,7 +203,12 @@ export type RequestPublicationClaimOutcome =
   | { readonly status: "acquired"; readonly claim: RequestPublicationClaim }
   | { readonly status: "contended" };
 
-export type RequestPublicationConfirmationOutcome = "absent" | "confirmed" | "fenced" | "mismatch";
+export type RequestPublicationConfirmationOutcome =
+  | "absent"
+  | "confirmed"
+  | "entry-missing"
+  | "fenced"
+  | "mismatch";
 
 export type RequestPublicationAbandonOutcome = "abandoned" | "absent" | "fenced" | "marker-present";
 

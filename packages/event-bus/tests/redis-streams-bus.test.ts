@@ -2391,6 +2391,37 @@ describe("RedisStreamsBus", () => {
     }
   });
 
+  it("lets the owner of a claim publish again after the entry was lost", async () => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const keyPrefix = `test:lilac-event-bus:${randomId("request-entry-lost")}`;
+    const bus = createLilacBus(createRedisStreamsBus({ redis, keyPrefix }));
+    const requestDeliveryId = crypto.randomUUID();
+    const markerKey = `${keyPrefix}:v2:request-publication:${requestDeliveryId}`;
+    const data = {
+      requestDeliveryId,
+      queue: "prompt" as const,
+      messages: [{ role: "user" as const, content: "lost" }],
+    };
+    const options = { headers: { request_id: randomId("request") } };
+    try {
+      const acquisition = (await bus.acquireRequestPublicationClaim(requestDeliveryId)).unwrap();
+      if (acquisition.status !== "acquired") throw new Error("Claim was not acquired");
+      const { claim } = acquisition;
+      const first = (await bus.publishClaimedRequest(data, claim, options)).unwrap();
+      await redis.xdel(`${keyPrefix}:v2:cmd.request`, first.id);
+
+      expect((await bus.confirmRequestPublication(claim, first.id)).unwrap()).toBe("entry-missing");
+      expect(await redis.exists(markerKey)).toBe(0);
+      const second = (await bus.publishClaimedRequest(data, claim, options)).unwrap();
+      expect(second).toMatchObject({ duplicate: false });
+      expect((await bus.confirmRequestPublication(claim, second.id)).unwrap()).toBe("confirmed");
+    } finally {
+      await removeBusKeys(redis, keyPrefix);
+      await bus.close();
+      await redis.quit();
+    }
+  });
+
   it("reports absent and mismatch and only abandons an unpublished exact claim", async () => {
     const redis = new Redis(TEST_REDIS_URL);
     const keyPrefix = `test:lilac-event-bus:${randomId("request-claim-outcomes")}`;
@@ -2408,6 +2439,11 @@ describe("RedisStreamsBus", () => {
     const emptyAcquisition = (await bus.acquireRequestPublicationClaim(requestDeliveryId)).unwrap();
     if (emptyAcquisition.status !== "acquired") throw new Error("Empty claim was not acquired");
     expect(await bus.confirmRequestPublication(emptyAcquisition.claim, "0-0")).toEqual(
+      Result.ok("entry-missing"),
+    );
+    expect(await redis.exists(claimKey)).toBe(1);
+    const entryId = await redis.xadd(`${keyPrefix}:v2:cmd.request`, "*", "type", "test");
+    expect(await bus.confirmRequestPublication(emptyAcquisition.claim, entryId!)).toEqual(
       Result.ok("absent"),
     );
     expect(await redis.exists(claimKey)).toBe(0);

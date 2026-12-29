@@ -1383,6 +1383,31 @@ describe("workflow subagent convergence", () => {
     await bus.close();
     setupResult.store.close();
   }, 20000);
+  it("keeps the subagents of a restored parent through a slow Core start", async () => {
+    const { store, run } = await createRun("parent:restored");
+    store.transitionRun({ runId: run.runId, from: "queued", to: "running", now: 10 });
+    const bus = createLilacBus(createInMemoryDeliveryBus());
+    const bridge = new WorkflowLiveParentBridge({
+      bus,
+      blobStore,
+      store,
+      subscriptionId: "test-live-parent-slow-start",
+    });
+    jest.useFakeTimers();
+    try {
+      await bridge.enableOrphanHandling({ protectedParentRequestIds: ["parent:restored"] });
+      jest.advanceTimersByTime(60_000);
+      expect(store.getRun(run.runId).unwrap()?.state).toBe("running");
+      jest.advanceTimersByTime(60_000);
+      expect(store.getRun(run.runId).unwrap()?.state).toBe("cancelled");
+    } finally {
+      jest.useRealTimers();
+      await bridge.stop();
+      await bus.close();
+      store.close();
+    }
+  });
+
   it("does not orphan a completion while a restored parent is reattaching", async () => {
     const { store, run } = await createRun("parent:restored");
     store.transitionRun({ runId: run.runId, from: "queued", to: "running", now: 10 });
@@ -1405,12 +1430,11 @@ describe("workflow subagent convergence", () => {
     try {
       await bridge.enableOrphanHandling({
         protectedParentRequestIds: ["parent:restored"],
-        protectionMs: 20,
       });
       expect(store.getRun(run.runId).unwrap()?.progressTarget).toBeNull();
       parent = bridge.registerParent({ parentRequestId: "parent:restored" });
       await parent.ready;
-      jest.advanceTimersByTime(30);
+      jest.advanceTimersByTime(130_000);
       expect(store.getRun(run.runId).unwrap()?.progressTarget).toBeNull();
       expect(store.getLiveParentDeliveryState(run.runId)).toBe("pending");
       expect(parent.listPending()).toHaveLength(1);

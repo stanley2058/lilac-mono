@@ -545,6 +545,33 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     );
   }
 
+  /**
+   * Makes a request unpublished again after its stream entry was lost. False if the runner took the entry
+   * before: it then ends or accepts the request before the entry can leave the stream.
+   */
+  forgetLostPublication(input: {
+    readonly requestDeliveryId: string;
+    readonly streamId: string;
+  }): ResultType<boolean, RequestDeliveryStoreError> {
+    return transaction(
+      this.#database,
+      "forget-lost-publication",
+      (): ResultType<boolean, RequestDeliveryStoreError> => {
+        const { changes } = this.#database.run(
+          `UPDATE request_delivery_records
+         SET publication_stream_id = NULL, publication_recorded_at = NULL
+         WHERE request_delivery_id = ? AND state = 'prepared' AND publication_stream_id = ?`,
+          [input.requestDeliveryId, input.streamId],
+        );
+        if (changes === 0) return Result.ok(false);
+        this.#database.run("DELETE FROM request_delivery_receipts WHERE request_delivery_id = ?", [
+          input.requestDeliveryId,
+        ]);
+        return Result.ok(true);
+      },
+    );
+  }
+
   accept(input: {
     readonly requestDeliveryId: string;
     readonly work: TWork;
@@ -877,6 +904,8 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     readonly afterSequence?: number;
     readonly beforeUnpublishedId?: string;
     readonly unpublishedOnly?: boolean;
+    /** Keeps older published requests in an `unpublishedOnly` list. */
+    readonly publishedCreatedBefore?: number;
   }): ResultType<readonly PreparedRecoveryRow<TEnvelope>[], RequestDeliveryStoreError> {
     return transaction(
       this.#database,
@@ -888,13 +917,13 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
         const rows = this.#database
           .query<
             RequestDeliveryRow & { readonly sequence: number },
-            [number, number, string | null, number]
+            [number, number, number | null, string | null, number]
           >(
             `SELECT rowid AS sequence, * FROM request_delivery_records
              WHERE rowid IN (
                SELECT rowid FROM request_delivery_records
                WHERE state = 'prepared' AND rowid > ?
-                 AND (? = 0 OR publication_stream_id IS NULL)
+                 AND (? = 0 OR publication_stream_id IS NULL OR COALESCE(created_at < ?, 0))
                  AND COALESCE(rowid < (
                    SELECT rowid FROM request_delivery_records
                    WHERE request_delivery_id = ? AND state = 'prepared' AND publication_stream_id IS NULL
@@ -906,6 +935,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
           .all(
             input?.afterSequence ?? 0,
             input?.unpublishedOnly ? 1 : 0,
+            input?.publishedCreatedBefore ?? null,
             input?.beforeUnpublishedId ?? null,
             limit,
           );
@@ -1093,7 +1123,9 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     );
   }
 
-  deleteEligibleTombstones(input?: {
+  /** A published request keeps its ended record until `endedBefore`, so a repeat of it finds the end. */
+  deleteEligibleTombstones(input: {
+    readonly endedBefore: number;
     readonly limit?: number;
   }): ResultType<number, RequestDeliveryStoreError> {
     return transaction(
@@ -1101,9 +1133,10 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       "delete-tombstones",
       (): ResultType<number, RequestDeliveryStoreError> => {
         const ids = this.#database
-          .query<{ request_delivery_id: string }, [number]>(
+          .query<{ request_delivery_id: string }, [number, number]>(
             `SELECT request_delivery_id FROM request_delivery_records AS record
            WHERE state = 'terminal'
+             AND (publication_stream_id IS NULL OR terminal_at < ?)
              AND input_cleanup_json = '[]'
              AND (
                transport_commit_required = 0 OR (
@@ -1116,7 +1149,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
              )
            ORDER BY terminal_at, request_delivery_id LIMIT ?`,
           )
-          .all(Math.max(1, Math.min(1_000, input?.limit ?? 100)));
+          .all(input.endedBefore, Math.max(1, Math.min(1_000, input.limit ?? 100)));
         for (const row of ids) {
           this.#database.run("DELETE FROM request_delivery_records WHERE request_delivery_id = ?", [
             row.request_delivery_id,

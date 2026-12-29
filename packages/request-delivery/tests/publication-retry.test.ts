@@ -118,6 +118,31 @@ describe("request publication retry", () => {
     delivery.store.close();
   });
 
+  test("publishes a request again that Redis lost while Core runs", async () => {
+    const delivery = await createDelivery();
+    const retry = delivery.start();
+    let entries = new Set(["1-0", "2-0"]);
+    delivery.publisher.confirm = async ({ streamId }) =>
+      Result.ok(entries.has(streamId) ? "confirmed" : "entry-missing");
+    await delivery.submit("lost");
+    await delivery.submit("waiting");
+    entries = new Set(["2-0", "3-0"]);
+
+    for (let pass = 0; pass < 6; pass += 1) {
+      jest.advanceTimersByTime(INTERVAL_MS);
+      await settle();
+    }
+    expect(delivery.stream).toEqual(["lost", "waiting"]);
+
+    for (let pass = 0; pass < 3; pass += 1) {
+      jest.advanceTimersByTime(INTERVAL_MS);
+      await settle();
+    }
+    expect(delivery.stream).toEqual(["lost", "waiting", "lost"]);
+    await retry.stop({ deadlineMs: 1_000 });
+    delivery.store.close();
+  });
+
   test("keeps the order of a session while an earlier request waits", async () => {
     const delivery = await createDelivery();
     const retry = delivery.start();

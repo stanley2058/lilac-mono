@@ -119,7 +119,13 @@ export type RawClaimedRequestPublishOutcome =
   | { readonly status: "published"; readonly receipt: PublishReceipt }
   | { readonly status: "fenced" };
 
-export type RequestPublicationConfirmation = "absent" | "confirmed" | "fenced" | "mismatch";
+/** After `entry-missing` the caller still owns its claim. */
+export type RequestPublicationConfirmation =
+  | "absent"
+  | "confirmed"
+  | "entry-missing"
+  | "fenced"
+  | "mismatch";
 
 export type RequestPublicationClaimAbandonment =
   | "abandoned"

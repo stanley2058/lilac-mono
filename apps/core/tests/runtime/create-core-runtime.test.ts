@@ -31,6 +31,11 @@ import {
   stopCoreResidualDiscordRequestRouter,
   superviseCoreRouterDone,
 } from "../../src/runtime/residual-discord-router";
+import {
+  startConversationThreadSummarizationWorker,
+  startConversationThreadWorker,
+} from "@stanley2058/lilac-conversation-memory/thread-worker";
+import { parseCoreConfigV1ToUniversal } from "@stanley2058/lilac-utils";
 import { createCoreRuntimeCleanupSupervisor } from "../../src/runtime/core-runtime-cleanup";
 import {
   createCoreRuntimeFatalReporter,
@@ -39,6 +44,7 @@ import {
   resolveCoreGracefulDrainDeadlineMs,
   scheduleCoreBlobStoreClose,
   selectCoreRuntimeStopPass,
+  stopConversationThreadWorkers,
 } from "../../src/runtime/create-core-runtime";
 import {
   joinAgentRunRecoveryHeads,
@@ -1557,6 +1563,41 @@ describe("Core runtime startup", () => {
     done.resolve({ kind: "panic", panic });
     expect(await reported.promise).toBe(panic);
     expect(recorded).toHaveLength(1);
+  });
+
+  it("stops while a periodic conversation summarization runs", async () => {
+    const consoleError = spyOn(console, "error").mockImplementation(() => {});
+    const summarizationStarted = Promise.withResolvers<void>();
+    const summarizationWorker = startConversationThreadSummarizationWorker({
+      searchDbPath: "unused-search.db",
+      surfaceDbPath: "unused-surface.db",
+      createWorker: () => ({
+        onmessage: null,
+        onerror: null,
+        postMessage: () => summarizationStarted.resolve(),
+        terminate: () => undefined,
+      }),
+    });
+    const config = parseCoreConfigV1ToUniversal({});
+    config.conversation.thread.summarization.enabled = true;
+    const periodicWorker = startConversationThreadWorker({
+      runner: summarizationWorker,
+      getConfig: async () => config,
+      initialCheckDelayMs: 0,
+    });
+    try {
+      await summarizationStarted.promise;
+      const cleanup = createCoreRuntimeCleanupSupervisor(null);
+      await stopConversationThreadWorkers({
+        runCleanup: cleanup.run,
+        labelPrefix: "",
+        periodicWorker,
+        summarizationWorker,
+      });
+      cleanup.finish();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it("selects the full stop pass first, then retries only a residual router", () => {

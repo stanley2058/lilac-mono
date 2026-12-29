@@ -66,6 +66,8 @@ type ParentSignal = {
 };
 
 const CHILD_OUTPUT_START_RETRY_MS = 500;
+/** Covers the rest of Core's start, which comes before the restored parents run. */
+const PARENT_PROTECTION_MS = 120_000;
 
 type LiveParentTarget = Extract<WorkflowRun["completionTarget"], { kind: "live_parent" }>;
 type ChildOutputMessage = DecodedLilacMessageForTopic<OutReqTopic>;
@@ -381,7 +383,6 @@ export class WorkflowLiveParentBridge {
 
   async enableOrphanHandling(options?: {
     protectedParentRequestIds?: readonly string[];
-    protectionMs?: number;
   }): Promise<void> {
     this.orphanHandlingEnabled = true;
     for (const parentRequestId of options?.protectedParentRequestIds ?? []) {
@@ -402,7 +403,7 @@ export class WorkflowLiveParentBridge {
             );
           }
         })();
-      }, options?.protectionMs ?? 120_000);
+      }, PARENT_PROTECTION_MS);
       timer.unref?.();
       this.protectedParents.set(parentRequestId, timer);
     }
