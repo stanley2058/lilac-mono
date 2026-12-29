@@ -971,6 +971,8 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   }
   async function maintain() {
     return Result.gen(async function* () {
+      // Retries an input whose publication failed before its delivery was stored.
+      yield* Result.await(execution.kick());
       const config = options.getConfig();
       const maxAge = (yield* store.getDeployment()).settings.storageRetentionMaxAgeMs;
       if (maxAge !== null) {

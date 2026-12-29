@@ -501,6 +501,43 @@ describe("native execution admission", () => {
     }
   });
 
+  test.each(["settled", "rejected"] as const)(
+    "a %s run ends although the next message could not be published",
+    async (ending) => {
+      const f = fixture();
+      try {
+        const first = f.submit("first");
+        (await f.execution.kick(f.thread.id)).unwrap();
+        const run = f.request();
+        const next = f.submit("next", "followup");
+        const failure = new EventPublishTransportFailed({
+          cause: new Error("offline"),
+          eventType: lilacEventTypes.CmdRequestMessage,
+          message: "publication uncertain",
+        });
+        f.failPublication(failure);
+        const { settled, rejected } = f.execution.runnerLifecycle;
+        const ended =
+          ending === "settled"
+            ? await settled(run, "completed")
+            : await rejected(run.requestDeliveryId);
+        ended.unwrap();
+        expect(f.store.getInput(first.inputId).unwrap()).toMatchObject(
+          ending === "settled" ? { completedAt: 1_000 } : { state: "canceled" },
+        );
+        expect(f.warnings).toEqual([
+          { message: "Native input admission deferred", error: failure },
+        ]);
+
+        f.failPublication();
+        (await f.execution.kick()).unwrap();
+        expect(f.request().requestId).toBe(f.store.getInput(next.inputId).unwrap().requestId);
+      } finally {
+        f.close();
+      }
+    },
+  );
+
   test("a temporary failure publishes nothing more, but later inputs that ended still settle", async () => {
     const states = new Map<string, "owned" | "completed">();
     const f = fixture(undefined, false, (id) => Result.ok(states.get(id) ?? "missing"));

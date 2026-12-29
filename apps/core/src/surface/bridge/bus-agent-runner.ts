@@ -7721,7 +7721,17 @@ export async function startBusAgentRunner(params: {
           requestTerminalKind,
         );
         const settlementError = settled?.match({ ok: () => null, err: (error) => error });
-        if (settlementError) signalBusAgentRunnerHostFailure(settlementError);
+        // Throwing here would leave the session running for good.
+        if (settlementError) {
+          logger.error(
+            "native request settlement failed",
+            formatBridgeTaggedErrorForLog(settlementError, {
+              requestId: next.requestId,
+              sessionId: next.sessionId,
+              requestDeliveryId: next.requestDeliveryId,
+            }),
+          );
+        }
       }
       if (next.requestDeliveryId) params.onRequestSettled?.(next.requestDeliveryId);
       for (const requestDeliveryId of state.activeRun?.retainedRequestDeliveries.keys() ?? []) {

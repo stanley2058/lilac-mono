@@ -812,11 +812,7 @@ export function createNativeExecution(options: {
       return Result.gen(async function* () {
         const pending = yield* store.listPendingInputs();
         for (const id of new Set(pending.map((input) => input.threadId))) {
-          const admitted = await kick(id);
-          admitted.match({
-            ok: () => undefined,
-            err: (error) => options.warn?.("Native input admission deferred", error),
-          });
+          await admitNext(id);
         }
         return Result.ok(undefined);
       });
@@ -845,6 +841,15 @@ export function createNativeExecution(options: {
     const result = await running;
     followUps.delete(threadId);
     return result.andThenAsync(() => kick(threadId));
+  }
+
+  /** The run that ended must not fail because the next message could not be published. */
+  async function admitNext(threadId: string): Promise<void> {
+    const admitted = await kick(threadId);
+    admitted.match({
+      ok: () => undefined,
+      err: (error) => options.warn?.("Native input admission deferred", error),
+    });
   }
 
   function completeInput(
@@ -880,7 +885,7 @@ export function createNativeExecution(options: {
       const input = yield* store.getInput(native.inputId);
       yield* completeInput(input, outcome);
       activeCompactions.delete(input.requestId);
-      yield* Result.await(kick(native.threadId));
+      await admitNext(native.threadId);
       return Result.ok(undefined);
     });
   }
@@ -891,7 +896,7 @@ export function createNativeExecution(options: {
       if (!input || input.state === "target-ended") return Result.ok(undefined);
       yield* completeInput(input, "cancelled");
       activeCompactions.delete(input.requestId);
-      yield* Result.await(kick(input.threadId));
+      await admitNext(input.threadId);
       return Result.ok(undefined);
     });
   }
@@ -911,7 +916,7 @@ export function createNativeExecution(options: {
       if (remaining) cancelingThreads.set(threadId, remaining);
       else cancelingThreads.delete(threadId);
       yield* canceled;
-      yield* Result.await(kick(threadId));
+      await admitNext(threadId);
       return Result.ok(undefined);
     });
   }
@@ -929,9 +934,23 @@ export function createNativeExecution(options: {
     });
   }
 
+  async function stopDiscardedJobs(
+    threadId: string,
+    historyGeneration: number,
+  ): Promise<ResultType<void, Error>> {
+    const cutoff = store.getRewindCutoff(threadId, historyGeneration);
+    if (cutoff.isErr()) return Result.err(cutoff.error);
+    if (cutoff.value !== null)
+      await options.jobs?.stopSessionJobsSince(
+        nativeSessionId(threadId),
+        cutoff.value,
+        "thread_rewound",
+      );
+    return Result.ok(undefined);
+  }
+
   async function finishRewind(
     threadId: string,
-    turnId: string,
     historyGeneration: number,
     text: string,
   ): Promise<ResultType<{ text: string; historyGeneration: number }, Error>> {
@@ -939,13 +958,7 @@ export function createNativeExecution(options: {
       const runner = options.runner();
       if (!runner) return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
       yield* Result.await(runner.cancelNativeSession(nativeSessionId(threadId)));
-      const rewindCutoff = yield* store.getTurnInputCreatedAt(threadId, turnId);
-      if (rewindCutoff !== null)
-        await options.jobs?.stopSessionJobsSince(
-          nativeSessionId(threadId),
-          rewindCutoff,
-          "thread_rewound",
-        );
+      yield* Result.await(stopDiscardedJobs(threadId, historyGeneration));
       yield* reconcileCanonical(threadId);
       yield* store.finishMutation(threadId, historyGeneration);
       return Result.ok({ text, historyGeneration });
@@ -976,12 +989,7 @@ export function createNativeExecution(options: {
       const key = `${request.threadId}:${rewound.historyGeneration}`;
       const pending = rewinds.get(key);
       if (pending) return await pending;
-      const operation = finishRewind(
-        request.threadId,
-        request.turnId,
-        rewound.historyGeneration,
-        rewound.text,
-      );
+      const operation = finishRewind(request.threadId, rewound.historyGeneration, rewound.text);
       rewinds.set(key, operation);
       const result = await operation;
       rewinds.delete(key);
@@ -1015,9 +1023,10 @@ export function createNativeExecution(options: {
         return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
       for (const thread of pending) {
         if (runner) yield* Result.await(runner.cancelNativeSession(nativeSessionId(thread.id)));
-        const finished = reconcileCanonical(thread.id).andThen(() =>
-          store.finishMutation(thread.id, thread.historyGeneration),
-        );
+        const stopped = await stopDiscardedJobs(thread.id, thread.historyGeneration);
+        const finished = stopped
+          .andThen(() => reconcileCanonical(thread.id))
+          .andThen(() => store.finishMutation(thread.id, thread.historyGeneration));
         yield* store.skipUnreadable(thread.id, finished);
       }
       return Result.ok(undefined);

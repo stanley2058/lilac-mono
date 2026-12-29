@@ -3262,12 +3262,15 @@ export class NativeStore {
     );
   }
 
-  /** Rewind cancels the target's input but keeps its record, so this still answers afterwards. */
-  getTurnInputCreatedAt(threadId: string, turnId: string): NativeStoreResult<number | null> {
+  /**
+   * When the first discarded turn was requested, for the rewind that began this generation. The rewind
+   * commits its receipt with the new generation and keeps the canceled input, so a restart finds both.
+   */
+  getRewindCutoff(threadId: string, historyGeneration: number): NativeStoreResult<number | null> {
     return nativeStoreTransaction(this.db, () =>
       this.readRows(
-        "SELECT * FROM native_records WHERE kind='input' AND thread_id=? AND json_extract(data_json,'$.value.turnId')=? AND json_extract(data_json,'$.value.mode')!='steer' LIMIT 1",
-        [threadId, turnId],
+        "SELECT i.* FROM native_records c JOIN native_records i ON i.kind='input' AND i.thread_id=c.thread_id AND json_extract(i.data_json,'$.value.turnId')=json_extract(c.data_json,'$.value.result.turnId') AND json_extract(i.data_json,'$.value.mode')!='steer' WHERE c.kind='command' AND c.thread_id=? AND json_extract(c.data_json,'$.value.result.historyGeneration')=? LIMIT 1",
+        [threadId, historyGeneration],
       ).map((rows) => {
         const input = rows[0];
         return input?.kind === "input" ? input.value.createdAt : null;

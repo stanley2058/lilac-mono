@@ -15,6 +15,7 @@ import {
   createNativeIntegrationFixture,
   nativeFixtureTextResponse,
   nativePrompt,
+  turnSettled,
   waitForStore,
 } from "./integration-fixture";
 
@@ -91,6 +92,9 @@ async function harness(reply: (call: number) => string = () => "NO_REPLY") {
     thread,
     jobs,
     prompts,
+    /** What a new Core process does with the jobs of one that crashed. */
+    reconcileJobs: () =>
+      new JobService({ store: jobStore, logDir: path.join(dir, "logs") }).reconcileAfterRestart(),
     startService,
     read,
     untilStopped,
@@ -214,6 +218,37 @@ describe("rewinding", () => {
 
       expect(h.read(discarded.jobId)?.stopReason).toBe("thread_rewound");
       expect(h.read(kept.jobId)?.status).toBe("running");
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a restart that finishes the rewind silences the same jobs", async () => {
+    const h = await harness();
+    try {
+      await submit(h, "first");
+      const kept = await h.startService();
+      const target = await submit(h, "second");
+      const discarded = await h.startService();
+      if (!target.turnId) throw new Error("Full turn missing stable identity");
+      const { store, runtime } = h.fixture;
+      await turnSettled(store, h.thread.id, target.turnId);
+      store
+        .beginRewind("owner", {
+          threadId: h.thread.id,
+          commandId: crypto.randomUUID(),
+          turnId: target.turnId,
+          historyGeneration: 0,
+          revision: store.getThreadRecord(h.thread.id).unwrap().revision,
+        })
+        .unwrap();
+
+      h.reconcileJobs();
+      (await runtime.execution.recoverMutations()).unwrap();
+
+      expect(store.getThreadRecord(h.thread.id).unwrap().mutationPending).toBe(false);
+      expect(h.read(discarded.jobId)).toMatchObject({ status: "lost", delivery: "suppressed" });
+      expect(h.read(kept.jobId)).toMatchObject({ status: "lost", delivery: "pending" });
     } finally {
       await h.close();
     }
