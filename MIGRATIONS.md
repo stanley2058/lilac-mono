@@ -377,6 +377,13 @@ Stored native turns can record an optional `segments` list on their private outp
 turns decode unchanged. Older strict decoders reject the field, so restore a pre-upgrade native database
 to roll back.
 
+### Workflow triggers
+
+- `workflow.trigger.create` rejects a timestamp in the past. It used to accept one and run at once.
+- Only the user who created a trigger can cancel it from the same client. On native, a request acts as the
+  starter of its thread, so everyone who can edit the thread counts as that user. Triggers without a known user, and
+  callers without one, work as before.
+
 ## Core unified blob storage clean break
 
 Runtime startup does not read or rewrite blob state from before transcript schema 6 or workflow schema 26. Core stops, and so does release `build-36f8bfddc577-46383573740-1`, which prints the migration command.

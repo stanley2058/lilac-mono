@@ -160,6 +160,7 @@ describe("workflow trigger scheduler", () => {
     await using harness = openWorkflowHarness({ raw: new CapturingRawBus() });
     const { store, bus } = harness;
     const warning = spyOn(Logger.prototype, "warn").mockImplementation(() => {});
+    const info = spyOn(Logger.prototype, "info").mockImplementation(() => {});
     const definition = { kind: "cron", expression: "* * * * *", timezone: "UTC" } as const;
     try {
       createRevision(store);
@@ -188,8 +189,20 @@ describe("workflow trigger scheduler", () => {
         { triggerId: "trigger-2", fireAt: 100 },
         { triggerId: "trigger-2", fireAt: 60_000 },
       ]);
+      expect(info.mock.calls).toEqual([
+        [
+          "Workflow trigger skipped a run because its previous run is still active",
+          {
+            triggerId: "trigger-1",
+            fireAt: 60_000,
+            nextFireAt: 120_000,
+            lastRunId: store.getTrigger("trigger-1").unwrap()?.lastRunId,
+          },
+        ],
+      ]);
     } finally {
       warning.mockRestore();
+      info.mockRestore();
     }
   });
   it("defers a timestamp trigger at global capacity and fires after capacity is released", async () => {

@@ -423,6 +423,22 @@ function resolveScheduleTiming(
   }
 }
 
+/** User IDs of different surfaces cannot be compared, so only another user of the same one is denied. */
+function validateTriggerOwner(
+  { origin }: WorkflowTrigger,
+  caller: ReturnType<typeof requestProgressTarget>,
+): ResultType<void, ServerToolFailure> {
+  const isOtherUser =
+    origin.userId !== null &&
+    caller?.userId != null &&
+    origin.client === caller.platform &&
+    origin.userId !== caller.userId;
+  if (!isOtherUser) return Result.ok(undefined);
+  return Result.err(
+    workflowFailure("denied", "Only the user who created this workflow trigger can cancel it"),
+  );
+}
+
 function validateProjectScope(input: {
   canonicalProjectId: string;
   revision: WorkflowRevision;
@@ -920,6 +936,18 @@ export class ProgrammaticWorkflow extends DefinedServerTool {
           workflowFailure("usage", `Invalid workflow trigger timestamp: ${schedule.at}`),
         );
       }
+      if (timestampAt !== null && timestampAt <= now) {
+        // The same call can run again after its time has passed, and must return its trigger.
+        const existing = yield* durableWorkflowReadResult(store.getTrigger(triggerId));
+        if (!existing) {
+          return Result.err(
+            workflowFailure(
+              "usage",
+              `Workflow trigger timestamp is in the past: ${new Date(timestampAt).toISOString()}. It is now ${new Date(now).toISOString()}. Use workflow.run.trigger to run it now.`,
+            ),
+          );
+        }
+      }
       const progressTarget = resolveWorkflowProgressTarget(
         input.progress,
         requestTarget,
@@ -1080,6 +1108,8 @@ export class ProgrammaticWorkflow extends DefinedServerTool {
         canonicalProjectId: projectScope.canonicalProjectId,
         revision,
       });
+      const context = yield* decodeTriggerContext(opts?.context);
+      yield* validateTriggerOwner(trigger, requestProgressTarget(context));
       if (trigger.state === "completed" || trigger.state === "cancelled") {
         return Result.ok({
           ok: true as const,

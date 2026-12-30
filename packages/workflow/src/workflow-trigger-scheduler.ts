@@ -205,6 +205,14 @@ export class WorkflowTriggerScheduler {
         maxActiveRuns,
       });
     }
+    if (fired?.status === "skipped" && fired.reason === "overlap") {
+      this.logger.info("Workflow trigger skipped a run because its previous run is still active", {
+        triggerId: trigger.triggerId,
+        fireAt,
+        nextFireAt,
+        lastRunId: trigger.lastRunId,
+      });
+    }
     const firedRun = firedTriggerRun(fired);
     if (!firedRun) return;
     if (firedRun.progressTarget && this.input.progressCards) {

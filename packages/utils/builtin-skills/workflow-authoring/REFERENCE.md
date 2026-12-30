@@ -66,7 +66,7 @@ Timestamp trigger input:
 }
 ```
 
-`at` accepts an ISO timestamp or nonnegative epoch milliseconds.
+`at` accepts an ISO timestamp or nonnegative epoch milliseconds, and must be in the future.
 
 Cron trigger input:
 
