@@ -1030,7 +1030,7 @@ export class Surface extends DefinedServerTool {
         "surface.activities.recentAgentWrites": callable({
           name: "Surface Activities Recent Agent Writes",
           description:
-            "List recent visible messages written by the agent across sessions, with session IDs, message IDs, and short previews.",
+            "List recent visible messages written by the agent across sessions. Prints a JSON array of {sessionId, messageId, alias?, client, requestId, preview, updatedTs, truncated}.",
           inputSchema: activitiesRecentAgentWritesInputSchema,
           validation: "zod",
           run: (input, opts) => this.callActivitiesRecentAgentWrites(input, opts?.context),
@@ -1038,7 +1038,7 @@ export class Surface extends DefinedServerTool {
         "surface.sessions.list": callable({
           name: "Surface Sessions List",
           description:
-            "List sessions or channels through the selected surface adapter (adapters without listing return unsupported).",
+            "List sessions or channels through the selected surface adapter (adapters without listing return unsupported). Prints a JSON array of {channelId, guildId?, parentChannelId?, kind, title?, alias?}.",
           inputSchema: sessionsListInputSchema,
           validation: "zod",
           run: (input, opts) => this.callSessionsList(input, opts?.context),
@@ -1054,7 +1054,7 @@ export class Surface extends DefinedServerTool {
         "surface.messages.list": callable({
           name: "Surface Messages List",
           description:
-            "List messages in a session with cursor pagination and attachment hints (newest-first by default; prefer the Level 1 context tool for normal conversation lookup).",
+            "List messages in a session with cursor pagination and attachment hints (newest-first by default; prefer the Level 1 context tool for normal conversation lookup). Prints {meta, messages: [{messageId, userId, userName?, richText, ts, replyToMessageId?, referenced?, ...}]}.",
           inputSchema: messagesListInputSchema,
           validation: "zod",
           run: (input, opts) => this.callMessagesList(input, opts?.context),
@@ -1062,7 +1062,7 @@ export class Surface extends DefinedServerTool {
         "surface.messages.read": callable({
           name: "Surface Messages Read",
           description:
-            "Read one message by ID, including full attachment metadata, referenced message, and skipped-reply reason if present.",
+            "Read one message by ID, including full attachment metadata, referenced message, and skipped-reply reason if present. Prints {meta, message}, where message has the messages.list fields or is null.",
           inputSchema: messagesReadInputSchema,
           validation: "zod",
           run: (input, opts) => this.callMessagesRead(input, opts?.context),

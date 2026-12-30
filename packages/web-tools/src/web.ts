@@ -450,7 +450,7 @@ export class Web implements ServerTool {
         search: callable({
           name: "Web Search",
           description:
-            "Search the web across configured providers (with automatic retry and fallback) and return ranked results ({url, title, content, score}).",
+            "Search the web across configured providers (with automatic retry and fallback) and print a JSON array of ranked {url, title, content, score}.",
           inputSchema: webSearchInputSchema,
           validation: "zod",
           primaryPositional: "query",
