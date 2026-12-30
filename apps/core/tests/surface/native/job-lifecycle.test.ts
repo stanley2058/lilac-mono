@@ -1,7 +1,8 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Result } from "better-result";
 
@@ -9,6 +10,11 @@ import type { JobOwner, JobRecord } from "@stanley2058/lilac-execution/jobs/job-
 import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
+import { ScheduleService } from "@stanley2058/lilac-workflow/schedules/schedule-service";
+import { SqliteScheduleStore } from "@stanley2058/lilac-workflow/schedules/schedule-store";
+import { runScheduleCheck } from "../../../src/runtime/schedule-check";
+import { createSchedulePort } from "../../../src/runtime/schedule-port";
+import { createScheduleTool } from "../../../src/tools/schedule";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import {
   completed,
@@ -19,7 +25,35 @@ import {
   waitForStore,
 } from "./integration-fixture";
 
-async function harness(reply: (call: number) => string = () => "NO_REPLY") {
+type ModelResponse = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>;
+
+const thinkThenSkip = (): ModelResponse => ({
+  stream: simulateReadableStream({
+    chunks: [
+      { type: "reasoning-start", id: "thinking" },
+      { type: "reasoning-delta", id: "thinking", delta: "Still out of stock." },
+      { type: "reasoning-end", id: "thinking" },
+      {
+        type: "tool-call",
+        toolName: "skip_reply",
+        toolCallId: crypto.randomUUID(),
+        input: JSON.stringify({ reason: "Still out of stock." }),
+      },
+      {
+        type: "finish",
+        finishReason: { unified: "tool-calls", raw: "tool-calls" },
+        usage: {
+          inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 0, text: 0, reasoning: 0 },
+        },
+      },
+    ],
+  }),
+});
+
+async function harness(
+  reply: (call: number) => string | ModelResponse | Promise<string> = () => "NO_REPLY",
+) {
   const dir = mkdtempSync(path.join(tmpdir(), "lilac-native-jobs-"));
   const jobStore = new SqliteJobStore({ dbPath: path.join(dir, "jobs.db") });
   const jobs = new JobService({ store: jobStore, logDir: path.join(dir, "logs") });
@@ -33,7 +67,8 @@ async function harness(reply: (call: number) => string = () => "NO_REPLY") {
       modelId: "job-lifecycle-fixture",
       doStream: async ({ prompt }) => {
         prompts.push(JSON.stringify(prompt));
-        return nativeFixtureTextResponse(reply(prompts.length));
+        const response = await reply(prompts.length);
+        return typeof response === "string" ? nativeFixtureTextResponse(response) : response;
       },
     }),
   });
@@ -129,6 +164,14 @@ const idle = (h: Harness) =>
       .getThreadRecord(h.thread.id)
       .match({ ok: (thread) => thread.activeRunId === undefined, err: () => false }),
   );
+
+async function latestTurn(h: Harness) {
+  const synced = await h.client.threads.sync({ threadId: h.thread.id });
+  return synced.kind === "window"
+    ? synced.slots.findLast((slot) => slot.kind === "ready")
+    : undefined;
+}
+const latestTurnId = async (h: Harness) => (await latestTurn(h))?.turnId;
 
 describe("native thread actions stop jobs without telling the agent", () => {
   test("settling the thread", async () => {
@@ -255,6 +298,224 @@ describe("rewinding", () => {
   });
 });
 
+describe("native scheduled runs", () => {
+  const card = { title: "Restock watch", note: "Watch the shop." };
+  const run = (h: Harness, wakeId: string = crypto.randomUUID()) =>
+    h.fixture.runtime
+      .deliverJobWake({
+        wakeId,
+        threadId: h.thread.id,
+        userId: h.thread.starterId,
+        text: "Scheduled run of the restock watch",
+        scheduledRun: card,
+      })
+      .unwrap();
+  const latestMessages = async (h: Harness) => (await latestTurn(h))?.messages ?? [];
+
+  test("a reply shows below the card, without the prompt", async () => {
+    const h = await harness((call) => (call === 1 ? "Watching." : "It is back in stock."));
+    try {
+      await submit(h, "watch the shop");
+      const sent = h.prompts.length;
+      expect(run(h)).toBe("accepted");
+      await waitForStore(h.fixture.store, () => h.prompts.length > sent);
+      await idle(h);
+
+      const messages = await latestMessages(h);
+      expect(messages.map((message) => message.role)).toEqual(["system", "assistant"]);
+      expect(messages[0]?.parts).toMatchObject([{ type: "data-schedule", data: card }]);
+      expect(JSON.stringify(messages)).toContain("It is back in stock.");
+      expect(JSON.stringify(messages)).not.toContain("Scheduled run of the restock watch");
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a repeated delivery starts one run, even when the thread has changed since", async () => {
+    const h = await harness((call) => (call === 1 ? "Watching." : "It is back in stock."));
+    try {
+      await submit(h, "watch the shop");
+      const wakeId = crypto.randomUUID();
+      const sent = h.prompts.length;
+      expect(run(h, wakeId)).toBe("accepted");
+      // The thread now has an active run, so a new wake would be a follow-up.
+      expect(run(h, wakeId)).toBe("accepted");
+      await waitForStore(h.fixture.store, () => h.prompts.length > sent);
+      await idle(h);
+      expect(run(h, wakeId)).toBe("accepted");
+      await idle(h);
+      expect(h.prompts).toHaveLength(sent + 1);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("commands follow the tool access of the thread's starter", async () => {
+    const h = await harness(() => "Watching.");
+    const starter = h.thread.starterId;
+    const allowed = (userId: string | null) =>
+      h.fixture.runtime.canRunCommands({ threadId: h.thread.id, userId });
+    try {
+      expect(allowed(starter)).toBe(true);
+      expect(allowed(null)).toBe(true);
+      expect(allowed("stranger")).toBe(false);
+      const user = h.fixture.store.getUser(starter).unwrap();
+      h.fixture.store.upsertUser({ ...user, toolMode: "restricted" }).unwrap();
+      expect(allowed(starter)).toBe(false);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a run that worked without a reply shows its work and keeps the thread's status", async () => {
+    const h = await harness((call) => (call === 1 ? "Watching." : thinkThenSkip()));
+    const status = async () =>
+      (await h.client.threads.get({ threadId: h.thread.id })).displayStatus;
+    try {
+      await submit(h, "watch the shop");
+      const answered = (await latestTurnId(h)) ?? "";
+      expect(await status()).toBe("completed");
+      const sent = h.prompts.length;
+      run(h);
+      await waitForStore(h.fixture.store, () => h.prompts.length > sent);
+      await idle(h);
+
+      expect((await latestMessages(h)).map((message) => message.parts[0]?.type)).toEqual([
+        "data-schedule",
+        "data-activity",
+      ]);
+      expect(await status()).toBe("completed");
+      // The older reply is still unread, but its notification must not repeat.
+      expect(h.fixture.store.notificationContent(h.thread.starterId, h.thread.id).isErr()).toBe(
+        true,
+      );
+      await h.client.threads.markRead({ threadId: h.thread.id, turnId: answered });
+      expect(await status()).toBe("idle");
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a steer before the first output shows below the card", async () => {
+    const started = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<string>();
+    const h = await harness((call) => {
+      if (call !== 2) return "Watching.";
+      started.resolve();
+      return answer.promise;
+    });
+    try {
+      await submit(h, "watch the shop");
+      run(h);
+      await started.promise;
+      await h.client.inputs.submit({
+        ...nativePrompt(h.thread.id, "Check the other shop too"),
+        mode: "steer",
+      });
+      answer.resolve("It is back in stock.");
+      await idle(h);
+      const parts = (await latestMessages(h)).map((message) => message.parts[0]);
+      expect(parts.slice(0, 2)).toMatchObject([
+        { type: "data-schedule", data: card },
+        { type: "text", text: "Check the other shop too" },
+      ]);
+      expect(parts.filter((part) => part?.type === "data-schedule")).toHaveLength(1);
+    } finally {
+      answer.resolve("");
+      await h.close();
+    }
+  });
+
+  test("a schedule from the tool runs once its check passes, and ends with its thread", async () => {
+    const h = await harness((call) => (call === 1 ? "Watching." : "It is back in stock."));
+    const dir = mkdtempSync(path.join(tmpdir(), "lilac-native-schedules-"));
+    const store = new SqliteScheduleStore({ dbPath: path.join(dir, "schedules.db") });
+    let now = Date.now();
+    const schedules = new ScheduleService({ store, runCheck: runScheduleCheck, now: () => now });
+    const tool = createScheduleTool({ service: schedules, cwd: dir });
+    const call = (input: Parameters<NonNullable<typeof tool.execute>>[0]) =>
+      tool.execute!(input, {
+        toolCallId: crypto.randomUUID(),
+        messages: [],
+        context: {
+          requestId: "request",
+          sessionId: nativeSessionId(h.thread.id),
+          requestClient: "native",
+          currentTurnUserId: h.thread.starterId,
+        },
+      });
+    const anHourLater = async () => {
+      now += 60 * 60_000;
+      await schedules.tick();
+      await schedules.checksSettled();
+      await schedules.tick();
+    };
+    try {
+      await submit(h, "watch the shop");
+      await call({
+        action: "create",
+        title: card.title,
+        note: card.note,
+        everyMinutes: 60,
+        check: "grep -s 'in stock' page || exit 1",
+      });
+      schedules.start(
+        createSchedulePort({
+          isBusy: () => false,
+          isBashDisabled: () => false,
+          safetyMode: () => "trusted",
+          native: () => h.fixture.runtime,
+          discord: () => null,
+        }),
+      );
+      const sent = h.prompts.length;
+      await anHourLater();
+      expect(h.prompts).toHaveLength(sent);
+
+      writeFileSync(path.join(dir, "page"), "in stock: 3\n");
+      await anHourLater();
+      await waitForStore(h.fixture.store, () => h.prompts.length > sent);
+      await idle(h);
+      expect(h.prompts.at(-1)).toContain("in stock: 3");
+      expect((await latestMessages(h)).map((message) => message.parts[0])).toMatchObject([
+        { type: "data-schedule", data: card },
+        { type: "text", text: "It is back in stock." },
+      ]);
+
+      await h.client.threads.delete({
+        threadId: h.thread.id,
+        commandId: crypto.randomUUID(),
+        historyGeneration: 0,
+      });
+      await anHourLater();
+      expect(await call({ action: "list" })).toMatchObject({
+        schedules: [{ state: "ended", endReason: "conversation_closed" }],
+      });
+    } finally {
+      await schedules.stop();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+      await h.close();
+    }
+  });
+
+  test("a silent run shows nothing", async () => {
+    const h = await harness((call) => (call === 1 ? "Watching." : "NO_REPLY"));
+    try {
+      await submit(h, "watch the shop");
+      const sent = h.prompts.length;
+      run(h);
+      await waitForStore(h.fixture.store, () => h.prompts.length > sent);
+      await idle(h);
+      expect(JSON.stringify(await h.client.threads.sync({ threadId: h.thread.id }))).not.toContain(
+        card.title,
+      );
+    } finally {
+      await h.close();
+    }
+  });
+});
+
 describe("native job wakes", () => {
   test("the model sees the wake, and a silent reply leaves nothing for people", async () => {
     const h = await harness();
@@ -335,13 +596,6 @@ describe("native job wakes", () => {
       await h.close();
     }
   });
-
-  async function latestTurnId(h: Harness) {
-    const synced = await h.client.threads.sync({ threadId: h.thread.id });
-    return synced.kind === "window"
-      ? synced.slots.findLast((slot) => slot.kind === "ready")?.turnId
-      : undefined;
-  }
 });
 
 describe("a wake the agent answers", () => {

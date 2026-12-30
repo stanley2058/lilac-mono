@@ -734,6 +734,10 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = symbolsByModule({
     "SqliteJobStore.finish",
     "SqliteJobStore.claimWake",
   ],
+  "packages/workflow/src/schedules/schedule-store.ts": [
+    "SqliteScheduleStore.insert",
+    "SqliteScheduleStore.change",
+  ],
 }).map((identity): SqliteTransactionConsumerRegistration => ({
   identity,
   adapter: UTILS_SQLITE_TRANSACTION_ADAPTER_IDENTITY,

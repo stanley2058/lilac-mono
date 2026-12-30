@@ -292,3 +292,40 @@ test("only the linked message of a turn is marked", () => {
   expect(markup.match(/data-linked="true"/g)).toHaveLength(1);
   expect(markup).toMatch(/data-message-id="answer"[^>]*data-linked="true"/);
 });
+
+test("a scheduled run opens with its card, above the agent's work", () => {
+  const card: DisplayMessage = {
+    id: "card",
+    role: "system",
+    metadata: { createdAt: t0 },
+    parts: [
+      {
+        type: "data-schedule",
+        id: "card",
+        data: { title: "Restock watch", note: "Watch the shop." },
+      },
+    ],
+  };
+  const slot: ReadyTurnSlot = {
+    kind: "ready",
+    slotId: "scheduled-turn",
+    turnId: "scheduled-turn",
+    position: 0,
+    state: "complete",
+    messages: [card, toolMsg("t1", "bash curl", 1_000), finalMsg("f1", "Back in stock.", 2_000)],
+  };
+  const markup = renderToStaticMarkup(
+    <MessageServicesContext
+      value={{ canEdit: false, resourceUrl: (id) => id, onAction: () => {}, onReaction: () => {} }}
+    >
+      <Turn slot={slot} animateArrivals={false} onRewind={() => {}} onLoadMore={() => {}} />
+    </MessageServicesContext>,
+  );
+  const order = ["Restock watch", 'data-ui="work-summary"', "Back in stock."];
+  expect(order.map((text) => markup.indexOf(text))).toEqual(
+    order.map((text) => markup.indexOf(text)).toSorted((left, right) => left - right),
+  );
+  expect(markup).toContain("Restock watch");
+  expect(markup).not.toContain("Watch the shop.");
+  expect(markup.match(/About /g)).toHaveLength(1);
+});

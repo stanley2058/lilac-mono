@@ -253,6 +253,13 @@ export function createNativeRouter(
       list: secured.workflows.list.handler(serve(() => services.workflows.list)),
       get: secured.workflows.get.handler(serve(() => services.workflows.get)),
     },
+    schedules: {
+      list: secured.schedules.list.handler(serve(() => services.schedules.list)),
+      get: secured.schedules.get.handler(serve(() => services.schedules.get)),
+      update: secured.schedules.update.handler(serve(() => services.schedules.update)),
+      run: secured.schedules.run.handler(serve(() => services.schedules.run)),
+      delete: secured.schedules.delete.handler(serve(() => services.schedules.delete)),
+    },
     external: {
       list: secured.external.list.handler(serve(() => services.external.list)),
       read: secured.external.read.handler(serve(() => services.external.read)),

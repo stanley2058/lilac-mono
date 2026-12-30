@@ -23,6 +23,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "formatRequestSecretToolArgs",
       "createRequestSecretTool.execute",
     ],
+    "apps/core/src/tools/schedule.ts": ["formatScheduleToolArgs", "createScheduleTool.execute"],
     "apps/installer/src/config-document.ts": ["getConfigValue", "expandMergedParent"],
     "apps/installer/src/deployment.ts": ["validateDeploymentInputs", "startDeployment"],
     "apps/installer/src/optional.ts": [
@@ -351,6 +352,7 @@ export const BOUNDARY_DECODERS: Readonly<
     ],
     "packages/utils/agent-prompts.ts": ["parsePromptTemplateState"],
     "packages/utils/build-info.ts": ["decodeBuildInfo"],
+    "packages/workflow/src/schedules/schedule-store.ts": ["decodeScheduleRow"],
     "packages/workflow/src/workflow-action-resolver.ts": ["decodeWorkflowActionOutboxEvent"],
     "packages/workflow/src/workflow-artifact-persistence-codec.ts": ["decodeWorkflowValueArtifact"],
     "packages/workflow/src/workflow-persistence-codec.ts": [

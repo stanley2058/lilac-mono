@@ -128,6 +128,8 @@ it("keeps shared Compose and Dockerfile environment defaults equal", async () =>
   const coreNames = new Set(
     [...parseEnv.toString().matchAll(/env\.([A-Z][A-Z0-9_]+)/g)].map((match) => match[1]!),
   );
+  // The JavaScript runtime and the system tools read the time zone themselves.
+  coreNames.add("TZ");
   for (const key of Object.keys(environment)) {
     expect(
       coreNames.has(key) || key in imageEnvironment,

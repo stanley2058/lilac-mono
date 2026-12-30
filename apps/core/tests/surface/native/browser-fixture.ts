@@ -15,6 +15,7 @@ import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { createHash } from "node:crypto";
 import { createFixtureMcp } from "./mcp-fixture";
 import { startFixtureVoice } from "./fixture-voice";
+import { startFixtureSchedules } from "./fixture-schedules";
 
 const HTML_PREVIEW_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linecap="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>';
@@ -707,6 +708,7 @@ export async function startNativeBrowserFixture(
     ? undefined
     : createFixtureMcp({ dataDir: () => fixtureDataDir, publicUrl: `http://127.0.0.1:${port}` });
   const voice = startFixtureVoice();
+  const schedules = startFixtureSchedules();
   const fixture = await createNativeIntegrationFixture({
     mcpRegistry: mcpRegistry ?? simulated?.registry,
     ...(simulated
@@ -714,6 +716,7 @@ export async function startNativeBrowserFixture(
       : {}),
     model: new MockLanguageModelV4({ modelId: "native-fixture", doStream: fixtureStream }),
     questions: true,
+    schedules: schedules.service,
     port,
     configFiles: BROWSER_FIXTURE_CONFIG_FILES,
     allowedOrigins: [
@@ -819,12 +822,14 @@ export async function startNativeBrowserFixture(
     },
   }).catch((error: unknown) => {
     void voice.stop();
+    void schedules.stop();
     throw error;
   });
   if (!threads) throw new Error("Browser fixture data was not seeded");
   await simulated?.registry.reload();
   seedBrowserWorkflowViews(fixture.store, fixture.workflows);
   seedBrowserWorkflowHistory(fixture.workflows);
+  await schedules.seed(threads, fixture.runtime);
   const seeded = {
     ...threads,
     agents: seedBrowserAgentFollowUps(fixture.store, fixture.workflows, fixture.transcript),
@@ -839,6 +844,7 @@ export async function startNativeBrowserFixture(
     threads: seeded,
     links,
     close: async () => {
+      await schedules.stop();
       await fixture.close();
       await voice.stop();
     },

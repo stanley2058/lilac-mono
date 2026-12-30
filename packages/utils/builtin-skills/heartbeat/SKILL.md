@@ -1,6 +1,6 @@
 ---
 name: heartbeat
-description: Set up or verify heartbeat, watch an event, and run proactive follow-ups. Use on heartbeat wakes, when a conversation identifies a later check, or when the user replies to a proactive update, resolves or corrects an ongoing matter, changes a commitment, or refers to ongoing work missing from context.
+description: Set up or verify heartbeat, watch an event, and run proactive follow-ups. Use on heartbeat wakes, when a conversation identifies a later check, or when the user replies to a heartbeat update, resolves or corrects an ongoing matter, changes a commitment, or refers to ongoing work missing from context.
 ---
 
 # Heartbeat
@@ -8,6 +8,12 @@ description: Set up or verify heartbeat, watch an event, and run proactive follo
 Use the existing heartbeat lane and editable Markdown files. Core supplies periodic idle wakes; the
 files define the work. A watch's next-check time is evaluated on the next available wake, not an
 exact-time delivery guarantee.
+
+When the user asks for a reminder, a recurring task, or a watch that reports in the current conversation,
+use the `schedule` tool instead if `find_tools` lists it. It runs at the set time and can run a check
+command without a model turn. Heartbeat fits follow-ups you find yourself and watches that report elsewhere.
+Track each matter in one of the two, not both. When the user answers or corrects something a schedule
+reported, update that schedule's note instead of the files here.
 
 ## Choose a route
 

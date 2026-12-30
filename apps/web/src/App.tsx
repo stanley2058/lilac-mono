@@ -64,6 +64,7 @@ import {
   Archive,
   MessageCirclePlus,
   ArchiveRestore,
+  CalendarClock,
   Pencil,
   Trash2,
   Users,
@@ -75,6 +76,7 @@ import {
 import type {
   DisplayCatalog,
   NativeThread,
+  ScheduleSummary,
   SearchHit,
   SkillChoice,
 } from "@stanley2058/lilac-client-protocol";
@@ -103,6 +105,8 @@ import { SkillCatalogContext } from "./components/skill-mentions";
 import { toast } from "./components/ui/toast";
 import { refreshSidebar } from "./sidebar-queries";
 import { ExternalSidebar, ExternalSkeleton } from "./components/ExternalSidebar";
+import { ScheduleSidebar } from "./components/ScheduleSidebar";
+import { archivingEndsSchedules, showSchedule, useOpenThreadSchedules } from "./schedules";
 import { ViewSwitcher, type OtherView } from "./components/ViewSwitcher";
 import { WorkflowSidebar } from "./components/WorkflowSidebar";
 import { focusWorkflowCard } from "./workflow-board-store";
@@ -146,6 +150,9 @@ const Sharing = lazy(() =>
 const loadComposerEditor = () => import("./components/composer-editor");
 const WorkflowBoard = lazy(() =>
   import("./components/WorkflowBoard").then((module) => ({ default: module.WorkflowBoard })),
+);
+const ScheduleList = lazy(() =>
+  import("./components/ScheduleList").then((module) => ({ default: module.ScheduleList })),
 );
 const External = lazy(() =>
   import("./components/External").then((module) => ({ default: module.External })),
@@ -277,7 +284,8 @@ function Workspace(props: AppProps) {
       )
     : undefined;
   const settings = search.settings;
-  const viewedRouteThread = search.view === "workflows" ? undefined : routeThreadId;
+  const viewedRouteThread =
+    search.view === "workflows" || search.view === "scheduled" ? undefined : routeThreadId;
   const viewedNotificationThread =
     search.view === "others" ? search.otherThread : viewedRouteThread;
   const openNotificationThread = useEventCallback((threadId: string) => {
@@ -341,6 +349,8 @@ function Workspace(props: AppProps) {
   const archived = search.view === "archived";
   const external = search.view === "others" && viewer.role === "owner";
   const workflowsView = search.view === "workflows";
+  const scheduledView = search.view === "scheduled";
+  const chatHidden = external || workflowsView || scheduledView;
   const externalId = search.otherThread;
   const changeView = useEventCallback((change: Partial<WorkspaceSearch>) => {
     void navigate({
@@ -361,19 +371,20 @@ function Workspace(props: AppProps) {
   const narrow = useNarrowWorkspace();
   useModalSidebar(viewport, narrow && sidebar && !rightOpen, panels.getState().toggleSidebar);
   const [searchQuery, setSearchQuery] = useState("");
+  const filtersView = workflowsView || scheduledView;
   const queries = useQueryClient();
   const searchResults = useInfiniteQuery({
     ...searchOptions(client, searchQuery),
-    enabled: online && !!searchQuery && !workflowsView,
+    enabled: online && !!searchQuery && !filtersView,
     placeholderData: online && searchQuery ? keepPreviousData : undefined,
   });
   useEffect(() => {
     // Reset after the observer leaves the old query. Resetting an active search refetches it.
     if (!searchQuery) void queries.resetQueries({ queryKey: ["search"], type: "inactive" });
   }, [queries, searchQuery]);
-  // The workflows view searches workflow titles, so the same query filters its lists instead.
+  // These views search their own titles, so the same query filters their lists instead.
   const results =
-    searchQuery && !workflowsView
+    searchQuery && !filtersView
       ? {
           items: keyedSearchHits(searchResults.data?.pages.flatMap((page) => page.items) ?? []),
           nextCursor: searchResults.hasNextPage,
@@ -385,11 +396,13 @@ function Workspace(props: AppProps) {
   }, [searchResults.error]);
   const [rename, setRename] = useState<{ id: string; title: string }>();
   const [confirmDelete, setConfirmDelete] = useState<string>();
+  const [confirmArchive, setConfirmArchive] = useState<string>();
   useEffect(() => {
     if (active) return;
     setSharing(false);
     setRename(undefined);
     setConfirmDelete(undefined);
+    setConfirmArchive(undefined);
   }, [active]);
   const theme = useThemeMode();
   const drafts = useRef(new Map<string, Draft>());
@@ -1021,9 +1034,18 @@ function Workspace(props: AppProps) {
     toast.add({ title: "Regenerating title", type: "info" });
     void update(id, { regenerateTitle: true });
   });
-  const archiveSidebarThread = useEventCallback(
-    (id: string, archived: boolean) => void update(id, { archived }),
-  );
+  const openThreadSchedules = useEventCallback(useOpenThreadSchedules());
+  const archiveSidebarThread = useEventCallback(async (id: string, archived: boolean) => {
+    if (archived) {
+      const endsSchedules = await attempt(
+        () => archivingEndsSchedules(queries, client, id),
+        () => {},
+      );
+      // Ask as well when the schedules cannot be read.
+      if (endsSchedules !== false) return setConfirmArchive(id);
+    }
+    await update(id, { archived });
+  });
   const selectExternal = useEventCallback((id: string) => {
     changeView({ view: "others", otherThread: id, ref: undefined, message: undefined });
   });
@@ -1081,7 +1103,14 @@ function Workspace(props: AppProps) {
     },
   });
   const showView = useEventCallback((view?: OtherView) =>
-    changeView({ view, otherThread: undefined }),
+    // A reference covers the main panel, so it would hide the view.
+    changeView({
+      view,
+      otherThread: undefined,
+      ref: undefined,
+      message: undefined,
+      range: undefined,
+    }),
   );
   const openWorkflowThread = useEventCallback((threadId: string, source?: MessageLocation) => {
     blurForThreadNavigation();
@@ -1092,19 +1121,28 @@ function Workspace(props: AppProps) {
     }
     void navigate({ to: "/threads/$threadId", params: { threadId }, search: {} });
   });
+  /** The sidebar covers the main panel on narrow screens, so it steps aside. */
+  function revealMainPanel() {
+    if (isNarrowWorkspace() && panels.getState().sidebar.open) panels.getState().toggleSidebar();
+  }
   const selectWorkflowRun = useEventCallback((runId: string) => {
     focusWorkflowCard(runId);
-    // The sidebar covers the board on narrow screens, so step aside to reveal the card.
-    if (isNarrowWorkspace() && panels.getState().sidebar.open) panels.getState().toggleSidebar();
+    revealMainPanel();
   });
-  const otherView = external || archived || workflowsView ? search.view : undefined;
+  const selectSchedule = useEventCallback((scheduleId: string) => {
+    showSchedule(scheduleId);
+    revealMainPanel();
+  });
+  const openScheduleThread = useEventCallback(({ platform, thread }: ScheduleSummary) =>
+    platform === "native" ? openWorkflowThread(thread.id) : selectExternal(thread.id),
+  );
+  const showAllSchedules = useEventCallback(() => changeView({ otherThread: undefined }));
+  const otherView = external || archived || filtersView ? search.view : undefined;
+  const searchLabel = `Search ${filtersView ? search.view : "conversations"}`;
   const sidebarToolbar = useMemo(
     () => (
       <div className="sidebar-search-row flex items-center gap-1 min-w-0 mb-3">
-        <SidebarSearch
-          label={workflowsView ? "Search workflows" : "Search conversations"}
-          onSearch={setSearchQuery}
-        />
+        <SidebarSearch label={searchLabel} onSearch={setSearchQuery} />
         <nav
           className="sidebar-tabs flex items-center gap-0.5"
           aria-label="Conversation filters and actions"
@@ -1122,7 +1160,7 @@ function Workspace(props: AppProps) {
         </nav>
       </div>
     ),
-    [otherView, workflowsView, owner, showView, createThread],
+    [otherView, searchLabel, owner, showView, createThread],
   );
   const sidebarFooter = useMemo(
     () => (
@@ -1158,7 +1196,7 @@ function Workspace(props: AppProps) {
     [viewer, openSettings, openDesign, logout, settingsKeys.label],
   );
   const chatThread = selected ?? threadHeaderDetails(selectedMetadata.data);
-  const actionThread = !external && !workflowsView && !reference ? chatThread : undefined;
+  const actionThread = !chatHidden && !reference ? chatThread : undefined;
   const saveDraft = useCallback((id: string, value: Draft) => {
     drafts.current.set(id, value);
   }, []);
@@ -1177,6 +1215,11 @@ function Workspace(props: AppProps) {
     if (!thread) return;
     const conversationActions = (
       <>
+        {thread.hasActiveSchedule ? (
+          <IconButton label="Schedules" onClick={() => openThreadSchedules(thread.id)}>
+            <CalendarClock />
+          </IconButton>
+        ) : null}
         {thread.canShare ? (
           <IconButton label="Share conversation" tooltip="Share" onClick={() => setSharing(true)}>
             <Users />
@@ -1197,7 +1240,9 @@ function Workspace(props: AppProps) {
                   <Pencil />
                   Rename
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => archiveSidebarThread(thread.id, !thread.archived)}>
+                <DropdownMenuItem
+                  onClick={() => void archiveSidebarThread(thread.id, !thread.archived)}
+                >
                   {thread.archived ? <ArchiveRestore /> : <Archive />}
                   {thread.archived ? "Unarchive" : "Archive"}
                 </DropdownMenuItem>
@@ -1226,7 +1271,7 @@ function Workspace(props: AppProps) {
         <div className="hidden workspace:flex items-center gap-2">{conversationActions}</div>
       </header>
     );
-  }, [chatThread, renameSidebarThread, archiveSidebarThread]);
+  }, [chatThread, renameSidebarThread, archiveSidebarThread, openThreadSchedules]);
   return (
     <MessageIdentityContext.Provider value={identities}>
       <WorkingIndicatorsContext value={workingIndicators}>
@@ -1234,7 +1279,7 @@ function Workspace(props: AppProps) {
           <FileViewerProvider threadId={selectedId}>
             <NativeSubagentProvider
               threadId={selectedId ?? ""}
-              foreground={active && !external && !workflowsView && !reference}
+              foreground={active && !chatHidden && !reference}
             >
               <Tooltip.Provider delay={350}>
                 <main
@@ -1272,7 +1317,7 @@ function Workspace(props: AppProps) {
                     }
                     onArchive={
                       actionThread?.canEdit && actionThread.kind !== "dm"
-                        ? () => void update(actionThread.id, { archived: !actionThread.archived })
+                        ? () => void archiveSidebarThread(actionThread.id, !actionThread.archived)
                         : undefined
                     }
                     onDelete={
@@ -1335,7 +1380,14 @@ function Workspace(props: AppProps) {
                         {workflowsView && !results ? (
                           <WorkflowSidebar query={searchQuery} onSelect={selectWorkflowRun} />
                         ) : null}
-                        {(results || (!external && !workflowsView)) &&
+                        {scheduledView ? (
+                          <ScheduleSidebar
+                            query={searchQuery}
+                            threadId={search.otherThread}
+                            onSelect={selectSchedule}
+                          />
+                        ) : null}
+                        {(results || !chatHidden) &&
                           (results ? (
                             <>
                               <VirtualList
@@ -1467,9 +1519,19 @@ function Workspace(props: AppProps) {
                             <WorkflowBoard query={searchQuery} onOpen={openWorkflowThread} />
                           </Suspense>
                         ) : null}
+                        {!reference && scheduledView ? (
+                          <Suspense fallback={null}>
+                            <ScheduleList
+                              query={searchQuery}
+                              threadId={search.otherThread}
+                              onOpenThread={openScheduleThread}
+                              onShowAll={showAllSchedules}
+                            />
+                          </Suspense>
+                        ) : null}
                         {/* Hidden instead of unmounted, so switching views does not rebuild the timeline. */}
                         {!reference && selectedId && routeDraftExists ? (
-                          <Activity mode={!external && !workflowsView ? "visible" : "hidden"}>
+                          <Activity mode={chatHidden ? "hidden" : "visible"}>
                             <Chat
                               threadId={selectedId}
                               fallbackThread={selectedMetadata.data}
@@ -1489,7 +1551,7 @@ function Workspace(props: AppProps) {
                             />
                           </Activity>
                         ) : null}
-                        {!reference && !external && !workflowsView && !selectedId ? (
+                        {!reference && !chatHidden && !selectedId ? (
                           <div className="welcome">
                             <Button
                               title={
@@ -1565,6 +1627,31 @@ function Workspace(props: AppProps) {
                     </form>
                   </Modal>
                   <Modal
+                    open={!!confirmArchive}
+                    title="Archive conversation?"
+                    onClose={() => setConfirmArchive(undefined)}
+                  >
+                    <p>This ends any schedules it has.</p>
+                    <div className="dialog-actions flex justify-end gap-2 mt-6">
+                      <Button
+                        variant="secondary"
+                        className="rounded-sm px-4"
+                        onClick={() => setConfirmArchive(undefined)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        className="rounded-sm px-4"
+                        onClick={() => {
+                          if (confirmArchive) void update(confirmArchive, { archived: true });
+                          setConfirmArchive(undefined);
+                        }}
+                      >
+                        Archive
+                      </Button>
+                    </div>
+                  </Modal>
+                  <Modal
                     open={!!confirmDelete}
                     title="Delete conversation?"
                     onClose={() => setConfirmDelete(undefined)}
@@ -1572,7 +1659,7 @@ function Workspace(props: AppProps) {
                     <p>
                       {confirmDelete?.startsWith("draft:")
                         ? "This discards its message and unsaved file edits."
-                        : "This removes the conversation and makes its files unavailable. Any active run will be canceled."}
+                        : "This removes the conversation and makes its files unavailable. Any active run or schedule will be canceled."}
                     </p>
                     <div className="dialog-actions flex justify-end gap-2 mt-6">
                       <Button

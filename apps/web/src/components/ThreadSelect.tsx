@@ -8,6 +8,7 @@ import { sidebarPreferencesOptions } from "../sidebar-queries";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import {
   SquarePen,
+  CalendarClock,
   Clock3,
   Cpu,
   MessageSquare,
@@ -64,6 +65,7 @@ export function ThreadCard({
   settleDays,
   state,
   workflowActive,
+  scheduleActive,
   selected,
   pinned,
   settled,
@@ -84,6 +86,7 @@ export function ThreadCard({
   settleDays?: number;
   state: ThreadDisplayState;
   workflowActive?: boolean;
+  scheduleActive?: boolean;
   selected?: boolean;
   pinned?: boolean;
   settled?: boolean;
@@ -106,7 +109,7 @@ export function ThreadCard({
         onClick={onSelect}
         aria-current={selected ? "page" : undefined}
         aria-keyshortcuts={shortcut.aria}
-        aria-label={`${title || "Untitled"}, ${states[state].label}${workflowActive ? ", Workflow running" : ""}${draft && !selected ? ", Draft" : ""}`}
+        aria-label={`${title || "Untitled"}, ${states[state].label}${workflowActive ? ", Workflow running" : ""}${scheduleActive ? ", Scheduled" : ""}${draft && !selected ? ", Draft" : ""}`}
       />
       <span className="thread-card-copy relative pointer-events-none flex h-9 min-w-0 items-center gap-2 pr-2 pl-4">
         {state === "completed" && !selected ? (
@@ -144,6 +147,15 @@ export function ThreadCard({
                 aria-label="Pinned"
               >
                 <Pin />
+              </span>
+            ) : null}
+            {scheduleActive ? (
+              <span
+                className="grid size-[var(--ui-text-lg)] flex-none place-items-center text-muted-foreground [&_svg]:size-[var(--ui-icon-size)]"
+                role="img"
+                aria-label="Scheduled"
+              >
+                <CalendarClock />
               </span>
             ) : null}
             {workflowActive ? (
@@ -376,6 +388,7 @@ export function ThreadSelect({
           settleDays={settleDays}
           state={state}
           workflowActive={thread.hasActiveWorkflow}
+          scheduleActive={thread.hasActiveSchedule}
           selected={selected}
           pinned={pinned}
           settled={settled}

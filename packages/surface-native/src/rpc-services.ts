@@ -9,6 +9,7 @@ import { resolveLinkPreview } from "./link-preview";
 import type { NativeLiveFileService } from "./resources-live";
 import type { NativeSubagents } from "./subagents";
 import type { NativeWorkflows } from "./workflows";
+import type { NativeSchedules } from "./schedules";
 import { randomUUID } from "node:crypto";
 import type {
   BootstrapReply,
@@ -80,6 +81,7 @@ export type NativeRpcServiceOptions = {
   files?: Pick<NativeLiveFileService, "resolve" | "tree" | "document" | "saveDocument">;
   subagents?: Pick<NativeSubagents, "list" | "read" | "stream">;
   workflows?: Pick<NativeWorkflows, "list" | "get">;
+  schedules?: Pick<NativeSchedules, "list" | "get" | "update" | "run" | "delete" | "endThread">;
   store: NativeStore;
   auth: NativeAuthenticator;
   installationId: string;
@@ -132,9 +134,14 @@ function summarySignature(thread: NativeThread): string {
     thread.displayStatus,
     thread.waitingOn,
     thread.hasActiveWorkflow,
+    thread.hasActiveSchedule,
     thread.workingSince,
     thread.preview,
   ]);
+}
+
+function noSchedule() {
+  return Result.err(nativeFailure("not-found", "Schedule not found"));
 }
 
 function offsetCursor(cursor?: string): Result<number, Error> {
@@ -920,6 +927,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
           });
           if (input.archived === true) {
             void options.jobs?.stopSession(nativeSessionId(input.threadId), "thread_archived");
+            options.schedules?.endThread(input.threadId);
           }
           return Result.ok(updated);
         });
@@ -927,6 +935,7 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
       async delete(principal, input) {
         return Result.gen(async function* () {
           yield* Result.await(execution.deleteThread(principal.userId, input));
+          options.schedules?.endThread(input.threadId);
           return Result.ok(success());
         });
       },
@@ -1312,6 +1321,17 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
       get: (principal, input) =>
         options.workflows?.get(principal.userId, input) ??
         Result.err(nativeFailure("not-found", "Workflow not found")),
+    },
+    schedules: {
+      list: (principal) => options.schedules?.list(principal.userId) ?? Result.ok({ items: [] }),
+      get: (principal, input) =>
+        options.schedules?.get(principal.userId, input.scheduleId) ?? noSchedule(),
+      update: (principal, input) =>
+        options.schedules?.update(principal.userId, input) ?? noSchedule(),
+      run: (principal, input) =>
+        options.schedules?.run(principal.userId, input.scheduleId) ?? noSchedule(),
+      delete: (principal, input) =>
+        options.schedules?.delete(principal.userId, input.scheduleId) ?? noSchedule(),
     },
     external: {
       list(principal, input) {

@@ -323,8 +323,8 @@ export function displayedMessageId(
   completed: boolean,
   message: DisplayMessage,
 ): string | undefined {
-  const { prompt, incoming, response } = splitTurnLeadIn(messages);
-  if (message === prompt || message === incoming) return message.id;
+  const { prompt, incoming, scheduled, response } = splitTurnLeadIn(messages);
+  if (message === prompt || message === incoming || message === scheduled) return message.id;
   const holds = (parts: readonly DisplayPart[] | undefined) =>
     !!parts?.some((part) => message.parts.includes(part));
   if (!completed) return groupActivityMessages(response).find((shown) => holds(shown.parts))?.id;

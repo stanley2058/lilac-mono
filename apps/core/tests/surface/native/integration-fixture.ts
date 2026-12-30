@@ -1,5 +1,6 @@
 import { skipReplyTool } from "@stanley2058/lilac-surface-discord/skip-reply";
 import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
+import type { ScheduleService } from "@stanley2058/lilac-workflow/schedules/schedule-service";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -160,6 +161,7 @@ export async function createNativeIntegrationFixture(
     model?: MockLanguageModelV4;
     questions?: boolean;
     jobs?: JobService;
+    schedules?: ScheduleService;
     seed?: (
       store: NativeStore,
       transcript: SqliteTranscriptStore,
@@ -371,6 +373,7 @@ export async function createNativeIntegrationFixture(
   const runtime = (
     await createNativeRuntime({
       ...(options.jobs ? { jobs: options.jobs } : {}),
+      ...(options.schedules ? { schedules: options.schedules } : {}),
       generateTitle: async () =>
         Result.ok({ title: "Fixture conversation", needsRefinement: false }),
       installation,

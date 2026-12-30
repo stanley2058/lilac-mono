@@ -13,11 +13,16 @@ import {
   type BashBackgroundFields,
   type BashBackgroundOptions,
 } from "./bash-background";
-import { executeBash, type BashEnvironmentProvider, type BashToolInput } from "./bash-impl";
+import {
+  executeBash,
+  type BashEnvironmentProvider,
+  type BashToolInput,
+  type BashToolOutput,
+} from "./bash-impl";
 import { jobSummarySchema } from "./job";
 import { executeRestrictedBash } from "./restricted-bash";
 
-export { bashInputSchema };
+export { bashInputSchema, executeBash, type BashToolOutput };
 
 const bashExecutionErrorSchema = z.discriminatedUnion("type", [
   z.object({

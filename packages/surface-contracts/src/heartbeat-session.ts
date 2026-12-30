@@ -84,8 +84,9 @@ export function buildOrdinaryHeartbeatOverlay(params: {
 }): string {
   return [
     "## Heartbeat Context",
-    "For replies to proactive updates, resolutions, corrections, or changed commitments, use the heartbeat skill to reconcile shared working notes before finishing. Consult those notes when the relevant ongoing matter is missing from context.",
-    `For monitoring or later follow-up, use the heartbeat skill. Record sourceSessionId='${params.sessionId}' and sourceRequestId='${params.requestId}' with the watch. Capture the concrete current thread when the user says 'keep me posted here'.`,
+    "For replies to proactive updates, resolutions, corrections, or changed commitments, update the record that owns the matter. If that is a schedule, edit its note with the schedule tool. Otherwise use the heartbeat skill to reconcile shared working notes before finishing. Consult those notes when the relevant ongoing matter is missing from context.",
+    "When the user asks for a reminder, a recurring task, or to watch something, use the schedule tool if you have it: it runs on time and in this conversation. Use the heartbeat skill for follow-ups you find yourself, and for watches that report elsewhere.",
+    `For a heartbeat watch, record sourceSessionId='${params.sessionId}' and sourceRequestId='${params.requestId}' with the watch. Capture the concrete current thread when the user says 'keep me posted here'.`,
   ].join("\n");
 }
 

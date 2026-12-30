@@ -77,6 +77,7 @@ import { messageTargetStore } from "../message-target-store";
 import { useStore } from "zustand";
 import { WorkflowCard } from "./WorkflowCard";
 import { QuestionCard } from "./QuestionCard";
+import { ScheduledRunCard } from "./ScheduledRunCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { readMotionDuration } from "../theme/motion";
 import { Button } from "./ui/button";
@@ -159,6 +160,7 @@ export function AgentTurn(props: TurnProps) {
   const {
     prompt: firstUser,
     incoming: incomingMessage,
+    scheduled: scheduledMessage,
     response: rawRemaining,
   } = useMemo(() => splitTurnLeadIn(messages), [messages]);
   const settled = slot.state === "complete" || slot.state === "failed" || slot.state === "canceled";
@@ -168,7 +170,10 @@ export function AgentTurn(props: TurnProps) {
   recordActivityTimes(times, messages);
   const identities = useContext(MessageIdentityContext);
   const startedAt =
-    slot.startedAt ?? firstUser?.metadata?.createdAt ?? incomingMessage?.metadata?.createdAt;
+    slot.startedAt ??
+    firstUser?.metadata?.createdAt ??
+    incomingMessage?.metadata?.createdAt ??
+    scheduledMessage?.metadata?.createdAt;
   const duration =
     startedAt !== undefined && slot.settledAt !== undefined
       ? Math.max(0, slot.settledAt - startedAt)
@@ -233,7 +238,7 @@ export function AgentTurn(props: TurnProps) {
   const firstRemaining = completed ? completedSegments?.[0]?.messages[0] : remaining[0];
   const incomingContinues = sameMessageAuthor(incomingMessage, firstRemaining);
   const incomingSpacing = incomingContinues ? "mb-2" : "mb-4";
-  const hasLeadIn = !!firstUser || !!incomingMessage;
+  const hasLeadIn = !!firstUser || !!incomingMessage || !!scheduledMessage;
   const displayStream = useContext(DisplayStreamContext);
   const timelineThreadId = useContext(TimelineContext)?.threadId;
   const activitySource = useMemo(() => {
@@ -351,6 +356,16 @@ export function AgentTurn(props: TurnProps) {
             live={props.animateArrivals ?? true}
             showAvatar={!props.joinedBefore}
             showControls={!incomingContinues && !(props.joinedAfter && !hasRemaining)}
+          />
+        </div>
+      ) : null}
+      {scheduledMessage ? (
+        <div className="mb-4">
+          <MessageBody
+            message={scheduledMessage}
+            live={props.animateArrivals ?? true}
+            showAvatar={false}
+            showControls={false}
           />
         </div>
       ) : null}
@@ -1283,6 +1298,8 @@ export const MessageBody = memo(function MessageBody(
                       );
                     case "data-question":
                       return <QuestionCard key={part.id} question={part.data} />;
+                    case "data-schedule":
+                      return <ScheduledRunCard key={part.id} run={part.data} />;
                     case "data-secret-request":
                       return <SecretRequestCard key={part.id} request={part.data} />;
                     case "data-reactions":

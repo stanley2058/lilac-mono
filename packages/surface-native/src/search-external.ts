@@ -560,6 +560,14 @@ export class NativeExternalThreads {
     });
   }
 
+  /** By channel id, for records that keep only the id. */
+  async discordTitles(): Promise<ReadonlyMap<string, string>> {
+    const sessions = await this.sessions();
+    return new Map(
+      sessions.flatMap(({ ref, title }) => (title ? [[ref.channelId, title] as const] : [])),
+    );
+  }
+
   private display(run: RetainedRun, sessions: readonly SurfaceSession[]): ExternalThreadDisplay {
     const session = sessions.find((session) => session.ref.channelId === run.channelId);
     const ref = session?.ref;

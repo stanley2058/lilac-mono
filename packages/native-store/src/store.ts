@@ -37,6 +37,7 @@ import type {
   ReadyTurnSlot,
   ReplayCheckpoint,
   ReplayReply,
+  ScheduledRunCard,
   TurnSlot,
 } from "@stanley2058/lilac-client-protocol";
 import { isPendingSecretRequest } from "@stanley2058/lilac-client-protocol";
@@ -222,6 +223,18 @@ export const NATIVE_JOB_WAKE_COMMAND_PREFIX = "job-wake:";
 // thread ID. Casting the first parameter keeps the prepared plan and the column index.
 const THREAD_ID_PARAM = "CAST(?1 AS TEXT)";
 const TURN_VISIBLE = "json_array_length(data_json,'$.value.messages')>0";
+/**
+ * A finished scheduled run whose agent worked but wrote no reply. Nobody has to read it, so the
+ * thread keeps the status of the turn before it.
+ */
+const TURN_IS_QUIET_SCHEDULE = `CASE WHEN json_extract(data_json,'$.value.messages[0].parts[0].type')='data-schedule'
+  AND json_extract(data_json,'$.value.state')='complete'
+  THEN NOT EXISTS (
+    SELECT 1 FROM json_each(data_json,'$.value.messages') m,json_each(m.value,'$.parts') p
+    WHERE json_extract(m.value,'$.role')='assistant'
+      AND COALESCE(json_extract(m.value,'$.metadata.phase'),'final')='final'
+      AND json_extract(p.value,'$.type') IN ('text','data-resource','data-question','data-secret-request'))
+  ELSE 0 END`;
 const PENDING_QUESTIONS = `SELECT DISTINCT r.id,r.thread_id,
     json_extract(p.value,'$.data.respondentId'),json_extract(p.value,'$.data.historyGeneration')
   FROM native_records r,json_each(r.data_json,'$.value.messages') m,json_each(m.value,'$.parts') p
@@ -313,6 +326,7 @@ type NativeAcceptInputOptions = {
   readonly resolvedModelRequest?: DurableResolvedModelRequest;
   readonly activeRunId?: string;
   readonly authorId?: string;
+  readonly scheduledRun?: ScheduledRunCard;
 };
 
 export class NativeStore {
@@ -323,6 +337,7 @@ export class NativeStore {
   // Runner and workflow state: both are re-reported after a restart, so neither is persisted.
   private readonly waitingRuns = new Map<string, string>();
   private readonly activeWorkflows = new Map<string, Set<string>>();
+  private readonly activeSchedules = new Set<string>();
   private readonly reportedUnreadable = new Set<string>();
   constructor(
     private readonly db: Database,
@@ -356,6 +371,13 @@ export class NativeStore {
     else runs.delete(runId);
     if (runs.size) this.activeWorkflows.set(threadId, runs);
     else this.activeWorkflows.delete(threadId);
+    this.notify(threadId);
+  }
+
+  setScheduleActive(threadId: string, active: boolean): void {
+    if (active === this.activeSchedules.has(threadId)) return;
+    if (active) this.activeSchedules.add(threadId);
+    else this.activeSchedules.delete(threadId);
     this.notify(threadId);
   }
 
@@ -1076,6 +1098,7 @@ export class NativeStore {
            rowid=(SELECT rowid FROM native_records WHERE kind='turn' AND thread_id=${THREAD_ID_PARAM}
                   ORDER BY position DESC LIMIT 1) AS run_is_visible
          FROM native_records WHERE kind='turn' AND thread_id=${THREAD_ID_PARAM} AND ${TURN_VISIBLE}
+           AND NOT ${TURN_IS_QUIET_SCHEDULE}
          ORDER BY position DESC LIMIT 1`,
       )
       .get(threadId);
@@ -1164,6 +1187,7 @@ export class NativeStore {
         starterAvatarUrl: nativeUserDisplay(starter).avatarUrl,
         ...status,
         ...(this.activeWorkflows.has(thread.id) ? { hasActiveWorkflow: true as const } : {}),
+        ...(this.activeSchedules.has(thread.id) ? { hasActiveSchedule: true as const } : {}),
         archived: thread.archived,
         updatedAt: thread.updatedAt,
         revision: thread.revision,
@@ -1247,6 +1271,14 @@ export class NativeStore {
   notificationContent(actorId: string, threadId: string) {
     return Result.gen(function* () {
       const thread = yield* this.getThread(actorId, threadId);
+      const latest = this.db
+        .query<{ quiet: number }, [string]>(
+          `SELECT ${TURN_IS_QUIET_SCHEDULE} AS quiet FROM native_records WHERE kind='turn' AND thread_id=? ORDER BY position DESC LIMIT 1`,
+        )
+        .get(threadId);
+      // The status falls back to an older unread reply, which was already announced.
+      if (latest?.quiet)
+        return Result.err(nativeFailure("not-found", "The latest run wrote no reply"));
       const row = this.db
         .query<{ text: string | null }, [string]>(
           `SELECT (SELECT group_concat(json_extract(p.value,'$.text'),' ' ORDER BY p.key) FROM json_each(m.value,'$.parts') p WHERE json_extract(p.value,'$.type')='text') AS text FROM (SELECT data_json FROM native_records WHERE kind='turn' AND thread_id=? ORDER BY position DESC LIMIT 1) r,json_each(r.data_json,'$.value.messages') m WHERE json_extract(m.value,'$.role')='assistant' AND COALESCE(json_extract(m.value,'$.metadata.phase'),'final')='final' ORDER BY m.key DESC LIMIT 1`,
@@ -1555,6 +1587,12 @@ export class NativeStore {
           .run(input.section, position, input.section, this.now(), actorId, input.threadId);
         return Result.ok({ ok: true as const });
       }, this),
+    );
+  }
+
+  hasCommand(actorId: string, commandId: string): NativeStoreResult<boolean> {
+    return this.readRecord("command", commandKey(actorId, commandId)).map(
+      (record) => record !== null,
     );
   }
 
@@ -2412,6 +2450,7 @@ export class NativeStore {
         resolvedModelRequest: options.resolvedModelRequest,
         command: input.command,
         createdAt: this.now(),
+        scheduledRun: options.scheduledRun,
       };
       if (question) {
         yield* this.updateQuestion(actorId, thread.id, {
@@ -3252,11 +3291,26 @@ export class NativeStore {
           .get(turnId);
         if (owner?.thread_id !== threadId)
           return Result.err(nativeFailure("forbidden", "Turn belongs to another thread"));
-        const slot = { ...record.value, messages: [...record.value.messages, message] };
+        // A steer or a question can open the turn of a scheduled run before its first output does.
+        const opensTurn = record.value.messages.length === 0;
+        const run = opensTurn ? yield* this.getInputByRequestId(thread.activeRunId ?? "") : null;
+        const added =
+          run?.scheduledRun && run.turnId === turnId
+            ? [scheduleCardMessage(run, run.scheduledRun), message]
+            : [message];
+        const slot = { ...record.value, messages: [...record.value.messages, ...added] };
         this.writeRecord(turnId, { ...record, value: slot }, thread.id, slot.position);
-        this.bump(thread, "turn", turnId, [
-          { kind: "append-message", turnId, position: slot.position, message },
-        ]);
+        this.bump(
+          thread,
+          "turn",
+          turnId,
+          added.map((item) => ({
+            kind: "append-message" as const,
+            turnId,
+            position: slot.position,
+            message: item,
+          })),
+        );
         return Result.ok(undefined);
       }, this),
     );
@@ -3637,9 +3691,15 @@ export class NativeStore {
           .get(turnId);
         if (owner?.thread_id !== threadId)
           return Result.err(nativeFailure("forbidden", "Turn belongs to another thread"));
-        const changed = yield* transform(record.value, record.projection);
-        if (changed.slot.turnId !== turnId || changed.slot.position !== record.value.position)
+        const projected = yield* transform(record.value, record.projection);
+        if (projected.slot.turnId !== turnId || projected.slot.position !== record.value.position)
           return Result.err(nativeFailure("invalid", "Projection cannot change turn identity"));
+        const opensTurn = record.value.messages.length === 0 && projected.slot.messages.length > 0;
+        const request =
+          opensTurn && output ? yield* this.getInputByRequestId(output.requestId) : null;
+        const changed = request?.scheduledRun
+          ? withScheduleCard(projected, request, request.scheduledRun)
+          : projected;
         this.writeRecord(
           turnId,
           {
@@ -3964,12 +4024,14 @@ export class NativeStore {
     authorId = NATIVE_SERVICE_USER_ID,
     message?: DisplayMessage,
     resolvedModelRequest?: DurableResolvedModelRequest,
+    scheduledRun?: ScheduledRunCard,
   ): NativeStoreResult<NativeInputReceipt> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
         const receipt = yield* this.acceptInput(actorId, input, {
           authorId,
           resolvedModelRequest,
+          scheduledRun,
         });
         const accepted = yield* this.getInput(receipt.inputId);
         // A queued input has no turn until it is admitted, and a steer joins the active turn as
@@ -5073,6 +5135,31 @@ function streamExchanges(messages: readonly DisplayMessage[]): DisplayMessage[][
     else exchanges.at(-1)?.push(message);
   }
   return exchanges;
+}
+
+function scheduleCardMessage(input: NativeInputRecord, card: ScheduledRunCard): DisplayMessage {
+  return {
+    id: input.messageId,
+    role: "system",
+    metadata: { createdAt: input.createdAt },
+    parts: [{ type: "data-schedule", id: input.messageId, data: card }],
+  };
+}
+
+/** The card waits for the first output, so that a run with nothing to say leaves no trace. */
+function withScheduleCard<
+  Projected extends { slot: ReadyTurnSlot; changes: LiveUpdate["changes"] },
+>(projected: Projected, input: NativeInputRecord, card: ScheduledRunCard): Projected {
+  const message = scheduleCardMessage(input, card);
+  const { slot } = projected;
+  return {
+    ...projected,
+    slot: { ...slot, messages: [message, ...slot.messages] },
+    changes: [
+      { kind: "append-message", turnId: slot.turnId, position: slot.position, message },
+      ...projected.changes,
+    ],
+  };
 }
 
 function clearEditedTextSegments(

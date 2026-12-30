@@ -240,6 +240,31 @@ export function workflowRunsOptions(
   });
 }
 
+const SCHEDULE_POLL_MS = 10_000;
+const STARTING_SCHEDULE_POLL_MS = 2_000;
+
+export function schedulesOptions(client: NativeClient) {
+  return queryOptions({
+    queryKey: ["schedules", "list"],
+    queryFn: ({ signal }) => queryNativeRPC(client, (rpc) => rpc.schedules.list({}, { signal })),
+    staleTime: 0,
+    refetchInterval: (query) =>
+      query.state.data?.items.some((schedule) => schedule.starting)
+        ? STARTING_SCHEDULE_POLL_MS
+        : SCHEDULE_POLL_MS,
+  });
+}
+
+export function scheduleOptions(client: NativeClient, scheduleId: string) {
+  return queryOptions({
+    queryKey: ["schedules", "detail", scheduleId],
+    queryFn: ({ signal }) =>
+      queryNativeRPC(client, (rpc) => rpc.schedules.get({ scheduleId }, { signal })),
+    staleTime: 0,
+    refetchInterval: SCHEDULE_POLL_MS,
+  });
+}
+
 export function externalListOptions(client: NativeClient) {
   return infiniteQueryOptions({
     queryKey: ["external", "list"],

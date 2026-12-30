@@ -12,6 +12,7 @@ export function threadHeaderDetails(thread: NativeThread | undefined) {
     kind: thread.kind,
     title: thread.title,
     archived: thread.archived,
+    hasActiveSchedule: thread.hasActiveSchedule,
     starterId: thread.starterId,
     canEdit: thread.capabilities.edit,
     canShare: thread.capabilities.share,

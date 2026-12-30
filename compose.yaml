@@ -17,6 +17,8 @@ services:
         condition: service_healthy
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Default time zone of schedules and of commands. An IANA name, such as Asia/Taipei.
+      TZ: ${TZ:-UTC}
       # Opt-in: enable ANSI colors for logger output.
       # FORCE_COLOR: "1"
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}

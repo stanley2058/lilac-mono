@@ -2,6 +2,12 @@ import { checkLocalRunner } from "@stanley2058/lilac-execution/check-local-runne
 import { formatJobWakeText } from "@stanley2058/lilac-execution/jobs/job-events";
 import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
+import { ScheduleService } from "@stanley2058/lilac-workflow/schedules/schedule-service";
+import { SqliteScheduleStore } from "@stanley2058/lilac-workflow/schedules/schedule-store";
+import { runScheduleCheck } from "./schedule-check";
+import { createSchedulePort } from "./schedule-port";
+import { LOCAL_TOOLS_PLUGIN_ID } from "../plugins/builtin/plugin-ids";
+import { resolveSessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import {
   requestedSecretsDir,
   sweepRequestedSecrets,
@@ -665,6 +671,8 @@ export async function createCoreRuntime(
   let questionStore: SqliteQuestionStore | null = null;
   let jobStore: SqliteJobStore | null = null;
   let jobService: JobService | null = null;
+  let scheduleStore: SqliteScheduleStore | null = null;
+  let scheduleService: ScheduleService | null = null;
   let durableWorkflowStore: DurableWorkflowStore | null = null;
   let transcriptStore: SqliteTranscriptStore | null = null;
   let resourceService: CoreResourceService | null = null;
@@ -706,6 +714,15 @@ export async function createCoreRuntime(
         ? async () => {
             jobStore?.close();
             jobStore = null;
+          }
+        : undefined,
+    );
+    await cleanup.run(
+      "scheduleStore.createFailure.close",
+      scheduleStore
+        ? async () => {
+            scheduleStore?.close();
+            scheduleStore = null;
           }
         : undefined,
     );
@@ -858,6 +875,26 @@ export async function createCoreRuntime(
   jobService = jobServiceCreation.value;
   // Runs before the agent runner so recovered requests see their jobs as lost.
   jobService.reconcileAfterRestart();
+  const scheduleServiceCreation = Result.try({
+    try: () => {
+      const store = new SqliteScheduleStore({ dbPath: path.join(env.dataDir, "schedules.db") });
+      scheduleStore = store;
+      return new ScheduleService({
+        store,
+        runCheck: runScheduleCheck,
+        reportPanic: reportFatalError,
+      });
+    },
+    catch: captureRuntimeError,
+  }).mapError((captured) =>
+    projectCapturedRuntimeError(captured, "Schedule store creation failed"),
+  );
+  if (scheduleServiceCreation.isErr()) {
+    return finishCoreRuntimeCreateFailure(
+      createFailed(scheduleServiceCreation.error, "Schedule store creation failed"),
+    );
+  }
+  scheduleService = scheduleServiceCreation.value;
   const questionStoreCreation = Result.try({
     try: () =>
       new SqliteQuestionStore({
@@ -1701,6 +1738,7 @@ export async function createCoreRuntime(
             nativeRuntime = nativeRuntimeResultToHost(
               await createNativeRuntime({
                 ...(jobService ? { jobs: jobService } : {}),
+                ...(scheduleService ? { schedules: scheduleService } : {}),
                 installation: nativeInstallation,
                 bus: durableBus,
                 blobs: activeBlobStore,
@@ -2223,6 +2261,7 @@ export async function createCoreRuntime(
               workflowProgressCards: workflowProgressProjector,
               questions: questionService,
               ...(jobService ? { jobs: jobService } : {}),
+              ...(scheduleService ? { schedules: scheduleService } : {}),
               mcpRegistry,
               mcpOAuthProviders,
               mcpOAuthCallback,
@@ -2522,6 +2561,28 @@ export async function createCoreRuntime(
             },
           });
 
+          scheduleService?.start(
+            createSchedulePort({
+              isBusy: (sessionId) => stopAgentRunner?.isSessionBusy(sessionId) ?? true,
+              isBashDisabled: () =>
+                currentCoreConfig.plugins.disabled.includes(LOCAL_TOOLS_PLUGIN_ID),
+              safetyMode: ({ platform, sessionId }) => {
+                if (platform !== "discord")
+                  return resolveSessionSafetyMode(currentCoreConfig, sessionId);
+                const session = discordSurfaceStore?.getSession(sessionId);
+                if (!session) return "restricted";
+                return resolveSessionSafetyMode(
+                  currentCoreConfig,
+                  sessionId,
+                  session.parent_channel_id ?? undefined,
+                  session.guild_id ?? undefined,
+                );
+              },
+              native: () => nativeRuntime,
+              discord: () => stopRouter,
+            }),
+          );
+
           logger.debug("Bus agent runner started");
 
           const acceptedRecovery = await requestDeliveryCoordinator.recoverAccepted(
@@ -2733,6 +2794,7 @@ export async function createCoreRuntime(
     conversationThreadSummarizationStopping = true;
     const cleanup = createCoreRuntimeCleanupSupervisor(priorPanic);
     const safe = cleanup.run;
+    await safe("scheduleService.stop", () => scheduleService?.stop() ?? Promise.resolve());
     await safe("native.ingress.stop", async () => nativeRuntime?.stopIngress());
     const ownedBlobStore = stopPass === "full" ? blobStore : null;
     if (stopPass === "full") blobStore = null;
@@ -3020,6 +3082,11 @@ export async function createCoreRuntime(
         jobStore?.close();
         jobStore = null;
         jobService = null;
+      });
+      await safe("scheduleStore.close", async () => {
+        scheduleStore?.close();
+        scheduleStore = null;
+        scheduleService = null;
       });
       await safe("questionStore.close", async () => {
         questionStore?.close();

@@ -40,6 +40,7 @@ Use this map to find Lilac's own files and state under `DATA_DIR`. In the stock 
 | --- | --- | --- |
 | `data.sqlite3` | Durable workflows, runs, journals, and triggers; `SQLITE_URL` can move it | `packages/utils/env.ts`, `packages/workflow/src/durable-workflow-store.ts` |
 | `request-delivery.db` | Accepted prompts, controls, and delivery receipts | `apps/core/src/runtime/create-core-runtime.ts` |
+| `schedules.db` | Schedules from the `schedule` tool, with their notes and earlier note revisions | `packages/workflow/src/schedules/schedule-store.ts` |
 | `agent-transcripts.db` | Agent run transcripts | `packages/utils/core-config.ts` |
 | `native-surface.db` | Native web threads, messages, and settings | `packages/native-store` |
 | `discord-surface.db` | Discord surface state; `surface.discord.dbPath` can move it | `packages/utils/core-config.ts` |

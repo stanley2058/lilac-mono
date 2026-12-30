@@ -72,7 +72,7 @@ The fail-closed workspace inventory is `ACTIVE_WORKSPACES` in `scripts/architect
 - `packages/transcript`: agent transcripts, continuation bindings, and Core resources in `src/resource`.
 - `packages/utils`: shared Core configuration, environment, model/provider resolution, prompt workspace, skills parsing/discovery, OAuth helpers, logging, and common utilities.
 - `packages/web-tools`: web search providers, page acquisition, and page parsing.
-- `packages/workflow`: workflow definitions, engine, store, waits, triggers, and progress. `native/workflow-parser` is the Rust library that parses workflow scripts.
+- `packages/workflow`: workflow definitions, engine, store, waits, triggers, and progress, and the schedules of the `schedule` tool. `native/workflow-parser` is the Rust library that parses workflow scripts.
 
 ## Core Surfaces
 
@@ -150,6 +150,10 @@ Each command has a supervisor process, so a lost session ends its unfinished com
 - A service job's Lilac `tools` calls stop working when its request ends, because request capabilities expire with it.
 - A launch that crashes before recording its PID may leave an orphan.
 
+### Schedules
+
+`packages/workflow/src/schedules` owns schedules: the `schedule` tool runs the agent again in the conversation where it created one, with a note that it keeps between runs. Workflow triggers are separate: they start workflow runs. Runs reach a conversation as job wakes (`deliverJobWake`, `publishJobWake`), which `apps/core/src/runtime/schedule-port.ts` connects. `packages/surface-native/src/schedules.ts` decides who sees a schedule in the web app.
+
 ### Context and orchestration
 
 `context` finds and reads conversations, subagents, and workflow runs and changes nothing. `orchestrate` sends to, interrupts, and creates them. `apps/core/src/tools/agent-targets.ts` holds their shared identity and authorization checks, and `packages/surface-contracts/src/thread-ref.ts` parses the refs that both use: `native:<threadId>`, `discord:<channelId>[:<messageId>]`, and `wfrun:…`, each with an optional `#<item id>`.
@@ -212,7 +216,7 @@ Only one Core at a time uses a `DATA_DIR`, so what an earlier process claimed th
 
 - Operator-managed configuration and extensions: Core/MCP config, prompt workspace, skills, plugins, custom commands, personal workflow definitions, web themes (`themes/`), and the default tool workspace.
 - Secrets and credentials under `secret/`, and short-lived values from `request_secret` under `requested-secrets/`. Tool denylists and redaction reduce accidents, but same-user native code can bypass them; neither directory is an OS security boundary.
-- SQLite state for Discord cache/search and conversation threads, discovery, agent transcripts and continuation bindings, workflows, durable request delivery, background jobs, and the agent-run WAL. The workflow database path may be selected separately by `SQLITE_URL`.
+- SQLite state for Discord cache/search and conversation threads, discovery, agent transcripts and continuation bindings, workflows, durable request delivery, background jobs, schedules, and the agent-run WAL. The workflow database path may be selected separately by `SQLITE_URL`.
 - Transient or rebuildable artifacts and caches, including bounded tool-result artifacts and filesystem-search caches.
 
 ### Managed blobs and resources

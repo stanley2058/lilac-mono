@@ -13,6 +13,9 @@ import { Skeleton } from "../components/ui/skeleton";
 import { ThreadCard } from "../components/ThreadSelect";
 import { ViewSwitcher } from "../components/ViewSwitcher";
 import { WorkflowSidebarRow } from "../components/WorkflowSidebar";
+import { ScheduleRow } from "../components/ScheduleList";
+import { ScheduleSidebarRow } from "../components/ScheduleSidebar";
+import { scheduleDetailSample, scheduleSamples } from "../schedule-fixtures";
 import {
   WorkflowCardSource,
   workflowTrackListClass,
@@ -37,6 +40,7 @@ import {
 export function Threads() {
   const [selected, setSelected] = useState("working");
   const [workflowOpen, setWorkflowOpen] = useState(false);
+  const [openSchedule, setOpenSchedule] = useState<string>();
   const [action, setAction] = useState("");
   const [drafts, setDrafts] = useState(0);
   useThreadTargets(
@@ -92,6 +96,18 @@ export function Threads() {
             onSelect={() => {}}
           />
         </Specimen>
+        <Specimen title="Scheduled">
+          <ThreadCard
+            title="Nightly dependency audit"
+            starterName="Alex Chen"
+            showStarter={false}
+            updatedAt={now - 3_600_000}
+            now={now}
+            state="idle"
+            scheduleActive
+            onSelect={() => {}}
+          />
+        </Specimen>
         <Specimen title="View switcher">
           <div className="flex justify-end gap-2">
             <ViewSwitcher owner onChange={() => {}} />
@@ -104,6 +120,28 @@ export function Threads() {
             <WorkflowSidebarRow run={workflowRunSamples[1]!} onSelect={() => {}} />
             <WorkflowSidebarRow run={workflowRunSamples[0]!} onSelect={() => {}} />
             <WorkflowSidebarRow run={workflowRunSamples[2]!} onSelect={() => {}} />
+          </div>
+        </Specimen>
+        <Specimen title="Schedule list">
+          <div className="w-72 rounded-card bg-sidebar px-(--ui-inset-card) py-[calc(var(--ui-inset-card)-2px)]">
+            {scheduleSamples.map((schedule) => (
+              <ScheduleSidebarRow key={schedule.id} schedule={schedule} onSelect={() => {}} />
+            ))}
+          </div>
+        </Specimen>
+        <Specimen title="Schedules">
+          <div className="flex flex-col gap-0.5">
+            {scheduleSamples.map((schedule) => (
+              <ScheduleRow
+                key={schedule.id}
+                schedule={schedule}
+                detail={scheduleDetailSample}
+                open={openSchedule === schedule.id}
+                onOpenChange={(open) => setOpenSchedule(open ? schedule.id : undefined)}
+                onOpenThread={() => {}}
+                onAction={() => {}}
+              />
+            ))}
           </div>
         </Specimen>
         <Specimen title="Workflow board">

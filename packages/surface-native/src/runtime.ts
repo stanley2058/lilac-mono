@@ -1,5 +1,6 @@
 import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "@stanley2058/lilac-native-store/store";
 import type { JobService, JobWakeDelivery } from "@stanley2058/lilac-execution/jobs/job-service";
+import type { ScheduleService } from "@stanley2058/lilac-workflow/schedules/schedule-service";
 import type { ModelReasoningEffort } from "@stanley2058/lilac-utils";
 import { NativeQuestions } from "./questions";
 import { NativeSecretRequests } from "./secret-requests";
@@ -20,6 +21,7 @@ import { createNativeTitleGeneration, type NativeTitleGenerator } from "./title-
 import { createNativeVoice } from "./voice";
 import { NativeSubagents, type SubagentReader } from "./subagents";
 import { NativeWorkflows } from "./workflows";
+import { NativeSchedules } from "./schedules";
 import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import path from "node:path";
 import { Panic, Result, type Result as ResultType } from "better-result";
@@ -27,6 +29,7 @@ import { FileSystem } from "@stanley2058/lilac-fs";
 import {
   DEFAULT_DM_CONTEXT_GAP_MS,
   DEFAULT_DM_TIMESTAMP_GAP_MS,
+  type ScheduledRunCard,
 } from "@stanley2058/lilac-client-protocol";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import {
@@ -128,6 +131,7 @@ type NativeOutputSubscription = {
 
 export type NativeRuntimeOptions = {
   jobs?: JobService;
+  schedules?: ScheduleService;
   generateTitle?: NativeTitleGenerator;
   installation: NativeInstallation;
   bus: LilacBus;
@@ -372,6 +376,15 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     surface,
     workflows: options.workflows,
   });
+  const schedules = options.schedules
+    ? new NativeSchedules({
+        native: store,
+        schedules: options.schedules,
+        discordTitles: () => external.discordTitles(),
+        warn: options.warn,
+      })
+    : undefined;
+  const stopScheduleFlags = schedules?.followActive();
   const computer = new NativeComputer(store, options.mcpRegistry);
   const services = createNativeRpcServices({
     ...(options.jobs ? { jobs: options.jobs } : {}),
@@ -385,6 +398,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     files: liveFiles,
     subagents,
     workflows,
+    ...(schedules ? { schedules } : {}),
     store,
     auth,
     installationId: nativeConfig.installationId ?? "operator",
@@ -939,6 +953,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     stopModelCatalog = undefined;
     unsubscribe?.();
     unsubscribe = undefined;
+    stopScheduleFlags?.();
     clearInterval(operatorTimer);
     await operatorMaintenance;
     await operatorGateway?.stop();
@@ -1007,12 +1022,33 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     if (error.code === "not-found" || error.code === "forbidden") return Result.ok("abandon");
     return Result.err(error);
   }
-  /** The turn stays hidden unless the agent writes a reply. */
+  function isThreadClosed(threadId: string): boolean {
+    return store.getThreadRecord(threadId).match({
+      ok: (thread) => thread.deleted || thread.archived,
+      err: (error) => error._tag === "NativeStoreFailure" && error.code === "not-found",
+    });
+  }
+  /** A thread runs with the tool access of its starter, and `userId` must still be able to use it. */
+  function canRunCommands(input: { threadId: string; userId: string | null }): boolean {
+    return store
+      .getThreadRecord(input.threadId)
+      .andThen((thread) =>
+        store
+          .authorizeThread(input.userId ?? thread.starterId, thread.id, true)
+          .andThen(() => store.getUser(thread.starterId)),
+      )
+      .match({ ok: (starter) => starter.toolMode === "full", err: () => false });
+  }
+  /**
+   * The turn stays hidden unless the agent writes a reply. A scheduled run then also shows its
+   * card.
+   */
   function deliverJobWake(input: {
     readonly wakeId: string;
     readonly threadId: string;
     readonly userId: string | null;
     readonly text: string;
+    readonly scheduledRun?: ScheduledRunCard;
   }): ResultType<JobWakeDelivery, Error> {
     const found = store.getThreadRecord(input.threadId);
     if (found.isErr()) return wakeLookupFailure(found.error);
@@ -1022,6 +1058,14 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     const actorId = input.userId ?? thread.starterId;
     const authorized = store.authorizeThread(actorId, thread.id, true);
     if (authorized.isErr()) return wakeLookupFailure(authorized.error);
+    const commandId = `${NATIVE_JOB_WAKE_COMMAND_PREFIX}${input.wakeId}`;
+    // The thread can have changed since, which would make the same wake look like another command.
+    const known = store.hasCommand(actorId, commandId);
+    if (known.isErr()) return Result.err(known.error);
+    if (known.value) {
+      kick(thread.id);
+      return Result.ok("accepted");
+    }
     const model = resolveModel(thread.modelId).unwrapOr(null);
     if (!model) return Result.ok("unavailable");
     return store
@@ -1029,7 +1073,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
         actorId,
         {
           threadId: thread.id,
-          commandId: `${NATIVE_JOB_WAKE_COMMAND_PREFIX}${input.wakeId}`,
+          commandId,
           historyGeneration: thread.historyGeneration,
           text: input.text,
           attachmentIds: [],
@@ -1039,6 +1083,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
         "lilac",
         undefined,
         model,
+        input.scheduledRun,
       )
       .map((): JobWakeDelivery => {
         kick(thread.id);
@@ -1048,6 +1093,8 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
 
   return Result.ok({
     deliverJobWake,
+    isThreadClosed,
+    canRunCommands,
     descriptor,
     adapter,
     execution,

@@ -374,6 +374,47 @@ export function seedNativeBrowserFixture(
       "UPDATE native_records SET data_json=json_set(data_json,'$.value.messages',json('[]')) WHERE id=?",
     )
     .run(latestSilentWake.turnId!);
+  const scheduled = store
+    .createThread("owner", { commandId: "browser-scheduled", title: "Scheduled run" })
+    .unwrap();
+  completedTurn(
+    store,
+    options.transcript,
+    scheduled.id,
+    0,
+    "Tell me when the blue kettle is back in stock.",
+    "I check the shop every hour and tell you when it is back.",
+  );
+  const scheduledRun = completedTurn(
+    store,
+    options.transcript,
+    scheduled.id,
+    1,
+    "This prompt stands in for the scheduled run's hidden one.",
+    "The blue kettle is back in stock, at €39.",
+  );
+  options.database
+    .query(
+      "UPDATE native_records SET data_json=json_set(data_json,'$.value.messages[0]',json(?)) WHERE id=?",
+    )
+    .run(
+      JSON.stringify({
+        id: "browser-scheduled-card",
+        role: "system",
+        metadata: { createdAt: Date.now(), position: 0 },
+        parts: [
+          {
+            type: "data-schedule",
+            id: "browser-scheduled-card",
+            data: {
+              title: "Blue kettle restock",
+              note: "Watch the blue kettle's product page until it is in stock.\n\n- Tell the user the price, then delete this schedule.\n- The user only wants the 1.7 l model.\n\n**Last seen:** out of stock, €39.",
+            },
+          },
+        ],
+      } satisfies DisplayMessage),
+      scheduledRun.turnId!,
+    );
   const rich = store
     .createThread("owner", { commandId: "browser-rich", title: "Markdown, math, and diagrams" })
     .unwrap();
@@ -518,6 +559,7 @@ export function seedNativeBrowserFixture(
     articles,
     questions,
     jobWake: jobWake.id,
+    scheduled: scheduled.id,
     rich: rich.id,
     history: long.id,
     largeTurn: largeTurn.id,

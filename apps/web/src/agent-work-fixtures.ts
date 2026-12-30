@@ -331,6 +331,30 @@ function turn(
     messages: [prompt, ...messages],
   };
 }
+/** A scheduled turn opens with a card in place of a prompt. */
+function scheduledTurn(messages: DisplayMessage[], state?: ReadyTurnSlot["state"]): ReadyTurnSlot {
+  return {
+    ...turn([], state),
+    messages: [
+      {
+        id: "demo_schedule",
+        role: "system",
+        metadata: { createdAt: demoTime },
+        parts: [
+          {
+            type: "data-schedule",
+            id: "demo_schedule",
+            data: {
+              title: "Saturday forecast",
+              note: "Check Saturday's forecast every morning at 08:00.\n\n- Tell me only when the plan has to change.\n- Stop after Saturday.\n\n**Last seen:** dry until 14:00, light rain after.",
+            },
+          },
+        ],
+      },
+      ...messages,
+    ],
+  };
+}
 export const demoQuestion: Extract<DisplayPart, { type: "data-question" }>["data"] = (() => {
   const prompts = [
     {
@@ -910,6 +934,12 @@ export const agentWorkStages: AgentWorkStage[] = [
         settledAt: demoTime + 120_000,
       },
     ],
+  },
+  {
+    id: "scheduled",
+    label: "Scheduled run",
+    description: "A run that a schedule started. The card opens to the note the agent got.",
+    frames: [scheduledTurn([work]), scheduledTurn([work, final], "complete")],
   },
   {
     id: "steering",

@@ -61,6 +61,12 @@ Use the absolute path so root never resolves an agent-installed executable from 
 
 External plugins are trusted in-process Core code loaded from `/data/plugins`. The operator token is not a hostile-agent boundary if an agent can install or modify those plugins; use this topology only with trusted agents or separately restrict plugin management.
 
+## Time zone
+
+Set `TZ` in the deployment environment to an IANA name such as `Asia/Taipei`, then recreate the container. Schedules without their own zone use it, and so do commands such as `date`. The default is UTC, and a misspelled name silently becomes UTC. A deployment whose `compose.yaml` came from an earlier release needs a `TZ: ${TZ:-UTC}` line in the `lilac` environment.
+
+A cron schedule keeps the zone it was created with, so changing `TZ` later does not move it.
+
 ## Storage And UID
 
 Compose mounts persistent state at `/data` and optional agent configuration and SSH directories under `/home/lilac`. Configured MCP servers live in `/data/mcp-config.yaml`; MCP OAuth credentials persist under `/data/secret/mcp-oauth` and are deliberately retained when a server definition is removed. Keep secrets out of the image and source control, restrict deployment environment-file permissions, and recreate the container after rotating credentials:

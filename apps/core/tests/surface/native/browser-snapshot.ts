@@ -27,6 +27,7 @@ const snapshotSchema = z.strictObject({
     articles: z.string(),
     questions: z.string(),
     jobWake: z.string(),
+    scheduled: z.string(),
     rich: z.string(),
     history: z.string(),
     largeTurn: z.string(),

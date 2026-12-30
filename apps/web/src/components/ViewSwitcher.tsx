@@ -1,5 +1,5 @@
 import { memo, useState, type WheelEvent } from "react";
-import { Archive, Globe, MessagesSquare, Workflow } from "lucide-react";
+import { Archive, CalendarClock, Globe, MessagesSquare, Workflow } from "lucide-react";
 import { createWheelStepper } from "../wheel-stepper";
 import { IconButton } from "./ui";
 import {
@@ -11,11 +11,12 @@ import {
 } from "./ui/dropdown-menu";
 
 /** The default conversation list has no value in the URL. */
-export type OtherView = "workflows" | "others" | "archived";
+export type OtherView = "workflows" | "scheduled" | "others" | "archived";
 
 const views = [
   { id: "conversations", label: "Conversations", icon: MessagesSquare, ownerOnly: false },
   { id: "workflows", label: "Workflows", icon: Workflow, ownerOnly: false },
+  { id: "scheduled", label: "Scheduled", icon: CalendarClock, ownerOnly: false },
   { id: "others", label: "External", icon: Globe, ownerOnly: true },
   { id: "archived", label: "Archived", icon: Archive, ownerOnly: false },
 ] as const;

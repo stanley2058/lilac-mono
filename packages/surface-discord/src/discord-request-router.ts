@@ -343,6 +343,11 @@ export type DiscordJobWakeInput = {
   readonly sessionId: string;
   readonly originMessageId: string | null;
   readonly promptText: string;
+  /**
+   * A scheduled run starts even when the session has no history, because its prompt says what to do.
+   * Outside threads and DMs it takes no history, which by then can be another conversation.
+   */
+  readonly isScheduled?: boolean;
 };
 
 /** An input that its request accepted but never read, or that arrived after the request ended. */
@@ -2095,16 +2100,15 @@ export async function startDiscordRequestRouter(
     if (origin?.session.platform !== "discord") return Result.ok("unavailable");
     const { parentChannelId, guildId } = origin.session;
 
-    const transcript = params.transcriptStore?.getLatestTranscriptBySession?.({
+    const isDm = guildId === undefined;
+    const takesHistory = !input.isScheduled || isDm || parentChannelId !== undefined;
+    const transcriptStore = takesHistory ? params.transcriptStore : undefined;
+    const transcript = transcriptStore?.getLatestTranscriptBySession?.({
       sessionId: input.sessionId,
     });
     const history = transcript?.unwrapOr(null);
-    const skip = discordSkippedReply(
-      params.transcriptStore,
-      input.sessionId,
-      input.originMessageId,
-    );
-    if (!history && !skip) return Result.ok("unavailable");
+    const skip = discordSkippedReply(transcriptStore, input.sessionId, input.originMessageId);
+    if (!history && !skip && !input.isScheduled) return Result.ok("unavailable");
     // A row ending in a skip holds a response nobody saw, possibly to another input. The origin's
     // own input and saved turn replace it below.
     const skippedRow = Boolean(skip && history && completedSkipReply(history.messages));
@@ -2131,7 +2135,6 @@ export async function startDiscordRequestRouter(
     const bus = prepared.unwrapOr(null);
     if (!bus) return Result.ok("unavailable");
 
-    const isDm = guildId === undefined;
     const published = await publishBusRequest({
       requestDeliveryId: input.wakeId,
       requestId: formatDiscordJobWakeRequestId({

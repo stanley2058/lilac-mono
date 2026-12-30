@@ -206,7 +206,8 @@ latest settled turn is visible in the foreground tab. Working and failed runs ha
 
 Settling or archiving a conversation stops its background jobs without telling the agent, as deleting
 it does. Settling is a per-user preference, so it stops jobs only when that person has edit access.
-Moving a conversation back does not restart them.
+Moving a conversation back does not restart them. Archiving or deleting also ends the conversation's
+schedules; settling does not.
 
 The thread's model selection applies to new full turns. Active runs retain their selected model.
 With config v3, the picker searches the available provider catalog and configured aliases. Favorites

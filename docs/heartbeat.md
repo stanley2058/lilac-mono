@@ -2,7 +2,8 @@
 
 Use the built-in `heartbeat` skill to configure the lane through conversation. The runtime supplies
 periodic idle wakes; editable Markdown defines responsibilities, discovery, next checks, and outreach.
-Native is optional. There is no new scheduler, watch database, or setup UI.
+Native is optional. There is no watch database or setup UI. For reminders, recurring tasks, and watches that
+the user asks for in a conversation, the agent uses the `schedule` tool, which runs on time.
 
 ## Deployment and setup
 

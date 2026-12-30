@@ -7,15 +7,23 @@ export const isIncoming = (message: DisplayMessage) =>
   message.role === "assistant" &&
   !!message.metadata?.inputId &&
   message.metadata.inputMode !== "steer";
-export const isTurnLeadIn = (message: DisplayMessage) => isPrompt(message) || isIncoming(message);
+/** What started a scheduled turn. It renders where a prompt would. */
+export const isScheduledRun = (message: DisplayMessage) =>
+  message.parts.some((part) => part.type === "data-schedule");
+export const isTurnLeadIn = (message: DisplayMessage) =>
+  isPrompt(message) || isIncoming(message) || isScheduledRun(message);
 
 export function splitTurnLeadIn(messages: readonly DisplayMessage[]) {
   const prompt = messages.find(isPrompt);
   const incoming = messages.find(isIncoming);
+  const scheduled = messages.find(isScheduledRun);
   return {
     prompt,
     incoming,
-    response: messages.filter((message) => message !== prompt && message !== incoming),
+    scheduled,
+    response: messages.filter(
+      (message) => message !== prompt && message !== incoming && message !== scheduled,
+    ),
   };
 }
 

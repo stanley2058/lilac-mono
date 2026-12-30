@@ -377,6 +377,19 @@ Stored native turns can record an optional `segments` list on their private outp
 turns decode unchanged. Older strict decoders reject the field, so restore a pre-upgrade native database
 to roll back.
 
+### Schedules
+
+Agents on native and Discord can load `schedule`, which runs them again in the same conversation. Core creates
+`$DATA_DIR/schedules.db`. Schedules without their own time zone use the `TZ` of the Core process; see
+[time zone](docs/docker-deployment.md#time-zone).
+
+- The native protocol gains the `data-schedule` message part, the `schedules` calls, and the `hasActiveSchedule`
+  thread field. Deploy Core, web, and TUI together, and reload web tabs that were open during the upgrade.
+- Native turns can hold the new part, and stored inputs the new `scheduledRun` field. The database schema
+  version is unchanged, but older builds reject both. Restore a pre-upgrade native database to roll back.
+- An older build ignores `schedules.db`, so its schedules stop.
+- A customized `AGENTS.md` in the data directory can still send every watch to heartbeat.
+
 ### Workflow triggers
 
 - `workflow.trigger.create` rejects a timestamp in the past. It used to accept one and run at once.

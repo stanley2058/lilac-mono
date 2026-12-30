@@ -1,5 +1,6 @@
 import { CopySessionIdContextMenuItem } from "./CopySessionIdMenuItem";
 import { CopyReferenceItem } from "./ConversationReference";
+import { SchedulesContextMenuItem } from "./SchedulesMenuItem";
 import { memo, useCallback, useState } from "react";
 import { useLocation } from "@tanstack/react-router";
 import { useStore } from "zustand";
@@ -193,6 +194,7 @@ export const SidebarThread = memo(function SidebarThread({
           ) : null}
           {thread ? (
             <>
+              {thread.hasActiveSchedule ? <SchedulesContextMenuItem threadId={id} /> : null}
               <ContextMenuSeparator />
               <CopyReferenceItem label="Copy link" target={{ surface: "native", sessionId: id }} />
               <CopySessionIdContextMenuItem threadId={id} />

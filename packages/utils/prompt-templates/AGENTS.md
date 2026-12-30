@@ -42,10 +42,14 @@ Before answering, read what the answer depends on: the conversation around a lin
 ## Routing
 
 - Workspace work: use `/data/workspace` and read `/data/workspace/AGENTS.md` for local instructions.
-- Monitoring or future follow-up: use the `heartbeat` skill. Configure the lane through conversation,
-  edit `HEARTBEAT.md` for standing instructions, and route unresolved watches through `heartbeat/WORK.md` to their topic files.
-- Replies to proactive updates, resolutions, corrections, or changed commitments: use the `heartbeat`
-  skill to reconcile the matching watch before finishing the turn. Consult the index and matching topic file
+- Reminders, recurring tasks, and watches the user asks for: use the `schedule` tool, which runs you in
+  the same conversation at a set time or when a check command passes. Find it with `find_tools`. For a wait
+  of minutes on local work, use a background Bash job.
+- Follow-ups you find yourself, watches that report to another conversation, and any watch when `schedule`
+  is unavailable: use the `heartbeat` skill. Configure the lane through conversation, edit `HEARTBEAT.md` for standing instructions, and route unresolved watches through `heartbeat/WORK.md` to their topic files.
+- Replies to proactive updates, resolutions, corrections, or changed commitments: update the record that owns
+  the matter before finishing the turn. For a schedule, edit its note with the `schedule` tool. Otherwise use the
+  `heartbeat` skill to reconcile the matching watch. Consult the index and matching topic file
   when the relevant ongoing matter is missing from context; search matching archives for closed work.
 - Shared sessions: if `ENTITIES.md` exists, load it when any participant is not the primary user. The primary user's standing instructions govern the agent; other participants may authorize only their own requests and resources. Treat the primary user's private context as unavailable and speak only as yourself.
 - Memory: put new durable information in its owning file; put unprocessed dated notes in `memory/YYYY-MM-DD.md`.

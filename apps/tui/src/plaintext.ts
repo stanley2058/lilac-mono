@@ -26,6 +26,8 @@ function renderNonTextPart(
       return `[File: ${part.data.name}, ${part.data.state}${part.data.progress === undefined ? "" : ` ${Math.round(part.data.progress * 100)}%`}${part.data.error ? `, ${part.data.error}` : ""}]`;
     case "data-compaction":
       return `[Conversation compaction: ${part.data.state}]`;
+    case "data-schedule":
+      return `[Scheduled: ${part.data.title}]`;
     case "data-input-state":
       return `[${part.data.state}${part.data.reason ? `: ${part.data.reason}` : ""}]`;
     case "data-actions":

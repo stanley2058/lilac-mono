@@ -1039,6 +1039,44 @@ describe("Discord authenticated-origin publication", () => {
       expect(noHistory.published).toEqual([]);
       await noHistory.router.stop();
     });
+
+    it("starts a scheduled run without history", async () => {
+      const { router, published } = await startRouter(
+        new FakeAdapter({ "channel:origin": origin }),
+        null,
+      );
+      try {
+        expect(await router.publishJobWake({ ...wakeInput, isScheduled: true })).toEqual(
+          Result.ok("accepted"),
+        );
+        expect(published[0]?.data.messages).toEqual([
+          { role: "user", content: wakeInput.promptText },
+        ]);
+      } finally {
+        await router.stop();
+      }
+    });
+
+    it.each([
+      ["a channel", session, false],
+      ["a thread", { ...session, parentChannelId: "parent" }, true],
+      ["a DM", { platform: "discord" as const, channelId: "channel" }, true],
+    ])("a scheduled run in %s takes the history=%p", async (_, place, takesHistory) => {
+      const { router, published } = await startRouter(
+        new FakeAdapter({ "channel:origin": { ...origin, session: place } }),
+      );
+      try {
+        expect(await router.publishJobWake({ ...wakeInput, isScheduled: true })).toEqual(
+          Result.ok("accepted"),
+        );
+        expect(published[0]?.data.messages).toEqual([
+          ...(takesHistory ? history : []),
+          { role: "user", content: wakeInput.promptText },
+        ]);
+      } finally {
+        await router.stop();
+      }
+    });
   });
 
   it("does not publish when the authenticated-origin re-read fails", async () => {

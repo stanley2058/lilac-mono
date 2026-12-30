@@ -7,6 +7,7 @@ import {
   displayPartSchema,
   liveUpdateSchema,
   readyTurnSlotSchema,
+  scheduledRunCardSchema,
 } from "@stanley2058/lilac-client-protocol/replay";
 import {
   CorruptPersistedFields,
@@ -97,6 +98,7 @@ export const nativeInputRecordSchema = z.strictObject({
   previousAttemptId: id.optional(),
   resolvedModelRequest: workflowResolvedModelRequestSchema.optional(),
   pinnedToolMode: z.enum(["restricted", "full"]).optional(),
+  scheduledRun: scheduledRunCardSchema.optional(),
 });
 export const nativeUploadRecordSchema = z.strictObject({
   id,

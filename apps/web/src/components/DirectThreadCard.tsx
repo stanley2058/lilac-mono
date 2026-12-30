@@ -1,7 +1,14 @@
 import { CopySessionIdContextMenuItem } from "./CopySessionIdMenuItem";
+import { SchedulesContextMenuItem } from "./SchedulesMenuItem";
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent } from "./ui/context-menu";
 import { memo, useContext } from "react";
-import { CircleAlert, Hourglass, MessageCircleQuestion, Workflow } from "lucide-react";
+import {
+  CalendarClock,
+  CircleAlert,
+  Hourglass,
+  MessageCircleQuestion,
+  Workflow,
+} from "lucide-react";
 import type { NativeThread } from "@stanley2058/lilac-client-protocol";
 import { cn } from "cn";
 import { ActorAvatar } from "./ActorAvatar";
@@ -73,6 +80,9 @@ export const DirectThreadCard = memo(function DirectThreadCard({
                 aria-label="Unread"
               />
             ) : null}
+            {thread.hasActiveSchedule ? (
+              <CalendarClock className="size-3.5 flex-none" aria-label="Scheduled" />
+            ) : null}
             {thread.hasActiveWorkflow ? (
               <span className="contents" data-breath="">
                 <Workflow className="size-3.5 flex-none" aria-label="Workflow running" />
@@ -85,6 +95,7 @@ export const DirectThreadCard = memo(function DirectThreadCard({
         </span>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        {thread.hasActiveSchedule ? <SchedulesContextMenuItem threadId={thread.id} /> : null}
         <CopySessionIdContextMenuItem threadId={thread.id} />
       </ContextMenuContent>
     </ContextMenu>

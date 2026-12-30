@@ -133,6 +133,12 @@ export const workflowCardSchema = z.strictObject({
   nextRunAt: revisionSchema.optional(),
   sensitive: z.boolean(),
 });
+/** What a schedule told the agent at the start of the turn. */
+export const scheduledRunCardSchema = z.strictObject({
+  title: z.string().min(1).max(256),
+  note: z.string().max(MAX_REPLAY_TEXT_LENGTH),
+});
+export type ScheduledRunCard = z.infer<typeof scheduledRunCardSchema>;
 export const displayPartSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("data-question"),
@@ -192,6 +198,11 @@ export const displayPartSchema = z.discriminatedUnion("type", [
       beforeCount: revisionSchema.optional(),
       afterCount: revisionSchema.optional(),
     }),
+  }),
+  z.strictObject({
+    type: z.literal("data-schedule"),
+    id: identitySchema,
+    data: scheduledRunCardSchema,
   }),
   actionsPartSchema,
   z.strictObject({

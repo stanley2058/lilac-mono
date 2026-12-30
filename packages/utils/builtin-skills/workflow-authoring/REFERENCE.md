@@ -55,6 +55,8 @@ Values above 64 KiB are stored out of line when allowed by the declared operatio
 
 ## Scheduled Triggers
 
+A trigger starts a workflow run. To run yourself again in the conversation, such as for a reminder or a watch, use the `schedule` tool.
+
 Timestamp trigger input:
 
 ```json

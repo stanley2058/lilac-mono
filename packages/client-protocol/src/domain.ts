@@ -46,6 +46,7 @@ export const nativeThreadSchema = z.strictObject({
   /** "input" needs this viewer's answer; "other" is parked on something else. */
   waitingOn: z.enum(["input", "other"]).optional(),
   hasActiveWorkflow: z.literal(true).optional(),
+  hasActiveSchedule: z.literal(true).optional(),
   activeRunId: runIdentitySchema.optional(),
   workingSince: revisionSchema.optional(),
   archived: z.boolean(),
@@ -348,6 +349,42 @@ export const workflowRunSummarySchema = z.strictObject({
   platform: z.string().min(1).max(32).optional(),
 });
 export type WorkflowRunSummary = z.infer<typeof workflowRunSummarySchema>;
+
+export const scheduleSummarySchema = z.strictObject({
+  id: identitySchema,
+  title: z.string().max(256),
+  platform: z.enum(["native", "discord"]),
+  thread: z.strictObject({ id: identitySchema, title: z.string().max(512) }),
+  canEdit: z.boolean(),
+  state: z.enum(["active", "paused", "ended"]),
+  timing: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("cron"), expression: z.string() }),
+    z.strictObject({ kind: z.literal("every"), minutes: z.number().int().positive() }),
+    z.strictObject({ kind: z.literal("at"), at: revisionSchema }),
+  ]),
+  timezone: z.string().max(128),
+  nextRunAt: revisionSchema.optional(),
+  lastRunAt: revisionSchema.optional(),
+  /** A run is decided and waits for the conversation to take it. */
+  starting: z.literal(true).optional(),
+  problem: z.enum(["check", "run"]).optional(),
+});
+export type ScheduleSummary = z.infer<typeof scheduleSummarySchema>;
+
+/** What a list row does not already show. */
+export const scheduleDetailSchema = z.strictObject({
+  note: z.string(),
+  expiresAt: revisionSchema.optional(),
+  check: z
+    .strictObject({
+      command: z.string(),
+      lastAt: revisionSchema.optional(),
+      failure: z.string().optional(),
+    })
+    .optional(),
+  runError: z.string().optional(),
+});
+export type ScheduleDetail = z.infer<typeof scheduleDetailSchema>;
 
 export const workingIndicatorsSchema = z.array(z.string().trim().min(1)).min(1);
 

@@ -35,6 +35,7 @@ import type { RegisteredSurfacePlatform } from "@stanley2058/lilac-surface-contr
 import type { AttachmentOutputLifecycle } from "../tools/attachment-output-lifecycle";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource";
 import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
+import type { ScheduleService } from "@stanley2058/lilac-workflow/schedules/schedule-service";
 import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 
 export type CoreToolPluginRuntime = {
@@ -66,6 +67,7 @@ export type CoreToolPluginRuntime = {
   workflowProgressCards?: WorkflowProgressCardService;
   questions?: QuestionService;
   jobs?: JobService;
+  schedules?: ScheduleService;
 };
 
 const BOUNDED_BUILTIN_OUTPUT = Symbol("bounded-builtin-output");

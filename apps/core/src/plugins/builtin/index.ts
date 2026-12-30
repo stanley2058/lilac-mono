@@ -7,6 +7,7 @@ import { createBuiltinLocalToolsPlugin } from "./local-tools";
 import { createBuiltinOrchestratePlugin } from "./orchestrate";
 import { createBuiltinQuestionPlugin } from "./question";
 import { createBuiltinRequestSecretPlugin } from "./request-secret";
+import { createBuiltinSchedulePlugin } from "./schedule";
 import {
   createBuiltinAttachmentPlugin,
   createBuiltinCodexPlugin,
@@ -46,6 +47,7 @@ export function createBuiltinCoreToolPlugins(
     createBuiltinQuestionPlugin(),
     createBuiltinRequestSecretPlugin(),
     createBuiltinJobPlugin(),
+    createBuiltinSchedulePlugin(),
     createBuiltinContextPlugin(),
     createBuiltinOrchestratePlugin(),
     createBuiltinWebPlugin(),
