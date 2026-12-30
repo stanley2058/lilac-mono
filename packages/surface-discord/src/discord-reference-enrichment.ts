@@ -83,6 +83,23 @@ export async function resolveDiscordReferencedMessage<E>(input: {
   });
 }
 
+/**
+ * Discord keeps the message a thread was opened on in the parent channel and puts an empty
+ * placeholder in the thread. This returns that message for a placeholder, and any other message
+ * unchanged.
+ */
+export async function resolveDiscordThreadStarter<E>(input: {
+  adapter: SurfaceAdapter;
+  allowChannel: (channel: DiscordChannelScope) => ResultType<boolean, E>;
+  message: SurfaceMessage;
+}): Promise<ResultType<SurfaceMessage, E>> {
+  const { message } = input;
+  if (!isDiscordThreadStarterMessage(projectDiscordMessage(message).typeMeta))
+    return Result.ok(message);
+  const opening = await resolveDiscordReferencedMessage(input);
+  return opening.map((found) => found ?? message);
+}
+
 export async function resolveDiscordReferencedMessages<E>(input: {
   adapter: SurfaceAdapter;
   allowChannel: (channel: DiscordChannelScope) => ResultType<boolean, E>;

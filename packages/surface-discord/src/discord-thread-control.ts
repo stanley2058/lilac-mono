@@ -10,9 +10,11 @@ import {
   SurfaceOperationUnsupported,
   SurfacePermissionDenied,
   SurfaceUnavailable,
+  hasSurfaceChannelScopeResolver,
   type SurfaceAdapter,
   type SurfaceOperation,
 } from "@stanley2058/lilac-surface-contracts/adapter";
+import { projectDiscordMessage } from "@stanley2058/lilac-discord-store/discord-message-projection";
 import { formatDiscordMessageRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import {
@@ -28,11 +30,16 @@ import {
   type ThreadTimelineItem,
 } from "@stanley2058/lilac-surface-contracts/thread-control";
 import type { SurfaceToolTargetRouting } from "@stanley2058/lilac-surface-contracts/protocol";
-import type { SessionRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
+import type {
+  DiscordSessionRef,
+  SessionRef,
+  SurfaceMessage,
+} from "@stanley2058/lilac-surface-contracts/types";
 import {
   bestEffortAliasForDiscordChannelId,
   discordToolTargetRouting,
   parseDiscordMessageTarget,
+  shouldAllowDiscordChannel,
 } from "@stanley2058/lilac-surface-contracts/discord/discord-tool-targets";
 import {
   formatDiscordRelayText,
@@ -41,6 +48,7 @@ import {
   type DiscordRouterView,
 } from "@stanley2058/lilac-discord-store/discord-relay";
 import { buildDiscordUserAliasById, resolveBotMentionNames } from "./discord-request-router/common";
+import { resolveDiscordThreadStarter } from "./discord-reference-enrichment";
 import { composeDiscordThreadSegments } from "./request-composition";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 
@@ -77,16 +85,24 @@ function timelineItem(
   selfUserId: string,
   maxCharsPerItem: number,
   textOffset = 0,
+  text = message.text,
 ): ThreadTimelineItem | null {
-  if (message.deleted || !message.text.trim()) return null;
+  if (message.deleted || !text.trim()) return null;
   const fromSelf = message.userId === selfUserId;
   return {
     id: message.ref.messageId,
     role: fromSelf ? "assistant" : "user",
     kind: "text",
-    ...boundTimelineText(message.text, maxCharsPerItem, textOffset),
+    ...boundTimelineText(text, maxCharsPerItem, textOffset),
     ...(!fromSelf && message.userName ? { author: message.userName } : {}),
   };
+}
+
+/** A thread can be opened on a file alone, which has no text to show. */
+function starterText(message: SurfaceMessage): string {
+  if (message.text.trim()) return message.text;
+  const names = projectDiscordMessage(message).attachments.map((file) => file.filename ?? "file");
+  return names.length > 0 ? `[attachments: ${names.join(", ")}]` : message.text;
 }
 
 export type ProjectDiscordDisplayMessages = (
@@ -126,19 +142,66 @@ export function createDiscordThreadControl(input: {
     );
   }
 
+  async function threadName(threadId: string): Promise<string | undefined> {
+    if (!hasSurfaceChannelScopeResolver(adapter)) return undefined;
+    return (await adapter.fetchChannelScope(threadId))?.name;
+  }
+
+  async function headerFor(
+    { channelId, parentChannelId }: DiscordSessionRef,
+    config: CoreConfig,
+  ): Promise<Pick<ThreadReadResult, "threadId" | "title" | "parentThreadId">> {
+    const name = parentChannelId ? await threadName(channelId) : undefined;
+    const alias = bestEffortAliasForDiscordChannelId({ channelId, cfg: config });
+    return {
+      threadId: channelId,
+      title: name ?? (alias ? `#${alias}` : channelId),
+      ...(parentChannelId ? { parentThreadId: parentChannelId } : {}),
+    };
+  }
+
+  /** The message a thread was opened on keeps the id of its place in the thread, so refs work. */
+  async function readableItem(
+    message: SurfaceMessage,
+    config: CoreConfig,
+    selfUserId: string,
+    maxChars: number,
+    textOffset?: number,
+  ): Promise<ThreadTimelineItem | null> {
+    const resolved = await resolveDiscordThreadStarter({
+      adapter,
+      allowChannel: (channel) => shouldAllowDiscordChannel({ cfg: config, ...channel }),
+      message,
+    });
+    const shown = resolved.unwrapOr(message);
+    const text = shown === message ? message.text : starterText(shown);
+    const item = timelineItem(shown, selfUserId, maxChars, textOffset, text);
+    return item && { ...item, id: message.ref.messageId };
+  }
+
   async function readItem(
-    channelId: string,
-    header: Pick<ThreadReadResult, "threadId" | "title">,
+    sessionRef: DiscordSessionRef,
     item: NonNullable<ThreadReadInput["item"]>,
     maxChars: number,
+    config: CoreConfig,
   ) {
     return Result.gen(async function* () {
       const message = yield* Result.await(
-        adapter.readMsg({ platform: "discord", channelId, messageId: item.id }),
+        adapter.readMsg({
+          platform: "discord",
+          channelId: sessionRef.channelId,
+          messageId: item.id,
+        }),
       );
       const self = yield* Result.await(selfUserId());
-      const read = message && timelineItem(message, self, maxChars, item.textOffset);
-      return Result.ok({ ...header, activeRunId: null, items: read ? [read] : [], hasMore: false });
+      const read =
+        message && (await readableItem(message, config, self, maxChars, item.textOffset));
+      return Result.ok({
+        ...(await headerFor(sessionRef, config)),
+        activeRunId: null,
+        items: read ? [read] : [],
+        hasMore: false,
+      });
     });
   }
 
@@ -200,15 +263,17 @@ export function createDiscordThreadControl(input: {
    * Items are named `<discord message id>.<part>` after the Discord message they came from.
    */
   async function readThread(
-    target: { readonly channelId: string; readonly messageId: string; readonly title: string },
+    sessionRef: DiscordSessionRef,
+    messageId: string,
     read: ThreadReadInput,
+    config: CoreConfig,
   ) {
+    const { channelId } = sessionRef;
     return Result.gen(async function* () {
-      const config = await getConfig();
       const self = yield* Result.await(selfUserId());
       const segments = yield* Result.await(
         composeDiscordThreadSegments(adapter, {
-          target: { platform: "discord", channelId: target.channelId, messageId: target.messageId },
+          target: { platform: "discord", channelId, messageId },
           botUserId: self,
           botName: config.surface.discord.botName,
           botMentionNames: resolveBotMentionNames({ cfg: config, botUserId: self }),
@@ -217,19 +282,19 @@ export function createDiscordThreadControl(input: {
         }),
       );
       if (segments.length === 0)
-        return invalidRead(`No Discord message ${target.messageId} in ${target.channelId}`);
+        return invalidRead(`No Discord message ${messageId} in ${channelId}`);
       const display = segments.flatMap((segment) =>
         input.projectDisplayMessages(segment.messages).map((message) => ({
           ...message,
           id: `${segment.anchorMessageId}.${message.id}`,
         })),
       );
-      const active = input.router?.activeRequest(target.channelId);
+      const active = input.router?.activeRequest(channelId);
       const header = {
-        threadId: `discord:${target.channelId}:${target.messageId}`,
-        title: target.title,
+        ...(await headerFor(sessionRef, config)),
+        threadId: `discord:${channelId}:${messageId}`,
         activeRunId:
-          active && active.outputMessageIds.includes(target.messageId) ? active.requestId : null,
+          active && active.outputMessageIds.includes(messageId) ? active.requestId : null,
       };
       if (read.item) {
         const full = projectThreadTimeline(display, "activity", Number.MAX_SAFE_INTEGER);
@@ -250,27 +315,26 @@ export function createDiscordThreadControl(input: {
       return Result.gen(async function* () {
         const messageTarget = parseDiscordMessageTarget(threadId);
         const target = yield* Result.await(resolveChannel(messageTarget?.channelId ?? threadId));
-        const { channelId } = target.sessionRef;
-        const alias = target.config
-          ? bestEffortAliasForDiscordChannelId({ channelId, cfg: target.config })
-          : undefined;
-        const header = { threadId: channelId, title: alias ? `#${alias}` : channelId };
+        const { sessionRef } = target;
+        const { channelId } = sessionRef;
+        const config = target.config ?? (await getConfig());
         if (messageTarget)
-          return await readThread({ ...messageTarget, channelId, title: header.title }, read);
-        if (read.item) return await readItem(channelId, header, read.item, read.maxCharsPerItem);
-        const { messages, hasMore } = yield* Result.await(listPage(target.sessionRef, read));
+          return await readThread(sessionRef, messageTarget.messageId, read, config);
+        if (read.item) return await readItem(sessionRef, read.item, read.maxCharsPerItem, config);
+        const { messages, hasMore } = yield* Result.await(listPage(sessionRef, read));
         const self = yield* Result.await(selfUserId());
         // Discord returns pages newest first; agents read oldest first, as on native.
         const ordered = [...messages].sort(bySnowflake);
+        const items = await Promise.all(
+          ordered.map((message) => readableItem(message, config, self, read.maxCharsPerItem)),
+        );
         const first = ordered[0]?.ref.messageId;
         const last = ordered.at(-1)?.ref.messageId ?? read.after;
         return Result.ok({
-          ...header,
+          ...(await headerFor(sessionRef, config)),
           activeRunId: input.router?.activeRequest(channelId)?.requestId ?? null,
           // Discord keeps only posted messages, so both views return the same text items.
-          items: ordered.flatMap(
-            (message) => timelineItem(message, self, read.maxCharsPerItem) ?? [],
-          ),
+          items: items.flatMap((item) => item ?? []),
           hasMore: Boolean(first && hasMore),
           ...(first && hasMore ? { before: first } : {}),
           ...(last ? { after: last } : {}),

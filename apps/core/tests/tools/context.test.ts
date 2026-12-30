@@ -442,6 +442,43 @@ describe("context tool", () => {
     );
   });
 
+  it("lists the configured owner's threads and runs for a heartbeat", async () => {
+    const config = {
+      ...CONFIG,
+      surface: {
+        ...CONFIG.surface,
+        native: {
+          ...CONFIG.surface.native,
+          auth: { ...CONFIG.surface.native.auth, ownerId: "owner" },
+        },
+      },
+    } as typeof CONFIG;
+    const native = {
+      linkedDiscordIds: async () => Result.ok([]),
+      threads: (userId: string) =>
+        Result.ok({ items: [{ id: userId, title: "Plan", updatedAt: 5_000, active: false }] }),
+    } as never;
+    const requestContext = primaryContext({
+      sessionId: "__heartbeat__",
+      requestClient: "unknown",
+      serverOwnedRequest: undefined,
+      requestInitiator: undefined,
+      requestInitiatorSessionId: undefined,
+    });
+    const run = seedRun({ id: "mine", subagent: { parentSessionId: "native:another-thread" } });
+    const options = { config, directory: { native }, requestContext };
+    const heartbeat = build({ ...options, heartbeat: true });
+
+    const threads = await call(heartbeat, { action: "list", scope: "user" });
+    expect(threads.items).toMatchObject([{ kind: "thread", ref: "native:owner" }]);
+    const runs = await call(heartbeat, { action: "list", scope: "user", kind: "subagent" });
+    expect(runs.items).toMatchObject([{ ref: run.runId, controllable: false }]);
+
+    await expect(call(build(options), { action: "list", scope: "user" })).rejects.toThrow(
+      /no verified surface user/u,
+    );
+  });
+
   it("lets a Discord run read only the native threads that relayed into its channel", async () => {
     const reads: unknown[] = [];
     const nativePort: SurfaceThreadControlPort = {
@@ -652,10 +689,51 @@ describe("context tool", () => {
         },
       ]);
 
-      await expect(
-        call(built, { action: "read", ref: "native:t-mine#m1", before: "m0" }),
-      ).rejects.toThrow(/omit # from ref/u);
       await expect(call(built, { action: "read", ref: "t-mine" })).rejects.toThrow(/not a ref/u);
+    });
+
+    it("pages from a cursor when the ref still names an item", async () => {
+      const reads: Read[] = [];
+      const built = build({ threadControl: ports(reads), directory: directory() });
+      const ref = "native:t-mine#m1";
+      await call(built, { action: "read", ref, after: "m9" });
+      await call(built, { action: "read", ref, before: "m0" });
+      const page = { view: "messages", limit: 20, maxCharsPerItem: 2_000 };
+      expect(reads.map((read) => read.input)).toEqual([
+        { ...page, after: "m9" },
+        { ...page, before: "m0" },
+      ]);
+      await expect(
+        call(built, { action: "read", ref, after: "m9", textOffset: 5 }),
+      ).rejects.toThrow(/omit before and after/u);
+    });
+
+    it("names a thread's parent channel, except to a restricted run", async () => {
+      const discord = {
+        read: async (_caller: unknown, threadId: string) =>
+          Result.ok({
+            threadId,
+            parentThreadId: "100",
+            title: "Deploy fails",
+            activeRunId: null,
+            items: [],
+            hasMore: false,
+          }),
+      } as unknown as SurfaceThreadControlPort;
+      const options = {
+        threadControl: { resolve: () => discord },
+        directory: directory({ memory: true }),
+      };
+      const input = { action: "read", ref: "discord:111" };
+      const read = await call(build({ ...options, requestContext: discordPrimary }), input);
+      expect(read).toMatchObject({ ref: "discord:111", parentRef: "discord:100" });
+      expect(read).not.toHaveProperty("parentThreadId");
+      const restricted = await call(
+        build({ ...options, requestContext: { ...discordPrimary, safetyMode: "restricted" } }),
+        input,
+      );
+      expect(restricted).not.toHaveProperty("parentRef");
+      expect(restricted).not.toHaveProperty("parentThreadId");
     });
 
     it("reads other users' native threads only through memory, and only their messages", async () => {
@@ -944,6 +1022,26 @@ describe("context tool", () => {
       }
     });
 
+    it("searches only topics when given only about", async () => {
+      const calls: Record<string, unknown>[] = [];
+      const built = build({ config, directory: sources(calls) });
+      const about = "Moving the auth service from sessions to JWT";
+      const found = await call(built, { action: "search", about });
+      expect(calls).toEqual([expect.objectContaining({ source: "topics", query: about })]);
+      expect(found.items).toEqual([
+        expect.objectContaining({ ref: "native:t1#m2", matchedBy: "topic" }),
+      ]);
+
+      const { conversationThreads: _memory, ...withoutMemory } = sources([]);
+      for (const requestContext of [primaryContext(), primaryContext({ safetyMode: "restricted" })])
+        await expect(
+          call(build({ config, directory: withoutMemory, requestContext }), {
+            action: "search",
+            about,
+          }),
+        ).rejects.toThrow(/cannot search; pass query/u);
+    });
+
     it("searches topics and Discord at the same time", async () => {
       const topicsStarted = Promise.withResolvers<void>();
       const discordStarted = Promise.withResolvers<void>();
@@ -1054,7 +1152,7 @@ describe("context tool", () => {
       await expect(call(built, { action: "search", query: "x", since: "lately" })).rejects.toThrow(
         /since must be an ISO time/u,
       );
-      await expect(call(built, { action: "search" })).rejects.toThrow(/requires query/u);
+      await expect(call(built, { action: "search" })).rejects.toThrow(/requires query or about/u);
       await expect(call(built, { action: "search", query: "x", ref: "native:t1" })).rejects.toThrow(
         /in, not ref/u,
       );

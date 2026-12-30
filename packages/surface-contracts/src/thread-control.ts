@@ -58,6 +58,8 @@ export type ThreadReadInput = {
 export type ThreadReadResult = {
   readonly threadId: string;
   readonly title: string;
+  /** The channel that a Discord thread belongs to. */
+  readonly parentThreadId?: string;
   readonly activeRunId: string | null;
   readonly items: readonly ThreadTimelineItem[];
   /** Older messages exist before this page. */

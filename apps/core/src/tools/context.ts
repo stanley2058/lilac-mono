@@ -99,14 +99,16 @@ function createContextInputSchema(
       .min(1)
       .max(500)
       .optional()
-      .describe("search (required): words to match (all required)."),
+      .describe("search: words to match in messages (all required). Pass query, about, or both."),
     about: z
       .string()
       .trim()
       .min(1)
       .max(500)
       .optional()
-      .describe("search: one-sentence topic naming people/projects/entities."),
+      .describe(
+        "search: one-sentence topic naming people/projects/entities, matched to conversation summaries.",
+      ),
     in: ref.describe("search: limit to one native:<threadId> or discord:<channelId> ref."),
     since: z
       .string()
@@ -122,7 +124,7 @@ function createContextInputSchema(
       .max(64)
       .optional()
       .describe("search: ISO time or relative duration."),
-    ref: ref.describe("read: target ref (append #<itemId> to anchor)."),
+    ref: ref.describe("read: target ref (append #<itemId> to anchor; before/after override it)."),
     view: z
       .enum(["messages", "activity"])
       .optional()
@@ -137,9 +139,16 @@ function createContextInputSchema(
       .max(256)
       .optional()
       .describe(
-        restricted ? "read: cursor for older items." : "read/list: cursor for older items.",
+        restricted
+          ? "read: `before` from an earlier result, for older items."
+          : "read/list: `before` from an earlier result, for older items.",
       ),
-    after: z.string().min(1).max(256).optional().describe("read: cursor for newer items."),
+    after: z
+      .string()
+      .min(1)
+      .max(256)
+      .optional()
+      .describe("read: `after` from an earlier result, for newer items."),
     textOffset: z
       .number()
       .int()
@@ -192,8 +201,10 @@ type ContextInput = z.output<ReturnType<typeof createContextInputSchema>>;
 export function formatContextToolArgs(input: unknown): string {
   const decoded = createContextInputSchema(contextActions).safeParse(input);
   if (!decoded.success) return "";
-  const { action, ref, query, scope } = decoded.data;
-  const target = ref ? truncateDisplayPath(ref) : truncateDisplayText(query ?? scope ?? "");
+  const { action, ref, query, about, scope } = decoded.data;
+  const target = ref
+    ? truncateDisplayPath(ref)
+    : truncateDisplayText(query ?? about ?? scope ?? "");
   return ` ${[action, target].filter(Boolean).join(" ")}`;
 }
 
@@ -203,6 +214,8 @@ export type ContextToolOptions = {
   /** "primary" or the calling run's permission profile name. */
   readonly runProfile: string;
   readonly canControl: boolean;
+  /** A heartbeat run, or a subagent of one, which has no user of its own. */
+  readonly heartbeat?: boolean;
   readonly requestContext: Level1ExecutionRequestContext<RegisteredSurfacePlatform>;
   readonly workflows?: DurableWorkflowStore;
   readonly transcripts?: Pick<TranscriptStore, "getRequestTranscript">;
@@ -270,10 +283,12 @@ function searchTime(
 }
 
 function readInput(input: ContextInput, ref: ThreadRef): ResultType<ThreadReadInput, TargetError> {
-  const { itemId } = ref;
   if (input.before && input.after) return invalid("Pass before or after, not both");
-  if (itemId && (input.before || input.after))
-    return invalid("before and after page from a cursor; omit them, or omit # from ref");
+  const cursor = input.before ?? input.after;
+  if (cursor && input.textOffset !== undefined)
+    return invalid("textOffset reads one item; omit before and after");
+  // Agents keep the ref they opened while they page, so a cursor takes over from its item.
+  const itemId = cursor ? undefined : ref.itemId;
   if (input.textOffset !== undefined && !itemId)
     return invalid("textOffset needs a ref that names an item, such as <ref>#<item id>");
   // A run's result is one item outside the run's timeline, so there is no page around it.
@@ -399,11 +414,15 @@ export function createContextTool(options: ContextToolOptions) {
           .read(reader.caller, ref.id, read)
           .then((value) => value.mapError((error) => new TargetDenied({ message: error.message }))),
       );
-      const { threadId, ...page } = result;
+      const { threadId, parentThreadId, ...page } = result;
       if (read.item && page.items.length === 0) return noItem(read.item.id);
       return Result.ok({
         kind: "thread" as const,
         ref: formatThreadRef(ref.kind, threadId),
+        // A restricted run cannot open the parent.
+        ...(parentThreadId && !restricted
+          ? { parentRef: formatThreadRef(ref.kind, parentThreadId) }
+          : {}),
         ...withoutHasMore(page),
       });
     });
@@ -720,7 +739,7 @@ export function createContextTool(options: ContextToolOptions) {
 
   async function listUser(input: ContextInput) {
     return Result.gen(async function* () {
-      const known = yield* requireIdentity();
+      const known = yield* Result.await(listedUser());
       const client = input.client ?? known.platform;
       const userIds = yield* Result.await(targets.userIdsOn(known, client));
       if (userIds.length === 0) return denied(`This run's user has no linked ${client} account`);
@@ -732,10 +751,13 @@ export function createContextTool(options: ContextToolOptions) {
     });
   }
 
-  function requireIdentity(): ResultType<RunIdentity, TargetError> {
+  /** A heartbeat run lists for the configured owner, as its `surface.*` calls act for them. */
+  async function listedUser(): Promise<ResultType<RunIdentity, TargetError>> {
     const known = targets.identity();
     if (known) return Result.ok(known);
-    return unavailable("This run has no verified surface user to list for");
+    if (!options.heartbeat) return unavailable("This run has no verified surface user to list for");
+    const { ownerId } = (await currentConfig()).surface.native.auth;
+    return Result.ok({ platform: "native", userId: ownerId });
   }
 
   async function searchScope(ref: string): Promise<ResultType<SurfaceThreadRef, TargetError>> {
@@ -769,7 +791,7 @@ export function createContextTool(options: ContextToolOptions) {
 
   async function search(input: ContextInput) {
     return Result.gen(async function* () {
-      if (!input.query) return invalid("search requires query");
+      if (!input.query && !input.about) return invalid("search requires query or about");
       if (input.ref) return invalid("search takes in, not ref, to stay within one thread");
       if (input.client && input.in) return invalid("Pass client or in, not both");
       const since = yield* searchTime("since", input.since);
@@ -782,13 +804,18 @@ export function createContextTool(options: ContextToolOptions) {
       if (restricted && !within) return denied("This run cannot read conversations");
       if (within && input.client && input.client !== within.kind)
         return denied(`This run can search only its own conversation, which is on ${within.kind}`);
+      const sources = await searchSources(within);
+      if (!input.query && !(sources.topics && directory.conversationThreads))
+        return unavailable(
+          "about matches conversation summaries, which this run cannot search; pass query",
+        );
       const items = yield* Result.await(
         searchContext({
           ports: directory,
           config: await currentConfig(),
-          query: input.query,
+          ...(input.query ? { query: input.query } : {}),
           ...(input.about ? { about: input.about } : {}),
-          ...(await searchSources(within)),
+          ...sources,
           ...(within ? { within: { client: within.kind, id: within.id } } : {}),
           ...(input.client ? { client: input.client } : {}),
           ...(since === undefined ? {} : { since }),
@@ -833,8 +860,8 @@ export function createContextTool(options: ContextToolOptions) {
       restricted
         ? "Read-only search and read of this conversation only."
         : "Read-only lookup of conversations, subagents, and workflow runs (prefer over discovery.search, conversation.thread.*, surface.*).",
-      "- search: requires query (all words match); optional about also matches conversation summaries (matchedBy: topic|text). Open hits with read.",
-      "- read: opens ref at #<itemId> or newest items; page with before/after (after checks newer items).",
+      "- search: query matches messages (all words) and summaries; about matches summaries only (matchedBy: topic|text). Pass either or both. Open hits with read.",
+      "- read: opens ref at #<itemId> or newest items. To page, or to check for newer items, pass the before or after value from an earlier result; #<itemId> is then ignored.",
       ...(restricted
         ? []
         : [

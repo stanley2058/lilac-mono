@@ -149,7 +149,8 @@ export type NativeReader = { readonly kind: "memory" } | { readonly kind: "user"
 export type ContextSearchInput = {
   readonly ports: ContextDirectoryPorts;
   readonly config: CoreConfig;
-  readonly query: string;
+  /** Without it, only topics are searched. */
+  readonly query?: string;
   /** Describes the conversation sought. Only topics use it: text matches need every word. */
   readonly about?: string;
   readonly within?: { readonly client: DirectoryClient; readonly id: string };
@@ -212,12 +213,13 @@ async function topicMatches(
   input: ContextSearchInput,
 ): Promise<ResultType<Match[], ContextDirectoryFailed>> {
   const service = input.ports.conversationThreads;
-  if (!input.topics || !service) return Result.ok([]);
+  const query = input.query ?? input.about;
+  if (!input.topics || !service || !query) return Result.ok([]);
   const surface = surfaceOf(input);
   const searched = await Result.tryPromise({
     try: () =>
       service.search({
-        query: input.query,
+        query,
         ...(input.about ? { about: input.about } : {}),
         limit: TOPIC_CANDIDATES,
         verbose: true,
@@ -258,9 +260,10 @@ async function topicMatches(
 function nativeTextMatches(input: ContextSearchInput): ResultType<Match[], ContextDirectoryFailed> {
   const native = input.ports.native;
   const surface = surfaceOf(input);
-  if (!input.native || !native || surface === "discord") return Result.ok([]);
+  const { query } = input;
+  if (!query || !input.native || !native || surface === "discord") return Result.ok([]);
   const search = {
-    query: input.query,
+    query,
     limit: NATIVE_MESSAGE_CANDIDATES,
     ...(input.within ? { threadId: input.within.id } : {}),
     perThread: input.within ? NATIVE_MESSAGE_CANDIDATES : NATIVE_CANDIDATES_PER_THREAD,
@@ -276,7 +279,7 @@ function nativeTextMatches(input: ContextSearchInput): ResultType<Match[], Conte
     .map((messages) =>
       messages.map((message) => {
         // A thread whose title holds every word matches on all its messages. It is one match.
-        const inText = firstMatchIndex(message.text, input.query) >= 0;
+        const inText = firstMatchIndex(message.text, query) >= 0;
         return match({
           client: "native",
           threadId: message.threadId,
@@ -321,12 +324,13 @@ async function discordTextMatches(
   input: ContextSearchInput,
 ): Promise<ResultType<Match[], ContextDirectoryFailed>> {
   const discovery = input.ports.discovery;
-  if (!input.discord || !discovery || surfaceOf(input) === "native") return Result.ok([]);
+  const { query } = input;
+  if (!query || !input.discord || !discovery || surfaceOf(input) === "native") return Result.ok([]);
   return Result.gen(async function* () {
     const found = yield* Result.await(
       discovery
         .searchResult({
-          query: input.query,
+          query,
           platform: "discord",
           sources: ["conversation"],
           // The limit then counts channels, so one channel's matches cannot use it up. Verbose
@@ -397,7 +401,10 @@ export async function searchContext(
       if (seen.has(row.ref) || count >= perThread) continue;
       seen.add(row.ref);
       counts.set(threadKey, count + 1);
-      rows.push({ ...row, snippet: snippetAround(row.snippet, input.query, input.snippetChars) });
+      rows.push({
+        ...row,
+        snippet: snippetAround(row.snippet, input.query ?? "", input.snippetChars),
+      });
     }
     return Result.ok(rows);
   });

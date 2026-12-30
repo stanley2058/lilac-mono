@@ -1297,7 +1297,11 @@ export class DiscordAdapter
     const ch = await callOr(() => client.channels.fetch(channelId), null);
     if (!ch) return null;
 
-    return { guildId: "guildId" in ch ? ch.guildId : null, parentChannelId: threadParentId(ch) };
+    return {
+      guildId: "guildId" in ch ? ch.guildId : null,
+      parentChannelId: threadParentId(ch),
+      name: getChannelName(ch),
+    };
   }
 
   async startOutput(

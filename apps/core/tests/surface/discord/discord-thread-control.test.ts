@@ -164,6 +164,136 @@ describe("Discord thread control", () => {
     });
   });
 
+  describe("a thread opened on a message", () => {
+    const THREAD_ID = "333333333333333333";
+    const PLACEHOLDER_ID = "333333333333333334";
+    const REPLY_ID = "333333333333333335";
+    const session = {
+      platform: "discord" as const,
+      channelId: THREAD_ID,
+      guildId: "guild",
+      parentChannelId: CHANNEL_ID,
+    };
+    const opening = message(THREAD_ID, {
+      userId: "user-1",
+      userName: "stanley",
+      text: "Deploy fails",
+      ts: 10,
+    });
+
+    function threadMessage(messageId: string, text: string, raw?: unknown): SurfaceMessage {
+      return {
+        ref: { platform: "discord", channelId: THREAD_ID, messageId },
+        session,
+        userId: "user-1",
+        text,
+        ts: 20,
+        ...(raw ? { raw } : {}),
+      };
+    }
+
+    const reply = threadMessage(REPLY_ID, "Any idea?");
+    const placeholder = threadMessage(PLACEHOLDER_ID, "", {
+      reference: { messageId: THREAD_ID, channelId: CHANNEL_ID, guildId: "guild", type: 0 },
+      discord: { type: 21, typeName: "ThreadStarterMessage", isChat: false, system: true },
+    });
+
+    function threadPort(input: {
+      readonly parent: SurfaceMessage | null;
+      readonly allowedChannelId?: string;
+    }) {
+      class ThreadAdapter extends SurfaceAdapterStub {
+        override async listSessions() {
+          return Result.ok([]);
+        }
+        async fetchChannelScope() {
+          return { guildId: "guild", parentChannelId: CHANNEL_ID, name: "Deploy fails" };
+        }
+        override async readMsg(ref: MsgRef) {
+          if (ref.channelId === CHANNEL_ID) return Result.ok(input.parent);
+          return Result.ok(ref.messageId === PLACEHOLDER_ID ? placeholder : reply);
+        }
+        override async planReplyChain(ref: MsgRef) {
+          return Result.ok([ref]);
+        }
+        override async planMergeBlockEndingAt(ref: MsgRef) {
+          return Result.ok([ref]);
+        }
+        override async listMsg(_sessionRef: SessionRef, opts?: LimitOpts) {
+          if (opts?.afterMessageId === REPLY_ID) return Result.ok([]);
+          return Result.ok([reply, placeholder]);
+        }
+      }
+      const config = parseCoreConfigV1ToUniversal({
+        surface: {
+          discord: {
+            botName: "lilac",
+            allowedChannelIds: [input.allowedChannelId ?? CHANNEL_ID],
+          },
+        },
+        entity: { sessions: { discord: { deploys: THREAD_ID } } },
+      });
+      return createDiscordThreadControl({
+        adapter: new ThreadAdapter(),
+        getConfig: async () => config,
+        projectDisplayMessages: subagentMessages,
+      });
+    }
+
+    it("shows the opening message, the thread's name and its parent channel", async () => {
+      const port = threadPort({ parent: opening });
+      expect((await port.read(null, THREAD_ID, READ)).unwrap()).toMatchObject({
+        threadId: THREAD_ID,
+        parentThreadId: CHANNEL_ID,
+        title: "Deploy fails",
+        items: [
+          { id: PLACEHOLDER_ID, text: "Deploy fails", author: "stanley" },
+          { id: REPLY_ID, text: "Any idea?" },
+        ],
+      });
+      const named = { title: "Deploy fails", parentThreadId: CHANNEL_ID };
+      const newer = await port.read(null, THREAD_ID, { ...READ, after: REPLY_ID });
+      expect(newer.unwrap()).toMatchObject({ ...named, items: [] });
+      const replyThread = `discord:${THREAD_ID}:${REPLY_ID}`;
+      expect((await port.read(null, replyThread, READ)).unwrap()).toMatchObject({
+        ...named,
+        threadId: replyThread,
+      });
+      const item = await port.read(null, THREAD_ID, {
+        ...READ,
+        item: { id: PLACEHOLDER_ID, textOffset: 7 },
+      });
+      expect(item.unwrap()).toMatchObject({
+        ...named,
+        items: [{ id: PLACEHOLDER_ID, text: "fails" }],
+      });
+    });
+
+    it("names the files of an opening message that has no text", async () => {
+      const parent = {
+        ...opening,
+        text: "",
+        raw: { attachments: [{ url: "https://cdn.example/crash.png", filename: "crash.png" }] },
+      };
+      const read = await threadPort({ parent }).read(null, THREAD_ID, READ);
+      expect(read.unwrap().items[0]).toMatchObject({
+        id: PLACEHOLDER_ID,
+        text: "[attachments: crash.png]",
+        author: "stanley",
+      });
+    });
+
+    it("leaves the opening message out when it is gone or its channel is not allowed", async () => {
+      for (const port of [
+        threadPort({ parent: null }),
+        threadPort({ parent: opening, allowedChannelId: THREAD_ID }),
+      ])
+        expect((await port.read(null, THREAD_ID, READ)).unwrap().items).toMatchObject([
+          { id: REPLY_ID },
+        ]);
+    });
+  });
+
   it("opens a channel around a message, even a deleted one", async () => {
     const { port, listed } = control([]);
     await port.read(null, "#ops", { ...READ, limit: 5, around: "100" });

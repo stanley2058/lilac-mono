@@ -8,14 +8,17 @@ import { markBoundedBuiltinOutput } from "../types";
 import { worksForConversationSurface } from "./conversation-surface";
 import { decodeCoreToolRequestMetadata } from "./local-tools";
 
+/** The runner marks heartbeat runs and their subagents, which have no surface of their own. */
+function isHeartbeat(requestContext: { readonly metadata?: Record<string, unknown> }): boolean {
+  return decodeCoreToolRequestMetadata(requestContext.metadata).heartbeat === true;
+}
+
 const CONTEXT_TOOL: CoreLevel1ToolSpec = markBoundedBuiltinOutput({
   name: "context",
   supportsBatch: false,
   isEnabled: (context) => {
     if (!context.requestContext || !context.runtime.config) return false;
-    // The runner marks heartbeat runs and their subagents, which have no surface of their own.
-    const { heartbeat } = decodeCoreToolRequestMetadata(context.requestContext.metadata);
-    return heartbeat === true || worksForConversationSurface(context);
+    return isHeartbeat(context.requestContext) || worksForConversationSurface(context);
   },
   formatArgs: formatContextToolArgs,
   createTool: (context) => {
@@ -30,6 +33,7 @@ const CONTEXT_TOOL: CoreLevel1ToolSpec = markBoundedBuiltinOutput({
       cwd: context.cwd,
       runProfile: context.runProfile,
       canControl: context.getLevel1ToolSpecs().has("orchestrate"),
+      heartbeat: isHeartbeat(requestContext),
       requestContext,
       ...(runtime.durableWorkflowStore ? { workflows: runtime.durableWorkflowStore } : {}),
       ...(runtime.transcriptStore ? { transcripts: runtime.transcriptStore } : {}),
