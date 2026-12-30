@@ -30,14 +30,25 @@ export const bashInputSchema = z.object({
 
 const pathSchema = z.string().describe("File path (relative to cwd/tool root, or absolute).");
 
-const readStartSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("offset"), offset: z.number().int().nonnegative() }),
-  z.object({
-    type: z.literal("line"),
-    line: z.number().int().positive(),
-    column: z.number().int().nonnegative().optional(),
-  }),
-]);
+/** Models often send `{ line }` or `{ offset }` alone. A start with both stays ambiguous and fails. */
+function inferReadStartType(start: unknown): unknown {
+  if (typeof start !== "object" || start === null || "type" in start) return start;
+  const hasLine = "line" in start;
+  if (hasLine === "offset" in start) return start;
+  return { ...start, type: hasLine ? "line" : "offset" };
+}
+
+const readStartSchema = z.preprocess(
+  inferReadStartType,
+  z.discriminatedUnion("type", [
+    z.object({ type: z.literal("offset"), offset: z.number().int().nonnegative() }),
+    z.object({
+      type: z.literal("line"),
+      line: z.number().int().positive(),
+      column: z.number().int().nonnegative().optional(),
+    }),
+  ]),
+);
 
 export function createReadFileInputSchema(options?: { hashlineEnabled?: boolean }) {
   const hashlineEnabled = options?.hashlineEnabled === true;

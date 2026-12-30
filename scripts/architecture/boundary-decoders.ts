@@ -567,6 +567,7 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/claude-code-bridge/claude-code-run.ts": ["boundedExternalFailure"],
     "packages/claude-code-bridge/claude-code-tools.ts": ["mapToolResultOutputToMcpResult"],
     "packages/coding-tools/src/instructions.ts": ["decodePreviouslyLoadedInstructionPaths"],
+    "packages/coding-tools/src/schemas.ts": ["inferReadStartType"],
     "packages/conversation-memory/src/thread-materializer-worker-isolate.ts": [
       "addEventListener.<callback@2>",
     ],

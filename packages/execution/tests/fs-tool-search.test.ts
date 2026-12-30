@@ -104,6 +104,19 @@ describe("fs tool search wrappers", () => {
     ).toBe(false);
   });
 
+  it("read infers the start type from line or offset", () => {
+    const readFileInputSchema = createReadFileInputSchema();
+    const parseStart = (start: unknown) =>
+      readFileInputSchema.safeParse({ path: "a.txt", start }).data?.start;
+
+    expect(parseStart({ line: 68 })).toEqual({ type: "line", line: 68 });
+    expect(parseStart({ line: 2, column: 3 })).toEqual({ type: "line", line: 2, column: 3 });
+    expect(parseStart({ offset: 4 })).toEqual({ type: "offset", offset: 4 });
+    expect(parseStart({ line: 2, offset: 4 })).toBeUndefined();
+    expect(parseStart({ column: 3 })).toBeUndefined();
+    expect(readFileInputSchema.safeParse({ path: "a.txt" }).success).toBe(true);
+  });
+
   it("grep defaults to structured default output", async () => {
     const tools = fsTool(baseDir);
 
