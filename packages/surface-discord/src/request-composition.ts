@@ -78,7 +78,7 @@ import {
   type FindRequestId,
   type SurfaceSnapshots,
 } from "./request-composition/checkpoint-selection";
-import { inPromptOrder } from "./request-composition/turn-order";
+import { inPromptOrder, type PromptEvidence } from "./request-composition/turn-order";
 import {
   buildAssistantOnlyMessageFromTranscript,
   formatDiscordAttributionHeader,
@@ -735,14 +735,16 @@ async function composeSelectedDiscordChain(input: {
     transcriptStore: input.transcriptStore,
     findDivider: input.findDivider,
   });
+  const promptEvidence: PromptEvidence = {
+    findMissedRequestId: input.findMissedRequestId,
+    listPosts: (requestId, linkedAt) =>
+      input.transcriptStore
+        ?.listSurfaceMessagesForRequest?.({ requestId, linkedAt })
+        .map(({ messageId }) => messageId) ?? [],
+  };
   const { checkpoint, descendants } = selectNewestReachableCheckpoint({
-    chainOldestToNewest: inPromptOrder(input.chain, snapshots, {
-      findMissedRequestId: input.findMissedRequestId,
-      listPosts: (requestId, linkedAt) =>
-        input.transcriptStore
-          ?.listSurfaceMessagesForRequest?.({ requestId, linkedAt })
-          .map(({ messageId }) => messageId) ?? [],
-    }),
+    chainOldestToNewest: inPromptOrder(input.chain, snapshots, promptEvidence),
+    promptEvidence,
     snapshots,
     currentRequestId: input.currentRequestId,
     currentMessageIds,

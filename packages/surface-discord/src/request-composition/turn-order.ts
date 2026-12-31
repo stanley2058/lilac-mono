@@ -4,11 +4,11 @@ import { compareSnowflakes, requestOriginId } from "../discord-message-position"
 import { isWakeRequest } from "../wake-history";
 import type { FindRequestId, SurfaceSnapshots } from "./checkpoint-selection";
 
-type PromptEvidence = {
+export type PromptEvidence = {
   /** The request that the message came too late for. Its prompt has the work of that request instead. */
   findMissedRequestId?: FindRequestId;
   /** The messages of the request that the chat had at that time. */
-  listPosts: (requestId: string, at: number) => readonly string[];
+  listPosts?: (requestId: string, at: number) => readonly string[];
 };
 
 /**
@@ -38,7 +38,8 @@ export function inPromptOrder<T extends { messageId: string }>(
   return ordered;
 }
 
-function hadWorkOf(
+/** Whether the prompt of the reader had the work of the other turn. */
+export function hadWorkOf(
   reader: TranscriptSnapshot | null | undefined,
   turn: TranscriptSnapshot,
   { findMissedRequestId, listPosts }: PromptEvidence,
@@ -48,7 +49,6 @@ function hadWorkOf(
   const origin = requestOriginId(reader.requestId, reader.sessionId);
   if (origin === undefined) return false;
   if (findMissedRequestId?.(origin) === turn.requestId) return true;
-  return listPosts(turn.requestId, reader.promptComposedTs).some(
-    (messageId) => compareSnowflakes(messageId, origin) < 0,
-  );
+  const posts = listPosts?.(turn.requestId, reader.promptComposedTs) ?? [];
+  return posts.some((messageId) => compareSnowflakes(messageId, origin) < 0);
 }

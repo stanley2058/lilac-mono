@@ -13,6 +13,7 @@ import {
 import { discordInputMessageIds } from "../discord-input";
 import { compareSnowflakes, requestOriginId } from "../discord-message-position";
 import { findPromptOfAWake, isWakeRequest } from "../wake-history";
+import { hadWorkOf, type PromptEvidence } from "./turn-order";
 
 const logger = createLogger({ module: "request-composition:checkpoint" });
 
@@ -186,6 +187,7 @@ export function selectNewestReachableCheckpoint<T>(input: {
   /** The row of a request that ended just before the current input, and that the chain does not show. */
   endedTurn?: TranscriptSnapshot | null;
   findRequestId?: FindRequestId;
+  promptEvidence?: PromptEvidence;
   getMessageId: (item: T) => string;
 }): CheckpointSelection<T> {
   const original = [...input.chainOldestToNewest];
@@ -218,6 +220,7 @@ export function selectNewestReachableCheckpoint<T>(input: {
     if (isCurrent(item)) return true;
     const turn = snapshotAt(index);
     if (turn?.requestId === checkpoint.requestId) return false;
+    if (turn && hadWorkOf(checkpoint, turn, input.promptEvidence ?? {})) return false;
     if (index > frontierIndex) return true;
     // The prompt can be older than the answer above it.
     if (turn && promptComposedTs !== undefined && turn.updatedTs > promptComposedTs) return true;

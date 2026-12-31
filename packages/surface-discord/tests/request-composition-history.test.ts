@@ -471,6 +471,32 @@ describe("each message is in a prompt once", () => {
       expect(await compose(below, { missed: { 2: 1 } })).toEqual([...summarized, "ask-newest"]);
     });
 
+    it("does not repeat the answer to a newer message, which the prompt did not have itself", async () => {
+      save({ request: 2, answeredAt: 3, storedAt: 3, messages: [answer("say-second")] });
+      save({
+        request: 1,
+        answeredAt: 5,
+        storedAt: 5,
+        composedAt: 4,
+        isCompacted: true,
+        messages: [summary, input(1, "ask-first"), answer("say-first")],
+      });
+      const chat = [
+        said(1, "ask-first"),
+        said(2, "ask-second"),
+        said(3, "say-second", "bot"),
+        said(5, "say-first", "bot"),
+        said(7, "ask-newest"),
+      ];
+      expect(await compose(chat, { missed: { 1: 2 }, requests: { 1: 1, 2: 2 } })).toEqual([
+        "Condensed",
+        "ask-first",
+        "say-first",
+        "ask-second",
+        "ask-newest",
+      ]);
+    });
+
     it("has the late answer when the summarizing run did not get that work", async () => {
       saveBoth({ storedAt: 3, answeredAt: 6 }, 4);
       expect(await compose(below)).toEqual([...summarized, "say-first", "ask-newest"]);
