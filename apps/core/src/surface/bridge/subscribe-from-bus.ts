@@ -832,7 +832,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       using _starting = markStarting(requestId);
       const outputStart = await findRunOutputStart(requestId, { replyTs: msg.ts, firstRun });
       if (outputStart.isErr()) return Result.err(outputStart.error);
-      const { start, hasUnnumberedOutput } = outputStart.value;
+      const { start } = outputStart.value;
 
       if (requestClient === "discord") {
         recordRequestLatencyStage(requestId, "replyPublishedAt", msg.ts);
@@ -900,7 +900,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         idleTimeoutMs,
         initialReplyTo: initialReplyTarget.kind === "target" ? initialReplyTarget.ref : undefined,
         outputStart: start,
-        hasUnnumberedOutput,
         run,
         firstRun,
       };
@@ -986,8 +985,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
      * run, which a restart can still resume.
      */
     outputStart?: Cursor;
-    /** Whether the output has some of a run whose number could not be stored. */
-    hasUnnumberedOutput: boolean;
     run: number | undefined;
     /** The run that began this answer. Output of the ones before it belongs to an earlier answer. */
     firstRun: number | undefined;
@@ -1015,7 +1012,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         /** Undefined when the output has an entry that cannot be read. */
         readonly last: Cursor | null | undefined;
         readonly finalRun: number;
-        readonly hasUnnumberedOutput: boolean;
       },
       EvtRequestRelayStartFailed
     >
@@ -1024,7 +1020,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     let last: Cursor | null = null;
     let finalRun = 0;
     let newestRun = 0;
-    let hasUnnumberedOutput = false;
     let unnumberedFinal: Cursor | undefined;
     let cursor: Cursor | undefined;
     while (true) {
@@ -1035,7 +1030,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       if (fetched.isErr()) {
         // The relay's own subscription skips an invalid entry, so it must not hold the answer back.
         if (EventFetchContractInvalid.is(fetched.error)) {
-          return Result.ok({ start: outputStart, last: undefined, finalRun, hasUnnumberedOutput });
+          return Result.ok({ start: outputStart, last: undefined, finalRun });
         }
         return Result.err(
           new EvtRequestRelayStartFailed({
@@ -1053,7 +1048,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         const { run } = msg.data;
         const isFinal = msg.type === lilacEventTypes.EvtAgentOutputResponseText;
         if (run === undefined) {
-          hasUnnumberedOutput = true;
           if (!isFinal) continue;
           unnumberedFinal = at;
           if (msg.ts < replyTs) outputStart = at;
@@ -1071,7 +1065,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         if (isEarlier) outputStart = at;
       }
       if (messages.length < OUTPUT_SCAN_BATCH || !next || next === cursor) {
-        return Result.ok({ start: outputStart, last, finalRun, hasUnnumberedOutput });
+        return Result.ok({ start: outputStart, last, finalRun });
       }
       cursor = next;
     }
@@ -1143,7 +1137,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const mayBePosted =
       params.answers !== undefined &&
       (isUnstored ||
-        input.hasUnnumberedOutput ||
         isUnread ||
         goesOn ||
         stored?.ended === true ||
@@ -1197,9 +1190,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     let relayStream = createRelayStreamState();
     /** The newest run whose output has come. A file of a tool has no number and belongs to that run. */
     let outputRun: number | undefined;
-    const isLaterRunKnown = (run: number | undefined): boolean => {
-      if (run === undefined) return false;
+    const isLaterRunKnown = (run: number | undefined, at: number): boolean => {
       const current = answerValueOr(params.answers?.get(requestId), null, logger, requestId);
+      // A run that repeats one without a number counts it, so it is not the first run of the answer.
+      if (run === undefined) {
+        return current !== null && current.run > current.firstRun && current.startedAt >= at;
+      }
       const relayedRun = relayedByRequestId.get(requestId)?.run ?? 0;
       return run < Math.max(current?.run ?? 0, relayedRun, input.run ?? 0);
     };
@@ -1956,7 +1952,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         if (!isLate) outputRun = eventRun ?? outputRun;
         // The run ended before its end was stored, so a later one repeats or goes on with the answer.
         const isRepeatedLater =
-          outMsg.type === lilacEventTypes.EvtAgentOutputResponseText && isLaterRunKnown(outputRun);
+          outMsg.type === lilacEventTypes.EvtAgentOutputResponseText &&
+          isLaterRunKnown(outputRun, outMsg.ts);
         if (isLate || isRepeatedLater) {
           await enqueue(() => finishOutputEvent(cursor));
           return Result.ok(undefined);
@@ -2570,7 +2567,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         idleTimeoutMs,
         initialReplyTo: target.kind === "target" ? target.ref : undefined,
         outputStart: output.start,
-        hasUnnumberedOutput: output.hasUnnumberedOutput,
         run,
         firstRun,
         ended: {

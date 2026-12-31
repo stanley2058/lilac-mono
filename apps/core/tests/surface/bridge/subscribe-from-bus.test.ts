@@ -1194,27 +1194,32 @@ describe("bridgeBusToAdapter", () => {
         const { answers, beginRun, setDelivery } = createTestAnswers();
         setDelivery(requestId, "accepted");
         const relay = await startRelay(requestId, { answers });
+        await relay.publishReply({});
         await relay.bridge.stop();
         const publishUnread = (data: { readonly run?: number; readonly finalText: string }) =>
           relay.bus.publish(EvtAgentOutputResponseText, data, {
             headers: discordHeaders(requestId),
           });
         await publishUnread({ finalText: "Error: The disk is full" });
-        const begin = () => beginRun({ requestId, sessionId });
+        const begin = () =>
+          beginRun({ requestId, sessionId, delivery: "one", resumes: true, now: Date.now() });
         return { ...relay, answers, publishUnread, setDelivery, begin };
       }
 
-      it("tells the output that an earlier relay can have posted a message", async () => {
-        const { publishReply, startBridge, begin } = await startRepeatedRun(
-          "discord:chan:repeated_reply",
-        );
+      it("goes on with the numbered run when the reply event of the one before comes again", async () => {
+        const { publishReply, publishUnread, redeliverRequestEvent, startBridge, begin } =
+          await startRepeatedRun("discord:chan:repeated_reply");
+        const { run, firstRun } = begin();
+
         const restarted = new FakeAdapter();
         const restartedBridge = await startBridge(restarted);
-        await publishReply(begin());
-
-        expect(restarted.lastStart?.opts?.mayBePosted).toBe(true);
-        expect(finishedAnswers(restarted)).toEqual([]);
+        await redeliverRequestEvent(0);
+        await publishReply({ run, firstRun });
+        await publishUnread({ run, finalText: "Done." });
+        await restarted.untilFinished();
         await restartedBridge.stop();
+
+        expect(finishedAnswers(restarted)).toEqual(["Done."]);
       });
 
       it("ends the answer with the text of the numbered run", async () => {
