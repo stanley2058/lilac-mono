@@ -1,0 +1,50 @@
+{
+  "simulator": 2,
+  "scenario": "native",
+  "parameters": {
+    "turns": 0,
+    "actions": 5,
+    "redis": "blips",
+    "server": "steady",
+    "stops": "never",
+    "clock": "steady",
+    "extra": "jobs",
+    "conduct": "plain"
+  },
+  "decisions": {
+    "wait:action-1": 6000,
+    "order:core#1>redis/2.xreadgroup(evt.native.output)<": -1,
+    "wait:action-2": 1000,
+    "who:action-1": "tab-2",
+    "what:action-1": "create",
+    "steps:ask-1": 2,
+    "order:core#1>redis/6.begin-fresh(evt.request 1798761607000-0)<": 1,
+    "time:core#1>model-1": 20000,
+    "wait:action-4": 6000,
+    "who:action-3": "tab-2",
+    "what:action-3": "steer",
+    "order:core#1>redis.claim(a request)~3>": 1,
+    "order:core#1>redis/9.claim-recoverable(evt.workflow)~56>": -1,
+    "order:core#1>redis/8.xreadgroup(evt.workflow)~56>": -1,
+    "crash:core@core#1>redis/14.claim-recoverable(evt.workflow)~29 answered": 29400,
+    "unsent:core#1>redis/13.xreadgroup(evt.workflow)~29": "unsent",
+    "wait:action-5": 40000,
+    "who:action-4": "other",
+    "order:other#1>http.bootstrap~5>": -1,
+    "order:core#2>redis.xadd(evt.native.output)<": -1,
+    "uses:ask-1/tool-1/4": "await",
+    "job:runs(job-1)": 40000,
+    "job:writes(job-1)": 5000,
+    "what:action-5": "archive",
+    "thread:action-5": 3
+  },
+  "observed": {
+    "revision": "38a369299a9ebfbb42e35202860173bf220ff2d1",
+    "violation": {
+      "invariant": "awaited-job-is-heard",
+      "operation": "stopped",
+      "detail": "ask-1 is completed, but its last model call knows nothing of the end of job-1"
+    },
+    "traceHash": "84e5001484d06766"
+  }
+}

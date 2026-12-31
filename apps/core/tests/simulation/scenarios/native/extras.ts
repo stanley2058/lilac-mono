@@ -9,7 +9,7 @@ import type { Production } from "../../production";
 import type { Scene } from "../client/scene";
 import { jobChecks } from "../core/job-checks";
 import type { Check } from "../core/state";
-import { DiscardedJobs } from "./discarded-jobs";
+import { ArchivedJobs, DiscardedJobs } from "./discarded-jobs";
 import { Regrets } from "./regrets";
 import { PostChecks } from "./post-checks";
 import { QuestionUsers } from "./question-users";
@@ -61,13 +61,20 @@ async function jobExtra(
   const areTogether = (message: string, other: string): boolean =>
     state.threadOf(message) === state.threadOf(other);
   const jobs = new SimulatedJobs(simulation, model, loaded, production.Result, areTogether);
-  const check = jobChecks(state, jobs, { look() {} }, { isDiskSlow: true });
+  const archived = new ArchivedJobs(state, jobs);
+  const check = jobChecks(
+    state,
+    jobs,
+    { look() {} },
+    { isDiskSlow: true, isDiscarded: (name) => archived.has(name) },
+  );
   const discarded = new DiscardedJobs(state, jobs, restart);
   const regrets = new Regrets(state, jobs, people.scene, people.rewind);
   return {
     ...NONE,
     extendCore: jobs.extendCore,
     check() {
+      archived.look();
       check.check();
       discarded.check();
       regrets.check();

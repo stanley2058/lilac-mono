@@ -45,7 +45,11 @@ export function jobChecks(
   state: JobState,
   jobs: SimulatedJobs,
   people: Pick<JobUsers, "look">,
-  options: { readonly isDiskSlow?: boolean } = {},
+  options: {
+    readonly isDiskSlow?: boolean;
+    /** Whether a user has ended the job, so that Core does not tell the agent. */
+    readonly isDiscarded?: (name: string) => boolean;
+  } = {},
 ): JobCheck {
   const { simulation, model, requests, cancelled } = state;
   const stored = new JobRows(state);
@@ -187,6 +191,7 @@ export function jobChecks(
     checked.add(row.id);
     if (jobs.stopped.has(row.id) || row.status === "failed") return;
     const job = jobs.jobs.get(row.label)!;
+    if (row.delivery === "suppressed" && options.isDiscarded?.(job.name)) return;
     if (modelHeard(job, request)) return;
     violation(
       "awaited-job-is-heard",

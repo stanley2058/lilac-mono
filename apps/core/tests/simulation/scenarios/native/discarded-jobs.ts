@@ -7,6 +7,37 @@ import type { NativeState } from "./state";
 const ENDS_WITHIN_MS = 7_000;
 const INTERRUPTS: Domain = ["no", "restart"];
 
+/**
+ * Who archives a conversation ends the jobs that it has then, and the news of them that no model has read. A run that
+ * goes on hears of neither.
+ */
+export class ArchivedJobs {
+  readonly #threads = new Set<string>();
+  readonly #jobs = new Set<string>();
+
+  constructor(
+    private readonly state: Pick<NativeState, "history" | "threadOf">,
+    private readonly jobs: Pick<SimulatedJobs, "jobs">,
+  ) {}
+
+  has(name: string): boolean {
+    return this.#jobs.has(name);
+  }
+
+  look(): void {
+    for (const { id, archived } of this.state.history.threads.values()) {
+      if (!archived) {
+        this.#threads.delete(id);
+        continue;
+      }
+      if (this.#threads.has(id)) continue;
+      this.#threads.add(id);
+      for (const { name, message } of this.jobs.jobs.values())
+        if (this.state.threadOf(message) === id) this.#jobs.add(name);
+    }
+  }
+}
+
 /** A rewind takes away the jobs of its turns with them: they end, and no later prompt tells of them. */
 export class DiscardedJobs implements Check {
   #news = 0;
