@@ -9,6 +9,8 @@ const PLACEHOLDERS: ReadonlySet<string> = new Set([
   "*Interrupted...*",
   "*<empty_string>*",
 ]);
+/** What ends a message whose rest is lost. It stands below the text, or alone where there is none. */
+const LOST_REST = "*The rest of this answer was lost.*";
 const CANCEL = "lilac_cancel:";
 /** As in discord-actions.ts. The buttons of questions and of workflow cards begin with it. */
 const ACTION = "lilac_action:v1:";
@@ -53,12 +55,21 @@ export function isUnfinished({ payload }: Message): boolean {
   );
 }
 
+/** Whether a message of the bot says that the rest of its answer is lost. */
+export function saysRestIsLost({ payload }: Message): boolean {
+  if (payload.content === LOST_REST) return true;
+  return payload.embeds.some(
+    ({ description, fields = [] }) =>
+      description === LOST_REST || fields.some(({ value }) => value === LOST_REST),
+  );
+}
+
 /** Whether it went out without a notification, as previews and what stays of them do. */
 export function isPreview({ payload }: Message): boolean {
   return ((payload.flags ?? 0) & SUPPRESS_NOTIFICATIONS) !== 0;
 }
 
-/** What a message says, without the signs of progress and the line of statistics. */
+/** What a message says, without the signs of progress, the line of statistics, and the note of a lost rest. */
 export function textOf({ payload }: Message): string {
   const descriptions = payload.embeds.map(({ description = "" }) =>
     description.trimEnd().endsWith(STREAMING_INDICATOR)
@@ -66,7 +77,7 @@ export function textOf({ payload }: Message): string {
       : description,
   );
   return [payload.content, ...descriptions]
-    .filter((text) => text !== "" && !PLACEHOLDERS.has(text.trim()))
+    .filter((text) => text !== "" && text !== LOST_REST && !PLACEHOLDERS.has(text.trim()))
     .join("\n");
 }
 

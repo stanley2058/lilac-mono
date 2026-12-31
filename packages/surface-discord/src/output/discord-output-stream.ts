@@ -72,6 +72,8 @@ import {
 import {
   CLOSING_TAG_BUFFER,
   DiscordEmbedSyncFailed,
+  lostRestEdit,
+  REPLYING_PLACEHOLDER,
   STREAMING_INDICATOR,
   createEmbedPusher,
   type EmbedEditOutcome,
@@ -1115,7 +1117,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       channel.send({
         nonce: key,
         enforceNonce: true,
-        content: "*Replying...*",
+        content: REPLYING_PLACEHOLDER,
         flags: MessageFlags.SuppressNotifications,
         allowedMentions: { parse: [], repliedUser: false },
       }),
@@ -1307,10 +1309,12 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   /** Null when the message is gone. */
-  private async fetchPosted(ref: MsgRef): Promise<Message | null> {
+  private async fetchPosted(ref: MsgRef, { force = false } = {}): Promise<Message | null> {
     const channel = await this.deps.client.channels.fetch(ref.channelId);
     if (!channel || !("messages" in channel) || !channel.messages?.fetch) return null;
-    const fetched = await captureDiscordCall(() => channel.messages.fetch(ref.messageId));
+    const fetched = await captureDiscordCall(() =>
+      channel.messages.fetch({ message: ref.messageId, force }),
+    );
     const found = fetched.tryRecover((error): ResultType<null, Error> => {
       const classified = classifyDiscordSurfaceError("read-message", error);
       return classified instanceof SurfaceMessageNotFound ? Result.ok(null) : Result.err(error);
@@ -1713,7 +1717,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     // embed pusher has nothing to create.
     if (!this.hasDisplayContent()) {
       const placeholder = {
-        content: "*Replying...*",
+        content: REPLYING_PLACEHOLDER,
         components: buildCancelComponents(true),
       };
       const first = await this.showLive(0, { ...placeholder, embeds: [] }, (once) =>
@@ -2439,14 +2443,26 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     if (edited.kind === "failed") this.messages.recheckIn(0);
   }
 
-  /** The message of an earlier start keeps its text, because the rest is lost. Resolves to false to try again. */
-  private async endLeftMessage(): Promise<boolean> {
-    const ref = this.messages.find(this.livePart(0))?.ref;
-    if (!ref) return true;
-    const fetched = await captureDiscordCall(() => this.retryFinal(() => this.fetchPosted(ref)));
+  /** What an earlier start was writing keeps its text and says that the rest is lost. False asks for another attempt. */
+  private async endLeftMessages(): Promise<boolean> {
+    const ofLane = this.livePart(0).slice(0, -1);
+    let isEnded = true;
+    for (const { part, ref } of this.messages.list()) {
+      if (ref && part?.startsWith(ofLane)) isEnded = (await this.endLeftMessage(ref)) && isEnded;
+    }
+    return isEnded;
+  }
+
+  private async endLeftMessage(ref: MsgRef): Promise<boolean> {
+    // The cache can still have a finished answer as it was before its last edit.
+    const fetched = await captureDiscordCall(() =>
+      this.retryFinal(() => this.fetchPosted(ref, { force: true })),
+    );
     const message = fetched.unwrapOr(undefined);
     if (!message) return message === null;
-    const edited = await this.editShown(message, { components: [] });
+    const lostRest = lostRestEdit(message);
+    if (!lostRest && message.components.length === 0) return true;
+    const edited = await this.editShown(message, { ...lostRest, components: [] });
     return edited.kind !== "failed";
   }
 
@@ -2541,7 +2557,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       const edited = await this.editShown(this.firstMsg, { components: [] });
       isShown &&= edited.kind !== "failed";
     }
-    if (reason === "failed" && !this.firstMsg) isShown &&= await this.endLeftMessage();
+    if (reason === "failed" && !this.firstMsg) isShown &&= await this.endLeftMessages();
     if (isMovedPreview) return;
     if (!isShown) this.messages.recheckIn(0);
 

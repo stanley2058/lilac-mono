@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
+import { Colors } from "discord.js";
 import type { SurfaceOutputPart } from "@stanley2058/lilac-surface-contracts/adapter";
 import { AnswerMessages } from "@stanley2058/lilac-surface-contracts/answer-messages";
 import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
@@ -589,15 +590,19 @@ describe.concurrent("the messages of a Discord answer", () => {
     expect(texts).toEqual([]);
   });
 
+  const LOST_REST = "*The rest of this answer was lost.*";
+
   it.each(["inline", "preview"] as const)(
-    "takes the Cancel button off what an ended start left when the rest is lost: %s",
+    "says below what an ended start left that the rest is lost: %s",
     async (outputMode) => {
-      const { output, restart, shown, operations, failures, recheckDelayMs } = answer(outputMode);
+      const { output, restart, embedsOf, operations, failures, recheckDelayMs } =
+        answer(outputMode);
       await show(output(), text("Half an answer"));
-      const left = shown();
+      const left = embedsOf("m_1");
       restart();
       failures.editFailure = { status: 503 };
       (await output().abort("failed")).unwrap();
+      expect(embedsOf("m_1")).toEqual(left);
       expect(recheckDelayMs()).not.toBeNull();
 
       restart();
@@ -607,10 +612,75 @@ describe.concurrent("the messages of a Discord answer", () => {
       expect(operations.slice(before)).toMatchObject([
         { messageId: "m_1", options: { components: [] } },
       ]);
-      expect(shown()).toEqual(left);
+      const ended = [
+        {
+          description: "Half an answer",
+          color: Colors.Blue,
+          fields: [{ name: " ", value: LOST_REST }],
+        },
+      ];
+      expect(embedsOf("m_1")).toEqual(ended);
       expect(recheckDelayMs()).toBeNull();
+
+      restart();
+      (await output().abort("failed")).unwrap();
+      expect(operations).toHaveLength(before + 1);
     },
   );
+
+  it.each<[string, SurfaceOutputPart, string]>([
+    ["a code block", text("```ts\nhalf();\n```"), "```ts\nhalf();\n```"],
+    [
+      "only progress",
+      { type: "tool.status", update: { toolCallId: "1", status: "start", display: "bash" } },
+      LOST_REST,
+    ],
+  ])("leaves no sign of progress when the rest is lost after %s", async (_, written, kept) => {
+    const { output, restart, embedsOf } = answer("inline");
+    await show(output(), written);
+    expect(embedsOf("m_1")).toMatchObject([{ color: Colors.Yellow }]);
+    restart();
+    (await output().abort("failed")).unwrap();
+    expect(embedsOf("m_1")).toMatchObject([{ description: kept, color: Colors.Blue }]);
+    expect(JSON.stringify(embedsOf("m_1"))).not.toContain("bash");
+  });
+
+  it("says once that the rest is lost when an answer takes several messages", async () => {
+    const { output, restart, embedsOf, createdMessageIds } = answer("inline");
+    await show(output(), text("word ".repeat(1_500)));
+    const left = createdMessageIds.map((id) => embedsOf(id)[0]!);
+    expect(left.length).toBeGreaterThan(1);
+    restart();
+    (await output().abort("failed")).unwrap();
+
+    const ended = createdMessageIds.map((id) => embedsOf(id)[0]!);
+    expect(ended.slice(0, -1)).toEqual(left.slice(0, -1));
+    expect(ended.at(-1)).toMatchObject({ color: Colors.Blue, fields: [{ value: LOST_REST }] });
+  });
+
+  it("keeps a finished message as it is when the rest is lost", async () => {
+    const { output, restart, embedsOf, operations, failures } = answer("inline");
+    const first = output();
+    await show(first, text("Done."));
+    // The cache does not have the last edit.
+    failures.cachedEmbeds = embedsOf("m_1");
+    (await first.finish()).unwrap();
+    const left = embedsOf("m_1");
+    const before = operations.length;
+    restart();
+    (await output().abort("failed")).unwrap();
+    expect(embedsOf("m_1")).toEqual(left);
+    expect(operations).toHaveLength(before);
+  });
+
+  it("says that the answer is lost where an ended start had only begun to reply", async () => {
+    const { output, restart, shown } = answer("preview");
+    await show(output(), { type: "text.delta", delta: "" });
+    expect(shown()).toEqual(["*Replying...*"]);
+    restart();
+    (await output().abort("failed")).unwrap();
+    expect(shown()).toEqual([LOST_REST]);
+  });
 
   it("comes back for an edit that Discord can still apply later", async () => {
     const { output, failures, recheckDelayMs } = answer("inline");

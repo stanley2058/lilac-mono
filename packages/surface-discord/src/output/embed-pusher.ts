@@ -24,6 +24,10 @@ const PROGRESS_HEARTBEAT_MS = 5_000;
 const EMBED_COLOR_COMPLETE = Colors.Blue;
 const EMBED_COLOR_INCOMPLETE = Colors.Yellow;
 
+export const REPLYING_PLACEHOLDER = "*Replying...*";
+const EMPTY_DESCRIPTION = "*<empty_string>*";
+const LOST_REST_NOTE = "*The rest of this answer was lost.*";
+
 const PROGRESS_FIELD_MAX_CHARS = 1024;
 const PROGRESS_FIELD_TITLE_MAX_CHARS = 256;
 const PROGRESS_ACTION_MAX_LINES = 5;
@@ -93,7 +97,7 @@ function buildEmbed(params: {
   isStreaming: boolean;
 }): EmbedBuilder {
   const emb = new EmbedBuilder();
-  emb.setDescription(params.description || "*<empty_string>*");
+  emb.setDescription(params.description || EMPTY_DESCRIPTION);
   emb.setColor(params.color);
 
   if (params.isStreaming && params.progressTitle) {
@@ -133,6 +137,25 @@ function addStreamingIndicator(chunk: string): string {
   }
 
   return chunk + STREAMING_INDICATOR;
+}
+
+/** What ends a message that an earlier process was still writing, or null when it is not such a message. */
+export function lostRestEdit({
+  content,
+  embeds,
+}: Message): Pick<MessageEditOptions, "content" | "embeds"> | null {
+  if (content === REPLYING_PLACEHOLDER) return { content: LOST_REST_NOTE };
+  const unfinished = embeds.find(({ color }) => color === EMBED_COLOR_INCOMPLETE);
+  if (!unfinished) return null;
+  const shown = unfinished.description ?? "";
+  const text = shown.endsWith(STREAMING_INDICATOR.trimStart())
+    ? shown.slice(0, -STREAMING_INDICATOR.trimStart().length).trimEnd()
+    : shown;
+  const hasText = text !== "" && text !== EMPTY_DESCRIPTION;
+  const embed = new EmbedBuilder().setColor(EMBED_COLOR_COMPLETE);
+  if (!hasText) return { embeds: [embed.setDescription(LOST_REST_NOTE)] };
+  // A field has room below the longest text, and stands outside its code blocks.
+  return { embeds: [embed.setDescription(text).addFields({ name: " ", value: LOST_REST_NOTE })] };
 }
 
 type EmbedPusherParams = {

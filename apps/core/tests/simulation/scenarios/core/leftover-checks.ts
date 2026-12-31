@@ -1,4 +1,4 @@
-import { cancelButtonOf, isPreview, isUnfinished } from "../../models/discord/view";
+import { cancelButtonOf, isPreview, isUnfinished, saysRestIsLost } from "../../models/discord/view";
 import { withoutLostFiles } from "./answers";
 import { isUnread } from "./losses";
 import type { CoreState, Request } from "./state";
@@ -11,14 +11,22 @@ type SilentMessage = {
   readonly files: readonly string[];
 };
 
-/** Once nothing runs, no message of the bot in a channel promises more or offers to cancel. */
+/** Once nothing runs, no message of the bot in a channel promises more, offers to cancel, or misses a rest that is there. */
 export function leftovers(state: CoreState): readonly string[] {
   const { chat, parameters } = state;
   return Array.from({ length: Number(parameters.channels) }, (_, index) => `channel-${index + 1}`)
     .flatMap((channel) => chat.leftoversIn(channel))
-    .concat(answersForNobody(state))
+    .concat(answersForNobody(state), falselyLost(state))
     .filter((id) => !isExcused(state, id))
     .map((id) => `${id} is left over ${lookOf(state, id)}`);
+}
+
+function falselyLost(state: CoreState): readonly string[] {
+  const { chat } = state;
+  return chat.answers
+    .filter(({ requestId }) => requestId === undefined || !isUnread(state, requestId))
+    .map(({ id }) => id)
+    .filter((id) => saysRestIsLost(chat.server.get(id)!));
 }
 
 /** The run of a request whose agent has decided not to answer. */
@@ -72,6 +80,7 @@ function lookOf({ chat }: CoreState, id: string): string {
   const message = chat.server.get(id)!;
   if (cancelButtonOf(message)) return "with a Cancel button";
   if (isUnfinished(message)) return "unfinished";
+  if (saysRestIsLost(message)) return "with a note that its rest is lost";
   return isPreview(message) ? "as a preview" : "though its agent has decided not to answer";
 }
 
@@ -80,5 +89,5 @@ function isExcused(state: CoreState, id: string): boolean {
   const { requestId } = chat.answers.find((answer) => answer.id === id) ?? {};
   if (requestId === undefined) return false;
   // Discord has refused for good to change or to delete it.
-  return chat.harmed.has(requestId) || isUnread(state, requestId);
+  return chat.harmed.has(requestId);
 }

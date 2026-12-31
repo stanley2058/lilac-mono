@@ -1,9 +1,11 @@
 import {
   Collection,
   MessageFlagsBitField,
+  type APIEmbed,
   type ActionRowBuilder,
   type ButtonBuilder,
   type Client,
+  type EmbedBuilder,
 } from "discord.js";
 import type { SurfaceAttachment } from "@stanley2058/lilac-surface-contracts/types";
 import { DiscordOutputStream } from "../../src/output/discord-output-stream";
@@ -24,6 +26,8 @@ export function createFakeDiscordClient(opts?: {
   onReply?: (attempt: number) => void;
   replyFailure?: unknown;
   failResumeFetch?: boolean;
+  /** What the cache of the client still has of each message. Only a forced fetch asks Discord. */
+  cachedEmbeds?: readonly APIEmbed[];
   /** The next message fetches fail with these errors, in order. */
   messageFetchFailures?: Error[];
   /** So many messages of others are newer that the newest page has only these. */
@@ -36,6 +40,7 @@ export function createFakeDiscordClient(opts?: {
   deletedMessageIds: string[];
   /** Discord knows a nonce for some minutes only. */
   forgetNonces(): void;
+  embedsOf(messageId: string): readonly APIEmbed[];
   sendAttempts: unknown[];
   replyAttemptOptions: unknown[];
   /** After which message each read of the channel looked, or null for the newest ones. */
@@ -62,7 +67,7 @@ export function createFakeDiscordClient(opts?: {
     readonly reference: { readonly messageId: string } | null;
     readonly flags: MessageFlagsBitField;
     content: string;
-    embeds: readonly { readonly description: string }[];
+    embeds: readonly APIEmbed[];
     components: readonly object[];
     edit(options: unknown): Promise<FakeMessage>;
     reply(options: unknown): Promise<FakeMessage>;
@@ -112,10 +117,12 @@ export function createFakeDiscordClient(opts?: {
   };
 
   const showOptions = (message: FakeMessage, options: unknown): void => {
-    const { content, embeds } = options as { content?: string | null; embeds?: readonly unknown[] };
+    const { content, embeds } = options as {
+      content?: string | null;
+      embeds?: readonly EmbedBuilder[];
+    };
     if (content !== undefined) message.content = content ?? "";
-    if (!embeds) return;
-    message.embeds = embedDescriptionsFromOptions(options).map((description) => ({ description }));
+    if (embeds) message.embeds = embeds.map((embed) => embed.toJSON());
   };
 
   const replyTargetOf = (options: unknown): string | undefined =>
@@ -235,13 +242,17 @@ export function createFakeDiscordClient(opts?: {
       return message;
     },
     messages: {
-      fetch: async (messageId: string | { readonly after?: string; readonly limit: number }) => {
+      fetch: async (
+        options:
+          | { readonly message: string; readonly force?: boolean }
+          | { readonly after?: string; readonly limit: number },
+      ) => {
         const failure = opts?.messageFetchFailures?.shift();
         if (failure) throw failure;
         if (opts?.failResumeFetch) throw new Error("resume fetch failed");
-        if (typeof messageId !== "string") {
-          channelReads.push(messageId.after ?? null);
-          if (!opts?.behindOthers || messageId.after) return new Collection(messages);
+        if (!("message" in options)) {
+          channelReads.push(options.after ?? null);
+          if (!opts?.behindOthers || options.after) return new Collection(messages);
           return new Collection(
             Array.from({ length: 100 }, (_, index) => {
               const other = { id: `other_${index}`, author: { id: "other" } };
@@ -249,7 +260,10 @@ export function createFakeDiscordClient(opts?: {
             }),
           );
         }
-        return messages.get(messageId) ?? null;
+        const message = messages.get(options.message);
+        if (!message) return null;
+        if (options.force || !opts?.cachedEmbeds) return message;
+        return { ...message, embeds: opts.cachedEmbeds };
       },
     },
   };
@@ -266,6 +280,7 @@ export function createFakeDiscordClient(opts?: {
     createdMessageIds,
     deletedMessageIds,
     forgetNonces: () => messagesByNonce.clear(),
+    embedsOf: (messageId) => messages.get(messageId)?.embeds ?? [],
     sendAttempts,
     replyAttemptOptions,
     channelReads,
