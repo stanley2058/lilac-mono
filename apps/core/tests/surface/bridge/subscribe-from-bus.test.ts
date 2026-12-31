@@ -1156,6 +1156,26 @@ describe("bridgeBusToAdapter", () => {
       await laterBridge.stop();
     });
 
+    it.each([
+      { left: "the preview that a cancel leaves", part: "preview:0:0", settledRun: 0 },
+      { left: "a final reply", part: "final:0", settledRun: 1 },
+    ])("comes back to $left only if a late edit can change it", async ({ part, settledRun }) => {
+      const answer = await startStoredAnswer("discord:chan:late_edit", { postsWholeText: true });
+      answer.adapter.lastStart!.opts!.messages!.adopt(part, {
+        platform: "discord",
+        channelId: sessionId,
+        messageId: "m_1",
+      });
+      await answer.bridge.stop();
+
+      const { restarted, restartedBridge } = await answer.restartEnded("cancelled");
+      await restarted.untilFinished();
+      await restartedBridge.stop();
+
+      expect(restarted.stream!.aborted).toBe("cancel");
+      expect(answer.settledRun()).toBe(settledRun);
+    });
+
     it("comes back to an answer whose run the store had refused", async () => {
       const requestId = "discord:chan:refused_run";
       const { answers, setDelivery } = createTestAnswers();
@@ -1163,8 +1183,8 @@ describe("bridgeBusToAdapter", () => {
       const relay = await startRelay(requestId, { answers });
       await relay.publishReply({});
       expect(relay.adapter.lastStart?.opts?.mayBePosted).toBe(true);
-      const messageId = "m_preview";
-      relay.adapter.lastStart!.opts!.messages!.adopt("preview:0:0", {
+      const messageId = "m_posted";
+      relay.adapter.lastStart!.opts!.messages!.adopt("final:0", {
         platform: "discord",
         channelId: sessionId,
         messageId,

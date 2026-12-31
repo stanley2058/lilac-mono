@@ -1745,7 +1745,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const settleAnswer = async () => {
       if (!store) return;
       const now = Date.now();
-      const keepsEditedMessages = !out.postsWholeText && messages.list().length > 0;
+      // A preview only stays when the answer was cancelled or its rest is lost. A final reply is never edited.
+      const keepsEditedMessages = messages
+        .list()
+        .some(({ part }) => !out.postsWholeText || part?.startsWith("preview:"));
       if (keepsEditedMessages && lateWritesUntil > now) messages.recheckIn(lateWritesUntil - now);
       const recheckDelayMs = isRefused ? null : messages.recheckDelayMs();
       if (recheckDelayMs !== null) {
