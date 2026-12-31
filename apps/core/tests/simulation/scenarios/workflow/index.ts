@@ -14,7 +14,6 @@ import { SandboxFaults } from "../../models/workflow-sandbox-faults";
 import { loadWorkflowProduction, loadWorkflowTool } from "../../production";
 import { startWorkflowCore } from "./engine";
 import { Hearing } from "./hearing";
-import { KNOWN_FAULTS } from "./known-faults";
 import { drawParameters, FIRST_PLANS, SIMPLEST } from "./parameters";
 import { AGENT_OPTIONS, answerTo, planNamed } from "./plans";
 import { ProgramRules } from "./programs";
@@ -48,7 +47,6 @@ const LONG_WORK_MS = 38_000;
 const FORCED_EXIT_MS = DEFAULT_EXIT_TIMEOUT_MS;
 /** How far ahead users set a timestamp. */
 const TIMESTAMP_MS = 20_000;
-const PAUSED_DISPATCH = "Live workflow dispatch has an invalid durable policy identity";
 const GAPS: Domain = [0, 10, 500, 20_000, 65_000];
 
 /**
@@ -211,14 +209,9 @@ export const workflow: Scenario = {
     };
 
     /** The engine ends all of Core with a panic, which no user and no fault here can cause rightly. */
-    const requireKnownPanic = (panic: Panic, generation: Generation): void => {
+    const requireNoPanic = (panic: Panic, generation: Generation): void => {
       if (generation.failedStatements.length > 0) return;
       const cause = panic.cause instanceof Error ? panic.cause.message : panic.message;
-      const paused = tables.runs().find(({ state }) => state === "paused");
-      if (paused && cause === PAUSED_DISPATCH && KNOWN_FAULTS.has("pause-ends-core")) {
-        simulation.note(`excuses pause-ends-core for ${nameOf(paused.id)}`);
-        return;
-      }
       simulation.violation({
         invariant: "core-does-not-panic",
         operation: cause.replace(/\d+/gu, "N"),
@@ -234,7 +227,7 @@ export const workflow: Scenario = {
     const fail = (generation: Generation, error: unknown): void => {
       if (error instanceof SimulationStopped) throw error;
       if (!generation.alive) return;
-      if (Panic.is(error)) requireKnownPanic(error, generation);
+      if (Panic.is(error)) requireNoPanic(error, generation);
       const reason = error instanceof Error ? error.message : String(error);
       programs.requireStartup(generation, reason);
       generation.after("exit", 0, () => process.exit(reason));

@@ -45,6 +45,8 @@ import {
 } from "./workflow-engine-fixtures";
 import { waitFor } from "./helpers/workflow-wait";
 
+type EngineOptions = ConstructorParameters<typeof WorkflowEngine>[0];
+
 describe("WorkflowEngine", () => {
   it("lets a replacement engine adopt a tombstoned receipt before redispatch", async () => {
     await using harness = openWorkflowHarness();
@@ -244,6 +246,42 @@ describe("WorkflowEngine", () => {
     expect(raw.messages.map((message) => message.data)).not.toContainEqual(
       expect.objectContaining({ queue: "prompt" }),
     );
+  });
+  it("stops an agent whose run is paused just before the engine looks for its request", async () => {
+    await using harness = openWorkflowHarness({
+      Store: HandoffInterceptStore,
+      raw: new LiveCapturingRawBus(),
+    });
+    const { store } = harness;
+    createApprovedRun(store);
+    let dispatches = 0;
+    const dispatchAgentRequest: EngineOptions["dispatchAgentRequest"] = async (request) => {
+      dispatches += 1;
+      claimDispatch(store, request, "runner", 10);
+      return cancelledOnAbort(request.signal, "stopped");
+    };
+    const first = harness.engine({ subscriptionId: "pause-first", dispatchAgentRequest });
+    await first.start();
+    await waitFor(() => dispatches === 1);
+    await first.stop();
+    store.releaseClaimsOfEndedProcess();
+    const fatalErrors: Error[] = [];
+    let paused = false;
+    store.beforeHandoff = () => {
+      store.pauseRunAndChildren({ runId: "run-1", now: 20, detail: "Paused" });
+      paused = true;
+    };
+    const second = harness.engine({
+      subscriptionId: "pause-second",
+      dispatchAgentRequest,
+      reportFatalError: (error) => fatalErrors.push(error),
+    });
+    await second.start();
+    await waitFor(() => paused);
+    await second.stop();
+    expect(fatalErrors).toEqual([]);
+    expect(store.getRun("run-1").unwrap()?.state).toBe("paused");
+    expect(dispatches).toBe(1);
   });
   it("keeps the exact dispatch alive when its receipt commits immediately after pause", async () => {
     await using harness = openWorkflowHarness();

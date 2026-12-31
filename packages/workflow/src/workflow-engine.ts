@@ -1606,6 +1606,9 @@ export class WorkflowEngine {
           ),
         ),
       );
+      if (handoff.status === "stopped") {
+        return Result.err(workflowExecutionFailure("Workflow is not running"));
+      }
       if (handoff.status === "receipt") {
         result = yield* Result.await(adoptReceipt(handoff.receipt));
       } else {

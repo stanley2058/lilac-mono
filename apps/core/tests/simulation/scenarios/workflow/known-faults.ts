@@ -16,9 +16,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // stays "running" without a program until Core restarts, which the case then does. At the start of Core, the same
   // error ends all of Core.
   "unstarted-run-stays",
-  // After a restart, the agents of a run that are too many wait for a place. A pause frees one, and the next agent
-  // then finds its live dispatch in a paused run. The engine takes that for corrupt data and ends all of Core.
-  "pause-ends-core",
   // One failed request to the blob storage for the source of a run or for the answer of a step ends the run as
   // failed, and so does an upload that expires. The engine asks again only when it stores the result of a run.
   "failed-blob-request-ends-run",

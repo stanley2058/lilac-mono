@@ -305,6 +305,8 @@ export type ApplyWorkflowSurfaceActionError =
 export type WorkflowRequestTerminalReceipt = DecodedWorkflowRequestTerminalReceipt;
 
 export type WorkflowRequestDispatchHandoff =
+  /** The run was paused or ended, also by somebody who does not wait for the engine. */
+  | { status: "stopped" }
   | { status: "receipt"; receipt: WorkflowRequestTerminalReceipt }
   | { status: "live"; dispatchEpoch: string; policy: WorkflowRequestPolicy }
   /** The prompt was sent, or may have been, and no runner has the request yet. */
@@ -2360,6 +2362,8 @@ export class DurableWorkflowStore {
         runRow === null ? Result.ok(null) : this.decodeRow(runRow, decodeWorkflowRunRow);
       if (runResult.isErr()) return Result.err(runResult.error);
       const run = runResult.value;
+      if (run && run.state !== "running")
+        return Result.ok<WorkflowRequestDispatchHandoff>({ status: "stopped" });
       const operationResult: ResultType<WorkflowOperation | null, PersistedDataError> =
         operationRow === null
           ? Result.ok(null)
@@ -2368,7 +2372,7 @@ export class DurableWorkflowStore {
       const operation = operationResult.value;
       if (
         dispatch.dispatchEpoch !== policy.dispatchEpoch ||
-        run?.state !== "running" ||
+        !run ||
         !operation ||
         !["dispatched", "running"].includes(operation.state) ||
         !this.matchesWorkflowRequestPolicyIdentity({ policy, run, operation })
