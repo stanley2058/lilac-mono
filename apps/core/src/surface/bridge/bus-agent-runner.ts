@@ -3541,7 +3541,6 @@ export async function startBusAgentRunner(params: {
 
     let activeAgent: AiSdkPiAgent<ToolSet> | null = null;
     const getActiveAgent = (): AiSdkPiAgent<ToolSet> | null => activeAgent;
-    const requiresAgentRecovery = (): boolean => activeAgent?.state.recoveryRequired !== undefined;
     let claudeCodeRun: MaterializedClaudeCodeRun | null = null;
     let coreNamedClaudeRuntime: CoreNamedClaudeRuntime | null = null;
     let corePrimaryClaudeRuntime: CorePrimaryClaudeRuntime | null = null;
@@ -7610,10 +7609,6 @@ export async function startBusAgentRunner(params: {
       // A run that failed or returned early must also send later input to the next run.
       if (state.activeRun) state.activeRun.acceptsInput = false;
       if (runResult.isErr()) {
-        if (requiresAgentRecovery()) {
-          shouldTerminalizeRequest = false;
-          preserveWorkflowClaim = true;
-        }
         const failure = runResult.error;
         // The bus repeats what Redis does not take until Core stops.
         const isUntoldByStop =
