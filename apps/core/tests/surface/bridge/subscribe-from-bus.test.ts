@@ -1066,8 +1066,12 @@ describe("bridgeBusToAdapter", () => {
   });
 
   describe("an answer whose messages and end are stored", () => {
-    const { EvtAgentOutputDeltaText, EvtAgentOutputResponseBinary, EvtAgentOutputResponseText } =
-      lilacEventTypes;
+    const {
+      EvtAgentOutputDeltaText,
+      EvtAgentOutputResponseBinary,
+      EvtAgentOutputResponseText,
+      EvtAgentOutputTextReset,
+    } = lilacEventTypes;
     const sessionId = "chan";
     afterEach(() => jest.useRealTimers());
 
@@ -1753,6 +1757,79 @@ describe("bridgeBusToAdapter", () => {
       expect(adapter.stream!.parts.filter(({ type }) => type === "attachment.add")).toHaveLength(1);
       expect(finishedAnswers(adapter)).toEqual([""]);
       await bridge.stop();
+    });
+
+    describe("whose message an earlier start of Core has posted", () => {
+      const refOf = (messageId: string): MsgRef => ({
+        platform: "discord",
+        channelId: sessionId,
+        messageId,
+      });
+      const partsOf = (adapter: FakeAdapter) =>
+        adapter
+          .lastStart!.opts!.messages!.list()
+          .map(({ part, ref }) => [ref?.messageId, part ?? "discarded"]);
+
+      it("keeps it when old output takes back a reply from before the answer", async () => {
+        const answer = await startStoredAnswer("discord:chan:repeated_skip");
+        const { adapter, bridge, run, publishOutput } = answer;
+        await publishOutput(EvtAgentOutputTextReset, { run, text: "", discardPreview: true });
+        await publishOutput(EvtAgentOutputDeltaText, { run, delta: "The answer." });
+        adapter.lastStart!.opts!.messages!.adopt("text:0:0", refOf("m_1"));
+        await bridge.stop();
+        await answer.publishUnread("The answer.");
+
+        const { restarted, restartedBridge } = await answer.restartEnded();
+        await restarted.untilFinished();
+        await restartedBridge.stop();
+
+        expect(restarted.streams.map(({ aborted }) => aborted)).toEqual([undefined]);
+        expect(partsOf(restarted)).toEqual([["m_1", "text:0:0"]]);
+        expect(finishedAnswers(restarted)).toEqual(["The answer."]);
+      });
+
+      it("deletes it when the output ends with a reply that is taken back", async () => {
+        const answer = await startStoredAnswer("discord:chan:repeated_last_skip");
+        const { adapter, bridge, run, publishOutput } = answer;
+        await publishOutput(EvtAgentOutputDeltaText, { run, delta: "A draft." });
+        adapter.lastStart!.opts!.messages!.adopt("text:0:0", refOf("m_1"));
+        await bridge.stop();
+        await publishOutput(EvtAgentOutputTextReset, { run, text: "", discardPreview: true });
+
+        const { restarted, restartedBridge } = await answer.restartEnded();
+        await restarted.untilFinished();
+        await restartedBridge.stop();
+
+        expect(restarted.streams[0]!.aborted).toBe("skip");
+        expect(partsOf(restarted)).toEqual([["m_1", "discarded"]]);
+      });
+
+      it("keeps the files of a run that decided not to answer", async () => {
+        const answer = await startStoredAnswer("discord:chan:repeated_files");
+        const { adapter, bridge, run, publishOutput } = answer;
+        await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Let me see." });
+        await publishOutput(EvtAgentOutputResponseBinary, {
+          blob: await uploadTestBlob(new TextEncoder().encode("file")),
+          mimeType: "text/plain",
+          filename: "file.txt",
+        });
+        const messages = adapter.lastStart!.opts!.messages!;
+        messages.adopt("text:0:0", refOf("m_text"));
+        messages.adopt("final:0", refOf("m_file"));
+        messages.adopt("files:0:0", refOf("m_more_files"));
+        await bridge.stop();
+        await publishOutput(EvtAgentOutputResponseText, { run, finalText: "", delivery: "skip" });
+
+        const { restarted, restartedBridge } = await answer.restartEnded();
+        await restarted.untilFinished();
+        await restartedBridge.stop();
+
+        expect(partsOf(restarted)).toEqual([
+          ["m_text", "discarded"],
+          ["m_file", "final:0"],
+          ["m_more_files", "files:0:0"],
+        ]);
+      });
     });
 
     describe("with a file that the blob storage does not have", () => {

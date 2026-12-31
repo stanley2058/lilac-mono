@@ -835,7 +835,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       using _starting = markStarting(requestId);
       const outputStart = await findRunOutputStart(requestId, { replyTs: msg.ts, firstRun });
       if (outputStart.isErr()) return Result.err(outputStart.error);
-      const { start } = outputStart.value;
+      const { start, last } = outputStart.value;
 
       if (requestClient === "discord") {
         recordRequestLatencyStage(requestId, "replyPublishedAt", msg.ts);
@@ -903,6 +903,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         idleTimeoutMs,
         initialReplyTo: initialReplyTarget.kind === "target" ? initialReplyTarget.ref : undefined,
         outputStart: start,
+        repeatsUntil: last,
         run,
         firstRun,
       };
@@ -988,6 +989,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
      * run, which a restart can still resume.
      */
     outputStart?: Cursor;
+    /**
+     * The last output event from before this relay. What an earlier one has shown can be ahead of all events up to
+     * it. Undefined when the output has an entry that cannot be read.
+     */
+    repeatsUntil: Cursor | null | undefined;
     run: number | undefined;
     /** The run that began this answer. Output of the ones before it belongs to an earlier answer. */
     firstRun: number | undefined;
@@ -1187,6 +1193,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     let lane = 0;
     const pendingMoves = [...(stored?.moves ?? [])];
     let lastCursor: Cursor | null = null;
+    let isCaughtUp = input.repeatsUntil === null;
     let endedLanes: readonly EndedLane[] = [];
     /** The files that wait for the end of the answer, because an output that is given up loses its own. */
     let files: SurfaceAttachment[] = [];
@@ -1610,8 +1617,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const discardLane = () =>
       messages.discard(({ part }) => out.postsWholeText || part!.split(":")[1] === String(lane));
 
-    const discardCurrentPreview = async () => {
-      discardLane();
+    const discardCurrentPreview = async (discard = discardLane) => {
+      discard();
       await abortOut("skip");
       await cleanupSkippedOutput([...(await recoveredPreviewParents()), ...activeOutputRefs]);
       recoveredOutputRefs = [];
@@ -1837,11 +1844,14 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
     /** Takes back all that the answer has shown, and leaves only its files to post. */
     const withdrawText = async () => {
-      messages.discard(() => true);
+      // When an earlier start has posted the files, its messages stay, and the end finds them.
+      const filesOfLane = [`files:${lane}:`, `notice:${lane}`, "final:"];
+      const discardText = () =>
+        messages.discard(({ part }) => !filesOfLane.some((prefix) => part!.startsWith(prefix)));
       const refs = [...createdOutputRefs];
       endedLanes = [];
       relayStream = { ...createRelayStreamState(), toolStatusById: new Map() };
-      await discardCurrentPreview();
+      await discardCurrentPreview(discardText);
       await cleanupSkippedOutput(refs);
     };
 
@@ -1971,6 +1981,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         batch: { maxWaitMs: 250 },
       },
       async (outMsg, { cursor }): Promise<ResultType<void, OutReqDeliveryError>> => {
+        isCaughtUp ||= cursor === input.repeatsUntil;
         if (
           outMsg.headers?.request_id !== requestId ||
           outMsg.headers?.session_id !== sessionId ||
@@ -2048,13 +2059,13 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   endedLanes = shortenLanes(endedLanes, outMsg.data.text.length);
                   await correctEndedLanes(outMsg.data.text);
                 }
-                // With text left, the message can have the whole answer to what came before the skipped reply.
-                // A look at an ended answer reads this again, and the messages then have what came after it.
+                // With text left, the message can have the whole answer to what came before the skipped reply. While
+                // the relay repeats old output, or looks at an ended answer, the message can have what came after it.
                 if (
                   outMsg.type === lilacEventTypes.EvtAgentOutputTextReset &&
                   outMsg.data.discardPreview &&
                   !relayStream.visibleTextAcc.trim() &&
-                  !input.ended &&
+                  isCaughtUp &&
                   platform === "discord"
                 ) {
                   const discarded = await captureBusToAdapterEffect(
@@ -2601,6 +2612,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         idleTimeoutMs,
         initialReplyTo: target.kind === "target" ? target.ref : undefined,
         outputStart: output.start,
+        repeatsUntil: output.last,
         run,
         firstRun,
         ended: {
