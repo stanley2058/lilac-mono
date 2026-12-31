@@ -4,7 +4,19 @@ import { syncBuiltinESMExports } from "node:module";
 import type { Generation } from "./simulation";
 import { installTimerModules } from "./timer-modules";
 
-export const running = new AsyncLocalStorage<Generation>();
+/** The life whose code runs. */
+class RunningLife extends AsyncLocalStorage<Generation> {
+  override run<R, Args extends unknown[]>(
+    life: Generation | undefined,
+    act: (...args: Args) => R,
+    ...args: Args
+  ): R {
+    life?.simulation.lifeActs();
+    return super.run(life!, act, ...args);
+  }
+}
+
+export const running = new RunningLife();
 
 const host = {
   Date: globalThis.Date,

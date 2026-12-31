@@ -4,6 +4,7 @@ import type {
   APIGuildMember,
   APIMessage,
   APIPublicThreadChannel,
+  APIReaction,
   APITextChannel,
   APIUser,
   MessageFlags,
@@ -35,6 +36,8 @@ const EARLIER_MS = 365 * 24 * 60 * 60_000;
  */
 const NONCE_MS = 10 * 60_000;
 const REPLY = 19;
+/** How many texts keep their translation. A case has fewer, unless it is very long. */
+const REMEMBERED_TEXTS = 10_000;
 const SNOWFLAKE = /\b\d{17,20}\b/gu;
 
 export type Message = {
@@ -50,11 +53,14 @@ export type Message = {
   readonly meantFor: string | undefined;
   readonly createdAt: number;
   /** As Discord sends it. */
-  payload: APIMessage;
-  deleted: boolean;
+  readonly payload: Readonly<APIMessage>;
+  readonly deleted: boolean;
   /** Whether the bot has heard from Discord that this message of it exists. */
-  isKnown: boolean;
+  readonly isKnown: boolean;
 };
+
+/** Only the server changes a message, because it has to tell those who remember something of it. */
+type StoredMessage = { -readonly [Field in keyof Message]: Message[Field] };
 
 /** Something that Discord tells over the gateway. */
 export type GatewayEvent = {
@@ -87,14 +93,16 @@ export class DiscordServer {
   readonly guildId: string;
   readonly applicationId: string;
   readonly bot: APIUser;
-  readonly messages: Message[] = [];
   readonly channels = new Map<string, APITextChannel | APIPublicThreadChannel | APIDMChannel>();
   /** When the gateway or the REST API last did something else than what the bot hoped for. */
   unsteadyAt = Number.NEGATIVE_INFINITY;
   readonly #users = new Map<string, APIUser>();
   readonly #ids = new Map<string, string>();
   readonly #names = new Map<string, string>();
-  readonly #byId = new Map<string, Message>();
+  /** By text, for texts whose IDs all have names, because an ID keeps its name. */
+  readonly #named = new Map<string, string>();
+  readonly #messages: StoredMessage[] = [];
+  readonly #byId = new Map<string, StoredMessage>();
   readonly #nonces = new Map<string, { readonly id: string; readonly at: number }>();
   readonly interactions = new DiscordInteractions(this, {
     name: (name) => this.#name(name),
@@ -102,6 +110,7 @@ export class DiscordServer {
     tell: (event) => this.tell(event),
   });
   readonly #listeners: Array<(event: GatewayEvent) => void> = [];
+  readonly #observers: Array<() => void> = [];
   #last = 0n;
   #ownMessages = 0;
 
@@ -157,6 +166,7 @@ export class DiscordServer {
     if (this.#ids.has(name)) this.simulation.defect(`Discord has ${name} twice`);
     this.#ids.set(name, id);
     this.#names.set(id, name);
+    this.#changed();
     return id;
   }
 
@@ -166,7 +176,32 @@ export class DiscordServer {
 
   /** The text with names for the IDs of Discord, which differ whenever something else happens earlier. */
   named(text: string): string {
-    return text.replace(SNOWFLAKE, (id) => this.#names.get(id) ?? "unknown");
+    const known = this.#named.get(text);
+    if (known !== undefined) return known;
+    let isFinal = true;
+    const named = text.replace(SNOWFLAKE, (id) => {
+      const name = this.#names.get(id);
+      isFinal &&= name !== undefined;
+      return name ?? "unknown";
+    });
+    if (!isFinal) return named;
+    if (this.#named.size === REMEMBERED_TEXTS) this.#named.clear();
+    this.#named.set(text, named);
+    return named;
+  }
+
+  /** Every message, also those that are deleted, in the order in which they were written. */
+  get messages(): readonly Message[] {
+    return this.#messages;
+  }
+
+  /** Calls the observer whenever a message or a name is added or changes. */
+  onChange(observer: () => void): void {
+    this.#observers.push(observer);
+  }
+
+  #changed(): void {
+    for (const observer of this.#observers) observer();
   }
 
   get direct(): boolean {
@@ -177,11 +212,7 @@ export class DiscordServer {
     this.#listeners.push(listener);
   }
 
-  /** Grows with each change of what the chat shows. */
-  changes = 0;
-
   tell(event: GatewayEvent): void {
-    this.changes += 1;
     for (const listener of this.#listeners) listener(event);
   }
 
@@ -206,6 +237,10 @@ export class DiscordServer {
   }
 
   find(id: string): Message | undefined {
+    return this.#present(id);
+  }
+
+  #present(id: string): StoredMessage | undefined {
     const message = this.#byId.get(id);
     return message?.deleted ? undefined : message;
   }
@@ -294,7 +329,7 @@ export class DiscordServer {
           }
         : {}),
     };
-    const message: Message = {
+    const message: StoredMessage = {
       id,
       name,
       channel: this.named(channelId),
@@ -306,8 +341,9 @@ export class DiscordServer {
       deleted: false,
       isKnown: false,
     };
-    this.messages.push(message);
+    this.#messages.push(message);
     this.#byId.set(id, message);
+    this.#changed();
     const channel = this.channels.get(channelId);
     if (channel) channel.last_message_id = id;
     this.tell({
@@ -425,13 +461,13 @@ export class DiscordServer {
     body: Partial<RESTPatchAPIChannelMessageJSONBody>,
     files: readonly Attachment[] = [],
   ): Reply {
-    const message = this.find(id);
+    const message = this.#present(id);
     if (!message) return UNKNOWN_MESSAGE;
     const violation = messageLimitViolation(body as Partial<RESTPostAPIChannelMessageJSONBody>);
     if (violation) return refusal(400, 50_035, `Invalid Form Body: ${violation}`);
     const kept = body.attachments?.map((attachment) => String(attachment.id));
     const { payload } = message;
-    message.payload = {
+    this.#replace(message, {
       ...payload,
       ...(body.content === undefined ? {} : { content: body.content ?? "" }),
       ...(body.embeds === undefined ? {} : { embeds: (body.embeds ?? []) as APIEmbed[] }),
@@ -444,7 +480,7 @@ export class DiscordServer {
         ...this.#attachments(this.#snowflake(), files),
       ],
       edited_timestamp: this.#now(),
-    };
+    });
     this.tell({
       name: `update(${message.name})`,
       type: "MESSAGE_UPDATE",
@@ -453,11 +489,23 @@ export class DiscordServer {
     return { status: 200, body: message.payload };
   }
 
+  /** The users have put these emojis on a message that is there. */
+  setReactions(id: string, reactions: APIReaction[]): void {
+    const message = this.#present(id);
+    if (message) this.#replace(message, { ...message.payload, reactions });
+  }
+
+  #replace(message: StoredMessage, payload: Readonly<APIMessage>): void {
+    message.payload = payload;
+    this.#changed();
+  }
+
   /** The bot or a user deletes a message. */
   delete(id: string): Reply {
-    const message = this.find(id);
+    const message = this.#present(id);
     if (!message) return UNKNOWN_MESSAGE;
     message.deleted = true;
+    this.#changed();
     this.simulation.note(`chat has no ${message.name} any more`);
     this.tell({
       name: `delete(${message.name})`,

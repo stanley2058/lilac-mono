@@ -167,7 +167,7 @@ async function drive(simulation: Simulation, world: World, scenario: Scenario): 
   const advance = async (): Promise<boolean> => {
     const event = await simulation.step(generations(world));
     if (event === undefined) return false;
-    world.check();
+    simulation.observe(() => world.check());
     for (const process of world.processes) {
       process.crashAround(event);
       process.disturbAround(event);
@@ -175,7 +175,8 @@ async function drive(simulation: Simulation, world: World, scenario: Scenario): 
     for (const service of world.services ?? []) service.disturbAround(event);
     return true;
   };
-  while (!world.submitted || world.outstanding().length > 0) {
+  const outstanding = () => simulation.observe(() => world.outstanding());
+  while (!world.submitted || outstanding().length > 0) {
     if (!(await advance())) break;
     if (simulation.now > scenario.limits.virtualMs / 2) break;
     if (simulation.executed > scenario.limits.events / 2) break;
@@ -200,7 +201,7 @@ async function recover(
   );
   const deadline = recovering + scenario.recoveryMs;
   for (;;) {
-    const outstanding = world.outstanding();
+    const outstanding = simulation.observe(() => world.outstanding());
     if (outstanding.length === 0) return;
     if (simulation.now <= deadline && (await advance())) continue;
     simulation.violation({

@@ -23,10 +23,7 @@ export function react(
     me: false,
     me_burst: false,
   };
-  message.payload = {
-    ...payload,
-    reactions: [...reactions.filter((other) => other !== known), reaction],
-  };
+  server.setReactions(id, [...reactions.filter((other) => other !== known), reaction]);
   server.tell({
     name: `react(${input.message})`,
     type: "MESSAGE_REACTION_ADD",

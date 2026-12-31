@@ -23,7 +23,7 @@ export function withoutLostFiles(state: CoreState, requestId: string, text: stri
 /** Whether the finished answer of the request says that it could not get the file. */
 export function isToldLost(state: CoreState, requestId: string, file: string): boolean {
   if (!state.hasLostFile(requestId, file)) return false;
-  return shownFor(state, requestId).includes(`Could not attach \`${file}\`.`);
+  return state.chat.finishedFor(requestId).includes(`Could not attach \`${file}\`.`);
 }
 
 /** Whether the message has its answer, or a model has decided that it needs none. */
@@ -45,14 +45,6 @@ export function isOwed(state: CoreState, name: string): boolean {
   return ![...state.requests.values()].some(
     ({ requestId, inputs }) => inputs.includes(name) && state.cancelled.has(requestId),
   );
-}
-
-/** What the finished answers of a request say together. A steer ends one answer and begins the next. */
-function shownFor(state: CoreState, requestId: string): string {
-  return state.chat.answers
-    .filter((message) => message.requestId === requestId && message.complete)
-    .map(({ text }) => text)
-    .join("");
 }
 
 /** What {@link isShown} has found last, because a long answer takes long to look for, and is asked for after every event. */
@@ -83,7 +75,7 @@ function untoldFailureOf(state: CoreState, { id, requestId, inputs, outcome }: R
   const told = state
     .outputsOf(requestId)
     .filter((output) => (output.id ?? id) === id && output.text.startsWith("Error: "));
-  const shown = shownFor(state, requestId);
+  const shown = state.chat.finishedFor(requestId);
   if (told.some(({ text }) => shown.includes(text))) return undefined;
   return `${inputs.join(" ")} failed (${outcome!.code}), and nobody was told`;
 }
@@ -121,7 +113,7 @@ export function missingOf(state: CoreState, request: Request): string | undefine
   }
   const output = state.outputsOf(requestId).findLast((candidate) => candidate.id === id);
   if (!output) return `${subject} ended without a last text`;
-  return isShown(output.text, shownFor(state, requestId), request)
+  return isShown(output.text, state.chat.finishedFor(requestId), request)
     ? undefined
     : `${subject} has no complete answer`;
 }

@@ -82,6 +82,7 @@ export class Simulation {
   #variant: number | undefined;
   /** Whether the code of a process may be running. */
   inEvent = false;
+  #view: object | undefined;
   /** A life ended inside the event that runs. */
   #cut = false;
   /** How far the wall clock of a host is off. */
@@ -154,6 +155,26 @@ export class Simulation {
     const included = this.chooser.includes(kind);
     this.#kinds.set(kind, included);
     return included;
+  }
+
+  /** Lets `look` read stored state that stays the same meanwhile, because no code of a life runs beside it. */
+  observe<T>(look: () => T): T {
+    this.#view = {};
+    try {
+      return look();
+    } finally {
+      this.#view = undefined;
+    }
+  }
+
+  /** While it is the same object, no database has changed. Undefined when nobody can say so. */
+  get view(): object | undefined {
+    return this.#view;
+  }
+
+  /** Code of a life runs or its resources close, also when a check acts for a user. Both can change a database. */
+  lifeActs(): void {
+    this.#view = undefined;
   }
 
   /** The rest of the event belongs to a life that is over. */

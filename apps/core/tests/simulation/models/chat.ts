@@ -78,7 +78,10 @@ export class SimulatedChat {
   readonly #asides = new Set<string>();
   readonly #shown = new WeakMap<object, ChatMessage>();
   readonly #withIds = new Map<string, string>();
-  #answers: { readonly changes: number; readonly list: readonly ChatAnswer[] } | undefined;
+  /** These hold until a message changes, or Core says what one is for. */
+  #answers: readonly ChatAnswer[] | undefined;
+  #finished: ReadonlyMap<string | undefined, string> | undefined;
+  readonly #leftovers = new Map<string, readonly string[]>();
   #actions = 0;
 
   constructor(
@@ -103,10 +106,17 @@ export class SimulatedChat {
       direct,
       ...(options.threads ? { threads: channels } : {}),
     });
+    this.server.onChange(() => this.#forget());
     this.gateway = new DiscordGateway(this.server);
     this.rest = new DiscordRest(this.server, options.outages);
     this.cdn = new DiscordCdn(simulation);
     this.output = options.output;
+  }
+
+  #forget(): void {
+    this.#answers = undefined;
+    this.#finished = undefined;
+    this.#leftovers.clear();
   }
 
   /** Puts names in the place of IDs, as in `discord:channel-1:message-1`. */
@@ -199,13 +209,23 @@ export class SimulatedChat {
 
   /** What the bot has written in all channels. */
   get answers(): readonly ChatAnswer[] {
-    const { changes } = this.server;
-    if (this.#answers?.changes !== changes) {
-      const channels = [...this.server.channels.keys()];
-      const list = channels.flatMap((id) => this.answersIn(this.named(id)));
-      this.#answers = { changes, list };
-    }
-    return this.#answers.list;
+    this.#answers ??= [...this.server.channels.keys()].flatMap((id) =>
+      this.answersIn(this.named(id)),
+    );
+    return this.#answers;
+  }
+
+  /** What the finished answers of a request say together. A steer ends one answer and begins the next. */
+  finishedFor(requestId: string): string {
+    this.#finished ??= this.#finishedTexts();
+    return this.#finished.get(requestId) ?? "";
+  }
+
+  #finishedTexts(): ReadonlyMap<string | undefined, string> {
+    const texts = new Map<string | undefined, string>();
+    for (const { requestId, complete, text } of this.answers)
+      if (complete) texts.set(requestId, (texts.get(requestId) ?? "") + text);
+    return texts;
   }
 
   answersIn(channel: string): readonly ChatAnswer[] {
@@ -223,12 +243,13 @@ export class SimulatedChat {
   /** Core has learned that a message exists that it wrote for a request. */
   assign(id: string, requestId: string): void {
     this.#requests.set(id, requestId);
-    this.#answers = undefined;
+    this.#forget();
   }
 
   /** Core has learned that a message exists that is no part of an answer. */
   setAside(id: string): void {
     this.#asides.add(id);
+    this.#forget();
   }
 
   repliesTo(id: string): readonly ChatMessage[] {
@@ -251,6 +272,14 @@ export class SimulatedChat {
 
   /** Messages that still promise more, or that still offer to cancel. */
   leftoversIn(channel: string): readonly string[] {
+    const known = this.#leftovers.get(channel);
+    if (known) return known;
+    const found = this.#findLeftovers(channel);
+    this.#leftovers.set(channel, found);
+    return found;
+  }
+
+  #findLeftovers(channel: string): readonly string[] {
     const origin = {
       requestOf: (name: string) => this.#requests.get(name),
       isAside: (name: string) => this.#asides.has(name),

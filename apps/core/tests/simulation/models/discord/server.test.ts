@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { RecordedChooser } from "../../engine/decisions";
 import { Simulation } from "../../engine/simulation";
+import { SimulatedChat } from "../chat";
+import { react } from "./reactions";
 import { DiscordServer, type Reply } from "./server";
 import { answerTo, isUnfinished, leftoversFor, leftoversIn } from "./view";
 
@@ -121,6 +123,48 @@ test("a user sees the parts of an answer as one text, and a preview only while t
   expect(leftoversIn(server, CHANNEL).map(({ name }) => name)).toEqual(["reply-1"]);
   server.delete(server.idOf("reply-1"));
   expect(left()).toEqual([]);
+});
+
+test("what the chat remembers follows each change of a message, and of what Core says of it", () => {
+  const limits = { events: 10, eventsPerInstant: 10, virtualMs: 60_000 };
+  const simulation = new Simulation(new RecordedChooser({}), limits);
+  const options = { channels: 1, direct: false, outages: false, output: "preview" } as const;
+  const chat = new SimulatedChat(simulation, options);
+  const { server } = chat;
+  chat.write({ channel: CHANNEL, id: "message-1", text: "one" });
+  expect(chat.answers).toEqual([]);
+  expect(chat.leftoversIn(CHANNEL)).toEqual([]);
+
+  const asked = reference(server.idOf("message-1"));
+  server.create(server.idOf(CHANNEL), { content: "*Replying...*", ...asked }, []);
+  const id = server.idOf("reply-1");
+  expect(chat.leftoversIn(CHANNEL)).toEqual(["reply-1"]);
+  chat.assign("reply-1", "request");
+  expect(chat.finishedFor("request")).toBe("");
+  server.edit(id, { content: "answer" });
+  expect(chat.finishedFor("request")).toBe("answer");
+  expect(chat.leftoversIn(CHANNEL)).toEqual([]);
+
+  server.create(server.idOf(CHANNEL), { content: "card", flags: SUPPRESSED, ...asked }, []);
+  expect(chat.leftoversIn(CHANNEL)).toEqual(["reply-2"]);
+  chat.setAside("reply-2");
+  expect(chat.leftoversIn(CHANNEL)).toEqual([]);
+
+  const before = chat.answers;
+  expect(chat.answers).toBe(before);
+  react(server, { message: "reply-1", user: "user", emoji: "+1" });
+  expect(chat.answers).not.toBe(before);
+  server.delete(id);
+  expect(chat.answers.map((answer) => answer.id)).toEqual(["reply-2"]);
+  expect(chat.finishedFor("request")).toBe("");
+});
+
+test("an ID without a name gets the name that it has later", () => {
+  const { server, say } = open();
+  const next = `${BigInt(say("message-1").id) + 1n}`;
+  expect(server.named(`to ${next}`)).toBe("to unknown");
+  expect(say("message-2").id).toBe(next);
+  expect(server.named(`to ${next}`)).toBe("to message-2");
 });
 
 test("a message below the cancelled answer to another request is not a part of it", () => {

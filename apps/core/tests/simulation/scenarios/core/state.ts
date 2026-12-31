@@ -126,6 +126,12 @@ export interface Check {
   check(): void;
 }
 
+type Published = {
+  readonly entries: readonly StreamEntry[] | undefined;
+  readonly events: readonly StreamEntry[];
+  readonly outputs: readonly Output[];
+};
+
 /** What a case knows of its Core: what users wrote, what became of it, and what its databases hold. */
 export class CoreState {
   readonly messages = new Map<number, Message>();
@@ -190,7 +196,10 @@ export class CoreState {
   readonly unhealthy: Array<{ generation: Generation; checks: string; at: number }> = [];
   /** By topic, the output that Redis had before days passed or a restart cost it writes. */
   readonly #expired = new Map<string, readonly StreamEntry[]>();
+  /** By topic, what a request has published as of the entries that Redis has now. */
+  readonly #published = new Map<string, Published>();
   readonly #outputs = new WeakMap<StreamEntry, Output>();
+  #rows: { readonly stored: readonly Row[]; readonly named: readonly Row[] } | undefined;
   readonly records: StoredRows;
   readonly workflows: StoredRows;
   readonly #transcripts: StoredRows;
@@ -205,6 +214,7 @@ export class CoreState {
   ) {
     const stored = (file: string, table: string): StoredRows =>
       new StoredRows(simulation, path.join(directory, file), table);
+    chat.server.onChange(() => (this.#rows = undefined));
     redis.onRestart(({ before }) => this.#noteLostOutputs(before));
     this.records = stored(REQUEST_DB, "agent_run_wal_events");
     this.workflows = stored(WORKFLOW_DB, "workflow_schema_migrations");
@@ -245,13 +255,17 @@ export class CoreState {
            WHERE head.request_delivery_id = record.request_delivery_id AND head.state = 'terminal'
          )`
       : "FALSE";
-    return this.records
-      .read<Row>(
-        `SELECT request_delivery_id AS id, request_id AS requestId, publication_stream_id AS streamId, state, terminal_outcome_json AS outcome,
-           state = 'terminal' OR ${isWriting} AS writing
-         FROM request_delivery_records AS record ORDER BY created_at, request_delivery_id`,
-      )
-      .map((row) => ({ ...row, requestId: this.chat.named(row.requestId) }));
+    const stored = this.records.read<Row>(
+      `SELECT request_delivery_id AS id, request_id AS requestId, publication_stream_id AS streamId, state, terminal_outcome_json AS outcome,
+         state = 'terminal' OR ${isWriting} AS writing
+       FROM request_delivery_records AS record ORDER BY created_at, request_delivery_id`,
+    );
+    // Rows that nobody has changed are the same array.
+    if (this.#rows?.stored !== stored) {
+      const named = stored.map((row) => ({ ...row, requestId: this.chat.named(row.requestId) }));
+      this.#rows = { stored, named };
+    }
+    return this.#rows.named;
   }
 
   /** Whether Core has stored what a run said in the channel. */
@@ -290,6 +304,7 @@ export class CoreState {
       const entries = keyspace.stream(this.redis.streamKey(topic))?.entries ?? [];
       this.#expired.set(topic, this.#withExpired(topic, entries));
     }
+    this.#published.clear();
   }
 
   #noteLostOutputs(before: RedisKeyspace): void {
@@ -317,14 +332,26 @@ export class CoreState {
 
   /** In the order in which Redis has them. A run that is repeated can publish its text again. */
   outputEvents(requestId: string): readonly StreamEntry[] {
-    const topic = `out.req.${this.chat.withIds(requestId)}`;
-    return this.#withExpired(topic, this.redis.streams.get(topic) ?? []);
+    return this.#publishedBy(requestId).events;
   }
 
   outputsOf(requestId: string): readonly Output[] {
-    return this.outputEvents(requestId)
+    return this.#publishedBy(requestId).outputs;
+  }
+
+  #publishedBy(requestId: string): Published {
+    const topic = `out.req.${this.chat.withIds(requestId)}`;
+    const entries = this.redis.streams.get(topic);
+    const known = this.#published.get(topic);
+    // Redis has another array after each change.
+    if (known && known.entries === entries) return known;
+    const events = this.#withExpired(topic, entries ?? []);
+    const outputs = events
       .filter(({ fields }) => fields.type === "evt.agent.output.response.text")
       .map((entry) => this.#outputIn(entry));
+    const published = { entries, events, outputs };
+    this.#published.set(topic, published);
+    return published;
   }
 
   #outputIn(entry: StreamEntry): Output {

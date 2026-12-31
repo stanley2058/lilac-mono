@@ -5,6 +5,7 @@ import {
   streamIdText,
   type ConsumerGroup,
   type StreamEntry,
+  type StreamView,
 } from "./redis-streams";
 
 /** Redis keeps "+OK" apart from a string. A script sees the difference, a client does not. */
@@ -94,6 +95,7 @@ function requireArguments(command: string, expected: boolean, args: readonly str
  */
 export class RedisKeyspace {
   readonly #keys = new Map<string, KeyRecord>();
+  #revision: object = {};
 
   constructor(private readonly now: () => number) {}
 
@@ -103,6 +105,12 @@ export class RedisKeyspace {
       copy.#keys.set(key, { value: copyOf(value), expiresAt });
     }
     return copy;
+  }
+
+  /** The same object until a key changes or expires. When a consumer has last asked for entries is no change. */
+  get revision(): object {
+    for (const key of this.#keys.keys()) this.#record(key);
+    return this.#revision;
   }
 
   /** The keys that have not expired, in the order of their names. */
@@ -119,6 +127,7 @@ export class RedisKeyspace {
     const record = this.#keys.get(key);
     if (record?.expiresAt === undefined || this.now() <= record.expiresAt) return record;
     this.#keys.delete(key);
+    this.#revision = {};
     return undefined;
   }
 
@@ -144,7 +153,7 @@ export class RedisKeyspace {
     return value;
   }
 
-  stream(key: string): SimulatedStream | undefined {
+  stream(key: string): StreamView | undefined {
     return this.#value(key, "stream");
   }
 
@@ -156,8 +165,29 @@ export class RedisKeyspace {
     return this.#value(key, "hash")?.fields;
   }
 
-  group(key: string, name: string, command: string): ConsumerGroup {
-    const group = this.stream(key)?.groups.get(name);
+  /** A consumer asks for entries, and Redis notes when. */
+  ask(key: string, name: string, consumer: string, at: number): void {
+    const { consumers } = this.#groupOf(key, name, "XREADGROUP");
+    if (!consumers.has(consumer)) this.#revision = {};
+    consumers.set(consumer, at);
+  }
+
+  /** Hands the next entries of a group to a consumer. */
+  deliver(
+    key: string,
+    name: string,
+    consumer: string,
+    count: number,
+    at: number,
+  ): readonly StreamEntry[] {
+    const group = this.#groupOf(key, name, "XREADGROUP");
+    const entries = this.#value(key, "stream")!.deliver(group, consumer, count, at);
+    if (entries.length > 0) this.#revision = {};
+    return entries;
+  }
+
+  #groupOf(key: string, name: string, command: string): ConsumerGroup {
+    const group = this.#value(key, "stream")?.groups.get(name);
     if (group) return group;
     throw new RedisReplyError(
       `NOGROUP No such key '${key}' or consumer group '${name}'${command === "XREADGROUP" ? " in XREADGROUP with GROUP option" : ""}`,
@@ -167,6 +197,7 @@ export class RedisKeyspace {
   run(command: string, args: readonly string[]): RedisReply {
     const work = this.#commands[command];
     if (!work) throw new RedisUnsupported(`the command ${command}`);
+    if (redisWrite(command, args)) this.#revision = {};
     return work(args);
   }
 
@@ -286,22 +317,22 @@ export class RedisKeyspace {
       const [key, start, end, option, count] = args;
       requireArguments("XRANGE", option === undefined || option === "COUNT", args);
       const limit = count === undefined ? undefined : integer(count);
-      return (this.stream(key!)?.range(start!, end!, limit) ?? []).map(entryReply);
+      return (this.#value(key!, "stream")?.range(start!, end!, limit) ?? []).map(entryReply);
     },
     XREVRANGE: (args) => {
       const [key, end, start, option, count] = args;
       requireArguments("XREVRANGE", option === "COUNT" && args.length === 5, args);
-      const entries = this.stream(key!)?.range(start!, end!) ?? [];
+      const entries = this.#value(key!, "stream")?.range(start!, end!) ?? [];
       return entries.toReversed().slice(0, integer(count)).map(entryReply);
     },
     XTRIM: (args) => {
       const [key, strategy, exact, minimum] = args;
       const known = strategy === "MINID" && exact === "=" && args.length === 4;
       requireArguments("XTRIM", known, args);
-      return this.stream(key!)?.trimBefore(minimum!) ?? 0;
+      return this.#value(key!, "stream")?.trimBefore(minimum!) ?? 0;
     },
     XACK: ([key, name, ...ids]) => {
-      const pending = this.stream(key!)?.groups.get(name!)?.pending ?? [];
+      const pending = this.#value(key!, "stream")?.groups.get(name!)?.pending ?? [];
       return ids.filter((id) => {
         const at = pending.findIndex((entry) => entry.id === id);
         return at >= 0 && pending.splice(at, 1).length === 1;
@@ -310,15 +341,15 @@ export class RedisKeyspace {
     XCLAIM: (args) => {
       const [key, name, consumer, idle, id] = args;
       requireArguments("XCLAIM", idle === "0" && args.length === 5, args);
-      const group = this.group(key!, name!, "XCLAIM");
-      const entry = this.stream(key!)!.claim(group, consumer!, id!, this.now());
+      const group = this.#groupOf(key!, name!, "XCLAIM");
+      const entry = this.#value(key!, "stream")!.claim(group, consumer!, id!, this.now());
       return entry ? [entryReply(entry)] : [];
     },
     XPENDING: (args) => this.#pending(args),
     XINFO: (args) => {
       const [subject, key, name] = args;
       if (subject === "CONSUMERS") {
-        const { consumers, pending } = this.group(key!, name!, "XINFO");
+        const { consumers, pending } = this.#groupOf(key!, name!, "XINFO");
         return [...consumers]
           .toSorted(([left], [right]) => (left < right ? -1 : 1))
           .map(([consumer, askedAt]) => [
@@ -387,7 +418,7 @@ export class RedisKeyspace {
 
   #pending(args: readonly string[]): RedisReply {
     const [key, name, start, end, count, consumer] = args;
-    const group = this.group(key!, name!, "XPENDING");
+    const group = this.#groupOf(key!, name!, "XPENDING");
     if (start === undefined) {
       const consumers = Map.groupBy(group.pending, (entry) => entry.consumer);
       const first = group.pending[0];
@@ -417,7 +448,7 @@ export class RedisKeyspace {
       this.#stream(key!).createGroup(name!, detail!);
       return OK;
     }
-    const stream = this.stream(key!);
+    const stream = this.#value(key!, "stream");
     if (!stream) {
       throw new RedisReplyError(
         "ERR The XGROUP subcommand requires the key to exist. Note that for CREATE you may want to use the MKSTREAM option to create an empty stream automatically.",

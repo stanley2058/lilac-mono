@@ -1,13 +1,17 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readdir } from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { readCase } from "./engine/case-file";
 import { RecordedChooser, type Decisions } from "./engine/decisions";
 import { explore } from "./engine/explore";
+import { running } from "./engine/globals";
 import { SimulatedProcess } from "./engine/process";
 import { runCase, type Scenario, type World } from "./engine/run-case";
-import type { Generation, Simulation } from "./engine/simulation";
+import { Generation, Simulation } from "./engine/simulation";
+import { StoredRows } from "./models/sqlite-rows";
 import { loadProduction } from "./production";
 import { scenarioNamed } from "./scenarios";
 
@@ -255,6 +259,40 @@ describe("simulated lifetimes", () => {
     expect(seen[2]! - seen[0]!).toBe(DAY_MS);
     expect(seen[3]! - seen[1]!).toBe(DAY_MS);
   });
+});
+
+test("a check reads the rows again once it has let a life act", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "lilac-stored-rows-"));
+  const file = path.join(directory, "rows.db");
+  try {
+    using database = new Database(file, { create: true });
+    database.run("CREATE TABLE rows (text TEXT)");
+    const write = (text: string) => database.run("INSERT INTO rows VALUES (?)", [text]);
+    const limits = { events: 10, eventsPerInstant: 10, virtualMs: DAY_MS };
+    const simulation = new Simulation(new RecordedChooser({}), limits);
+    const life = new Generation(simulation, "core", 1);
+    life.onEnd(() => void write("end"));
+    const stored = new StoredRows(simulation, file, "rows");
+    const read = () =>
+      stored.read<{ text: string }>("SELECT text FROM rows").map(({ text }) => text);
+
+    write("before");
+    simulation.observe(() => {
+      expect(read()).toEqual(["before"]);
+      running.run(life, () => void write("life"));
+      expect(read()).toEqual(["before", "life"]);
+    });
+    write("between");
+    expect(read()).toEqual(["before", "life", "between"]);
+    simulation.observe(() => {
+      expect(read()).toEqual(["before", "life", "between"]);
+      life.end();
+      expect(read()).toEqual(["before", "life", "between", "end"]);
+    });
+    stored.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 describe("publication", () => {

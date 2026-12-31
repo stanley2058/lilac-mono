@@ -16,6 +16,17 @@ export type ConsumerGroup = {
   readonly consumers: Map<string, number>;
 };
 
+/** What a reader sees of a group. Only the keyspace changes one. */
+export type ConsumerGroupView = {
+  readonly lastDelivered: StreamId;
+  readonly pending: readonly Readonly<PendingEntry>[];
+  readonly consumers: ReadonlyMap<string, number>;
+};
+export type StreamView = Pick<SimulatedStream, "entries" | "after"> & {
+  readonly lastId: StreamId;
+  readonly groups: ReadonlyMap<string, ConsumerGroupView>;
+};
+
 /** What Redis answers with "-ERR ...". */
 export class RedisReplyError extends Error {
   override readonly name = "ReplyError";
@@ -73,14 +84,21 @@ function within(id: string, lower: Bound, upper: Bound): boolean {
 /** Entries stay in the order of their ids, and so do the pending entries of each group. */
 export class SimulatedStream {
   readonly type = "stream";
-  readonly entries: StreamEntry[] = [];
+  readonly #entries: StreamEntry[] = [];
+  #shown: readonly StreamEntry[] | undefined;
   readonly groups = new Map<string, ConsumerGroup>();
   lastId: StreamId = LOWEST;
+
+  /** The same array until an entry comes or goes, so that a reader can keep what it has made of it. */
+  get entries(): readonly StreamEntry[] {
+    this.#shown ??= [...this.#entries];
+    return this.#shown;
+  }
 
   copy(): SimulatedStream {
     const copy = new SimulatedStream();
     copy.lastId = this.lastId;
-    copy.entries.push(...this.entries);
+    copy.#entries.push(...this.#entries);
     for (const [name, { lastDelivered, pending, consumers }] of this.groups) {
       copy.groups.set(name, {
         lastDelivered,
@@ -94,7 +112,8 @@ export class SimulatedStream {
   append(requested: string, now: number, fields: Readonly<Record<string, string>>): string {
     const id = this.#nextId(requested, now);
     this.lastId = id;
-    this.entries.push({ id: streamIdText(id), fields });
+    this.#entries.push({ id: streamIdText(id), fields });
+    this.#shown = undefined;
     return streamIdText(id);
   }
 
@@ -113,30 +132,29 @@ export class SimulatedStream {
   range(start: string, end: string, count = Number.POSITIVE_INFINITY): StreamEntry[] {
     const lower = bound(start, "lower");
     const upper = bound(end, "upper");
-    const from = firstPast(this.entries, (id) => {
+    const from = firstPast(this.#entries, (id) => {
       const above = compareStreamIds(id, lower.id);
       return lower.exclusive ? above > 0 : above >= 0;
     });
-    const to = firstPast(this.entries, (id) => {
+    const to = firstPast(this.#entries, (id) => {
       const below = compareStreamIds(id, upper.id);
       return upper.exclusive ? below >= 0 : below > 0;
     });
-    return this.entries.slice(from, Math.min(Math.max(from, to), from + count));
+    return this.#entries.slice(from, Math.min(Math.max(from, to), from + count));
   }
 
   /** The offset "$" means the last id that the stream has given out, also when that entry is gone. */
   after(offset: string, count: number): StreamEntry[] {
     const from = offset === "$" ? this.lastId : parseStreamId(offset);
-    const at = firstPast(this.entries, (id) => compareStreamIds(id, from) > 0);
-    return this.entries.slice(at, at + count);
+    const at = firstPast(this.#entries, (id) => compareStreamIds(id, from) > 0);
+    return this.#entries.slice(at, at + count);
   }
 
   trimBefore(minimum: string): number {
     const first = parseStreamId(minimum);
-    return this.entries.splice(
-      0,
-      firstPast(this.entries, (id) => compareStreamIds(id, first) >= 0),
-    ).length;
+    const count = firstPast(this.#entries, (id) => compareStreamIds(id, first) >= 0);
+    if (count > 0) this.#shown = undefined;
+    return this.#entries.splice(0, count).length;
   }
 
   createGroup(name: string, start: string): void {
@@ -161,7 +179,7 @@ export class SimulatedStream {
     const at = group.pending.findIndex((entry) => entry.id === id);
     const pending = group.pending[at];
     if (!pending) return undefined;
-    const entry = this.entries.find((candidate) => candidate.id === id);
+    const entry = this.#entries.find((candidate) => candidate.id === id);
     if (!entry) {
       group.pending.splice(at, 1);
       return undefined;

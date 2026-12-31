@@ -1,9 +1,22 @@
 import { leftovers } from "../../models/redis-leftovers";
-import type { CoreState } from "./state";
+import type { CoreState, Row } from "./state";
+
+/** By what Redis has held, the rows and the answer of {@link leftInRedis}. Core polls for long and changes neither. */
+const looked = new WeakMap<object, { readonly rows: readonly Row[]; readonly left: string[] }>();
 
 /** What Core has left in Redis for good. Whether it trims the topics is a matter of the `delivery` scenario. */
 export function leftInRedis(state: CoreState): readonly string[] {
-  const open = state.rows().filter((row) => row.state === "prepared");
+  const rows = state.rows();
+  const { revision } = state.redis.keyspace;
+  const last = looked.get(revision);
+  if (last?.rows === rows) return last.left;
+  const left = findLeftovers(state, rows);
+  looked.set(revision, { rows, left });
+  return left;
+}
+
+function findLeftovers(state: CoreState, rows: readonly Row[]): string[] {
+  const open = rows.filter((row) => row.state === "prepared");
   return leftovers(state.redis, {
     keptTopics: "all",
     // A reply that comes after its claim leaves the receipt of a request that the runner has taken.

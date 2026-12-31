@@ -555,6 +555,7 @@ export class Generation {
   }
 
   end(): void {
+    this.simulation.lifeActs();
     this.#alive = false;
     this.#tasks.clear();
     // Production's own code for a tidy end, such as the `close` of a store, must not get to write.

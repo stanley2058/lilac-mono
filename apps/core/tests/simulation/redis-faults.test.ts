@@ -22,7 +22,8 @@ function server() {
     if (!answer) return "waits";
     return "error" in answer ? answer.error.message.split(" ")[0] : answer.value;
   };
-  return { redis, send };
+  const pass = (ms: number): void => simulation.suspend(ms);
+  return { redis, send, pass };
 }
 
 test("a restart takes the last writes, the scripts and the groups that they made", () => {
@@ -55,6 +56,36 @@ test("a full Redis refuses what needs memory, and still answers and removes", ()
   expect(send("EVAL", SCRIPT, "1", "key", "2")).toBe("OOM");
   expect(send("GET", "key")).toBe("1");
   expect(send("DEL", "key")).toBe(1);
+});
+
+test("the revision and the entries stay the same until something changes", () => {
+  const { redis, send, pass } = server();
+  const { keyspace } = redis;
+  const changes = (act: () => unknown): boolean => {
+    const before = keyspace.revision;
+    act();
+    return keyspace.revision !== before;
+  };
+  const entries = () => redis.streams.get("work.items");
+  const readNext = () =>
+    send("XREADGROUP", "GROUP", "group", "reader", "COUNT", "1", "STREAMS", STREAM, ">");
+
+  expect(changes(() => send("XGROUP", "CREATE", STREAM, "group", "0", "MKSTREAM"))).toBe(true);
+  expect(changes(() => send("XADD", STREAM, "1-1", "data", "{}"))).toBe(true);
+  const first = entries();
+  expect(changes(readNext)).toBe(true);
+  expect(changes(readNext)).toBe(false);
+  expect(changes(() => send("GET", "key"))).toBe(false);
+  expect(entries()).toBe(first!);
+  expect(changes(() => send("XACK", STREAM, "group", "1-1"))).toBe(true);
+  send("XADD", STREAM, "2-1", "data", "{}");
+  expect(first).toHaveLength(1);
+  expect(entries()).toHaveLength(2);
+  send("XTRIM", STREAM, "MINID", "=", "2-1");
+  expect(entries()?.map(({ id }) => id)).toEqual(["2-1"]);
+  send("SET", "key", "1", "PX", "50");
+  expect(changes(() => pass(50))).toBe(false);
+  expect(changes(() => pass(1))).toBe(true);
 });
 
 test("leftovers names what a settled system would keep for ever", () => {

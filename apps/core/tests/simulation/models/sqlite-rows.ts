@@ -12,6 +12,8 @@ export class StoredRows {
   /** The answers since the last time that somebody else has written. The checks ask the same after every event. */
   readonly #known = new Map<string, readonly unknown[]>();
   #version: unknown;
+  /** The view in which the version was last looked up. */
+  #view: object | undefined;
 
   constructor(
     private readonly simulation: Simulation,
@@ -38,9 +40,9 @@ export class StoredRows {
       this.#database = opened;
     }
     try {
-      const [version] = this.#database.query("PRAGMA data_version").values()[0]!;
-      if (version !== this.#version) this.#known.clear();
-      this.#version = version;
+      const { view } = this.simulation;
+      if (view === undefined || view !== this.#view) this.#forgetOld(this.#database);
+      this.#view = view;
       const key = JSON.stringify([sql, ...bindings]);
       const known = this.#known.get(key) as readonly Row[] | undefined;
       if (known) return known;
@@ -57,6 +59,12 @@ export class StoredRows {
         detail: `${this.table} is there, but ${error.message}`,
       });
     }
+  }
+
+  #forgetOld(database: Database): void {
+    const [version] = database.query("PRAGMA data_version").values()[0]!;
+    if (version !== this.#version) this.#known.clear();
+    this.#version = version;
   }
 
   /** Whether the database has the table. A full disk can stop Core between the tables that it makes again. */

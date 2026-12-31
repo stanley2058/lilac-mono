@@ -4,8 +4,8 @@ import type { RedisKeyspace } from "./redis-commands";
 import {
   compareStreamIds,
   parseStreamId,
-  type ConsumerGroup,
-  type SimulatedStream,
+  type ConsumerGroupView,
+  type StreamView,
 } from "./redis-streams";
 
 /** What differs between two runs of one case. */
@@ -29,7 +29,7 @@ export type LeftoverOptions = {
   readonly keepsReceipt?: (requestDeliveryId: string) => boolean;
 };
 
-type Group = { readonly stream: string; readonly name: string; readonly group: ConsumerGroup };
+type Group = { readonly stream: string; readonly name: string; readonly group: ConsumerGroupView };
 
 /**
  * What a settled system has left in Redis and will not remove by itself, so that Redis would fill up over months.
@@ -129,7 +129,7 @@ function registrations(
 function longStream(
   keyspace: RedisKeyspace,
   key: string,
-  { entries, groups }: SimulatedStream,
+  { entries, groups }: StreamView,
 ): readonly string[] {
   if (keyspace.expiresAt(key) !== undefined || entries.length === 0) return [];
   if (groups.size === 0) return [`${key} has no group, so nothing trims it`];

@@ -466,20 +466,14 @@ export class SimulatedRedis implements RedisServer {
     if (group) {
       const { name, consumer } = group;
       const askedAt = this.wallNow();
-      const join = (keyspace: RedisKeyspace): void =>
-        void keyspace.group(key, name, "XREADGROUP").consumers.set(consumer, askedAt);
+      const join = (keyspace: RedisKeyspace): void => keyspace.ask(key, name, consumer, askedAt);
       join(this.keyspace);
       this.#record(join);
       const attempt = () => {
-        const owner = this.keyspace.group(key, name, "XREADGROUP");
         const at = this.wallNow();
-        const entries = this.keyspace.stream(key)!.deliver(owner, consumer, count, at);
+        const entries = this.keyspace.deliver(key, name, consumer, count, at);
         if (entries.length > 0) {
-          this.#record((keyspace) =>
-            keyspace
-              .stream(key)!
-              .deliver(keyspace.group(key, name, "XREADGROUP"), consumer, count, at),
-          );
+          this.#record((keyspace) => void keyspace.deliver(key, name, consumer, count, at));
         }
         return reply(entries);
       };
