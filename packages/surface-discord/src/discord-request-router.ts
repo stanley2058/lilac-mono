@@ -1032,6 +1032,8 @@ export async function startDiscordRequestRouter(
   // A direct trigger takes a batch out of here, so a flush already waiting on the gate does not
   // publish a second request for the same context.
   const flushingBatches = new Set<DebounceBuffer>();
+  /** Batches of which the prompt that is being made for a direct trigger can take messages. */
+  const joiningBatches = new Set<DebounceBuffer>();
   const debounceFlushes = new Set<Promise<void>>();
   // The event of a batched message is acknowledged before its request exists, so only this list
   // tells that a second copy of the event was handled.
@@ -2002,7 +2004,7 @@ export async function startDiscordRequestRouter(
   }
 
   function waitingBatches(): DebounceBuffer[] {
-    return [...flushingBatches, ...buffers.values()];
+    return [...flushingBatches, ...joiningBatches, ...buffers.values()];
   }
 
   /** A batch that is on its way to its request goes on with the new text only when it is composed again. */
@@ -2026,6 +2028,7 @@ export async function startDiscordRequestRouter(
     batch.messages = batch.messages.filter(({ msgRef }) => msgRef.messageId !== message.messageId);
     if (batch.messages.length > 0) return true;
     flushingBatches.delete(batch);
+    joiningBatches.delete(batch);
     if (buffers.get(batch.sessionId) === batch) clearDebounceBuffer(batch.sessionId);
     return true;
   }
@@ -2075,8 +2078,13 @@ export async function startDiscordRequestRouter(
       waitingMessageIds: readonly string[],
     ) => Promise<ResultType<DiscordRequestPublication, BusRequestRouterRoutingError>>,
   ): Promise<ResultType<DiscordRequestPublication, BusRequestRouterRoutingError>> {
-    const waiting = waitingBatches().filter((batch) => batch.sessionId === sessionId);
-    for (const batch of waiting) flushingBatches.delete(batch);
+    const waiting = [...flushingBatches, ...buffers.values()].filter(
+      (batch) => batch.sessionId === sessionId,
+    );
+    for (const batch of waiting) {
+      flushingBatches.delete(batch);
+      joiningBatches.add(batch);
+    }
     clearDebounceBuffer(sessionId);
     const waitingMessageIds = waiting.flatMap(({ messages }) =>
       messages.map(({ msgRef }) => msgRef.messageId),
@@ -2085,6 +2093,8 @@ export async function startDiscordRequestRouter(
     let contained: ReadonlySet<string> = new Set();
     const keepWaiting = (): void => {
       for (const batch of waiting) {
+        // A stop has left its messages to the next router, or a user has deleted all of them.
+        if (!joiningBatches.delete(batch)) continue;
         for (const message of batch.messages) {
           if (contained.has(message.msgRef.messageId)) continue;
           bufferActiveChannelMessage({ ...batch, cfg, message });
@@ -3005,11 +3015,12 @@ export async function startDiscordRequestRouter(
     clearTimeout(limitTimer);
     if (outcome === "late") {
       logger.warn("router stopped before it published all waiting messages", {
-        batchCount: flushingBatches.size,
+        batchCount: flushingBatches.size + joiningBatches.size,
       });
     }
-    const unfinished = [...flushingBatches].flatMap(({ messages }) => messages);
+    const unfinished = [...flushingBatches, ...joiningBatches].flatMap(({ messages }) => messages);
     flushingBatches.clear();
+    joiningBatches.clear();
     await leaveToNextRouter([...unpublishedAtStop.splice(0), ...unfinished]);
   }
 

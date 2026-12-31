@@ -4576,6 +4576,70 @@ describe("messages that wait for their debounce", () => {
     );
   });
 
+  describe("while the prompt of a mention is made that can take them", () => {
+    async function composing() {
+      const entered = Promise.withResolvers<void>();
+      const resumed = Promise.withResolvers<void>();
+      const messages = [
+        discordMessage("chan", "m1", { text: "hello there", ts: now }),
+        discordMessage("chan", "m2", { text: "<@bot> start", ts: now + 1 }),
+      ];
+      const adapter = new FakeAdapter(messagesByRef(messages));
+      const listMsg = adapter.listMsg.bind(adapter);
+      spyOn(adapter, "listMsg").mockImplementation(async (...input) => {
+        entered.resolve();
+        await resumed.promise;
+        return listMsg(...input);
+      });
+      const routing = await startRouting({
+        messages,
+        adapter,
+        config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+      });
+      await routing.publishMessage("m1");
+      const mentioned = routing.publishMessage("m2", { mentionsBot: true });
+      await entered.promise;
+      return { ...routing, mentioned, resume: resumed.resolve };
+    }
+
+    it("are left to the next router at a stop", async () => {
+      const { bus, router, mentioned, resume } = await composing();
+      const left = Promise.withResolvers<string>();
+      const events = await subscribeTopicForTest(
+        bus,
+        "evt.adapter",
+        { mode: "fanout", subscriptionId: "next-router", consumerId: "c4" },
+        async (message) => {
+          if (message.type === lilacEventTypes.EvtAdapterMessageCreated)
+            left.resolve(message.data.text);
+          return Result.ok(undefined);
+        },
+      );
+
+      const stopped = router.stop();
+
+      expect(await left.promise).toBe("hello there");
+      resume();
+      await mentioned;
+      await stopped;
+      await events.stop();
+    });
+
+    it("can be cancelled", async () => {
+      const { router, received, mentioned, resume } = await composing();
+
+      expect(router.cancelMessage({ channelId: "chan", messageId: "m1" }).unwrap()).toEqual({
+        kind: "withdrawn",
+      });
+      resume();
+      await mentioned;
+      await router.stop();
+
+      expect(received).toHaveLength(1);
+      expect(received[0].headers?.request_id).toBe("discord:chan:m2");
+    });
+  });
+
   it("does not wait for its subscriptions when the router stops", async () => {
     const released = Promise.withResolvers<void>();
     const { router, received, waitForRequest, publishMessage } = await startRouting({
