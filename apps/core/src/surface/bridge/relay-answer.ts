@@ -97,6 +97,15 @@ export function changedLanes(lanes: readonly EndedLane[], fullText: string): rea
     .filter(({ text }, index) => text.trim() !== lanes[index]!.text.trim());
 }
 
+/** The ranges after the run has taken back all behind `length`. What it says next stands below the last steer. */
+export function shortenLanes(lanes: readonly EndedLane[], length: number): readonly EndedLane[] {
+  return lanes.map((lane) => ({
+    ...lane,
+    start: Math.min(lane.start, length),
+    end: Math.min(lane.end, length),
+  }));
+}
+
 const CONTINUE_FIRST_DELAY_MS = 5_000;
 const CONTINUE_MAX_DELAY_MS = 60_000;
 /** After this many attempts, only a long outage or a lasting refusal is left. */

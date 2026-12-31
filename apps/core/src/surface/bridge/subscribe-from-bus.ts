@@ -70,6 +70,7 @@ import {
 import {
   answerValueOr,
   changedLanes,
+  shortenLanes,
   continueDelayMs,
   openAnswerMessages,
   missingFilesNotice,
@@ -1417,6 +1418,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
               await stream.push({ type: "text.set", text }),
             );
             adaptSurfaceOperationToRelay("abort-output", await stream.abort("reanchor"));
+            endedLanes = endedLanes.map((shown) => (shown.lane === changed.lane ? changed : shown));
           },
           logger,
           logLevel: "warn",
@@ -1980,6 +1982,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                 const reduced = reduceRelayStreamEvent(relayStream, outMsg);
                 relayStream = reduced.state;
                 part = reduced.part;
+                if (outMsg.type === lilacEventTypes.EvtAgentOutputTextReset) {
+                  endedLanes = shortenLanes(endedLanes, outMsg.data.text.length);
+                  await correctEndedLanes(outMsg.data.text);
+                }
                 if (
                   outMsg.type === lilacEventTypes.EvtAgentOutputTextReset &&
                   outMsg.data.discardPreview &&

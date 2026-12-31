@@ -113,6 +113,21 @@ describe.concurrent("the messages of a Discord answer", () => {
     expect(recheckDelayMs()).toBeNull();
   });
 
+  it("removes them above a steer at once when the run takes the text back", async () => {
+    const { output, restart, shown } = answer("inline");
+    const above = output(0);
+    await show(above, text("word ".repeat(1_500)));
+    (await above.abort("reanchor")).unwrap();
+    await show(output(1), text("Below"));
+
+    restart();
+    const corrected = output(0);
+    await show(corrected, text(""));
+    (await corrected.abort("reanchor")).unwrap();
+
+    expect(shown()).toEqual(["*Steering...*", expect.stringContaining("Below")]);
+  });
+
   it("removes the messages that a shorter inline text no longer needs", async () => {
     const { output, shown, createdMessageIds } = answer("inline");
     const out = output();

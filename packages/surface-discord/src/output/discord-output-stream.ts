@@ -1072,14 +1072,14 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
   /**
    * Deletes what no user should see at the end. What Discord does not delete stays recorded, so that the
-   * relay comes back to it. So does a message that is done, unless `isReplaced`: it can be the only one that has the
-   * answer.
+   * relay comes back to it. So does a message that is done, unless something has replaced it: it can be the only one
+   * that has the answer.
    */
-  private async removeDiscarded(isReplaced: boolean): Promise<void> {
+  private async removeDiscarded(isReplaced: (key: string) => boolean): Promise<void> {
     this.messages.discard(({ ref }) => !ref);
     for (const message of this.messages.list().toReversed()) {
       if (message.part !== null) continue;
-      await this.displayBestEffort(() => this.removeMessage(message, isReplaced));
+      await this.displayBestEffort(() => this.removeMessage(message, isReplaced(message.key)));
     }
     for (const { ref } of this.messages.list()) {
       const until = ref && this.uncertainEdits.get(ref.messageId);
@@ -1295,7 +1295,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     await this.displayBestEffort(async () => await (this.running ?? undefined));
     if (this.displayFailed) await this.embedPusher?.freeze();
     this.messages.discard(({ part }) => !part!.startsWith("kept:"));
-    await this.removeDiscarded(true);
+    await this.removeDiscarded(() => true);
   }
 
   private buildCancelCustomId(): string | null {
@@ -2349,7 +2349,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       this.keepsCancelButton = this.messages.list().some(({ part }) => part === null);
       await this.retryFinal(() => this.startOnce());
       await this.showFinalText();
-      await this.removeDiscarded(true);
+      await this.removeDiscarded(() => true);
     }
     if (this.deps.markdownTableRender?.style === "image") {
       outputLogger.debug("table_image.output.preview.settled", {
@@ -2371,7 +2371,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       const reply = await this.completeFinalReply(finalReplySettled.value);
       await this.displayBestEffort(() => this.discardUnrecordedLiveMessages());
       this.messages.discard(({ part }) => !this.isPartOfAnswer(part!));
-      await this.removeDiscarded(true);
+      await this.removeDiscarded(() => true);
       return reply;
     }
 
@@ -2390,7 +2390,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
     await this.displayBestEffort(() => this.discardUnrecordedLiveMessages());
     this.messages.discard(({ part }) => !this.isPartOfAnswer(part!));
-    await this.removeDiscarded(true);
+    await this.removeDiscarded(() => true);
 
     const last = this.created.at(-1);
     if (!last) {
@@ -2525,9 +2525,15 @@ export class DiscordOutputStream implements SurfaceOutputStream {
         }
       }
     }
+    const replaced = new Set<string>();
     if (this.embedPusher && !this.isPreviewMode()) {
       const ofLane = this.livePart(0).slice(0, -1);
-      this.messages.discard(({ part }) => part!.startsWith(ofLane) && !this.isPartOfAnswer(part!));
+      const isSurplus = ({ part }: AnswerMessage) =>
+        part !== null && part.startsWith(ofLane) && !this.isPartOfAnswer(part);
+      for (const message of this.messages.list().filter(isSurplus)) {
+        if (isShown) replaced.add(message.key);
+      }
+      this.messages.discard(isSurplus);
     }
     // An earlier start of Core can have posted the final reply before it learned of the cancel.
     const isCancelShown = isCancel && this.firstMsg !== null && isShown && keepsEarlier !== null;
@@ -2543,7 +2549,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     }
     if (!isReanchor) await this.displayBestEffort(() => this.discardUnrecordedLiveMessages());
     if (keepsEarlier === null) this.messages.recheckIn(0);
-    await this.removeDiscarded(isCancelShown || reason === "skip" || reason === "superseded");
+    const isReplaced = isCancelShown || reason === "skip" || reason === "superseded";
+    await this.removeDiscarded((key) => isReplaced || replaced.has(key));
   }
 }
 

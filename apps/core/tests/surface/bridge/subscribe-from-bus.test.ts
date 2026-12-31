@@ -1676,6 +1676,32 @@ describe("bridgeBusToAdapter", () => {
       await bridge.stop();
     });
 
+    it("takes text back above each steer when the run says it again", async () => {
+      const answer = await startStoredAnswer("discord:chan:said_again");
+      const { adapter, bridge, run, publishOutput, publishReanchor } = answer;
+      const { EvtAgentOutputTextReset } = lilacEventTypes;
+      const correctionsOf = (lane: number) =>
+        adapter.streams
+          .filter((_, index) => adapter.starts[index]!.opts?.lane === lane)
+          .slice(1)
+          .map(({ parts }) => parts);
+      for (const _steer of [0, 1]) {
+        await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Kept. Same." });
+        await publishReanchor();
+        await publishOutput(EvtAgentOutputTextReset, { run, text: "Kept. " });
+      }
+      expect(correctionsOf(0)).toEqual([[{ type: "text.set", text: "Kept. " }]]);
+      expect(correctionsOf(1)).toEqual([[{ type: "text.set", text: "" }]]);
+
+      await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Same." });
+      await publishOutput(EvtAgentOutputResponseText, { run, finalText: "Kept. Same." });
+
+      expect(finishedAnswers(adapter)).toEqual(["Same."]);
+      expect(correctionsOf(0)).toHaveLength(1);
+      expect(correctionsOf(1)).toHaveLength(1);
+      await bridge.stop();
+    });
+
     it("takes a cancel while the output of the request waits for the answer", async () => {
       const requestId = "discord:chan:cancel_with_output";
       const answer = await startStoredAnswer(requestId);
