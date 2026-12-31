@@ -308,7 +308,9 @@ export class SignOuts {
       // Core accepts a request with a token of the provider, also without a session of its own.
       !this.provider.letsIn(browserOf(tab.name)) &&
       endedAt > tab.usedSince &&
-      !this.scene.isFrozen(tab);
+      !this.scene.isFrozen(tab) &&
+      // A hidden page looks after its connection only when it is shown again, and nobody reads it until then.
+      !(tab.browser.isHidden && this.scene.web.isSilent(tab.name));
     if (!isLate) return void this.#late.delete(tab);
     const since = this.#late.get(tab) ?? simulation.now;
     this.#late.set(tab, since);

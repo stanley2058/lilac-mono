@@ -92,6 +92,10 @@ export class Connection {
     });
   }
 
+  get isSilent(): boolean {
+    return this.#path === "silent";
+  }
+
   unplug(): void {
     if (this.#path === "up") this.#silence();
   }
@@ -158,7 +162,10 @@ export class Connection {
       owner: client,
       run: () => {
         const fate = simulation.choose(`lost:${client.id}/${link}`, ["closed", "silent"]);
-        if (fate === "silent") return simulation.note(`${client.id} ${link} is silent`);
+        if (fate === "silent") {
+          this.#path = "silent";
+          return simulation.note(`${client.id} ${link} is silent`);
+        }
         client.deliver(link, "<", "close", () => this.socket.closed(LOST));
       },
     });

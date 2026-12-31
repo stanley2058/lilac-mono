@@ -101,6 +101,11 @@ export class SimulatedWebServer {
     return this.#offline.has(process);
   }
 
+  /** Whether nothing reaches this client over its last connection any more, not even that it was closed. */
+  isSilent(process: string): boolean {
+    return [...(this.#connections.get(process) ?? [])].at(-1)?.isSilent === true;
+  }
+
   plugIn(process: string): void {
     this.#offline.delete(process);
   }
