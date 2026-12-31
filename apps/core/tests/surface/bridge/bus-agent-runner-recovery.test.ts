@@ -216,7 +216,10 @@ function activeRecoveryHead(
   };
 }
 
-function idleLiveParentBridge(close: () => Promise<void>) {
+function idleLiveParentBridge(
+  close: () => Promise<void>,
+  cancelAll: (detail: string) => Promise<void> = async () => undefined,
+) {
   return {
     registerParent: () => ({
       ready: Promise.resolve(),
@@ -233,7 +236,7 @@ function idleLiveParentBridge(close: () => Promise<void>) {
       isPending: () => false,
       clearMaterializationFailure: () => undefined,
       recordMaterializationFailure: () => 0,
-      cancelAll: async () => undefined,
+      cancelAll,
       close,
     }),
   } as unknown as NonNullable<RunnerParams["workflowLiveParentBridge"]>;
@@ -3094,6 +3097,53 @@ describe("restart after a finished answer", () => {
       expect(order).toEqual([...expected]);
     },
   );
+
+  it.each([
+    {
+      name: "cancels the subagents of a failed run once its end is stored",
+      isEndStored: true,
+      expected: ["end", "parent run failed: the model is gone"],
+    },
+    {
+      name: "keeps the subagents of a failed run whose end cannot be stored",
+      isEndStored: false,
+      expected: ["end"],
+    },
+  ])("$name", async ({ isEndStored, expected }) => {
+    const order: string[] = [];
+    await using harness = await startScriptedRunner({
+      requestDelivery: {
+        terminalize: async () => {
+          order.push("end");
+          return isEndStored ? Result.ok(undefined) : Result.err(new Error("disk I/O error"));
+        },
+      } as unknown as BusAgentRunnerRequestDelivery,
+      agentRunJournal: testJournal(),
+      workflowLiveParentBridge: idleLiveParentBridge(
+        async () => undefined,
+        async (detail) => {
+          order.push(detail);
+        },
+      ),
+      doStream: async () => {
+        throw new Error("the model is gone");
+      },
+    });
+    (
+      await harness.runner.resumeAcceptedDelivery(
+        acceptedRunnerDelivery({
+          requestDeliveryId: crypto.randomUUID(),
+          requestId: "github:failed-parent",
+          sessionId: "failed-parent",
+          queue: "prompt",
+          messages: [question],
+        }),
+      )
+    ).unwrap();
+    await harness.runner.waitForIdle();
+
+    expect(order).toEqual([...expected]);
+  });
 
   it("continues an answer that a stop interrupted", async () => {
     const requestId = "github:restarted:interrupted";

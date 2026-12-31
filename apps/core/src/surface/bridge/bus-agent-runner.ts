@@ -3973,6 +3973,7 @@ export async function startBusAgentRunner(params: {
     };
     let requestTerminalKind: "completed" | "failed" | "cancelled" = "failed";
     let shouldTerminalizeRequest = true;
+    let failureDetail: string | null = null;
     let terminalMarkerAttempted = false;
     let terminalMarkerOperation: Promise<void> | null = null;
     let terminalSurfaceWriteAttempted = false;
@@ -4169,8 +4170,8 @@ export async function startBusAgentRunner(params: {
                 Date.now(),
               );
               if (refreshed === false) {
+                state.activeRun?.cancel();
                 activeAgent?.abort();
-                rejectPreAgentCancellation?.(new PreAgentRunCancelledError());
               }
             }, WORKFLOW_REQUEST_CLAIM_HEARTBEAT_MS);
             workflowClaimTimer.unref?.();
@@ -7609,21 +7610,7 @@ export async function startBusAgentRunner(params: {
           }
         }
 
-        if (liveParentSession) {
-          const cancelledSubagents = await captureBusAgentRunnerOperation(
-            "deferred subagent cancellation after parent failure",
-            () => liveParentSession?.cancelAll(`parent run failed: ${msg}`),
-          );
-          if (cancelledSubagents.isErr()) {
-            logger.warn(
-              "failed to cancel deferred subagents after parent failure",
-              formatBridgeTaggedErrorForLog(cancelledSubagents.error, {
-                requestId: headers.request_id,
-                sessionId: headers.session_id,
-              }),
-            );
-          }
-        }
+        failureDetail = msg;
 
         if (failureTranscriptStore && isHeartbeatSessionId(headers.session_id)) {
           const persistedFailureHandoffs = await captureBusAgentRunnerOperation(
@@ -8078,6 +8065,22 @@ export async function startBusAgentRunner(params: {
       state.running = false;
       cancelledByRequestId.delete(headers.request_id);
       shutdownAbortRequestIds.delete(headers.request_id);
+      if (!terminalPanic && isEndStored && failureDetail !== null) {
+        const detail = failureDetail;
+        const cancelled = await captureBusAgentRunnerOperation(
+          "subagent cancellation after parent failure",
+          () => liveParentSession?.cancelAll(`parent run failed: ${detail}`),
+        );
+        if (cancelled.isErr()) {
+          logger.warn(
+            "failed to cancel deferred subagents after parent failure",
+            formatBridgeTaggedErrorForLog(cancelled.error, {
+              requestId: headers.request_id,
+              sessionId: headers.session_id,
+            }),
+          );
+        }
+      }
       if (!terminalPanic && shouldTerminalizeRequest) {
         await params.jobs?.onRunSettled({
           requestId: next.requestId,

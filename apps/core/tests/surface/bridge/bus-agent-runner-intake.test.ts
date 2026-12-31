@@ -1621,6 +1621,69 @@ describe("storage errors at intake", () => {
     }
   });
 
+  it("ends a workflow agent that waits for its subagents when it loses its claim", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "workflow-lost-claim-"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+    const waiting = Promise.withResolvers<void>();
+    const beats: (() => void)[] = [];
+    const startInterval = globalThis.setInterval;
+    const intervals = spyOn(globalThis, "setInterval").mockImplementation(((
+      run: () => void,
+      delayMs: number,
+    ) => {
+      if (delayMs === 10_000) beats.push(run);
+      return startInterval(run, delayMs);
+    }) as typeof setInterval);
+    let modelCalls = 0;
+    await using harness = await startScriptedRunner({
+      durableWorkflowStore: store,
+      workflowLiveParentBridge: {
+        registerParent: () => ({
+          ready: Promise.resolve(),
+          snapshot: () => ({
+            signalVersion: 0,
+            hasPendingCompletions: false,
+            hasOutstandingRuns: true,
+          }),
+          waitForSignalSince: async (_version: number, signal: AbortSignal) => {
+            waiting.resolve(undefined);
+            await new Promise<void>((resolve) => {
+              signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+          },
+          listUnreadIdentities: () => [],
+          listRead: () => [],
+          acknowledge: () => undefined,
+          cancelAll: async () => undefined,
+          close: async () => undefined,
+        }),
+      } as unknown as WorkflowLiveParentBridge,
+      doStream: async () => {
+        modelCalls += 1;
+        return level1TextStep("I wait for my subagents.");
+      },
+    });
+    const engine = delegatingEngine(harness.bus, store, root);
+    try {
+      await engine.start();
+      const runId = await delegateToAgent(store, root);
+      await waiting.promise;
+      const requestId = store.listOperations(runId).unwrap()[0]?.requestId ?? "";
+      const lifecycle = await harness.observe(requestId);
+
+      spyOn(store, "refreshWorkflowRequestClaim").mockReturnValue(false);
+      for (const beat of beats) beat();
+
+      await expect(lifecycle.terminal).resolves.toBe("cancelled");
+      expect(modelCalls).toBe(1);
+    } finally {
+      intervals.mockRestore();
+      await engine.stop();
+      store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the running request when input that joins it cannot be stored", async () => {
     const modelStarted = Promise.withResolvers<void>();
     const releaseModel = Promise.withResolvers<void>();

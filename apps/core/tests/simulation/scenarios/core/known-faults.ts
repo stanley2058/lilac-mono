@@ -299,13 +299,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // after a crash. When Core restarts in a later run, it takes the history only up to such a result, without the message
   // that the run is for. The message with which Core tells the model of a restart does the same.
   "continue-message-cuts-the-next-run",
-  // After a restart, only a run that goes on from its stored progress asks for the results of the subagents that it
-  // waited for. When Core has thrown that progress away, or has joined the request to one that never ran, the run waits
-  // until the subagent has ended, and then ends without a word of what it found.
-  "result-of-awaited-subagent-is-forgotten",
-  // A run that cannot publish an event fails, and cancels its subagents. Redis does not take its end either, so the
-  // next life goes on with the run. It completes, and never hears of the subagents.
-  "subagents-of-failed-parent-are-given-up",
   // A stopping Core breaks off the runs that take too long, and goes on with them in its next life. A subagent whose
   // agent waits for it in the tool call is cancelled then, and the next life gives the same work to a new one.
   "awaited-subagent-is-cancelled-by-a-stop",
@@ -331,10 +324,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The dispatch of a workflow agent keeps its model. When that agent has to start again after the default model was
   // changed, Core asks for the new model, refuses its own request because it is not the old one, and the run fails.
   "changed-model-fails-a-repeated-agent",
-  // An agent that waits for its subagents does not notice that its run has been stopped when the cancel itself is held up
-  // in Redis: Core stops the model of an agent that lost its claim, and there is none at work. The end of a subagent then
-  // wakes the agent, and it asks its model again.
-  "waiting-agent-misses-its-stop",
   // A run has taken another message, and a restart puts it back into the queue. When a user cancels it there, Core ends
   // only the run itself. The message stays open until the next start.
   "cancelled-run-keeps-its-messages",
@@ -1021,21 +1010,6 @@ export function lostItsJournal(state: RunState, deliveryId: string): boolean {
   );
 }
 
-/** Whether another run than the one that waited for the subagent has taken over, without its progress. */
-export function forgetsAwaited(
-  state: CoreState,
-  order: { readonly deliveryId: string; readonly generation: Generation } | undefined,
-): boolean {
-  if (!KNOWN_FAULTS.has("result-of-awaited-subagent-is-forgotten")) return false;
-  if (!order || order.generation === state.live?.generation) return false;
-  const isJoined =
-    state.requests.get(order.deliveryId)?.outcome?.code === "coalesced-into-active-run";
-  return isJoined || lostItsJournal(state, order.deliveryId);
-}
-
-/** A run has failed, or could not publish an event. A subagent can fail for that reason at the same moment. */
-const GIVEN_UP = /^(?:parent run failed: |Event publish failed|Connection is closed)/u;
-
 function hasLostItsJournal(state: CoreState, parent: string): boolean {
   return [...state.requests.values()].some(
     ({ id, requestId }) => requestId === parent && lostItsJournal(state, id),
@@ -1063,16 +1037,6 @@ export function isCancelledByAStop(
   );
 }
 
-/** Whether the parent has failed and cancelled its subagents, although the next life of Core goes on with it. */
-export function isGivenUpByParent(
-  run: { readonly parent: string; readonly delivery: string | null },
-  all: readonly { readonly parent: string; readonly detail: string | null }[],
-): boolean {
-  if (!KNOWN_FAULTS.has("subagents-of-failed-parent-are-given-up")) return false;
-  if (run.delivery !== "delivered") return false;
-  return all.some(({ parent, detail }) => parent === run.parent && GIVEN_UP.test(detail ?? ""));
-}
-
 /** Whether a stopping Core has broken off a tool of the request, and then asked the model without its result. */
 export function goesOnInAStop(state: CoreState, requestId: string | undefined): boolean {
   if (!KNOWN_FAULTS.has("broken-off-run-fails-in-a-stop") || !requestId) return false;
@@ -1087,12 +1051,6 @@ export function goesOnInAStop(state: CoreState, requestId: string | undefined): 
   });
 }
 
-/** Whether a run that could not publish its failure can have given up a report in this life of Core. */
-export function givesUpUnread({ stopping }: CoreState, life: Generation): boolean {
-  if (!KNOWN_FAULTS.has("subagents-of-failed-parent-are-given-up")) return false;
-  return stopping.get(life)?.isOrderly === false;
-}
-
 /** Whether a run has failed because somebody has changed the model of its agents. */
 export function hasOtherModel(
   { settings }: CoreState,
@@ -1101,20 +1059,6 @@ export function hasOtherModel(
   if (!KNOWN_FAULTS.has("changed-model-fails-a-repeated-agent")) return false;
   const models = new Set(settings?.history.map((entry) => entry.settings.model));
   return models.size > 1 && detail === "Workflow dispatch authorization was rejected";
-}
-
-/** Whether the end of a subagent can have woken an agent that did not notice its own stop at `since`. */
-export function isWokenAfterItsStop(
-  requestId: string | undefined,
-  since: number,
-  all: readonly { readonly id: string; readonly parent: string; readonly isSync: boolean }[],
-  ends: ReadonlyMap<string, { readonly at: number }>,
-): boolean {
-  if (!KNOWN_FAULTS.has("waiting-agent-misses-its-stop")) return false;
-  return all.some(({ id, parent, isSync }) => {
-    const end = ends.get(id);
-    return parent === requestId && !isSync && end !== undefined && end.at > since;
-  });
 }
 
 /** Whether a note has a run of its own, although a restarted run of the same subagent has got it too. */

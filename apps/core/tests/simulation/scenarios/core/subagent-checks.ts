@@ -6,8 +6,6 @@ import { Deadlines, mustHaveStopped } from "./deadline";
 import {
   areRunsOfOneNote,
   continuesItself,
-  forgetsAwaited,
-  givesUpUnread,
   goesOnInAStop,
   hasDroppedNote,
   hasForgottenReport,
@@ -15,8 +13,6 @@ import {
   hasTwoPrompts,
   isCancelledByAStop,
   isGivenTwice,
-  isGivenUpByParent,
-  isWokenAfterItsStop,
   lostItsJournal,
 } from "./known-faults";
 import { isLeftByItsModel, type Check, type CoreState, type Request } from "./state";
@@ -24,7 +20,7 @@ import { isOver, SubagentRows, type SubagentRow } from "./subagent-rows";
 
 /** How long a run that has ended may take to stop its agent. */
 const STOPS_WITHIN_MS = 5_000;
-/** Core cancels the subagents of a request before the request itself ends. */
+/** Core cancels the subagents of a failed request once the end of that request is stored. */
 const PARENT_STOPS_WITHIN_MS = 2_000;
 /** What an agent reads of a run that ended in this state. */
 const STATUS: Readonly<Record<string, readonly string[]>> = {
@@ -54,8 +50,6 @@ export function subagentChecks(
   const parentEnds = new Map<string, number>();
   /** When each run ended, by its ID, and in what state. */
   const ends = new Map<string, End>();
-  /** By run ID, the last life of Core in which its parent still had to hear of it. */
-  const unsettled = new Map<string, Generation>();
   /** The sessions with a run that has taken its own conversation for an earlier one. */
   const continued = new Set<string>();
   /** By run ID, the life of Core that has made it. */
@@ -145,7 +139,6 @@ export function subagentChecks(
   };
 
   const followRun = (row: SubagentRow): void => {
-    if (row.delivery === "pending") unsettled.set(row.id, state.core!);
     const end = ends.get(row.id);
     if (end && end.state !== row.state)
       violation(
@@ -252,7 +245,6 @@ export function subagentChecks(
     const parentEnd = parentEnds.get(row.parent);
     const end = ends.get(row.id);
     const stop = Math.min(parentEnd ?? Infinity, end?.at ?? Infinity);
-    if (isWokenAfterItsStop(row.request, stop, rows.all(), ends)) return;
     if (isLate(parentEnd, PARENT_STOPS_WITHIN_MS))
       violation(
         "subagent-ends-with-its-parent",
@@ -265,20 +257,6 @@ export function subagentChecks(
       what,
       `${row.name} is ${row.state} for ${simulation.now - end.at} ms, and there is a ${what} for it`,
     );
-  };
-
-  const isForgotten = (row: SubagentRow): boolean => {
-    if (isGivenUpByParent(row, rows.all())) return true;
-    if (hasForgottenReport(state, row)) return true;
-    const life = unsettled.get(row.id);
-    const isRead = agent.prompts.some(({ reports }) =>
-      reports.some(({ runId }) => runId === row.id),
-    );
-    if (row.delivery === "delivered" && !isRead && life && givesUpUnread(state, life)) return true;
-    const order = [...agent.orders.values()].find(
-      ({ toolCallId }) => toolCallId === row.toolCallId,
-    );
-    return row.isSync && row.delivery === "pending" && forgetsAwaited(state, order);
   };
 
   /** Core tells an agent of a call that a stop or a crash has interrupted, and the agent can ask again. */
@@ -302,7 +280,7 @@ export function subagentChecks(
     const untold = rows
       .all()
       .filter(({ parent }) => parent === requestId)
-      .find((row) => !isTold(row, last) && !isForgotten(row));
+      .find((row) => !isTold(row, last) && !hasForgottenReport(state, row));
     if (!untold) return;
     violation(
       "report-reaches-its-parent",
