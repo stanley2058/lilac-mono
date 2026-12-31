@@ -2,7 +2,6 @@ import type { NativeThread, TurnSlot } from "@stanley2058/lilac-client-protocol"
 import type { ClientSession } from "../../models/native-client";
 import { findDifference } from "../../models/native-history";
 import type { Checkpoint, ClientThread } from "../../native-production";
-import type { Deletions } from "./deletions";
 import { kindOf, type Scene } from "./scene";
 
 export type ReadyTurn = Extract<TurnSlot, { kind: "ready" }>;
@@ -81,21 +80,15 @@ export class ViewChecks {
 }
 
 /** When nothing changes any more, the list of a client has every conversation as the database has it. */
-export function compareList(
-  scene: Scene,
-  session: ClientSession,
-  deletions: Deletions,
-): string | undefined {
+export function compareList(scene: Scene, session: ClientSession): string | undefined {
   const { history } = scene;
   const { user } = session;
   const isHidden = (id: string) => scene.sharing?.canRead(user, id) === false;
   const threads = session.list?.threads ?? [];
   for (const thread of threads) {
     const stored = history.threads.get(thread.id);
-    if (stored?.deleted && deletions.isExcused(session, thread.id)) continue;
     if (!stored || stored.deleted) return `still lists the deleted ${scene.nameOf(thread.id)}`;
-    if (isHidden(thread.id) && !scene.sharing!.isExcused(session, thread.id))
-      return `still lists ${scene.nameOf(thread.id)}, which is not shared`;
+    if (isHidden(thread.id)) return `still lists ${scene.nameOf(thread.id)}, which is not shared`;
     const difference = compareThread(thread, stored, history.hasEndlessTurn(thread.id));
     if (difference) return `shows ${difference} for ${scene.nameOf(thread.id)}`;
   }
@@ -124,19 +117,13 @@ function compareThread(
 }
 
 /** A conversation that is gone, or no longer shared, stays in the memory of no page. */
-export function findDeletedView(
-  scene: Scene,
-  session: ClientSession,
-  deletions: Deletions,
-): string | undefined {
+export function findDeletedView(scene: Scene, session: ClientSession): string | undefined {
   for (const [threadId, view] of session.threads()) {
     const thread = scene.history.threads.get(threadId);
     if (!view.checkpoint || !thread) continue;
-    if (thread.deleted && !deletions.isExcused(session, threadId))
-      return `still has the deleted ${scene.nameOf(threadId)}`;
+    if (thread.deleted) return `still has the deleted ${scene.nameOf(threadId)}`;
     const isHidden = !thread.deleted && scene.sharing?.canRead(session.user, threadId) === false;
-    if (isHidden && !scene.sharing!.isExcused(session, threadId))
-      return `still has ${scene.nameOf(threadId)}, which is not shared`;
+    if (isHidden) return `still has ${scene.nameOf(threadId)}, which is not shared`;
   }
   return undefined;
 }

@@ -2,7 +2,6 @@ import { Database } from "bun:sqlite";
 import type { ClientSession } from "../../models/native-client";
 import { isUnfinished, type StoredInput } from "../../models/native-history";
 import { OWNER } from "../../native-production";
-import { KNOWN_FAULTS } from "./known-faults";
 import type { Scene } from "./scene";
 
 export type Role = "read" | "edit";
@@ -23,11 +22,6 @@ export class Sharing {
   readonly #open = new Set<string>();
   readonly #writable = new Set<string>();
   readonly #lostWrite = new Set<string>();
-  /** By conversation that was shut: the client that Core has to tell, with the number of its connection. */
-  readonly #told = new Map<
-    string,
-    { readonly session?: ClientSession; readonly connection: number }
-  >();
 
   constructor(
     private readonly scene: Scene,
@@ -83,29 +77,11 @@ export class Sharing {
       else if (this.#writable.has(id)) this.#lostWrite.add(id);
       if (this.canRead(this.guest, id)) {
         this.#shown.add(id);
-        this.#told.delete(id);
       } else {
         this.#hidden.add(`${id} ${historyGeneration} ${revision}`);
-        if (this.#shown.has(id) && !this.#told.has(id)) {
-          this.#told.set(id, this.#listener());
-        }
       }
     }
     for (const input of history.inputs) this.#checkInput(input);
-  }
-
-  #listener(): { readonly session?: ClientSession; readonly connection: number } {
-    const session = this.scene.live.find(
-      ({ user, client }) => user === this.guest && client?.connectionState === "online",
-    );
-    return { session, connection: session?.connections ?? 0 };
-  }
-
-  /** Whether this client still has a conversation that was shut because Core did not tell it. */
-  isExcused(session: ClientSession, threadId: string): boolean {
-    if (!KNOWN_FAULTS.has("deletion-is-not-announced")) return false;
-    const told = this.#told.get(threadId);
-    return told?.session !== session || told.connection !== session.connections;
   }
 
   /** Whether the author of a message lost the right to write after a client had sent it. */

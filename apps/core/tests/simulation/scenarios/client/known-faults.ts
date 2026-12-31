@@ -7,13 +7,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // with the two newest starts of the output only. When neither has output yet, it takes the old one, and no
   // later start removes it from the answer.
   "old-output-stays-in-the-answer",
-  // Core announces a deletion only to the clients that are connected, and only for conversations that are in
-  // the list. A page keeps the others that it opened before in its memory and in the browser. The same happens when
-  // the owner stops sharing a conversation.
-  "deletion-is-not-announced",
-  // A client takes a deleted conversation out of the browser before it tells the page. What the user writes in
-  // between is stored for a conversation that is gone, and nothing deletes it.
-  "draft-outlives-its-conversation",
   // A page tells the others when its user begins to sign out, and again at the end. When it closes in between, the
   // others show "Signing out" for good, and their user cannot sign in before a reload.
   "closed-page-leaves-a-sign-out-open",

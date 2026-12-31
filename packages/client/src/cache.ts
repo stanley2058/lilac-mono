@@ -33,6 +33,8 @@ export interface NativeCache {
   commit(scope: CacheScope, threadId: string, patch: CachePatch): Promise<CacheCommitOutcome>;
   remove(scope: CacheScope, threadId: string): Promise<void>;
   purge(scope: CacheScope): Promise<void>;
+  /** The conversations that it has. */
+  threads(scope: CacheScope): Promise<readonly string[]>;
 }
 
 /** Keys principal-scoped data that survives projection changes, such as drafts and catalogs. */
@@ -109,6 +111,10 @@ export class MemoryNativeCache implements NativeCache {
   async purge(scope: CacheScope): Promise<void> {
     this.scopes.delete(cacheProjectionKey(scope));
   }
+
+  async threads(scope: CacheScope): Promise<readonly string[]> {
+    return [...(this.scopes.get(cacheProjectionKey(scope))?.keys() ?? [])];
+  }
 }
 
 export class NoNativeCache implements NativeCache {
@@ -118,6 +124,9 @@ export class NoNativeCache implements NativeCache {
   async commit(): Promise<void> {}
   async remove(): Promise<void> {}
   async purge(): Promise<void> {}
+  async threads(): Promise<readonly string[]> {
+    return [];
+  }
 }
 
 export function mergeCachePatches(previous: CachePatch | undefined, next: CachePatch): CachePatch {

@@ -6,7 +6,6 @@ import type { AnswerSource } from "../../models/native-ledger";
 import { compareList, findDeletedView, unread } from "./checks";
 import type { MessageFate } from "./fate";
 import type { FailedFile, FileChecks } from "./files";
-import type { Deletions } from "./deletions";
 import type { PageChecks } from "./pages";
 import { viewOf, type Scene } from "./scene";
 import type { Workload } from "./workload";
@@ -43,7 +42,6 @@ export class Closing {
       readonly isAnswer?: (answer: string, text: string) => boolean;
       readonly fate: MessageFate;
       readonly pages: PageChecks;
-      readonly deletions: Deletions;
       readonly address: (client: string, threadId: string) => void;
     },
   ) {}
@@ -212,7 +210,7 @@ export class Closing {
     for (const { threadId, turn } of scene.history.openTurns)
       waiting.push(`turn ${turn.position} of ${scene.nameOf(threadId)} is ${turn.state}`);
     const everyone = this.#stage === "live" || this.#stage === "read" ? [] : [input.cold];
-    if (this.#stage === "reloaded") waiting.push(...input.pages.leftOver(input.deletions));
+    if (this.#stage === "reloaded") waiting.push(...input.pages.leftOver());
     for (const { name } of [...input.people, ...everyone]) {
       const session = scene.live.find((candidate) => candidate.name === name);
       waiting.push(...(session ? this.#behind(session) : [`${name} is not open`]));
@@ -238,10 +236,7 @@ export class Closing {
   }
 
   #wrongFor(session: ClientSession): string[] {
-    const { deletions } = this.input;
-    const wrong =
-      compareList(this.scene, session, deletions) ??
-      findDeletedView(this.scene, session, deletions);
+    const wrong = compareList(this.scene, session) ?? findDeletedView(this.scene, session);
     if (this.#stage !== "live" && wrong) return [`${session.name} ${wrong}`];
     return [];
   }

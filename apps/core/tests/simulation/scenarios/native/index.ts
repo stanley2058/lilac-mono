@@ -23,7 +23,6 @@ import {
 import { loadCoreProduction, loadWorkflowProduction, type Production } from "../../production";
 import { ViewChecks } from "../client/checks";
 import { Closing } from "../client/closing";
-import { Deletions } from "../client/deletions";
 import { MessageFate } from "../client/fate";
 import { PageChecks } from "../client/pages";
 import { Returning } from "../client/returning";
@@ -198,7 +197,6 @@ export const native: Scenario = {
     });
     const fate = new MessageFate(simulation, history, scene.record, answers, undefined);
     const views = new ViewChecks(scene);
-    const deletions = new Deletions(scene);
     const returning = new Returning(
       scene,
       () => web.isServing && process.generation!.pausedUntil <= simulation.now,
@@ -212,7 +210,6 @@ export const native: Scenario = {
       isAnswer: (answer, text) => answer.includes(text),
       fate,
       pages,
-      deletions,
       address: (name, threadId) => people.address(name, threadId),
     });
     const checks = nativeChecks(state, answers, {
@@ -237,7 +234,6 @@ export const native: Scenario = {
         state.observe();
         if (isChanged) {
           fate.check();
-          deletions.observe();
         }
         checks.check();
         views.check();

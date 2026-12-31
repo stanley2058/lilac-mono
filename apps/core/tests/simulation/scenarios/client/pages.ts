@@ -1,6 +1,5 @@
 import type { BrowserProfile } from "../../models/browser-storage";
 import type { UploadReference } from "../../web-production";
-import type { Deletions } from "./deletions";
 import type { Scene } from "./scene";
 
 const DATABASE = "lilac-native-v1";
@@ -22,7 +21,6 @@ type SendRow = {
 type StoredRow = {
   readonly key: string;
   readonly send?: SendRow["send"];
-  readonly updatedAt?: number;
 };
 
 function threadOf(draftKey: string): string {
@@ -44,9 +42,6 @@ export class PageChecks {
     /** The browser stores everything that a page asks for. */
     private readonly isReliable: boolean,
   ) {}
-
-  /** Since when the browser has the text of a field. */
-  readonly #storedAt = new Map<string, { readonly text: string; readonly at: number }>();
 
   /** The conversations whose field has a text that the next page finds. */
   readonly drafts = new Map<string, DraftRow>();
@@ -73,8 +68,6 @@ export class PageChecks {
       const name = isSend ? row.send.text : row.text;
       if (!isSend) {
         this.drafts.set(threadId, row);
-        if (this.#storedAt.get(threadId)?.text !== name)
-          this.#storedAt.set(threadId, { text: name, at: simulation.wallNow });
       }
       if (stored.has(name) && this.isReliable && !isShared(threadId))
         simulation.violation({
@@ -148,7 +141,7 @@ export class PageChecks {
   }
 
   /** What the browser still has at the end, although no page needs it. */
-  leftOver(deletions: Deletions): string[] {
+  leftOver(): string[] {
     if (!this.isReliable) return [];
     const { history, record } = this.scene;
     const deleted = [...history.threads.values()].filter((thread) => thread.deleted);
@@ -156,13 +149,10 @@ export class PageChecks {
     for (const store of ["threads", "slots", "drafts"]) {
       const rows = this.profile.rows(DATABASE, store) as readonly StoredRow[] | undefined;
       if (!rows) return ["the browser still writes"];
-      for (const { key, send, updatedAt } of rows) {
+      for (const { key, send } of rows) {
         if (store === "drafts" && send) found.push(`${send.text} is still in the browser`);
         const gone = deleted.find(({ id }) => key.includes(id));
-        if (!gone || deletions.areCopiesExcused(gone.id)) continue;
-        const storedAt = Math.max(updatedAt ?? 0, this.#storedAt.get(gone.id)?.at ?? 0);
-        if (store === "drafts" && deletions.isDraftExcused(gone.id, storedAt)) continue;
-        found.push(`the browser still has ${this.scene.nameOf(gone.id)} in ${store}`);
+        if (gone) found.push(`the browser still has ${this.scene.nameOf(gone.id)} in ${store}`);
       }
     }
     for (const [name, threadId] of record.left)

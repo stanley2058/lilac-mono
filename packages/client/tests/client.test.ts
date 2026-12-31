@@ -9,6 +9,7 @@ import {
   type Hydration,
   type NativeInput,
   type NativeRpcInputs,
+  type NativeThread,
   type ReplayReply,
   type ThreadEvent,
   type TurnPage,
@@ -53,6 +54,15 @@ const bootstrap: BootstrapReply = {
     ],
   },
 };
+const listedThread: NativeThread = {
+  id: "listed",
+  title: "Kept",
+  starterId: "owner",
+  archived: false,
+  updatedAt: 0,
+  revision: 0,
+  capabilities: { read: true, edit: true, share: true },
+};
 const disposers: Array<() => void | Promise<void>> = [];
 
 function shortenRetryDelays(): number[] {
@@ -94,6 +104,7 @@ function harness(
     hydrate?: (input: NativeRpcInputs["streams"]["hydrate"]) => Promise<Hydration>;
     turnPage?: (input: NativeRpcInputs["streams"]["turnPage"]) => Promise<TurnPage>;
     sync?: () => Promise<ReplayReply>;
+    getThread?: (threadId: string) => Promise<NativeThread>;
     networkUnavailable?: () => boolean;
   } = {},
 ) {
@@ -169,8 +180,13 @@ function harness(
     if (!options.sync) throw new ORPCError("NOT_FOUND");
     return options.sync();
   });
+  const getThread = implement(nativeContract.threads.get).handler(({ input }) => {
+    if (!options.getThread) throw new ORPCError("NOT_READY");
+    return options.getThread(input.threadId);
+  });
   const handler = new RPCHandler({
     connection: { reauthenticate },
+    threads: { get: getThread },
     streams: { watch, hydrate, turnPage, sync },
     bootstrap: { watch: catalog },
     inputs: { submit },
@@ -1168,19 +1184,62 @@ test("a stream that Core refuses keeps the thread and the connection", async () 
   expect(events.filter((event) => event.kind === "removed")).toEqual([]);
 });
 
-test("a stream of a thread that is gone still removes the thread", async () => {
+test("a stream of a thread that is gone removes the thread, from the page first", async () => {
   const removed = Promise.withResolvers<string>();
+  const steps: string[] = [];
   const { client, cache } = harness({
     threadWatch: async function* () {
       throw new ORPCError("NOT_FOUND");
     },
   });
   client.subscribe((event) => {
-    if (event.kind === "removed") removed.resolve(event.threadId);
+    if (event.kind === "removed") steps.push("page");
+  });
+  const remove = cache.remove.bind(cache);
+  spyOn(cache, "remove").mockImplementation(async (from, threadId) => {
+    await remove(from, threadId);
+    steps.push("cache");
+    removed.resolve(threadId);
   });
   await client.start("thread");
   expect(await removed.promise).toBe("thread");
+  expect(steps).toEqual(["page", "cache"]);
   expect(await cache.read(scope, "thread")).toBeUndefined();
+});
+
+test("each connection drops the kept threads that ended while the client was away", async () => {
+  const checked: string[] = [];
+  const done = Promise.withResolvers<void>();
+  const refusals: Record<string, () => ORPCError<string, unknown>> = {
+    deleted: () => new ORPCError("NOT_FOUND", { data: { message: "Deleted" } }),
+    unshared: () => new ORPCError("FORBIDDEN", { data: { message: "Not shared" } }),
+    unreachable: () => new ORPCError("NOT_READY", { data: { message: "Unavailable" } }),
+    proxied: () => new ORPCError("NOT_FOUND"),
+  };
+  const { client, cache, events } = harness({
+    getThread: async (threadId) => {
+      checked.push(threadId);
+      const refuse = refusals[threadId];
+      if (refuse) throw refuse();
+      done.resolve();
+      return { ...listedThread, id: threadId };
+    },
+    bootstrap: async () => ({
+      ...bootstrap,
+      threads: { items: [{ ...listedThread, id: "listed" }] },
+    }),
+  });
+  const kept = ["thread", "listed", "deleted", "unshared", "unreachable", "proxied", "settled"];
+  for (const threadId of kept)
+    await cache.commit(scope, threadId, { checkpoint, replace: true, put: [], remove: [] });
+  await client.start("thread");
+  await done.promise;
+  expect(checked.toSorted()).toEqual(["deleted", "proxied", "settled", "unreachable", "unshared"]);
+  expect(events.filter((event) => event.kind === "removed")).toEqual([
+    { kind: "removed", threadId: "deleted" },
+    { kind: "removed", threadId: "unshared" },
+  ]);
+  expect(kept.filter((threadId) => !cache.has(scope, threadId))).toEqual(["deleted", "unshared"]);
 });
 
 test("a refused bootstrap is tried again", async () => {

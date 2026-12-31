@@ -802,6 +802,20 @@ export class WebNativeCache implements NativeCache {
       );
   }
 
+  async threads(scope: CacheScope): Promise<readonly string[]> {
+    const stored = await this.run(async (db) => {
+      const tx = db.transaction("threads", "readonly");
+      const rows = await idbRequest(
+        tx.objectStore("threads").index("scope").getAll(anyProjection(scope)),
+      );
+      return Array.isArray(rows)
+        ? rows.flatMap((row) => decodeThreadUsage(row)?.threadId ?? [])
+        : [];
+    });
+    const resident = await this.memory.threads(scope);
+    return [...new Set([...resident, ...("value" in stored ? stored.value : [])])];
+  }
+
   async purge(scope: CacheScope): Promise<void> {
     this.epoch++;
     this.draftsPurgedAt = ++this.draftDeletions;

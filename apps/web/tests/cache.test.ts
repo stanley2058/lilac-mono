@@ -134,6 +134,18 @@ describe("WebNativeCache", () => {
     });
   });
 
+  test("names the threads of its user, stored or not", async () => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    await first.commit(scope, "stored", patch());
+    await first.commit({ ...scope, principalId: "other" }, "of-another", patch());
+    first.close();
+    expect(await cache(factory).threads(scope)).toEqual(["stored"]);
+    const memory = cache(null);
+    await memory.commit(scope, "resident", patch());
+    expect(await memory.threads(scope)).toEqual(["resident"]);
+  });
+
   test("removing a thread drops its writes that have not started", async () => {
     const factory = new IDBFactory();
     const first = cache(factory);

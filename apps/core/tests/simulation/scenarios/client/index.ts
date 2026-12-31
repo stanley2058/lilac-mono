@@ -43,7 +43,6 @@ import type { UploadReference } from "../../web-production";
 import { ViewChecks } from "./checks";
 import { Closing } from "./closing";
 import { DAMAGES, damageCache } from "./damage";
-import { Deletions } from "./deletions";
 import { MessageFate } from "./fate";
 import { FileChecks } from "./files";
 import { PageChecks } from "./pages";
@@ -361,7 +360,6 @@ export const client: Scenario = {
     });
     const fate = new MessageFate(simulation, history, scene.record, ledger, sharing);
     const views = new ViewChecks(scene);
-    const deletions = new Deletions(scene);
     const returning = new Returning(
       scene,
       () => web.isServing && core.generation!.pausedUntil <= simulation.now,
@@ -374,7 +372,6 @@ export const client: Scenario = {
       ledger,
       fate,
       pages,
-      deletions,
       address: (name, threadId) => {
         locations.get(name)!.threadId = threadId;
       },
@@ -391,7 +388,6 @@ export const client: Scenario = {
         if (history.observe()) {
           sharing?.observe();
           fate.check();
-          deletions.observe();
           signOuts?.observe();
           scene.files?.check();
         }
