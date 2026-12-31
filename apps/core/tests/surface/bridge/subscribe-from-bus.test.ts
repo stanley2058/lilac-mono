@@ -1199,6 +1199,54 @@ describe("bridgeBusToAdapter", () => {
       expect(restarted.lastStart!.opts!.messages!.find("final:0")?.ref).toEqual(ref);
     });
 
+    it("stores a run that the store had refused, with its messages, and settles it", async () => {
+      const requestId = "discord:chan:refused_for_a_while";
+      const { answers, setDelivery } = createTestAnswers();
+      setDelivery(requestId, "accepted");
+      const refused = spyOn(answers, "beginUnstoredRun").mockImplementation(() =>
+        Result.err(new AnswerStoreFailed({ code: "SQLITE_FULL", message: "The disk is full" })),
+      );
+      const relay = await startRelay(requestId, { answers });
+      await relay.publishReply({});
+      const messages = relay.adapter.lastStart!.opts!.messages!;
+      const refOf = (messageId: string): MsgRef => ({
+        platform: "discord",
+        channelId: sessionId,
+        messageId,
+      });
+      messages.adopt("preview:0:0", refOf("m_1"));
+      expect(answers.get(requestId).unwrap()).toBeNull();
+
+      refused.mockRestore();
+      messages.adopt("preview:1:0", refOf("m_2"));
+      const stored = answers.get(requestId).unwrap();
+      expect(stored?.messages.map(({ messageId }) => messageId)).toEqual(["m_1", "m_2"]);
+
+      await relay.publishFinal("Done.");
+      expect(answers.get(requestId).unwrap()?.settledRun).toBe(1);
+      await relay.bridge.stop();
+    });
+
+    it("settles an answer when the store takes its run only after its end", async () => {
+      const requestId = "discord:chan:refused_until_the_end";
+      const { answers, setDelivery } = createTestAnswers();
+      setDelivery(requestId, "accepted");
+      const refused = spyOn(answers, "beginUnstoredRun").mockImplementation(() =>
+        Result.err(new AnswerStoreFailed({ code: "SQLITE_FULL", message: "The disk is full" })),
+      );
+      const relay = await startRelay(requestId, { answers });
+      await relay.publishReply({});
+      jest.useFakeTimers();
+      await relay.publishFinal("Done.");
+      expect(finishedAnswers(relay.adapter)).toEqual(["Done."]);
+
+      refused.mockRestore();
+      jest.advanceTimersByTime(60_000);
+      expect(answers.get(requestId).unwrap()).toMatchObject({ run: 1, settledRun: 1 });
+      jest.useRealTimers();
+      await relay.bridge.stop();
+    });
+
     it("comes back to an answer whose run the store had refused", async () => {
       const requestId = "discord:chan:refused_run";
       const { answers, setDelivery } = createTestAnswers();

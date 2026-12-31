@@ -54,6 +54,7 @@ function openRequestEnds(refuse: (write: string) => Result<never, Error> | undef
       ({ removeReconciled: (id: string) => attempt(`journal ${id}`) }) as unknown as ReturnType<
         Parameters<typeof createRequestEnds>[0]["journal"]
       >,
+    storeAnswerRun: () => refuse("answer") ?? Result.ok(undefined),
     releaseRunCheckpointBlobs: ({ requestDeliveryId }) => writes.push(`blobs ${requestDeliveryId}`),
     supervise: (repetition) => repetitions.push(repetition),
     logger: createLogger({ module: "request-ends-test" }),
@@ -116,6 +117,18 @@ describe("the end of a request", () => {
       expect([stores.ends.holds("run"), stores.ends.holds("steer")]).toEqual([false, false]);
     },
   );
+
+  it("waits until its answer is stored", async () => {
+    let refusals = 1;
+    const stores = openRequestEnds((write) =>
+      write === "answer" && refusals-- > 0 ? busy() : undefined,
+    );
+    expect(await stores.ends.end(RUN)).toBe(false);
+    expect(stores.writes).toEqual([]);
+    await stores.passTime();
+    await stores.finish();
+    expect(stores.writes).toContain("run cancelled");
+  });
 
   it("goes on after a request that has ended already, and after input that no longer counts", async () => {
     const stores = openRequestEnds((write) => {

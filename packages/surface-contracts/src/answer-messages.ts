@@ -107,6 +107,11 @@ export class AnswerMessages {
     return this.#removedIds.has(ref.messageId);
   }
 
+  /** Repeats all records, for a storage that did not take the ones before. */
+  saveAll(): void {
+    for (const message of this.list()) this.#storage?.save(message);
+  }
+
   recheckIn(delayMs: number): void {
     this.#recheckAt = Math.max(this.#recheckAt ?? 0, Date.now() + delayMs);
   }

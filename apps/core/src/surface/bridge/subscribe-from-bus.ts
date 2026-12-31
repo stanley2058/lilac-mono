@@ -1123,15 +1123,27 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     };
     // Only the first run takes its messages over. A late reply event of it must not edit a later answer.
     const isUnstored = input.run === undefined;
+    const beginUnnumberedRun = () =>
+      params.answers?.beginUnstoredRun({ requestId, platform, sessionId, now: relayStartedAt });
     /** The run that output without a number belongs to, or the one that repeats it once that has begun. */
     const findUnnumberedRun = () =>
-      answerValueOr(
-        params.answers?.beginUnstoredRun({ requestId, platform, sessionId, now: relayStartedAt }),
-        undefined,
-        logger,
-        requestId,
-      );
-    const run = input.run ?? findUnnumberedRun()?.run;
+      answerValueOr(beginUnnumberedRun(), undefined, logger, requestId);
+    let run = input.run;
+    let isRunRefused = false;
+    const storeRun = () => {
+      const begun = beginUnnumberedRun();
+      isRunRefused = begun?.match({ ok: () => false, err: () => true }) ?? false;
+      run = answerValueOr(begun, undefined, logger, requestId)?.run;
+    };
+    if (isUnstored) storeRun();
+    /** A store that has refused the run can take it later. It then gets all messages that the answer has. */
+    const openStore = (): RelayAnswerStore | undefined => {
+      if (isRunRefused) {
+        storeRun();
+        if (run !== undefined) messages.saveAll();
+      }
+      return run === undefined ? undefined : params.answers;
+    };
     const store = run === undefined ? undefined : params.answers;
     const read = store?.get(requestId);
     const isUnread = read?.match({ ok: () => false, err: () => true }) ?? false;
@@ -1162,7 +1174,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     };
     const linkedRefs = input.outputStart ? [] : resolveRecoveredOutputRefs();
     const messages = openAnswerMessages({
-      store,
+      openStore,
       stored,
       requestId,
       toRef: (messageId) => ({ ...sessionRef, messageId }) as MsgRef,
@@ -1745,7 +1757,15 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     /** Whether the surface takes no message at all, so that coming back to the answer is of no use. */
     let isRefused = false;
     /** Records that the surface shows the end of the answer, or comes back to it later. */
-    const settleAnswer = async () => {
+    const settleAnswer = async (attempt = 0): Promise<void> => {
+      const store = openStore();
+      if (isRunRefused) {
+        const settleLater = () => {
+          if (!activeRelays.has(requestId)) void settleAnswer(attempt + 1);
+        };
+        scheduleOnce(`settle ${requestId}`, continueDelayMs(attempt), settleLater);
+        return;
+      }
       if (!store) return;
       const now = Date.now();
       if (lateWritesUntil > now) messages.recheckIn(lateWritesUntil - now);
@@ -2423,7 +2443,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             replyTo: nextReplyTo?.messageId ?? null,
             afterCursor: lastCursor,
           };
-          answerValueOr(store?.recordMove(move), undefined, logger, requestId);
+          answerValueOr(openStore()?.recordMove(move), undefined, logger, requestId);
           await switchOutputLane(
             nextReplyTo,
             reanchorInput.mode === "interrupt" ? "reanchor_interrupt" : "reanchor",

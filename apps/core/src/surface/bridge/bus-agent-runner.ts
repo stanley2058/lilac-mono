@@ -10,6 +10,7 @@ import { planJobEventBoundary } from "@stanley2058/lilac-execution/jobs/job-even
 import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import type {
   AnswerRun,
+  NewAnswerRun,
   SqliteAnswerStore,
 } from "@stanley2058/lilac-request-delivery/answer-store";
 import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
@@ -1306,7 +1307,7 @@ export async function startBusAgentRunner(params: {
   resourceAccess?: Pick<ResourceAccess, "describe" | "open">;
   requestDelivery?: BusAgentRunnerRequestDelivery;
   /** Numbers the runs whose answers a relay posts. Without it, the relay tells them apart by time. */
-  answers?: Pick<SqliteAnswerStore, "beginRun" | "numberUnstoredRun">;
+  answers?: Pick<SqliteAnswerStore, "beginRun" | "numberUnstoredRun" | "beginUnstoredRun">;
   onRequestSettled?: (requestDeliveryId: string) => void;
   /** Without it, an input that missed its request stays accepted until a start that has it. */
   resubmitMissedInput?: DiscordRequestRouter["resubmitMissedInput"];
@@ -1517,9 +1518,11 @@ export async function startBusAgentRunner(params: {
 
   /** A run repeats what a store does not take or give for this long, and then leaves its request accepted. */
   const storageRetries = new RetryBudget(params.retryClock, STORAGE_RETRY_LIMIT_MS);
+  const unstoredAnswers = new Map<string, NewAnswerRun>();
   const requestEnds = createRequestEnds({
     requestDelivery: params.requestDelivery,
     journal: runCheckpointWriter.journal,
+    storeAnswerRun,
     releaseRunCheckpointBlobs,
     onRequestSettled: params.onRequestSettled,
     supervise: (repetition) => void ignoreDetachedFailure(superviseDetachedOperation(repetition)),
@@ -8693,8 +8696,18 @@ export async function startBusAgentRunner(params: {
             sessionId: entry.sessionId,
           }),
         );
+        unstoredAnswers.set(entry.requestId, input);
         return answerValueOr(params.answers?.numberUnstoredRun(input), undefined, logger);
       },
+    });
+  }
+
+  /** Once the request has ended, no start of Core would come back to an answer that is not stored. */
+  function storeAnswerRun(requestId: string): ResultType<void, Error> {
+    const unstored = unstoredAnswers.get(requestId);
+    if (!unstored || !params.answers) return Result.ok(undefined);
+    return params.answers.beginUnstoredRun(unstored).map(() => {
+      unstoredAnswers.delete(requestId);
     });
   }
 

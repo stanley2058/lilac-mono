@@ -44,6 +44,8 @@ export function isRefusedEnd(error: Error): boolean {
 export function createRequestEnds(context: {
   readonly requestDelivery: Pick<BusAgentRunnerRequestDelivery, "terminalize"> | undefined;
   readonly journal: () => Pick<AgentRunJournal, "removeReconciled"> | null;
+  /** Stores what the relay needs to come back to the answer. */
+  readonly storeAnswerRun: (requestId: string) => ResultType<void, Error>;
   readonly releaseRunCheckpointBlobs: (input: {
     readonly requestDeliveryId: string;
     readonly requestId: string;
@@ -111,6 +113,7 @@ export function createRequestEnds(context: {
   async function store(end: RequestEnd): Promise<ResultType<void, Error>> {
     const { requestDeliveryId, requestId, sessionId } = end;
     return Result.gen(async function* () {
+      yield* context.storeAnswerRun(requestId);
       for (const delivery of deliveriesOf(end)) {
         const id = delivery.requestDeliveryId;
         yield* orRefused(end, id, await endDelivery(end, id, delivery.outcome));

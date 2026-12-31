@@ -3598,10 +3598,34 @@ describe("restart after a finished answer", () => {
         beginRun: () =>
           Result.err(new AnswerStoreFailed({ code: "SQLITE_FULL", message: "The disk is full" })),
         numberUnstoredRun: (input) => answers.numberUnstoredRun(input),
+        beginUnstoredRun: (input) => answers.beginUnstoredRun(input),
       },
     });
 
     expect(resumed.outputRuns).toEqual([2]);
+  });
+
+  it("stores an answer before its request ends when the store could not take it at first", async () => {
+    const { answers } = createTestAnswers();
+    const requestId = "github:restarted:stored-late";
+    const refuse = () =>
+      Result.err(new AnswerStoreFailed({ code: "SQLITE_FULL", message: "The disk is full" }));
+    await resume({
+      requestId,
+      checkpoint: {
+        version: 1,
+        messages: [question],
+        publishedText: "",
+        retainedRequestDeliveries: [],
+      },
+      answers: {
+        beginRun: refuse,
+        numberUnstoredRun: refuse,
+        beginUnstoredRun: (input) => answers.beginUnstoredRun(input),
+      },
+    });
+
+    expect(answers.get(requestId).unwrap()).toMatchObject({ run: 1, settledRun: 0 });
   });
 
   it("leaves the output as it is when the checkpoint does not tell what was published", async () => {

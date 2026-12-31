@@ -40,14 +40,14 @@ export function answerValueOr<T>(
 
 /** The messages of an answer. They outlive Core only when a store has numbered the run. */
 export function openAnswerMessages(input: {
-  readonly store: RelayAnswerStore | undefined;
+  readonly openStore: () => RelayAnswerStore | undefined;
   readonly stored: StoredAnswer | null;
   readonly requestId: string;
   readonly toRef: (messageId: string) => MsgRef;
   readonly onRemoved: (ref: MsgRef) => void;
   readonly logger: Logger;
 }): AnswerMessages {
-  const { store, stored, requestId, toRef, logger } = input;
+  const { openStore, stored, requestId, toRef, logger } = input;
   const messages = (stored?.messages ?? []).map(({ messageId, ...message }) => ({
     ...message,
     ...(messageId === null ? {} : { ref: toRef(messageId) }),
@@ -56,14 +56,14 @@ export function openAnswerMessages(input: {
     save: ({ ref, ...message }) => {
       const messageId = ref?.messageId ?? null;
       answerValueOr(
-        store?.saveMessage(requestId, { ...message, messageId }),
+        openStore()?.saveMessage(requestId, { ...message, messageId }),
         undefined,
         logger,
         requestId,
       );
     },
     remove: ({ key, ref }) => {
-      answerValueOr(store?.removeMessage(key), undefined, logger, requestId);
+      answerValueOr(openStore()?.removeMessage(key), undefined, logger, requestId);
       if (ref) input.onRemoved(ref);
     },
   });
