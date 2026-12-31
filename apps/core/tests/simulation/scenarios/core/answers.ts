@@ -10,8 +10,10 @@ const CANCELLED = /(?:^|\n\n)Cancelled\.$/u;
 /** The relay ends an answer with this for each file that it could not get. */
 const MISSING_FILE = /(?:^|\n\n?)Could not attach `([^`]+)`\.$/u;
 
-/** The end of a request whose record is damaged so much that it names no user. */
-const NAMES_NOBODY = "record-damaged";
+/** The ID of a request for several messages. When its record is damaged, nothing names the channel. */
+const NAMES_NOBODY = /^(?:queued:)*req:/u;
+/** What Core says of a message that it could not take in. */
+const INTAKE_FAILED = "I could not process your message.";
 
 /** The text without what the relay says below it of files that are lost indeed. */
 export function withoutLostFiles(state: CoreState, requestId: string, text: string): string {
@@ -69,8 +71,7 @@ function hasTakenOver({ queue, names, recordedAt }: Request, late: Request, name
 
 /** A request that Core gives up on without a run still has to say so in the chat. */
 function untoldFailureOf(state: CoreState, { id, requestId, inputs, outcome }: Request) {
-  // Nothing names the user of a record that cannot be read.
-  if (outcome!.code === NAMES_NOBODY) return undefined;
+  if (outcome!.code === "record-damaged" && NAMES_NOBODY.test(requestId)) return undefined;
   // Intake does not know the run of what it publishes.
   const told = state
     .outputsOf(requestId)
@@ -78,6 +79,14 @@ function untoldFailureOf(state: CoreState, { id, requestId, inputs, outcome }: R
   const shown = state.chat.finishedFor(requestId);
   if (told.some(({ text }) => shown.includes(text))) return undefined;
   return `${inputs.join(" ")} failed (${outcome!.code}), and nobody was told`;
+}
+
+/** Core tells of a damaged message that joins a run only while that run shows its tools. */
+function isToldInRun(state: CoreState, { id, requestId }: Request): boolean {
+  return (
+    state.unreadable.has(id) &&
+    state.outputEvents(requestId).some(({ fields }) => fields.data?.includes(INTAKE_FAILED))
+  );
 }
 
 /** What a request that has ended still owes to its user. */
@@ -91,6 +100,7 @@ export function missingOf(state: CoreState, request: Request): string | undefine
       requests.filter((other) => other.requestId === id).map((other) => other.outcome?.kind);
     // The request that has taken what it asks for has failed, and tells of that itself.
     if (endsOf(requestId).includes("failed")) return undefined;
+    if (isToldInRun(state, request)) return undefined;
     const isOver = (name: string): boolean =>
       requests
         .filter((other) => other.inputs.includes(name) || hasTakenOver(other, request, name))

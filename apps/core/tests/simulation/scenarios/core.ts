@@ -1,3 +1,4 @@
+import path from "node:path";
 import { simulateSpawn } from "../engine/globals";
 import type { Domain } from "../engine/decisions";
 import type { Scenario, World } from "../engine/run-case";
@@ -17,6 +18,7 @@ import { createLogs, keepLogs } from "../models/logs";
 import { SimulatedRedis } from "../models/redis";
 import { redisOutages } from "../models/redis-client";
 import { RedisFaults, type RedisFaultOptions } from "../models/redis-faults";
+import { StoredDamage } from "../models/sqlite-damage";
 import { loadWorkflowSandbox } from "../models/workflow-sandbox";
 import { loadCoreProduction, loadWorkflowProduction } from "../production";
 import { answerChecks, doubledAnswers, isOwed, missingReplies, unrouted } from "./core/answers";
@@ -82,6 +84,7 @@ const SIMPLEST = {
   clock: "steady",
   server: "steady",
   conduct: "plain",
+  stored: "whole",
 };
 /** How long the work takes that is under way when Core ends. The second is longer than a stop may take. */
 const LAST_WORK: Domain = [0, 8_000];
@@ -158,6 +161,7 @@ export const core: Scenario = {
     sqlite: [0, 0, 0, 0.001],
     blob: [0, 0, 0, 0.1],
     cpu: [0, 0, 0, 0.05],
+    rows: [0.5],
     skew: [0, 0, 0.5],
     "redis-restart": [0.0005, 0.002],
     "redis-down": [0.5],
@@ -205,7 +209,8 @@ export const core: Scenario = {
     const equipped =
       chosen.extra === "tools" ? { ...chosen, editing: pick("patch", "edit", "anchors") } : chosen;
     const server = rarely("steady", pick("restarts", "loses", "full"));
-    return { ...equipped, server, conduct: conductFor(equipped, pick) };
+    const conduct = conductFor(equipped, pick);
+    return { ...equipped, server, conduct, stored: rarely("whole", "damaged") };
   },
   exhaustive: ["none", "agent"].map((plan) => ({ ...SIMPLEST, workflow: plan })),
   simpler: (parameters) =>
@@ -244,6 +249,14 @@ export const core: Scenario = {
     );
     const state = new CoreState(simulation, parameters, chat, model, redis, directory);
     state.blobs = blobs;
+    const damage = new StoredDamage(simulation, path.join(directory, "request-delivery.db"), [
+      {
+        table: "request_delivery_records",
+        id: "request_delivery_id",
+        columns: ["envelope_json", "input_handles_json"],
+      },
+    ]);
+    state.unreadable = damage.ids;
     const giveDataDirectoryBack = takeDataDirectory(modules, directory);
     const calendar = new Calendar(state, () => unfinished().length === 0);
     const heartbeat = HEARTBEAT_PLANS.find((name) => name === parameters.heartbeat);
@@ -367,8 +380,9 @@ export const core: Scenario = {
         if (moment === "ready") users.welcome();
         users.hurry(`${state.core!.id} ${moment}`);
       },
-      start: async (generation, onCreated) =>
-        startSimulatedCore({
+      start: async (generation, onCreated) => {
+        if (parameters.stored === "damaged") damage.strike(generation);
+        return startSimulatedCore({
           generation,
           simulation,
           production,
@@ -397,7 +411,8 @@ export const core: Scenario = {
             state.ended.push({ generation, topic, at: simulation.now });
           },
           onCreated,
-        }),
+        });
+      },
     });
     const { process } = life;
     process.startAfter(0);

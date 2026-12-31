@@ -113,6 +113,7 @@ export function requestChecks(state: CoreState): Check {
     if (
       outcome.kind === "failed" &&
       !state.isGivenUp(row) &&
+      !state.unreadable.has(row.id) &&
       // A request fails when the database or the blob storage refuses what it has to store. The next life of Core can be
       // the one that tells of it.
       state.core?.failedStatements.length === 0 &&

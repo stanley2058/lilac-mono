@@ -158,6 +158,8 @@ export class CoreState {
   readonly cancelledEarly = new Set<string>();
   /** The requests of whose output Redis has lost something, or the notice that it begins, and the life of Core then. */
   readonly lostOutputs = new Map<string, Generation | undefined>();
+  /** The deliveries whose stored request somebody has damaged while Core was down. */
+  unreadable: ReadonlySet<string> = new Set();
   /** The entries that Redis no longer delivers. */
   readonly interrupted = new Set<string>();
   /** The requests whose answers Core has moved below another message, or is about to. */

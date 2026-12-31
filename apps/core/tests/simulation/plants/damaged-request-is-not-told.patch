@@ -1,0 +1,18 @@
+scenario: core
+cases: 300
+A damaged request ends without a word, because Core does not look for the channel in its ID.
+`work-settles-in-one-life` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner/damaged-requests.ts b/apps/core/src/surface/bridge/bus-agent-runner/damaged-requests.ts
+index 19fc61623..c6a884c8c 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner/damaged-requests.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner/damaged-requests.ts
+@@ -31,7 +31,7 @@ function routeOfRequestId(requestId: string): Route | null {
+ export function messageOfDamagedRequest(request: DamagedRequestDelivery): CmdRequestMessage | null {
+   const { requestDeliveryId, requestId } = request;
+   const stored = readDamagedCoreRequest(request);
+-  const headers = stored?.headers ?? routeOfRequestId(requestId);
++  const headers = stored?.headers;
+   if (!headers) return null;
+   return {
+     id: requestDeliveryId,

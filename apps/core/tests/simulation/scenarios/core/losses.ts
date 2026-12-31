@@ -29,8 +29,9 @@ export function isUnread(state: CoreState, requestId: string): boolean {
   return state.lostOutputs.has(requestId);
 }
 
-/** Whether the databases, Redis or the blob storage have refused something. An agent can then end as failed. */
-export function hasLostItsStorage({ simulation, redis, blobs }: CoreState): boolean {
+/** Whether the storage has refused something, or a stored request is damaged. An agent can then end as failed. */
+export function hasLostItsStorage({ simulation, redis, blobs, unreadable }: CoreState): boolean {
+  if (unreadable.size > 0) return true;
   return simulation.databaseErrors.size > 0 || redis.refusals > 0 || (blobs?.failures ?? 0) > 0;
 }
 
