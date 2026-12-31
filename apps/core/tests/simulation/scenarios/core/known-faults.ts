@@ -79,9 +79,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // When the last message of such a burst is a reply, the prompt has the messages that it replies to in the place of the
   // channel. The other messages of the burst are read by nobody.
   "reply-hides-its-batch",
-  // A message with a file joins a run, whose history then has the file itself in the place of the link to it. A later prompt
-  // does not recognize the message in that history, and has it once more. So does one with a file that began such a run.
-  "joined-file-is-repeated",
   // In an active channel a prompt has what the chat says at that time: also messages that have a request already or
   // have answered a workflow, and messages whose events the router still has to read and then makes another request of.
   "answered-message-is-routed-again",
@@ -151,9 +148,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The new text is put behind it. The last text of the run is shorter than both, so the relay takes it for the rest of
   // an answer that goes on after a restart, and leaves the doubled one in the chat.
   "retried-text-stays",
-  // A run stores its messages, and with them the summary of a compaction and the newest message that it kept. When that has
-  // a file, a later prompt does not recognize it as the one that the run began with, and has it twice.
-  "compacted-file-is-repeated",
   // Before each request to the model, Core counts how long the prompt is. It takes what the provider has said of the
   // request before, and adds what came after the answer to that, but not the answer itself. When that is long and a
   // message joins the run behind it, Core compacts too late, and the provider refuses the prompt.
@@ -599,23 +593,6 @@ export function isHeldBack({ chat, startedLate }: CoreState, { replyTo }: Messag
   if (!replyTo || !KNOWN_FAULTS.has("late-start-holds-replies")) return false;
   const answer = chat.answers.find(({ id }) => id === replyTo);
   return answer?.requestId !== undefined && startedLate.has(answer.requestId);
-}
-
-/** Whether the message had a file, and has joined a run or began one that others joined. */
-export function hasJoinedWithFile({ chat, requests }: CoreState, name: string): boolean {
-  if (!KNOWN_FAULTS.has("joined-file-is-repeated")) return false;
-  const message = chat.server.get(name.slice(name.indexOf("/") + 1));
-  return (
-    message !== undefined &&
-    message.payload.attachments.length > 0 &&
-    [...requests.values()].some(
-      ({ inputs, requestId }) =>
-        inputs.includes(name) &&
-        [...requests.values()].some(
-          (other) => other.requestId === requestId && other.queue !== "prompt",
-        ),
-    )
-  );
 }
 
 /**

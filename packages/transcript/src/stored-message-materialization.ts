@@ -6,6 +6,7 @@ import {
   userModelMessageSchema,
   type ModelMessage,
 } from "ai";
+import { commitMessage } from "@stanley2058/lilac-agent";
 import { isAudioOnlyContainer } from "./resource/media-probe";
 import {
   BlobIntegrityFailure,
@@ -1139,7 +1140,8 @@ export async function materializeStoredMessagesV1(input: {
       resourceTarget: input.resourceTarget,
     });
     if (materialized.isErr()) return Result.err(materialized.error);
-    output.push(materialized.value);
+    // The agent copies a message unless it is committed, and the identity projection does not know the copy.
+    output.push(commitMessage(materialized.value));
   }
   const remembered = input.identityProjection?.remember(output, messages);
   const rememberFailure = remembered?.match({

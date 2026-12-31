@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
+import { Result } from "better-result";
 import { buildCoreLineageManifestV2, type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { buildJobEventMessage } from "@stanley2058/lilac-execution/jobs/job-events";
+import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
 import { skipReplyTool } from "@stanley2058/lilac-surface-discord/skip-reply";
 import {
   acceptedRunnerDelivery,
@@ -88,6 +91,86 @@ it("uses a tool after a stored history that repeats a tool call", async () => {
   expect(prompts[0]?.split('"type":"tool-call"')).toHaveLength(2);
   const saved = store.getRequestTranscript({ requestId }).unwrap();
   expect(saved?.messages.map(({ role }) => role)).toEqual(["assistant", "tool", "assistant"]);
+});
+
+it("stores a file message that joins a run with the link to its file", async () => {
+  await using transcripts = await temporaryTranscriptStore();
+  const { store } = transcripts;
+  const sessionId = "joined-file";
+  const requestId = `github:${sessionId}:first`;
+  const resourceId = "r1_00000000000000000000000000000001";
+  const uri = `resource://${resourceId}` as const;
+  store
+    .registerOrGet({
+      candidateResourceId: resourceId,
+      origin: {
+        version: 1,
+        kind: "discord-attachment",
+        channelId: sessionId,
+        messageId: "joined",
+        ordinal: 0,
+      },
+      declaredMediaType: "image/png",
+      createdAt: 1,
+    })
+    .unwrap();
+  const image = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const joined: StoredMessageV1 = {
+    role: "user",
+    content: [
+      { type: "text", text: "look at this too" },
+      { type: "resource", uri, mediaType: "image/png" },
+    ],
+  };
+  const resourceAccess: Pick<ResourceAccess, "describe" | "open"> = {
+    describe: () => Result.ok({ uri, detectedMediaType: "image/png" }),
+    open: async () => {
+      const blob = {
+        version: 1 as const,
+        objectId: "b1_00000000000000000000000000000001" as const,
+        sha256: createHash("sha256").update(image).digest("hex"),
+        byteLength: image.byteLength,
+      };
+      return Result.ok({
+        descriptor: { uri, detectedMediaType: "image/png" },
+        classification: { kind: "image" as const, mediaType: "image/png" },
+        blob,
+        stream: new Blob([image]).stream(),
+        completion: Promise.resolve(Result.ok(blob)),
+      });
+    },
+  };
+  const started = Promise.withResolvers<void>();
+  const goOn = Promise.withResolvers<void>();
+  const prompts: string[] = [];
+  await using harness = await startScriptedRunner({
+    transcriptStore: store,
+    resourceAccess,
+    doStream: async ({ prompt }) => {
+      prompts.push(JSON.stringify(prompt));
+      started.resolve(undefined);
+      await goOn.promise;
+      return level1TextStep("the answer");
+    },
+  });
+  const lifecycle = await harness.observe(requestId);
+  await harness.publish({ requestId, sessionId, text: "look at this" });
+  await started.promise;
+  await harness.publish({
+    requestId,
+    sessionId,
+    queue: "steer",
+    text: "look at this too",
+    messages: [joined],
+  });
+  goOn.resolve(undefined);
+  await expect(lifecycle.terminal).resolves.toBe("resolved");
+  await harness.runner.waitForIdle();
+
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).toContain('"mediaType":"image/png"');
+  const saved = store.getRequestTranscript({ requestId }).unwrap();
+  expect(saved?.messages.filter(({ role }) => role === "user")).toEqual([joined]);
 });
 
 describe("a job wake that says nothing", () => {

@@ -1,7 +1,5 @@
 import type { ModelCall } from "../../models/language-model";
 import { REQUEST } from "../../models/model-prompt";
-import { hasJoinedWithFile } from "./known-faults";
-import { isKeptWithFile } from "./model-faults";
 import type { Check, CoreState } from "./state";
 
 const VERSIONED = new RegExp(String.raw`${REQUEST.source}(?: \(version \d+\))?`, "gu");
@@ -35,7 +33,6 @@ export function modelChecks(state: CoreState): Check {
     ] as const) {
       const repeated = seen.find((item, index) => seen.indexOf(item) !== index);
       if (repeated === undefined) continue;
-      if (hasJoinedWithFile(state, repeated) || isKeptWithFile(state, repeated)) continue;
       if (isInVersions(call, repeated)) continue;
       simulation.violation({
         invariant: "prompt-has-no-repetition",

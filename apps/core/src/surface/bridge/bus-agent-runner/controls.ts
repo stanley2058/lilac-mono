@@ -1,7 +1,7 @@
 import { type ModelMessage, type ToolSet, type UserContent } from "ai";
 import { Result } from "better-result";
 import { type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
-import { AiSdkPiAgent, type AgentInputQueueId } from "@stanley2058/lilac-agent";
+import { AiSdkPiAgent, commitMessage, type AgentInputQueueId } from "@stanley2058/lilac-agent";
 import {
   discordInputKeys,
   withoutDiscordInput,
@@ -55,7 +55,7 @@ export async function applyToRunningAgent(
   }
   // A finalizing run can still be cancelled, but input would start a model call it never reads.
   if (!cancel && !target.acceptsInput()) return "target-ended";
-  const merged = mergeToSingleUserMessage(providerMessages);
+  const merged = commitMessage(mergeToSingleUserMessage(providerMessages));
   if (!cancel) {
     activeRun?.rememberStoredMessages([merged], [mergeToSingleStoredUserMessage(storedMessages)]);
   }

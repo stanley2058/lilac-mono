@@ -15,3 +15,4 @@ export * from "./transient-model-retry";
 
 export { ToolCallScheduler } from "./tool-call-scheduling";
 export * from "./generated-message";
+export { commitMessage } from "./message-clone";

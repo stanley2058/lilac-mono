@@ -1,6 +1,6 @@
 import type { ModelCall } from "../../models/language-model";
 import type { Exchange } from "../../models/model-stream";
-import { isInFull, textTokens } from "../../models/model-summaries";
+import { textTokens } from "../../models/model-summaries";
 import { KNOWN_FAULTS } from "./known-faults";
 import type { CoreState } from "./state";
 
@@ -41,14 +41,6 @@ export function hasRetriedText(state: CoreState, requestId: string, text: string
   return ["", ...ends]
     .filter((end) => text.endsWith(end))
     .some((end) => isOfTheTries(squeeze(text.slice(0, text.length - end.length))));
-}
-
-/** Whether a compaction has kept the message with its file. */
-export function isKeptWithFile({ chat, model }: CoreState, name: string): boolean {
-  if (!KNOWN_FAULTS.has("compacted-file-is-repeated")) return false;
-  const message = chat.server.get(name.slice(name.indexOf("/") + 1));
-  if (!message || message.payload.attachments.length === 0) return false;
-  return model.calls.some(({ isCompacted, texts }) => isCompacted && isInFull(texts, name));
 }
 
 /** Whether a prompt is too long only by the answer that the same run has given just before. */
