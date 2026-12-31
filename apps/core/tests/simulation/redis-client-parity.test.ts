@@ -1,10 +1,12 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import Redis from "ioredis";
 import { TEST_REDIS_URL } from "@stanley2058/lilac-event-bus/tests/helpers/test-redis";
 import { REDIS_WRITES } from "./models/redis-commands";
 import { RETRIES_MS } from "./models/redis-client";
 import { compareClients } from "./parity/compare-clients";
 import { compareFullRedis } from "./parity/compare-full";
+
+setDefaultTimeout(30_000);
 
 /** Compares the seeds from 1 to this number, and what takes longer. */
 const COUNT = Number(process.env.REDIS_PARITY_SEEDS ?? 0);

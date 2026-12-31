@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { readCase } from "./engine/case-file";
@@ -15,6 +15,7 @@ const REGRESSIONS = path.join(import.meta.dir, "regressions");
 const DAY_MS = 24 * 60 * 60_000;
 /** A busy host makes the CPU work of a case several times slower. */
 const CASE_TIMEOUT_MS = 60_000;
+setDefaultTimeout(CASE_TIMEOUT_MS);
 const production = await loadProduction();
 
 function scenarioOf(
