@@ -11,7 +11,7 @@ const CANCELLED = /(?:^|\n\n)Cancelled\.$/u;
 const MISSING_FILE = /(?:^|\n\n?)Could not attach `([^`]+)`\.$/u;
 
 /** The text without what the relay says below it of files that are lost indeed. */
-function withoutLostFiles(state: CoreState, requestId: string, text: string): string {
+export function withoutLostFiles(state: CoreState, requestId: string, text: string): string {
   const [notice, file] = MISSING_FILE.exec(text) ?? [];
   if (notice === undefined || !state.hasLostFile(requestId, file!)) return text;
   return withoutLostFiles(state, requestId, text.slice(0, -notice.length));

@@ -329,6 +329,17 @@ export class CoreState {
     return output;
   }
 
+  /** The names of the files that the tools of the request have sent, each upload once. */
+  filesOf(requestId: string): readonly string[] {
+    const names = this.#sentFiles(requestId, "").map((data) => {
+      const { json } = JSON.parse(data) as {
+        json: { blob: { objectId: string }; filename: string };
+      };
+      return [json.blob.objectId, json.filename] as const;
+    });
+    return [...new Map(names).values()];
+  }
+
   /** Whether the blob storage does not have a file that the request has sent. */
   hasLostFile(requestId: string, file: string): boolean {
     return this.#sentFiles(requestId, file).some((data) => {
