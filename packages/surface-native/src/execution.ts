@@ -93,6 +93,8 @@ export function createNativeExecution(options: {
   const followUps = new Map<string, Promise<ResultType<void, Error>>>();
   const activeCompactions = new Map<string, readonly ModelMessage[]>();
   const cancelingThreads = new Map<string, number>();
+  /** Threads whose rewind or deletion runs now. */
+  const mutatingThreads = new Set<string>();
   const rewinds = new Map<
     string,
     Promise<ResultType<{ text: string; historyGeneration: number }, Error>>
@@ -1019,6 +1021,13 @@ export function createNativeExecution(options: {
     });
   }
 
+  function holdMutation(threadId: string): DisposableStack {
+    mutatingThreads.add(threadId);
+    const held = new DisposableStack();
+    held.defer(() => mutatingThreads.delete(threadId));
+    return held;
+  }
+
   async function rewind(
     actorId: string,
     request: {
@@ -1044,10 +1053,10 @@ export function createNativeExecution(options: {
       const pending = rewinds.get(key);
       if (pending) return await pending;
       const operation = finishRewind(request.threadId, rewound.historyGeneration, rewound.text);
+      using mutation = holdMutation(request.threadId);
+      mutation.defer(() => rewinds.delete(key));
       rewinds.set(key, operation);
-      const result = await operation;
-      rewinds.delete(key);
-      return result;
+      return await operation;
     });
   }
 
@@ -1057,6 +1066,7 @@ export function createNativeExecution(options: {
   ): Promise<ResultType<void, Error>> {
     return Result.gen(async function* () {
       const deleted = yield* store.deleteThread(actorId, request);
+      using _mutation = holdMutation(request.threadId);
       const runner = options.runner();
       if (!runner) return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
       yield* Result.await(runner.cancelNativeSession(nativeSessionId(request.threadId)));
@@ -1069,9 +1079,12 @@ export function createNativeExecution(options: {
     });
   }
 
+  /** Finishes the rewinds and deletions that failed halfway. Until then their threads refuse every message. */
   async function recoverMutations(): Promise<ResultType<void, Error>> {
     return Result.gen(async function* () {
-      const pending = yield* store.listPendingMutations();
+      const pending = (yield* store.listPendingMutations()).filter(
+        ({ id }) => !mutatingThreads.has(id),
+      );
       const runner = options.runner();
       if (!runner && pending.length)
         return Result.err(nativeFailure("conflict", "Native runner is unavailable"));

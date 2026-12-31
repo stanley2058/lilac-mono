@@ -270,6 +270,33 @@ describe("rewinding", () => {
     }
   });
 
+  test("the maintenance finishes a rewind that failed halfway", async () => {
+    const h = await harness();
+    try {
+      const target = await submit(h, "first");
+      if (!target.turnId) throw new Error("Full turn missing stable identity");
+      const { store, runtime } = h.fixture;
+      await turnSettled(store, h.thread.id, target.turnId);
+      const finish = store.finishMutation.bind(store);
+      store.finishMutation = () => Result.err(nativeFailure("sqlite", "disk I/O error"));
+      const rewound = await runtime.execution.rewind("owner", {
+        threadId: h.thread.id,
+        commandId: crypto.randomUUID(),
+        turnId: target.turnId,
+        historyGeneration: 0,
+        revision: store.getThreadRecord(h.thread.id).unwrap().revision,
+      });
+      store.finishMutation = finish;
+      expect(rewound.isErr()).toBe(true);
+      expect(store.getThreadRecord(h.thread.id).unwrap().mutationPending).toBe(true);
+
+      (await runtime.maintain()).unwrap();
+      expect(store.getThreadRecord(h.thread.id).unwrap().mutationPending).toBe(false);
+    } finally {
+      await h.close();
+    }
+  });
+
   test("a restart that finishes the rewind silences the same jobs", async () => {
     const h = await harness();
     try {
