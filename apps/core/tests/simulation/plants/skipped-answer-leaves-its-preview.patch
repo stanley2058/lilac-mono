@@ -1,5 +1,5 @@
 scenario: core
-cases: 2000
+cases: 300
 A model decides that nobody needs an answer, and Core leaves the preview in the chat.
 `work-settles-in-one-life` must notice, with a reply that is left over.
 

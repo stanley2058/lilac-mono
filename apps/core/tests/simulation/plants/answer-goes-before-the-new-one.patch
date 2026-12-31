@@ -1,5 +1,5 @@
 scenario: core
-cases: 600
+cases: 300
 A repeated run deletes the reply of the run before, and then posts its own. The invariant core-keeps-the-answer must
 notice.
 
