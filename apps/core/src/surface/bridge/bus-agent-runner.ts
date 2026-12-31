@@ -1524,7 +1524,7 @@ export async function startBusAgentRunner(params: {
 
   /** A run repeats what a store does not take or give for this long, and then leaves its request accepted. */
   const storageRetries = new RetryBudget(params.retryClock, STORAGE_RETRY_LIMIT_MS);
-  const unstoredAnswers = new Map<string, NewAnswerRun>();
+  const unstoredAnswers = new Map<string, NewAnswerRun & { readonly isNumbered: boolean }>();
   const requestEnds = createRequestEnds({
     requestDelivery: params.requestDelivery,
     journal: runCheckpointWriter.journal,
@@ -4362,6 +4362,7 @@ export async function startBusAgentRunner(params: {
     ): Promise<void> => {
       // A run can end before it has begun its answer.
       await announceReply();
+      await numberLastText(next.requestId, outputPublisher);
       terminalSurfaceWriteAttempted = true;
       if (
         nativeOutput &&
@@ -8741,10 +8742,34 @@ export async function startBusAgentRunner(params: {
             sessionId: entry.sessionId,
           }),
         );
-        unstoredAnswers.set(entry.requestId, input);
-        return answerValueOr(params.answers?.numberUnstoredRun(input), undefined, logger);
+        const numbered = answerValueOr(params.answers?.numberUnstoredRun(input), undefined, logger);
+        unstoredAnswers.set(entry.requestId, { ...input, isNumbered: numbered !== undefined });
+        return numbered;
       },
     });
+  }
+
+  /**
+   * Repeats what the store has refused when the run began. The relay takes a last text without a number for one that a
+   * later run repeats, once the answer has had two runs.
+   */
+  async function numberLastText(
+    requestId: string,
+    output: ReturnType<typeof createAgentOutputPublisher>,
+  ): Promise<void> {
+    const { answers } = params;
+    const unstored = unstoredAnswers.get(requestId);
+    const goesOn = unstored?.recovers || unstored?.resumes;
+    if (!answers || !unstored || !goesOn || cancelledByRequestId.has(requestId)) return;
+    const begun = await retryTemporary(
+      unstored.isNumbered ? RetryBudget.none() : storageRetries.fork(),
+      async () => answers.beginRun(unstored),
+      () => 0,
+    );
+    const answerRun = answerValueOr(begun, undefined, logger, requestId);
+    if (!answerRun) return;
+    output.beginRun(answerRun.run);
+    unstoredAnswers.delete(requestId);
   }
 
   /** Once the request has ended, no start of Core would come back to an answer that is not stored. */
@@ -8897,6 +8922,7 @@ export async function startBusAgentRunner(params: {
         await announceAnswerRun(entry, output, headers);
         await recordUnclaimedWorkflowEnd(entry, "failed", detail);
         await publishLifecycle({ bus, headers, state: "failed", detail });
+        await numberLastText(requestId, output);
         await output.publishResponseText({ finalText: `Error: ${INTAKE_FAILED_TEXT}`, adds: true });
       },
     );

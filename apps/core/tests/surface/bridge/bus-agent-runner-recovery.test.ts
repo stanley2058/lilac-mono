@@ -2821,6 +2821,7 @@ describe("restart after a finished answer", () => {
     workflowLiveParentBridge?: RunnerParams["workflowLiveParentBridge"];
     config?: RunnerParams["config"];
     answers?: RunnerParams["answers"];
+    retryClock?: RunnerParams["retryClock"];
   }) {
     const prompts: string[] = [];
     const outputRuns = new Set<number | undefined>();
@@ -2838,6 +2839,7 @@ describe("restart after a finished answer", () => {
         ? { workflowLiveParentBridge: input.workflowLiveParentBridge }
         : {}),
       answers: input.answers,
+      retryClock: input.retryClock,
       ...(input.config ? { config: input.config } : {}),
       issueHeartbeatCapability: () => "heartbeat-capability",
       agentRunJournal: testJournal({
@@ -3606,6 +3608,46 @@ describe("restart after a finished answer", () => {
     expect(resumed.outputRuns).toEqual([2]);
   });
 
+  function passingClock(): RunnerParams["retryClock"] {
+    let now = 0;
+    return {
+      now: () => now,
+      sleep: async (durationMs) => {
+        now += durationMs;
+      },
+    };
+  }
+
+  it("numbers the last text of a run when the store takes its number only after the start", async () => {
+    const { answers, beginRun } = createTestAnswers();
+    const requestId = "github:restarted:numbered-late";
+    beginRun({ requestId });
+    let refusals = 3;
+    const isRefused = () => refusals > 0 && refusals-- > 0;
+    const refusal = () =>
+      Result.err(new AnswerStoreFailed({ code: "SQLITE_IOERR_WRITE", message: "disk I/O error" }));
+    const resumed = await resume({
+      requestId,
+      checkpoint: {
+        version: 1,
+        messages: [question],
+        publishedText: "",
+        retainedRequestDeliveries: [],
+      },
+      retryClock: passingClock(),
+      answers: {
+        get: (id) => answers.get(id),
+        beginRun: (input) => (isRefused() ? refusal() : answers.beginRun(input)),
+        numberUnstoredRun: (input) => (isRefused() ? refusal() : answers.numberUnstoredRun(input)),
+        beginUnstoredRun: (input) => answers.beginUnstoredRun(input),
+      },
+    });
+
+    expect(resumed.finalTexts).toEqual(["second answer"]);
+    expect(resumed.outputRuns).toEqual([2]);
+    expect(answers.get(requestId).unwrap()).toMatchObject({ run: 2, firstRun: 1 });
+  });
+
   it("stores an answer before its request ends when the store could not take it at first", async () => {
     const { answers } = createTestAnswers();
     const requestId = "github:restarted:stored-late";
@@ -3619,6 +3661,7 @@ describe("restart after a finished answer", () => {
         publishedText: "",
         retainedRequestDeliveries: [],
       },
+      retryClock: passingClock(),
       answers: {
         get: refuse,
         beginRun: refuse,
