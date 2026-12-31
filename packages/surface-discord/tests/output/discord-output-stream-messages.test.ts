@@ -58,9 +58,10 @@ function answer(
     output,
     shown,
     recheckDelayMs: () => messages.recheckDelayMs(),
-    /** A later start of Core finds nothing in the store, and knows only that. */
-    restartWithoutRecords: () => {
+    /** A later start of Core finds nothing in the store, and knows only that. A transcript can name messages. */
+    restartWithoutRecords: (linked: readonly MsgRef[] = []) => {
       messages = new AnswerMessages();
+      messages.discardUnrecorded(linked);
       mayBePosted = true;
     },
     /** A later start of Core knows the records, and shows its output in this mode. */
@@ -751,6 +752,44 @@ describe.concurrent("the messages of a Discord answer", () => {
       else (await again.abort("cancel")).unwrap();
 
       expect(started.shown().join(" ").split(/\s+/u)).toEqual(words);
+    },
+  );
+
+  it.each([
+    { steer: "after", below: 0, end: "finishes" },
+    { steer: "after", below: 0, end: "is cancelled" },
+    { steer: "in the middle of", below: 0.5, end: "finishes" },
+    { steer: "in the middle of", below: 0.5, end: "is cancelled" },
+  ])(
+    "removes the rest of an inline answer when a steer comes $steer its text and the answer $end",
+    async ({ below, end }) => {
+      const words = Array.from({ length: 1_500 }, (_, index) => `word${index}`);
+      const wordsTo = (count: number) => text(words.slice(0, count).join(" "));
+      const started = answer("inline");
+      const first = started.output();
+      await show(first, wordsTo(1_500));
+      (await first.finish()).unwrap();
+      const refs = started.createdMessageIds.map(
+        (messageId) => ({ platform: "discord", channelId: "chan", messageId }) as const,
+      );
+      const unrecorded = refs.at(-1)!;
+      const wordsOfRest = started.shown().at(-1)!.split(/\s+/u).length;
+      const above = words.length - Math.floor(wordsOfRest * below);
+      expect(refs.length).toBeGreaterThan(2);
+
+      // The database had refused the records, and the transcript knows all but the last message.
+      started.restartWithoutRecords(refs.slice(0, -2));
+      const again = started.output(0, undefined, refs.at(-2));
+      await show(again, wordsTo(700), wordsTo(above));
+      (await again.abort("reanchor")).unwrap();
+      const last = started.output(1);
+      await show(last, text([...words.slice(above), "Below"].join(" ")));
+      if (end === "finishes") (await last.finish()).unwrap();
+      else (await last.abort("cancel")).unwrap();
+
+      expect(started.deletedMessageIds).toContain(unrecorded.messageId);
+      const shownWords = started.shown().join(" ").split(/\s+/u);
+      expect(shownWords.slice(0, words.length + 1)).toEqual([...words, "Below"]);
     },
   );
 

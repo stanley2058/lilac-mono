@@ -1548,15 +1548,17 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   /**
-   * An earlier start can have been ahead of the text when this output looked for the part. What an agent sends as a
-   * reply to its own answer is plain text unless it asks for an embed, and stays.
+   * An earlier start can have been ahead of the text when an output looked for the part, and a steer can have split
+   * that text since. What an agent sends as a reply to its own answer is plain text unless it asks for an embed, and
+   * stays.
    */
   private async findUnrecordedReply(): Promise<Message | null> {
     const { channelId } = this.deps.sessionRef;
     const recorded = new Set(this.messages.list().flatMap(({ ref }) => ref?.messageId ?? []));
     const isOfAnswer = (id: string) =>
       recorded.has(id) || this.messages.wasRemoved(asDiscordMsgRef(channelId, id));
-    const text = lettersOf(this.getRenderedText("terminal"));
+    const above = this.messages.textAbove(this.lane);
+    const text = lettersOf(above) + lettersOf(this.getRenderedText("terminal"));
     return await this.findEarlier(({ id, reference, embeds }) => {
       const parent = reference?.messageId;
       if (!parent || !isOfAnswer(parent) || isOfAnswer(id)) return false;
@@ -2588,6 +2590,9 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     }
 
     if (isReanchor) {
+      if (!this.isPreviewMode()) {
+        this.messages.leaveText(this.lane, this.getRenderedText("terminal"));
+      }
       if (this.textAcc.trim().length === 0) {
         this.textAcc = reanchorPlaceholder;
       }

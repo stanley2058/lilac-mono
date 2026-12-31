@@ -29,6 +29,7 @@ export class AnswerMessages {
   readonly #messages: Map<string, AnswerMessage>;
   readonly #storage: AnswerMessageStorage | undefined;
   readonly #removedIds = new Set<string>();
+  readonly #textByLane = new Map<number, string>();
   /** Set when a message may not show what it has to, or may still change. */
   #recheckAt: number | undefined;
 
@@ -105,6 +106,19 @@ export class AnswerMessages {
 
   wasRemoved(ref: MsgRef): boolean {
     return this.#removedIds.has(ref.messageId);
+  }
+
+  /** Keeps what an output has shown above the message that has moved the answer. */
+  leaveText(lane: number, text: string): void {
+    this.#textByLane.set(lane, text);
+  }
+
+  textAbove(lane: number): string {
+    return [...this.#textByLane]
+      .filter(([above]) => above < lane)
+      .toSorted(([a], [b]) => a - b)
+      .map(([, text]) => text)
+      .join("\n");
   }
 
   /** Repeats all records, for a storage that did not take the ones before. */
