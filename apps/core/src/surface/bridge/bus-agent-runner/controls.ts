@@ -72,6 +72,7 @@ export async function applyToRunningAgent(
 
   const cancelRun = () => {
     retainAppliedControl({ kind: "pending" });
+    if (activeRun) activeRun.acceptsInput = false;
     cancelledByRequestId.add(entry.requestId);
     settle(async () => {
       await liveParent?.cancelAll("parent request aborted");

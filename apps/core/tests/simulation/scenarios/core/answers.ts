@@ -5,7 +5,6 @@ import {
   endsEmpty,
   endsWithEarlierText,
   hasLateText,
-  isCancelledEarly,
   isDatedTooEarly,
   isOutdated,
   isUnread,
@@ -146,7 +145,6 @@ export function owesAnswer(state: CoreState, request: Request): boolean {
   if (inputs.length === 0 || !outcome || outcome.kind === "cancelled") return false;
   if (state.cancelled.has(requestId) || state.chat.harmed.has(requestId)) return false;
   if (isUnread(state, requestId) || isOutdated(state, requestId)) return false;
-  if (isCancelledEarly(state, requestId)) return false;
   if (isUnfinished(state, requestId)) return false;
   if (isLostWithCore(state, request) || ranAgain(state, request)) return false;
   if (isPostedByLost(state, requestId) || isDatedTooEarly(state, requestId)) return false;
@@ -163,12 +161,13 @@ export function missingReplies(state: CoreState): readonly string[] {
   });
 }
 
-/** A message for the bot is in a request, or its user is told that it is not. */
+/** A message for the bot is in a request, or its user is told that it is not, or a user has cancelled it before. */
 export function unrouted(state: CoreState): readonly string[] {
-  const { messages, routed, refused, consumed, chat } = state;
+  const { messages, routed, refused, consumed, chat, cancelledEarly } = state;
   return [...messages.values()]
     .filter(({ addressed }) => addressed)
     .filter(({ name }) => !refused.has(name) && !consumed.has(name))
+    .filter(({ name }) => !cancelledEarly.has(`discord:${name.replace("/", ":")}`))
     .filter(({ name, id }) => !routed.has(name) && chat.repliesTo(id).length === 0)
     .filter((message) => !isDropped(state, message) && !state.isUntold(message.id))
     .map(({ name }) => `${name} is in no request`);

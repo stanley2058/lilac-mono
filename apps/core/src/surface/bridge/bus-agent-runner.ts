@@ -268,7 +268,7 @@ import {
   parseSubagentMetaFromRaw,
   parseWorkflowRequestHintFromRaw,
   preserveAgentRunnerRaw,
-  requestRawReferencesMessage,
+  isRequestOfMessage,
   type AgentRunProfile,
   type AgentRunnerRaw,
   type ParsedSubagentMeta,
@@ -2358,8 +2358,7 @@ export async function startBusAgentRunner(params: {
                   if (
                     !matchedEntries.includes(queued) &&
                     !reservedQueueEntries.has(queued) &&
-                    (requestRawReferencesMessage(queued.raw, targetMessageId) ||
-                      parseDiscordInputRefFromRaw(queued.raw)?.messageId === targetMessageId)
+                    isRequestOfMessage(queued.raw, targetMessageId)
                   ) {
                     matchedEntries.push(queued);
                   }
@@ -2405,7 +2404,7 @@ export async function startBusAgentRunner(params: {
               const targetMessageIdForActive = requestControl.targetMessageId;
               const targetMatchesActive =
                 typeof targetMessageIdForActive === "string" &&
-                requestRawReferencesMessage(state.activeRun?.raw, targetMessageIdForActive);
+                isRequestOfMessage(state.activeRun?.raw, targetMessageIdForActive);
 
               if (
                 !state.running ||
@@ -3921,6 +3920,7 @@ export async function startBusAgentRunner(params: {
       flushOutput: outputPublisher.flush,
       setCurrentTurnContext: () => undefined,
       cancel: () => {
+        if (state.activeRun) state.activeRun.acceptsInput = false;
         cancelledByRequestId.add(headers.request_id);
         void params.jobs?.stopAwaitJobs(next.requestId, "user_stop");
         notifyContinuationWaiters();

@@ -2,7 +2,7 @@ import {
   parseRequestControlFromRaw,
   parseWorkflowRequestHintFromRaw,
   preserveAgentRunnerRaw,
-  requestRawReferencesMessage,
+  getChainMessageIdsFromRaw,
   type AgentRunnerRaw,
 } from "../surface/bridge/bus-agent-runner/raw";
 import type { createCoreRequestDelivery } from "@stanley2058/lilac-request-delivery";
@@ -181,10 +181,11 @@ function resolveRetainedDeliveriesForRecovery(input: {
 
     const control = parseRequestControlFromRaw(retainedOwner.raw);
     const targetsOwnerRequest = retainedOwner.requestId === input.ownerRequestId;
+    // An older Core also ended a run that only had the message in its conversation.
     const targetsOwnerMessage =
       control.cancel &&
       control.targetMessageId !== null &&
-      requestRawReferencesMessage(input.ownerRaw, control.targetMessageId);
+      getChainMessageIdsFromRaw(input.ownerRaw).includes(control.targetMessageId);
     if (!targetsOwnerRequest && !targetsOwnerMessage) return null;
   }
 

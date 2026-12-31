@@ -1499,6 +1499,30 @@ describe("durable request delivery", () => {
     await close(store, blobs);
   });
 
+  test("prepares no request for messages that were all withdrawn", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const prepare = (requestId: string, inputMessageKeys: readonly string[]) => {
+      const requestDeliveryId = crypto.randomUUID();
+      return store.prepare({
+        requestDeliveryId,
+        requestId,
+        envelope: envelope({ requestDeliveryId, requestId }),
+        inputHandles: [],
+        inputMessageKeys,
+        createdAt: 2,
+      });
+    };
+    store.withdrawInputMessage({ messageKey: "m1", withdrawnAt: 1 }).unwrap();
+
+    expect(prepare("single", ["m1"]).isErr()).toBe(true);
+    expect(store.hasUnfinishedRequest("single").unwrap()).toBe(false);
+    prepare("batch", ["m1", "m2"]).unwrap();
+    expect(store.hasUnfinishedRequest("batch").unwrap()).toBe(true);
+    expect(store.findInputMessage("m1").unwrap()).toEqual({ kind: "withdrawn" });
+    await close(store, blobs);
+  });
+
   test("publishes nothing when an ended request is sent again after maintenance", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();

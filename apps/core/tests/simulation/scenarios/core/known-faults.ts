@@ -35,12 +35,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A piece of an answer that a crashed Core sent can reach Redis after its successor has begun the answer again. The
   // relay adds it to the new text, and takes the shorter last text for the rest of the answer.
   "late-text-is-appended",
-  // A cancel acts on the run that Core works on when it comes. After a crash or a lost reply of Redis, the request or
-  // a message that had joined it can still wait for its next delivery, and then runs as if nobody had cancelled it.
-  "cancel-misses-what-waits",
-  // A cancel of a message ends the active run when the conversation before its prompt has that message, although the
-  // message has a request of its own. That one goes on, and the user of the other one gets no answer.
-  "cancel-hits-another-request",
   // A steer ends an answer with what is there and begins another message for the rest. When the model says nothing more,
   // the user gets a second message that says "<empty_string>", or none, and the first one never becomes a finished
   // answer. In a silent preview, nobody is notified of it.
@@ -50,13 +44,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // waits until its agent has been idle for ten minutes. A clock that jumps an hour ahead has the same effect, because
   // the engine then takes the runner for gone.
   "resumed-run-loses-its-result",
-  // A cancel from the menu of a message finds only requests. A message that the router still keeps, because it waits
-  // for more or is about to make the request, gets its request all the same, although the user was told otherwise. The
-  // relay can read the cancel after that request has begun. Then the run goes on, but its answer never gets to the chat.
-  "cancel-misses-waiting-message",
-  // The same cancel does not find a run by an answer to it, nor by a message that has joined it since it began. The run
-  // goes on, although the user was told otherwise. The Cancel button of the answer works.
-  "menu-cancel-misses-its-run",
   // Core ends after Discord has created a message and before Core hears of it. No later Core knows that message, so it
   // stays: unfinished, and with a Cancel button that does nothing. The next life of Core writes a new one.
   "message-of-ended-core-stays",
@@ -294,55 +281,6 @@ export function hasLateText(state: CoreState, requestId: string): boolean {
   });
 }
 
-/** Whether a cancel of another message, which was in the conversation of this request, has ended it. */
-export function isCancelledByMistake(state: CoreState, request: Request): boolean {
-  if (!KNOWN_FAULTS.has("cancel-hits-another-request")) return false;
-  return [...state.cancelled.keys(), ...state.cancelledEarly].some(
-    (requestId) => requestId !== request.requestId && requestId.includes(`:${request.channel}:`),
-  );
-}
-
-/** Whether a cancel of the request has found nothing to end, or only a part of it. */
-export function isHalfCancelled(state: CoreState, requestId: string): boolean {
-  const channel = [...state.requests.values()].find(
-    (other) => other.requestId === requestId,
-  )?.channel;
-  const hasHitAnother = [...state.requests.values()].some(
-    (other) =>
-      other.channel === channel &&
-      other.outcome?.kind === "cancelled" &&
-      state.cancelled.get(other.requestId)?.deliveryId === undefined &&
-      isCancelledByMistake(state, other),
-  );
-  if (hasHitAnother) return true;
-  if (!KNOWN_FAULTS.has("cancel-misses-what-waits")) return false;
-  const known = [...state.requests.values()].filter((request) => request.requestId === requestId);
-  const isDisturbed = known.some(({ recordedAt }) => state.simulation.disturbedUntil >= recordedAt);
-  return known.some(
-    ({ outcome }) =>
-      outcome?.kind === "cancelled" || (outcome?.code === "control-target-absent" && isDisturbed),
-  );
-}
-
-/** Whether a cancel came for the request before there was one. */
-export function isCancelledEarly({ cancelledEarly }: CoreState, requestId: string): boolean {
-  return KNOWN_FAULTS.has("cancel-misses-waiting-message") && cancelledEarly.has(requestId);
-}
-
-/** Whether Core has worked on another message of the request when the cancel came, and ended that one. */
-export function outlivesCancel({ requests }: CoreState, deliveryId: string): boolean {
-  if (!KNOWN_FAULTS.has("cancel-misses-what-waits")) return false;
-  const requestId = requests.get(deliveryId)?.requestId;
-  return [...requests.values()].some(
-    ({ id, inputs, outcome, ...other }) =>
-      other.requestId === requestId &&
-      id !== deliveryId &&
-      inputs.length > 0 &&
-      outcome?.kind === "completed" &&
-      !outcome.code,
-  );
-}
-
 /** Until when the runner could not take this cancel, because it waited for the files of messages that join a run. */
 export function heldBackUntil({ chat, requests }: CoreState, { core, at }: Cancel): number {
   if (!KNOWN_FAULTS.has("slow-file-holds-up-cancels")) return at;
@@ -356,23 +294,6 @@ export function heldBackUntil({ chat, requests }: CoreState, { core, at }: Cance
         beganAt <= until ? Math.max(until, endedAt) : until,
       at,
     );
-}
-
-/** Whether Core finds the run by this message. It knows only what the first prompt of the run has, and what waits. */
-export function canCancelAt(state: CoreState, name: string, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("menu-cancel-misses-its-run")) return true;
-  // A message that joins a run at work waits in its agent, where a cancel does not look.
-  const isAtWork = state.model.calls.some(
-    ({ deliveryId, generation }) =>
-      generation === state.core && state.requests.get(deliveryId)?.requestId === requestId,
-  );
-  const isInTheQueue = !isAtWork && state.readBy(name).length === 0;
-  return [...state.requests.values()].some(
-    (request) =>
-      request.requestId === requestId &&
-      request.names.has(name) &&
-      (request.queue === "prompt" || isInTheQueue),
-  );
 }
 
 /** Whether Discord has not taken the last text of a part of the answer, before the rest of it moved below a message. */

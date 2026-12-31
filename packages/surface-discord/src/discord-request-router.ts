@@ -60,6 +60,7 @@ import { prepareStoredMessagesForBus } from "@stanley2058/lilac-request-delivery
 import {
   formatDiscordJobWakeRequestId,
   formatDiscordMessageRequestId,
+  parseRequestId,
 } from "@stanley2058/lilac-surface-contracts/request-ids";
 import { recordRequestLatencyStage } from "@stanley2058/lilac-surface-contracts/request-latency-trace";
 
@@ -96,6 +97,7 @@ import {
 import {
   type PublishBusRequestInput,
   DiscordRequestDeliveryFailed,
+  type DiscordMessageKey,
   type DiscordRequestDeliveryPort,
   DiscordRequestPublishAndCleanupFailed,
   type DiscordRequestPublication,
@@ -366,9 +368,19 @@ export type DiscordMissedInput = {
 /** A deferred input needs another try on the next start. A settled one needs nothing more. */
 export type DiscordMissedInputOutcome = "settled" | "deferred";
 
+export type DiscordCancelTarget =
+  | { readonly kind: "request"; readonly requestId: string }
+  /** The message had no request yet. */
+  | { readonly kind: "withdrawn" }
+  | { readonly kind: "none" };
+
 export type DiscordRequestRouter = {
   /** A new request takes over the delivery of the input in the transaction that prepares it. */
   resubmitMissedInput(input: DiscordMissedInput): Promise<DiscordMissedInputOutcome>;
+  /** What a cancel at the message ends. A message without a request gets none from then on. */
+  cancelMessage(
+    message: DiscordMessageKey,
+  ): ResultType<DiscordCancelTarget, DiscordRequestDeliveryFailed>;
   readonly done: Promise<ResultType<void, EventDeliveryDoneError>>;
   stop(): Promise<void>;
   publishJobWake(input: DiscordJobWakeInput): Promise<ResultType<JobWakeDelivery, Error>>;
@@ -998,6 +1010,7 @@ export async function startDiscordRequestRouter(
   // The event of a batched message is acknowledged before its request exists, so only this list
   // tells that a second copy of the event was handled.
   const batchedMessageIds = new Set<string>();
+  const messagesInRouting = new Set<string>();
   const batchRetries = new RetryBudget(params.retryClock, BATCH_RETRY_LIMIT_MS);
   const stopGate = Promise.withResolvers<RouterGateDecision>();
   let stopping = false;
@@ -1373,6 +1386,12 @@ export async function startDiscordRequestRouter(
         batch: { maxWaitMs: 1000 },
       },
       async (msg, ctx) => {
+        if (msg.type === lilacEventTypes.EvtAdapterMessageUpdated) {
+          replaceWaitingMessage(msg.data);
+        }
+        if (msg.type === lilacEventTypes.EvtAdapterMessageDeleted) {
+          dropWaitingMessage(msg.data);
+        }
         if (msg.type !== lilacEventTypes.EvtAdapterMessageCreated) {
           return Result.ok(undefined);
         }
@@ -1412,9 +1431,10 @@ export async function startDiscordRequestRouter(
           }
         }
 
+        messagesInRouting.add(msg.data.messageId);
         const routed = await captureRouterRouting(
           async () => (await routeMessage(msg.data)) ?? Result.ok(undefined),
-        );
+        ).finally(() => messagesInRouting.delete(msg.data.messageId));
         if (routed.isErr()) {
           const isReported = await reportUnansweredMessage(
             routed.error,
@@ -1835,6 +1855,72 @@ export async function startDiscordRequestRouter(
     if (oldest) batchedMessageIds.delete(oldest);
   }
 
+  function waitingBatches(): DebounceBuffer[] {
+    return [...flushingBatches, ...buffers.values()];
+  }
+
+  /** A batch that is on its way to its request goes on with the new text only when it is composed again. */
+  function replaceWaitingMessage(event: EvtAdapterMessageCreatedData): void {
+    const batch = waitingBatchOf(event);
+    const message = batch?.messages.find(({ msgRef }) => msgRef.messageId === event.messageId);
+    if (!batch || !message) return;
+    message.text = event.text;
+    message.event = event;
+    message.ingressMessage = surfaceMessageFromIngress({
+      event,
+      raw: normalizeDiscordRaw(event.raw),
+      parentChannelId: batch.parentChannelId,
+      guildId: batch.guildId,
+    });
+  }
+
+  function dropWaitingMessage(message: DiscordMessageKey): boolean {
+    const batch = waitingBatchOf(message);
+    if (!batch) return false;
+    batch.messages = batch.messages.filter(({ msgRef }) => msgRef.messageId !== message.messageId);
+    if (batch.messages.length > 0) return true;
+    flushingBatches.delete(batch);
+    if (buffers.get(batch.sessionId) === batch) clearDebounceBuffer(batch.sessionId);
+    return true;
+  }
+
+  function waitingBatchOf({ channelId, messageId }: DiscordMessageKey): DebounceBuffer | undefined {
+    return waitingBatches().find(
+      ({ sessionId, messages }) =>
+        sessionId === channelId && messages.some(({ msgRef }) => msgRef.messageId === messageId),
+    );
+  }
+
+  function cancelMessage(
+    message: DiscordMessageKey,
+  ): ResultType<DiscordCancelTarget, DiscordRequestDeliveryFailed> {
+    const { channelId, messageId } = message;
+    const active = activeBySession.get(channelId);
+    if (active?.activeOutputMessageIds.has(messageId))
+      return Result.ok({ kind: "request", requestId: active.requestId });
+    return params.requestDelivery.findMessage(message).andThen((known) => {
+      if (known?.kind === "request") return unfinishedRequest(known.requestId);
+      return params.requestDelivery.withdrawMessage(message).map(() => {
+        const isWaiting = dropWaitingMessage(message) || messagesInRouting.has(messageId);
+        return { kind: isWaiting ? "withdrawn" : "none" } as const;
+      });
+    });
+  }
+
+  /** A run can have taken the request in, which has ended then. */
+  function unfinishedRequest(
+    requestId: string,
+  ): ResultType<DiscordCancelTarget, DiscordRequestDeliveryFailed> {
+    const parsed = parseRequestId(requestId);
+    const candidates = parsed?.kind === "queued" ? [requestId, parsed.requestId] : [requestId];
+    return Result.all(
+      candidates.map((candidate) => params.requestDelivery.hasUnfinishedRequest(candidate)),
+    ).map((found) => {
+      const open = candidates.find((_, index) => found[index]);
+      return open === undefined ? { kind: "none" } : { kind: "request", requestId: open };
+    });
+  }
+
   /** The messages that the prompt does not contain keep waiting. */
   async function publishInsteadOfWaiting(
     sessionId: string,
@@ -1843,9 +1929,7 @@ export async function startDiscordRequestRouter(
       waitingMessageIds: readonly string[],
     ) => Promise<ResultType<DiscordRequestPublication, BusRequestRouterRoutingError>>,
   ): Promise<ResultType<DiscordRequestPublication, BusRequestRouterRoutingError>> {
-    const waiting = [...flushingBatches, ...buffers.values()].filter(
-      (batch) => batch.sessionId === sessionId,
-    );
+    const waiting = waitingBatches().filter((batch) => batch.sessionId === sessionId);
     for (const batch of waiting) flushingBatches.delete(batch);
     clearDebounceBuffer(sessionId);
     const waitingMessageIds = waiting.flatMap(({ messages }) =>
@@ -2628,6 +2712,30 @@ export async function startDiscordRequestRouter(
       }),
     );
 
+    const active = activeBySession.get(sessionId);
+    if (active) return publishBatchBehindActiveRequest(active.requestId, b);
+
+    const requestId = randomRequestId();
+    const publishBatch = () => captureRouterRouting(() => publishBatchPrompt(requestId, b));
+    // The event of each message is acknowledged, so the bus does not deliver the batch again.
+    const published = await publishAndClaimSession(sessionId, requestId, () =>
+      retryTemporary(batchRetries.fork(), publishBatch, (error) =>
+        error.retryable && !superseded() ? 0 : null,
+      ),
+    );
+    if (superseded()) return;
+    await published.match({
+      ok: async ({ alreadyHandled, messageIds }) => {
+        b.messages = b.messages.filter(({ msgRef }) =>
+          alreadyHandled ? !hasRequest(msgRef) : !messageIds.includes(msgRef.messageId),
+        );
+        await publishBatchBehindActiveRequest(requestId, b);
+      },
+      err: (error) => giveUpWaiting(b.messages, error),
+    });
+  }
+
+  function publishBatchPrompt(requestId: string, b: DebounceBuffer) {
     const overrideCarrier = (() => {
       for (let i = b.messages.length - 1; i >= 0; i--) {
         const requestOverride = b.messages[i]?.requestModelOverride;
@@ -2651,60 +2759,35 @@ export async function startDiscordRequestRouter(
     })();
     const modelOverride =
       overrideCarrier?.model ?? b.messages[b.messages.length - 1]?.sessionModelOverride;
-    const active = activeBySession.get(sessionId);
-    if (active) return publishBatchBehindActiveRequest(active.requestId, b);
     const newestBufferedMessage = b.messages.toSorted(compareBufferedMessages).at(-1);
-
-    const requestId = randomRequestId();
-    const publishBatch = () =>
-      captureRouterRouting(() =>
-        publishActiveChannelPrompt({
-          cfg,
-          requestId,
-          sessionId,
-          sessionConfigId: b.sessionConfigId,
-          parentChannelId: b.parentChannelId,
-          // Context anchor, not a reply trigger.
-          triggerMsgRef: newestBufferedMessage?.msgRef,
-          ingressMessages: b.messages.flatMap((message) =>
-            message.ingressMessage ? [message.ingressMessage] : [],
-          ),
-          currentMessageIds: b.messages.map((message) => message.msgRef.messageId),
-          triggerType: undefined,
-          sessionMode: "active",
-          modelOverride,
-          botMentionNames: resolveBotMentionNames({
-            cfg,
-            botUserId:
-              overrideCarrier?.botUserId ??
-              b.messages[b.messages.length - 1]?.botUserId ??
-              self.userId,
-          }),
-          transformTriggerUserText: overrideCarrier
-            ? (text: string) =>
-                stripLeadingModelOverrideDirective({
-                  text,
-                  botNames: resolveBotMentionNames({ cfg, botUserId: overrideCarrier?.botUserId }),
-                })
-            : undefined,
-          transformUserTextForMessageId: overrideCarrier?.messageId,
-        }),
-      );
-    // The event of each message is acknowledged, so the bus does not deliver the batch again.
-    const published = await publishAndClaimSession(sessionId, requestId, () =>
-      retryTemporary(batchRetries.fork(), publishBatch, (error) =>
-        error.retryable && !superseded() ? 0 : null,
+    return publishActiveChannelPrompt({
+      cfg,
+      requestId,
+      sessionId: b.sessionId,
+      sessionConfigId: b.sessionConfigId,
+      parentChannelId: b.parentChannelId,
+      // Context anchor, not a reply trigger.
+      triggerMsgRef: newestBufferedMessage?.msgRef,
+      ingressMessages: b.messages.flatMap((message) =>
+        message.ingressMessage ? [message.ingressMessage] : [],
       ),
-    );
-    if (superseded()) return;
-    await published.match({
-      ok: async ({ alreadyHandled, messageIds }) => {
-        b.messages = b.messages.filter(({ msgRef }) =>
-          alreadyHandled ? !hasRequest(msgRef) : !messageIds.includes(msgRef.messageId),
-        );
-        await publishBatchBehindActiveRequest(requestId, b);
-      },
-      err: (error) => giveUpWaiting(b.messages, error),
+      currentMessageIds: b.messages.map((message) => message.msgRef.messageId),
+      triggerType: undefined,
+      sessionMode: "active",
+      modelOverride,
+      botMentionNames: resolveBotMentionNames({
+        cfg,
+        botUserId:
+          overrideCarrier?.botUserId ?? b.messages[b.messages.length - 1]?.botUserId ?? self.userId,
+      }),
+      transformTriggerUserText: overrideCarrier
+        ? (text: string) =>
+            stripLeadingModelOverrideDirective({
+              text,
+              botNames: resolveBotMentionNames({ cfg, botUserId: overrideCarrier?.botUserId }),
+            })
+        : undefined,
+      transformUserTextForMessageId: overrideCarrier?.messageId,
     });
   }
 
@@ -2731,6 +2814,7 @@ export async function startDiscordRequestRouter(
   ): Promise<void> {
     for (const message of b.messages.toSorted(compareBufferedMessages)) {
       if (!flushingBatches.has(b)) return;
+      if (!b.messages.includes(message)) continue;
       const botNames = resolveBotMentionNames({ cfg, botUserId: message.botUserId ?? self.userId });
       const published = await retryTemporary(
         batchRetries.fork(),
@@ -2754,7 +2838,7 @@ export async function startDiscordRequestRouter(
         ok: async () => undefined,
         err: (error) => giveUpWaiting([message], error),
       });
-      b.messages.splice(b.messages.indexOf(message), 1);
+      b.messages = b.messages.filter((other) => other !== message);
     }
   }
 
@@ -3127,6 +3211,7 @@ export async function startDiscordRequestRouter(
       },
       relayAdmission,
       resubmitMissedInput,
+      cancelMessage,
       stop: async () => {
         stopping = true;
         batchRetries.cancel();

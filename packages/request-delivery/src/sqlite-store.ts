@@ -65,6 +65,12 @@ type RequestOutputRow = {
   delete_after: number | null;
 };
 
+type RequestInputMessageRow = {
+  request_delivery_id: string | null;
+  request_id: string | null;
+  state: string | null;
+};
+
 export type RequestDeliveryCodecs<TEnvelope, TWork, TOutputMetadata> = {
   readonly envelope: RequestDeliveryValueCodec<TEnvelope>;
   readonly acceptedWork: RequestDeliveryValueCodec<TWork>;
@@ -445,13 +451,20 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
             return Result.ok({ status: "existing", record } as const);
           });
         }
+        const keys = input.inputMessageKeys ?? [];
+        const answered = keys.filter((key) => !this.#isWithdrawn(key));
+        if (keys.length > 0 && answered.length === 0) {
+          return Result.err(
+            new RequestDeliveryConflict({ message: "The messages of the request were withdrawn" }),
+          );
+        }
         this.#database.run(
           `INSERT INTO request_delivery_records (
       request_delivery_id, request_id, state, envelope_json, input_handles_json, created_at
     ) VALUES (?, ?, 'prepared', ?, ?, ?)`,
           [input.requestDeliveryId, input.requestId, envelopeJson, handlesJson, input.createdAt],
         );
-        for (const key of input.inputMessageKeys ?? []) {
+        for (const key of answered) {
           this.#insertInputMessage(key, input.requestDeliveryId, input.createdAt);
         }
         const created = {
@@ -518,18 +531,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       this.#database,
       "find-input-message",
       (): ResultType<RequestDeliveryInputMessage | null, RequestDeliveryStoreError> => {
-        const row = this.#database
-          .query<
-            { request_delivery_id: string | null; request_id: string | null; state: string | null },
-            [string]
-          >(
-            `SELECT message.request_delivery_id, record.request_id, record.state
-             FROM request_delivery_input_messages AS message
-             LEFT JOIN request_delivery_records AS record
-               ON record.request_delivery_id = message.request_delivery_id
-             WHERE message.message_key = ? ORDER BY message.rowid DESC LIMIT 1`,
-          )
-          .get(messageKey);
+        const row = this.#selectInputMessage(messageKey);
         if (!row) return Result.ok(null);
         if (row.request_delivery_id === null || row.request_id === null) {
           return Result.ok({ kind: "withdrawn" });
@@ -544,7 +546,40 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     );
   }
 
-  /** Records that the message gets no request, for as long as the receipts are kept. */
+  hasUnfinishedRequest(requestId: string): ResultType<boolean, RequestDeliveryStoreError> {
+    return transaction(
+      this.#database,
+      "has-unfinished-request",
+      (): ResultType<boolean, RequestDeliveryStoreError> =>
+        Result.ok(
+          this.#database
+            .query<{ found: number }, [string]>(
+              `SELECT 1 AS found FROM request_delivery_records
+               WHERE request_id = ? AND state IN ('prepared', 'accepted') LIMIT 1`,
+            )
+            .get(requestId) !== null,
+        ),
+    );
+  }
+
+  #selectInputMessage(messageKey: string): RequestInputMessageRow | null {
+    return this.#database
+      .query<RequestInputMessageRow, [string]>(
+        `SELECT message.request_delivery_id, record.request_id, record.state
+         FROM request_delivery_input_messages AS message
+         LEFT JOIN request_delivery_records AS record
+           ON record.request_delivery_id = message.request_delivery_id
+         WHERE message.message_key = ? ORDER BY message.rowid DESC LIMIT 1`,
+      )
+      .get(messageKey);
+  }
+
+  #isWithdrawn(messageKey: string): boolean {
+    const row = this.#selectInputMessage(messageKey);
+    return row !== null && row.request_delivery_id === null;
+  }
+
+  /** Until the receipts expire, `prepare` refuses a request that only answers withdrawn messages. */
   withdrawInputMessage(input: {
     readonly messageKey: string;
     readonly withdrawnAt: number;

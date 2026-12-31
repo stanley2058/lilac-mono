@@ -5,6 +5,7 @@ import {
   ActivityType,
   ApplicationCommandType,
   ApplicationCommandOptionType,
+  ComponentType,
   type AutocompleteInteraction,
   type ButtonInteraction,
   type CacheWithLimitsOptions,
@@ -327,7 +328,12 @@ import type { DiscordMarkdownMathRenderOptions } from "./output/discord-markdown
 import { type CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { captureError, type CapturedError } from "@stanley2058/lilac-utils/error-capture";
+import type { DiscordCancelTarget } from "./discord-request-router";
 import { getSessionMode, resolveSessionConfigId } from "./discord-request-router/common";
+import type {
+  DiscordMessageKey,
+  DiscordRequestDeliveryFailed,
+} from "./discord-request-router/publish";
 import {
   DISCORD_RELAY_MAX_MESSAGE_CHARS,
   discordRelayBody,
@@ -345,6 +351,10 @@ export type DiscordAdapterOptions = {
   getConfig?: () => Promise<CoreConfig>;
   customCommands?: CustomCommandManager;
   contextReport?: DiscordContextReportProvider;
+  /** Undefined while no router runs. */
+  cancelMessage?: (
+    message: DiscordMessageKey,
+  ) => ResultType<DiscordCancelTarget, DiscordRequestDeliveryFailed> | undefined;
   reportFatalPanic: (panic: Panic) => void;
 };
 
@@ -3098,11 +3108,29 @@ export class DiscordAdapter
       return;
     }
 
+    const target = this.cancelTargetAt(channelId, interaction.targetMessage);
+    if (target.isErr()) {
+      this.logger.error("cancel target lookup failed", {
+        channelId,
+        messageId: targetMessageId,
+        ...formatTaggedErrorForLog(target.error),
+      });
+      await tryReplyEphemeral(interaction, "Could not cancel. Please try again.");
+      return;
+    }
+    if (target.value.kind !== "request") {
+      await tryReplyEphemeral(
+        interaction,
+        target.value.kind === "withdrawn" ? "Cancel requested." : "Nothing to cancel here.",
+      );
+      return;
+    }
+
     this.emit({
       type: "adapter.request.cancel",
       platform: "discord",
       ts: Date.now(),
-      requestId: formatDiscordMessageRequestId({ channelId, messageId: targetMessageId }),
+      requestId: target.value.requestId,
       sessionId: channelId,
       cancelScope: "active_or_queued",
       source: "context_menu",
@@ -3111,6 +3139,22 @@ export class DiscordAdapter
     });
 
     await tryReplyEphemeral(interaction, "Cancel requested.");
+  }
+
+  private cancelTargetAt(
+    channelId: string,
+    message: Message,
+  ): ResultType<DiscordCancelTarget, DiscordRequestDeliveryFailed> {
+    const buttonRequestId = message.components
+      .flatMap((row) => (row.type === ComponentType.ActionRow ? row.components : []))
+      .map(({ customId }) => (customId ? parseCancelCustomId(customId)?.requestId : undefined))
+      .find((requestId) => requestId !== undefined);
+    if (buttonRequestId) return Result.ok({ kind: "request", requestId: buttonRequestId });
+    const key = { channelId, messageId: message.id };
+    return (
+      this.opts?.cancelMessage?.(key) ??
+      Result.ok({ kind: "request", requestId: formatDiscordMessageRequestId(key) })
+    );
   }
 
   private refreshPresence(client: Client): void {

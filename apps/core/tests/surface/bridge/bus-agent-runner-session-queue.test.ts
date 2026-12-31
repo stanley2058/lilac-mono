@@ -1763,7 +1763,7 @@ describe("session queue admission", () => {
     });
 
     const publish = async (input: {
-      readonly queue: "prompt" | "followUp" | "steer";
+      readonly queue: "prompt" | "followUp" | "steer" | "interrupt";
       readonly text: string;
       readonly requestId?: string;
       readonly raw?: object;
@@ -1950,6 +1950,26 @@ describe("session queue admission", () => {
         kind: "abandoned",
         code: "target-ended",
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("hands over a message that comes after the cancel of its request", async () => {
+    const harness = await startUnconsumedControlRunner({});
+    try {
+      await harness.publish({ queue: "prompt", text: "first request" });
+      await harness.firstStarted.promise;
+      await harness.publish({
+        queue: "interrupt",
+        text: "cancel",
+        raw: { cancel: true, cancelQueued: true },
+      });
+      const followUp = await harness.publish({ queue: "followUp", text: "another question" });
+      harness.releaseFirst.resolve(undefined);
+      await harness.runner.waitForIdle();
+
+      expect(harness.resubmitted).toMatchObject([{ requestDeliveryId: followUp }]);
     } finally {
       await harness.close();
     }
@@ -2476,10 +2496,38 @@ describe("controls that a restart recovers", () => {
     },
   );
 
-  it("cancels a recovered run that the cancel names by its message", async () => {
+  it("does not cancel a recovered run that only has the message in its conversation", async () => {
     const recovered = await recover({
       checkpointed: true,
       firstRaw: { chainMessageIds: ["message-1"] },
+      controls: [
+        {
+          queue: "interrupt",
+          requestId: "discord:recovered-controls:cancel",
+          raw: { cancel: true, cancelQueued: true, messageId: "message-1" },
+        },
+      ],
+    });
+    expect(recovered.outcomes).toEqual({
+      first: "completed",
+      "control-0": "abandoned control-target-absent",
+    });
+  });
+
+  it("cancels a recovered run that the cancel names by its message", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      firstRaw: {
+        authenticatedOrigin: {
+          platform: "discord",
+          userId: "user",
+          messageRef: {
+            platform: "discord",
+            channelId: "recovered-controls",
+            messageId: "message-1",
+          },
+        },
+      },
       controls: [
         {
           queue: "interrupt",

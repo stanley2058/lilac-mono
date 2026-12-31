@@ -309,8 +309,9 @@ export function getParticipantUserIdsFromRaw(raw: unknown): readonly string[] {
   return [...new Set(value.map((id) => id.trim()).filter((id) => id.length > 0))];
 }
 
-export function requestRawReferencesMessage(raw: unknown, messageId: string): boolean {
-  return getChainMessageIdsFromRaw(raw).includes(messageId);
+/** Whether the message began the request. Its other messages can be the conversation before it. */
+export function isRequestOfMessage(raw: unknown, messageId: string): boolean {
+  return parseDiscordInputRefFromRaw(raw)?.messageId === messageId;
 }
 
 function isSubagentProfile(value: unknown): value is SubagentProfile {

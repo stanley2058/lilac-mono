@@ -104,6 +104,7 @@ export async function startSimulatedCore(input: {
     getConfig,
     directory,
     fatal,
+    cancelMessage: (message) => pipeline.router?.cancelMessage(message),
   });
   const eventSource = core.guard.createDescriptorBoundSurfaceEventSource("discord", adapter);
   const own = { bus, store: workflows };

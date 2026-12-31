@@ -1,4 +1,4 @@
-import { heldBackUntil, isHalfCancelled, outlivesCancel } from "./known-faults";
+import { heldBackUntil } from "./known-faults";
 import type { Cancel, Check, CoreState } from "./state";
 
 /** How long Core has to stop the work of a request when nothing disturbs it. */
@@ -24,8 +24,6 @@ export function cancelChecks(state: CoreState): Check {
 
   /** The cancel that Core has had enough time for. A fault can delay it, and a crash can lose it. */
   const heeded = (deliveryId: string): Cancel | undefined => {
-    if (isHalfCancelled(state, requests.get(deliveryId)?.requestId ?? "")) return undefined;
-    if (outlivesCancel(state, deliveryId)) return undefined;
     const known = [...applied.values()].find((other) => other.deliveryId === deliveryId);
     if (known?.core.alive && simulation.now > known.at + STOPS_WITHIN_MS) return known;
     const cancel = [...cancelled.values()].find((other) => other.deliveryId === deliveryId);

@@ -54,8 +54,8 @@ describe("startBusAgentRunner production path", () => {
         },
       });
       const sessionId = `queued-cancellation-${failAfter}`;
-      const targetRequestIds = [`github:${sessionId}:target-a`, `github:${sessionId}:target-b`];
-      const cancellationRequestId = `github:${sessionId}:cancel`;
+      const targetRequestIds = [`discord:${sessionId}:target-a`, `discord:${sessionId}:target-b`];
+      const cancellationRequestId = `discord:${sessionId}:cancel`;
       const lifecycles = await Promise.all(
         targetRequestIds.map((requestId) => harness.observe(requestId)),
       );
@@ -70,14 +70,26 @@ describe("startBusAgentRunner production path", () => {
           await harness.publish({
             requestId,
             sessionId,
+            requestClient: "discord",
             text: requestId,
-            raw: { chainMessageIds: ["cancel-target"] },
+            raw: {
+              authenticatedOrigin: {
+                platform: "discord",
+                userId: "user",
+                messageRef: {
+                  platform: "discord",
+                  channelId: sessionId,
+                  messageId: "cancel-target",
+                },
+              },
+            },
           });
         }
         rawBus.failCancelledLifecycleAfter(failAfter);
         await harness.publish({
           requestId: cancellationRequestId,
           sessionId,
+          requestClient: "discord",
           queue: "interrupt",
           text: "cancel queued",
           raw: { cancel: true, cancelQueued: true, messageId: "cancel-target" },

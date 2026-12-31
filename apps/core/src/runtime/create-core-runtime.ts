@@ -910,6 +910,7 @@ export async function createCoreRuntime(
   const adapter = new DiscordAdapter({
     customCommands,
     contextReport: buildContextReport,
+    cancelMessage: (message) => pipeline.router?.cancelMessage(message),
     reportFatalPanic: reportFatalError,
   });
   const githubAdapter = new GithubAdapter();

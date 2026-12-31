@@ -713,6 +713,7 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/surface-discord/src/discord-message-meta.ts": ["normalizeFlagsNumber"],
     "packages/surface-discord/src/discord-request-router.ts": [
       "startDiscordRequestRouter.routeMessage",
+      "startDiscordRequestRouter.replaceWaitingMessage",
       "startDiscordRequestRouter.decideOnBatch",
       "startDiscordRequestRouter.publishMissedInput",
     ],

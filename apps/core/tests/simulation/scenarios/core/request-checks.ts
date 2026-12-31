@@ -1,6 +1,6 @@
 import type { CorePreparedRequestEnvelope } from "@stanley2058/lilac-request-delivery";
 import { namesIn } from "../../models/language-model";
-import { isCancelledByMistake, ranAgain } from "./known-faults";
+import { ranAgain } from "./known-faults";
 import type { Check, CoreState, Outcome, Request, Row } from "./state";
 
 /** As superjson writes it. */
@@ -96,7 +96,7 @@ export function requestChecks(state: CoreState): Check {
     const isAsked = [requestId, ...inputs.map((name) => `discord:${name.replace("/", ":")}`)].some(
       (id) => state.cancelled.has(id) || state.cancelledEarly.has(id),
     );
-    if (isInterrupted || isAsked || isCancelledByMistake(state, request)) return;
+    if (isInterrupted || isAsked) return;
     simulation.violation({
       invariant: "cancel-has-a-reason",
       operation: request.queue,

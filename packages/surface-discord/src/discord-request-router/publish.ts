@@ -101,7 +101,9 @@ export type DiscordRequestDeliveryPort = {
   findMessage(
     message: DiscordMessageKey,
   ): ResultType<RequestDeliveryInputMessage | null, DiscordRequestDeliveryFailed>;
+  /** The message gets no request from now on. */
   withdrawMessage(message: DiscordMessageKey): ResultType<void, DiscordRequestDeliveryFailed>;
+  hasUnfinishedRequest(requestId: string): ResultType<boolean, DiscordRequestDeliveryFailed>;
   prepareAndPublish(input: {
     readonly requestDeliveryId: string;
     readonly requestId: string;
@@ -112,10 +114,13 @@ export type DiscordRequestDeliveryPort = {
   }): Promise<ResultType<"already-handled" | undefined, DiscordRequestDeliveryFailed>>;
 };
 
-type DiscordMessageKey = { readonly channelId: string; readonly messageId: string };
+export type DiscordMessageKey = { readonly channelId: string; readonly messageId: string };
 
 export function createDiscordRequestDelivery(input: {
-  readonly store: Pick<CoreRequestDeliveryStore, "findInputMessage" | "withdrawInputMessage">;
+  readonly store: Pick<
+    CoreRequestDeliveryStore,
+    "findInputMessage" | "withdrawInputMessage" | "hasUnfinishedRequest"
+  >;
   readonly coordinator: Pick<CoreRequestDeliveryCoordinator, "prepareAndPublish">;
   readonly publisher: RequestDeliveryPublisher<CorePreparedRequestEnvelope>;
 }): DiscordRequestDeliveryPort {
@@ -131,6 +136,8 @@ export function createDiscordRequestDelivery(input: {
           withdrawnAt: Date.now(),
         })
         .mapError(failed),
+    hasUnfinishedRequest: (requestId) =>
+      input.store.hasUnfinishedRequest(requestId).mapError(failed),
     async prepareAndPublish(request) {
       const published = await input.coordinator.prepareAndPublish(request, input.publisher);
       return published

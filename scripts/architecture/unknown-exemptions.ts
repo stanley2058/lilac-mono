@@ -104,7 +104,7 @@ export const CAPABILITY_PREDICATES: ReasonedSymbols = {
     {
       "apps/core/src/surface/bridge/bus-agent-runner/raw.ts": [
         "isModelReasoningEffort",
-        "requestRawReferencesMessage",
+        "isRequestOfMessage",
         "isSubagentProfile",
       ],
       "apps/core/src/plugins/builtin/local-tools.ts": [

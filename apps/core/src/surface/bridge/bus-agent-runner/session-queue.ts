@@ -37,7 +37,7 @@ import {
   parseBufferedForActiveRequestIdFromRaw,
   parseDiscordInputRefFromRaw,
   parseRequestControlFromRaw,
-  requestRawReferencesMessage,
+  isRequestOfMessage,
   type AgentRunProfile,
   type AgentRunnerRaw,
 } from "./raw";
@@ -427,7 +427,7 @@ export function takeRecoveredCancel(
     return (
       control.cancelQueued &&
       control.targetMessageId !== null &&
-      requestRawReferencesMessage(first.raw, control.targetMessageId)
+      isRequestOfMessage(first.raw, control.targetMessageId)
     );
   });
   const cancel = queue[cancelIndex];

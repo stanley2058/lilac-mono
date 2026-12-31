@@ -4144,6 +4144,90 @@ describe("messages that wait for their debounce", () => {
     expect(collectUserText(received[1].data.messages)).toContain("also check the logs");
   });
 
+  describe("when the user", () => {
+    async function holding(options: Partial<Parameters<typeof startRouting>[0]> = {}) {
+      const routing = await startRouting({
+        messages: [
+          discordMessage("chan", "m1", { text: "hello there", ts: now }),
+          discordMessage("chan", "m2", { text: "and this", ts: now + 1 }),
+        ],
+        config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+        ...options,
+      });
+      await routing.publishMessage("m1");
+      await routing.publishMessage("m2");
+      return routing;
+    }
+
+    it("cancels one, leaves it out", async () => {
+      const { received, router, publishMessage } = await holding();
+
+      expect(router.cancelMessage({ channelId: "chan", messageId: "m1" }).unwrap()).toEqual({
+        kind: "withdrawn",
+      });
+      await publishMessage("m1");
+      await router.stop();
+
+      expect(received).toHaveLength(1);
+      expect(received[0].data.raw).toMatchObject({
+        authenticatedOrigin: { messageRef: { messageId: "m2" } },
+      });
+    });
+
+    it("cancels all, makes no request", async () => {
+      const { received, router } = await holding();
+
+      for (const messageId of ["m1", "m2"])
+        router.cancelMessage({ channelId: "chan", messageId }).unwrap();
+      await router.stop();
+
+      expect(received).toHaveLength(0);
+    });
+
+    it("deletes one, leaves it out", async () => {
+      const { bus, received, router } = await holding();
+
+      (
+        await bus.publish(lilacEventTypes.EvtAdapterMessageDeleted, {
+          platform: "discord",
+          channelId: "chan",
+          messageId: "m2",
+          ts: now + 2,
+        })
+      ).unwrap();
+      await router.stop();
+
+      expect(received[0].data.raw).toMatchObject({
+        authenticatedOrigin: { messageRef: { messageId: "m1" } },
+      });
+    });
+
+    it("edits one, asks the gate about the new text", async () => {
+      const asked: string[][] = [];
+      const { bus, router } = await holding({
+        routerGate: async ({ messages }) => {
+          asked.push(messages.map(({ text }) => text));
+          return { forward: false, reason: null };
+        },
+        config: routingConfig({ activeDebounceMs: 60_000 }),
+      });
+
+      (
+        await bus.publish(lilacEventTypes.EvtAdapterMessageUpdated, {
+          platform: "discord",
+          channelId: "chan",
+          messageId: "m1",
+          userId: "u1",
+          text: "good morning",
+          ts: now,
+        })
+      ).unwrap();
+      await router.stop();
+
+      expect(asked).toEqual([["good morning", "and this"]]);
+    });
+  });
+
   it("publishes them when the router stops", async () => {
     const { received, router, publishMessage } = await startRouting({
       messages: [discordMessage("chan", "m1", { text: "hello there" })],
@@ -4337,6 +4421,32 @@ describe("a message whose event is handled twice", () => {
     await next.router.stop();
 
     expect(requests.flat()).toEqual(["discord:chan:m1", "discord:chan:m2"]);
+  });
+
+  it("says which request a cancel at a message ends", async () => {
+    const { bus, router, publishMessage, stop } = await startRouting({ messages });
+    await publishMessage("m1", { mentionsBot: true });
+    await publishMessage("m2", { mentionsBot: true });
+    await bus.publish(
+      lilacEventTypes.EvtSurfaceOutputMessageCreated,
+      { msgRef: { platform: "discord", channelId: "chan", messageId: "answer" } },
+      {
+        headers: {
+          request_id: "discord:chan:m1",
+          session_id: "chan",
+          request_client: "discord",
+        },
+      },
+    );
+    const cancelAt = (messageId: string) =>
+      router.cancelMessage({ channelId: "chan", messageId }).unwrap();
+
+    const request = { kind: "request", requestId: "discord:chan:m1" } as const;
+    expect(cancelAt("m1")).toEqual(request);
+    expect(cancelAt("m2")).toEqual(request);
+    expect(cancelAt("answer")).toEqual(request);
+    expect(cancelAt("older")).toEqual({ kind: "none" });
+    await stop();
   });
 
   it("joins a running request once", async () => {

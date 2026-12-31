@@ -1,5 +1,8 @@
 import type { CoreConfig } from "@stanley2058/lilac-utils";
-import type { DiscordAdapter } from "@stanley2058/lilac-surface-discord/discord-adapter";
+import type {
+  DiscordAdapter,
+  DiscordAdapterOptions,
+} from "@stanley2058/lilac-surface-discord/discord-adapter";
 import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import type { DiscordSearchStore } from "@stanley2058/lilac-discord-store/discord-search-store";
 import path from "node:path";
@@ -366,6 +369,7 @@ export function createChatAdapter(input: {
   readonly getConfig?: () => Promise<CoreConfig>;
   readonly directory: string;
   readonly fatal: (error: Error) => void;
+  readonly cancelMessage?: DiscordAdapterOptions["cancelMessage"];
 }): ConnectedChat {
   const { generation, chat, core, config } = input;
   process.env[TOKEN_ENV] = "simulated";
@@ -373,7 +377,11 @@ export function createChatAdapter(input: {
     request: (url, options) => chat.rest.request(generation, url, options),
     connect: (url) => chat.gateway.connect(generation, url),
   });
-  const adapter = new core.adapter.DiscordAdapter({ config, reportFatalPanic: input.fatal });
+  const adapter = new core.adapter.DiscordAdapter({
+    config,
+    cancelMessage: input.cancelMessage,
+    reportFatalPanic: input.fatal,
+  });
   const log = (message: string): void => generation.note(`logs ${chat.named(message)}`);
   Reflect.set(adapter, "logger", { debug() {}, info() {}, warn: log, error: log });
   // `disconnect` closes it in an orderly stop.

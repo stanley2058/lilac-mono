@@ -6,7 +6,6 @@ import { BOT, USER, type ChatMessage } from "../../models/chat";
 import { fileText, userFile } from "../../models/discord/cdn";
 import { MODELS } from "../../models/core-settings";
 import { fileFor, instruction, type Wish } from "../../models/language-model";
-import { canCancelAt } from "./known-faults";
 import { receptionOf } from "./reception";
 import type { CoreState } from "./state";
 import { GAPS, type Users } from "./users";
@@ -419,10 +418,9 @@ export class Talk {
     for (const { requestId, names, inputs } of open) {
       const isAbout = inputs.includes(name) || requestId === shownFor;
       if (!isAbout && !names.has(name)) continue;
-      const isMeant = isAbout && canCancelAt(this.state, name, requestId);
       // One that has the message only for context can end too, but nobody has asked for that.
       const run = open.find((other) => other.requestId === requestId && other.queue === "prompt");
-      cancelled.set(requestId, { deliveryId: isMeant ? run?.id : undefined, at, core });
+      cancelled.set(requestId, { deliveryId: isAbout ? run?.id : undefined, at, core });
     }
   }
 

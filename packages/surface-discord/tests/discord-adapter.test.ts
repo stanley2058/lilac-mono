@@ -5,6 +5,7 @@ import {
   ApplicationCommandOptionType,
   Client,
   Collection,
+  ComponentType,
   DMChannel,
   HTTPError,
   type GuildMember,
@@ -56,6 +57,7 @@ import { startDiscordSearchIndexer } from "../src/discord-search-indexer";
 import { composeRequestMessages } from "../src/request-composition";
 import type { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { buildCancelCustomId } from "../src/discord-cancel";
+import { DiscordRequestDeliveryFailed } from "../src/discord-request-router/publish";
 import { buildDiscordActionCustomIdResult } from "../src/discord-actions";
 import {
   buildDiscordQuestionCustomActionId,
@@ -392,6 +394,84 @@ describe("Discord relay messages", () => {
     });
     expect(sends).toEqual([]);
     expect((await send("nonce-2", "x".repeat(2_000))).isOk()).toBe(true);
+    store.close();
+  });
+
+  it.each([
+    {
+      target: "a preview with a Cancel button",
+      button: "discord:c1:m1",
+      found: { kind: "none" } as const,
+      cancelled: "discord:c1:m1",
+      reply: "Cancel requested.",
+    },
+    {
+      target: "a message of a batch",
+      found: { kind: "request", requestId: "batch" } as const,
+      cancelled: "batch",
+      reply: "Cancel requested.",
+    },
+    {
+      target: "a message that still waits",
+      found: { kind: "withdrawn" } as const,
+      reply: "Cancel requested.",
+    },
+    {
+      target: "a message without a request",
+      found: { kind: "none" } as const,
+      reply: "Nothing to cancel here.",
+    },
+    {
+      target: "a message while the database fails",
+      found: undefined,
+      reply: "Could not cancel. Please try again.",
+    },
+  ])("cancels with the menu at $target", async ({ button, found, cancelled, reply }) => {
+    const store = new DiscordSurfaceStore(":memory:");
+    const adapter = createTestDiscordAdapter({
+      cancelMessage: () =>
+        found
+          ? Result.ok(found)
+          : Result.err(new DiscordRequestDeliveryFailed({ message: "disk full" })),
+    });
+    Object.assign(adapter, { cfg: testConfigWithStatusMessage(), store });
+    const events: AdapterEvent[] = [];
+    await adapter.subscribe((event) => {
+      events.push(event);
+    });
+    const replies: unknown[] = [];
+    const onMessageContextMenuCommand = Reflect.get(adapter, "onMessageContextMenuCommand") as (
+      interaction: unknown,
+    ) => Promise<void>;
+
+    await onMessageContextMenuCommand.call(adapter, {
+      commandName: "Cancel Request",
+      channelId: "c1",
+      guildId: "g1",
+      channel: { isDMBased: () => false },
+      targetMessage: {
+        id: "target",
+        components: button
+          ? [
+              {
+                type: ComponentType.ActionRow,
+                components: [
+                  { customId: buildCancelCustomId({ sessionId: "c1", requestId: button }) },
+                ],
+              },
+            ]
+          : [],
+      },
+      user: { id: "u1" },
+      reply: async (options: unknown) => {
+        replies.push(options);
+      },
+    });
+
+    expect(replies).toMatchObject([{ content: reply }]);
+    expect(events.map((event) => "requestId" in event && event.requestId)).toEqual(
+      cancelled ? [cancelled] : [],
+    );
     store.close();
   });
 
