@@ -20,9 +20,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   "receipt-outlives-its-request",
   // A read that arrives after its consumer was removed puts the name of the consumer back, and nothing removes it.
   "unregistered-consumer-stays",
-  // A job that ignores SIGTERM ends 2 s later. Core gives its runs 3 s before that, so it has used up its 5 s then, and is
-  // forced to exit before it has stopped. It waits as long for a job that a slow host has not even started.
-  "deaf-job-outlasts-the-stop",
   // The router asks the workflows whether a message answers one of them. When their database fails once, it goes on as if
   // none had taken the message, so the message can answer a workflow and get an answer of the agent as well.
   "failed-look-answers-twice",
@@ -33,9 +30,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // After a lost reply of Redis, the router hears of the start of a request after its end, and takes the request for
   // running from then on. A reply to its answer waits for that end, and is in no request.
   "late-start-holds-replies",
-  // An error that ends Core while it starts stops what has started so far, and the start goes on without it. So a runner
-  // without questions, for example, can finish a run that waits for one.
-  "failed-start-goes-on",
   // A stopping Core takes no event of its adapter any more, but stays connected to Discord until its runs have ended.
   // What users write or cancel in that time is gone.
   "stopping-core-hears-nothing",
@@ -91,10 +85,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // the connection, which another subscription can have by then. One that starts in an outage then waits forever, and
   // Core does not get ready until somebody restarts it.
   "ended-subscription-closes-another",
-  // A Core that cannot start stops what has started, and only then ends its process. Its client for Discord can be in the
-  // middle of a new connection. It then closes that twice at once, so it waits forever for the first close and connects
-  // again. Core neither gets ready nor ends, until somebody restarts it.
-  "failed-start-waits-for-discord",
   // The same happens to the relay while it reads the output of a request. The answer then never reaches the chat.
   "output-is-read-no-further",
   // A run has published its last text, but its end is not stored when Core ends. It goes on in the next life, for example
@@ -113,9 +103,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A cancel of a message ends the active run when the conversation before its prompt has that message, although the
   // message has a request of its own. That one goes on, and the user of the other one gets no answer.
   "cancel-hits-another-request",
-  // Discord can say that it is ready after Core has disconnected from it. Core then sets its status, and nobody
-  // handles the refusal. The real process logs it and goes on.
-  "status-is-set-after-disconnect",
   // When Core shortens the conversation before a prompt, it joins what a user wrote in a row and keeps only the beginning
   // of that. A message in the rest that joins the run later counts as read, because the full conversation has it. No
   // model ever sees it.
@@ -318,26 +305,6 @@ const DISCARDS: ReadonlySet<string> = new Set([
   "duplicate-active-session",
 ]);
 
-export function isLateStatus(rejection: unknown): boolean {
-  if (!KNOWN_FAULTS.has("status-is-set-after-disconnect")) return false;
-  return (
-    rejection instanceof RangeError &&
-    /^Shard \d+ not found$/.test(rejection.message) &&
-    rejection.stack?.includes("applyConfiguredPresence") === true
-  );
-}
-
-/** Whether a job that ignores SIGTERM has held up the end of this life of Core. */
-export function isHeldUpByJob({ processes, host, stopping }: CoreState, core: Generation): boolean {
-  const asked = stopping.get(core);
-  if (!KNOWN_FAULTS.has("deaf-job-outlasts-the-stop") || !asked) return false;
-  if (host?.sessionsOf(core).some((session) => session.isStartingCommand)) return true;
-  return (processes?.all ?? []).some(
-    ({ generation, program, endedAt = Number.POSITIVE_INFINITY }) =>
-      generation === core && !program.heedsSigterm && endedAt > asked.at,
-  );
-}
-
 /** Whether the router could not learn that a workflow has taken a message. */
 export function isTakenUnheard({ logs }: CoreState, writtenAt: number): boolean {
   if (!KNOWN_FAULTS.has("failed-look-answers-twice")) return false;
@@ -363,20 +330,6 @@ export function isStuckInItsStart({
   return (
     first !== undefined && simulation.now > Math.max(first.at, troubledUntil) + STARTS_WITHIN_MS
   );
-}
-
-/** Whether Core could not start, and does not end either, because it is still connected to Discord. */
-export function isStuckInItsEnd({
-  chat,
-  core,
-  failedStarts,
-  troubledUntil,
-  simulation,
-}: CoreState): boolean {
-  if (!KNOWN_FAULTS.has("failed-start-waits-for-discord") || !core?.alive) return false;
-  const failedAt = failedStarts.get(core);
-  if (failedAt === undefined || chat.gateway.sessionOf(core) !== "open") return false;
-  return simulation.now > Math.max(failedAt, troubledUntil) + STARTS_WITHIN_MS;
 }
 
 /** Whether Core has stored an answer that it finished, and only its next start publishes it. */
@@ -496,20 +449,6 @@ export function repairPublications(
     return;
   keyspace.run("DEL", markers);
   simulation.note("somebody deletes the open publications from redis");
-}
-
-/** Whether this life of Core works although it began to stop before it had started. */
-export function isFailedStart(state: CoreState, core: Generation): boolean {
-  if (!KNOWN_FAULTS.has("failed-start-goes-on") || !state.stopping.has(core)) return false;
-  return state.live?.generation !== core;
-}
-
-/**
- * Whether this answer to the end of a question is lost with the life that crashed after it. The next life has failed to
- * start, has no questions, and so ends the run with the answer that its model had given before.
- */
-export function losesItsQuestion(state: CoreState, { writer }: Request, answer: string): boolean {
-  return writer !== undefined && isFailedStart(state, writer) && / after question-\d/u.test(answer);
 }
 
 /** Whether this life of Core no longer takes what Discord tells it. */

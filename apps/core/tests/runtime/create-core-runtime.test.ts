@@ -43,8 +43,6 @@ import {
 } from "../../src/runtime/create-core-runtime";
 import { openCoreDurableStoresInStartupOrder } from "../../src/runtime/core-durable-stores";
 import {
-  resolveCoreGracefulDrainDeadlineMs,
-  scheduleCoreBlobStoreClose,
   selectCoreRuntimeStopPass,
   stopConversationThreadWorkers,
 } from "../../src/runtime/request-pipeline-stop";
@@ -1098,91 +1096,6 @@ describe("Core runtime startup", () => {
       deferredTranscript.store?.close();
       await rm(dir, { recursive: true, force: true });
     }
-  });
-
-  it("reserves the blob cleanup slice before the hard shutdown deadline", () => {
-    expect(
-      resolveCoreGracefulDrainDeadlineMs({
-        nowMs: 1_000,
-        hardDeadlineAtMs: 6_000,
-        configuredDrainDeadlineMs: 3_000,
-      }),
-    ).toBe(3_000);
-    expect(
-      resolveCoreGracefulDrainDeadlineMs({
-        nowMs: 3_500,
-        hardDeadlineAtMs: 6_000,
-        configuredDrainDeadlineMs: 3_000,
-      }),
-    ).toBe(1_500);
-    expect(
-      resolveCoreGracefulDrainDeadlineMs({
-        nowMs: 5_500,
-        hardDeadlineAtMs: 6_000,
-        configuredDrainDeadlineMs: 3_000,
-      }),
-    ).toBe(0);
-  });
-
-  it("starts blob fencing at the reserved cleanup slice even when earlier cleanup is pending", async () => {
-    let scheduledDelayMs = -1;
-    let deadlineCallback = (): void => {
-      throw new Error("Blob close deadline was not scheduled");
-    };
-    let cancelled = false;
-    let closeCount = 0;
-    const closed = Promise.withResolvers<void>();
-    const controller = scheduleCoreBlobStoreClose({
-      hardDeadlineAtMs: 6_000,
-      now: () => 1_000,
-      close: async () => {
-        closeCount += 1;
-        closed.resolve();
-      },
-      scheduleDeadline: (callback, delayMs) => {
-        deadlineCallback = callback;
-        scheduledDelayMs = delayMs;
-        return () => {
-          cancelled = true;
-        };
-      },
-    });
-
-    expect(scheduledDelayMs).toBe(4_000);
-    deadlineCallback();
-    await closed.promise;
-    await controller.closeNow();
-
-    expect(closeCount).toBe(1);
-    expect(cancelled).toBe(true);
-  });
-
-  it("closes blob storage early and cancels its reserved deadline", async () => {
-    let deadlineCallback = (): void => {
-      throw new Error("Blob close deadline was not scheduled");
-    };
-    let cancelled = false;
-    let closeCount = 0;
-    const controller = scheduleCoreBlobStoreClose({
-      hardDeadlineAtMs: 6_000,
-      now: () => 1_000,
-      close: async () => {
-        closeCount += 1;
-      },
-      scheduleDeadline: (callback) => {
-        deadlineCallback = callback;
-        return () => {
-          cancelled = true;
-        };
-      },
-    });
-
-    await controller.closeNow();
-    deadlineCallback();
-    await controller.closeNow();
-
-    expect(closeCount).toBe(1);
-    expect(cancelled).toBe(true);
   });
 
   it.each([

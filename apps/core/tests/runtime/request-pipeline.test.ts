@@ -14,7 +14,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { SurfaceAdapterStub } from "../../../../packages/surface-contracts/tests/helpers/surface-adapter-stub";
-import type { CoreRuntimeCleanupSupervisor } from "../../src/runtime/core-runtime-cleanup";
+import {
+  createCoreRuntimeCleanupSupervisor,
+  type CoreRuntimeCleanupSupervisor,
+} from "../../src/runtime/core-runtime-cleanup";
 import { startRequestDeliveryMaintenance } from "../../src/runtime/request-delivery-maintenance";
 import { createRequestPipeline, type RequestPipeline } from "../../src/runtime/request-pipeline";
 import {
@@ -227,6 +230,7 @@ function recordingCleanup(labels: string[]): CoreRuntimeCleanupSupervisor {
     record: (label, cause) => {
       throw new Error(label, { cause });
     },
+    allowUntil: () => undefined,
     async run(label, cleanup) {
       labels.push(label);
       await cleanup?.();
@@ -404,6 +408,91 @@ describe("request pipeline", () => {
       "surface.discord.adapter.disconnect",
       ...RELEASES,
     ]);
+  });
+});
+
+describe("a stop of the request pipeline", () => {
+  const failOnFatal = (error: Error) => {
+    throw error;
+  };
+
+  it("closes the databases when nothing else ends in time", async () => {
+    const pipeline = createRequestPipeline();
+    const parts = await everyPart([], pipeline);
+    expect((await startRequestPipeline(pipeline, parts)).isOk()).toBe(true);
+    const never = new Promise<never>(() => {});
+    const hanging = new Proxy({}, { get: () => () => never }) as never;
+    for (const name of ["agentRunner", "engine", "jobs", "questions", "router", "waits"] as const)
+      pipeline[name] = hanging;
+    pipeline.relays.set("discord", {
+      platform: "discord",
+      beginDrain: () => never,
+      stop: () => never,
+    });
+    const cleanup = createCoreRuntimeCleanupSupervisor(null);
+    const closed: string[] = [];
+
+    await stopRequestPipeline({
+      pipeline,
+      pass: "full",
+      wasFullyStarted: true,
+      // Each phase is over at once.
+      hardDeadlineAtMs: Date.now(),
+      cleanup,
+      releases: {
+        "bus.close": () => never,
+        "transcriptStore.close": async () => void closed.push("transcripts"),
+        "requestDeliveryStore.close": async () => void closed.push("requests"),
+      },
+      reportFatalError: failOnFatal,
+    });
+
+    expect(closed).toEqual(["requests", "transcripts"]);
+    expect(cleanup.failures.map(({ label }) => label)).toContain("agentRunner.stop");
+    expect(cleanup.failures.map(({ label }) => label)).toContain("bus.close");
+    expect(pipeline.fullCleanupPending).toBe(false);
+  });
+
+  it("tells the jobs to end before it waits for anything else", async () => {
+    const calls: string[] = [];
+    const pipeline = createRequestPipeline();
+    pipeline.jobs = part(calls, "jobs");
+    pipeline.schedules = part(calls, "schedules");
+
+    await stop(pipeline, [], false);
+
+    expect(calls).toEqual(["jobs.close", "schedules.stop", "jobs.close"]);
+  });
+
+  it("ends a start that is under way, with the part that it was starting", async () => {
+    const calls: string[] = [];
+    const pipeline = createRequestPipeline();
+    const parts = await everyPart(calls, pipeline);
+    const starting = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let isStopping = false;
+    const started = startRequestPipeline(pipeline, {
+      ...parts,
+      isStopping: () => isStopping,
+      startRouter: async (surfaces) => {
+        starting.resolve();
+        await release.promise;
+        return parts.startRouter!(surfaces);
+      },
+    });
+    await starting.promise;
+
+    isStopping = true;
+    const labels: string[] = [];
+    const stops = [stop(pipeline, labels, false), stop(pipeline, labels, false)];
+    release.resolve();
+    await Promise.all(stops);
+
+    expect((await started).isErr()).toBe(true);
+    expect(calls).toContain("router is started");
+    expect(calls).not.toContain("toolServer.start");
+    expect(pipeline.router).toBeNull();
+    expect(labels.filter((label) => label === "router.stop")).toHaveLength(1);
   });
 });
 

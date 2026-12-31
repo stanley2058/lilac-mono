@@ -3,10 +3,13 @@ cases: 300
 A stop waits up to 30 s for its runs, so the process is forced to exit after 5 s. `stop-ends-in-time` must notice.
 
 diff --git a/apps/core/src/runtime/request-pipeline-stop.ts b/apps/core/src/runtime/request-pipeline-stop.ts
-index 51f26b11..38156adb 100644
+index 456822402..b91c47f8d 100644
 --- a/apps/core/src/runtime/request-pipeline-stop.ts
 +++ b/apps/core/src/runtime/request-pipeline-stop.ts
-@@ -139,2 +139,3 @@ function scheduleBlobStoreClose({ cleanup, hardDeadlineAtMs, pass, takeBlobStore
- function drainDeadlineMs(hardDeadlineAtMs: number): number {
-+  if (hardDeadlineAtMs > 0) return 30_000;
-   return resolveCoreGracefulDrainDeadlineMs({
+@@ -90,5 +90,5 @@ type StopInput = {
+ 
+ function deadlineOf({ hardDeadlineAtMs }: StopInput, phase: keyof typeof STOP_LEAVES_MS): number {
+-  return hardDeadlineAtMs - STOP_LEAVES_MS[phase];
++  return hardDeadlineAtMs + 30_000 - STOP_LEAVES_MS[phase];
+ }
+ 

@@ -231,7 +231,6 @@ export function openCoreBase(input: {
       readonly releases: RequestPipelineReleases;
       readonly prepare?: () => Promise<void>;
       readonly onCreated?: (core: SimulatedCore) => void;
-      readonly onFailed?: () => void;
     }): Promise<SimulatedCore> {
       const stop = stopWith(run.releases);
       const simulated: SimulatedCore = { generation, bus, workflows, stop };
@@ -244,7 +243,6 @@ export function openCoreBase(input: {
       run.onCreated?.(simulated);
       const [settled] = await Promise.allSettled([start()]);
       if (settled.status === "rejected") {
-        run.onFailed?.();
         await stop();
         throw settled.reason;
       }

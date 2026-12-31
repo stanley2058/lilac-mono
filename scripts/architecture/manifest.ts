@@ -356,6 +356,7 @@ export const BLOB_STORAGE_ARCHITECTURE_POLICY: BlobStorageArchitecturePolicy = {
   ].map(locateModule),
   closeOwnerModules: [
     "apps/core/src/runtime/main.ts",
+    "apps/core/src/runtime/request-pipeline-stop.ts",
     "apps/core/scripts/bench-blob-storage.ts",
   ].map(locateModule),
   materializationModules: [

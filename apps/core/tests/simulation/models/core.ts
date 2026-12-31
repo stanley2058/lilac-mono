@@ -18,7 +18,6 @@ import { compareStreamIds, parseStreamId } from "./redis-streams";
 
 export type { SimulatedCore } from "./core-base";
 /** How long a stopping Core waits for its runs and its last writes to the chat. */
-export { GRACEFUL_DRAIN_DEADLINE_MS as DRAIN_MS } from "../../../src/runtime/request-pipeline";
 
 type Gate = NonNullable<
   Parameters<CoreProduction["router"]["startDiscordRequestRouter"]>[0]["routerGate"]
@@ -95,8 +94,6 @@ export async function startSimulatedCore(input: {
   readonly onDeaf: (topic: string, mode: string, reader?: string) => void;
   /** Core exists and is about to start. From now on it can be stopped. */
   readonly onCreated?: (core: SimulatedCore) => void;
-  /** Core could not start, and is about to stop what has started. */
-  readonly onFailedStart: () => void;
   /** The entries that Redis no longer delivers, because each attempt outlived its lease or its Core. */
   readonly interrupted: Set<string>;
   /** The router hears that a request runs after it has heard of its end. */
@@ -113,7 +110,6 @@ export async function startSimulatedCore(input: {
 }): Promise<SimulatedCore> {
   const { generation, production, core, workflow, directory, blobStore, fatal, model } = input;
   const { eventBus, Result } = production;
-  const { delivery } = core;
   const logger = input.logs(generation);
   const base = openCoreBase({
     generation,
@@ -362,7 +358,6 @@ export async function startSimulatedCore(input: {
     releases: { ...base.releases, ...extension.releases },
     ...(extension.prepare ? { prepare: () => extension.prepare!() } : {}),
     ...(input.onCreated ? { onCreated: input.onCreated } : {}),
-    onFailed: input.onFailedStart,
   });
 }
 

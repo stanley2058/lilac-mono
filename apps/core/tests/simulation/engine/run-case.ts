@@ -31,8 +31,6 @@ export interface World {
   outstanding(): readonly string[];
   /** Submits one more unit of ordinary work to a settled system. */
   probe(): void;
-  /** Whether a rejection that nobody handles is a known fault of the product, which goes on after it. */
-  excuses?(rejection: unknown): boolean;
   /**
    * States that production is in at the end of the case, such as those of its records. A campaign looks for cases
    * that reach new ones, so they must have no text and no number of the case.
@@ -128,7 +126,7 @@ export async function runCase(input: {
     if (isOver) return;
     if (reason instanceof ProgramRejection) return reason.endProgram();
     if (world.processes.some(({ generation }) => generation?.isExiting)) return;
-    if (world.excuses?.(reason) || world.takeRejection?.(reason)) return;
+    if (world.takeRejection?.(reason)) return;
     // The host does not say whose promise it was.
     const failed = [...generations(world)].find((life) => life.failedStatements.length > 0);
     if (failed) failed.uncaught("what nobody catches", reason);

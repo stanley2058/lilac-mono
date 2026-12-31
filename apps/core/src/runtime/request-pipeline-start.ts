@@ -389,90 +389,134 @@ async function maintainRequestDelivery(parts: RequestPipelineParts): Promise<Ste
 
 /**
  * Starts the request pipeline in the order that loses no request: consumers before what produces for them, output
- * before execution, and recovery before new work. The caller stops the pipeline when this fails or throws. A fatal
- * error can stop it in the middle, and then the next use of a part that is gone must throw.
+ * before execution, and recovery before new work. The caller stops the pipeline when this fails or throws. When a
+ * fatal error stops it in the middle, the start ends with the step that it is in.
  */
 export async function startRequestPipeline(
   pipeline: RequestPipeline,
   parts: RequestPipelineParts,
 ): Promise<StepResult> {
-  const { logger } = parts;
-  await recoverArtifactPublications(parts);
-  const recovered = await recoverPreparedPublications(parts);
-  if (recovered.isErr()) return Result.err(recovered.error);
-  pipeline.publicationRetry = startRequestPublicationRetry({
-    coordinator: parts.requestDelivery.coordinator,
-    publisher: parts.publisher,
-    logger: parts.requestDeliveryLogger,
-    reportFatalPanic: parts.reportFatalError,
+  const start = runSteps(startSteps(pipeline, parts), parts.isStopping);
+  pipeline.starting = Promise.allSettled([start]).then(() => {
+    pipeline.starting = null;
   });
-  await expireTranscripts(parts);
+  await pipeline.starting;
+  return start;
+}
 
-  const prepared = parts.prepareTools ? await parts.prepareTools() : Result.ok(undefined);
-  if (prepared.isErr()) return Result.err(prepared.error);
-  if (parts.createResources) pipeline.resources = parts.createResources();
-  await startNative(pipeline, parts);
-  const composed = parts.composeSurfaces();
-  if (composed.isErr()) return Result.err(composed.error);
-  const surfaces = composed.value;
-  pipeline.surfaces = surfaces;
-  await maintainResources(pipeline, parts);
-  const progressPorts = createSurfaceWorkflowProgressPortMap(surfaces);
-  await parts.watchConfig?.();
-  await parts.startSearch?.(surfaces);
+type Step = () => Promise<StepResult | void>;
 
-  // Subscribe to adapter events before connecting, so we don't miss early messages.
-  await startSurfaceAdapterIngress({ registry: surfaces, handles: pipeline.adapterIngress });
-  if (parts.createRequestMessageCache)
-    pipeline.requestMessageCache = parts.createRequestMessageCache();
-  if (parts.startWorkflowActions)
-    pipeline.workflowActions = await parts.startWorkflowActions(surfaces, progressPorts);
-  // Subscribe durably before adapter.connect() so replies around startup replay.
-  pipeline.waits = parts.createWaits();
-  await pipeline.waits.start();
-  const questioned = await startQuestions(pipeline, surfaces, parts);
-  if (questioned.isErr()) return Result.err(questioned.error);
-  await connectAndValidateSurfaceAdapters({
-    registry: surfaces,
-    connected: pipeline.connectedAdapters,
-  });
-  logger.debug("Surface adapters connected");
-  if (parts.createQuestions) pipeline.questions!.finishStartupRecovery();
-
-  await startWorkflowProducers(pipeline, parts, progressPorts);
-  await startRouter(pipeline, surfaces, parts);
-  await startToolServer(pipeline, surfaces, parts);
-  await startSurfaceOutputs({
-    registry: surfaces,
-    requestIngress: pipeline.requestIngress,
-    relays: pipeline.relays,
-  });
-
-  const accepted = await recoverAgentRuns(pipeline, surfaces, parts);
-  if (accepted.isErr()) return Result.err(accepted.error);
-  const { agentRunner, parents } = accepted.value;
-  await pipeline.liveParents!.enableOrphanHandling();
-  await startEngine(pipeline, parts);
-  const heartbeat = await startHeartbeat(pipeline, parents, parts);
-  if (heartbeat.isErr()) return Result.err(heartbeat.error);
-  startThreadWorker(pipeline, parts);
-
-  if (pipeline.native) await resumeNativeExecution(pipeline.native);
-  // Deletes the records of ended requests. The native store must read them first, or it runs
-  // a request again that ended just before a crash.
-  const maintained = await maintainRequestDelivery(parts);
-  if (maintained.isErr()) return Result.err(maintained.error);
-  pipeline.maintenance = startRequestDeliveryMaintenance({
-    ...parts.maintenance,
-    pipeline,
-    requestDelivery: parts.requestDelivery.coordinator,
-    logger,
-    reportFatalError: parts.reportFatalError,
-  });
-  agentRunner.activate();
-  if (pipeline.native) {
-    openNativeIngress(pipeline.native);
-    logger.info("Native surface started");
+/** A stop ends only what it finds, so nothing may start after it has begun. */
+async function runSteps(steps: readonly Step[], isStopping: () => boolean): Promise<StepResult> {
+  for (const step of steps) {
+    if (isStopping()) {
+      const message = "Core was stopped while it started";
+      return Result.err(new RequestPipelineStartFailed({ cause: undefined, message }));
+    }
+    const ended = await step();
+    if (ended?.isErr()) return Result.err(ended.error);
   }
   return Result.ok(undefined);
+}
+
+function startSteps(pipeline: RequestPipeline, parts: RequestPipelineParts): readonly Step[] {
+  const { logger } = parts;
+  let surfaces!: SurfaceRuntimeRegistry;
+  let progressPorts!: ProgressPorts;
+  let agentRunner!: AgentRunner;
+  let parents!: readonly string[];
+
+  return [
+    () => recoverArtifactPublications(parts),
+    () => recoverPreparedPublications(parts),
+    async () => {
+      pipeline.publicationRetry = startRequestPublicationRetry({
+        coordinator: parts.requestDelivery.coordinator,
+        publisher: parts.publisher,
+        logger: parts.requestDeliveryLogger,
+        reportFatalPanic: parts.reportFatalError,
+      });
+      await expireTranscripts(parts);
+    },
+
+    async () => parts.prepareTools?.(),
+    async () => {
+      if (parts.createResources) pipeline.resources = parts.createResources();
+      await startNative(pipeline, parts);
+    },
+    async () => {
+      const composed = parts.composeSurfaces();
+      if (composed.isErr()) return Result.err(composed.error);
+      surfaces = composed.value;
+      pipeline.surfaces = surfaces;
+      await maintainResources(pipeline, parts);
+      progressPorts = createSurfaceWorkflowProgressPortMap(surfaces);
+      return Result.ok(undefined);
+    },
+    async () => parts.watchConfig?.(),
+    async () => parts.startSearch?.(surfaces),
+
+    // Subscribe to adapter events before connecting, so we don't miss early messages.
+    () => startSurfaceAdapterIngress({ registry: surfaces, handles: pipeline.adapterIngress }),
+    async () => {
+      if (parts.createRequestMessageCache)
+        pipeline.requestMessageCache = parts.createRequestMessageCache();
+      if (parts.startWorkflowActions)
+        pipeline.workflowActions = await parts.startWorkflowActions(surfaces, progressPorts);
+    },
+    // Subscribe durably before adapter.connect() so replies around startup replay.
+    async () => {
+      pipeline.waits = parts.createWaits();
+      await pipeline.waits.start();
+    },
+    () => startQuestions(pipeline, surfaces, parts),
+    async () => {
+      await connectAndValidateSurfaceAdapters({
+        registry: surfaces,
+        connected: pipeline.connectedAdapters,
+      });
+      logger.debug("Surface adapters connected");
+    },
+    async () => pipeline.questions?.finishStartupRecovery(),
+
+    () => startWorkflowProducers(pipeline, parts, progressPorts),
+    () => startRouter(pipeline, surfaces, parts),
+    () => startToolServer(pipeline, surfaces, parts),
+    () =>
+      startSurfaceOutputs({
+        registry: surfaces,
+        requestIngress: pipeline.requestIngress,
+        relays: pipeline.relays,
+      }),
+
+    async () => {
+      const accepted = await recoverAgentRuns(pipeline, surfaces, parts);
+      if (accepted.isErr()) return Result.err(accepted.error);
+      ({ agentRunner, parents } = accepted.value);
+      return Result.ok(undefined);
+    },
+    () => pipeline.liveParents!.enableOrphanHandling(),
+    () => startEngine(pipeline, parts),
+    () => startHeartbeat(pipeline, parents, parts),
+    async () => {
+      startThreadWorker(pipeline, parts);
+      if (pipeline.native) await resumeNativeExecution(pipeline.native);
+    },
+    // Deletes the records of ended requests. The native store must read them first, or it runs
+    // a request again that ended just before a crash.
+    () => maintainRequestDelivery(parts),
+    async () => {
+      pipeline.maintenance = startRequestDeliveryMaintenance({
+        ...parts.maintenance,
+        pipeline,
+        requestDelivery: parts.requestDelivery.coordinator,
+        logger,
+        reportFatalError: parts.reportFatalError,
+      });
+      agentRunner.activate();
+      if (!pipeline.native) return;
+      openNativeIngress(pipeline.native);
+      logger.info("Native surface started");
+    },
+  ];
 }

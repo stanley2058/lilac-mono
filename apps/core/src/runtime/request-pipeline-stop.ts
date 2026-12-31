@@ -1,7 +1,7 @@
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { Panic } from "better-result";
 import type { CoreRuntimeCleanupSupervisor } from "./core-runtime-cleanup";
-import { GRACEFUL_DRAIN_DEADLINE_MS, type RequestPipeline } from "./request-pipeline";
+import { STOP_LEAVES_MS, type RequestPipeline } from "./request-pipeline";
 import {
   retainCoreResidualDiscordRequestRouter,
   settleCoreResidualDiscordRequestRouterDone,
@@ -17,54 +17,7 @@ import {
 
 export type CoreRuntimeStopPass = "none" | "full" | "residual-router";
 
-export const CORE_BLOB_STORE_CLEANUP_SLICE_MS = 1_000;
 const PUBLICATION_RETRY_STOP_DEADLINE_MS = 1_000;
-
-export function scheduleCoreBlobStoreClose(params: {
-  readonly hardDeadlineAtMs: number;
-  readonly close: () => Promise<void>;
-  readonly now?: () => number;
-  readonly scheduleDeadline?: (callback: () => void, delayMs: number) => () => void;
-}): { readonly closeNow: () => Promise<void> } {
-  const now = params.now ?? Date.now;
-  const scheduleDeadline =
-    params.scheduleDeadline ??
-    ((callback: () => void, delayMs: number) => {
-      const timeout = setTimeout(callback, delayMs);
-      return () => clearTimeout(timeout);
-    });
-  let closeOperation: Promise<void> | null = null;
-  let cancelDeadline = (): void => undefined;
-
-  const closeNow = (): Promise<void> => {
-    if (closeOperation) return closeOperation;
-    cancelDeadline();
-    closeOperation = Promise.resolve().then(params.close);
-    return closeOperation;
-  };
-
-  cancelDeadline = scheduleDeadline(
-    () => {
-      void closeNow();
-    },
-    Math.max(0, params.hardDeadlineAtMs - CORE_BLOB_STORE_CLEANUP_SLICE_MS - now()),
-  );
-  return { closeNow };
-}
-
-export function resolveCoreGracefulDrainDeadlineMs(input: {
-  readonly nowMs: number;
-  readonly hardDeadlineAtMs: number;
-  readonly configuredDrainDeadlineMs: number;
-}): number {
-  return Math.max(
-    0,
-    Math.min(
-      input.configuredDrainDeadlineMs,
-      input.hardDeadlineAtMs - CORE_BLOB_STORE_CLEANUP_SLICE_MS - input.nowMs,
-    ),
-  );
-}
 
 export function selectCoreRuntimeStopPass(params: {
   readonly fullCleanupPending: boolean;
@@ -135,29 +88,19 @@ type StopInput = {
   readonly reportFatalError: (error: Panic) => void;
 };
 
-function scheduleBlobStoreClose({ cleanup, hardDeadlineAtMs, pass, takeBlobStore }: StopInput) {
-  const owned = pass === "full" ? (takeBlobStore?.() ?? null) : null;
-  if (!owned) return null;
-  return scheduleCoreBlobStoreClose({
-    hardDeadlineAtMs,
-    close: () =>
-      cleanup.run("blobStore.close.panic", async () => {
-        const closed = await owned.close({
-          deadlineAtMs: hardDeadlineAtMs,
-        });
-        closed.match({
-          ok: () => undefined,
-          err: (error) => cleanup.record("blobStore.close", error),
-        });
-      }),
-  });
+function deadlineOf({ hardDeadlineAtMs }: StopInput, phase: keyof typeof STOP_LEAVES_MS): number {
+  return hardDeadlineAtMs - STOP_LEAVES_MS[phase];
 }
 
-function drainDeadlineMs(hardDeadlineAtMs: number): number {
-  return resolveCoreGracefulDrainDeadlineMs({
-    nowMs: Date.now(),
-    hardDeadlineAtMs,
-    configuredDrainDeadlineMs: GRACEFUL_DRAIN_DEADLINE_MS,
+async function closeBlobStore(input: StopInput, owned: BlobStore | null): Promise<void> {
+  if (!owned) return;
+  const { cleanup } = input;
+  await cleanup.run("blobStore.close.panic", async () => {
+    const closed = await owned.close({ deadlineAtMs: deadlineOf(input, "storage") });
+    closed.match({
+      ok: () => undefined,
+      err: (error) => cleanup.record("blobStore.close", error),
+    });
   });
 }
 
@@ -245,7 +188,7 @@ async function stopRemainingRequestProducers({ pipeline, cleanup }: StopInput): 
 
 /** Ends everything that makes requests, then gives the runs and their output until the deadline to end. */
 async function drain(input: StopInput): Promise<void> {
-  const { pipeline, cleanup, hardDeadlineAtMs } = input;
+  const { pipeline, cleanup } = input;
   const agentRunner = pipeline.agentRunner;
   const registry = pipeline.surfaces;
   if (input.pass !== "full" || !input.wasFullyStarted || !agentRunner || !registry) return;
@@ -267,8 +210,11 @@ async function drain(input: StopInput): Promise<void> {
         runCleanup: cleanup.run,
         graceful: true,
       }),
-    stopRemainingRequestProducers: () => stopRemainingRequestProducers(input),
-    deadlineMs: drainDeadlineMs(hardDeadlineAtMs),
+    stopRemainingRequestProducers: async () => {
+      await stopRemainingRequestProducers(input);
+      cleanup.allowUntil(deadlineOf(input, "runs"));
+    },
+    deadlineMs: Math.max(0, deadlineOf(input, "drain") - Date.now()),
     runCleanup: cleanup.run,
     agentRunner,
     relays: pipeline.relays,
@@ -277,15 +223,14 @@ async function drain(input: StopInput): Promise<void> {
 
 /** Stops in the reverse order of the start. */
 async function stopExecutionAndOutputs(input: StopInput): Promise<void> {
-  const { pipeline, cleanup, hardDeadlineAtMs } = input;
+  const { pipeline, cleanup } = input;
   const safe = cleanup.run;
   const registry = pipeline.surfaces;
   await safe(
     "agentRunner.stop",
     () =>
-      pipeline.agentRunner?.stop({
-        deadlineAtMs: hardDeadlineAtMs - CORE_BLOB_STORE_CLEANUP_SLICE_MS,
-      }) ?? Promise.resolve(),
+      pipeline.agentRunner?.stop({ deadlineAtMs: deadlineOf(input, "runner") }) ??
+      Promise.resolve(),
   );
   await safe("jobService.close", () => pipeline.jobs?.close() ?? Promise.resolve());
   await safe("native.output.stop", () => pipeline.native?.stopOutput() ?? Promise.resolve());
@@ -367,7 +312,7 @@ export function retainResidualRouter(
 async function stopIngressAndRelease(
   input: StopInput,
   registry: RequestPipeline["surfaces"],
-  blobStoreClose: ReturnType<typeof scheduleBlobStoreClose>,
+  blobStore: BlobStore | null,
 ): Promise<void> {
   const { pipeline, cleanup, releases } = input;
   const safe = cleanup.run;
@@ -406,42 +351,62 @@ async function stopIngressAndRelease(
   pipeline.publicationRetry = null;
   await safe("redisHealthPing.close", releases["redisHealthPing.close"]);
   await safe("bus.close", releases["bus.close"]);
+  cleanup.allowUntil(deadlineOf(input, "storage"));
   await safe("resourceService.close", async () => {
     await pipeline.resources?.close();
     pipeline.resources = null;
   });
-  await blobStoreClose?.closeNow();
+  await closeBlobStore(input, blobStore);
   for (const label of SERVICES) await safe(label, releases[label]);
   await safe(
     "requestMessageCache.stop",
     () => pipeline.requestMessageCache?.stop() ?? Promise.resolve(),
   );
+  cleanup.allowUntil(deadlineOf(input, "databases"));
   for (const label of STORES) await safe(label, releases[label]);
   pipeline.fullCleanupPending = false;
 }
 
 /**
  * Stops the request pipeline in the order that loses no accepted work: first what makes requests, then the runs
- * and their output until a deadline, then the consumers, the surfaces, the bus and the stores. A step that fails
- * is recorded in `cleanup`, and the next one still runs.
+ * and their output until a deadline, then the consumers, the surfaces, the bus and the stores. A step that fails, or
+ * that takes longer than `STOP_LEAVES_MS` allows, is recorded in `cleanup`, and the next one still runs. A caller that
+ * asks while a stop is under way waits for that one.
  */
 export async function stopRequestPipeline(input: StopInput): Promise<void> {
-  const { pipeline, pass, cleanup, hardDeadlineAtMs } = input;
+  const { pipeline } = input;
+  pipeline.stopping ??= stopParts(input).finally(() => {
+    pipeline.stopping = null;
+  });
+  await pipeline.stopping;
+}
+
+async function stopParts(input: StopInput): Promise<void> {
+  const { pipeline, pass, cleanup } = input;
+  // A job that ignores the first signal needs time of its own, so it gets that one now.
+  void pipeline.jobs?.close();
+  cleanup.allowUntil(deadlineOf(input, "start"));
+  if (pipeline.starting)
+    await cleanup.run("start.end", () => pipeline.starting ?? Promise.resolve());
+  cleanup.allowUntil(deadlineOf(input, "producers"));
   await cleanup.run("scheduleService.stop", () => pipeline.schedules?.stop() ?? Promise.resolve());
   await cleanup.run("native.ingress.stop", async () => pipeline.native?.stopIngress());
-  const blobStoreClose = scheduleBlobStoreClose(input);
+  const blobStore = pass === "full" ? (input.takeBlobStore?.() ?? null) : null;
   await drain(input);
   const registry = pipeline.surfaces;
+  cleanup.allowUntil(deadlineOf(input, "outputs"));
   if (pass === "full") await stopExecutionAndOutputs(input);
+  cleanup.allowUntil(deadlineOf(input, "connections"));
   // Residual routers follow outputs and precede ingress/adapters because they own bus subscriptions.
-  await stopResidualRouter(input);
-  if (pass === "full") await stopIngressAndRelease(input, registry, blobStoreClose);
+  if (pipeline.residualRouter)
+    await cleanup.run("residualRouter.stop", () => stopResidualRouter(input));
+  if (pass === "full") await stopIngressAndRelease(input, registry, blobStore);
   for (const supervision of pipeline.residualRouterDoneSupervisions) {
     await settleCoreResidualDiscordRequestRouterDone({
       supervision,
       cleanup,
       reportLatePanic: input.reportFatalError,
-      deadlineMs: drainDeadlineMs(hardDeadlineAtMs),
+      deadlineMs: Math.max(0, deadlineOf(input, "databases") - Date.now()),
     });
   }
   pipeline.residualRouterDoneSupervisions.length = 0;

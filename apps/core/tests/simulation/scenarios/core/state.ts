@@ -186,8 +186,6 @@ export class CoreState {
   live: SimulatedCore | undefined;
   /** The lives of Core that began to stop, and whether somebody asked for it or an error did. */
   readonly stopping = new Map<Generation, { readonly at: number; readonly isOrderly: boolean }>();
-  /** Those that could not start, and when they noticed. */
-  readonly failedStarts = new Map<Generation, number>();
   /** Those that stopped in order, and those of them that had time to finish what they were writing. */
   readonly stopped = new Set<Generation>();
   readonly drained = new Set<Generation>();

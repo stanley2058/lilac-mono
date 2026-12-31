@@ -70,7 +70,7 @@ test("the watchdog ends a Core that hears nothing of Redis", async () => {
     decisions: { [`stall:core@${TOOL_RUNS}`]: "<35000" },
   });
   expect(history).toContain("core#1 watchdog detected redis.ping");
-  expect(history).toContain("core#1 exits: with 1, before it has stopped");
+  expect(history).toContain("core#1 exits: with 1");
   expect(history.at(-1)).toBe(`${MESSAGE} ended: completed`);
 }, 30_000);
 

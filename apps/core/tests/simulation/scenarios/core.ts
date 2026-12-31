@@ -31,9 +31,7 @@ import { heartbeatChecks, isHeartbeat } from "./core/heartbeat-checks";
 import {
   isDeaf,
   isFailedTextReset,
-  isLateStatus,
   isLostDelivery,
-  isStuckInItsEnd,
   isStuckInItsStart,
   keepsCancelledInput,
   leftInRedis,
@@ -409,7 +407,6 @@ export const core: Scenario = {
               state.ended.push({ generation, topic, reader, at: simulation.now });
           },
           onCreated,
-          onFailedStart: () => state.failedStarts.set(generation, simulation.now),
         }),
     });
     const { process } = life;
@@ -493,7 +490,7 @@ export const core: Scenario = {
         for (const check of checks) check.check();
         settling.check();
         const { live } = state;
-        if (faultFree && (isStuckInItsStart(state) || isStuckInItsEnd(state))) process.restart();
+        if (faultFree && isStuckInItsStart(state)) process.restart();
         if (!faultFree || !live?.generation.alive) return;
         // Somebody notices in the end.
         if (isDeaf(state, live.generation)) {
@@ -531,7 +528,6 @@ export const core: Scenario = {
         probing = true;
         users.send(total + 2, { act: "mention", tools: 1 });
       },
-      excuses: (rejection) => isLateStatus(rejection),
       takeRejection(error) {
         if (!isFailedTextReset(error) && !isLostDelivery(state, error)) return false;
         const generation = state.core;

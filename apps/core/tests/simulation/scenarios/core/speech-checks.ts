@@ -1,6 +1,5 @@
 import type { ModelCall } from "../../models/language-model";
 import { NO_REPLY } from "../../models/model-speech";
-import { losesItsQuestion } from "./known-faults";
 import { staysAfterARetry } from "./model-faults";
 import type { RetryChecks } from "./retry-checks";
 import type { Check, CoreState, Request } from "./state";
@@ -86,7 +85,7 @@ export class SpeechChecks implements Check {
       (ending?.generation.failedStatements.length ?? 0) > 0;
     if (isForgotten) return;
     const missing = owed.find((paragraph) => !shown.includes(paragraph));
-    if (missing === undefined || losesItsQuestion(this.state, request, missing)) return;
+    if (missing === undefined) return;
     complain("less", `but its model also said ${missing}`);
   }
 

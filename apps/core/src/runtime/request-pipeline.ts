@@ -32,9 +32,32 @@ import type {
   SurfaceRequestIngressHandles,
 } from "./surface-runtime-lifecycle";
 
-/** How long a stopping Core waits for its runs and its last writes to the surfaces. */
-export const GRACEFUL_DRAIN_DEADLINE_MS = 3_000;
 export const DEFAULT_HARD_SHUTDOWN_DEADLINE_MS = 5_000;
+/**
+ * How a stop divides its time. Each phase is over when only this much is left until the process is forced to exit.
+ * What has not ended by then is left behind, so that the databases always close. Time that a phase does not need goes
+ * to the next one.
+ */
+export const STOP_LEAVES_MS = {
+  /** A start that the stop interrupts ends the step that it is in. */
+  start: 4_000,
+  /** The router puts its held messages back, and then everything else that makes requests ends. */
+  producers: 3_000,
+  /** Runs go on, and are broken off then. Surfaces write what is left. */
+  drain: 2_000,
+  /** Runs that were broken off, and surfaces, have ended. */
+  runs: 1_750,
+  /** The runner gives up on its runs. */
+  runner: 1_500,
+  /** The runner, its jobs and the output have ended. */
+  outputs: 1_250,
+  /** Nothing is connected to a surface or to the bus. */
+  connections: 750,
+  /** Files and the blob store are closed. */
+  storage: 350,
+  /** The databases are closed. */
+  databases: 50,
+} as const;
 
 export type AgentRunner = Awaited<ReturnType<typeof startBusAgentRunner>>;
 
@@ -85,6 +108,10 @@ export type RequestPipeline = {
   agentRunner: AgentRunner | null;
   engine: WorkflowEngine | null;
   heartbeat: HeartbeatService | null;
+  /** Settles when a start that is under way has ended, however it did. */
+  starting: Promise<void> | null;
+  /** The stop that is under way. */
+  stopping: Promise<void> | null;
   fullCleanupPending: boolean;
 };
 
@@ -122,6 +149,8 @@ export function createRequestPipeline(): RequestPipeline {
     agentRunner: null,
     engine: null,
     heartbeat: null,
+    starting: null,
+    stopping: null,
     fullCleanupPending: true,
   };
 }

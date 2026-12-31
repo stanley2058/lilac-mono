@@ -1,7 +1,7 @@
 import type { Generation } from "../../engine/simulation";
 import type { SimulatedQuestions, StoredAnswer } from "../../models/questions";
 import { Deadlines } from "./deadline";
-import { isFailedStart, isLaterRun, joinedAnEndedOne } from "./known-faults";
+import { isLaterRun, joinedAnEndedOne } from "./known-faults";
 import type { QuestionUsers } from "./question-users";
 import type { Check, CoreState } from "./state";
 
@@ -142,9 +142,7 @@ export function questionChecks(
     const last = model.calls.findLast(
       ({ deliveryId, complete }) => deliveryId === run.id && complete,
     );
-    if (!last?.results.includes(row.toolCallId) || isFailedStart(state, last.generation)) return;
-    // The life that ended the run can do that without another call of its model.
-    if (run.writer && isFailedStart(state, run.writer)) return;
+    if (!last?.results.includes(row.toolCallId)) return;
     const [news] = questions.news.filter((other) => other.call === last && other.name === name);
     if (news && (row.state !== "answered" || news.answers)) return;
     // A summary stands for what an earlier call of the run has read.
