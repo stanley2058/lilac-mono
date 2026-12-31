@@ -2264,6 +2264,12 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       const ofLane = this.livePart(0).slice(0, -1);
       this.messages.discard(({ part }) => part!.startsWith(ofLane) && !this.isPartOfAnswer(part!));
     }
+    // An earlier start of Core can have posted the final reply before it learned of the cancel.
+    if (isCancel && this.firstMsg && this.isPreviewMode()) {
+      this.messages.discard(
+        ({ part }) => part!.startsWith("final:") && !this.isPartOfAnswer(part!),
+      );
+    }
     // The last preview has all that the ones above the steering messages have.
     if ((isCancel || reason === "failed") && this.firstMsg && this.isPreviewMode()) {
       const live = this.livePart(0);

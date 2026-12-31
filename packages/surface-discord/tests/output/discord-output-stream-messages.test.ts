@@ -198,6 +198,27 @@ describe.concurrent("the messages of a Discord answer", () => {
     });
   });
 
+  it("removes the final reply of an ended start when the answer ends as a cancel", async () => {
+    const { output, restart, shown, failures, recheckDelayMs } = answer("preview");
+    failures.failReplyAt = 1;
+    failures.replyFailure = Object.assign(new Error("refused"), { status: 403, code: 50_013 });
+    const broken = output();
+    const long = `${"first ".repeat(300)}\n\n${"second ".repeat(280)}`;
+    await show(broken, text(long));
+    expect((await broken.finish()).isErr()).toBe(true);
+    expect(shown()).toHaveLength(2);
+
+    restart();
+    const last = output();
+    await show(last, text(long));
+    (await last.abort("cancel")).unwrap();
+
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0]).toContain("second");
+    expect(shown()[0]).not.toStartWith("first first");
+    expect(recheckDelayMs()).toBeNull();
+  });
+
   it("comes back for a preview that Discord did not delete", async () => {
     const { output, restart, shown, messageFetchFailures, recheckDelayMs } = (() => {
       const messageFetchFailures: Error[] = [];
