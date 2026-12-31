@@ -762,8 +762,17 @@ export function createNativeExecution(options: {
     });
   }
 
-  /** Whether no file of this input made progress for the whole limit. */
+  function isUploadReady(uploadId: string): boolean {
+    return store.getUpload(uploadId).match({
+      ok: ({ state }) => state === "ready",
+      err: () => false,
+    });
+  }
+
+  /** Whether this input waits for a file, and none made progress for the whole limit. */
   function isUploadStalled(input: NativeInputRecord): boolean {
+    // An input stays "uploading" until its turn comes, also when all of its files are there.
+    if (input.attachmentIds.every(isUploadReady)) return false;
     const uploadProgress = options.uploadProgress ?? (() => 0);
     const progress = input.attachmentIds.reduce((sum, id) => sum + uploadProgress(id), 0);
     const now = performance.now();

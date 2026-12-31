@@ -85,6 +85,27 @@ test("a file that comes further keeps its message waiting", async () => {
   f.close();
 });
 
+test("a message whose files are all there waits as long as the messages before it", async () => {
+  const f = fixture();
+  f.submit("first");
+  await pass(f);
+  const [lost, whole] = [reserve(f), reserve(f)];
+  const stalled = f.submit("a lost file", "followup", [lost]);
+  await pass(f);
+  const waiting = f.submit("a whole file", "followup", [whole]);
+  settle(f, whole, "ready");
+  await pass(f);
+
+  await pass(f, 60);
+  expect(stateOf(f, waiting.inputId)).toBe("uploading");
+
+  await f.finish();
+  await pass(f);
+  expect(stateOf(f, stalled.inputId)).toBe("failed");
+  expect(stateOf(f, waiting.inputId)).toBe("admitted");
+  f.close();
+});
+
 test("a steer whose file never arrives fails in a turn of its own", async () => {
   const f = fixture();
   f.submit("first");
