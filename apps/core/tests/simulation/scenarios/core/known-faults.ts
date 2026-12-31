@@ -262,9 +262,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The dispatch of a workflow agent keeps its model. When that agent has to start again after the default model was
   // changed, Core asks for the new model, refuses its own request because it is not the old one, and the run fails.
   "changed-model-fails-a-repeated-agent",
-  // A run has taken another message, and a restart puts it back into the queue. When a user cancels it there, Core ends
-  // only the run itself. The message stays open until the next start.
-  "cancelled-run-keeps-its-messages",
   // A starting router publishes a message again that a request of the earlier Core has. When Redis does not confirm that
   // in time, the router takes its own request for published, although there is none. The runner then has to hand on the
   // messages of a cancelled run, and the router drops them, because it believes that this request has them.
@@ -332,26 +329,6 @@ export function isInUnmadeRequest(
   return unclearRepeats.some(
     ({ deliveryId, generation }) =>
       requests.get(deliveryId)?.channel === channel && endedAt! >= generation.startedAt,
-  );
-}
-
-/** Whether a user has cancelled a run in the queue, and a message that joined it in an earlier life stays open. */
-export function keepsCancelledInput({ requests }: CoreState, life: Generation): boolean {
-  if (!KNOWN_FAULTS.has("cancelled-run-keeps-its-messages")) return false;
-  const all = [...requests.values()];
-  return all.some(
-    (cancelled) =>
-      cancelled.outcome?.code === "cancelled-while-queued" &&
-      cancelled.queue === "prompt" &&
-      cancelled.recorder !== life &&
-      cancelled.endedAt! >= life.startedAt &&
-      all.some(
-        (other) =>
-          other.requestId === cancelled.requestId &&
-          other.recorder !== life &&
-          other.queue !== "prompt" &&
-          !other.outcome,
-      ),
   );
 }
 

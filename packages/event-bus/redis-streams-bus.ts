@@ -75,7 +75,7 @@ const DEFAULT_MAX_MESSAGES = 50;
 const DEFAULT_BLOCK_MS = 1000;
 /** Longer than ioredis waits for a connection to close, and within Core's shutdown deadline. */
 const DELIVERY_STOP_TIMEOUT_MS = 2_500;
-const OUTPUT_STREAM_TTL_SECONDS = 24 * 60 * 60;
+export const OUTPUT_STREAM_TTL_SECONDS = 24 * 60 * 60;
 export const REQUEST_PUBLICATION_CLAIM_TTL_MS = 30_000;
 const TRIM_DEBOUNCE_MS = 100;
 const TAIL_REPLAY_TOPICS = new Set<Topic>(["evt.request", "evt.adapter"]);

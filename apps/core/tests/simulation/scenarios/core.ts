@@ -33,7 +33,6 @@ import {
   isFailedTextReset,
   isLostDelivery,
   isStuckInItsStart,
-  keepsCancelledInput,
   leftInRedis,
 } from "./core/known-faults";
 import { leftovers } from "./core/leftover-checks";
@@ -362,7 +361,6 @@ export const core: Scenario = {
       unfinished: () => unfinished((requestId) => !isHeartbeat(requestId)),
       askedAt: () => users.askedAt,
       restart: () => process.restart(),
-      isKept: () => keepsCancelledInput(state, state.live!.generation),
     });
 
     const life = new CoreLife(state, {

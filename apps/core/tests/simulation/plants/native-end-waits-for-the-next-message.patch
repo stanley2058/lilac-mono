@@ -1,25 +1,24 @@
 scenario: native
 cases: 400
-A run ends with an error when Core cannot publish the next message of its conversation, and its session then never ends.
+The end of a run waits for the next message of its conversation, and a session never goes on when Core cannot publish that message.
 `work-settles` must notice.
 
-diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
-index 618ea36..575d45f 100644
---- a/apps/core/src/surface/bridge/bus-agent-runner.ts
-+++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
-@@ -8038,6 +8038,6 @@ export async function startBusAgentRunner(params: {
-         );
-         const settlementError = settled?.match({ ok: () => null, err: (error) => error });
--        // Throwing here would leave the session running for good.
-         if (settlementError) {
-+          throw settlementError;
-           logger.error(
-             "native request settlement failed",
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner/request-ends.ts b/apps/core/src/surface/bridge/bus-agent-runner/request-ends.ts
+index f6bbed936..cde599add 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner/request-ends.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner/request-ends.ts
+@@ -166,5 +166,5 @@ export function createRequestEnds(context: {
+       for (const { requestDeliveryId } of deliveriesOf(end))
+         context.onRequestSettled?.(requestDeliveryId);
+-      if (!isStored) context.supervise(repeat(end));
++      if (!isStored) await new Promise<void>(() => {});
+       return isStored;
+     },
 diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
-index 5d411d3..fb772f7 100644
+index b8ca2a791..43b0405f6 100644
 --- a/packages/surface-native/src/execution.ts
 +++ b/packages/surface-native/src/execution.ts
-@@ -886,6 +886,5 @@ export function createNativeExecution(options: {
+@@ -888,6 +888,5 @@ export function createNativeExecution(options: {
        yield* completeInput(input, outcome);
        activeCompactions.delete(input.requestId);
 -      await admitNext(native.threadId);

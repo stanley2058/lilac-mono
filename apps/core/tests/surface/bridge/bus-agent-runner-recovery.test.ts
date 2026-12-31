@@ -149,7 +149,7 @@ function prepareGithubRequest(
     requestDeliveryId: string;
     requestId: string;
     sessionId: string;
-    queue?: "prompt" | "steer";
+    queue?: "prompt" | "steer" | "interrupt";
     messages: PreparedRequest["envelope"]["data"]["messages"];
     raw?: unknown;
     inputHandles?: PreparedRequest["inputHandles"];
@@ -1204,6 +1204,89 @@ describe("durable accepted runner recovery", () => {
       expect(recovered.notices).toHaveLength(1);
       expect(recovered).toMatchObject({ owner: "terminal", steer: "terminal" });
     });
+  });
+
+  it("ends what a resumed run had taken when a cancel takes it out of the queue", async () => {
+    using delivery = openRequestDelivery();
+    const { store, requestDelivery } = delivery;
+    const sessionId = "cancelled-resumed-run";
+    const working = { requestId: `github:${sessionId}:working`, sessionId };
+    const waiting = { requestId: `github:${sessionId}:waiting`, sessionId };
+    const workingId = crypto.randomUUID();
+    const waitingId = crypto.randomUUID();
+    const steerId = crypto.randomUUID();
+    const cancelId = crypto.randomUUID();
+    const messages: StoredMessageV1[] = [{ role: "user", content: "request" }];
+    const inputs = [
+      { ...working, requestDeliveryId: workingId, messages },
+      { ...waiting, requestDeliveryId: waitingId, messages },
+      {
+        ...waiting,
+        requestDeliveryId: steerId,
+        queue: "steer" as const,
+        messages,
+        raw: { requiresActive: true },
+      },
+    ];
+    for (const [index, input] of inputs.entries()) {
+      prepareGithubRequest(store, { ...input, createdAt: index + 1 });
+      await requestDelivery.handleDelivery(input.requestDeliveryId, `${index + 1}-0`);
+    }
+    const cancel = {
+      ...waiting,
+      requestDeliveryId: cancelId,
+      queue: "interrupt" as const,
+      messages: [],
+      raw: { cancel: true, cancelQueued: true },
+    };
+    prepareGithubRequest(store, { ...cancel, createdAt: 4 });
+    const removed: string[] = [];
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await using harness = await startScriptedRunner({
+      startPaused: true,
+      requestDelivery,
+      agentRunJournal: testJournal({
+        removeReconciled: (runId) => {
+          removed.push(runId);
+          return Result.ok(undefined);
+        },
+      }),
+      doStream: async () => {
+        started.resolve();
+        await release.promise;
+        return level1TextStep("done");
+      },
+    });
+    const accepted = (id: string) => requestDelivery.loadAccepted(id).unwrap()!;
+    const resume = async (id: string, retainedIds: readonly string[]) => {
+      const record = accepted(id);
+      const head = activeRecoveryHead(record, 1, {
+        checkpoint: {
+          version: 1,
+          messages,
+          retainedRequestDeliveries: retainedIds.map((requestDeliveryId) => ({
+            requestDeliveryId,
+            outcome: { kind: "completed" as const, code: "active-input-applied" },
+          })),
+        },
+      });
+      (await harness.runner.resumeAcceptedDelivery(record, head)).unwrap();
+    };
+    await resume(workingId, []);
+    await resume(waitingId, [steerId]);
+    harness.runner.activate();
+    await started.promise;
+    await harness.publish({ ...cancel, text: "" });
+    release.resolve();
+    await harness.runner.waitForIdle();
+    const endOf = (id: string) => {
+      const record = store.load(id).unwrap();
+      return record.state === "terminal" ? record.outcome : record.state;
+    };
+    expect(endOf(waitingId)).toEqual({ kind: "cancelled", code: "cancelled-while-queued" });
+    expect(endOf(steerId)).toEqual({ kind: "completed", code: "active-input-applied" });
+    expect(removed).toContain(waitingId);
   });
 
   it("marks the terminal journal head before a blocked live-parent cleanup", async () => {

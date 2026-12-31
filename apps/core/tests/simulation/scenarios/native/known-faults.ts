@@ -24,9 +24,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A starting Core sends what waits before its runner subscribes. When Redis has lost the subscription of the earlier
   // Core, the new one begins after that request. Nobody ever hears of it, and its conversation waits for its end.
   "request-before-the-subscription-is-missed",
-  // A user stops a run, and Core ends before the runner has. The next Core rejects the request that the run began with,
-  // but not the steers that the run had read. Their deliveries and the journal of the run stay open until another start.
-  "steers-of-a-stopped-run-stay-open",
   // A run goes on after a restart, but Core cannot read its messages, and fails the request. It publishes no end for the
   // turn, and because the run has stored something already, it only marks the message as completed. The turn of the
   // failed message runs for good.
@@ -65,18 +62,6 @@ function isMissed({ redis }: NativeState, { state, streamId }: Request): boolean
     ({ lastDelivered, pending }) =>
       compareStreamIds(parseStreamId(streamId), lastDelivered) <= 0 &&
       pending.every(({ id }) => id !== streamId),
-  );
-}
-
-/** Whether this has joined a run that its user has stopped, and that a later Core has rejected. */
-export function isLeftByItsRun(state: NativeState, request: Request): boolean {
-  if (!KNOWN_FAULTS.has("steers-of-a-stopped-run-stay-open") || request.queue !== "steer")
-    return false;
-  const owner = state.ownerOf(request.requestId);
-  return (
-    owner?.outcome?.code === "native-admission-rejected" &&
-    state.inputOf(request)?.state === "canceled" &&
-    state.model.calls.some(({ inputs }) => request.inputs.every((name) => inputs.includes(name)))
   );
 }
 

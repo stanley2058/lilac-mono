@@ -266,6 +266,7 @@ import {
   type AgentRunnerRaw,
   type ParsedSubagentMeta,
 } from "./bus-agent-runner/raw";
+import { createRequestEnds, type RequestEnd } from "./bus-agent-runner/request-ends";
 import {
   createRunCheckpointWriter,
   restoredTurnMessageRef,
@@ -859,6 +860,7 @@ const COMPACTED_TOOL_CALL_SESSION_LIMIT = 1_000;
 const LIVE_PARENT_RECONCILE_MS = 1_000;
 const NATIVE_STORE_RETRY_MS = 250;
 const NOTICE_RETRY_MS = 1_000;
+const NATIVE_REJECTION = { kind: "cancelled", code: "native-admission-rejected" } as const;
 const SUBAGENT_RESULT_MATERIALIZATION_ATTEMPTS = 3;
 const WORKFLOW_REQUEST_CLAIM_HEARTBEAT_MS = 10_000;
 
@@ -1487,6 +1489,42 @@ export async function startBusAgentRunner(params: {
     markRunTerminal,
   } = runCheckpointWriter;
 
+  const requestEnds = createRequestEnds({
+    requestDelivery: params.requestDelivery,
+    journal: runCheckpointWriter.journal,
+    releaseRunCheckpointBlobs,
+    onRequestSettled: params.onRequestSettled,
+    supervise: (repetition) => void ignoreDetachedFailure(superviseDetachedOperation(repetition)),
+    logger,
+  });
+
+  function nativeEndOf(
+    entry: Enqueued,
+    outcome: RequestDeliveryTerminalOutcome,
+  ): RequestEnd["settleNative"] {
+    const { nativeExecution } = params;
+    const { requestDeliveryId, requestId, sessionId, raw } = entry;
+    if (entry.requestClient !== "native" || !requestDeliveryId || !nativeExecution)
+      return undefined;
+    if (outcome.kind !== "failed")
+      return async () =>
+        (await nativeExecution.rejected?.(requestDeliveryId)) ?? Result.ok(undefined);
+    return () =>
+      nativeExecution.settled({ requestId, requestDeliveryId, sessionId, raw }, "failed");
+  }
+
+  /** The end of an entry that no run took, with everything that the entry had taken. */
+  function endOfQueuedEntry(entry: Enqueued, outcome: RequestDeliveryTerminalOutcome): RequestEnd {
+    return {
+      requestId: entry.requestId,
+      sessionId: entry.sessionId,
+      requestDeliveryId: entry.requestDeliveryId,
+      outcome,
+      retained: entry.retainedRequestDeliveries,
+      settleNative: nativeEndOf(entry, outcome),
+    };
+  }
+
   async function resumeQueueLifecycleAttempt(
     attempt: QueueLifecycleAttempt,
     state: SessionQueue,
@@ -1510,30 +1548,15 @@ export async function startBusAgentRunner(params: {
           detail: attempt.detail,
         });
       }
-      if (params.requestDelivery) {
-        for (const queued of group.entries) {
-          if (!queued.requestDeliveryId) continue;
-          const terminalized = await params.requestDelivery.terminalize({
-            requestDeliveryId: queued.requestDeliveryId,
-            outcome: {
-              kind: "cancelled",
-              code:
-                attempt.kind === "buffered-absorption"
-                  ? "absorbed-into-active-control"
-                  : "cancelled-while-queued",
-            },
-            transportCommitRequired: true,
-          });
-          // The request that takes over a missed input can end it first.
-          const failure = terminalized.match({
-            ok: () => null,
-            err: (error) =>
-              attempt.kind !== "buffered-absorption" && RequestDeliveryConflict.is(error)
-                ? null
-                : error,
-          });
-          if (failure) return signalBusAgentRunnerHostFailure(failure);
-        }
+      const code =
+        attempt.kind === "buffered-absorption"
+          ? "absorbed-into-active-control"
+          : "cancelled-while-queued";
+      for (const queued of group.entries) {
+        const stored = await requestEnds.store(
+          endOfQueuedEntry(queued, { kind: "cancelled", code }),
+        );
+        if (stored.isErr()) return signalBusAgentRunnerHostFailure(stored.error);
       }
       removeQueuedEntriesByReference(state.queue, group.entries);
       for (const queued of group.entries) {
@@ -2836,6 +2859,7 @@ export async function startBusAgentRunner(params: {
 
   async function beginDrain(opts?: { deadlineMs?: number }) {
     draining = true;
+    requestEnds.stopRepeating();
     const deadlineMs = Math.max(1, opts?.deadlineMs ?? 3_000);
     const deadlineAtMs = Date.now() + deadlineMs;
     const abortGraceMs = Math.min(SHUTDOWN_ABORT_GRACE_MS, Math.floor(deadlineMs / 4));
@@ -3058,7 +3082,7 @@ export async function startBusAgentRunner(params: {
     const waits = state.queue.includes(entry) && !reservedQueueEntries.has(entry);
     if (waits) {
       if (outcome === "settled") {
-        await endMissedInput(entry, { kind: "abandoned", code: "target-ended" });
+        await requestEnds.end(endOfQueuedEntry(entry, { kind: "abandoned", code: "target-ended" }));
       }
       removeQueuedEntriesByReference(state.queue, [entry]);
       releaseControlOwners([entry]);
@@ -3076,9 +3100,13 @@ export async function startBusAgentRunner(params: {
     if (!recovered) return false;
     const { cancel, cancelledInput } = recovered;
     for (const input of new Set([entry, ...cancelledInput])) {
-      await endMissedInput(input, { kind: "cancelled", code: "cancelled-while-queued" });
+      await requestEnds.end(
+        endOfQueuedEntry(input, { kind: "cancelled", code: "cancelled-while-queued" }),
+      );
     }
-    await endMissedInput(cancel, { kind: "completed", code: "queued-cancel-applied" });
+    await requestEnds.end(
+      endOfQueuedEntry(cancel, { kind: "completed", code: "queued-cancel-applied" }),
+    );
     removeQueuedEntriesByReference(state.queue, [entry]);
     releaseControlOwners(new Set([entry, cancel, ...cancelledInput]));
     return true;
@@ -3139,30 +3167,6 @@ export async function startBusAgentRunner(params: {
     return resubmitted.unwrapOr(undefined) ?? "deferred";
   }
 
-  async function endMissedInput(
-    entry: Enqueued,
-    outcome: RequestDeliveryTerminalOutcome,
-  ): Promise<void> {
-    if (!entry.requestDeliveryId) return;
-    const ended = await params.requestDelivery?.terminalize({
-      requestDeliveryId: entry.requestDeliveryId,
-      outcome,
-      transportCommitRequired: true,
-    });
-    if (ended?.isErr()) {
-      logger.error(
-        "request delivery terminalization failed",
-        formatBridgeTaggedErrorForLog(ended.error, {
-          requestId: entry.requestId,
-          sessionId: entry.sessionId,
-          requestDeliveryId: entry.requestDeliveryId,
-        }),
-      );
-      return;
-    }
-    params.onRequestSettled?.(entry.requestDeliveryId);
-  }
-
   async function drainSessionQueue(sessionId: string, state: SessionQueue) {
     rethrowBusAgentRunnerPanic(terminalPanic);
     const queueDepthBefore = state.queue.length;
@@ -3185,16 +3189,15 @@ export async function startBusAgentRunner(params: {
     const failDequeuedEntry = async (cause: Error): Promise<void> => {
       // What a stop closes can be the reason.
       if (draining) return keepForNextStart();
+      if (!(await failUnmaterializableEntry(next, cause))) return keepForNextStart();
       releaseDequeuedSession();
-      await failUnmaterializableEntry(next, cause);
       startSessionQueueDrain(sessionId, state);
     };
     const endInvalidNativeEntry = async (cause: Error): Promise<void> => {
       if (isNativeStoreReadFailure(cause)) return failDequeuedEntry(cause);
-      const rejected = await rejectNativeDelivery(next.requestDeliveryId ?? "", cause);
+      await requestEnds.end(endOfQueuedEntry(next, NATIVE_REJECTION));
       releaseDequeuedSession();
-      if (rejected.isErr()) return signalBusAgentRunnerHostFailure(rejected.error);
-      if (next.identityOwner) requestMessageCache.releaseOwner(next.identityOwner);
+      releaseControlOwners([next]);
       startSessionQueueDrain(sessionId, state);
     };
     if (isCancelControlEntry(next)) {
@@ -3207,9 +3210,11 @@ export async function startBusAgentRunner(params: {
     if (next.queue !== "prompt" && parseRequestControlFromRaw(next.raw).autoFollowUp) {
       // A restart queues a steer, and the run that it is for would have taken it.
       const followUp = await followUpMissedSteer(next);
-      await endMissedInput(
-        next,
-        followUpOutcome(followUp, { kind: "abandoned", code: "control-target-absent" }),
+      await requestEnds.end(
+        endOfQueuedEntry(
+          next,
+          followUpOutcome(followUp, { kind: "abandoned", code: "control-target-absent" }),
+        ),
       );
       releaseControlOwners([next]);
       releaseDequeuedSession();
@@ -7921,121 +7926,45 @@ export async function startBusAgentRunner(params: {
         await flushRunCheckpointWriter(state.activeRun);
       }
       const checkpointWriterAbandoned = state.activeRun?.checkpointWriter.abandoned === true;
-      let owningDeliveryTerminalized = false;
+      const taken = state.activeRun?.retainedRequestDeliveries;
+      const retained = {
+        *[Symbol.iterator]() {
+          for (const [requestDeliveryId, outcome] of taken ?? [])
+            yield { requestDeliveryId, outcome };
+        },
+      };
+      const { nativeExecution } = params;
+      const { requestDeliveryId } = next;
+      const rememberNews = news.capture();
+      let isEndStored = shouldTerminalizeRequest && !(requestDeliveryId && params.requestDelivery);
       if (
         !terminalPanic &&
         !checkpointWriterAbandoned &&
         shouldTerminalizeRequest &&
-        terminalSurfaceWriteSatisfied &&
-        next.requestDeliveryId &&
-        params.requestDelivery
+        terminalSurfaceWriteSatisfied
       ) {
-        const terminalized = await params.requestDelivery.terminalize({
-          requestDeliveryId: next.requestDeliveryId,
+        isEndStored = await requestEnds.end({
+          requestId: next.requestId,
+          sessionId,
+          requestDeliveryId,
           outcome: { kind: requestTerminalKind },
-          ...(finalReplayDeadline === undefined
-            ? {}
-            : {
-                finalReplayDeadline,
-              }),
-          transportCommitRequired: true,
+          retained,
+          finalReplayDeadline,
+          onStored: rememberNews,
+          ...(next.requestClient === "native" && requestDeliveryId && nativeExecution
+            ? {
+                settleNative: () =>
+                  nativeExecution.settled(
+                    { requestId: next.requestId, requestDeliveryId, sessionId, raw: next.raw },
+                    requestTerminalKind,
+                  ),
+              }
+            : {}),
         });
-        if (terminalized.isErr()) {
-          logger.error(
-            "request delivery terminalization failed",
-            formatBridgeTaggedErrorForLog(terminalized.error, {
-              requestId: headers.request_id,
-              sessionId: headers.session_id,
-              requestDeliveryId: next.requestDeliveryId,
-            }),
-          );
-        } else {
-          owningDeliveryTerminalized = true;
-        }
-      }
-      let retainedDeliveriesTerminalized = true;
-      if (
-        !terminalPanic &&
-        !checkpointWriterAbandoned &&
-        shouldTerminalizeRequest &&
-        terminalSurfaceWriteSatisfied &&
-        params.requestDelivery
-      ) {
-        for (const [requestDeliveryId, retainedOutcome] of state.activeRun
-          ?.retainedRequestDeliveries ?? []) {
-          const terminalized = await params.requestDelivery.terminalize({
-            requestDeliveryId,
-            outcome: retainedOutcome,
-            ...(finalReplayDeadline === undefined ? {} : { finalReplayDeadline }),
-            transportCommitRequired: true,
-          });
-          terminalized.match({
-            ok: () => undefined,
-            err: (error) => {
-              retainedDeliveriesTerminalized = false;
-              logger.error(
-                "retained request delivery terminalization failed",
-                formatBridgeTaggedErrorForLog(error, {
-                  requestId: headers.request_id,
-                  sessionId: headers.session_id,
-                  requestDeliveryId,
-                }),
-              );
-            },
-          });
-        }
-      }
-      if (
-        !checkpointWriterAbandoned &&
-        owningDeliveryTerminalized &&
-        retainedDeliveriesTerminalized &&
-        next.requestDeliveryId
-      ) {
-        const removed = runCheckpointWriter.journal()?.removeReconciled(next.requestDeliveryId);
-        const removeError = removed?.match({ ok: () => null, err: (error) => error });
-        if (removed && !removeError) {
-          releaseRunCheckpointBlobs({
-            requestDeliveryId: next.requestDeliveryId,
-            requestId: next.requestId,
-            sessionId: next.sessionId,
-          });
-        }
-      }
-      if (
-        next.requestClient === "native" &&
-        next.requestDeliveryId &&
-        owningDeliveryTerminalized &&
-        !checkpointWriterAbandoned
-      ) {
-        const settled = await params.nativeExecution?.settled(
-          {
-            requestId: next.requestId,
-            requestDeliveryId: next.requestDeliveryId,
-            sessionId,
-            raw: next.raw,
-          },
-          requestTerminalKind,
-        );
-        const settlementError = settled?.match({ ok: () => null, err: (error) => error });
-        // Throwing here would leave the session running for good.
-        if (settlementError) {
-          logger.error(
-            "native request settlement failed",
-            formatBridgeTaggedErrorForLog(settlementError, {
-              requestId: next.requestId,
-              sessionId: next.sessionId,
-              requestDeliveryId: next.requestDeliveryId,
-            }),
-          );
-        }
-      }
-      const isEndStored =
-        owningDeliveryTerminalized ||
-        (shouldTerminalizeRequest && !(next.requestDeliveryId && params.requestDelivery));
-      if (!terminalPanic && isEndStored) news.capture()();
-      if (next.requestDeliveryId) params.onRequestSettled?.(next.requestDeliveryId);
-      for (const requestDeliveryId of state.activeRun?.retainedRequestDeliveries.keys() ?? []) {
-        params.onRequestSettled?.(requestDeliveryId);
+      } else {
+        if (!terminalPanic && isEndStored) rememberNews();
+        if (requestDeliveryId) params.onRequestSettled?.(requestDeliveryId);
+        for (const input of retained) params.onRequestSettled?.(input.requestDeliveryId);
       }
       state.agent = null;
       state.activeRequestId = null;
@@ -8144,7 +8073,7 @@ export async function startBusAgentRunner(params: {
     if (!params.requestDelivery) return Result.ok(undefined);
     const terminalized = await params.requestDelivery.terminalize({
       requestDeliveryId,
-      outcome: { kind: "cancelled", code: "native-admission-rejected" },
+      outcome: NATIVE_REJECTION,
       transportCommitRequired: true,
     });
     const rejection = await Result.gen(async function* () {
@@ -8159,6 +8088,7 @@ export async function startBusAgentRunner(params: {
   }
 
   function holdsRequestDelivery(requestDeliveryId: string): boolean {
+    if (requestEnds.holds(requestDeliveryId)) return true;
     for (const state of bySession.values()) {
       if (
         state.activeRun?.requestDeliveryId === requestDeliveryId ||
@@ -8398,6 +8328,7 @@ export async function startBusAgentRunner(params: {
 
   async function publishNativeIntakeFailure(
     request: NativeRunnerRequest,
+    recovery?: Enqueued["recovery"],
   ): Promise<BusAgentRunnerOperationFailed | null> {
     const published = await captureBusAgentRunnerOperation(
       "native request intake failure notice",
@@ -8408,7 +8339,8 @@ export async function startBusAgentRunner(params: {
           sessionId: request.sessionId,
           requestClient: "native",
           raw: preserveAgentRunnerRaw({ data: request }),
-          recovering: false,
+          recovering: recovery !== undefined,
+          recoveryOutputFrontier: recovery?.nativeOutputFrontier,
           prompt: "",
         });
         if (!output) return;
@@ -8463,93 +8395,53 @@ export async function startBusAgentRunner(params: {
 
   async function dropRecoveredCancel(entry: Enqueued): Promise<void> {
     releaseControlOwners([entry]);
-    if (!entry.requestDeliveryId || !params.requestDelivery) return;
-    const terminalized = await params.requestDelivery.terminalize({
-      requestDeliveryId: entry.requestDeliveryId,
-      outcome: { kind: "abandoned", code: "control-target-absent" },
-      transportCommitRequired: true,
-    });
-    const error = terminalized.match({ ok: () => null, err: (value) => value });
-    if (!error) return;
-    logger.error(
-      "recovered cancel could not be terminalized",
-      formatBridgeTaggedErrorForLog(error, {
-        requestId: entry.requestId,
-        sessionId: entry.sessionId,
-        requestDeliveryId: entry.requestDeliveryId,
-      }),
+    await requestEnds.end(
+      endOfQueuedEntry(entry, { kind: "abandoned", code: "control-target-absent" }),
     );
   }
 
-  async function failUnmaterializableEntry(entry: Enqueued, cause: Error): Promise<void> {
-    const context = {
-      requestId: entry.requestId,
-      sessionId: entry.sessionId,
-      requestDeliveryId: entry.requestDeliveryId,
-    };
+  /** Resolves to false when the user cannot be told before Core stops, so that the next start does it. */
+  async function failUnmaterializableEntry(entry: Enqueued, cause: Error): Promise<boolean> {
+    const { requestId, requestDeliveryId, sessionId, raw } = entry;
+    const context = { requestId, sessionId, requestDeliveryId };
     logger.error(
       "accepted request messages could not be materialized",
       formatBridgeTaggedErrorForLog(cause, context),
     );
-    if (entry.identityOwner) requestMessageCache.releaseOwner(entry.identityOwner);
-    await publishLifecycle({
-      bus,
-      headers: {
-        request_id: entry.requestId,
-        session_id: entry.sessionId,
-        request_client: entry.requestClient,
-      },
-      state: "failed",
-      detail: "stored request messages could not be loaded",
-    });
-    const requestDeliveryId = entry.requestDeliveryId;
-    if (!requestDeliveryId || !params.requestDelivery) return;
-    const outcomes: Array<readonly [string, RequestDeliveryTerminalOutcome]> = [
-      [requestDeliveryId, { kind: "failed", code: "stored-message-materialization-failed" }],
-      ...(entry.retainedRequestDeliveries ?? []).map(
-        (retained) => [retained.requestDeliveryId, retained.outcome] as const,
+    const nativeError =
+      entry.requestClient === "native" && requestDeliveryId
+        ? await publishNativeIntakeFailure(
+            { requestId, requestDeliveryId, sessionId, raw },
+            entry.recovery,
+          )
+        : null;
+    if (nativeError?.causeTag === "NativeOutputPublishFailed") return false;
+    const announced = await repeatUnsentNotice(() =>
+      captureBusAgentRunnerOperation("accepted request failure notice", () =>
+        publishLifecycle({
+          bus,
+          headers: {
+            request_id: requestId,
+            session_id: sessionId,
+            request_client: entry.requestClient,
+          },
+          state: "failed",
+          detail: "stored request messages could not be loaded",
+        }),
       ),
-    ];
-    let terminalized = true;
-    for (const [deliveryId, outcome] of outcomes) {
-      const result = await params.requestDelivery.terminalize({
-        requestDeliveryId: deliveryId,
-        outcome,
-        transportCommitRequired: true,
-      });
-      if (result.isErr()) {
-        terminalized = false;
-        logger.error(
-          "request delivery terminalization failed",
-          formatBridgeTaggedErrorForLog(result.error, {
-            ...context,
-            requestDeliveryId: deliveryId,
-          }),
-        );
-      }
-    }
-    if (!terminalized) return;
-    const removed = runCheckpointWriter.journal()?.removeReconciled(requestDeliveryId);
-    if (removed?.isOk()) releaseRunCheckpointBlobs({ ...context, requestDeliveryId });
-    if (entry.requestClient === "native") {
-      const settled = await params.nativeExecution?.settled(
-        {
-          requestId: entry.requestId,
-          requestDeliveryId,
-          sessionId: entry.sessionId,
-          raw: entry.raw,
-        },
-        "failed",
+    );
+    if (announced.isErr()) {
+      logger.error(
+        "accepted request failure notice failed",
+        formatBridgeTaggedErrorForLog(announced.error, context),
       );
-      const settlementError = settled?.match({ ok: () => null, err: (error) => error });
-      if (settlementError) {
-        logger.error(
-          "native request settlement failed",
-          formatBridgeTaggedErrorForLog(settlementError, context),
-        );
-      }
+      if (draining) return false;
     }
-    for (const [deliveryId] of outcomes) params.onRequestSettled?.(deliveryId);
+    releaseControlOwners([entry]);
+    await requestEnds.end(
+      endOfQueuedEntry(entry, { kind: "failed", code: "stored-message-materialization-failed" }),
+    );
+    return true;
   }
 
   async function cancelNativeSession(sessionId: string): Promise<ResultType<void, Error>> {
@@ -8563,15 +8455,8 @@ export async function startBusAgentRunner(params: {
     }
     const queued = state.queue.splice(0);
     for (const entry of queued) {
-      const rejected = await rejectNativeDelivery(
-        entry.requestDeliveryId ?? "",
-        new Error("Native session canceled"),
-      );
-      if (rejected.isErr()) {
-        nativeBlockedSessions.delete(sessionId);
-        return Result.err(rejected.error);
-      }
-      if (entry.identityOwner) requestMessageCache.releaseOwner(entry.identityOwner);
+      await requestEnds.end(endOfQueuedEntry(entry, NATIVE_REJECTION));
+      releaseControlOwners([entry]);
       reservedQueueEntries.delete(entry);
     }
     if (state.activeRun) {
@@ -8770,7 +8655,25 @@ export async function startBusAgentRunner(params: {
       });
       if (validated.isErr()) {
         if (isNativeStoreReadFailure(validated.error)) return Result.err(validated.error);
-        return rejectNativeDelivery(work.requestDeliveryId, validated.error);
+        logger.warn(
+          "accepted native request is refused",
+          formatBridgeTaggedErrorForLog(validated.error, {
+            requestId: work.requestId,
+            sessionId: work.sessionId,
+            requestDeliveryId: work.requestDeliveryId,
+          }),
+        );
+        await requestEnds.end({
+          requestId: work.requestId,
+          sessionId: work.sessionId,
+          requestDeliveryId: work.requestDeliveryId,
+          outcome: NATIVE_REJECTION,
+          retained: recoveryHead?.checkpoint?.retainedRequestDeliveries,
+          settleNative: async () =>
+            (await params.nativeExecution?.rejected?.(work.requestDeliveryId)) ??
+            Result.ok(undefined),
+        });
+        return Result.ok(undefined);
       }
     }
     if (recoveryHead?.state === "terminal") return Result.ok(undefined);

@@ -13,7 +13,7 @@ import { StoredRows } from "../../models/sqlite-rows";
 import { DATABASES } from "../../native-production";
 import type { LifeState } from "../core/life";
 import type { JobState, Outcome } from "../core/state";
-import { isLeftByItsRun, JOINED } from "./known-faults";
+import { JOINED } from "./known-faults";
 
 type Row = {
   readonly id: string;
@@ -103,10 +103,7 @@ export class NativeState implements LifeState, JobState {
   /** Those of them that something will still end. */
   get waiting(): readonly Request[] {
     const { blocked } = this.history;
-    return this.open.filter(
-      (request) =>
-        !blocked.has(this.inputOf(request)?.threadId ?? "") && !isLeftByItsRun(this, request),
-    );
+    return this.open.filter((request) => !blocked.has(this.inputOf(request)?.threadId ?? ""));
   }
 
   get isBusy(): boolean {

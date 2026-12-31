@@ -25,7 +25,10 @@ import {
   takeRecoveredCancel,
   type Enqueued,
 } from "../../../src/surface/bridge/bus-agent-runner/session-queue";
-import type { AgentRunRecoveryHead } from "@stanley2058/lilac-request-delivery/agent-run-journal";
+import {
+  AgentRunJournalConflict,
+  type AgentRunRecoveryHead,
+} from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { ResourceNotFound } from "@stanley2058/lilac-transcript/resource/errors";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
@@ -1047,6 +1050,69 @@ describe("session queue admission", () => {
     await stop("github");
     await lifecycle.terminal;
     expect(calls).toEqual(["input", "hold"]);
+  });
+
+  it("ends what a native run had taken when a user stopped it before a restart", async () => {
+    const terminalized: TerminalizedDelivery[] = [];
+    const removed: string[] = [];
+    const rejected: string[] = [];
+    const run = { requestId: "native:stopped:input", sessionId: "native:stopped" };
+    await using harness = await startScriptedRunner({
+      startPaused: true,
+      requestDelivery: recordingDelivery(terminalized),
+      agentRunJournal: {
+        openRun: () => Result.err(new AgentRunJournalConflict({ message: "No run may start" })),
+        writeCheckpoint: (handle) => Result.ok(handle),
+        markTerminal: (handle) => Result.ok(handle),
+        resetRun: () => Result.ok(undefined),
+        removeReconciled: (runId) => {
+          removed.push(runId);
+          return Result.ok(undefined);
+        },
+      },
+      nativeExecution: {
+        validate: () => Result.err(nativeFailure("stale", "The user stopped the run")),
+        settled: async () => Result.ok(undefined),
+        rejected: async (requestDeliveryId) => {
+          rejected.push(requestDeliveryId);
+          return Result.ok(undefined);
+        },
+      },
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const messages: StoredMessageV1[] = [{ role: "user", content: "stopped work" }];
+    const resumed = await harness.runner.resumeAcceptedDelivery(
+      acceptedRunnerDelivery({
+        ...run,
+        requestDeliveryId: "run",
+        requestClient: "native",
+        queue: "prompt",
+        messages,
+      }),
+      {
+        handle: { ...run, runId: "run", sequence: 1 },
+        state: "active",
+        createdAt: 1,
+        updatedAt: 1,
+        checkpoint: {
+          version: 1,
+          messages,
+          retainedRequestDeliveries: [
+            {
+              requestDeliveryId: "steer",
+              outcome: { kind: "completed", code: "active-input-applied" },
+            },
+          ],
+        },
+      },
+    );
+    expect(resumed.isOk()).toBe(true);
+    expect(terminalized).toEqual([
+      { requestDeliveryId: "run", kind: "cancelled", code: "native-admission-rejected" },
+      { requestDeliveryId: "steer", kind: "completed", code: "active-input-applied" },
+    ]);
+    expect(removed).toEqual(["run"]);
+    expect(rejected).toEqual(["run"]);
   });
 
   it("waits for a finalizing native run when another drain starts during its cleanup", async () => {
