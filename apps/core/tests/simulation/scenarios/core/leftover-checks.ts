@@ -88,6 +88,8 @@ function isExcused(state: CoreState, id: string): boolean {
   const { chat } = state;
   const { requestId } = chat.answers.find((answer) => answer.id === id) ?? {};
   if (requestId === undefined) return false;
+  // The relay that has lost it still waits, for an hour. The next life of Core knows that no more comes.
+  if (state.core && state.lostOutputs.get(requestId) === state.core) return true;
   // Discord has refused for good to change or to delete it.
   return chat.harmed.has(requestId);
 }

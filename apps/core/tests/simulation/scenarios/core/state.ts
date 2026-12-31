@@ -156,8 +156,8 @@ export class CoreState {
   readonly damaged = new Set<string>();
   /** The requests that a user has cancelled before Core had made them. */
   readonly cancelledEarly = new Set<string>();
-  /** The requests of whose output Redis has lost something, or the notice that it begins. */
-  readonly lostOutputs = new Set<string>();
+  /** The requests of whose output Redis has lost something, or the notice that it begins, and the life of Core then. */
+  readonly lostOutputs = new Map<string, Generation | undefined>();
   /** The entries that Redis no longer delivers. */
   readonly interrupted = new Set<string>();
   /** The requests whose answers Core has moved below another message, or is about to. */
@@ -312,12 +312,12 @@ export class CoreState {
     const present = new Set(this.redis.streams.get("evt.request")?.map(({ id }) => id));
     for (const { fields, id } of before.stream(this.redis.streamKey("evt.request"))?.entries ?? [])
       if (fields.type === "evt.request.reply" && !present.has(id))
-        this.lostOutputs.add(this.chat.named(fields.key!));
+        this.lostOutputs.set(this.chat.named(fields.key!), this.core);
     for (const { requestId } of this.requests.values()) {
       const topic = `out.req.${this.chat.withIds(requestId)}`;
       const kept = this.redis.streams.get(topic)?.length ?? 0;
       const had = before.stream(this.redis.streamKey(topic))?.entries.length ?? 0;
-      if (kept < had) this.lostOutputs.add(requestId);
+      if (kept < had) this.lostOutputs.set(requestId, this.core);
     }
   }
 
