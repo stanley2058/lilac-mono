@@ -13,6 +13,7 @@
     "build:remote-runner": "bun ../../scripts/build-remote-runner.ts",
     "build:workflow-parser": "bun ../../scripts/build-workflow-parser.ts",
     "test": "bun run build:native && LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=${CORE_TEST_PARALLEL:-16} --no-isolate --timings=test-timings.json",
+    "test:simulator": "bun run build:native && bun test --parallel=2 ./tests/simulation/repeat.case.ts ./tests/simulation/campaign.case.ts",
     "test:isolated": "bun run build:native && bun test --parallel=${CORE_TEST_PARALLEL:-16} --timings=test-timings.json",
     "test:update-timings": "bun run build:native && LILAC_TEST_SHARED_WORKERS=1 bun test --parallel=${CORE_TEST_PARALLEL:-16} --no-isolate --timings=test-timings.json --update-timings"
   },

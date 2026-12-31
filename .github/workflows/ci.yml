@@ -138,6 +138,9 @@ jobs:
       - name: Test process and Redis resilience
         run: bun run test:resilience
 
+      - name: Test that the simulator repeats itself
+        run: bun run test:simulator
+
   e2e:
     name: End-to-end scenarios (${{ matrix.shard }}/2)
     runs-on: ubuntu-26.04

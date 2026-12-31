@@ -3,13 +3,13 @@ import { describe, expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { readCase } from "./engine/case-file";
-import { RecordedChooser, SeededChooser, seededRandom, type Decisions } from "./engine/decisions";
+import { RecordedChooser, type Decisions } from "./engine/decisions";
 import { explore } from "./engine/explore";
 import { SimulatedProcess } from "./engine/process";
 import { runCase, type Scenario, type World } from "./engine/run-case";
 import type { Generation, Simulation } from "./engine/simulation";
 import { loadProduction } from "./production";
-import { scenarioNamed, scenarioNames } from "./scenarios";
+import { scenarioNamed } from "./scenarios";
 
 const REGRESSIONS = path.join(import.meta.dir, "regressions");
 const DAY_MS = 24 * 60 * 60_000;
@@ -232,30 +232,6 @@ describe("simulated lifetimes", () => {
     expect(seen[3]! - seen[1]!).toBe(DAY_MS);
   });
 });
-
-/** Repeating a case shows the same for any seed. A case of `workers` takes up to half a minute, so it gets a short one. */
-const REPEATED_SEEDS: Readonly<Record<string, readonly number[]>> = { workers: [11] };
-
-test.each(
-  scenarioNames().flatMap((name) =>
-    (REPEATED_SEEDS[name] ?? [3, 4, 5]).map((seed) => [name, seed] as const),
-  ),
-)(
-  "%s: seed %i gives the same events, and so do its decisions",
-  async (name, seed) => {
-    const scenario = scenarioNamed(name);
-    const parameters = scenario.parameters(seededRandom(seed));
-    const input = { scenario, production, parameters, sharedHost: true };
-    // Bun fails a test for a rejection that nobody handles, and Core can end with one in these two ways.
-    const rates = { ...scenario.rates, cut: [0], sqlite: [0] };
-    const seeded = () => runCase({ ...input, chooser: new SeededChooser(seed, rates) });
-    const first = await seeded();
-    expect((await seeded()).trace).toEqual(first.trace);
-    const chooser = new RecordedChooser(first.decisions);
-    expect((await runCase({ ...input, chooser })).trace).toEqual(first.trace);
-  },
-  CASE_TIMEOUT_MS,
-);
 
 describe("publication", () => {
   const scenario = scenarioNamed("publication");

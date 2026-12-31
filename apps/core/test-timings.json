@@ -134,6 +134,18 @@
     "tests/surface/bridge/generated-command-content.test.ts": 0,
     "tests/surface/native/adapter.test.ts": 361,
     "tests/surface/native/computer.test.ts": 97,
-    "tests/surface/native/rpc-services.test.ts": 120
+    "tests/surface/native/rpc-services.test.ts": 120,
+    "tests/simulation/workers.test.ts": 11400,
+    "tests/simulation/extra-work.test.ts": 10600,
+    "tests/simulation/model-behavior.test.ts": 8200,
+    "tests/simulation/core-life.test.ts": 6100,
+    "tests/simulation/simulation.test.ts": 6000,
+    "tests/simulation/core.test.ts": 4300,
+    "tests/simulation/talk.test.ts": 3600,
+    "tests/simulation/workflow-models.test.ts": 3200,
+    "tests/simulation/redis-parity.test.ts": 2900,
+    "tests/simulation/faults.test.ts": 2400,
+    "tests/simulation/native.test.ts": 2000,
+    "tests/simulation/runner-parity.test.ts": 1300
   }
 }

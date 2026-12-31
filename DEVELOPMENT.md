@@ -365,7 +365,9 @@ production logs or ends in, or a fault that met a certain operation. A new case 
 decisions, adds others, and can take parameters or decisions of another case. A scenario can name more states with
 `features()`. A campaign avoids the conditions of a frequent known failure in most cases.
 
-A few small cases run in the ordinary tests. Campaigns do not run in `bun run check` or CI. A campaign keeps its state in
+A few small cases run in the ordinary tests. `bun run test:simulator` plays cases of every scenario three times to show
+that they repeat exactly, and runs a small campaign. CI runs it, and `bun run check` does not, so run it after you change
+the simulator. Longer campaigns run in neither. A campaign keeps its state in
 `~/.local/state/lilac-fuzz`, with a copy of the revision that it tests, so later work in the checkout does not change it.
 Its result does not depend on the number of workers. To move a campaign, copy its directory and the copy of its revision,
 then resume it.
