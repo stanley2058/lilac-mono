@@ -74,6 +74,13 @@ export function classifyBunSqliteError(cause: Error): BunSqliteErrorClassificati
   }).match({ ok: (value) => value, err: () => undefined });
 }
 
+const TEMPORARY_SQLITE_FAILURE = /^SQLITE_(?:BUSY|LOCKED|FULL|IOERR|CANTOPEN|NOMEM|PROTOCOL)/u;
+
+/** Whether the database could not do its work now, so that the same statement can succeed later. */
+export function isTemporarySqliteFailure({ code }: BunSqliteErrorClassification): boolean {
+  return TEMPORARY_SQLITE_FAILURE.test(code);
+}
+
 class BunSqliteRollbackSentinel<T, TOperationError> {
   readonly #result: Err<T, TOperationError>;
 

@@ -46,6 +46,7 @@ import {
   CorruptPersistedFields,
   createLogger,
   formatTaggedErrorForLog,
+  isTemporarySqliteFailure,
   MalformedSerialization,
   runBunSqliteTransaction,
   UnsupportedVersion,
@@ -71,7 +72,7 @@ import {
 } from "./codec";
 import { nativeOutputEventId, nativeUserDisplay } from "./identity";
 import { TURN_CREATED_AT, turnCompletedAtSql } from "./turn-timing";
-import { nativeFailure, type NativeStoreFailure } from "./errors";
+import { nativeFailure, NativeStoreFailure } from "./errors";
 import { NATIVE_UPLOAD_STAGING_MS } from "./upload-staging";
 import { wireActivityPart, wireChange, wireMessage } from "./activity-text";
 
@@ -121,7 +122,11 @@ type DisplayTurn = {
 function nativeSqliteFailure(cause: Error): NativeStoreFailure | undefined {
   const classified = classifyBunSqliteError(cause);
   if (!classified) return undefined;
-  return nativeFailure("sqlite", `Native store SQLite failure: ${classified.code}`);
+  return new NativeStoreFailure({
+    code: "sqlite",
+    message: `Native store SQLite failure: ${classified.code}`,
+    temporary: isTemporarySqliteFailure(classified),
+  });
 }
 
 export function nativeStoreTransaction<T>(

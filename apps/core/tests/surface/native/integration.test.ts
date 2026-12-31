@@ -1,5 +1,6 @@
 import { Result } from "better-result";
 import type { NativeOutputEvent } from "@stanley2058/lilac-event-bus";
+import { NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
 import { createNativeBusOutputSink } from "@stanley2058/lilac-surface-native/output";
 import { projectNativeOutput } from "@stanley2058/lilac-surface-native/output-projection";
 import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
@@ -488,6 +489,68 @@ describe("native runtime integration", () => {
       expect(linking).toHaveBeenCalledTimes(1);
     } finally {
       linking.mockRestore();
+      await fixture.close();
+    }
+  });
+
+  test("output waits for a store that has no room, and a stop ends the wait", async () => {
+    const fixture = await createNativeIntegrationFixture();
+    const { store, runtime } = fixture;
+    const projecting = spyOn(store, "projectTurn");
+    const sleeping = spyOn(Bun, "sleep").mockResolvedValue(undefined);
+    try {
+      const thread = store.createThread("owner", { commandId: "full" }).unwrap();
+      const { inputId } = store.acceptInput("owner", nativePrompt(thread.id, "Question")).unwrap();
+      const { requestId } = store.getInput(inputId).unwrap();
+      store.settleInput(inputId, "admitted").unwrap();
+      const attempt = store.beginOutputAttempt(requestId).unwrap();
+      const publish = (sequence: number, text: string) =>
+        createNativeBusOutputSink(fixture.bus)({
+          threadId: thread.id,
+          turnId: attempt.turnId,
+          generation: attempt.generation,
+          requestId,
+          attemptId: attempt.attemptId,
+          sequence,
+          ordinal: sequence,
+          eventId: `full-${sequence}`,
+          occurredAt: 100,
+          payload: {
+            type: "text",
+            stepId: "step",
+            position: 1,
+            partId: "part",
+            phase: "final_answer",
+            text,
+            incomplete: false,
+          },
+        });
+      const shown = () => JSON.stringify(store.sync("owner", thread.id).unwrap());
+      const full = Result.err(
+        new NativeStoreFailure({ code: "sqlite", message: "SQLITE_FULL", temporary: true }),
+      );
+
+      // One more than the bus delivers an event before it gives the event up.
+      for (let refused = 0; refused < 6; refused += 1) projecting.mockReturnValueOnce(full);
+      (await publish(1, "Kept.")).unwrap();
+      expect(shown()).toContain("Kept.");
+      expect(projecting).toHaveBeenCalledTimes(7);
+
+      const waiting = Promise.withResolvers<void>();
+      sleeping.mockImplementation(() => {
+        waiting.resolve();
+        return new Promise<void>(() => {});
+      });
+      projecting.mockReturnValueOnce(full);
+      const published = publish(2, "Later.");
+      await waiting.promise;
+      await runtime.stopOutput();
+      (await published).unwrap();
+      expect(shown()).not.toContain("Later.");
+      expect(fixture.fatalErrors).toEqual([]);
+    } finally {
+      sleeping.mockRestore();
+      projecting.mockRestore();
       await fixture.close();
     }
   });

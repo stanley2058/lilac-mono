@@ -4,8 +4,9 @@ import path from "node:path";
 import { createToolServer } from "../../../src/tool-server/create-tool-server";
 import { RequestControlAuthority } from "../../../src/tool-server/request-control-authority";
 import { Attachment } from "../../../src/tool-server/tools/attachment";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { lilacEventTypes } from "@stanley2058/lilac-event-bus";
+import { NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
 import { NativeThreadStore } from "../../../../../packages/client/src/thread-store";
 import {
   threadEventSchema,
@@ -240,6 +241,44 @@ test("workflow cancellation settles an observed child even before model output a
   } finally {
     controller.abort();
     await events?.return?.();
+    await f.close();
+  }
+}, 15000);
+
+test("a cancelled run closes its stream after the store had no room for it", async () => {
+  const f = await fixture();
+  const settling = spyOn(f.store, "settleAgentStream");
+  const sleeping = spyOn(Bun, "sleep").mockResolvedValue(undefined);
+  try {
+    f.workflows.transitionRun({
+      runId: f.child.run.runId,
+      from: "running",
+      to: "cancelled",
+      now: Date.now(),
+      detail: "Stopped",
+    });
+    settling.mockReturnValueOnce(
+      Result.err(
+        new NativeStoreFailure({ code: "sqlite", message: "SQLITE_FULL", temporary: true }),
+      ),
+    );
+    (
+      await f.bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
+        runId: f.child.run.runId,
+        revisionId: f.child.run.revisionId,
+        state: "cancelled",
+        ts: Date.now(),
+      })
+    ).unwrap();
+    const stream = f.store.findAgentStream(f.child.run.runId).unwrap()!;
+    expect(f.store.syncAgentStream("owner", f.thread.id, stream.id).unwrap()).toMatchObject({
+      slots: [{ state: "canceled" }],
+    });
+    expect(settling).toHaveBeenCalledTimes(2);
+    expect(f.fatalErrors).toEqual([]);
+  } finally {
+    sleeping.mockRestore();
+    settling.mockRestore();
     await f.close();
   }
 }, 15000);

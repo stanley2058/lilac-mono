@@ -18,6 +18,7 @@ import { z } from "zod";
 import {
   classifyBunSqliteError,
   env,
+  isTemporarySqliteFailure,
   runBunSqliteTransaction,
   type PersistedDataError,
 } from "@stanley2058/lilac-utils";
@@ -109,15 +110,10 @@ export class DurableWorkflowInvariantViolation extends TaggedError(
 
 export type DurableWorkflowReadError = PersistedDataError | DurableWorkflowSqliteDriverFailure;
 
-const TEMPORARY_SQLITE_FAILURE = /^SQLITE_(?:BUSY|LOCKED|FULL|IOERR|CANTOPEN|NOMEM|PROTOCOL)/u;
-
-/** Whether the database could not do its work now, so that the same statement can succeed later. */
 export function isTemporaryWorkflowStoreFailure(error: Error): boolean {
-  const code =
-    error instanceof DurableWorkflowSqliteDriverFailure
-      ? error.code
-      : classifyBunSqliteError(error)?.code;
-  return code !== undefined && TEMPORARY_SQLITE_FAILURE.test(code);
+  const failure =
+    error instanceof DurableWorkflowSqliteDriverFailure ? error : classifyBunSqliteError(error);
+  return failure !== undefined && isTemporarySqliteFailure(failure);
 }
 
 /** Turns a temporary failure into a result. Handlers and timers use it, because what they throw ends Core. */

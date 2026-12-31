@@ -11,6 +11,8 @@ export type NativeStoreFailureCode =
 export class NativeStoreFailure extends TaggedError("NativeStoreFailure")<{
   readonly code: NativeStoreFailureCode;
   readonly message: string;
+  /** The database could not do its work now, so the same command can succeed later. */
+  readonly temporary?: boolean;
 }> {}
 
 export function nativeFailure(

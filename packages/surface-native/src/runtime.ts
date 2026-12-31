@@ -95,6 +95,7 @@ import {
 } from "./search-external";
 import { hydrateNativeConversationAttachments } from "./conversation-attachments";
 import { NativeSearchStore } from "@stanley2058/lilac-native-store/store-search";
+import { RetryBudget, retryTemporary } from "@stanley2058/lilac-utils/retry-temporary";
 import { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
 
 export function nativeRuntimeFailureToHost(error: Error): never {
@@ -122,6 +123,18 @@ function nativeOutputDeliveryPolicy(error: NativeStoreError): DeliveryDispositio
     case "conflict":
       return "retry";
   }
+}
+
+/** An event that is given up is missing from its thread for good, so a full or locked store gets it later. */
+function repeatWhileStoreRefuses<T>(
+  retries: RetryBudget,
+  attempt: () => NativeStoreResult<T>,
+): Promise<NativeStoreResult<T>> {
+  return retryTemporary(
+    retries.fork(),
+    async () => attempt(),
+    (error) => (error._tag === "NativeStoreFailure" && error.temporary ? 0 : null),
+  );
 }
 
 type NativeOutputSubscription = {
@@ -502,6 +515,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   let workflowOutput: NativeOutputSubscription | undefined;
   let sendOutput: NativeOutputSubscription | undefined;
   let outputStopping = false;
+  let outputRetries = RetryBudget.none();
   let unsubscribe: (() => void) | undefined;
   let stopModelCatalog: (() => void) | undefined;
   const nativeAdapterForContext: NativeAdapterForContext = (context) => {
@@ -627,6 +641,8 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     ResultType<void, NativeStoreError | EventDeliveryStartFailed | EventDeliveryStopFailed>
   > {
     outputStopping = false;
+    const retries = new RetryBudget(undefined, Number.POSITIVE_INFINITY);
+    outputRetries = retries;
     return Result.gen(async function* () {
       yield* questions.recover();
       yield* linkDeferredSends();
@@ -671,6 +687,39 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
               ),
             );
           });
+      const projectOutput = (event: NativeOutputEvent) =>
+        Result.gen(function* () {
+          const projected = store.projectTurn(
+            event.threadId,
+            event.generation,
+            event.eventId,
+            event.turnId,
+            projectOutputEvent(event),
+            {
+              requestId: event.requestId,
+              attemptId: event.attemptId,
+              run: event.run,
+              ...(event.payload.type === "reset"
+                ? { previousAttemptId: event.payload.previousAttemptId }
+                : {}),
+            },
+          );
+          const committedAt = performance.now();
+          const { relink } = yield* projected.tapError(() => {
+            metrics.handoffFailure("projection", event.threadId, event.requestId);
+          });
+          if (relink) yield* linkProjectedMessages(event.requestId);
+          const thread = store.getThreadRecord(event.threadId).unwrapOr(undefined);
+          if (thread)
+            metrics.committed(
+              thread.id,
+              thread.revision,
+              thread.historyGeneration,
+              event.requestId,
+              committedAt,
+            );
+          return Result.ok(undefined);
+        });
       const started = await options.bus.subscribeTopic(
         "evt.native.output",
         {
@@ -680,39 +729,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
           consumerId: consumerId(`${options.subscriptionPrefix}:native-output`),
           ordered: true,
         },
-        async (message) =>
-          Result.gen(function* () {
-            const projected = store.projectTurn(
-              message.data.threadId,
-              message.data.generation,
-              message.data.eventId,
-              message.data.turnId,
-              projectOutputEvent(message.data),
-              {
-                requestId: message.data.requestId,
-                attemptId: message.data.attemptId,
-                run: message.data.run,
-                ...(message.data.payload.type === "reset"
-                  ? { previousAttemptId: message.data.payload.previousAttemptId }
-                  : {}),
-              },
-            );
-            const committedAt = performance.now();
-            const { relink } = yield* projected.tapError(() => {
-              metrics.handoffFailure("projection", message.data.threadId, message.data.requestId);
-            });
-            if (relink) yield* linkProjectedMessages(message.data.requestId);
-            const thread = store.getThreadRecord(message.data.threadId).unwrapOr(undefined);
-            if (thread)
-              metrics.committed(
-                thread.id,
-                thread.revision,
-                thread.historyGeneration,
-                message.data.requestId,
-                committedAt,
-              );
-            return Result.ok(undefined);
-          }),
+        (message) => repeatWhileStoreRefuses(retries, () => projectOutput(message.data)),
         nativeOutputDeliveryPolicy,
       );
       const handle = yield* started;
@@ -723,9 +740,11 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
         { mode: "tail", offset: { type: "now" } },
         async (message) =>
           message.type === lilacEventTypes.EvtWorkflowRunChanged
-            ? subagents
-                .reconcile(message.data.runId)
-                .andThen(() => workflows.reconcile(message.data.runId))
+            ? repeatWhileStoreRefuses(retries, () =>
+                subagents
+                  .reconcile(message.data.runId)
+                  .andThen(() => workflows.reconcile(message.data.runId)),
+              )
             : Result.ok(undefined),
         () => "retry",
       );
@@ -967,6 +986,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   }
   async function stopOutput() {
     outputStopping = true;
+    outputRetries.cancel();
     const active = output;
     output = undefined;
     const workflowActive = workflowOutput;

@@ -505,6 +505,28 @@ test("a refused write returns an error and stores nothing of its command", () =>
   db.close();
 });
 
+test("only a failure that can pass is temporary", () => {
+  const { store, db } = fixture();
+  const thread = store.createThread("owner", { commandId: "new" }).unwrap();
+  const input = { ...prompt(thread.id, "input"), text: "x".repeat(50_000) };
+  db.run("PRAGMA max_page_count = 1");
+  expect(store.acceptInput("owner", input)).toMatchObject({
+    status: "error",
+    error: { code: "sqlite", temporary: true },
+  });
+  db.run("PRAGMA max_page_count = 100000");
+  db.run(
+    "CREATE TRIGGER refuse BEFORE INSERT ON native_records BEGIN SELECT RAISE(ABORT, 'refused'); END",
+  );
+  expect(store.acceptInput("owner", input)).toMatchObject({
+    status: "error",
+    error: { code: "sqlite", temporary: false },
+  });
+  db.run("DROP TRIGGER refuse");
+  expect(store.acceptInput("owner", input).isOk()).toBe(true);
+  db.close();
+});
+
 test("completed deletion removes native payloads while keeping fencing and idempotency receipts", () => {
   const path = `/tmp/lilac-native-delete-${crypto.randomUUID()}.sqlite`;
   const { store, db } = fixture(new Database(path));
