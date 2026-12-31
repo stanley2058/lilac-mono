@@ -66,15 +66,13 @@ import {
   CONTINUE_ATTEMPTS,
   continueDelayMs,
   openAnswerMessages,
+  missingFilesNotice,
   withAddedText,
   type EndedLane,
   type RelayAnswerStore,
 } from "./relay-answer";
 import type { StoredAnswer } from "@stanley2058/lilac-request-delivery/answer-store";
-import {
-  materializeSurfaceOutputAttachment,
-  type SurfaceOutputBlobMaterializationFailed,
-} from "./generated-output-materialization";
+import { materializeSurfaceOutputAttachment } from "./generated-output-materialization";
 
 class CmdRequestRequiredHeadersMissing extends TaggedError("CmdRequestRequiredHeadersMissing")<{
   readonly message: string;
@@ -188,11 +186,7 @@ class OutReqFinishFailed extends TaggedError("OutReqFinishFailed")<{
   readonly message: string;
 }> {}
 
-type OutReqDeliveryError =
-  | OutReqPushFailed
-  | OutReqFinishFailed
-  | SurfaceOutputBlobMaterializationFailed
-  | RelayEventCorrelationInvalid;
+type OutReqDeliveryError = OutReqPushFailed | OutReqFinishFailed | RelayEventCorrelationInvalid;
 
 type BusToAdapterEffect =
   | "abort-output"
@@ -226,7 +220,6 @@ function applyOutReqDeliveryPolicy(error: OutReqDeliveryError): DeliveryDisposit
   switch (error._tag) {
     case "OutReqPushFailed":
     case "OutReqFinishFailed":
-    case "SurfaceOutputBlobMaterializationFailed":
       return "stop";
     case "RelayEventCorrelationInvalid":
       return "dead-letter";
@@ -1115,6 +1108,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     let endedLanes: readonly EndedLane[] = [];
     /** The files that wait for the end of the answer, because an output that is given up loses its own. */
     let files: SurfaceAttachment[] = [];
+    let missingFiles: string[] = [];
     let recoveredOutputRefs =
       input.outputStart || messages.list().length > 0 ? [] : resolveRecoveredOutputRefs();
     const recoveredOutputRef = recoveredOutputRefs.at(-1);
@@ -1912,6 +1906,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
               case lilacEventTypes.EvtAgentOutputResponseBinary: {
                 if (addedFiles.has(outMsg.data.blob.objectId)) break;
+                addedFiles.add(outMsg.data.blob.objectId);
+                const filename = outMsg.data.filename ?? "file";
                 const materialized = await materializeSurfaceOutputAttachment({
                   blobStore: params.blobStore,
                   ...outMsg.data,
@@ -1922,10 +1918,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                     sessionId,
                     ...formatTaggedErrorForLog(materialized.error),
                   });
-                  processingError = materialized.error;
-                  return { status: "return", value: undefined } as const;
+                  missingFiles = [...missingFiles, filename];
+                  break;
                 }
-                addedFiles.add(outMsg.data.blob.objectId);
+                missingFiles = missingFiles.filter((missing) => missing !== filename);
                 files = [...files, materialized.value];
                 part = {
                   type: "attachment.add",
@@ -1942,8 +1938,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                 }
                 const delivery =
                   outMsg.data.delivery ?? resolveReplyDeliveryFromFinalText(outMsg.data.finalText);
-                const postsOnlyFiles =
-                  delivery === "skip" && platform === "discord" && files.length > 0;
+                const hasFiles = files.length > 0 || missingFiles.length > 0;
+                const postsOnlyFiles = delivery === "skip" && platform === "discord" && hasFiles;
                 if (postsOnlyFiles) await withdrawText();
 
                 if (delivery === "skip" && !postsOnlyFiles) {
@@ -2032,6 +2028,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                       : withAddedText(previousVisibleText, streamFinalText);
                 }
                 await correctEndedLanes(isContinuationOnlyFinal ? relayStream.fullText : finalText);
+                if (missingFiles.length > 0)
+                  streamFinalText = withAddedText(
+                    streamFinalText,
+                    missingFilesNotice(missingFiles),
+                  );
 
                 // The lanes above have all of the text, whatever else the last one has shown.
                 const hasNothingLeft = endedLanes.length > 0 && files.length === 0;

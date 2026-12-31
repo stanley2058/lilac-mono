@@ -68,6 +68,12 @@ export function withAddedText(text: string, added: string): string {
   return said && added ? `${said}\n\n${added}` : said || added;
 }
 
+export function missingFilesNotice(filenames: readonly string[]): string {
+  return filenames
+    .map((filename) => `Could not attach \`${filename.replaceAll("`", "")}\`.`)
+    .join("\n");
+}
+
 /** An inline answer above a message that has steered the run, by the part of the text that it shows. */
 export type EndedLane = {
   readonly lane: number;

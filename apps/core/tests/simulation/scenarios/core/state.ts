@@ -330,11 +330,22 @@ export class CoreState {
 
   /** How often a request has sent a file. Redis can have one publication twice. */
   sentCount(requestId: string, file: string): number {
-    const sent = this.outputEvents(requestId)
+    return new Set(this.#sentFiles(requestId, file)).size;
+  }
+
+  /** Whether the blob storage does not have a file that the request has sent, or has failed to give it. */
+  hasLostFile(requestId: string, file: string): boolean {
+    return this.#sentFiles(requestId, file).some((data) => {
+      const { json } = JSON.parse(data) as { json: { blob: { objectId: string } } };
+      return this.blobs?.isLost(json.blob.objectId) === true;
+    });
+  }
+
+  #sentFiles(requestId: string, file: string): readonly string[] {
+    return this.outputEvents(requestId)
       .filter(({ fields }) => fields.type === "evt.agent.output.response.binary")
       .map(({ fields }) => fields.data!)
       .filter((data) => data.includes(file));
-    return new Set(sent).size;
   }
 
   /** When the runner says that it began to answer, once for each time. */

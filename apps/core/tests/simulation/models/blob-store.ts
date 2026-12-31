@@ -96,6 +96,8 @@ export class SimulatedBlobs {
   onHang = (_generation: Generation): void => {};
   /** The bytes that the storage has at this moment. Only one in memory shows them. */
   kept: ReadonlyMap<string, Uint8Array> = new Map();
+  /** The objects that it has once failed to give to somebody who read them. */
+  readonly withheld = new Set<string>();
 
   private constructor(
     private readonly simulation: Simulation,
@@ -121,6 +123,14 @@ export class SimulatedBlobs {
     return blobs;
   }
 
+  /** Whether somebody who read the object could not get it. Only a storage in memory can tell. */
+  isLost(objectId: string): boolean {
+    if (this.withheld.has(objectId)) return true;
+    return ![...this.kept.keys()].some(
+      (key) => key.includes(objectId) && !key.startsWith("temporary/"),
+    );
+  }
+
   async open(generation: Generation): Promise<BlobStore> {
     const failed = (fate: string): void => {
       this.failures += 1;
@@ -128,7 +138,9 @@ export class SimulatedBlobs {
       if (fate === "silent") this.onHang(generation);
     };
     const store = await this.connect();
-    return new FaultyBlobStore(this.simulation, generation, store, failed);
+    return new FaultyBlobStore(this.simulation, generation, store, failed, (objectId) =>
+      this.withheld.add(objectId),
+    );
   }
 }
 
@@ -142,6 +154,7 @@ class FaultyBlobStore implements BlobStore {
     private readonly generation: Generation,
     private readonly store: BlobStore,
     private readonly failed: (fate: string) => void,
+    private readonly withhold: (objectId: string) => void,
   ) {}
 
   startStagedUpload(input: Parameters<BlobStore["startStagedUpload"]>[0]) {
@@ -161,11 +174,11 @@ class FaultyBlobStore implements BlobStore {
   }
 
   resolve(...args: Parameters<BlobStore["resolve"]>) {
-    return this.#call("resolve", () => this.store.resolve(...args), unavailable);
+    return this.#call("resolve", () => this.store.resolve(...args), this.#withheld(args[0]));
   }
 
   async open(ref: Parameters<BlobStore["open"]>[0]) {
-    const opened = await this.#call("open", () => this.store.open(ref), unavailable);
+    const opened = await this.#call("open", () => this.store.open(ref), this.#withheld(ref));
     return opened.map((read) => this.#follow(read));
   }
 
@@ -238,12 +251,20 @@ class FaultyBlobStore implements BlobStore {
     });
   }
 
+  #withheld({ objectId }: { readonly objectId: string }) {
+    return (operation: string): BlobAdapterFailure => {
+      this.withhold(objectId);
+      return unavailable(operation);
+    };
+  }
+
   #follow(read: BlobRead): BlobRead {
     const transfer = this.#decide("open transfer", TRANSFERS);
     if (transfer === "ok") return read;
     if (transfer !== "broken") {
       return { ...read, stream: this.#transferred(read.stream, transfer) as BlobRead["stream"] };
     }
+    this.withhold(read.ref.objectId);
     const ended = Promise.withResolvers<Awaited<BlobRead["completion"]>>();
     const stream = this.#transferred(read.stream, transfer, () =>
       ended.resolve(Result.err(new BlobReadSourceFailure({ message: MESSAGE }))),

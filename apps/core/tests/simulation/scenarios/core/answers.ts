@@ -6,6 +6,22 @@ import type { Check, CoreState, Request } from "./state";
 /** Core ends the answer of a cancelled request with this. */
 const CANCELLED = /(?:^|\n\n)Cancelled\.$/u;
 
+/** The relay ends an answer with this for each file that it could not get. */
+const MISSING_FILE = /(?:^|\n\n?)Could not attach `([^`]+)`\.$/u;
+
+/** The text without what the relay says below it of files that are lost indeed. */
+function withoutLostFiles(state: CoreState, requestId: string, text: string): string {
+  const [notice, file] = MISSING_FILE.exec(text) ?? [];
+  if (notice === undefined || !state.hasLostFile(requestId, file!)) return text;
+  return withoutLostFiles(state, requestId, text.slice(0, -notice.length));
+}
+
+/** Whether the finished answer of the request says that it could not get the file. */
+export function isToldLost(state: CoreState, requestId: string, file: string): boolean {
+  if (!state.hasLostFile(requestId, file)) return false;
+  return shownFor(state, requestId).includes(`Could not attach \`${file}\`.`);
+}
+
 /** Whether the message has its answer, or a model has decided that it needs none. */
 export function isAnswered(state: CoreState, name: string): boolean {
   if (state.unanswered.has(name)) return true;
@@ -195,10 +211,11 @@ export function answerChecks(state: CoreState): Check {
         requireOnce(id, requestId, text);
         // A steer ends an answer with what was there until then, and begins the next one with the rest.
         const isCancelled = state.cancelled.has(requestId);
-        const said = isCancelled ? text.replace(CANCELLED, "") : text;
+        const whole = withoutLostFiles(state, requestId, text);
+        const said = isCancelled ? whole.replace(CANCELLED, "") : whole;
         if (isCancelled && isFromModel(state, said)) continue;
         if (said === "" || outputs.some((output) => output.includes(said))) continue;
-        if (outputs.some((output) => isKeptWithEnd(state, text, output))) continue;
+        if (outputs.some((output) => isKeptWithEnd(state, whole, output))) continue;
         // After a crash the run begins again and can say something else than what is already there.
         if (chat.rest.writers.get(id)?.alive === false && isFromModel(state, said.trimEnd()))
           continue;

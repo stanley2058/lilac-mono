@@ -1233,6 +1233,55 @@ describe("bridgeBusToAdapter", () => {
       await bridge.stop();
     });
 
+    describe("with a file that the blob storage does not have", () => {
+      const fileOf = (blob: BlobHandleV1) => ({
+        blob,
+        mimeType: "text/plain",
+        filename: "report.txt",
+      });
+      const lostFile = () =>
+        fileOf({ version: 1, objectId: `b1_${crypto.randomUUID().replaceAll("-", "")}` });
+
+      it("posts the text and names the file", async () => {
+        const answer = await startStoredAnswer("discord:chan:lost_file");
+        const { adapter, bridge, run, publishOutput } = answer;
+        await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Here it is." });
+        await publishOutput(EvtAgentOutputResponseBinary, lostFile());
+
+        await publishOutput(EvtAgentOutputResponseText, { run, finalText: "Here it is." });
+
+        expect(finishedAnswers(adapter)).toEqual(["Here it is.\n\nCould not attach `report.txt`."]);
+        expect(answer.settledRun()).toBe(1);
+        await bridge.stop();
+      });
+
+      it("names the file of a run that decides not to answer", async () => {
+        const answer = await startStoredAnswer("discord:chan:silent_lost_file");
+        const { adapter, bridge, run, publishOutput } = answer;
+        await publishOutput(EvtAgentOutputResponseBinary, lostFile());
+
+        await publishOutput(EvtAgentOutputResponseText, { run, finalText: "", delivery: "skip" });
+
+        expect(finishedAnswers(adapter)).toEqual(["Could not attach `report.txt`."]);
+        await bridge.stop();
+      });
+
+      it("says nothing of it when the run has sent the file again", async () => {
+        const answer = await startStoredAnswer("discord:chan:file_again");
+        const { adapter, bridge, run, publishOutput } = answer;
+        await publishOutput(EvtAgentOutputResponseBinary, lostFile());
+        const again = await uploadTestBlob(new TextEncoder().encode("file"));
+        await publishOutput(EvtAgentOutputResponseBinary, fileOf(again));
+
+        await publishOutput(EvtAgentOutputResponseText, { run, finalText: "Here it is." });
+
+        expect(finishedAnswers(adapter)).toEqual(["Here it is."]);
+        const added = adapter.stream!.parts.filter(({ type }) => type === "attachment.add");
+        expect(added).toHaveLength(1);
+        await bridge.stop();
+      });
+    });
+
     it("corrects the text above a steer when the run has changed it since", async () => {
       const answer = await startStoredAnswer("discord:chan:corrected");
       const { adapter, bridge, run, publishOutput, publishReanchor } = answer;
