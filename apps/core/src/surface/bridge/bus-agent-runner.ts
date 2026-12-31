@@ -1,6 +1,8 @@
 import {
+  discordInputKeyMessageIds,
   discordInputKeys,
   discordInputMessageIds,
+  joinPromptMessageIds,
 } from "@stanley2058/lilac-surface-discord/discord-input";
 import { recoverAnthropicThinking } from "../../agent/anthropic-thinking-recovery";
 import { createModelMediaFilter } from "../../agent/model-media-filter";
@@ -125,6 +127,7 @@ import {
   type RetryBackoffDelayFailed,
   type TransformMessagesContext,
   type PrepareFullModelView,
+  isCompactionSummaryMessage,
 } from "@stanley2058/lilac-agent";
 
 import fs from "node:fs/promises";
@@ -274,6 +277,7 @@ import {
   parseRequestModelOverrideFromRaw,
   parseParentChannelIdFromRaw,
   parseGuildIdFromRaw,
+  getPromptMessageIdsFromRaw,
   parseRouterSessionModeFromRaw,
   parseSessionConfigIdFromRaw,
   parseSubagentMetaFromRaw,
@@ -2028,6 +2032,7 @@ export async function startBusAgentRunner(params: {
               }),
               modelOverride: deliveryData.modelOverride,
               raw,
+              promptMessageIds: getPromptMessageIdsFromRaw(raw),
               authenticatedOrigin: authenticatedRequest?.authenticatedOrigin,
               currentTurnUserId: trustedProjection.authenticatedOrigin?.userId,
               currentTurnMessageRef: trustedProjection.authenticatedOrigin?.messageRef,
@@ -3745,13 +3750,20 @@ export async function startBusAgentRunner(params: {
     };
     /** Set when a store does not take the result. The request then stays accepted, and nobody hears of an end. */
     let resultUnstored = false;
+    /** Only a summary hides which messages it has. What joined the run can be in it too. */
+    const coveredMessages = ([first]: readonly StoredMessageV1[]) => {
+      if (first === undefined || !isCompactionSummaryMessage(first)) return {};
+      const joined = discordInputKeyMessageIds(state.activeRun?.heldDiscordInput ?? []);
+      return { promptMessageIds: joinPromptMessageIds(next.promptMessageIds, joined) };
+    };
     const saveTranscript = (
       store: NonNullable<typeof params.transcriptStore>,
       transcript: Parameters<typeof store.saveRequestTranscript>[0],
     ) =>
       retryTemporary(
         storageRetries.fork(),
-        async () => store.saveRequestTranscript(transcript),
+        async () =>
+          store.saveRequestTranscript({ ...transcript, ...coveredMessages(transcript.messages) }),
         (error) => (TranscriptStoreSqliteDriverFailure.is(error) ? 0 : null),
       );
     let auxiliaryOutputTail = Promise.resolve();
@@ -9202,6 +9214,7 @@ export async function startBusAgentRunner(params: {
     const entry: Enqueued = {
       requestDeliveryId: record.requestDeliveryId,
       promptComposedTs: record.createdAt,
+      promptMessageIds: getPromptMessageIdsFromRaw(raw),
       requestId: work.requestId,
       sessionId: work.sessionId,
       requestClient: work.requestClient,

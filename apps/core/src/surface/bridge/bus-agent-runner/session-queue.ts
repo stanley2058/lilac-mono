@@ -55,6 +55,7 @@ import { joinCorePrimaryLineages } from "./lineage";
 import type { RunNews } from "./run-news";
 import {
   discordInputKeys,
+  joinPromptMessageIds,
   withoutDiscordInput,
 } from "@stanley2058/lilac-surface-discord/discord-input";
 
@@ -68,6 +69,8 @@ export type Enqueued = {
   requestDeliveryId?: string;
   /** The delivery is recorded as soon as its prompt is put together. */
   promptComposedTs?: number;
+  /** The messages in the chat that the prompt covers. Undefined when that is not known. */
+  promptMessageIds?: readonly string[];
   requestId: string;
   sessionId: string;
   requestClient: AdapterPlatform;
@@ -566,6 +569,7 @@ export function mergeQueuedForSameRequest(
       missing.length === next.storedMessages.length &&
       missing.every((message, index) => message === next.storedMessages[index]);
     joinedLineages.push(isWhole ? next.corePrimaryLineage : undefined);
+    first.promptMessageIds = joinPromptMessageIds(first.promptMessageIds, next.promptMessageIds);
     if (isLatePrompt) continue;
     first.currentTurnUserId = next.currentTurnUserId;
     first.currentTurnMessageRef = next.currentTurnMessageRef;

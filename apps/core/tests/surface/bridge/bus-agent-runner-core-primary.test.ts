@@ -52,6 +52,7 @@ import { createDiscordRelayPolicy } from "@stanley2058/lilac-surface-discord/dis
 import { getTestBlobStore } from "../../../../../packages/blob-storage/tests/helpers/blob-store";
 import { createTestResourceRegistry } from "../../../../../packages/transcript/tests/helpers/resource-registry";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
+import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import { inertClaudeControl } from "../../agent/claude-continuation-test-support";
 import { createCorePrimaryClaudeRuntime } from "../../../src/agent/core-primary-continuation";
@@ -338,7 +339,10 @@ describe("startBusAgentRunner prefix-lineage tool authority", () => {
 
     const compactingRequestId = "discord:tool-compaction:compacting";
     const compactingMessages = [
-      { role: "user", content: "compact this prefix" },
+      {
+        role: "user",
+        content: `${formatSurfaceMetadataLine({ platform: "discord", message_id: "102" })}\ncompact this prefix`,
+      },
     ] satisfies ModelMessage[];
     const compactingLineage = extendPrimaryManifest({
       store,
@@ -358,6 +362,7 @@ describe("startBusAgentRunner prefix-lineage tool authority", () => {
       text: "compact this prefix",
       messages: compactingLineage.segments.flatMap((segment) => segment.canonicalMessages),
       corePrimaryLineage: compactingLineage,
+      raw: { promptMessageIds: ["100", "101"] },
     });
     const compactingTerminal = await compactingLifecycle.terminal;
     if (compactingTerminal !== "resolved") {
@@ -370,6 +375,7 @@ describe("startBusAgentRunner prefix-lineage tool authority", () => {
     const checkpoint = store.getRequestTranscript({ requestId: compactingRequestId }).unwrap();
     expect(checkpoint?.contextMeta).toEqual({ type: "compaction", formatVersion: 1 });
     expect(checkpoint?.loadedCatalogIds).toEqual(["catalog-id"]);
+    expect(checkpoint?.promptMessageIds).toEqual(["100", "101", "102"]);
     if (!checkpoint?.transcriptDigest) throw new Error("compaction checkpoint missing");
     store.linkSurfaceMessagesToRequest({
       requestId: compactingRequestId,

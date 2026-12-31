@@ -331,6 +331,11 @@ export type TranscriptSnapshot = {
   loadedCatalogIds?: string[];
   /** When the prompt of the request was put together. Unknown for a row of an older version. */
   promptComposedTs?: number;
+  /**
+   * The messages in the chat that a row with a summary covers, from the oldest on. Unknown for a row of an older
+   * version, and when the prompt began with such a row.
+   */
+  promptMessageIds?: string[];
 };
 
 export type CoreOwnedBlobReference = {
@@ -774,6 +779,7 @@ export type TranscriptStore = {
     corePrimaryLineage?: CoreLineageManifestV2;
     loadedCatalogIds?: readonly string[];
     promptComposedTs?: number;
+    promptMessageIds?: readonly string[];
   }): ResultType<void, TranscriptStoreWriteError>;
 
   reconcileNativeTranscriptReferences?(input: {
@@ -1168,6 +1174,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     corePrimaryLineage?: CoreLineageManifestV2;
     loadedCatalogIds?: readonly string[];
     promptComposedTs?: number;
+    promptMessageIds?: readonly string[];
   }): ResultType<void, TranscriptStoreWriteError> {
     const now = Date.now();
     const preparedMessages = Result.gen(function* () {
@@ -1243,8 +1250,9 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         INSERT INTO request_transcripts (
           request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text,
           messages_json, context_meta_json, provider_state_json, stable_named_request_client,
-          transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          transcript_digest, loaded_catalog_ids_json, prompt_composed_ts,
+          prompt_message_ids_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(request_id) DO UPDATE SET
           session_id=excluded.session_id,
           request_client=excluded.request_client,
@@ -1257,7 +1265,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           stable_named_request_client=excluded.stable_named_request_client,
           transcript_digest=excluded.transcript_digest,
           loaded_catalog_ids_json=excluded.loaded_catalog_ids_json,
-          prompt_composed_ts=excluded.prompt_composed_ts;
+          prompt_composed_ts=excluded.prompt_composed_ts,
+          prompt_message_ids_json=excluded.prompt_message_ids_json;
         `,
             [
               input.requestId,
@@ -1274,6 +1283,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
               transcriptDigest,
               loadedCatalogIdsJson,
               input.promptComposedTs ?? null,
+              input.promptMessageIds ? JSON.stringify(input.promptMessageIds) : null,
             ],
           );
           if (input.requestClient === "native") {
@@ -1314,7 +1324,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           .query<PersistedTranscriptRow, [string]>(
             `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                     final_text, messages_json, context_meta_json, provider_state_json,
-                    stable_named_request_client, transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
+                    stable_named_request_client, transcript_digest, loaded_catalog_ids_json, prompt_composed_ts,
+                    prompt_message_ids_json
            FROM request_transcripts WHERE request_id = ?`,
           )
           .get(input.requestId);
@@ -2480,7 +2491,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           .query<PersistedTranscriptRow, [string]>(
             `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                   final_text, messages_json, context_meta_json, provider_state_json,
-                  stable_named_request_client, transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
+                  stable_named_request_client, transcript_digest, loaded_catalog_ids_json, prompt_composed_ts,
+                  prompt_message_ids_json
            FROM request_transcripts WHERE request_id = ?`,
           )
           .get(requestId),
@@ -3399,7 +3411,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           `
         SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text,
                messages_json, context_meta_json, provider_state_json, stable_named_request_client,
-               transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
+               transcript_digest, loaded_catalog_ids_json, prompt_composed_ts,
+               prompt_message_ids_json
         FROM request_transcripts
         WHERE request_id = ?
         `,
@@ -3451,7 +3464,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           `
         SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text,
                messages_json, context_meta_json, provider_state_json, stable_named_request_client,
-               transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
+               transcript_digest, loaded_catalog_ids_json, prompt_composed_ts,
+               prompt_message_ids_json
         FROM request_transcripts
         WHERE session_id = ? AND request_id != ?
           AND (? IS NULL OR (updated_ts, created_ts, rowid) < (
@@ -3502,7 +3516,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         .query<PersistedTranscriptRow, [string]>(
           `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                 final_text, messages_json, context_meta_json, provider_state_json,
-                 stable_named_request_client, transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
+                 stable_named_request_client, transcript_digest, loaded_catalog_ids_json, prompt_composed_ts,
+                 prompt_message_ids_json
          FROM request_transcripts WHERE request_id = ?`,
         )
         .get(input.requestId),
@@ -3521,7 +3536,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         .query<PersistedTranscriptRow, [string, AdapterPlatform, string]>(
           `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                 final_text, messages_json, context_meta_json, provider_state_json,
-                 stable_named_request_client, transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
+                 stable_named_request_client, transcript_digest, loaded_catalog_ids_json, prompt_composed_ts,
+                 prompt_message_ids_json
          FROM request_transcripts
          WHERE session_id = ? AND stable_named_request_client = ? AND request_id != ?
          ORDER BY updated_ts DESC, created_ts DESC, rowid DESC LIMIT 1`,

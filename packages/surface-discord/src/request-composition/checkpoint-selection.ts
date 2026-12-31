@@ -13,7 +13,7 @@ import {
 import { discordInputMessageIds } from "../discord-input";
 import { compareSnowflakes, requestOriginId } from "../discord-message-position";
 import { findPromptOfAWake, isWakeRequest } from "../wake-history";
-import { hadWorkOf, type PromptEvidence } from "./turn-order";
+import { hadWorkOf, promptHad, type PromptEvidence } from "./turn-order";
 
 const logger = createLogger({ module: "request-composition:checkpoint" });
 
@@ -68,11 +68,11 @@ export function resolveSurfaceSnapshots(input: {
 
 /** Whether the row has the conversation before its request too, as a summary. */
 export function holdsEarlierConversation(snapshot: TranscriptSnapshot): boolean {
-  const [first] = snapshot.messages;
-  return (
-    snapshot.contextMeta?.type === "compaction" ||
-    (first !== undefined && isCompactionSummaryMessage(first))
-  );
+  return snapshot.contextMeta?.type === "compaction" || holdsSummary(snapshot);
+}
+
+export function holdsSummary({ messages: [first] }: TranscriptSnapshot): boolean {
+  return first !== undefined && isCompactionSummaryMessage(first);
 }
 
 /**
@@ -112,8 +112,9 @@ function newestInputAtStart(snapshot: TranscriptSnapshot): string | undefined {
 }
 
 /**
- * Finds the messages that are older than the newest one of a compacted run, but that the run never had. Only the
- * request of such a message tells, because the summary of a message that joined the run does not name it.
+ * Finds the messages that are older than the newest one of a compacted run, but that the run never had. For what came
+ * after its start, only the request of such a message tells, because the summary of a message that joined the run does
+ * not name it.
  */
 function leftOutFinder(input: {
   checkpoint: TranscriptSnapshot;
@@ -134,9 +135,18 @@ function leftOutFinder(input: {
     const origin = requestOriginId(requestId, checkpoint.sessionId);
     return origin !== undefined && compareSnowflakes(origin, start) > 0;
   };
+  /** An earlier run that is in the prompt has the messages that joined it, also when its own summary took them. */
+  const hadRequest = (requestId: string): boolean => {
+    if (requestId === checkpoint.requestId) return true;
+    const origin = requestOriginId(requestId, checkpoint.sessionId);
+    return origin !== undefined && promptHad(checkpoint, origin) === true;
+  };
   return (messageId) => {
-    if (compareSnowflakes(messageId, start) <= 0 || held.has(messageId)) return false;
+    if (messageId === start || held.has(messageId)) return false;
+    const isOlder = compareSnowflakes(messageId, start) < 0;
+    if (isOlder && promptHad(checkpoint, messageId) !== false) return false;
     const requestId = requestIds.get(messageId) ?? findRequestId(messageId);
+    if (isOlder) return !requestId || !hadRequest(requestId);
     if (requestId) return requestId !== checkpoint.requestId && beganLater(requestId);
     // No request has the message. This says nothing once the requests of that time are forgotten.
     return (

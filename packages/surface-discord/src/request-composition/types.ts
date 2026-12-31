@@ -15,6 +15,8 @@ export type RequestCompositionResult = {
   messages: BusMessageV2[];
   inputHandles: readonly BlobHandleV1[];
   chainMessageIds: string[];
+  /** Undefined when the prompt begins with a summary that does not tell what it covers. */
+  promptMessageIds: string[] | undefined;
   mergedGroups: Array<{ authorId: string; messageIds: string[] }>;
   corePrimaryLineage: CorePrimaryLineageV2;
 };

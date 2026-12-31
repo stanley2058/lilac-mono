@@ -250,6 +250,20 @@ describe("lineage of queued input that a request has already", () => {
   });
 });
 
+describe("the messages that a merged prompt covers", () => {
+  const entry = (promptMessageIds?: readonly string[]) =>
+    ({ requestId: "request", storedMessages: [], promptMessageIds }) as unknown as Enqueued;
+
+  it.each([
+    { name: "are those of all parts", next: ["101", "99"], expected: ["99", "100", "101"] },
+    { name: "are not known when a part does not tell", next: undefined, expected: undefined },
+  ])("$name", ({ next, expected }) => {
+    const first = entry(["100", "101"]);
+    mergeQueuedForSameRequest(first, [entry(next)], new Set());
+    expect(first.promptMessageIds).toEqual(expected);
+  });
+});
+
 describe("input that comes before the prompt of its request", () => {
   const entry = (requestClient: string, queue: string, text: string) =>
     ({

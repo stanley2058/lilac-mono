@@ -1,8 +1,21 @@
 import type { TranscriptSnapshot } from "@stanley2058/lilac-transcript/transcript-store";
 
+import { PROMPT_MESSAGE_LIMIT } from "../discord-input";
 import { compareSnowflakes, requestOriginId } from "../discord-message-position";
 import { isWakeRequest } from "../wake-history";
 import type { FindRequestId, SurfaceSnapshots } from "./checkpoint-selection";
+
+/** Undefined when the row does not tell. What is older than a full list can have been cut off, so it counts as had. */
+export function promptHad(
+  { promptMessageIds }: Pick<TranscriptSnapshot, "promptMessageIds">,
+  messageId: string,
+): boolean | undefined {
+  if (!promptMessageIds) return undefined;
+  if (promptMessageIds.includes(messageId)) return true;
+  const oldest = promptMessageIds[0];
+  if (oldest === undefined || promptMessageIds.length < PROMPT_MESSAGE_LIMIT) return false;
+  return compareSnowflakes(messageId, oldest) < 0;
+}
 
 export type PromptEvidence = {
   /** The request that the message came too late for. Its prompt has the work of that request instead. */
@@ -50,5 +63,7 @@ export function hadWorkOf(
   if (origin === undefined) return false;
   if (findMissedRequestId?.(origin) === turn.requestId) return true;
   const posts = listPosts?.(turn.requestId, reader.promptComposedTs) ?? [];
-  return posts.some((messageId) => compareSnowflakes(messageId, origin) < 0);
+  return posts.some(
+    (messageId) => promptHad(reader, messageId) ?? compareSnowflakes(messageId, origin) < 0,
+  );
 }

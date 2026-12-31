@@ -1,6 +1,7 @@
 import {
   discordInputKeys,
   discordInputMessageIds,
+  joinPromptMessageIds,
   withoutDiscordInput,
   withoutDiscordMessages,
 } from "./discord-input";
@@ -71,6 +72,7 @@ import {
 } from "@stanley2058/lilac-request-delivery/prepare-bus-messages";
 import {
   holdsEarlierConversation,
+  holdsSummary,
   lastCoveredMessageId,
   ownTurnOfACompactedRun,
   resolveSurfaceSnapshots,
@@ -698,6 +700,7 @@ async function composeSelectedDiscordChain(input: {
       inputHandles: RequestCompositionResult["inputHandles"];
       mergedGroups: Array<{ authorId: string; messageIds: string[] }>;
       corePrimaryLineage: CorePrimaryLineageV2;
+      promptMessageIds: string[] | undefined;
     },
     RequestCompositionError
   >
@@ -1156,6 +1159,10 @@ async function composeSelectedDiscordChain(input: {
       }
       corePrimaryLineage = createFreshOnlyLineage(reason, currentCanonicalStart);
     }
+    const summaries = [
+      ...(checkpoint ? [checkpoint] : []),
+      ...transcriptSnapshotByMessageId.values(),
+    ].filter(holdsSummary);
     const preparedMessages: BusMessageV2[] = [];
     for (const segment of segmentInputs) {
       const prepared = await prepareStoredMessagesForBus({
@@ -1181,6 +1188,11 @@ async function composeSelectedDiscordChain(input: {
           messageIds: [...chunk.messageIds],
         })),
         corePrimaryLineage,
+        promptMessageIds: joinPromptMessageIds(
+          descendants.map(({ messageId }) => messageId),
+          discordInputMessageIds(messages),
+          ...summaries.map(({ promptMessageIds }) => promptMessageIds),
+        ),
       }),
     } as const;
   })();
@@ -1190,6 +1202,7 @@ async function composeSelectedDiscordChain(input: {
       inputHandles: RequestCompositionResult["inputHandles"];
       mergedGroups: Array<{ authorId: string; messageIds: string[] }>;
       corePrimaryLineage: CorePrimaryLineageV2;
+      promptMessageIds: string[] | undefined;
     },
     RequestCompositionPrimaryError
   > = outcome.value;
@@ -1833,6 +1846,7 @@ export async function composeRequestMessages(
       chainMessageIds: [],
       mergedGroups: [],
       corePrimaryLineage: createFreshOnlyLineage("empty-selection"),
+      promptMessageIds: [],
     });
   }
 
@@ -1913,6 +1927,7 @@ export async function composeRequestMessages(
     chainMessageIds: transformedChain.map((m) => m.messageId),
     mergedGroups: value.mergedGroups,
     corePrimaryLineage: value.corePrimaryLineage,
+    promptMessageIds: value.promptMessageIds,
   }));
 }
 
@@ -2049,6 +2064,7 @@ export async function composeRecentChannelMessages(
           chainMessageIds: transformedAnchored.map((m) => m.messageId),
           mergedGroups: value.mergedGroups,
           corePrimaryLineage: value.corePrimaryLineage,
+          promptMessageIds: value.promptMessageIds,
         }));
       }
     }
@@ -2272,6 +2288,7 @@ export async function composeRecentChannelMessages(
     chainMessageIds: chain.map((m) => m.messageId),
     mergedGroups: value.mergedGroups,
     corePrimaryLineage: value.corePrimaryLineage,
+    promptMessageIds: value.promptMessageIds,
   }));
 }
 
@@ -2347,6 +2364,7 @@ export async function composeSingleMessageWithLineage(
     chainMessageIds: [message.ref.messageId],
     mergedGroups: value.mergedGroups,
     corePrimaryLineage: value.corePrimaryLineage,
+    promptMessageIds: value.promptMessageIds,
   }));
 }
 

@@ -48,6 +48,15 @@ function normalizeStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
 }
 const stringArraySchema = z.preprocess(normalizeStringArray, z.array(z.string()));
+function normalizeWholeStringArray(value: unknown): string[] | undefined {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string")
+    ? value
+    : undefined;
+}
+const wholeStringArraySchema = z.preprocess(
+  normalizeWholeStringArray,
+  z.array(z.string()).optional(),
+);
 function normalizeBooleanTrue(value: unknown): boolean {
   return value === true;
 }
@@ -90,6 +99,7 @@ const routerRawSchema = z
     modelOverride: optionalNonEmptyStringSchema,
     bufferedForActiveRequestId: optionalNonEmptyStringSchema,
     chainMessageIds: stringArraySchema,
+    promptMessageIds: wholeStringArraySchema,
     participantUserIds: stringArraySchema,
   })
   .loose();
@@ -301,6 +311,11 @@ export function parseDiscordInputRefFromRaw(raw: unknown): MsgRefFor<"discord"> 
 
 export function getChainMessageIdsFromRaw(raw: unknown): readonly string[] {
   return parseRouterRaw(raw)?.chainMessageIds ?? [];
+}
+
+/** Undefined for a request of an older version, and when the router cannot tell. */
+export function getPromptMessageIdsFromRaw(raw: unknown): readonly string[] | undefined {
+  return parseRouterRaw(raw)?.promptMessageIds;
 }
 
 export function getParticipantUserIdsFromRaw(raw: unknown): readonly string[] {

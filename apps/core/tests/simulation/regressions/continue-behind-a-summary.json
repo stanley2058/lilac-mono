@@ -1,0 +1,49 @@
+{
+  "simulator": 2,
+  "scenario": "core",
+  "parameters": {
+    "channels": 1,
+    "mode": "active",
+    "messages": 5,
+    "workflow": "none",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "outages",
+    "output": "preview",
+    "extra": "none",
+    "talk": "lively",
+    "gate": "on",
+    "stops": "at the end",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "jumps",
+    "server": "steady",
+    "conduct": "small"
+  },
+  "decisions": {
+    "rest:redis": "yes",
+    "history:chat": "4 last 150 every 1",
+    "calm:talk-calm": "react",
+    "talk:talk-1": "react",
+    "gap:talk-1": 10,
+    "act:message-1": "cancel",
+    "many:message-1": 3,
+    "gap:message-1": 3000,
+    "random:variant": 1667,
+    "many:message-2": 5,
+    "act:message-3": "reply-mention",
+    "many:message-3": 2
+  },
+  "observed": {
+    "revision": "012a171cccf99c8b4857cd076cbb3ce7a84efcd0",
+    "violation": {
+      "invariant": "context-is-complete",
+      "operation": "continue",
+      "detail": "The prompt for channel-1/message-21 does not have channel-1/message-101, but channel-1/message-1 channel-1/message-2 channel-1/message-3 channel-1/message-4 channel-1/message-5 channel-1/message-21"
+    },
+    "traceHash": "a24ef4336e5f0780"
+  }
+}

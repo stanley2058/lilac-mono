@@ -410,6 +410,7 @@ function compositionRaw(
   return {
     triggerType,
     chainMessageIds: composition.chainMessageIds,
+    promptMessageIds: composition.promptMessageIds,
     mergedGroups: composition.mergedGroups,
     participantUserIds: uniqueNonEmptyStrings(
       composition.mergedGroups.map((group) => group.authorId),
@@ -584,6 +585,7 @@ export async function publishSingleMessage(
       ...(params.input.queue === "prompt"
         ? { chainMessageIds: [params.input.msgRef.messageId] }
         : {}),
+      promptMessageIds: composition.promptMessageIds,
       participantUserIds: uniqueNonEmptyStrings([surfaceMessageResult.unwrapOr(null)?.userId], {
         exclude: self.userId,
       }),

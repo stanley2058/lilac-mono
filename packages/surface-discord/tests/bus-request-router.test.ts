@@ -2351,6 +2351,7 @@ describe("startBusRequestRouter", () => {
     expect(evt.data.raw?.chainMessageIds).toContain("m1");
     expect(evt.data.raw?.chainMessageIds).toContain("m2");
     expect(evt.data.raw?.chainMessageIds).toContain("m3");
+    expect(evt.data.raw?.promptMessageIds.toSorted()).toEqual(["m1", "m2", "m3", "root"]);
 
     await stop();
   });

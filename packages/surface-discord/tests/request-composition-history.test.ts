@@ -111,6 +111,8 @@ describe("each message is in a prompt once", () => {
     isCompacted?: boolean;
     composedAt?: number;
     storedAt?: number;
+    /** The messages that the prompt covered, by their minutes. */
+    prompt?: readonly number[];
   }): void {
     if (row.storedAt !== undefined) setSystemTime(new Date(STARTED_AT + row.storedAt * 60_000));
     transcripts
@@ -126,6 +128,7 @@ describe("each message is in a prompt once", () => {
         ...(row.composedAt === undefined
           ? {}
           : { promptComposedTs: STARTED_AT + row.composedAt * 60_000 }),
+        promptMessageIds: row.prompt?.map(idAt),
       })
       .unwrap();
     if (row.answeredAt === undefined) return;
@@ -152,6 +155,20 @@ describe("each message is in a prompt once", () => {
       missed?: Record<number, number>;
     } = {},
   ): Promise<string[]> {
+    const prompt = (await composeAll(messages, options)).messages;
+    return prompt.flatMap(({ content }) => {
+      const texts =
+        typeof content === "string"
+          ? [content]
+          : content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+      return texts.join("\n").match(/(?:ask|say|news)-\w+|Condensed/gu) ?? [];
+    });
+  }
+
+  async function composeAll(
+    messages: SurfaceMessage[],
+    options: NonNullable<Parameters<typeof compose>[1]> = {},
+  ) {
     const newest = messages.at(-1)!;
     const shared = {
       platform: "discord",
@@ -176,14 +193,7 @@ describe("each message is in a prompt once", () => {
           triggerMsgRef: newest.ref,
           triggerType: "mention",
         });
-    const prompt = composed.unwrap().messages;
-    return prompt.flatMap(({ content }) => {
-      const texts =
-        typeof content === "string"
-          ? [content]
-          : content.flatMap((part) => (part.type === "text" ? [part.text] : []));
-      return texts.join("\n").match(/(?:ask|say|news)-\w+|Condensed/gu) ?? [];
-    });
+    return composed.unwrap();
   }
 
   it("does not repeat a joined message that the summarized conversation has", async () => {
@@ -554,6 +564,82 @@ describe("each message is in a prompt once", () => {
         ? ["ask-first", "say-work", "ask-second", "say-second", "ask-newest"]
         : ["ask-first", "ask-second", "say-second", "say-work", "ask-newest"],
     );
+  });
+
+  describe("when the chat has messages from before the start of a summarized conversation", () => {
+    const summarized = ["Condensed", "ask-start", "say-start"];
+    const chat = [
+      said(1, "ask-oldest"),
+      said(2, "ask-first"),
+      said(3, "say-first", "bot"),
+      said(4, "ask-between"),
+      said(5, "ask-start"),
+      said(7, "say-start", "bot"),
+      said(8, "ask-newest"),
+    ];
+    const saveAll = (prompt?: readonly number[]) => {
+      save({ request: 2, answeredAt: 3, storedAt: 3, messages: [answer("say-first")] });
+      save({
+        request: 5,
+        answeredAt: 7,
+        storedAt: 7,
+        composedAt: 6,
+        isCompacted: true,
+        messages: [summary, input(5, "ask-start"), answer("say-start")],
+        prompt,
+      });
+    };
+    const requests = { 2: 2, 5: 5 };
+
+    it.each([
+      {
+        name: "has all that its prompt did not have",
+        prompt: [5],
+        added: ["ask-oldest", "ask-first", "say-first", "ask-between"],
+      },
+      {
+        name: "repeats no turn whose answer the prompt had",
+        prompt: [3, 4, 5],
+        added: ["ask-oldest", "ask-first"],
+      },
+      {
+        name: "has what stood between the messages of its reply chain",
+        prompt: [2, 3, 5],
+        added: ["ask-oldest", "ask-between"],
+      },
+      { name: "repeats nothing that its prompt had", prompt: [1, 2, 3, 4, 5], added: [] },
+      { name: "repeats nothing when an older version stored the row", added: [] },
+    ])("$name", async ({ prompt, added }) => {
+      saveAll(prompt);
+      expect(await compose(chat, { requests })).toEqual([...summarized, ...added, "ask-newest"]);
+    });
+
+    it("does not repeat a message that joined an earlier run which the prompt had", async () => {
+      saveAll([1, 2, 3, 5]);
+      expect(await compose(chat, { requests: { ...requests, 4: 2 } })).toEqual([
+        ...summarized,
+        "ask-newest",
+      ]);
+    });
+
+    it("repeats nothing that can have been cut off a full list", async () => {
+      const newest = Array.from({ length: 999 }, (_, index) => 4.5 + index / 10_000);
+      saveAll([...newest, 5]);
+      expect(await compose(chat, { requests })).toEqual([...summarized, "ask-newest"]);
+      saveAll([...newest.slice(1), 5]);
+      expect(await compose(chat, { requests })).toContain("ask-between");
+    });
+
+    it("tells what the next prompt covers, with what the summary does", async () => {
+      saveAll([1, 2, 3, 4, 5]);
+      const { promptMessageIds } = await composeAll(chat, { requests });
+      expect(promptMessageIds).toEqual([1, 2, 3, 4, 5, 8].map(idAt));
+    });
+
+    it("does not tell what the next prompt covers when the summary does not", async () => {
+      saveAll();
+      expect((await composeAll(chat, { requests })).promptMessageIds).toBeUndefined();
+    });
   });
 
   it("does not reach back over a divider for what a summarized conversation lacks", async () => {

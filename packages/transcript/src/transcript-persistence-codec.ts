@@ -76,6 +76,7 @@ const compactionCheckpointMetaSchema = z.strictObject({
   type: z.literal("compaction"),
   formatVersion: z.literal(COMPACTION_CHECKPOINT_FORMAT_VERSION),
 });
+const promptMessageIdsSchema = z.array(z.string().min(1));
 const loadedCatalogIdsSchema = z.array(z.string().min(1)).superRefine((catalogIds, context) => {
   const canonical = [...new Set(catalogIds)].sort((left, right) => left.localeCompare(right));
   if (
@@ -147,6 +148,7 @@ export type PersistedTranscriptRow = {
   readonly transcript_digest: string | null;
   readonly loaded_catalog_ids_json: string | null;
   readonly prompt_composed_ts: number | null;
+  readonly prompt_message_ids_json: string | null;
 };
 
 export type DecodedTranscriptRow = {
@@ -165,6 +167,7 @@ export type DecodedTranscriptRow = {
   readonly transcriptDigest: string;
   readonly loadedCatalogIds?: string[];
   readonly promptComposedTs?: number;
+  readonly promptMessageIds?: string[];
 };
 
 export type PersistedCoreSurfaceProjectionRow = {
@@ -443,6 +446,7 @@ const transcriptRowSchema = z.object({
   transcript_digest: z.string().nullable(),
   loaded_catalog_ids_json: z.string().nullable(),
   prompt_composed_ts: nonNegativeIntegerSchema.nullable(),
+  prompt_message_ids_json: z.string().nullable(),
 });
 const coreSurfaceProjectionRowSchema = z.object({
   request_client: adapterPlatformSchema,
@@ -1756,6 +1760,30 @@ export function decodeTranscriptRow(
         }
         loadedCatalogIds = { value: decoded.data, provenance: version.provenance };
       }
+      let promptMessageIds: string[] | undefined;
+      if (rowSchema.data.prompt_message_ids_json !== null) {
+        const field = "prompt_message_ids_json";
+        const serialized = yield* decodeSerialized({
+          raw: rowSchema.data.prompt_message_ids_json,
+          table: TRANSCRIPT_TABLE,
+          field,
+          version: version.version,
+          recordId,
+        });
+        const decoded = promptMessageIdsSchema.safeParse(serialized);
+        if (!decoded.success) {
+          return Result.err(
+            corrupt({
+              table: TRANSCRIPT_TABLE,
+              field,
+              version: version.version,
+              issueCode: "invalid-row-field",
+              recordId,
+            }),
+          );
+        }
+        promptMessageIds = decoded.data;
+      }
       const computed = hashNormalizedStoredMessagesV2(messages.value);
       if (rowSchema.data.transcript_digest !== null) {
         const digest = sha256HexSchema.safeParse(rowSchema.data.transcript_digest);
@@ -1796,6 +1824,7 @@ export function decodeTranscriptRow(
           ...(rowSchema.data.prompt_composed_ts === null
             ? {}
             : { promptComposedTs: rowSchema.data.prompt_composed_ts }),
+          ...(promptMessageIds === undefined ? {} : { promptMessageIds }),
         },
         provenance: aggregateProvenance(version, [
           messages,

@@ -1761,6 +1761,36 @@ describe("SqliteTranscriptStore", () => {
     expect(composedAt("older-build")).toBeUndefined();
   });
 
+  it("keeps which messages a prompt covered, also in a file from before the column", async () => {
+    await using temp = await temporaryTranscripts();
+    const created = temp.openStore();
+    saveTranscript(created, "older-build", "chan", assistantReply("answer")).unwrap();
+    created.close();
+    temp.runRaw("ALTER TABLE request_transcripts DROP COLUMN prompt_message_ids_json");
+
+    const store = temp.openStore();
+    const save = (promptMessageIds?: readonly string[]) =>
+      store
+        .saveRequestTranscript({
+          requestId: "request",
+          sessionId: "chan",
+          requestClient: "discord",
+          messages: assistantReply("answer"),
+          promptMessageIds,
+        })
+        .unwrap();
+    const covered = (requestId: string) =>
+      store.getRequestTranscript({ requestId }).unwrap()?.promptMessageIds;
+
+    save(["1", "2"]);
+    expect(covered("request")).toEqual(["1", "2"]);
+    save([]);
+    expect(covered("request")).toEqual([]);
+    save();
+    expect(covered("request")).toBeUndefined();
+    expect(covered("older-build")).toBeUndefined();
+  });
+
   it("returns the failure of an owned blob that SQLite refuses", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();

@@ -6,6 +6,7 @@ import {
   SURFACE_METADATA_OPEN_TAG,
 } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 
+import { compareSnowflakes } from "./discord-message-position";
 import { stripRoutingDirectives } from "./discord-request-router/common";
 
 type UserMessage = Extract<StoredMessageV1, { readonly role: "user" }>;
@@ -99,6 +100,26 @@ export function discordInputKeys(messages: readonly StoredMessageV1[]): Set<stri
       );
     }),
   );
+}
+
+/** The messages that these keys are for. */
+export function discordInputKeyMessageIds(keys: Iterable<string>): string[] {
+  return [...keys].flatMap((key) => /^\["([^"]+)"/u.exec(key)?.[1] ?? []);
+}
+
+/** A row would grow with its conversation without a limit. */
+export const PROMPT_MESSAGE_LIMIT = 1_000;
+
+/** The messages that are in a prompt, or in a summary that it has. Undefined when one of them does not tell. */
+export function joinPromptMessageIds(
+  ...lists: readonly (Iterable<string> | undefined)[]
+): string[] | undefined {
+  const ids = new Set<string>();
+  for (const list of lists) {
+    if (!list) return undefined;
+    for (const id of list) ids.add(id);
+  }
+  return [...ids].toSorted(compareSnowflakes).slice(-PROMPT_MESSAGE_LIMIT);
 }
 
 /** The history of a prompt can leave out messages that its reply chain has. */

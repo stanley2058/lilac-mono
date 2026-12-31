@@ -424,6 +424,8 @@ export function migrateTranscriptSchema(
       db.run("ALTER TABLE surface_message_to_request ADD COLUMN output_start TEXT");
     if (!hasColumn(db, "request_transcripts", "prompt_composed_ts"))
       db.run("ALTER TABLE request_transcripts ADD COLUMN prompt_composed_ts INTEGER");
+    if (!hasColumn(db, "request_transcripts", "prompt_message_ids_json"))
+      db.run("ALTER TABLE request_transcripts ADD COLUMN prompt_message_ids_json TEXT");
     // Without these, SQLite scans each table for every transcript that retention deletes.
     db.run(`
       CREATE INDEX IF NOT EXISTS idx_core_lineage_request_alias_refs_referenced
