@@ -138,13 +138,14 @@ describe("a life that is cut off inside an event", () => {
 });
 
 describe("a database", () => {
-  /** Writes a row once a second until five are there. */
-  async function write(decisions: Decisions) {
+  /** Writes a row once a second until five are there. The faults can stop before one of them. */
+  async function write(decisions: Decisions, stopsBefore?: number) {
     const events: string[] = [];
     let rows: string[] = [];
-    const life = async (generation: Generation, _: unknown, directory: string): Promise<void> => {
+    const life: Play["life"] = async (generation, simulation, directory) => {
       const database = openRows(directory);
       for (let index = 1; index <= 5; index += 1) {
+        if (index === stopsBefore) simulation.stopFaults();
         const insert = database.transaction(() =>
           database.run("INSERT INTO rows VALUES (?)", [`${index}`]),
         );
@@ -191,6 +192,14 @@ describe("a database", () => {
     const { events, rows } = await write({ [BEGIN]: "ioerr/0" });
     expect(events[1]).toBe("1000 SQLITE_IOERR_READ false");
     expect(rows).toEqual(["1", "3", "4", "5"]);
+  });
+
+  test("works again when the faults stop", async () => {
+    const faults: Decisions[] = [{ [BEGIN]: "ioerr/5000" }, { [COMMIT]: "full/60000" }];
+    for (const fault of faults) {
+      const { rows } = await write(fault, 4);
+      expect(rows).toEqual(["1", "4", "5"]);
+    }
   });
 
   test("runs a script one statement at a time", () => {

@@ -99,7 +99,8 @@ class FollowedDatabase {
     const file = database.filename;
     const domain = faultsOf(statement, inTransaction);
     const present = this.#faults.get(file);
-    let fault = present && present.until > generation.time ? present : undefined;
+    const isPresent = present && !simulation.faultsStopped && present.until > generation.time;
+    let fault = isPresent ? present : undefined;
     if (!fault && domain && simulation.includes("sqlite")) {
       const key = simulation.uniqueId(`sqlite:${generation.id}!${label}`);
       const chosen = String(simulation.choose(key, domain));

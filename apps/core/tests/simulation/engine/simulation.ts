@@ -161,7 +161,14 @@ export class Simulation {
     this.#cut = true;
   }
 
-  /** Later decisions are neutral. What was already chosen, such as a long delay, still happens. */
+  get faultsStopped(): boolean {
+    return !this.#faults;
+  }
+
+  /**
+   * Later decisions are neutral, and a file works again. What else was already chosen, such as a long delay,
+   * still happens.
+   */
   stopFaults(): void {
     this.#faults = false;
     this.note("faults stop");
