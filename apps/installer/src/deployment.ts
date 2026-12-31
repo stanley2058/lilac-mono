@@ -455,7 +455,7 @@ export function createDeployment(
         },
         redis: {
           image: "redis:7-alpine",
-          command: ["redis-server", "--appendonly", "yes"],
+          command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always"],
           volumes: ["redis-data:/data"],
           healthcheck: {
             test: ["CMD", "redis-cli", "ping"],

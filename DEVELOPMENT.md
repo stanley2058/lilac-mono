@@ -65,7 +65,8 @@ bun apps/core/src/runtime/main.ts
 ```
 
 The repository's Compose Redis service has no published host port. When running Core on the host,
-`REDIS_URL` must point to a Redis endpoint reachable from the host.
+`REDIS_URL` must point to a Redis endpoint reachable from the host. Run a Redis of your own with
+`--appendonly yes --appendfsync always`, or a power cut loses messages and answers of about the last second.
 
 ## Build and run the containers
 
@@ -208,17 +209,17 @@ and reopen their SQLite store. Tests must not synchronize with fixed sleeps.
 
 Coverage lives with the subsystem:
 
-| Contract | Tests |
-| --- | --- |
-| Every catalog event: publish, consume, fetch, reject invalid payloads, quarantine malformed entries | `packages/event-bus/tests/event-contract-redis.test.ts` |
-| Redis delivery leases, retries, acknowledgements, recovery, stream retention | `packages/event-bus/tests/redis-streams-bus.test.ts`, `event-delivery.test.ts` |
-| Durable request publication, ambiguous outcomes, restart, acceptance and commit races | `packages/request-delivery/tests/request-delivery-real-bus.test.ts` |
-| GitHub webhook ingress, review replacement, duplicate delivery and failed publication retries | `packages/surface-github/tests/github-webhook-real-bus.test.ts` |
-| Adapter events, Discord routing, control requests and output relay | `apps/core/tests/surface/bridge/surface-real-bus.test.ts` |
-| Agent prompt queues, steering, follow-up, cancellation, output and failure lifecycle | `apps/core/tests/surface/bridge/bus-agent-runner-redis.test.ts` |
-| Native RPC requests, controls, attachment admission, output and reconnect | `apps/core/tests/surface/native/integration.test.ts`, `output-failure.test.ts` |
-| Workflow dispatch, restart, cancellation, waits, actions, scheduling and parent/child convergence | `packages/workflow/tests/`, `apps/core/tests/workflow/` |
-| Heartbeat lifecycle, orchestration controls and attachment output | `apps/core/tests/heartbeat/heartbeat-real-bus.test.ts`, `apps/core/tests/tools/` |
+| Contract                                                                                            | Tests                                                                            |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Every catalog event: publish, consume, fetch, reject invalid payloads, quarantine malformed entries | `packages/event-bus/tests/event-contract-redis.test.ts`                          |
+| Redis delivery leases, retries, acknowledgements, recovery, stream retention                        | `packages/event-bus/tests/redis-streams-bus.test.ts`, `event-delivery.test.ts`   |
+| Durable request publication, ambiguous outcomes, restart, acceptance and commit races               | `packages/request-delivery/tests/request-delivery-real-bus.test.ts`              |
+| GitHub webhook ingress, review replacement, duplicate delivery and failed publication retries       | `packages/surface-github/tests/github-webhook-real-bus.test.ts`                  |
+| Adapter events, Discord routing, control requests and output relay                                  | `apps/core/tests/surface/bridge/surface-real-bus.test.ts`                        |
+| Agent prompt queues, steering, follow-up, cancellation, output and failure lifecycle                | `apps/core/tests/surface/bridge/bus-agent-runner-redis.test.ts`                  |
+| Native RPC requests, controls, attachment admission, output and reconnect                           | `apps/core/tests/surface/native/integration.test.ts`, `output-failure.test.ts`   |
+| Workflow dispatch, restart, cancellation, waits, actions, scheduling and parent/child convergence   | `packages/workflow/tests/`, `apps/core/tests/workflow/`                          |
+| Heartbeat lifecycle, orchestration controls and attachment output                                   | `apps/core/tests/heartbeat/heartbeat-real-bus.test.ts`, `apps/core/tests/tools/` |
 
 The catalog test checks fixture completeness against the production event catalog. Add a fixture when
 adding an event, and add producer/consumer integration coverage when introducing a new bus path.
@@ -306,17 +307,17 @@ bun test --timeout=600000 ./apps/core/tests/stress/state.stress.ts
 
 Each lane is one file, and the last command runs one of them:
 
-| Lane | What it covers |
-| --- | --- |
-| `reply` | One model answer: size, shape, and reasoning |
-| `state` | Old data in bulk, then restarts |
-| `crash` | A crash or a stop at each point of a turn |
-| `faults` | A slow or lost Redis, a Discord outage, a full disk, a large provider error |
-| `tools` | Output, files, searches, jobs, and edits |
-| `history` | Long threads, compaction, images, and steering |
-| `fanout` | Wide workflows, many threads at once, and agents after many old requests |
-| `memory` | Search, summaries, and discovery over old threads and Discord messages |
-| `storage` | Attachments, large and cut-off uploads, and slow S3 |
+| Lane      | What it covers                                                                              |
+| --------- | ------------------------------------------------------------------------------------------- |
+| `reply`   | One model answer: size, shape, and reasoning                                                |
+| `state`   | Old data in bulk, then restarts                                                             |
+| `crash`   | A crash or a stop at each point of a turn                                                   |
+| `faults`  | A slow or lost Redis, a Discord outage, a full disk, a large provider error                 |
+| `tools`   | Output, files, searches, jobs, and edits                                                    |
+| `history` | Long threads, compaction, images, and steering                                              |
+| `fanout`  | Wide workflows, many threads at once, and agents after many old requests                    |
+| `memory`  | Search, summaries, and discovery over old threads and Discord messages                      |
+| `storage` | Attachments, large and cut-off uploads, and slow S3                                         |
 | `browser` | The web app in a headless browser: long answers, lost connections, and a full browser store |
 
 All of them take about 9 minutes with four lanes at a time, or 25 at the full sizes with two. None runs in CI. They
@@ -348,17 +349,17 @@ bun run fuzz:minimize <case.json>
 bun run fuzz:plants [<name>...] [--workers 8]        # does a check catch each planted bug?
 ```
 
-| Scenario | What it runs |
-| --- | --- |
-| `publication` | Request publication and its recovery |
-| `delivery` | Redis delivery with one consumer, two, or an ordered one |
-| `workflow` | The workflow engine, waits, triggers and sandbox program, with a model of the agent runner |
-| `core` | The Discord router, request delivery, agent runner, journal, output relay and workflows, with a model of the chat and the language model |
-| `tools` | `core` with agents that use many tools, on a host that often fails them |
-| `workers` | `core` with real subagents, or with workflows that users and triggers start and stop |
-| `chat` | The real Discord adapter and discord.js over a model of Discord's REST API and gateway in `models/discord/` |
-| `client` | The native surface with two tabs of one browser, an independent client and a cold one, with the real page cache, drafts and stored sends. The agent and the React components are models |
-| `native` | The browser of `client` with the request delivery, journal, Redis bus and agent runner of `core`, with a model of the language model |
+| Scenario      | What it runs                                                                                                                                                                            |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `publication` | Request publication and its recovery                                                                                                                                                    |
+| `delivery`    | Redis delivery with one consumer, two, or an ordered one                                                                                                                                |
+| `workflow`    | The workflow engine, waits, triggers and sandbox program, with a model of the agent runner                                                                                              |
+| `core`        | The Discord router, request delivery, agent runner, journal, output relay and workflows, with a model of the chat and the language model                                                |
+| `tools`       | `core` with agents that use many tools, on a host that often fails them                                                                                                                 |
+| `workers`     | `core` with real subagents, or with workflows that users and triggers start and stop                                                                                                    |
+| `chat`        | The real Discord adapter and discord.js over a model of Discord's REST API and gateway in `models/discord/`                                                                             |
+| `client`      | The native surface with two tabs of one browser, an independent client and a cold one, with the real page cache, drafts and stored sends. The agent and the React components are models |
+| `native`      | The browser of `client` with the request delivery, journal, Redis bus and agent runner of `core`, with a model of the language model                                                    |
 
 Half of the cases of a campaign are new. The other half changes earlier cases that reached something rare: a state that
 production logs or ends in, or a fault that met a certain operation. A new case is one seed. A changed case drops some
@@ -378,18 +379,18 @@ found nearly every product bug so far.
 The parameters of a `core` case choose what else happens. Most cases have at most a few of them, so that each stays easy
 to read:
 
-| Parameter | What it adds |
-| --- | --- |
-| `extra` | Background `jobs`, `questions`, workflow `cards` with buttons, or real `tools` |
-| `talk: lively` | People edit, delete, react, divide, attach files, open threads and cancel from the menu |
-| `gate: on` | The router gate decides in active channels |
-| `stops: anytime` | Somebody stops Core at any moment |
-| `users: anytime` | People write while Core is down, starts or stops |
-| `watchdog`, `heartbeat` | The health watchdog and the heartbeat run |
-| `settings: edited` | Somebody edits the configuration |
-| `clock` | The clock `jumps`, or `days` pass between messages |
-| `conduct` | The model is slow or hangs, its provider fails, it has a spare model, calls several tools at once, varies how it speaks, or has a small context window |
-| `redis: outages`, `server` | Redis is away for longer than its client waits, `restarts`, `loses` its last writes, or is `full` |
+| Parameter                  | What it adds                                                                                                                                           |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `extra`                    | Background `jobs`, `questions`, workflow `cards` with buttons, or real `tools`                                                                         |
+| `talk: lively`             | People edit, delete, react, divide, attach files, open threads and cancel from the menu                                                                |
+| `gate: on`                 | The router gate decides in active channels                                                                                                             |
+| `stops: anytime`           | Somebody stops Core at any moment                                                                                                                      |
+| `users: anytime`           | People write while Core is down, starts or stops                                                                                                       |
+| `watchdog`, `heartbeat`    | The health watchdog and the heartbeat run                                                                                                              |
+| `settings: edited`         | Somebody edits the configuration                                                                                                                       |
+| `clock`                    | The clock `jumps`, or `days` pass between messages                                                                                                     |
+| `conduct`                  | The model is slow or hangs, its provider fails, it has a spare model, calls several tools at once, varies how it speaks, or has a small context window |
+| `redis: outages`, `server` | Redis is away for longer than its client waits, `restarts`, `loses` its last writes as one without `appendfsync always` does, or is `full`             |
 
 In `client`, `files`, `auth` and `people` add uploads, sessions with sign-out, and a second user. `storage`, `sockets` and
 `absence` make the browser storage fail, clients read slowly, and days pass.

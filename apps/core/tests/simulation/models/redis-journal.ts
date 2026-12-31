@@ -1,6 +1,9 @@
 import { RedisKeyspace } from "./redis-commands";
 
-/** With `appendfsync everysec`, the default, a power cut takes the writes of about the last second. */
+/**
+ * With `appendfsync everysec`, the default of Redis, a power cut takes the writes of about the last second. PROJECT.md
+ * asks for `always`, with which it takes none that Redis has answered.
+ */
 const UNSAVED_MS = 1_000;
 
 type Effect = (keyspace: RedisKeyspace) => void;

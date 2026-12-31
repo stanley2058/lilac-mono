@@ -61,7 +61,7 @@ export function receptionChecks(state: CoreState): Check {
   };
 }
 
-/** Whether Redis had the event of a message and lost it in a restart. */
+/** Whether a Redis without `appendfsync always` had the event of a message and lost it in a restart. */
 function isLostByRedis({ redis }: CoreState, entry: string): boolean {
   if (redis.restarts === 0) return false;
   return !redis.streams.get(TOPIC)?.some(({ id }) => String(id) === entry);
@@ -97,8 +97,7 @@ export function isDropped(state: CoreState, message: Message): boolean {
   }
   if (chat.givenUp.has(entry)) return KNOWN_FAULTS.has("message-is-given-up-in-an-outage");
   // Redis delivers it to the next router.
-  if (!handledBy && isLostByRedis(state, entry))
-    return KNOWN_FAULTS.has("message-lost-by-redis-is-forgotten");
+  if (!handledBy && isLostByRedis(state, entry)) return true;
   if (!handledBy && isParked(state, entry)) return KNOWN_FAULTS.has("failed-message-is-parked");
   if (!handledBy) return false;
   if (!handledBy.alive && !stopped.has(handledBy)) return true;

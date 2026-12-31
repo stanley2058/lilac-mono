@@ -9,10 +9,6 @@ import type { NativeState, Request } from "./state";
  * hide others, so a case excuses them. Remove one here with its fix.
  */
 export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // Redis loses the writes of about its last second when it is killed. What the runner had published of an answer and
-  // the native surface had not read yet is gone. The runner has stored the whole answer, but takes it for published,
-  // so the turn ends without it, and nobody tells its user. When the end is among what is lost, the turn never ends.
-  "web-output-lost-by-redis-is-missed",
   // When Redis gives Core the messages for a run before the message that the run began with, the agent gets them in that
   // order and answers all. The stored turn starts at its first message, so later prompts lack those before it.
   "steer-before-its-prompt-is-forgotten",
@@ -22,9 +18,9 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   "interrupted-text-is-not-in-the-prompt",
 ]);
 
-/** Whether Redis has lost something that the runner had published for this run. */
+/** Whether a Redis without `appendfsync always` has lost something that the runner had published for this run. */
 export function hasLostOutput(state: NativeState, requestId: string): boolean {
-  return KNOWN_FAULTS.has("web-output-lost-by-redis-is-missed") && state.lostOutputs.has(requestId);
+  return state.lostOutputs.has(requestId);
 }
 
 /** Whether a run went on in a later life after its whole answer had been published. */

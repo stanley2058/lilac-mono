@@ -31,11 +31,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The router tries five times within half a minute to make a request of a message. Discord does not answer for longer
   // than that, so Core gives up on the message, and tells nobody.
   "message-is-given-up-in-an-outage",
-  // Redis loses the writes of about its last second when it is killed. A message that was among them is gone, and nobody
-  // tells its user, because Core looks for no message that it has already published.
-  "message-lost-by-redis-is-forgotten",
-  // The same happens to what the runner had published of an answer. The request has ended, so its user waits for ever.
-  "output-lost-by-redis-is-missed",
   // The router reads its database before it makes a request of a message. When that fails once, it sets the event of the
   // message aside for an operator, and tells nobody. No later Core looks at it.
   "failed-message-is-parked",
@@ -295,9 +290,9 @@ export function isHeldUpByCancel(state: CoreState, core: Generation): boolean {
   );
 }
 
-/** Whether the relay does not get all of what the runner publishes for the request. */
+/** Whether a Redis without `appendfsync always` has lost some of what the runner has published for the request. */
 export function isUnread(state: CoreState, requestId: string): boolean {
-  return KNOWN_FAULTS.has("output-lost-by-redis-is-missed") && state.lostOutputs.has(requestId);
+  return state.lostOutputs.has(requestId);
 }
 
 /** Whether the last text of a request is dated before the reply that it belongs to. */
