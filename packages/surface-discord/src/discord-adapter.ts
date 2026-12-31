@@ -1677,16 +1677,25 @@ export class DiscordAdapter
       );
     }
 
-    store.insertRelayMessage({
-      nonce: input.origin.nonce,
-      channelId: input.channelId,
-      sourcePlatform: input.origin.platform,
-      sourceThreadId: input.origin.threadId,
-      sourceUserId: input.origin.userId,
-      discordUserId: input.origin.discordUserId,
-      mode: input.origin.mode,
-      createdTs: Date.now(),
+    const recorded = Result.try({
+      try: () =>
+        store.insertRelayMessage({
+          nonce: input.origin.nonce,
+          channelId: input.channelId,
+          sourcePlatform: input.origin.platform,
+          sourceThreadId: input.origin.threadId,
+          sourceUserId: input.origin.userId,
+          discordUserId: input.origin.discordUserId,
+          mode: input.origin.mode,
+          createdTs: Date.now(),
+        }),
+      catch: captureError,
     });
+    if (recorded.isErr()) {
+      const { cause } = recorded.error;
+      rethrowPanic(cause);
+      return discordUnavailable("send-message", `Relay could not be stored: ${cause.message}`);
+    }
 
     const channel = await resolveTextSendableChannel(client, input.channelId);
     if (!channel) {

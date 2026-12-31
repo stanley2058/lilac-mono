@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { describe, expect, it, jest, spyOn } from "bun:test";
 import type { Logger } from "@stanley2058/simple-module-logger";
 import {
@@ -381,6 +382,30 @@ describe("Discord relay messages", () => {
     expect(sends.at(-1)).toMatchObject({
       reply: { messageReference: "settled", failIfNotExists: false },
     });
+    store.close();
+  });
+
+  it("sends no relay that it cannot store, and keeps one that it cannot bind", async () => {
+    const { adapter, store, sends } = relayAdapter();
+    const { db } = store as unknown as { db: Database };
+    const refuse = (write: string) =>
+      db.run(
+        `CREATE TRIGGER refuse BEFORE ${write} ON discord_relay_messages BEGIN SELECT RAISE(ABORT, 'database is full'); END`,
+      );
+    const send = () => adapter.sendRelayMessage({ channelId: "c1", text: "hi", origin });
+
+    refuse("INSERT");
+    const refused = await send();
+    expect(refused.isErr() && refused.error).toMatchObject({
+      _tag: "SurfaceUnavailable",
+      message: "Relay could not be stored: database is full",
+    });
+    expect(sends).toEqual([]);
+
+    db.run("DROP TRIGGER refuse");
+    refuse("UPDATE");
+    expect((await send()).unwrap()).toMatchObject({ messageId: "relay-1" });
+    expect(sends).toHaveLength(1);
     store.close();
   });
 

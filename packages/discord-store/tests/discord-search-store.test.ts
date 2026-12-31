@@ -300,6 +300,50 @@ describe("discord search store", () => {
     store.close();
   });
 
+  it("does not fail a tool call when the index refuses its write", async () => {
+    const ref = { platform: "discord", channelId: "123", messageId: "sent" } as const;
+    const sent: SurfaceMessage = {
+      ref,
+      session: { platform: "discord", channelId: "123" },
+      userId: "u1",
+      text: "sent",
+      ts: 1,
+    };
+    const indexed: string[] = [];
+    const store = new DiscordSearchStore(":memory:");
+    const adapter = {
+      readMsg: async () => Result.ok(sent),
+      listMsg: async () => Result.ok([]),
+    } as unknown as SurfaceAdapter;
+    const service = new DiscordSearchService({
+      adapter,
+      store,
+      onMessagesIndexed: (channelId) => indexed.push(channelId),
+    });
+    const { db } = store as unknown as { db: Database };
+    db.run(
+      "CREATE TRIGGER refuse BEFORE INSERT ON discord_search_messages BEGIN SELECT RAISE(ABORT, 'database is full'); END",
+    );
+    const call = () =>
+      Result.gen(async function* () {
+        service.observeToolMessages(sent.session, [sent], Date.now());
+        await service.refreshToolMessage(adapter, ref);
+        service.observeToolDeletion(ref);
+        yield* Result.ok();
+        return Result.ok("done");
+      });
+
+    try {
+      expect((await call()).unwrap()).toBe("done");
+      expect(indexed).toEqual([]);
+      db.run("DROP TRIGGER refuse");
+      expect((await call()).unwrap()).toBe("done");
+      expect(indexed).toEqual(["123", "123", "123"]);
+    } finally {
+      store.close();
+    }
+  });
+
   it.each(["message", "edit", "tool read", "repair"] as const)(
     "repairs a channel again after a failed write of a %s",
     async (failed) => {
@@ -337,9 +381,7 @@ describe("discord search store", () => {
         if (failed === "edit")
           expect(() => service.onMessageUpdated(missed)).toThrow("database is locked");
         if (failed === "tool read")
-          expect(() => service.observeToolMessages(missed.session, [missed], Date.now())).toThrow(
-            "database is locked",
-          );
+          service.observeToolMessages(missed.session, [missed], Date.now());
         expect(adapter.listCalls).toHaveLength(1);
 
         await service.onMessageCreated(message("next", 3));

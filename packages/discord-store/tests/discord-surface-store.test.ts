@@ -37,6 +37,43 @@ describe("discord surface store message relations", () => {
     expect(store.getChannelName("channel")?.name).toBe("general");
     store.close();
   });
+  it("binds a relay at the next read of its message after a refused write", () => {
+    const store = new DiscordSurfaceStore(":memory:");
+    const { db } = store as unknown as { db: Database };
+    store.insertRelayMessage({
+      nonce: "nonce",
+      channelId: "channel",
+      sourcePlatform: "native",
+      sourceThreadId: "web",
+      sourceUserId: "owner",
+      discordUserId: "user",
+      mode: "steer",
+      createdTs: 1,
+    });
+    const bind = () =>
+      store.bindRelayMessage({ nonce: "nonce", channelId: "channel", messageId: "relay", ts: 2 });
+    for (const write of ["INSERT ON discord_relay_refs", "UPDATE ON discord_relay_messages"]) {
+      db.run(
+        `CREATE TRIGGER refuse BEFORE ${write} BEGIN SELECT RAISE(ABORT, 'database is full'); END`,
+      );
+      bind();
+      expect(store.getRelayMessageByNonce("nonce")?.message_id).toBeNull();
+      db.run("DROP TRIGGER refuse");
+    }
+    bind();
+    expect(store.getRelayMessageByMessageId("channel", "relay")?.nonce).toBe("nonce");
+    expect(store.listRelaySourcesForChannel("channel")).toHaveLength(1);
+
+    db.run("DROP TABLE discord_relay_refs");
+    store.insertRelayRef({
+      channelId: "channel",
+      messageId: "output",
+      nonce: "nonce",
+      kind: "output",
+      ts: 3,
+    });
+    store.close();
+  });
   it("stores and reads relation metadata", () => {
     const store = new DiscordSurfaceStore(":memory:");
 

@@ -600,8 +600,9 @@ export class DiscordSearchService {
     readStartedAt: number,
   ): void {
     if (session.platform !== "discord") return;
-    this.indexMessages(session.channelId, messages, readStartedAt);
-    this.params.onMessagesIndexed?.(session.channelId);
+    this.recordToolCall(session.channelId, () =>
+      this.indexMessages(session.channelId, messages, readStartedAt),
+    );
   }
 
   async refreshToolMessage(adapter: SurfaceAdapter, ref: MsgRef): Promise<void> {
@@ -634,8 +635,22 @@ export class DiscordSearchService {
 
   observeToolDeletion(ref: MsgRef): void {
     if (ref.platform !== "discord") return;
-    this.onMessageDeleted(ref);
-    this.params.onMessagesIndexed?.(ref.channelId);
+    this.recordToolCall(ref.channelId, () => this.onMessageDeleted(ref));
+  }
+
+  /** The tool call is done in Discord, so an index that refuses the write must not fail it. */
+  private recordToolCall(channelId: string, write: () => void): void {
+    const written = Result.try({ try: write, catch: captureError });
+    if (written.isErr()) {
+      const { cause } = written.error;
+      rethrowPanic(cause);
+      this.logger.warn("surface tool index write failed", {
+        channelId,
+        errorMessage: cause.message,
+      });
+      return;
+    }
+    this.params.onMessagesIndexed?.(channelId);
   }
 
   async onMessageCreated(message: SurfaceMessage): Promise<void> {

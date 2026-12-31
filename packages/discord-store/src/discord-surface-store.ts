@@ -71,6 +71,14 @@ export type DiscordSessionRaw = {
   };
 };
 
+type RelayRef = {
+  channelId: string;
+  messageId: string;
+  nonce: string;
+  kind: "relay" | "output";
+  ts: number;
+};
+
 export class DiscordSurfaceStore {
   private readonly db: Database;
   private readonly logger = createLogger({ module: "surface:discord-store" });
@@ -85,7 +93,7 @@ export class DiscordSurfaceStore {
     this.db.close();
   }
 
-  /** Discord still has what this caches, so a failed write must not cost the message that it came with. */
+  /** Discord has the message already, so a failed write must not cost it. */
   private cache(operation: string, write: () => void): void {
     Result.try({ try: write, catch: captureError }).match({
       ok: () => undefined,
@@ -272,26 +280,29 @@ export class DiscordSurfaceStore {
       .get(channelId, messageId);
   }
 
-  /** Binds once, and records the message as a relay ref. */
+  /**
+   * Binds once, and records the message as a relay ref. The bind is last, because the next read of the
+   * message repeats both writes only while the row is unbound.
+   */
   bindRelayMessage(input: { nonce: string; channelId: string; messageId: string; ts: number }) {
-    this.db.run(
-      `
+    this.cache("bindRelayMessage", () => {
+      this.writeRelayRef({ ...input, kind: "relay" });
+      this.db.run(
+        `
       UPDATE discord_relay_messages
       SET message_id = ?
       WHERE nonce = ? AND channel_id = ? AND message_id IS NULL
       `,
-      [input.messageId, input.nonce, input.channelId],
-    );
-    this.insertRelayRef({ ...input, kind: "relay" });
+        [input.messageId, input.nonce, input.channelId],
+      );
+    });
   }
 
-  insertRelayRef(input: {
-    channelId: string;
-    messageId: string;
-    nonce: string;
-    kind: "relay" | "output";
-    ts: number;
-  }) {
+  insertRelayRef(input: RelayRef) {
+    this.cache("insertRelayRef", () => this.writeRelayRef(input));
+  }
+
+  private writeRelayRef(input: RelayRef): void {
     this.db.run(
       `
       INSERT INTO discord_relay_refs (channel_id, message_id, relay_nonce, kind, created_ts)
