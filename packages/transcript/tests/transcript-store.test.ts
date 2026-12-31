@@ -612,6 +612,31 @@ describe("SqliteTranscriptStore", () => {
     expect(latest).not.toBeNull();
     expect(latest?.requestId).toBe("r2");
     expect(latest?.finalText).toBe("second");
+    expect(
+      store
+        .getLatestTranscriptBySession({ sessionId: "sub:s:1:r1", excludeRequestId: "r2" })
+        .unwrap()?.requestId,
+    ).toBe("r1");
+  });
+
+  it("leaves a request out of the latest named transcript", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const named = { requestClient: "discord", sessionId: "sub:s:named:audit" } as const;
+    for (const requestId of ["earlier", "own"]) {
+      saveTranscript(store, requestId, named.sessionId, assistantReply(requestId), {
+        stableNamedRequestClient: named.requestClient,
+      });
+    }
+    const latest = (excludeRequestId?: string) =>
+      store
+        .getLatestCompleteNamedTranscript({
+          ...named,
+          ...(excludeRequestId ? { excludeRequestId } : {}),
+        })
+        .unwrap()?.requestId;
+    expect(latest()).toBe("own");
+    expect(latest("own")).toBe("earlier");
   });
 
   it("lists linked surface messages by request in creation order", async () => {

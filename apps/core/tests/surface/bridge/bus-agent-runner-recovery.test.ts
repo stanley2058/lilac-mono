@@ -2033,6 +2033,48 @@ describe("durable accepted runner recovery", () => {
     };
   }
 
+  it("does not take what a repeated subagent stored itself for an earlier conversation", async () => {
+    await using transcripts = await temporaryTranscriptStore();
+    const sessionId = "sub:channel:repeated";
+    const requestId = "sub:repeated-request";
+    const save = (savedId: string, text: string) =>
+      transcripts.store
+        .saveRequestTranscript({
+          requestId: savedId,
+          sessionId,
+          requestClient: "github",
+          messages: [{ role: "assistant", content: text }],
+          finalText: text,
+        })
+        .unwrap();
+    save("sub:earlier-request", "earlier answer");
+    save(requestId, "own answer");
+    const prompts: string[] = [];
+    await using harness = await startScriptedRunner({
+      startPaused: true,
+      transcriptStore: transcripts.store,
+      doStream: async ({ prompt }) => {
+        prompts.push(JSON.stringify(prompt));
+        return level1TextStep("again");
+      },
+    });
+    const accepted = acceptedRunnerDelivery({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId,
+      sessionId,
+      queue: "prompt",
+      messages: [{ role: "user", content: "task" }],
+      raw: { subagent: { profile: "explore", depth: 1 } },
+    });
+    const lifecycle = await harness.observe(requestId);
+    (await harness.runner.resumeAcceptedDelivery(accepted)).unwrap();
+    harness.runner.activate();
+    await lifecycle.terminal;
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("earlier answer");
+    expect(prompts[0]).not.toContain("own answer");
+  });
+
   it.each([
     ["with its run", true],
     ["without its run", false],

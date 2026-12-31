@@ -4614,9 +4614,11 @@ export async function startBusAgentRunner(params: {
                   ? params.transcriptStore?.getLatestCompleteNamedTranscript?.({
                       requestClient: stableNamedContinuation.requestClient,
                       sessionId: next.sessionId,
+                      excludeRequestId: next.requestId,
                     })
                   : params.transcriptStore?.getLatestTranscriptBySession?.({
                       sessionId: next.sessionId,
+                      excludeRequestId: next.requestId,
                     }),
             );
             if (loadedTranscript.isErr()) {

@@ -296,9 +296,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // person. Such a run has no card, and Core tells neither its parent nor a person. The parent waits for it over every
   // restart, and with it all later messages of the channel, until somebody cancels the parent.
   "subagent-in-doubt-holds-its-parent",
-  // A subagent has answered, and Core ends when it has stored the conversation but no progress of the run. The next life
-  // begins the run again, and takes that conversation for one of an earlier run. So the agent has its task twice.
-  "repeated-subagent-continues-itself",
   // A stopping Core breaks off the runs that take too long, and forgets which ones when its time is up. A run whose tool
   // ends only after that goes on with its next step. The result of the tool is missing then, so the run fails, and the
   // next life does not go on with it.
@@ -1045,29 +1042,6 @@ export function hasTwoPrompts(state: CoreState, requestId: string | undefined): 
     (request) => request.requestId === requestId && request.queue === "prompt",
   );
   return deliveries.length > 1;
-}
-
-/** Whether an earlier life of Core had the answer of this run, but no progress of it that this one could go on from. */
-export function continuesItself(
-  { model, records, simulation }: CoreState,
-  { deliveryId, generation }: ModelCall,
-): boolean {
-  if (!KNOWN_FAULTS.has("repeated-subagent-continues-itself")) return false;
-  const hasAnswered = model.calls.some(
-    (earlier) =>
-      earlier.deliveryId === deliveryId &&
-      earlier.generation !== generation &&
-      earlier.complete &&
-      earlier.answer !== undefined,
-  );
-  if (!hasAnswered) return false;
-  const progress = records.read(
-    `SELECT 1 FROM agent_run_wal_events
-     WHERE request_delivery_id = ? AND event_kind = 'checkpoint' AND created_at < ?`,
-    deliveryId,
-    simulation.wallNow - (simulation.now - generation.startedAt),
-  );
-  return progress.length === 0;
 }
 
 /** Whether the engine waits for an agent that has ended, because it refuses what came of the first of two prompts. */

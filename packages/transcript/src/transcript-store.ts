@@ -890,6 +890,8 @@ export type TranscriptStore = {
 
   getLatestTranscriptBySession?(input: {
     sessionId: string;
+    /** A request that starts over leaves out what it stored itself. */
+    excludeRequestId?: string;
   }): ResultType<TranscriptSnapshot | null, TranscriptStoreReadError>;
 
   getRequestTranscript?(input: {
@@ -899,6 +901,7 @@ export type TranscriptStore = {
   getLatestCompleteNamedTranscript?(input: {
     requestClient: AdapterPlatform;
     sessionId: string;
+    excludeRequestId?: string;
   }): ResultType<TranscriptSnapshot | null, TranscriptStoreReadError>;
 
   getCoreNamedClaudeSessionBinding?(input: {
@@ -3414,21 +3417,22 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
 
   getLatestTranscriptBySession(input: {
     sessionId: string;
+    excludeRequestId?: string;
   }): ResultType<TranscriptSnapshot | null, TranscriptStoreReadError> {
     const read = this.readFromSqlite("get-latest-transcript-by-session", () =>
       this.db
-        .query<PersistedTranscriptRow, [string]>(
+        .query<PersistedTranscriptRow, [string, string]>(
           `
         SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text,
                messages_json, context_meta_json, provider_state_json, stable_named_request_client,
                transcript_digest, loaded_catalog_ids_json
         FROM request_transcripts
-        WHERE session_id = ?
+        WHERE session_id = ? AND request_id != ?
         ORDER BY updated_ts DESC, created_ts DESC, rowid DESC
         LIMIT 1
         `,
         )
-        .get(input.sessionId),
+        .get(input.sessionId, input.excludeRequestId ?? ""),
     );
     return this.finalizeTranscriptRead(read);
   }
@@ -3475,19 +3479,20 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   getLatestCompleteNamedTranscript(input: {
     requestClient: AdapterPlatform;
     sessionId: string;
+    excludeRequestId?: string;
   }): ResultType<TranscriptSnapshot | null, TranscriptStoreReadError> {
     const ownerClient = input.requestClient;
     const read = this.readFromSqlite("get-latest-complete-named-transcript", () =>
       this.db
-        .query<PersistedTranscriptRow, [string, AdapterPlatform]>(
+        .query<PersistedTranscriptRow, [string, AdapterPlatform, string]>(
           `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                 final_text, messages_json, context_meta_json, provider_state_json,
                  stable_named_request_client, transcript_digest, loaded_catalog_ids_json
          FROM request_transcripts
-         WHERE session_id = ? AND stable_named_request_client = ?
+         WHERE session_id = ? AND stable_named_request_client = ? AND request_id != ?
          ORDER BY updated_ts DESC, created_ts DESC, rowid DESC LIMIT 1`,
         )
-        .get(input.sessionId, ownerClient),
+        .get(input.sessionId, ownerClient, input.excludeRequestId ?? ""),
     );
     return this.finalizeTranscriptRead(read);
   }

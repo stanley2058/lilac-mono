@@ -4,7 +4,6 @@ import type { Generation } from "../../engine/simulation";
 import type { WorkflowTables } from "../workflow/tables";
 import { Deadlines, mustHaveStopped } from "./deadline";
 import {
-  continuesItself,
   goesOnInAStop,
   hasForgottenReport,
   hasLostItsStorage,
@@ -47,8 +46,6 @@ export function subagentChecks(
   const parentEnds = new Map<string, number>();
   /** When each run ended, by its ID, and in what state. */
   const ends = new Map<string, End>();
-  /** The sessions with a run that has taken its own conversation for an earlier one. */
-  const continued = new Set<string>();
   const seen = new Set<string>();
   const finished = new Set<string>();
   /** The notes that Core has accepted for a subagent. */
@@ -171,7 +168,6 @@ export function subagentChecks(
 
   /** A run that has its prompt twice, or lost its progress, leaves that work twice in the history of its session. */
   const hasRepeatedWork = (session: string | undefined): boolean =>
-    continued.has(session ?? "") ||
     [...requests.values()].some(
       ({ id, requestId, channel }) =>
         channel === session && (hasTwoPrompts(state, requestId) || lostItsJournal(state, id)),
@@ -192,7 +188,6 @@ export function subagentChecks(
       );
     const again = prompt.orders.find((name, index) => prompt.orders.indexOf(name) !== index);
     const session = requests.get(call.deliveryId)?.channel;
-    if (again && session && continuesItself(state, call)) continued.add(session);
     if (again && !hasRepeatedWork(session))
       violation("order-is-given-once", "prompt", `One prompt has ${again} twice`);
     for (const name of prompt.orders) read.add(name);
