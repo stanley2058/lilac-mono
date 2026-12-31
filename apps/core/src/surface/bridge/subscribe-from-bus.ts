@@ -2019,9 +2019,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   endedLanes = shortenLanes(endedLanes, outMsg.data.text.length);
                   await correctEndedLanes(outMsg.data.text);
                 }
+                // With text left, the message can have the whole answer to what came before the skipped reply.
                 if (
                   outMsg.type === lilacEventTypes.EvtAgentOutputTextReset &&
                   outMsg.data.discardPreview &&
+                  !relayStream.visibleTextAcc.trim() &&
                   platform === "discord"
                 ) {
                   const discarded = await captureBusToAdapterEffect(
@@ -2043,7 +2045,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                     });
                     return { status: "return", value: undefined } as const;
                   }
-                  if (!relayStream.visibleTextAcc) part = null;
+                  part = null;
                 }
                 break;
               }

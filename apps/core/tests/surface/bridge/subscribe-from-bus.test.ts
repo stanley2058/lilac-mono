@@ -2449,6 +2449,26 @@ describe("bridgeBusToAdapter", () => {
     },
   );
 
+  it("keeps the message of an earlier answer when a later turn skips its reply", async () => {
+    const { adapter, bridge, publishReply, publishDelta, publishOutput, publishFinal } =
+      await startRelay("discord:chan:skip_after_answer");
+    await publishReply();
+    await publishDelta("The answer.");
+    await publishDelta(" A draft that is skipped.");
+
+    await publishOutput(lilacEventTypes.EvtAgentOutputTextReset, {
+      text: "The answer.",
+      discardPreview: true,
+    });
+    await publishFinal("The answer.");
+
+    expect(adapter.deletedMsgs).toEqual([]);
+    expect(adapter.streams).toHaveLength(1);
+    expect(adapter.stream?.parts.at(-1)).toEqual({ type: "text.set", text: "The answer." });
+    expect(adapter.stream?.finished).toBe(true);
+    await bridge.stop();
+  });
+
   it.each([
     ["succeeds", Result.ok(false)],
     [
