@@ -114,12 +114,6 @@ export function isCutAtALoneResult(
   return hasMiscountedHistory(state, { deliveryId }) || followsARestartedTool(state, deliveryId);
 }
 
-/** Whether Core has told the model of a restart, behind the messages of users. */
-export function isBehindANotice({ texts }: ModelCall): boolean {
-  if (!KNOWN_FAULTS.has("restart-notice-hides-newest-message")) return false;
-  return texts.some((text) => text.startsWith(RESTART_NOTICE));
-}
-
 /** Whether a compaction has kept the message with its file. */
 export function isKeptWithFile({ chat, model }: CoreState, name: string): boolean {
   if (!KNOWN_FAULTS.has("compacted-file-is-repeated")) return false;

@@ -24,6 +24,7 @@ import {
   computeInputCompactionBudget,
   __autoCompactionInternals,
 } from "../auto-compaction";
+import { buildGeneratedMessage } from "../generated-message";
 import { AiSdkPiAgent } from "../ai-sdk-pi-agent";
 import { commitMessage } from "../message-clone";
 import {
@@ -2583,6 +2584,22 @@ describe("newest user message", () => {
         replacementSuffixStart: 1,
       },
     ]);
+  });
+
+  it("stays word for word in front of a restart notice", async () => {
+    const notice = buildGeneratedMessage({
+      kind: "restart_notice",
+      id: "restart-1",
+      content: "the server restarted",
+    });
+    const { outcome, agent } = await promptWith({
+      messages: [...answered, { role: "user", content: large }],
+      prompt: notice,
+    });
+
+    expect(outcome).toBe("completed");
+    expect(JSON.stringify(agent.state.messages[0])).toContain("Condensed history.");
+    expect(agent.state.messages[1]).toEqual({ role: "user", content: large });
   });
 
   it("stays word for word when the steps after it are summarized", async () => {

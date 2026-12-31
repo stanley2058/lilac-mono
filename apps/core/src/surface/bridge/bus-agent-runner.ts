@@ -514,10 +514,7 @@ function buildResumePrompt(partialText = ""): ModelMessage {
       ? `${base}\n\nThe user already sees what you wrote before the restart. Continue from there without duplicating already visible text.`
       : `${base}\n\nNo visible partial response was persisted.`;
 
-  return {
-    role: "user",
-    content,
-  };
+  return buildGeneratedMessage({ kind: "restart_notice", id: crypto.randomUUID(), content });
 }
 
 function getSubagentOkFromResult(event: { readonly result: unknown }): boolean | null {

@@ -6,7 +6,8 @@ export type GeneratedMessageKind =
   | "conversation_recall"
   | "custom_command_result"
   | "job_event"
-  | "heartbeat_context";
+  | "heartbeat_context"
+  | "restart_notice";
 
 export function escapeGeneratedMessageTags(text: string): string {
   return text.replace(/<\/?LILAC_GENERATED:v\d+>/gu, (tag) => `&lt;${tag.slice(1)}`);
@@ -54,7 +55,8 @@ export function generatedMessageMetadata(message: Pick<ModelMessage, "role" | "p
     marker.kind !== "conversation_recall" &&
     marker.kind !== "custom_command_result" &&
     marker.kind !== "job_event" &&
-    marker.kind !== "heartbeat_context"
+    marker.kind !== "heartbeat_context" &&
+    marker.kind !== "restart_notice"
   )
     return null;
   return marker;

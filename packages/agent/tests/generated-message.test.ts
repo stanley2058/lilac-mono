@@ -41,3 +41,12 @@ test("heartbeat context is recognized as generated runtime input", () => {
   expect(isGeneratedMessage(message)).toBe(true);
   expect(generatedMessageMetadata(message)?.kind).toBe("heartbeat_context");
 });
+
+test("a restart notice is recognized as generated runtime input", () => {
+  const message = buildGeneratedMessage({
+    kind: "restart_notice",
+    id: "restart-1",
+    content: "the server restarted",
+  });
+  expect(generatedMessageMetadata(message)?.kind).toBe("restart_notice");
+});

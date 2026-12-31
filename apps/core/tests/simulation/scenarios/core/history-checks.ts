@@ -2,12 +2,7 @@ import type { ModelCall } from "../../models/language-model";
 import { limitOf } from "../../models/model-conduct";
 import { TOOL } from "../../models/model-tools";
 import { isInFull, type SummaryCall } from "../../models/model-summaries";
-import {
-  hasMiscountedHistory,
-  isCutAtALoneResult,
-  isBehindANotice,
-  isTooLongByAnAnswer,
-} from "./model-faults";
+import { hasMiscountedHistory, isCutAtALoneResult, isTooLongByAnAnswer } from "./model-faults";
 import type { Check, RunState } from "./state";
 
 const RESULT = new RegExp(`^TOOL_RESULT ${TOOL} id=(\\S+):`, "gmu");
@@ -63,7 +58,7 @@ export class HistoryChecks implements Check {
   #requireNewest(call: ModelCall): void {
     const { inputs, texts } = call;
     const newest = inputs.at(-1);
-    if (newest === undefined || isBehindANotice(call)) return;
+    if (newest === undefined) return;
     if (isInFull(texts, newest)) return;
     this.#complain("prompt-has-its-request", "newest", `Only a summary has ${newest}`);
   }

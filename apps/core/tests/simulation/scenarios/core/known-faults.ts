@@ -161,9 +161,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A message joins a run that ends, mostly because it fails, before its model has read the message. The router makes a
   // new request of it, but the history that Core stores of that run has it already, so the next prompt has it twice.
   "failed-run-keeps-its-joined-message",
-  // A compaction keeps the newest message as it is. After a restart Core takes its own notice of that for it, so what
-  // the user has written is only in the summary.
-  "restart-notice-hides-newest-message",
   // A run stores its messages, and with them the summary of a compaction and the newest message that it kept. When that has
   // a file, a later prompt does not recognize it as the one that the run began with, and has it twice.
   "compacted-file-is-repeated",

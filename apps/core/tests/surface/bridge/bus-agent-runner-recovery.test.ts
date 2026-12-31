@@ -25,6 +25,7 @@ import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-s
 import {
   AiSdkPiAgent,
   buildGeneratedMessage,
+  generatedMessageMetadata,
   INTERRUPTED_TOOL_CALL_ERROR,
 } from "@stanley2058/lilac-agent";
 import { type ClaudeNativeSessionStart } from "@stanley2058/lilac-claude-code-bridge";
@@ -3408,6 +3409,9 @@ describe("restart after a finished answer", () => {
     expect(resumed.prompts).toHaveLength(1);
     expect(resumed.recoveredTexts).toBeUndefined();
     expect(resumed.prompts[0]).toContain("the server restarted");
+    expect(
+      resumed.checkpoint?.messages.map((one) => generatedMessageMetadata(one)?.kind),
+    ).toContain("restart_notice");
     expect(resumed.finalTexts).toEqual(["first half\n\nsecond answer"]);
     expect(resumed.publishedTexts).toEqual([
       { reset: "first half" },
