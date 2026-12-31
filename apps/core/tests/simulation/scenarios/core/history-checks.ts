@@ -2,7 +2,6 @@ import type { ModelCall } from "../../models/language-model";
 import { limitOf } from "../../models/model-conduct";
 import { TOOL } from "../../models/model-tools";
 import { isInFull, type SummaryCall } from "../../models/model-summaries";
-import { isTooLongByAnAnswer } from "./model-faults";
 import type { Check, RunState } from "./state";
 
 const RESULT = new RegExp(`^TOOL_RESULT ${TOOL} id=(\\S+):`, "gmu");
@@ -73,10 +72,10 @@ export class HistoryChecks implements Check {
     );
   }
 
-  #requireRoom(call: ModelCall, before: ModelCall | undefined): void {
+  #requireRoom(call: ModelCall): void {
     const { inputs, tokens } = call;
     const { context } = limitOf(this.state.model.conduct.kind);
-    if (tokens <= context || isTooLongByAnAnswer(call, before, context)) return;
+    if (tokens <= context) return;
     this.#complain(
       "prompt-fits-the-window",
       "model call",
@@ -110,7 +109,7 @@ export class HistoryChecks implements Check {
       this.#requireOrder(call);
       this.#requireRequest(call);
       this.#requireNewest(call);
-      this.#requireRoom(call, this.#last.get(key));
+      this.#requireRoom(call);
       this.#requireProgress(call, key);
     }
   }

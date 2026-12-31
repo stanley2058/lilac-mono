@@ -1797,6 +1797,7 @@ export async function attachAutoCompaction(
   let lastOverflowError: OpaqueAgentValue;
   let lengthCompactionScheduled = false;
   let lastTurnInputTokens: number | null = null;
+  let lastTurnOutputTokens = 0;
   let lastModelInputEstimate: number | null = null;
 
   const seenUnknownCapabilitySpecs = new Set<string>();
@@ -1966,6 +1967,7 @@ export async function attachAutoCompaction(
     }
 
     lastTurnInputTokens = inputTokens;
+    lastTurnOutputTokens = event.usage.outputTokens ?? 0;
 
     const budget = resolveKnownInputBudget();
     if (!budget) return;
@@ -2089,11 +2091,13 @@ export async function attachAutoCompaction(
     const inputEstimate = inputEstimateResult.value;
     const modelInputEstimate = inputEstimate.effective;
     lastModelInputEstimate = modelInputEstimate;
-    // The usage describes the last request, so what came after its answer is not in it.
+    // The usage describes the last request and its answer, so what came after the answer is not in it.
     const lastAnswer = maybeTransformed.findLastIndex((message) => message.role === "assistant");
     const providerInputTokens =
       thresholdInputSource === "usage" && lastTurnInputTokens !== null
-        ? lastTurnInputTokens + estimateMessagesTokens(maybeTransformed.slice(lastAnswer + 1))
+        ? lastTurnInputTokens +
+          lastTurnOutputTokens +
+          estimateMessagesTokens(maybeTransformed.slice(lastAnswer + 1))
         : null;
     let observedInputTokens = modelInputEstimate;
     if (providerInputTokens !== null) {

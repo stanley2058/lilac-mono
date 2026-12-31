@@ -88,11 +88,6 @@ export function withoutRepetition(texts: readonly string[]): readonly string[] {
   });
 }
 
-/** What a text adds to a prompt. */
-export function textTokens(text: string): number {
-  return Math.ceil(JSON.stringify(text).length / CHARACTERS_PER_TOKEN);
-}
-
 /** About as many as a provider counts, with the definitions of the tools. */
 export function tokensOf({ prompt, tools = [] }: CallOptions): number {
   const characters = JSON.stringify(prompt).length + JSON.stringify(tools).length;

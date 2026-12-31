@@ -1022,6 +1022,49 @@ describe("auto-compaction internals", () => {
     expect(summaryCalls).toBe(0);
   });
 
+  it("counts the tokens of the last answer before the next model call", async () => {
+    let mainCalls = 0;
+    const mainModel = new MockLanguageModelV4({
+      doStream: async () => {
+        mainCalls += 1;
+        if (mainCalls > 1) return summaryResponse("done");
+        return summaryResponse(`long answer ${"x".repeat(12_000)}`, {
+          usage: { ...usage(6_000), outputTokens: { total: 3_000, text: 3_000, reasoning: 0 } },
+        });
+      },
+    });
+    let callsBeforeSummary = 0;
+    const summaryModel = new MockLanguageModelV4({
+      doStream: async () => {
+        callsBeforeSummary = mainCalls;
+        return summaryResponse("Summary of the long answer.");
+      },
+    });
+    const agent = new AiSdkPiAgent({
+      system: "test",
+      model: mainModel,
+      modelSpecifier: "test/main",
+    });
+    const detach = await attachAutoCompaction(agent, {
+      model: "test/main",
+      modelCapability: new ModelCapability({ catalog: emptyCatalog }),
+      summaryModel,
+      thresholdInputSource: "usage",
+      keepRecentTokens: 100,
+      resolveContextLimit: async () => ({ context: 10_000, output: 1_000 }),
+    });
+
+    try {
+      await agent.prompt("first");
+      await agent.prompt("second");
+    } finally {
+      detach();
+    }
+
+    expect(mainCalls).toBe(2);
+    expect(callsBeforeSummary).toBe(1);
+  });
+
   it("does not infer fresh-request occupancy from inline media bytes", async () => {
     const payload = `RAW_IMAGE_${"a".repeat(40_000)}`;
     const mainModel = new MockLanguageModelV4({ doStream: async () => summaryResponse("answer") });

@@ -1,8 +1,7 @@
 import type { Generation } from "../../engine/simulation";
 import { leftovers } from "../../models/redis-leftovers";
-import type { ModelCall } from "../../models/language-model";
 import type { SubagentPrompt } from "../../models/subagents";
-import type { Cancel, CoreState, JobState, Message, Request, RunState } from "./state";
+import type { Cancel, CoreState, JobState, Message, Request } from "./state";
 
 /** Core writes it before it reads the journal. When that fails, it throws the journal away and logs nothing. */
 const LOOK_FAILED = "router suppression hook failed; proceeding";
@@ -144,10 +143,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The new text is put behind it. The last text of the run is shorter than both, so the relay takes it for the rest of
   // an answer that goes on after a restart, and leaves the doubled one in the chat.
   "retried-text-stays",
-  // Before each request to the model, Core counts how long the prompt is. It takes what the provider has said of the
-  // request before, and adds what came after the answer to that, but not the answer itself. When that is long and a
-  // message joins the run behind it, Core compacts too late, and the provider refuses the prompt.
-  "last-answer-is-not-counted",
   // The engine takes an agent for lost whose runner has shown no life for a minute, as after a restart, and sends its
   // prompt as a new delivery. The runner has already gone on with the first one, so the second joins that run, and the
   // agent has its task twice. The engine refuses its result, which is that of the first delivery, and waits for another

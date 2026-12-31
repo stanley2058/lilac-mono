@@ -1,6 +1,4 @@
-import type { ModelCall } from "../../models/language-model";
 import type { Exchange } from "../../models/model-stream";
-import { textTokens } from "../../models/model-summaries";
 import { KNOWN_FAULTS } from "./known-faults";
 import type { CoreState } from "./state";
 
@@ -41,14 +39,4 @@ export function hasRetriedText(state: CoreState, requestId: string, text: string
   return ["", ...ends]
     .filter((end) => text.endsWith(end))
     .some((end) => isOfTheTries(squeeze(text.slice(0, text.length - end.length))));
-}
-
-/** Whether a prompt is too long only by the answer that the same run has given just before. */
-export function isTooLongByAnAnswer(
-  { tokens }: ModelCall,
-  before: ModelCall | undefined,
-  context: number,
-): boolean {
-  if (!KNOWN_FAULTS.has("last-answer-is-not-counted") || !before?.complete) return false;
-  return tokens - textTokens(before.answer ?? "") <= context;
 }
