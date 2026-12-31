@@ -262,7 +262,10 @@ import {
   type AgentRunnerRaw,
   type ParsedSubagentMeta,
 } from "./bus-agent-runner/raw";
-import { createRunCheckpointWriter } from "./bus-agent-runner/run-checkpoint-writer";
+import {
+  createRunCheckpointWriter,
+  restoredTurnMessageRef,
+} from "./bus-agent-runner/run-checkpoint-writer";
 import { answeredMessages, RunNews } from "./bus-agent-runner/run-news";
 import {
   type AgentOutputPublishFailed,
@@ -1917,7 +1920,8 @@ export async function startBusAgentRunner(params: {
 
             const intakeRunProfile = parseSubagentMetaFromRaw(raw).profile;
             if (intakeRunProfile === "primary" && !isJobWakeRequestRaw(raw)) {
-              params.jobs?.noteUserInput(sessionId);
+              if (!parseRequestControlFromRaw(raw).cancel) params.jobs?.noteUserInput(sessionId);
+              else if (requestClient !== "unknown") params.jobs?.holdWakes(sessionId);
             }
             const entry: Enqueued = {
               ...(acceptedRecord ? { requestDeliveryId: acceptedRecord.requestDeliveryId } : {}),
@@ -8792,9 +8796,10 @@ export async function startBusAgentRunner(params: {
     const restoredCurrentTurnUserId =
       recoveryHead?.checkpoint?.currentTurnUserId ??
       restoredIdentity?.projection.authenticatedOrigin?.userId;
-    const restoredCurrentTurnMessageRef = recoveryHead?.checkpoint?.currentTurnUserId
-      ? undefined
-      : restoredIdentity?.projection.authenticatedOrigin?.messageRef;
+    const restoredCurrentTurnMessageRef = restoredTurnMessageRef(
+      restoredIdentity?.projection.authenticatedOrigin,
+      recoveryHead?.checkpoint,
+    );
     const raw = preserveAgentRunnerRaw({ data: work.data });
     const acceptedCorePrimaryLineage = validateCorePrimaryLineageAtRunnerIntake({
       requestClient: work.requestClient,

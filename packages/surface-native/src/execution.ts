@@ -79,7 +79,7 @@ export function createNativeExecution(options: {
   deliveryState?: (
     deliveryId: string,
   ) => ResultType<"missing" | "owned" | "completed" | "failed" | "cancelled" | "abandoned", Error>;
-  jobs?: Pick<JobService, "stopSession" | "discardRequestJobs">;
+  jobs?: Pick<JobService, "stopSession" | "discardRequestJobs" | "holdWakes">;
   warn?: (message: string, error: Error) => void;
 }) {
   const { store } = options;
@@ -910,6 +910,7 @@ export function createNativeExecution(options: {
       const runner = options.runner();
       if (!runner) return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
       yield* store.cancelRun(actorId, threadId, runId);
+      options.jobs?.holdWakes(nativeSessionId(threadId));
       cancelingThreads.set(threadId, (cancelingThreads.get(threadId) ?? 0) + 1);
       const canceled = await runner.cancelNativeSession(nativeSessionId(threadId));
       const remaining = (cancelingThreads.get(threadId) ?? 1) - 1;

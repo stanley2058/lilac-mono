@@ -1129,6 +1129,124 @@ describe("JobService", () => {
       expect(attempts).toBe(2);
     });
 
+    it("wakes again under a new ID while the runs of its wakes do not tell of the job", async () => {
+      shortenWakeDebounce();
+      const wakes: string[] = [];
+      const third = Promise.withResolvers<void>();
+      const created = createService({ wakeRetryDelaysMs: [1, 2] });
+      created.startWakes({
+        isSessionBusy: () => false,
+        port: {
+          deliver: async ({ wakeId }) => {
+            wakes.push(wakeId);
+            if (wakes.length === 3) third.resolve();
+            return Result.ok("accepted");
+          },
+        },
+      });
+
+      const job = (await start(created, "true", { mode: "service" })).unwrap();
+      await third.promise;
+
+      expect(new Set(wakes).size).toBe(wakes.length);
+      expect(store.get(job.jobId).unwrap()?.delivery).toBe("pending");
+    });
+
+    it("waits longer before each wake that follows an untold one", async () => {
+      const setTimer = globalThis.setTimeout;
+      const wakeRetryDelaysMs = [1_001, 1_002, 1_003];
+      const delays: number[] = [];
+      const shorten = (handler: () => void, delayMs = 0) => {
+        const isRetry = wakeRetryDelaysMs.includes(delayMs);
+        if (isRetry) delays.push(delayMs);
+        const isWake = isRetry || delayMs === JOB_LIMITS.wakeDebounceMs;
+        return setTimer(handler, isWake ? 0 : delayMs);
+      };
+      timers = spyOn(globalThis, "setTimeout").mockImplementation(Object.assign(shorten, setTimer));
+      const created = createService({ wakeRetryDelaysMs });
+      const fifth = Promise.withResolvers<void>();
+      let count = 0;
+      created.startWakes({
+        isSessionBusy: () => false,
+        port: {
+          deliver: async () => {
+            count += 1;
+            if (count === 5) fifth.resolve();
+            return Result.ok("accepted");
+          },
+        },
+      });
+
+      (await start(created, "true", { mode: "service" })).unwrap();
+      await fifth.promise;
+
+      expect(delays.slice(0, 4)).toEqual([1_001, 1_002, 1_003, 1_003]);
+    });
+
+    it("does not wake a session whose user stopped it until a person writes", async () => {
+      shortenWakeDebounce();
+      const wakes = wakeService({});
+      wakes.service.holdWakes(owner.sessionId);
+      const job = (await start(wakes.service, "true", { mode: "service" })).unwrap();
+      await untilEnded(wakes.service, job.jobId);
+      // A wake of another session scheduled afterwards fires after the held one would have.
+      const other = wakes.next();
+      await start(wakes.service, "true", {
+        mode: "service",
+        owner: { ...owner, sessionId: "native:other" },
+      });
+      expect((await other).sessionId).toBe("native:other");
+      expect(wakes.service.hasPendingEvents(owner.sessionId)).toBe(true);
+
+      wakes.service.noteUserInput(owner.sessionId);
+      const received = wakes.next();
+      await wakes.service.onRunSettled({
+        requestId: "r",
+        sessionId: owner.sessionId,
+        isPrimary: true,
+      });
+      expect((await received).jobIds).toEqual([job.jobId]);
+    });
+
+    it("keeps the hold of a stopped session over a restart", async () => {
+      shortenWakeDebounce();
+      const wakes = wakeService({});
+      const received = wakes.next();
+      (await start(wakes.service, "true", { mode: "service" })).unwrap();
+      await received;
+      wakes.service.holdWakes(owner.sessionId);
+
+      const restarted = wakeService({});
+      const other = restarted.next();
+      await start(restarted.service, "true", {
+        mode: "service",
+        owner: { ...owner, sessionId: "native:other" },
+      });
+      expect((await other).sessionId).toBe("native:other");
+      expect(restarted.delivered).toHaveLength(1);
+    });
+
+    it.each(["listPending", "claimWake"] as const)(
+      "wakes after %s failed once",
+      async (operation) => {
+        const setTimer = globalThis.setTimeout;
+        const shortened: readonly unknown[] = [JOB_LIMITS.wakeDebounceMs, JOB_LIMITS.storeRetryMs];
+        const shorten = (handler: () => void, delayMs?: number) =>
+          setTimer(handler, shortened.includes(delayMs) ? 0 : delayMs);
+        timers = spyOn(globalThis, "setTimeout").mockImplementation(
+          Object.assign(shorten, setTimer),
+        );
+        const wakes = wakeService({});
+        const received = wakes.next();
+        using refused = spyOn(store, operation).mockImplementationOnce(() =>
+          Result.err(diskFull()),
+        );
+        const job = (await start(wakes.service, "true", { mode: "service" })).unwrap();
+        expect((await received).jobIds).toEqual([job.jobId]);
+        expect(refused).toHaveBeenCalled();
+      },
+    );
+
     it("retries an accepted wake under the same ID after a restart", async () => {
       shortenWakeDebounce();
       const wakes = wakeService({});

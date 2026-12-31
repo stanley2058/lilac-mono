@@ -604,6 +604,38 @@ describe("native job wakes", () => {
     }
   });
 
+  test("job news waits for the next message after a stop", async () => {
+    const answer = Promise.withResolvers<string>();
+    const called = Promise.withResolvers<void>();
+    const h = await harness((call) => {
+      called.resolve();
+      return call === 1 ? answer.promise : "NO_REPLY";
+    });
+    try {
+      const claims = (wakeId: string) =>
+        h.jobStore
+          .claimWake({ sessionId: nativeSessionId(h.thread.id), jobIds: [], wakeId })
+          .unwrap();
+      await h.client.inputs.submit(nativePrompt(h.thread.id, "start the server"));
+      await called.promise;
+      expect(claims("before")).toBe(true);
+      await h.client.runs.cancel({
+        threadId: h.thread.id,
+        commandId: crypto.randomUUID(),
+        historyGeneration: 0,
+      });
+      answer.resolve("late");
+      await idle(h);
+      expect(claims("after the stop")).toBe(false);
+
+      await submit(h, "go on");
+      expect(claims("after the message")).toBe(true);
+    } finally {
+      answer.resolve("late");
+      await h.close();
+    }
+  });
+
   test("abandons the wake when the thread is archived", async () => {
     const h = await harness();
     try {

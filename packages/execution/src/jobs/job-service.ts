@@ -182,6 +182,22 @@ const DEADLINE_STOP: RequestedStop = {
   delivery: "pending",
 };
 
+type WakeTimer = {
+  readonly timer: ReturnType<typeof setTimeout>;
+  readonly isRetry: boolean;
+};
+
+/** The last wake of a session whose jobs it has not told of yet. */
+type SessionWake = {
+  readonly wakeId: string;
+  /** A wake that no surface has taken is sent again under its own ID. */
+  isAccepted: boolean;
+  /** How often no surface has taken it. */
+  refusals: number;
+  /** How many wakes in a row a surface has taken without telling of the jobs, with this one. */
+  readonly untold: number;
+};
+
 /** A command whose host has not answered yet. */
 type StartingJob = {
   readonly controller: AbortController;
@@ -272,8 +288,8 @@ export class JobService {
   readonly #starting = new Map<string, StartingJob>();
   readonly #running = new Map<string, RunningJob>();
   readonly #listeners = new Set<() => void>();
-  readonly #wakeTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  readonly #wakeRetries = new Map<string, number>();
+  readonly #wakeTimers = new Map<string, WakeTimer>();
+  readonly #wakes = new Map<string, SessionWake>();
   readonly #wakeRetryDelaysMs: readonly number[];
   readonly #maxOutputBytes: number;
   readonly #reportPanic: (panic: Panic) => void;
@@ -282,6 +298,7 @@ export class JobService {
   readonly #ownJobIds = new Set<string>();
   readonly #unstoredEnds = new Map<string, { readonly job: JobRecord; ending: FinishJobInput }>();
   #hasUnreadLosses = false;
+  #hasUnreadSessions = false;
   #storeRetryTimer: ReturnType<typeof setTimeout> | null = null;
   #wakePort: JobWakePort | null = null;
   #isSessionBusy: (sessionId: string) => boolean = () => false;
@@ -370,6 +387,7 @@ export class JobService {
       this.#storeRetryTimer = null;
       if (this.#closing) return;
       if (this.#hasUnreadLosses) this.#endLostJobs();
+      if (this.#hasUnreadSessions) this.#recoverWakes();
       for (const { job, ending } of [...this.#unstoredEnds.values()]) this.#storeEnd(job, ending);
     }, JOB_LIMITS.storeRetryMs);
     this.#storeRetryTimer.unref?.();
@@ -384,10 +402,16 @@ export class JobService {
     this.#retentionTimer.unref?.();
     this.#wakePort = input.port;
     this.#isSessionBusy = input.isSessionBusy;
+    this.#recoverWakes();
+  }
+
+  #recoverWakes(): void {
     const sessions = this.#store.listSessionsWithPending().match({
       ok: (values) => values,
-      err: (error) => (logStoreFailure("wake-recovery", error), []),
+      err: (error) => (logStoreFailure("wake-recovery", error), null),
     });
+    this.#hasUnreadSessions = sessions === null;
+    if (sessions === null) return this.#scheduleStoreRetry();
     for (const sessionId of sessions) this.#scheduleWake(sessionId);
   }
 
@@ -610,6 +634,14 @@ export class JobService {
     });
   }
 
+  /** After a person has stopped the agent, events wait for the next input of a person. */
+  holdWakes(sessionId: string): void {
+    this.#store.holdWakes(sessionId).match({
+      ok: () => undefined,
+      err: (error) => logStoreFailure("hold-wakes", error),
+    });
+  }
+
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
@@ -657,7 +689,7 @@ export class JobService {
       });
       return;
     }
-    this.#scheduleWake(input.sessionId);
+    this.#scheduleWakeAfterRun(input.sessionId);
   }
 
   /** An unfinished request waits for its await jobs, so no other one hears of them before. */
@@ -716,7 +748,7 @@ export class JobService {
     this.#retentionTimer = null;
     if (this.#storeRetryTimer) clearTimeout(this.#storeRetryTimer);
     this.#storeRetryTimer = null;
-    for (const timer of this.#wakeTimers.values()) clearTimeout(timer);
+    for (const { timer } of this.#wakeTimers.values()) clearTimeout(timer);
     this.#wakeTimers.clear();
     const running = [...this.#running.values()];
     for (const job of running) {
@@ -729,9 +761,13 @@ export class JobService {
   }
 
   #listPending(sessionId: string, operation: string): JobRecord[] {
+    return this.#readPending(sessionId, operation) ?? [];
+  }
+
+  #readPending(sessionId: string, operation: string): JobRecord[] | null {
     return this.#store.listPending(sessionId).match({
       ok: (values) => values,
-      err: (error) => (logStoreFailure(operation, error), []),
+      err: (error) => (logStoreFailure(operation, error), null),
     });
   }
 
@@ -1228,22 +1264,42 @@ export class JobService {
     for (const listener of this.#listeners) listener();
   }
 
-  #scheduleWake(sessionId: string, delayMs: number = JOB_LIMITS.wakeDebounceMs): void {
-    if (this.#closing || !this.#wakePort || this.#wakeTimers.has(sessionId)) return;
-    // Jobs that finish together share one wake.
+  #scheduleWake(sessionId: string, retryDelayMs?: number): void {
+    if (this.#closing || !this.#wakePort) return;
+    const scheduled = this.#wakeTimers.get(sessionId);
+    const isRetry = retryDelayMs !== undefined;
+    // Jobs that finish together share one wake. A new end does not wait for the retry of another.
+    if (scheduled && (isRetry || !scheduled.isRetry)) return;
+    clearTimeout(scheduled?.timer);
     const timer = setTimeout(() => {
       this.#wakeTimers.delete(sessionId);
       void this.#flushWake(sessionId);
-    }, delayMs);
+    }, retryDelayMs ?? JOB_LIMITS.wakeDebounceMs);
     timer.unref?.();
-    this.#wakeTimers.set(sessionId, timer);
+    this.#wakeTimers.set(sessionId, { timer, isRetry });
+  }
+
+  /** A wake whose run did not tell of its jobs, for example because it failed, is not repeated at once. */
+  #scheduleWakeAfterRun(sessionId: string): void {
+    const wake = this.#wakes.get(sessionId);
+    const isUntold =
+      wake?.isAccepted === true &&
+      this.#listPending(sessionId, "wake-list").some((job) => job.wakeId === wake.wakeId);
+    if (isUntold) return this.#scheduleWake(sessionId, this.#untoldRetryDelayMs(wake));
+    this.#scheduleWake(sessionId);
+  }
+
+  #untoldRetryDelayMs(wake: SessionWake): number {
+    const delays = this.#wakeRetryDelaysMs;
+    return delays[Math.min(wake.untold, delays.length) - 1] ?? 0;
   }
 
   async #flushWake(sessionId: string): Promise<void> {
     const port = this.#wakePort;
     // A busy session drains events at its next turn boundary. Its settlement reschedules this.
     if (!port || this.#closing || this.#isSessionBusy(sessionId)) return;
-    const pending = this.#listPending(sessionId, "wake-list");
+    const pending = this.#readPending(sessionId, "wake-list");
+    if (pending === null) return this.#scheduleWake(sessionId, JOB_LIMITS.storeRetryMs);
     // Only service jobs report after their request. An await job's event, including one lost in a
     // restart, waits for its recovered request or the session's next run, as do events on platforms
     // that cannot start a turn.
@@ -1251,26 +1307,38 @@ export class JobService {
       (job) =>
         job.runProfile === "primary" && job.mode === "service" && canWakeJobPlatform(job.platform),
     );
-    if (wakeable.length === 0) return;
-
-    const unclaimed = wakeable.filter((job) => job.wakeId === null);
-    const previousWakeId = wakeable.find((job) => job.wakeId !== null)?.wakeId ?? null;
-    // After a restart an already claimed wake is retried under its own ID, which spends no budget.
-    const wakeId = unclaimed.length === 0 && previousWakeId ? previousWakeId : crypto.randomUUID();
-    if (unclaimed.length > 0) {
-      const claimed = this.#store
-        .claimWake({ sessionId, jobIds: unclaimed.map((job) => job.jobId), wakeId })
-        .match({
-          ok: (value) => value,
-          err: (error) => (logStoreFailure("claim-wake", error), false),
-        });
-      // A spent budget leaves the events pending for the next message a person sends.
-      if (!claimed) {
-        logger.info("job wake held back by the consecutive wake limit", { sessionId });
-        return;
-      }
+    if (wakeable.length === 0) {
+      this.#wakes.delete(sessionId);
+      return;
     }
 
+    const wake = this.#nextWake(sessionId, wakeable);
+    const claimed = this.#store
+      .claimWake({
+        sessionId,
+        jobIds: wakeable.map((job) => job.jobId),
+        wakeId: wake.wakeId,
+        isRepeat: wake.isRepeat,
+      })
+      .match({
+        ok: (value) => value,
+        err: (error) => (logStoreFailure("claim-wake", error), null),
+      });
+    if (claimed === null) return this.#scheduleWake(sessionId, JOB_LIMITS.storeRetryMs);
+    // A spent budget leaves the events pending for the next message a person sends.
+    if (!claimed) {
+      logger.info("job wake held back until a person writes", { sessionId });
+      return;
+    }
+    const current: SessionWake = {
+      wakeId: wake.wakeId,
+      isAccepted: false,
+      refusals: wake.refusals,
+      untold: wake.untold,
+    };
+    this.#wakes.set(sessionId, current);
+
+    const { wakeId } = current;
     const delivered = await port.deliver({ wakeId, sessionId, jobs: wakeable });
     const outcome = delivered.match<JobWakeDelivery>({
       ok: (value) => value,
@@ -1280,34 +1348,53 @@ export class JobService {
       },
     });
     const jobIds = wakeable.map((job) => job.jobId).join(",");
-    if (outcome === "unavailable") {
-      logger.info("job wake unavailable", { sessionId, wakeId, jobIds });
-      this.#scheduleWakeRetry(sessionId);
-      return;
+    switch (outcome) {
+      case "unavailable":
+        logger.info("job wake unavailable", { sessionId, wakeId, jobIds });
+        this.#scheduleRefusedWake(sessionId, current);
+        return;
+      case "accepted":
+        logger.info("job wake delivered", { sessionId, wakeId, jobIds });
+        current.isAccepted = true;
+        // The run of a wake can end without a settlement here, for example before a restart.
+        this.#scheduleWake(sessionId, this.#untoldRetryDelayMs(current));
+        return;
+      case "abandon":
+        logger.info("job wake abandoned", { sessionId, wakeId, jobIds });
+        this.#wakes.delete(sessionId);
+        this.#store.suppress(wakeable.map((job) => job.jobId)).match({
+          ok: () => undefined,
+          err: (error) => logStoreFailure("wake-abandon", error),
+        });
     }
-    if (outcome === "accepted") logger.info("job wake delivered", { sessionId, wakeId, jobIds });
-    else logger.info("job wake abandoned", { sessionId, wakeId, jobIds });
-    this.#wakeRetries.delete(sessionId);
-    if (outcome !== "abandon") return;
-    this.#store.suppress(wakeable.map((job) => job.jobId)).match({
-      ok: () => undefined,
-      err: (error) => logStoreFailure("wake-abandon", error),
-    });
   }
 
   /**
-   * A retry finds its jobs already claimed, so it reuses the wake ID and spends no budget. Once the
-   * delays run out, the event waits for the session's next run or the next restart.
+   * A new ID starts a new run and spends budget. A wake that no surface took keeps its ID. So does
+   * the last one of an earlier process, whose request can still be unfinished.
    */
-  #scheduleWakeRetry(sessionId: string): void {
-    const attempt = this.#wakeRetries.get(sessionId) ?? 0;
-    const delayMs = this.#wakeRetryDelaysMs[attempt];
+  #nextWake(
+    sessionId: string,
+    wakeable: readonly JobRecord[],
+  ): Omit<SessionWake, "isAccepted"> & { readonly isRepeat: boolean } {
+    const last = this.#wakes.get(sessionId);
+    if (last && !last.isAccepted) return { ...last, isRepeat: true };
+    const isUntold = last !== undefined && wakeable.some((job) => job.wakeId === last.wakeId);
+    const untold = isUntold ? last.untold + 1 : 1;
+    const storedId = wakeable.every((job) => job.wakeId !== null) ? wakeable[0]?.wakeId : null;
+    if (!last && storedId) return { wakeId: storedId, refusals: 0, untold, isRepeat: true };
+    return { wakeId: crypto.randomUUID(), refusals: 0, untold, isRepeat: false };
+  }
+
+  /** Once the delays run out, the event waits for the session's next run or the next restart. */
+  #scheduleRefusedWake(sessionId: string, wake: SessionWake): void {
+    const delayMs = this.#wakeRetryDelaysMs[wake.refusals];
     if (delayMs === undefined) {
-      this.#wakeRetries.delete(sessionId);
+      wake.refusals = 0;
       logger.warn("job wake retries exhausted", { sessionId });
       return;
     }
-    this.#wakeRetries.set(sessionId, attempt + 1);
+    wake.refusals += 1;
     this.#scheduleWake(sessionId, delayMs);
   }
 

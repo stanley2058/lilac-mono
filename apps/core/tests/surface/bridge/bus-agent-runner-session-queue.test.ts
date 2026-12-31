@@ -886,6 +886,41 @@ describe("session queue admission", () => {
     expect(harness.terminalized).toEqual([]);
   });
 
+  it("holds the news of jobs after the stop of a user, not of a workflow", async () => {
+    const calls: string[] = [];
+    const jobs = idleJobs({
+      noteUserInput: () => calls.push("input"),
+      holdWakes: () => calls.push("hold"),
+    });
+    const started = Promise.withResolvers<void>();
+    await using harness = await startScriptedRunner({
+      jobs,
+      doStream: async ({ abortSignal }) => {
+        started.resolve();
+        await untilAborted(abortSignal);
+        throw Object.assign(new Error("cancelled"), { name: "AbortError" });
+      },
+    });
+    const requestId = "req:stopped-session";
+    const sessionId = "stopped-session";
+    const stop = (requestClient: "unknown" | "github") =>
+      harness.publish({
+        requestId,
+        sessionId,
+        text: "",
+        queue: "interrupt",
+        requestClient,
+        raw: { cancel: true },
+      });
+    const lifecycle = await harness.observe(requestId);
+    await harness.publish({ requestId, sessionId, text: "work" });
+    await started.promise;
+    await stop("unknown");
+    await stop("github");
+    await lifecycle.terminal;
+    expect(calls).toEqual(["input", "hold"]);
+  });
+
   it("waits for a finalizing native run when another drain starts during its cleanup", async () => {
     const settleEntered = Promise.withResolvers<void>();
     const releaseSettle = Promise.withResolvers<void>();

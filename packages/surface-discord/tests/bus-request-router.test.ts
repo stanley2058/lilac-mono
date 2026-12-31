@@ -70,6 +70,7 @@ import type {
   SendOpts,
   SessionRef,
   SurfaceMessage,
+  SurfaceSession,
   SurfaceSelf,
 } from "@stanley2058/lilac-surface-contracts/types";
 
@@ -463,6 +464,11 @@ class FakeAdapter extends SurfaceAdapterStub {
   override async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
     const key = `${msgRef.channelId}:${msgRef.messageId}`;
     return Result.ok(this.messages[key] ?? null);
+  }
+
+  override async listSessions(): Promise<SurfaceOperationResult<SurfaceSession[]>> {
+    const sessions = Object.values(this.messages).map(({ session }) => session);
+    return Result.ok(sessions.map((ref) => ({ ref, kind: "channel" as const })));
   }
 
   override async listMsg(
@@ -870,7 +876,7 @@ describe("Discord authenticated-origin publication", () => {
     const wakeInput = {
       wakeId: crypto.randomUUID(),
       sessionId: "channel",
-      originMessageId: "origin",
+      origins: [{ messageId: "origin", userId: "owner" }],
       promptText: "Background job update",
     };
     const history = [
@@ -883,6 +889,7 @@ describe("Discord authenticated-origin publication", () => {
       transcript: unknown = { messages: history },
       withSkip = false,
       skippedTranscript: unknown = null,
+      historyError: Error | null = null,
     ) {
       const published: { data: Record<string, unknown>; headers: unknown }[] = [];
       const bus = createLilacBus(createInMemoryRawBus());
@@ -892,7 +899,8 @@ describe("Discord authenticated-origin publication", () => {
         subscriptionId: `job-wake-${crypto.randomUUID()}`,
         config: parseCoreConfigV1ToUniversal({}),
         transcriptStore: {
-          getLatestTranscriptBySession: () => Result.ok(transcript),
+          getLatestTranscriptBySession: () =>
+            historyError ? Result.err(historyError) : Result.ok(transcript),
           getRequestTranscript: () => Result.ok(skippedTranscript),
           getDiscordSkippedReply: () =>
             Result.ok(
@@ -1025,19 +1033,103 @@ describe("Discord authenticated-origin publication", () => {
       });
     });
 
-    it("leaves the event pending when the origin or history is unavailable", async () => {
-      const missing = await startRouter(new FakeAdapter({}));
-      expect(await missing.router.publishJobWake(wakeInput)).toEqual(Result.ok("unavailable"));
-      expect(await missing.router.publishJobWake({ ...wakeInput, originMessageId: null })).toEqual(
-        Result.ok("unavailable"),
+    it("answers no message when the origin was deleted, and runs for the job's owner", async () => {
+      const { router, published } = await startRouter(
+        new FakeAdapter({
+          "channel:other": { ...origin, ref: { ...originRef, messageId: "other" } },
+        }),
       );
-      expect(missing.published).toEqual([]);
-      await missing.router.stop();
+      try {
+        expect(await router.publishJobWake(wakeInput)).toEqual(Result.ok("accepted"));
+        expect(
+          await router.publishJobWake({
+            ...wakeInput,
+            origins: [{ messageId: null, userId: "owner" }],
+          }),
+        ).toEqual(Result.ok("accepted"));
+        for (const { data, headers } of published) {
+          expect(headers).toMatchObject({
+            request_id: `discord:channel:wake:${wakeInput.wakeId}`,
+          });
+          expect(data.messages).toEqual([
+            ...history,
+            { role: "user", content: wakeInput.promptText },
+          ]);
+          expect(data.raw).toMatchObject({
+            jobWake: true,
+            chainMessageIds: [],
+            participantUserIds: ["owner"],
+            authenticatedActor: { platform: "discord", userId: "owner" },
+          });
+        }
+        expect(published).toHaveLength(2);
+      } finally {
+        await router.stop();
+      }
+    });
 
-      const noHistory = await startRouter(new FakeAdapter({ "channel:origin": origin }), null);
-      expect(await noHistory.router.publishJobWake(wakeInput)).toEqual(Result.ok("unavailable"));
-      expect(noHistory.published).toEqual([]);
-      await noHistory.router.stop();
+    it("answers the first message that still exists", async () => {
+      const second = { ...origin, ref: { ...originRef, messageId: "second" }, userId: "other" };
+      const { router, published } = await startRouter(
+        new FakeAdapter({ "channel:second": second }),
+      );
+      try {
+        const origins = [...wakeInput.origins, { messageId: "second", userId: "other" }];
+        expect(await router.publishJobWake({ ...wakeInput, origins })).toEqual(
+          Result.ok("accepted"),
+        );
+        expect(published[0]?.headers).toMatchObject({
+          request_id: `discord:channel:second:wake:${wakeInput.wakeId}`,
+        });
+        expect(published[0]?.data.raw).toMatchObject({
+          chainMessageIds: ["second"],
+          participantUserIds: ["other"],
+        });
+      } finally {
+        await router.stop();
+      }
+    });
+
+    it("wakes a session without a stored conversation", async () => {
+      const { router, published } = await startRouter(
+        new FakeAdapter({ "channel:origin": origin }),
+        null,
+      );
+      try {
+        expect(await router.publishJobWake(wakeInput)).toEqual(Result.ok("accepted"));
+        expect(published[0]?.data.messages).toEqual([
+          { role: "user", content: wakeInput.promptText },
+        ]);
+      } finally {
+        await router.stop();
+      }
+    });
+
+    it("leaves the event pending while the origin, the session or the history cannot be read", async () => {
+      const readError = new SurfaceUnavailable({
+        platform: "discord",
+        operation: "read-message",
+        message: "Discord is down",
+      });
+      const unreadable = new FakeAdapter({ "channel:origin": origin });
+      unreadable.readMsg = async () => Result.err(readError);
+      const failedHistory = new Error("database is locked");
+      const cases = [
+        await startRouter(unreadable),
+        await startRouter(new FakeAdapter({})),
+        await startRouter(
+          new FakeAdapter({ "channel:origin": origin }),
+          null,
+          false,
+          null,
+          failedHistory,
+        ),
+      ];
+      for (const { router, published } of cases) {
+        expect(await router.publishJobWake(wakeInput)).toEqual(Result.ok("unavailable"));
+        expect(published).toEqual([]);
+        await router.stop();
+      }
     });
 
     it("starts a scheduled run without history", async () => {

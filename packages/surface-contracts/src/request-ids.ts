@@ -15,6 +15,12 @@ export type ParsedRequestId =
       wakeId?: string;
     }
   | {
+      /** A wake that answers no message, because there is none or it was deleted. */
+      kind: "discord_wake";
+      channelId: string;
+      wakeId: string;
+    }
+  | {
       kind: "discord_slash";
       channelId: string;
       interactionId: string;
@@ -42,10 +48,11 @@ export function formatDiscordMessageRequestId(input: {
 
 export function formatDiscordJobWakeRequestId(input: {
   channelId: string;
-  messageId: string;
+  messageId?: string;
   wakeId: string;
 }): string {
-  return `discord:${input.channelId}:${input.messageId}:wake:${input.wakeId}`;
+  const origin = input.messageId ? `:${input.messageId}` : "";
+  return `discord:${input.channelId}${origin}:wake:${input.wakeId}`;
 }
 
 export function formatDiscordSlashRequestId(input: {
@@ -78,6 +85,9 @@ export function parseRequestId(requestId: string): ParsedRequestId | null {
         messageId: parts[2],
         wakeId: parts[4],
       };
+    }
+    if (parts.length === 4 && parts[1] && parts[2] === "wake" && parts[3]) {
+      return { kind: "discord_wake", channelId: parts[1], wakeId: parts[3] };
     }
     if (parts.length === 4 && parts[1] && parts[2] === "slash" && parts[3]) {
       return { kind: "discord_slash", channelId: parts[1], interactionId: parts[3] };

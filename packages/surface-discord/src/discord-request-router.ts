@@ -49,6 +49,7 @@ import type {
 import type { MsgRefFor } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type {
   MsgRef,
+  SessionRef,
   SurfaceMessage,
   SurfaceSelf,
 } from "@stanley2058/lilac-surface-contracts/types";
@@ -338,10 +339,17 @@ type RouterDeliverySubscription = {
   stop(): Promise<ResultType<void, EventDeliveryStopFailed>>;
 };
 
+/** Who the wake is for, and the message that it answers. */
+export type DiscordWakeOrigin = {
+  readonly messageId: string | null;
+  readonly userId: string | null;
+};
+
 export type DiscordJobWakeInput = {
   readonly wakeId: string;
   readonly sessionId: string;
-  readonly originMessageId: string | null;
+  /** The first one whose message still exists is taken. */
+  readonly origins: readonly DiscordWakeOrigin[];
   readonly promptText: string;
   /**
    * A scheduled run starts even when the session has no history, because its prompt says what to do.
@@ -2082,23 +2090,48 @@ export async function startDiscordRequestRouter(
     return target.unwrapOr(null)?.userId === self.userId;
   }
 
+  async function findWakeOrigin(
+    sessionId: string,
+    origins: readonly DiscordWakeOrigin[],
+  ): Promise<ResultType<SurfaceMessage | null, SurfaceOperationError>> {
+    let failure: SurfaceOperationError | undefined;
+    for (const { messageId } of origins) {
+      if (!messageId) continue;
+      const read = await adapter.readMsg({ platform: "discord", channelId: sessionId, messageId });
+      const message = read.match({
+        ok: (value) => value,
+        err: (error) => {
+          failure = error;
+          return null;
+        },
+      });
+      if (message) return Result.ok(message);
+    }
+    return failure ? Result.err(failure) : Result.ok(null);
+  }
+
+  async function findDiscordSession(sessionId: string): Promise<SessionRef | null> {
+    const sessions = (await adapter.listSessions({ limit: Number.MAX_SAFE_INTEGER })).unwrapOr([]);
+    return sessions.find(({ ref }) => ref.channelId === sessionId)?.ref ?? null;
+  }
+
   /**
    * The run's history is the session's latest transcript, and its request ID binds it to the job's
    * origin message, so the run keeps that person's authority and any reply it chooses to send
-   * threads under that message.
+   * threads under that message. When no message is left, it runs for the owner of the first job and
+   * answers no message.
    */
   async function publishJobWake(
     input: DiscordJobWakeInput,
   ): Promise<ResultType<JobWakeDelivery, Error>> {
-    if (!input.originMessageId) return Result.ok("unavailable");
-    const originRef: MsgRef = {
-      platform: "discord",
-      channelId: input.sessionId,
-      messageId: input.originMessageId,
-    };
-    const origin = (await adapter.readMsg(originRef)).unwrapOr(null);
-    if (origin?.session.platform !== "discord") return Result.ok("unavailable");
-    const { parentChannelId, guildId } = origin.session;
+    const found = await findWakeOrigin(input.sessionId, input.origins);
+    if (found.isErr()) return Result.ok("unavailable");
+    const origin = found.value;
+    const originMessageId = origin?.ref.messageId;
+    const userId = origin?.userId ?? input.origins.find((owner) => owner.userId)?.userId;
+    const session = origin?.session ?? (await findDiscordSession(input.sessionId));
+    if (!userId || session?.platform !== "discord") return Result.ok("unavailable");
+    const { parentChannelId, guildId } = session;
 
     const isDm = guildId === undefined;
     const takesHistory = !input.isScheduled || isDm || parentChannelId !== undefined;
@@ -2106,20 +2139,23 @@ export async function startDiscordRequestRouter(
     const transcript = transcriptStore?.getLatestTranscriptBySession?.({
       sessionId: input.sessionId,
     });
+    if (transcript?.isErr() && !input.isScheduled) return Result.ok("unavailable");
     const history = transcript?.unwrapOr(null);
-    const skip = discordSkippedReply(transcriptStore, input.sessionId, input.originMessageId);
-    if (!history && !skip && !input.isScheduled) return Result.ok("unavailable");
+    const skip =
+      originMessageId === undefined
+        ? undefined
+        : discordSkippedReply(transcriptStore, input.sessionId, originMessageId);
     // A row ending in a skip holds a response nobody saw, possibly to another input. The origin's
     // own input and saved turn replace it below.
     const skippedRow = Boolean(skip && history && completedSkipReply(history.messages));
     const wakeHistory = history && !skippedRow ? [...history.messages] : [];
-    if (skip && !collectSkipReplyKeys(wakeHistory).includes(skipReplyKey(skip))) {
+    if (skip && origin && !collectSkipReplyKeys(wakeHistory).includes(skipReplyKey(skip))) {
       const projection = params.transcriptStore
         ?.getCoreSurfaceProjection?.({
           requestClient: "discord",
           surfaceId: `discord:${input.sessionId}`,
           sessionId: input.sessionId,
-          messageId: input.originMessageId,
+          messageId: origin.ref.messageId,
           projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
         })
         .unwrapOr(null);
@@ -2139,7 +2175,7 @@ export async function startDiscordRequestRouter(
       requestDeliveryId: input.wakeId,
       requestId: formatDiscordJobWakeRequestId({
         channelId: input.sessionId,
-        messageId: input.originMessageId,
+        messageId: originMessageId,
         wakeId: input.wakeId,
       }),
       sessionId: input.sessionId,
@@ -2157,8 +2193,9 @@ export async function startDiscordRequestRouter(
       raw: {
         triggerType: "reply",
         jobWake: true,
-        chainMessageIds: [input.originMessageId],
-        participantUserIds: [origin.userId],
+        chainMessageIds: originMessageId ? [originMessageId] : [],
+        participantUserIds: [userId],
+        ...(origin ? {} : { authenticatedActor: { platform: "discord", userId } }),
       },
     });
     return published.map(() => "accepted" as const).mapError((error) => new Error(error.message));

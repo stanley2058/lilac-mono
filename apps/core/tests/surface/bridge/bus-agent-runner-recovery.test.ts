@@ -51,7 +51,10 @@ import {
   coreRequestDeliveryCodecs,
   createCoreRequestDeliveryAdmission,
 } from "@stanley2058/lilac-request-delivery";
-import type { AuthenticatedSurfaceOrigin } from "@stanley2058/lilac-surface-contracts/types";
+import type {
+  AuthenticatedSurfaceOrigin,
+  MsgRef,
+} from "@stanley2058/lilac-surface-contracts/types";
 import type { JobEvent } from "@stanley2058/lilac-execution/jobs/job-domain";
 import type { JobEventReader } from "@stanley2058/lilac-execution/jobs/job-service";
 import { buildJobEventMessage } from "@stanley2058/lilac-execution/jobs/job-events";
@@ -1979,10 +1982,14 @@ describe("durable accepted runner recovery", () => {
     let issuedSafetyMode: string | undefined;
     let issuedOrigin: AuthenticatedSurfaceOrigin | undefined;
     let cachedOriginAtIssue: ReturnType<typeof requestMessageCache.getOrigin>;
+    let turnMessageRef: MsgRef | undefined;
     await using harness = await startScriptedRunner({
       startPaused: true,
       reportFatalPanic: () => undefined,
       requestMessageCache,
+      pluginManager: corePrimaryTestPluginManager((requestContext) => {
+        turnMessageRef = requestContext?.currentTurnMessageRef;
+      }),
       resolveDiscordSessionContext: () => ({ parentChannelId: null, guildId: null }),
       issueControlCapability: (issued) => {
         issuedSafetyMode = issued.safetyMode;
@@ -2016,7 +2023,14 @@ describe("durable accepted runner recovery", () => {
     await expect(lifecycle.terminal).resolves.toBe("resolved");
     await runner.waitForIdle();
     expect(requestMessageCache.getOrigin(requestId)).toBeUndefined();
-    return { sessionId, requestId, issuedSafetyMode, issuedOrigin, cachedOriginAtIssue };
+    return {
+      sessionId,
+      requestId,
+      issuedSafetyMode,
+      issuedOrigin,
+      cachedOriginAtIssue,
+      turnMessageRef,
+    };
   }
 
   it("restores trusted Discord authority and its live cache owner from durable accepted work", async () => {
@@ -2036,6 +2050,11 @@ describe("durable accepted runner recovery", () => {
     expect(recovered.cachedOriginAtIssue).toEqual(
       expect.objectContaining({ requestId, sessionId }),
     );
+    expect(recovered.turnMessageRef).toEqual({
+      platform: "discord",
+      channelId: sessionId,
+      messageId: "accepted-message",
+    });
   });
 
   it("keeps recovered Discord work restricted when its durable message proof is invalid", async () => {

@@ -46,7 +46,7 @@ export function createSchedulePort(surfaces: {
           : await surfaces.discord()?.publishJobWake({
               wakeId,
               sessionId: schedule.sessionId,
-              originMessageId: schedule.originMessageId,
+              origins: [{ messageId: schedule.originMessageId, userId: schedule.userId }],
               promptText: text,
               isScheduled: true,
             });

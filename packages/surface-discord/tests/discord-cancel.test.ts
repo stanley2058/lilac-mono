@@ -46,4 +46,12 @@ describe("discord cancel customId", () => {
       requestId,
     });
   });
+
+  it("round-trips the request ID of a job wake without a message", () => {
+    const sessionId = "123456789012345678";
+    const requestId = `discord:${sessionId}:wake:${crypto.randomUUID()}`;
+    const customId = buildCancelCustomId({ sessionId, requestId });
+    expect(customId).toStartWith("lilac_cancel:v2:");
+    expect(parseCancelCustomId(customId!)).toEqual({ sessionId, requestId });
+  });
 });

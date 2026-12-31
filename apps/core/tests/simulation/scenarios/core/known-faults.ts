@@ -32,9 +32,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The download of a file breaks off, and the blob storage refuses to take it. Core then cannot cancel the download, and
   // takes that for a defect of its own.
   "refused-download-is-a-panic",
-  // Core wakes a session in reply to the message for which the job was started. When that message is deleted, nobody hears
-  // of the end of the job.
-  "job-of-deleted-message-wakes-nobody",
   // A message can join a request that has just ended, or that ended before Core started and whose old events the
   // router still reads. The runner runs the request again and answers, but cannot store it a second time. The
   // first answer can stay unfinished in the chat.
@@ -148,15 +145,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // Nobody awaits the event that takes back text of an answer, for a reply that is skipped or a model that is asked
   // again. When Redis is gone for longer than its client waits, the error ends Core.
   "failed-text-reset-ends-core",
-  // A run that goes on after a restart no longer knows the message that it works for. A service job that it starts
-  // then has no message to answer, and Core never wakes the session when it ends. One wake is for all jobs of a session,
-  // so the ends of later jobs wait as well.
-  "job-of-resumed-run-wakes-nobody",
-  // A run that Core has started to tell of a job can fail. Core then sends the same wake again, whose request has ended.
-  "failed-wake-is-not-repeated",
-  // Core can wake a session only when that has a transcript. A first request that is cancelled after a crash, before its
-  // run goes on, leaves none, so nobody hears of the end of a service job that it had started.
-  "job-of-cancelled-run-wakes-nobody",
   // A resume tells the engine to send the prompt of the agent again when no runner holds the request at that moment.
   // After a restart the runner goes on with the request by itself. The engine then refuses its result, and the run
   // waits until its agent has been idle for ten minutes. A clock that jumps an hour ahead has the same effect, because
@@ -1144,13 +1132,6 @@ export function waitsForEndedAgent(
   return [...state.requests.values()].every(
     ({ requestId, outcome }) => requestId !== run.request || outcome,
   );
-}
-
-/** Whether the request was cancelled before anything was stored of its channel. */
-export function hasNoHistory(state: JobState, deliveryId: string | null): boolean {
-  if (!KNOWN_FAULTS.has("job-of-cancelled-run-wakes-nobody")) return false;
-  const request = state.requests.get(deliveryId ?? "");
-  return request?.outcome?.kind === "cancelled" && !state.hasTranscript(request.channel);
 }
 
 /** Whether the runner never hears of what this agent is to do, because it subscribed after it. */

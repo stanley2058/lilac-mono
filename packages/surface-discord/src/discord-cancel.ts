@@ -39,6 +39,11 @@ export function buildCancelCustomId(input: {
     if (id.length <= DISCORD_CUSTOM_ID_MAX_LENGTH) return id;
   }
 
+  if (parsed?.kind === "discord_wake" && parsed.channelId === input.sessionId) {
+    const id = `${PREFIX_V2}${input.sessionId}:w:${parsed.wakeId}`;
+    if (id.length <= DISCORD_CUSTOM_ID_MAX_LENGTH) return id;
+  }
+
   const encoded = toBase64Url(input.requestId);
   const id = `${PREFIX_V1}${input.sessionId}:${encoded}`;
   if (id.length > DISCORD_CUSTOM_ID_MAX_LENGTH) return null;
@@ -77,11 +82,12 @@ export function parseCancelCustomId(customId: string): {
       };
     }
     if (kind === "w") {
-      const [messageId, wakeId] = id.split(":");
-      if (!messageId || !wakeId) return null;
+      const [first, second] = id.split(":");
+      if (!first || second === "") return null;
+      const wake = second ? { messageId: first, wakeId: second } : { wakeId: first };
       return {
         sessionId,
-        requestId: formatDiscordJobWakeRequestId({ channelId: sessionId, messageId, wakeId }),
+        requestId: formatDiscordJobWakeRequestId({ channelId: sessionId, ...wake }),
       };
     }
     return null;

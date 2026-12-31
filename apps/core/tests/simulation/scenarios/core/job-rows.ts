@@ -2,7 +2,6 @@ import path from "node:path";
 import { JOB_DB } from "../../models/jobs";
 import { StoredRows } from "../../models/sqlite-rows";
 import { WORK_IS_KEPT_MS } from "./context-checks";
-import { hasNoHistory, KNOWN_FAULTS } from "./known-faults";
 import type { JobState } from "./state";
 
 /** `maxConsecutiveWakes` in job-domain.ts */
@@ -50,11 +49,9 @@ export class JobRows {
       row.mode === "service" &&
       row.delivery === "pending" &&
       !this.state.isWakeStopped?.(row.label) &&
-      !this.#sharesWakeWithoutMessage(row) &&
       !this.#isWakeOver(row) &&
       !this.#isWakeHeldBack(row) &&
-      !this.#outlivesItsSession(row) &&
-      !hasNoHistory(this.state, row.deliveryId)
+      !this.#outlivesItsSession(row)
     );
   }
 
@@ -65,23 +62,9 @@ export class JobRows {
     return this.state.simulation.wallNow - request.endedOn > WORK_IS_KEPT_MS;
   }
 
-  /** Core tells a session of all its jobs with one wake, which answers the message of the first one. */
-  #sharesWakeWithoutMessage({ session }: JobRow): boolean {
-    const first = this.all().find(
-      (row) => row.session === session && row.mode === "service" && row.delivery === "pending",
-    );
-    if (!first) return false;
-    if (first.origin === null) return KNOWN_FAULTS.has("job-of-resumed-run-wakes-nobody");
-    if (!this.state.isDeleted?.(first.origin)) return false;
-    return KNOWN_FAULTS.has("job-of-deleted-message-wakes-nobody");
-  }
-
-  /** Whether its user has cancelled the wake, or its run has failed. */
-  #isWakeOver({ wakeId, label }: JobRow): boolean {
-    const outcome = this.state.requests.get(wakeId ?? "")?.outcome?.kind;
-    if (outcome === "cancelled") return true;
-    const hasFailed = outcome === "failed" || this.state.hasFailedWake?.(label);
-    return hasFailed === true && KNOWN_FAULTS.has("failed-wake-is-not-repeated");
+  /** Whether its user has cancelled the wake. */
+  #isWakeOver({ wakeId }: JobRow): boolean {
+    return this.state.requests.get(wakeId ?? "")?.outcome?.kind === "cancelled";
   }
 
   /** Core lets jobs wake a session only so often until a user writes there again. */

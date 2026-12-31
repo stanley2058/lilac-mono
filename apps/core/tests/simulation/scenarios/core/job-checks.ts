@@ -34,6 +34,8 @@ export function jobChecks(
   /** When Core stored the end of a job. */
   const finished = new Map<string, number>();
   const wakes = new Deadlines(simulation);
+  /** By job, the wakes whose run has ended without telling of it. */
+  const untold = new Map<string, Set<string>>();
   /** Since when Core could have told an idle session, by what kept it from that. */
   let idleSince = 0;
   let lastLife: Generation | undefined;
@@ -215,10 +217,19 @@ export function jobChecks(
     }
   };
 
+  /** How many wakes have ended without telling of the job. Core waits longer after each of them. */
+  const countUntold = ({ id, wakeId }: JobRow): number => {
+    const wakeIds = untold.get(id) ?? new Set<string>();
+    untold.set(id, wakeIds);
+    if (wakeId && requests.get(wakeId)?.outcome) wakeIds.add(wakeId);
+    return wakeIds.size;
+  };
+
   /** An idle session hears of the end at once. Core tries again only later when a fault held up the wake. */
   const requireWake = (row: JobRow): void => {
     const since = Math.max(finished.get(row.id) ?? simulation.now, idleSince);
-    const tries = WAKES_AFTER_MS.map((delay) => since + delay);
+    const next = Math.min(countUntold(row), WAKES_AFTER_MS.length - 1);
+    const tries = WAKES_AFTER_MS.slice(next).map((delay) => since + delay);
     const nextTry = tries.find((at) => at > simulation.disturbedUntil) ?? Number.POSITIVE_INFINITY;
     wakes.require(
       row.id,

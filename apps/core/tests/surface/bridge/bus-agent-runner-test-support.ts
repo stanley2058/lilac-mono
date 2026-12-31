@@ -461,6 +461,7 @@ export function untilAborted(signal: AbortSignal | undefined): Promise<void> {
 export function idleJobs(overrides: { [K in keyof JobService]?: unknown } = {}): JobService {
   return {
     noteUserInput: () => undefined,
+    holdWakes: () => undefined,
     subscribe: () => () => undefined,
     hasPendingEvents: () => false,
     pendingEvents: async () => [],
@@ -957,7 +958,7 @@ export async function publishRunnerRequest(input: {
   text: string;
   messages?: readonly unknown[];
   modelOverride?: string;
-  requestClient?: "discord" | "github" | "native";
+  requestClient?: "discord" | "github" | "native" | "unknown";
   corePrimaryLineage?: CorePrimaryLineageV2;
   raw?: unknown;
   requestDeliveryId?: string;

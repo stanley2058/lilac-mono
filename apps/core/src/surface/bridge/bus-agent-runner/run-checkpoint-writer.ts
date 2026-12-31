@@ -33,6 +33,15 @@ type RunCheckpointWriterParams = Pick<
   "agentRunJournal" | "blobStore" | "transcriptStore"
 >;
 
+/** A checkpoint keeps the user of its turn only, so the message is known when that user sent the request. */
+export function restoredTurnMessageRef(
+  origin: Enqueued["authenticatedOrigin"],
+  checkpoint: Pick<AgentRunCheckpointV1, "currentTurnUserId"> | undefined,
+): Enqueued["currentTurnMessageRef"] {
+  const userId = checkpoint?.currentTurnUserId;
+  return userId === undefined || userId === origin?.userId ? origin?.messageRef : undefined;
+}
+
 /** Checkpoints are written in a serialized latest-pending-wins worker. */
 export function createRunCheckpointWriter(context: {
   readonly params: RunCheckpointWriterParams;
@@ -495,9 +504,10 @@ export function createRunCheckpointWriter(context: {
     }
     input.entry.currentTurnUserId =
       input.checkpoint.currentTurnUserId ?? input.entry.acceptedCurrentTurnUserId;
-    input.entry.currentTurnMessageRef = input.checkpoint.currentTurnUserId
-      ? undefined
-      : input.entry.authenticatedOrigin?.messageRef;
+    input.entry.currentTurnMessageRef = restoredTurnMessageRef(
+      input.entry.authenticatedOrigin,
+      input.checkpoint,
+    );
     delete input.entry.previousRecoveryCheckpoint;
   };
 

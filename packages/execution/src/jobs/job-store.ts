@@ -454,10 +454,12 @@ export class SqliteJobStore {
     });
   }
 
+  /** False when the session has to wait for a person. A repeated wake spends no budget. */
   claimWake(input: {
     readonly sessionId: string;
     readonly jobIds: readonly string[];
     readonly wakeId: string;
+    readonly isRepeat?: boolean;
   }): ResultType<boolean, JobStoreError> {
     return runBunSqliteTransaction(
       this.#database,
@@ -472,17 +474,18 @@ export class SqliteJobStore {
                 .get(input.sessionId),
             );
             const spent = budget?.consecutive_wakes ?? 0;
-            if (spent >= JOB_LIMITS.maxConsecutiveWakes) return Result.ok(false);
+            const claims = spent + (input.isRepeat ? 0 : 1);
+            if (claims > JOB_LIMITS.maxConsecutiveWakes) return Result.ok(false);
             yield* captureStoreOperation("claimWake.write", () => {
               this.#database
                 .query(
                   `INSERT INTO background_job_wake_budgets (session_id, consecutive_wakes)
-                   VALUES (?, 1)
-                   ON CONFLICT(session_id) DO UPDATE SET consecutive_wakes = consecutive_wakes + 1`,
+                   VALUES (?, ?)
+                   ON CONFLICT(session_id) DO UPDATE SET consecutive_wakes = excluded.consecutive_wakes`,
                 )
-                .run(input.sessionId);
+                .run(input.sessionId, claims);
               const statement = this.#database.query(
-                "UPDATE background_jobs SET wake_id = ? WHERE job_id = ? AND wake_id IS NULL",
+                "UPDATE background_jobs SET wake_id = ? WHERE job_id = ?",
               );
               for (const jobId of input.jobIds) statement.run(input.wakeId, jobId);
             });
@@ -491,6 +494,18 @@ export class SqliteJobStore {
         ),
       (cause) => storeFailure("claimWake", cause),
     );
+  }
+
+  /** Spends more than the whole budget, so that not even a repeated wake is claimed. */
+  holdWakes(sessionId: string): ResultType<void, JobStoreError> {
+    return captureStoreOperation("holdWakes", () => {
+      this.#database
+        .query(
+          `INSERT INTO background_job_wake_budgets (session_id, consecutive_wakes) VALUES (?, ?)
+           ON CONFLICT(session_id) DO UPDATE SET consecutive_wakes = excluded.consecutive_wakes`,
+        )
+        .run(sessionId, JOB_LIMITS.maxConsecutiveWakes + 1);
+    });
   }
 
   resetWakeBudget(sessionId: string): ResultType<void, JobStoreError> {

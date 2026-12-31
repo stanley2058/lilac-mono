@@ -26,7 +26,10 @@ export function startJobWakes(
           return pipeline.router.publishJobWake({
             wakeId,
             sessionId,
-            originMessageId: owner.originMessageId,
+            origins: jobs.map(({ originMessageId, userId }) => ({
+              messageId: originMessageId,
+              userId,
+            })),
             promptText: formatJobWakeText(jobs),
           });
         }

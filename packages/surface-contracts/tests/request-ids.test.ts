@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import {
+  formatDiscordJobWakeRequestId,
   formatDiscordMessageRequestId,
   formatDiscordSlashRequestId,
   formatGenericRequestId,
@@ -29,6 +30,25 @@ describe("request id protocol", () => {
       kind: "discord_message",
       channelId: "c1",
       messageId: "m1",
+    });
+  });
+
+  it("roundtrips the wake of a job with and without a message", () => {
+    const reply = formatDiscordJobWakeRequestId({ channelId: "c1", messageId: "m1", wakeId: "w1" });
+    expect(reply).toBe("discord:c1:m1:wake:w1");
+    expect(parseRequestId(reply)).toEqual({
+      kind: "discord_message",
+      channelId: "c1",
+      messageId: "m1",
+      wakeId: "w1",
+    });
+
+    const unbound = formatDiscordJobWakeRequestId({ channelId: "c1", wakeId: "w1" });
+    expect(unbound).toBe("discord:c1:wake:w1");
+    expect(parseRequestId(unbound)).toEqual({
+      kind: "discord_wake",
+      channelId: "c1",
+      wakeId: "w1",
     });
   });
 
