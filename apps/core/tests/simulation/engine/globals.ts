@@ -110,7 +110,21 @@ function owner(source: string): Generation | undefined {
   return generation;
 }
 
+let isLogging = false;
+
+/** Lets a logger put the time before its line. Whether somebody reads the logs must change nothing in a case. */
+export function whileLogging(write: () => void): void {
+  const wasLogging = isLogging;
+  isLogging = true;
+  try {
+    write();
+  } finally {
+    isLogging = wasLogging;
+  }
+}
+
 function readClock(source: string, clock: "wallNow" | "uptime"): number | undefined {
+  if (isLogging) return running.getStore()?.[clock]();
   const generation = owner(source);
   const shown = generation?.[clock]();
   generation?.lookedAtClock();

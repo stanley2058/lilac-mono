@@ -4,6 +4,7 @@ import path from "node:path";
 // First, because discord.js keeps what it finds when it loads.
 import { interceptRequests } from "./models/discord/host-modules";
 import { STATE_ROOT } from "./campaign/state";
+import { whileLogging } from "./engine/globals";
 import { loadCorePipeline, type CorePipeline } from "./core-pipeline";
 import { loadCoreProcess, type CoreProcessModules } from "./core-process";
 
@@ -22,6 +23,23 @@ export function silenceProduction(level = "fatal"): void {
   delete process.env.LILAC_LOG_OPENOBSERVE_BASE_URL;
 }
 
+const followedLoggers = new WeakSet<object>();
+
+/** A logger looks at the clock for the lines that it writes, but not for those below its level. */
+async function followLogger(root: string): Promise<void> {
+  const file = Bun.resolveSync(
+    "@stanley2058/simple-module-logger",
+    path.join(root, "packages/utils"),
+  );
+  const { Logger }: typeof import("@stanley2058/simple-module-logger") = await import(file);
+  if (followedLoggers.has(Logger)) return;
+  followedLoggers.add(Logger);
+  const { log } = Logger.prototype;
+  Logger.prototype.log = function (this: InstanceType<typeof Logger>, ...line) {
+    whileLogging(() => log.apply(this, line));
+  };
+}
+
 export const REPOSITORY = path.resolve(import.meta.dir, "../../../..");
 
 const REQUEST_DELIVERY = [
@@ -32,6 +50,7 @@ const REQUEST_DELIVERY = [
 export async function loadProduction(root = REPOSITORY): Promise<Production> {
   const requestDelivery = REQUEST_DELIVERY.map((file) => path.join(root, file)).find(existsSync);
   if (!requestDelivery) throw new Error(`${root} has no request delivery module`);
+  await followLogger(root);
   return {
     root,
     eventBus: await import(path.join(root, "packages/event-bus/index.ts")),
