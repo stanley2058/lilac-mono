@@ -524,6 +524,71 @@ describe.concurrent("the messages of a Discord answer", () => {
     expect(recheckDelayMs()).toBeNull();
   });
 
+  it("waits until Discord takes the edit of an inline answer, and posts no second one", async () => {
+    let failingEdits = 0;
+    const failures: NonNullable<Failures> = {
+      onEdit: () => {
+        failingEdits -= 1;
+        failures.editFailure = failingEdits >= 0 ? { status: 503 } : undefined;
+      },
+    };
+    const { output, restart, shown, createdMessageIds, recheckDelayMs } = answer(
+      "inline",
+      failures,
+    );
+    const first = output();
+    await show(first, text("Done."));
+    (await first.finish()).unwrap();
+
+    restart();
+    failingEdits = Number.POSITIVE_INFINITY;
+    const broken = output();
+    await broken.push(text("Done."));
+    expect((await broken.finish()).isErr()).toBe(true);
+    await broken.abort("failed");
+    expect(createdMessageIds).toHaveLength(1);
+    expect(recheckDelayMs()).not.toBeNull();
+
+    restart();
+    failingEdits = 6;
+    const again = output();
+    await again.push(text("Done."));
+    (await again.finish()).unwrap();
+    expect(createdMessageIds).toHaveLength(1);
+    expect(shown()).toEqual(["Done."]);
+  });
+
+  it("goes on with an inline answer after an outage that outlasts the end of an output", async () => {
+    const unavailable = () => Object.assign(new Error("Unavailable"), { status: 503 });
+    const messageFetchFailures: Error[] = [];
+    const failures: NonNullable<Failures> = { messageFetchFailures };
+    const { output, restart, shown, operations } = answer("inline", failures);
+    const first = output();
+    await show(first, text("Done."));
+    (await first.finish()).unwrap();
+
+    restart();
+    messageFetchFailures.push(...Array.from({ length: 40 }, unavailable));
+    failures.sendFailure = unavailable();
+    const broken = output();
+    await broken.push(text("Done."));
+    expect((await broken.finish()).isErr()).toBe(true);
+    await broken.abort("failed");
+
+    messageFetchFailures.length = 0;
+    failures.sendFailure = undefined;
+    restart();
+    const again = output();
+    await show(again, text("Done."));
+    const { last } = (await again.finish()).unwrap();
+    expect(last.messageId).toBe("m_1");
+    expect(shown()).toEqual(["Done."]);
+    const texts = operations
+      .filter(({ messageId }) => messageId !== "m_1")
+      .flatMap(({ options }) => embedDescriptionsFromOptions(options));
+    expect(texts).toEqual([]);
+  });
+
   it("comes back for an edit that Discord can still apply later", async () => {
     const { output, failures, recheckDelayMs } = answer("inline");
     const out = output();

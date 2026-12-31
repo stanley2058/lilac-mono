@@ -887,6 +887,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   private ending = false;
   /** Set while Discord does not serve a recovered message. */
   private isRecoveryOverdue = false;
+  /** A message that Discord did not serve in time, and that a new one is to replace. */
+  private givenUp: MsgRef | null = null;
   private finalTextSegments: readonly string[] | null = null;
   private renderedTextCacheInput: string | null = null;
   private renderedTextCachePhase: DiscordMarkdownMathRenderPhase | null = null;
@@ -1478,13 +1480,25 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     if (taken) return taken;
     const part = this.livePart(index);
     const isRepeated = this.messages.find(part) !== undefined;
-    const message = await this.createOnce(
-      part,
-      create,
-      this.isPreviewMode() ? { flags: MessageFlags.SuppressNotifications } : {},
+    const created = await captureDiscordCall(() =>
+      this.createOnce(
+        part,
+        create,
+        this.isPreviewMode() ? { flags: MessageFlags.SuppressNotifications } : {},
+      ),
     );
+    const message = adaptToolResultToHost(created.tapError(() => this.goBackToGivenUp(part)));
+    this.givenUp = null;
     if (isRepeated) await this.replaceEarlierContent(message, options);
     return message;
+  }
+
+  /** Nothing has replaced the message, so a later output goes on with it and shows the text in no second one. */
+  private goBackToGivenUp(part: string): void {
+    if (!this.givenUp) return;
+    this.messages.discard((message) => message.part === part);
+    this.messages.take(part, this.givenUp);
+    this.givenUp = null;
   }
 
   /** The repeated creation of a message returns it with what the first attempt said, such as a placeholder. */
@@ -1542,7 +1556,9 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       this.noteShown(message);
       return message;
     }
-    if (edited.kind === "failed" && !this.ending && discordRetryAfterMs(edited.cause) !== null) {
+    // Another message of an inline answer would show the same text below this one.
+    const waits = !this.ending || !this.isPreviewMode();
+    if (edited.kind === "failed" && waits && discordRetryAfterMs(edited.cause) !== null) {
       return adaptToolResultToHost(Result.err(edited.cause));
     }
     this.messages.discard(({ key }) => key === recorded.key);
@@ -1637,6 +1653,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       return Result.err(error);
     }
     this.messages.discard((message) => message.ref?.messageId === ref.messageId);
+    if (discordRetryAfterMs(error) !== null) this.givenUp = ref;
     outputLogger.warn("recovered discord output could not be fetched; posting a new message", {
       requestId: this.deps.opts?.requestId,
       channelId: ref.channelId,
