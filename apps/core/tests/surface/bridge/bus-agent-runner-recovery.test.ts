@@ -3543,10 +3543,11 @@ describe("restart after a finished answer", () => {
         answers: store.answers,
       });
 
-    expect((await resumeFrom("")).outputRuns).toEqual([1]);
+    // The store does not know the run before the restart.
     expect((await resumeFrom("")).outputRuns).toEqual([2]);
+    expect((await resumeFrom("")).outputRuns).toEqual([3]);
     expect(store.answers.get("github:restarted:numbered").unwrap()).toMatchObject({
-      run: 2,
+      run: 3,
       firstRun: 1,
     });
     expect((await resumeFrom(undefined)).outputRuns).toEqual([]);

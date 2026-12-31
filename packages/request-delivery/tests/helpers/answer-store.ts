@@ -18,6 +18,7 @@ export function createTestAnswers() {
       sessionId?: string;
       delivery?: string;
       recovers?: boolean;
+      resumes?: boolean;
       now?: number;
     } = {},
   ) =>
@@ -28,6 +29,7 @@ export function createTestAnswers() {
         sessionId: input.sessionId ?? "channel",
         requestDeliveryId: input.delivery,
         recovers: input.recovers ?? false,
+        resumes: input.resumes ?? false,
         now: input.now ?? 1,
       })
       .unwrap();

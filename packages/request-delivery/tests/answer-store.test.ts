@@ -16,6 +16,19 @@ describe("the runs of an answer", () => {
     expect(answers.get("other").unwrap()).toBeNull();
   });
 
+  test("a resumed run counts the one that began the answer and could not be stored", () => {
+    const { answers, beginRun } = createTestAnswers();
+    const message = { key: "first", part: null, messageId: "m_1", createdAt: 1 };
+
+    expect(beginRun({ delivery: "one", resumes: true })).toEqual({ run: 2, firstRun: 1 });
+    answers.saveMessage("request", message).unwrap();
+    expect(beginRun({ delivery: "one", resumes: true })).toEqual({ run: 3, firstRun: 1 });
+    expect(answers.get("request").unwrap()?.messages).toEqual([message]);
+
+    expect(beginRun({ delivery: "two", resumes: true })).toEqual({ run: 5, firstRun: 4 });
+    expect(answers.get("request").unwrap()?.messages).toEqual([]);
+  });
+
   test("a run that could not be stored has a number when it goes on with an answer", () => {
     const { answers, beginRun } = createTestAnswers();
     const numbered = (requestDeliveryId: string | undefined, recovers = false) =>
@@ -26,6 +39,7 @@ describe("the runs of an answer", () => {
           sessionId: "channel",
           requestDeliveryId,
           recovers,
+          resumes: true,
           now: 1,
         })
         .unwrap();

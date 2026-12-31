@@ -8629,6 +8629,7 @@ export async function startBusAgentRunner(params: {
       sessionId: entry.sessionId,
       requestDeliveryId: entry.requestDeliveryId,
       recovers: entry.recovery !== undefined,
+      resumes: entry.resumed === true,
       now: Date.now(),
     };
     return params.answers?.beginRun(input).match({

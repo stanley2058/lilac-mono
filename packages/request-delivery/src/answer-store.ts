@@ -22,6 +22,8 @@ export type NewAnswerRun = {
   readonly requestDeliveryId: string | undefined;
   /** Whether the run starts from the stored progress of the one before. */
   readonly recovers: boolean;
+  /** Whether an earlier process has taken the request, so that a run which is not stored can have begun the answer. */
+  readonly resumes: boolean;
   readonly now: number;
 };
 
@@ -120,6 +122,7 @@ export class SqliteAnswerStore {
 
   beginRun(input: NewAnswerRun): ResultType<AnswerRun, AnswerStoreFailed> {
     return transaction(this.#database, "begin-run", () => {
+      const previous = this.#select(input.requestId);
       const { run, firstRun } = this.#number(input);
       this.#database.run(
         `INSERT INTO answer_runs (
@@ -138,7 +141,7 @@ export class SqliteAnswerStore {
           input.now,
         ],
       );
-      if (firstRun === run) this.#forgetMessages(input.requestId);
+      if (firstRun !== previous?.first_run) this.#forgetMessages(input.requestId);
       return Result.ok({ run, firstRun });
     });
   }
@@ -150,7 +153,8 @@ export class SqliteAnswerStore {
   numberUnstoredRun(input: NewAnswerRun): ResultType<AnswerRun | undefined, AnswerStoreFailed> {
     return transaction(this.#database, "number-unstored-run", () => {
       const next = this.#number(input);
-      return Result.ok(next.firstRun < next.run ? next : undefined);
+      const goesOn = next.firstRun === this.#select(input.requestId)?.first_run;
+      return Result.ok(goesOn ? next : undefined);
     });
   }
 
@@ -281,12 +285,13 @@ export class SqliteAnswerStore {
     });
   }
 
-  #number({ requestId, requestDeliveryId, recovers }: NewAnswerRun): AnswerRun {
+  #number({ requestId, requestDeliveryId, recovers, resumes }: NewAnswerRun): AnswerRun {
     const previous = this.#select(requestId);
     const run = (previous?.run ?? 0) + 1;
     const isRepeated =
       requestDeliveryId !== undefined && previous?.request_delivery_id === requestDeliveryId;
-    return { run, firstRun: previous && (recovers || isRepeated) ? previous.first_run : run };
+    if (previous && (recovers || isRepeated)) return { run, firstRun: previous.first_run };
+    return { run: resumes ? run + 1 : run, firstRun: run };
   }
 
   #forgetMessages(requestId: string): void {
