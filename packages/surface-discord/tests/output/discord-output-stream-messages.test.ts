@@ -826,6 +826,20 @@ describe.concurrent("the messages of a Discord answer", () => {
 describe("a creation that Discord does not answer for minutes", () => {
   afterEach(() => setSystemTime());
 
+  it("makes the relay come back for a second message after it has deleted the first", async () => {
+    const { output, shown, recheckDelayMs } = answer("preview", {
+      onSend: (attempt) => {
+        if (attempt === 1) setSystemTime(Date.now() + 20_000);
+      },
+    });
+    const out = output();
+    await show(out, text("Half"));
+    (await out.finish()).unwrap();
+
+    expect(shown()).toEqual(["Half"]);
+    expect(recheckDelayMs()).toBeGreaterThan(60_000);
+  });
+
   it.each(["inline", "preview"] as const)("leaves one message in %s mode", async (outputMode) => {
     const { output, shown, createdMessageIds } = answer(outputMode, {
       onLateRepeat: () => setSystemTime(Date.now() + 11 * 60_000),

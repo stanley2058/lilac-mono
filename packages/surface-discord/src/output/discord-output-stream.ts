@@ -808,6 +808,11 @@ function hasFilesOf(message: Message, { files = [] }: DiscordPartContent): boole
   });
 }
 
+/** A message that shows the answer while it is written, and offers to cancel it. */
+function isLivePart(part: string): boolean {
+  return part.startsWith("preview:") || part.startsWith("text:");
+}
+
 /** Whether a user can take the message for an answer that is done, and not for a preview. */
 function isDone(message: Message): boolean {
   return message.components.length === 0 && !message.flags.has(MessageFlags.SuppressNotifications);
@@ -1449,9 +1454,14 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   ): Promise<Message> {
     const claimed = this.messages.claim(part);
     const { key } = claimed;
+    const startedAt = Date.now();
     const sent = await captureDiscordCall(() =>
       create({ nonce: key, enforceNonce: true, ...options }),
     );
+    // An earlier attempt can still arrive, and gives a new message once this one is deleted.
+    const isLost = sent.match({ ok: () => false, err: isUncertainFailure });
+    const isRepeated = isLost || Date.now() - startedAt >= CLIENT_TIMEOUT_MS;
+    if (isRepeated && isLivePart(part)) this.messages.recheckIn(LATE_EDIT_LIMIT_MS);
     const message = adaptToolResultToHost(
       sent.tapError((error) => {
         if (!isUncertainFailure(error)) this.messages.removed(key);

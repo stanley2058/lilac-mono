@@ -24,6 +24,7 @@ export function createFakeDiscordClient(opts?: {
   loseSendAnswerAt?: number;
   /** Runs before the client repeats its first creation, whose nonce Discord has forgotten by then. */
   onLateRepeat?: () => void;
+  onSend?: (attempt: number) => void;
   failReplyAt?: number;
   /** As `loseSendAnswerAt`, for a reply. */
   loseReplyAnswerAt?: number;
@@ -237,6 +238,7 @@ export function createFakeDiscordClient(opts?: {
     send: async (options: unknown) => {
       if (opts?.sendFailure) throw opts.sendFailure;
       sendAttempts.push(options);
+      opts?.onSend?.(sendAttempts.length);
       if (sendAttempts.length === opts?.failSendAt) {
         throw Object.assign(new Error("send unavailable"), { status: 503 });
       }
