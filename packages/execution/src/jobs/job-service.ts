@@ -710,13 +710,23 @@ export class JobService {
     return pending.filter((job) => !isOfOther(job) || unfinished?.has(job.requestId) === false);
   }
 
-  /** Discards undelivered events without telling the agent. */
-  async stopSession(sessionId: string, stopReason: JobStopReason): Promise<void> {
-    await this.#stopSessionJobs(sessionId, stopReason, () => true);
-    this.#store.suppressPendingForSession(sessionId).match({
-      ok: () => undefined,
-      err: (error) => logStoreFailure("suppress-session", error),
-    });
+  /** Discards undelivered events without telling the agent. After an error, some jobs can still run or be heard of. */
+  async stopSession(
+    sessionId: string,
+    stopReason: JobStopReason,
+  ): Promise<ResultType<void, JobServiceError>> {
+    const active = this.#store.listActiveForSession(sessionId);
+    await Promise.all(
+      active
+        .unwrapOr([])
+        .map((job) =>
+          this.#stopRunning(job.jobId, { status: "stopped", stopReason, delivery: "suppressed" }),
+        ),
+    );
+    const suppressed = this.#store.suppressPendingForSession(sessionId);
+    const stopped = active.andThen(() => suppressed);
+    if (stopped.isErr()) logStoreFailure("stop-session", stopped.error);
+    return stopped;
   }
 
   /** Stops the jobs of these requests. After an error, the agent can still hear of them. */
@@ -776,24 +786,6 @@ export class JobService {
       if (job && job.sessionId === sessionId) return Result.ok(job);
       return Result.err(new JobNotFound({ message: `No job ${jobId} in this session` }));
     });
-  }
-
-  async #stopSessionJobs(
-    sessionId: string,
-    stopReason: JobStopReason,
-    selected: (job: JobRecord) => boolean,
-  ): Promise<void> {
-    const jobs = this.#store.listActiveForSession(sessionId).match({
-      ok: (values) => values,
-      err: (error) => (logStoreFailure("list-session", error), []),
-    });
-    await Promise.all(
-      jobs
-        .filter(selected)
-        .map((job) =>
-          this.#stopRunning(job.jobId, { status: "stopped", stopReason, delivery: "suppressed" }),
-        ),
-    );
   }
 
   async #stopRunning(jobId: string, stop: RequestedStop): Promise<void> {

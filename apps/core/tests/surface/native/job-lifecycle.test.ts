@@ -245,6 +245,41 @@ describe("native thread actions stop jobs without telling the agent", () => {
   });
 });
 
+describe("deleting", () => {
+  test("the maintenance stops the jobs of a deletion that failed halfway", async () => {
+    const h = await harness();
+    try {
+      const job = await h.startService();
+      const { store, runtime } = h.fixture;
+      using _runner = spyOn(h.fixture.runner, "cancelNativeSession").mockResolvedValueOnce(
+        Result.err(new Error("the run does not end")),
+      );
+      const deletion = () =>
+        runtime.execution.deleteThread("owner", {
+          threadId: h.thread.id,
+          commandId: crypto.randomUUID(),
+        });
+      expect((await deletion()).isErr()).toBe(true);
+      expect(h.read(job.jobId)?.status).toBe("running");
+
+      using _suppress = spyOn(h.jobStore, "suppressPendingForSession").mockReturnValueOnce(
+        Result.err(new JobStoreFailed({ code: "SQLITE_FULL", message: "disk full" })),
+      );
+      await runtime.maintain();
+      expect(store.getThreadRecord(h.thread.id).unwrap().mutationPending).toBe(true);
+
+      (await runtime.maintain()).unwrap();
+      expect(store.getThreadRecord(h.thread.id).unwrap().mutationPending).toBe(false);
+      expect(h.read(job.jobId)).toMatchObject({
+        stopReason: "thread_deleted",
+        delivery: "suppressed",
+      });
+    } finally {
+      await h.close();
+    }
+  });
+});
+
 describe("rewinding", () => {
   test("stops jobs from the discarded turns and keeps earlier ones", async () => {
     const h = await harness();

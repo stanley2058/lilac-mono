@@ -1005,6 +1005,11 @@ export function createNativeExecution(options: {
     return discarded ?? Result.ok(undefined);
   }
 
+  async function stopJobsOfDeleted(threadId: string): Promise<ResultType<void, Error>> {
+    const stopped = await options.jobs?.stopSession(nativeSessionId(threadId), "thread_deleted");
+    return stopped ?? Result.ok(undefined);
+  }
+
   async function finishRewind(
     threadId: string,
     historyGeneration: number,
@@ -1070,7 +1075,7 @@ export function createNativeExecution(options: {
       const runner = options.runner();
       if (!runner) return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
       yield* Result.await(runner.cancelNativeSession(nativeSessionId(request.threadId)));
-      await options.jobs?.stopSession(nativeSessionId(request.threadId), "thread_deleted");
+      yield* Result.await(stopJobsOfDeleted(request.threadId));
       if (deleted.historyGeneration === undefined)
         return Result.err(nativeFailure("invalid", "Deletion receipt is incomplete"));
       yield* reconcileCanonical(request.threadId);
@@ -1090,7 +1095,9 @@ export function createNativeExecution(options: {
         return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
       for (const thread of pending) {
         if (runner) yield* Result.await(runner.cancelNativeSession(nativeSessionId(thread.id)));
-        const stopped = await stopDiscardedJobs(thread.id);
+        const stopped = await (thread.deleted
+          ? stopJobsOfDeleted(thread.id)
+          : stopDiscardedJobs(thread.id));
         const finished = stopped
           .andThen(() => reconcileCanonical(thread.id))
           .andThen(() => store.finishMutation(thread.id, thread.historyGeneration));
