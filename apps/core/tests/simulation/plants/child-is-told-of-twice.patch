@@ -1,15 +1,16 @@
 scenario: workers
 cases: 150
-The runner does not note that a parent has heard of its child. `report-comes-once` or the end of the request must show
-it.
+The runner forgets which subagents a parent has just heard of. Their ends then stay pending: nobody notes them as told,
+and the request of the parent waits for them without an end.
 
 diff --git a/packages/workflow/src/workflow-live-parent-bridge.ts b/packages/workflow/src/workflow-live-parent-bridge.ts
-index 044c637c1..6c2fbc04c 100644
 --- a/packages/workflow/src/workflow-live-parent-bridge.ts
 +++ b/packages/workflow/src/workflow-live-parent-bridge.ts
-@@ -589,5 +589,4 @@ export class WorkflowLiveParentBridge {
-         const now = this.now();
-         for (const runId of runIds) {
--          this.input.store.markLiveParentCompletionDelivered(runId, now);
-           readRunIds.delete(runId);
-         }
+@@ -580,7 +580,6 @@ export class WorkflowLiveParentBridge {
+       },
+       /** The model has read them. A later run reads them again unless they are acknowledged. */
+       read: async (runIds: readonly string[]) => {
+-        for (const runId of runIds) readRunIds.add(runId);
+         for (const runId of runIds) await this.stopChildActivityForRun(runId);
+       },
+       listRead: (): readonly string[] => [...readRunIds],
