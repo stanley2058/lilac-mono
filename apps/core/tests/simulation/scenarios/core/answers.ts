@@ -69,6 +69,14 @@ function hasTakenOver({ queue, names, recordedAt }: Request, late: Request, name
   return recordedAt >= late.recordedAt && recordedAt <= late.endedAt!;
 }
 
+/** The requests that have the message, also when more than one of its own came too late before that. */
+function takersOf(requests: readonly Request[], name: string): readonly Request[] {
+  const own = requests.filter(({ inputs }) => inputs.includes(name));
+  return requests.filter(
+    (request) => own.includes(request) || own.some((late) => hasTakenOver(request, late, name)),
+  );
+}
+
 /** A request that Core gives up on without a run still has to say so in the chat. */
 function untoldFailureOf(state: CoreState, { id, requestId, inputs, outcome }: Request) {
   if (outcome!.code === "record-damaged" && NAMES_NOBODY.test(requestId)) return undefined;
@@ -102,17 +110,15 @@ export function missingOf(state: CoreState, request: Request): string | undefine
     if (endsOf(requestId).includes("failed")) return undefined;
     if (isToldInRun(state, request)) return undefined;
     const isOver = (name: string): boolean =>
-      requests
-        .filter((other) => other.inputs.includes(name) || hasTakenOver(other, request, name))
-        .some(
-          ({ requestId: taker }) =>
-            isUnread(state, taker) ||
-            state.damaged.has(taker) ||
-            state.chat.harmed.has(taker) ||
-            requests.some((other) => other.requestId === taker && state.mayFail(other)) ||
-            state.cancelled.has(taker) ||
-            endsOf(taker).some((end) => end === "cancelled" || end === "failed"),
-        );
+      takersOf(requests, name).some(
+        ({ requestId: taker }) =>
+          isUnread(state, taker) ||
+          state.damaged.has(taker) ||
+          state.chat.harmed.has(taker) ||
+          requests.some((other) => other.requestId === taker && state.mayFail(other)) ||
+          state.cancelled.has(taker) ||
+          endsOf(taker).some((end) => end === "cancelled" || end === "failed"),
+      );
     const isDeleted = (name: string): boolean =>
       state.chat.server.get(name.slice(name.indexOf("/") + 1))?.deleted === true;
     const unanswered = inputs.find(
