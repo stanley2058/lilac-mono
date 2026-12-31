@@ -532,6 +532,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
    * for longer than that.
    */
   const readOutputs = new Map<string, ReadOutput>();
+  /** By request, until when a late write can still change its answer. An earlier look must not settle it. */
+  const lateWriteTimes = new Map<string, number>();
+  const forgetAnswer = (requestId: string): void => {
+    readOutputs.delete(requestId);
+    lateWriteTimes.delete(requestId);
+  };
   const answerWrites = params.answers
     ? new AnswerWrites({
         store: params.answers,
@@ -1169,6 +1175,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     };
     const comeBack = (attempt = 0, minDelayMs = 0): void => {
       readOutputs.set(requestId, readSoFar);
+      const recheckAt = Date.now() + (messages.recheckDelayMs() ?? 0);
+      lateWriteTimes.set(requestId, Math.max(lateWritesUntil, recheckAt));
       scheduleContinuation(requestId, attempt, minDelayMs);
     };
 
@@ -1278,8 +1286,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       onRemoved: unlinkOutputRef,
     });
     /** A write of the process before this one can still arrive: an edit of a message, or one that posts it again. */
-    const lateWritesUntil =
+    const earlierWritesUntil =
       messages.list().length > 0 || mayBePosted ? startedAt + lateWriteLimitMs : 0;
+    const lateWritesUntil = Math.max(earlierWritesUntil, lateWriteTimes.get(requestId) ?? 0);
     let lane = 0;
     const pendingMoves = [...(stored?.moves ?? [])];
     let lastCursor: Cursor | null = null;
@@ -1898,7 +1907,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         return;
       }
       writeAnswer((store) => store.settle({ requestId, run: Math.max(outputRun ?? 0, run ?? 0) }));
-      readOutputs.delete(requestId);
+      forgetAnswer(requestId);
     };
 
     const endAnswer = async () => {
@@ -2796,7 +2805,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     if (!isStored) return scheduleContinuation(requestId, attempt + 1);
     const answer = findUnsettledAnswer(requestId);
     if (answer === null) {
-      readOutputs.delete(requestId);
+      forgetAnswer(requestId);
       return;
     }
     if (!answer?.ended) return scheduleContinuation(requestId, attempt + 1);

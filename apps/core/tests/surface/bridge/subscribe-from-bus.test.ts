@@ -1224,6 +1224,61 @@ describe("bridgeBusToAdapter", () => {
       expect(answer.settledRun()).toBe(0);
     });
 
+    it.each(["the end of the request again", "no output in time"])(
+      "keeps an answer open for a late edit after it hears %s",
+      async (heard) => {
+        const lateEditLimitMs = 75_000;
+        const requestId = "discord:chan:late_edit";
+        const timeouts: Array<() => void> = [];
+        const answer = await startStoredAnswer(requestId, {
+          scheduleIdleTimeout: (callback) => {
+            timeouts.push(callback);
+            return () => {};
+          },
+        });
+        const { adapter, bus, run } = answer;
+        const lookAgain = async (delayMs: number) => {
+          const ended = Promise.withResolvers<void>();
+          const startOutput = adapter.startOutput.bind(adapter);
+          using _started = spyOn(adapter, "startOutput").mockImplementation(async (...input) => {
+            const started = await startOutput(...input);
+            adapter.stream!.onEnd = ended.resolve;
+            return started;
+          });
+          jest.advanceTimersByTime(delayMs);
+          await ended.promise;
+          for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
+        };
+        jest.useFakeTimers();
+        // Discord has not answered an edit, and can still apply it.
+        adapter.lastStart!.opts!.messages!.recheckIn(lateEditLimitMs);
+        answer.endRequest();
+        if (heard === "no output in time") {
+          timeouts.at(-1)!();
+          await adapter.untilFinished();
+          for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
+          await answer.publishUnread("Done.");
+        } else {
+          await answer.publishOutput(EvtAgentOutputResponseText, { run, finalText: "Done." });
+          await bus.publish(
+            lilacEventTypes.EvtRequestLifecycleChanged,
+            { state: "resolved" },
+            { headers: discordHeaders(requestId) },
+          );
+        }
+
+        await lookAgain(5_000);
+        expect(finishedAnswers(adapter).at(-1)).toBe("Done.");
+        expect(answer.settledRun()).toBe(0);
+
+        await lookAgain(lateEditLimitMs);
+        expect(finishedAnswers(adapter).at(-1)).toBe("Done.");
+        expect(answer.settledRun()).toBe(1);
+        jest.useRealTimers();
+        await answer.bridge.stop();
+      },
+    );
+
     it.each(["completed", "cancelled"])(
       "repeats a %s answer that it comes back to after its output has expired",
       async (outcome) => {
