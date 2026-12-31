@@ -231,9 +231,8 @@ export function promptChecks(state: CoreState, talk: Talk): Check {
         break;
       from = index;
     }
-    const missing = expected
-      .slice(from)
-      .find((message) => !request.names.has(message.name) && isHeard(message.writtenAt));
+    // Core reads the channel from Discord for each prompt, so no fault since then excuses a missing message.
+    const missing = expected.slice(from).find(({ name }) => !request.names.has(name));
     if (!missing) return;
     complain(
       "context-is-complete",
