@@ -23,8 +23,11 @@ const DIVIDER = "[LILAC_SESSION_DIVIDER]";
 /** The ID of the message that was sent this many minutes after the first. */
 const idAt = (minute: number): string =>
   SnowflakeUtil.generate({ timestamp: STARTED_AT + minute * 60_000, increment: 0n }).toString();
-const requestAt = (minute: number): string =>
-  formatDiscordMessageRequestId({ channelId: CHANNEL, messageId: idAt(minute) });
+/** The ID of a batch is given as it is, because it names no message. */
+const requestAt = (request: number | string): string =>
+  typeof request === "string"
+    ? request
+    : formatDiscordMessageRequestId({ channelId: CHANNEL, messageId: idAt(request) });
 
 function said(minute: number, text: string, author = "user", replyTo?: number): SurfaceMessage {
   return {
@@ -94,7 +97,7 @@ describe("each message is in a prompt once", () => {
   afterEach(() => transcripts[Symbol.dispose]());
 
   function save(row: {
-    request: number;
+    request: number | string;
     answeredAt?: number;
     messages: StoredMessageV1[];
     isCompacted?: boolean;
@@ -126,7 +129,7 @@ describe("each message is in a prompt once", () => {
 
   async function compose(
     messages: SurfaceMessage[],
-    options: { ended?: number; asReply?: boolean } = {},
+    options: { ended?: number | string; asReply?: boolean } = {},
   ): Promise<string[]> {
     const newest = messages.at(-1)!;
     const shared = {
@@ -241,21 +244,58 @@ describe("each message is in a prompt once", () => {
     },
   );
 
-  it("shows an answer below the divider without what its run had from above it", async () => {
-    save({
-      request: 0,
-      answeredAt: 3,
-      messages: [input(1, "ask-joined"), answer("say-work"), answer("say-first")],
-    });
+  it.each([
+    ["a message", 0],
+    ["a batch", "req:batch"],
+  ])(
+    "shows an answer below the divider without what the run of %s had from above it",
+    async (_, request) => {
+      save({
+        request,
+        answeredAt: 3,
+        messages: [input(1, "ask-joined"), answer("say-work"), answer("say-first")],
+      });
+      const chat = [
+        said(0, "ask-first"),
+        said(1, "ask-joined"),
+        said(2, DIVIDER, "bot"),
+        said(3, "say-first", "bot"),
+      ];
+      expect(await compose([...chat, said(4, "ask-newest")])).toEqual(["say-first", "ask-newest"]);
+      // Whoever replies to the answer opens its conversation again.
+      expect(await compose([...chat, said(4, "ask-newest", "user", 3)], { asReply: true })).toEqual(
+        ["ask-joined", "say-work", "say-first", "ask-newest"],
+      );
+    },
+  );
+
+  it("leaves out the ended request of a batch that began before the divider", async () => {
+    save({ request: "req:batch", messages: [input(1, "ask-joined"), answer("say-first")] });
     const chat = [
       said(0, "ask-first"),
       said(1, "ask-joined"),
       said(2, DIVIDER, "bot"),
-      said(3, "say-first", "bot"),
+      said(3, "ask-newest"),
     ];
-    expect(await compose([...chat, said(4, "ask-newest")])).toEqual(["say-first", "ask-newest"]);
-    // Whoever replies to the answer opens its conversation again.
-    expect(await compose([...chat, said(4, "ask-newest", "user", 3)], { asReply: true })).toEqual([
+    expect(await compose(chat, { ended: "req:batch" })).toEqual(["ask-newest"]);
+  });
+
+  it("keeps the turn of a batch that began below the divider", async () => {
+    save({
+      request: "req:batch",
+      answeredAt: 4,
+      messages: [input(3, "ask-joined"), answer("say-work"), answer("say-first")],
+    });
+    const chat = [
+      said(0, "ask-old"),
+      said(1, DIVIDER, "bot"),
+      said(2, "ask-first"),
+      said(3, "ask-joined"),
+      said(4, "say-first", "bot"),
+      said(5, "ask-newest"),
+    ];
+    expect(await compose(chat)).toEqual([
+      "ask-first",
       "ask-joined",
       "say-work",
       "say-first",

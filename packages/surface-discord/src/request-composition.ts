@@ -1,4 +1,9 @@
-import { discordInputKeys, withoutDiscordInput, withoutDiscordMessages } from "./discord-input";
+import {
+  discordInputKeys,
+  discordInputMessageIds,
+  withoutDiscordInput,
+  withoutDiscordMessages,
+} from "./discord-input";
 import {
   compareMessagePosition,
   compareSnowflakes,
@@ -585,26 +590,32 @@ function dividerFinder(input: {
   };
 }
 
-function requestOrigin(requestId: string, sessionId: string): MessagePosition | null {
-  const messageId = requestOriginId(requestId, sessionId);
+/** The ID of a batch names no message, so the oldest one that joined its run counts. */
+function turnOrigin({
+  requestId,
+  sessionId,
+  messages,
+}: TranscriptSnapshot): MessagePosition | null {
+  const messageId =
+    requestOriginId(requestId, sessionId) ??
+    [...discordInputMessageIds(messages)].toSorted(compareSnowflakes)[0];
   const ts = messageId === undefined ? undefined : discordMessageTs(messageId);
   return messageId === undefined || ts === undefined ? null : { ts, messageId };
 }
 
 /** The requests that began before a divider which stands above `before`. */
 async function findDividedRequests(input: {
-  requestIds: readonly string[];
-  sessionId: string;
+  turns: readonly TranscriptSnapshot[];
   before: ReplyChainMessage | undefined;
   findDivider: FindDivider;
 }): Promise<ReadonlySet<string>> {
   const { before } = input;
   if (!before) return new Set();
   const origins = new Map(
-    input.requestIds.flatMap((requestId) => {
-      const origin = requestOrigin(requestId, input.sessionId);
+    input.turns.flatMap((turn) => {
+      const origin = turnOrigin(turn);
       if (!origin || compareMessagePosition(origin, before) >= 0) return [];
-      return [[requestId, origin] as const];
+      return [[turn.requestId, origin] as const];
     }),
   );
   const [stopAt] = [...origins.values()].toSorted(compareMessagePosition);
@@ -638,16 +649,15 @@ async function resolveEndedTurn(input: {
     );
   });
   if (isShown) return null;
+  const stored = transcriptStore.getRequestTranscript?.({ requestId: endedRequestId });
+  const endedTurn = stored?.unwrapOr(null) ?? null;
+  if (!endedTurn?.messages.length) return null;
   const divided = await findDividedRequests({
-    requestIds: [endedRequestId],
-    sessionId: input.sessionId,
+    turns: [endedTurn],
     before: input.chain.find(({ messageId }) => currentMessageIds.has(messageId)),
     findDivider: input.findDivider,
   });
-  if (divided.has(endedRequestId)) return null;
-  const stored = transcriptStore.getRequestTranscript?.({ requestId: endedRequestId });
-  const endedTurn = stored?.unwrapOr(null) ?? null;
-  return endedTurn?.messages.length ? endedTurn : null;
+  return divided.has(endedRequestId) ? null : endedTurn;
 }
 
 async function composeSelectedDiscordChain(input: {
@@ -693,10 +703,9 @@ async function composeSelectedDiscordChain(input: {
     transcriptStore: input.transcriptStore,
   });
   const divided = await findDividedRequests({
-    requestIds: input.crossesDividers
+    turns: input.crossesDividers
       ? []
-      : [...snapshots.values()].flatMap((snapshot) => snapshot?.requestId ?? []),
-    sessionId: input.sessionId,
+      : [...snapshots.values()].flatMap((snapshot) => snapshot ?? []),
     before: input.chain[0],
     findDivider: input.findDivider,
   });
