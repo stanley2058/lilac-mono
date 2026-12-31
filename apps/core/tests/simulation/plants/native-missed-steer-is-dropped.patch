@@ -1,7 +1,7 @@
 scenario: native
 cases: 300
 A message for a run that has ended before the agent read it ends there, and does not become a message of its own.
-`an-ended-steer-was-read` must notice.
+`input-agrees-with-its-delivery` must notice.
 
 diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
 index 71798cb02..146ac6bea 100644

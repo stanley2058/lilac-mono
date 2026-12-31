@@ -1,6 +1,6 @@
 scenario: native
 cases: 300
-A user stops a run. The store ends its message, but the runner goes on. `input-agrees-with-its-delivery` must notice.
+A user stops a run. The store ends its message, but the runner goes on. `stopped-turn-stays-stopped` must notice.
 
 diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
 index 71798cb02..799b99ddc 100644

@@ -1,7 +1,7 @@
 scenario: workflow
 cases: 200
 A resume refuses each run with an open step, also when its agent has answered or never began.
-`paused-run-can-resume` must notice it.
+`recovery` must notice that the run stays paused.
 
 diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
 index 2b51b1549..28e11775c 100644

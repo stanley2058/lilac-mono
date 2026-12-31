@@ -1,6 +1,6 @@
 scenario: client
 cases: 90
-A page that gave up without a network does not connect when the network returns. `recovery` must notice that the page is not online.
+A page that gave up without a network does not connect when the network returns. `a-client-comes-back-online` must notice.
 
 diff --git a/apps/web/src/connection-lifecycle.ts b/apps/web/src/connection-lifecycle.ts
 index 627ee50..bddad1a 100644
