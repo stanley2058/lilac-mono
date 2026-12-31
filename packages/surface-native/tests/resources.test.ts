@@ -7,7 +7,11 @@ import { authFailure } from "../src/auth";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { afterEach, describe, expect, test, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
-import { createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
+import { BlobResolveTimeout, createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
+import {
+  ResourceCacheUnavailable,
+  ResourceNotFound,
+} from "@stanley2058/lilac-transcript/resource/errors";
 import { Result } from "better-result";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { NativeResourceService, NativeUploadSettlementFailed } from "../src/resources";
@@ -413,6 +417,58 @@ describe("native resources", () => {
       "bob",
     ))!;
     expect(invalid.status).toBe(416);
+  });
+
+  test("the storage is told to keep bytes only after their record names them", async () => {
+    const f = await fixture();
+    const upload = f.reserve();
+    const kept: unknown[] = [];
+    const adopt = f.blobs.adopt.bind(f.blobs);
+    // The storage does what it was told, and its answer is lost.
+    const lost = spyOn(f.blobs, "adopt").mockImplementationOnce(async (handle) => {
+      kept.push((await adopt(handle)).unwrap().objectId);
+      return Result.err(new BlobResolveTimeout({ message: "No answer" }));
+    });
+    const recorded = () =>
+      f.resources
+        .listNativeResourceReferences()
+        .unwrap()
+        .map(({ resourceId }) => {
+          const record = f.resources.getRetained(resourceId).unwrap();
+          return record?.cache?.blob.objectId;
+        });
+    expect((await f.service.upload("alice", upload.id, f.source())).isErr()).toBe(true);
+    expect(recorded()).toEqual(kept as string[]);
+
+    const ready = (await f.service.upload("alice", upload.id, f.source())).unwrap();
+
+    lost.mockRestore();
+    expect(ready.state).toBe("ready");
+    expect(recorded()).not.toEqual(kept as string[]);
+    expect(await f.blobs.delete({ version: 1, objectId: String(kept[0]) })).toMatchObject({
+      value: "absent",
+    });
+    expect(
+      new TextDecoder().decode(
+        (await f.service.readBytes("alice", ready.resourceUri!)).unwrap().bytes,
+      ),
+    ).toBe("hello world");
+  });
+
+  test("a file answers 503 while its storage fails, and 404 when it is gone", async () => {
+    const f = await fixture();
+    const ready = (await f.service.upload("alice", f.reserve().id, f.source())).unwrap();
+    const get = async () =>
+      (await f.service.handle(new Request(`http://lilac/api/resources/${ready.id}`), "alice"))
+        ?.status;
+    const failing = spyOn(f.access, "open").mockResolvedValueOnce(
+      Result.err(new ResourceCacheUnavailable({ retryable: true, message: "No answer" })),
+    );
+    expect(await get()).toBe(503);
+    failing.mockResolvedValueOnce(Result.err(new ResourceNotFound({ message: "Gone" })));
+    expect(await get()).toBe(404);
+    failing.mockRestore();
+    expect(await get()).toBe(200);
   });
 
   test("native ownership cannot reparent resources and release permits existing maintenance", async () => {

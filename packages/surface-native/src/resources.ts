@@ -355,34 +355,6 @@ export class NativeResourceService {
           resourceId: record.resourceId,
         })
         .mapError(() => nativeFailure("sqlite", "File ownership could not be stored"));
-      const adopted = yield* Result.await(
-        this.dependencies.blobs
-          .adopt(transfer.handle)
-          .then((result) =>
-            result.mapError(() => nativeFailure("invalid", "Uploaded bytes are unavailable")),
-          ),
-      );
-      const attachment = this.dependencies.resources.compareAndSwapCache({
-        resourceId: record.resourceId,
-        ...(record.cache ? { expected: record.cache } : {}),
-        next: { blob: adopted, cachedAt: this.#now() },
-      });
-      const attached = attachment.match({
-        ok: (value) => value.kind === "attached",
-        err: () => false,
-      });
-      if (!attached) {
-        yield* Result.await(
-          this.dependencies.blobs
-            .delete(adopted)
-            .then((result) =>
-              result.mapError(() =>
-                nativeFailure("sqlite", "Discarded upload bytes could not be released"),
-              ),
-            ),
-        );
-        return Result.err(nativeFailure("stale", "File was removed while uploading"));
-      }
       if (record.cache && record.cache.blob.objectId !== blob.objectId)
         yield* Result.await(
           this.dependencies.blobs
@@ -393,6 +365,25 @@ export class NativeResourceService {
               ),
             ),
         );
+      const attachment = this.dependencies.resources.compareAndSwapCache({
+        resourceId: record.resourceId,
+        ...(record.cache ? { expected: record.cache } : {}),
+        next: { blob, cachedAt: this.#now() },
+      });
+      const attached = attachment.match({
+        ok: (value) => value.kind === "attached",
+        err: () => false,
+      });
+      // The bytes are still staged and expire on their own.
+      if (!attached) return Result.err(nativeFailure("stale", "File was removed while uploading"));
+      // Only bytes that the record names are kept, so a lost answer cannot leave some behind.
+      yield* Result.await(
+        this.dependencies.blobs
+          .adopt(transfer.handle)
+          .then((result) =>
+            result.mapError(() => nativeFailure("invalid", "Uploaded bytes are unavailable")),
+          ),
+      );
       return this.dependencies.native.settleUpload(upload.id, {
         attempt: upload.attempt,
         historyGeneration: upload.historyGeneration,
@@ -472,7 +463,11 @@ export class NativeResourceService {
         expected: "any",
         ...(signal ? { signal } : {}),
       })
-    ).mapError(() => nativeFailure("not-found", "File bytes are unavailable"));
+    ).mapError((error) =>
+      "retryable" in error && error.retryable
+        ? nativeFailure("sqlite", "File bytes cannot be read now")
+        : nativeFailure("not-found", "File bytes are unavailable"),
+    );
   }
 
   async readBytes(

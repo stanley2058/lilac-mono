@@ -137,12 +137,9 @@ export class FileChecks {
   /** Opens a file as the page does. Returns whether the user has seen it, or never will. */
   async open(session: ClientSession, id: string): Promise<boolean> {
     const { native } = this.scene;
-    const { failures } = this.blobs;
     const response = await fetch(native.web.http.resourceUrl(id)).catch(() => undefined);
     const body = await response?.text();
     if (!response || response.status >= FIRST_SERVER_ERROR) return false;
-    // Core answers with 404 when its storage fails, too. The page lets its user try again.
-    if (!response.ok && this.blobs.failures > failures) return false;
     const hasSession = this.scene.signOuts?.hasSession(session.name) !== false;
     if (response.status === UNAUTHORIZED && !hasSession) return true;
     const upload = this.scene.history.uploads.get(id);
@@ -231,7 +228,6 @@ export class FileChecks {
         allowed.set(filename, (allowed.get(filename) ?? 0) + 1);
     const found: string[] = [];
     for (const [key, bytes] of this.blobs.kept) {
-      if (this.#isUnheard(key)) continue;
       const [name] = new TextDecoder().decode(bytes.subarray(0, 100)).split("\n");
       if (!this.#texts.has(name!)) continue;
       const count = allowed.get(name!) ?? 0;
@@ -240,11 +236,6 @@ export class FileChecks {
       allowed.set(name!, count - 1);
     }
     return found;
-  }
-
-  #isUnheard(key: string): boolean {
-    if (!KNOWN_FAULTS.has("unheard-adoption-keeps-the-file")) return false;
-    return this.blobs.unheard.has(key.slice(key.lastIndexOf("/") + 1));
   }
 
   /** Production keeps a transcript for weeks, also that of a deleted conversation. Its files stay as long. */

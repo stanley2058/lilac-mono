@@ -96,8 +96,6 @@ export class SimulatedBlobs {
   onHang = (_generation: Generation): void => {};
   /** The bytes that the storage has at this moment. Only one in memory shows them. */
   kept: ReadonlyMap<string, Uint8Array> = new Map();
-  /** The contents that the storage keeps for good without Core having heard of it. */
-  readonly unheard = new Set<string>();
 
   private constructor(
     private readonly simulation: Simulation,
@@ -130,7 +128,7 @@ export class SimulatedBlobs {
       if (fate === "silent") this.onHang(generation);
     };
     const store = await this.connect();
-    return new FaultyBlobStore(this.simulation, generation, store, failed, this.unheard);
+    return new FaultyBlobStore(this.simulation, generation, store, failed);
   }
 }
 
@@ -144,7 +142,6 @@ class FaultyBlobStore implements BlobStore {
     private readonly generation: Generation,
     private readonly store: BlobStore,
     private readonly failed: (fate: string) => void,
-    private readonly unheard: Set<string>,
   ) {}
 
   startStagedUpload(input: Parameters<BlobStore["startStagedUpload"]>[0]) {
@@ -159,14 +156,8 @@ class FaultyBlobStore implements BlobStore {
     );
   }
 
-  async adopt(handle: Parameters<BlobStore["adopt"]>[0]) {
-    const adopt = (): ReturnType<BlobStore["adopt"]> => {
-      this.unheard.add(handle.objectId);
-      return this.store.adopt(handle);
-    };
-    const adopted = await this.#call("adopt", adopt, unavailable);
-    if (adopted.isOk()) this.unheard.delete(handle.objectId);
-    return adopted;
+  adopt(...args: Parameters<BlobStore["adopt"]>) {
+    return this.#call("adopt", () => this.store.adopt(...args), unavailable);
   }
 
   resolve(...args: Parameters<BlobStore["resolve"]>) {
