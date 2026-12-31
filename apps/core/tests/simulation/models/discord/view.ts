@@ -163,13 +163,19 @@ export function leftoversIn(
   );
 }
 
-/** Those among the output for one message, and a preview that stands beside the final answer. */
+/**
+ * Those among the output for one message, and a preview that stands beside the final answer. An answer that moved below
+ * a message can stand there with that of the next request.
+ */
 export function leftoversFor(
   server: DiscordServer,
   name: string,
-  origin?: Origin,
+  origin: Origin = UNKNOWN,
 ): readonly Message[] {
   const shown = outputFor(server, name, origin);
-  const isAnswered = shown.some((message) => !isPreview(message));
-  return shown.filter((message) => isLeftBehind(message) || (isAnswered && isPreview(message)));
+  const { requestOf } = origin;
+  const answers = shown.filter((message) => !isPreview(message));
+  const isBesideAnswer = (message: Message): boolean =>
+    isPreview(message) && answers.some((answer) => !isForAnother(answer, message, requestOf));
+  return shown.filter((message) => isLeftBehind(message) || isBesideAnswer(message));
 }

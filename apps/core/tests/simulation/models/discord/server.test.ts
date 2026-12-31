@@ -147,6 +147,26 @@ test("a message below the cancelled answer to another request is not a part of i
   expect(left()).toEqual([]);
 });
 
+test("the final answer to another request leaves no preview behind, below the same message", () => {
+  const { server, channel, say, answer } = open();
+  const { id } = say("message-1");
+  const toMessage = { message_reference: { message_id: id, channel_id: channel } };
+  answer({ content: "one", ...toMessage });
+  answer({ content: "Cancelled.", flags: SUPPRESSED, ...toMessage });
+  const requests = new Map([["reply-1", "message-0"]]);
+  const left = () =>
+    leftoversIn(server, CHANNEL, {
+      requestOf: (name) => requests.get(name),
+      isAside: () => false,
+    }).map(({ name }) => name);
+
+  expect(left()).toEqual(["reply-2"]);
+  requests.set("reply-2", "message-1");
+  expect(left()).toEqual([]);
+  requests.set("reply-2", "message-0");
+  expect(left()).toEqual(["reply-2"]);
+});
+
 test("a card or a message of a tool is not the final answer beside a preview", () => {
   const { server, channel, say, answer } = open();
   const { id } = say("message-1");
