@@ -14,6 +14,17 @@ export type AnswerRun = {
   readonly firstRun: number;
 };
 
+export type NewAnswerRun = {
+  readonly requestId: string;
+  readonly platform: string;
+  readonly sessionId: string;
+  /** A request can also run again after its end, for another delivery and with an answer of its own. */
+  readonly requestDeliveryId: string | undefined;
+  /** Whether the run starts from the stored progress of the one before. */
+  readonly recovers: boolean;
+  readonly now: number;
+};
+
 /** A message that steered the run, so that the rest of the answer replies to it. */
 export type AnswerMove = {
   readonly replyTo: string | null;
@@ -107,22 +118,9 @@ export class SqliteAnswerStore {
     `);
   }
 
-  beginRun(input: {
-    readonly requestId: string;
-    readonly platform: string;
-    readonly sessionId: string;
-    /** A request can also run again after its end, for another delivery and with an answer of its own. */
-    readonly requestDeliveryId: string | undefined;
-    /** Whether the run starts from the stored progress of the one before. */
-    readonly recovers: boolean;
-    readonly now: number;
-  }): ResultType<AnswerRun, AnswerStoreFailed> {
+  beginRun(input: NewAnswerRun): ResultType<AnswerRun, AnswerStoreFailed> {
     return transaction(this.#database, "begin-run", () => {
-      const previous = this.#select(input.requestId);
-      const run = (previous?.run ?? 0) + 1;
-      const deliveryId = input.requestDeliveryId ?? null;
-      const isRepeated = deliveryId !== null && previous?.request_delivery_id === deliveryId;
-      const firstRun = previous && (input.recovers || isRepeated) ? previous.first_run : run;
+      const { run, firstRun } = this.#number(input);
       this.#database.run(
         `INSERT INTO answer_runs (
            request_id, platform, session_id, request_delivery_id, run, first_run, started_at
@@ -130,10 +128,29 @@ export class SqliteAnswerStore {
          ON CONFLICT (request_id) DO UPDATE SET
            request_delivery_id = excluded.request_delivery_id, run = excluded.run,
            first_run = excluded.first_run, started_at = excluded.started_at, cancelled = 0`,
-        [input.requestId, input.platform, input.sessionId, deliveryId, run, firstRun, input.now],
+        [
+          input.requestId,
+          input.platform,
+          input.sessionId,
+          input.requestDeliveryId ?? null,
+          run,
+          firstRun,
+          input.now,
+        ],
       );
       if (firstRun === run) this.#forgetMessages(input.requestId);
       return Result.ok({ run, firstRun });
+    });
+  }
+
+  /**
+   * The number of a run that {@link beginRun} could not store, when the run goes on with a stored answer. With it, the
+   * relay settles that answer. Undefined for a run that begins an answer.
+   */
+  numberUnstoredRun(input: NewAnswerRun): ResultType<AnswerRun | undefined, AnswerStoreFailed> {
+    return transaction(this.#database, "number-unstored-run", () => {
+      const next = this.#number(input);
+      return Result.ok(next.firstRun < next.run ? next : undefined);
     });
   }
 
@@ -158,15 +175,15 @@ export class SqliteAnswerStore {
     );
   }
 
-  /** Records that the surface shows the end of a run, unless a later one has begun. */
+  /** Records that the surface shows the end of a run, also of an unstored one, unless a later one has begun. */
   settle(input: {
     readonly requestId: string;
     readonly run: number;
   }): ResultType<void, AnswerStoreFailed> {
     return transaction(this.#database, "settle", () => {
       const { changes } = this.#database.run(
-        "UPDATE answer_runs SET settled_run = run WHERE request_id = ? AND run = ?",
-        [input.requestId, input.run],
+        "UPDATE answer_runs SET run = ?1, settled_run = ?1 WHERE request_id = ?2 AND run <= ?1",
+        [input.run, input.requestId],
       );
       if (changes > 0) this.#forgetMessages(input.requestId);
       return Result.ok(undefined);
@@ -231,6 +248,14 @@ export class SqliteAnswerStore {
       }
       return Result.ok(expired.length);
     });
+  }
+
+  #number({ requestId, requestDeliveryId, recovers }: NewAnswerRun): AnswerRun {
+    const previous = this.#select(requestId);
+    const run = (previous?.run ?? 0) + 1;
+    const isRepeated =
+      requestDeliveryId !== undefined && previous?.request_delivery_id === requestDeliveryId;
+    return { run, firstRun: previous && (recovers || isRepeated) ? previous.first_run : run };
   }
 
   #forgetMessages(requestId: string): void {

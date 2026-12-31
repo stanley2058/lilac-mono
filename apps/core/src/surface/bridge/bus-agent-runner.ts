@@ -14,6 +14,7 @@ import type {
 } from "@stanley2058/lilac-request-delivery/answer-store";
 import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import { QuestionContinuation } from "@stanley2058/lilac-request-delivery/question-continuation";
+import { answerValueOr } from "./relay-answer";
 import { createRunSpeedTracker } from "./bus-agent-runner/run-speed";
 import { createRunWaitTracker } from "./bus-agent-runner/run-wait";
 import {
@@ -1305,7 +1306,7 @@ export async function startBusAgentRunner(params: {
   resourceAccess?: Pick<ResourceAccess, "describe" | "open">;
   requestDelivery?: BusAgentRunnerRequestDelivery;
   /** Numbers the runs whose answers a relay posts. Without it, the relay tells them apart by time. */
-  answers?: Pick<SqliteAnswerStore, "beginRun">;
+  answers?: Pick<SqliteAnswerStore, "beginRun" | "numberUnstoredRun">;
   onRequestSettled?: (requestDeliveryId: string) => void;
   /** Without it, an input that missed its request stays accepted until a start that has it. */
   resubmitMissedInput?: DiscordRequestRouter["resubmitMissedInput"];
@@ -8606,25 +8607,25 @@ export async function startBusAgentRunner(params: {
     if (entry.requestClient !== "discord" && entry.requestClient !== "github") return undefined;
     // Nothing takes back the output after a checkpoint of an older version, so only its order tells what counts.
     if (entry.recovery && entry.recovery.partialText === undefined) return undefined;
-    const begun = params.answers?.beginRun({
+    const input = {
       requestId: entry.requestId,
       platform: entry.requestClient,
       sessionId: entry.sessionId,
       requestDeliveryId: entry.requestDeliveryId,
       recovers: entry.recovery !== undefined,
       now: Date.now(),
-    });
-    return begun?.match({
+    };
+    return params.answers?.beginRun(input).match({
       ok: (run) => run,
       err: (error) => {
         logger.error(
-          "answer run could not be numbered",
+          "answer run could not be stored",
           formatBridgeTaggedErrorForLog(error, {
             requestId: entry.requestId,
             sessionId: entry.sessionId,
           }),
         );
-        return undefined;
+        return answerValueOr(params.answers?.numberUnstoredRun(input), undefined, logger);
       },
     });
   }

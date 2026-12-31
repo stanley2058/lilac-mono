@@ -1214,6 +1214,25 @@ describe("bridgeBusToAdapter", () => {
       await bridge.stop();
     });
 
+    it("posts the answer once when the number of a recovered run could not be stored", async () => {
+      const answer = await startStoredAnswer("discord:chan:unstored_run");
+      await answer.bridge.stop();
+      await answer.publishUnread("First try.");
+      const restarted = new FakeAdapter();
+      const restartedBridge = await answer.startBridge(restarted);
+
+      await answer.publishReply({ run: 2, firstRun: 1 });
+      expect(finishedAnswers(restarted)).toEqual([]);
+      await answer.publishOutput(EvtAgentOutputResponseText, { run: 2, finalText: "Done." });
+      expect(finishedAnswers(restarted)).toEqual(["Done."]);
+      await restartedBridge.stop();
+      expect(answer.settledRun()).toBe(2);
+
+      const { restarted: later, restartedBridge: laterBridge } = await answer.restartEnded();
+      await laterBridge.stop();
+      expect(later.starts).toEqual([]);
+    });
+
     it("posts the end that a crash has left when a late cancel holds the request open", async () => {
       const answer = await startStoredAnswer("discord:chan:held_open");
       await answer.bridge.stop();

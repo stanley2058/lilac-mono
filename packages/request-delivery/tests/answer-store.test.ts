@@ -16,6 +16,31 @@ describe("the runs of an answer", () => {
     expect(answers.get("other").unwrap()).toBeNull();
   });
 
+  test("a run that could not be stored has a number when it goes on with an answer", () => {
+    const { answers, beginRun } = createTestAnswers();
+    const numbered = (requestDeliveryId: string | undefined, recovers = false) =>
+      answers
+        .numberUnstoredRun({
+          requestId: "request",
+          platform: "discord",
+          sessionId: "channel",
+          requestDeliveryId,
+          recovers,
+          now: 1,
+        })
+        .unwrap();
+    expect(numbered("one", true)).toBeUndefined();
+    beginRun({ delivery: "one" });
+
+    expect(numbered("two")).toBeUndefined();
+    expect(numbered("one")).toEqual({ run: 2, firstRun: 1 });
+    expect(numbered(undefined, true)).toEqual({ run: 2, firstRun: 1 });
+    expect(answers.get("request").unwrap()).toMatchObject({ run: 1, settledRun: 0 });
+
+    answers.settle({ requestId: "request", run: 2 }).unwrap();
+    expect(answers.get("request").unwrap()).toMatchObject({ run: 2, settledRun: 2 });
+  });
+
   test("keeps the runs of a request that has not ended", () => {
     const { answers, beginRun, setDelivery } = createTestAnswers();
     for (const requestId of ["ended", "open"]) beginRun({ requestId, now: 1 });

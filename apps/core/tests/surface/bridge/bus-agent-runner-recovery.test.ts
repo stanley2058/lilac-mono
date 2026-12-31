@@ -47,6 +47,8 @@ import {
   type AgentRunCheckpointV1,
   type AgentRunRecoveryHead,
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
+import { AnswerStoreFailed } from "@stanley2058/lilac-request-delivery/answer-store";
+import { createTestAnswers } from "../../../../../packages/request-delivery/tests/helpers/answer-store";
 import {
   RequestDeliveryCoordinator,
   SqliteRequestDeliveryStore,
@@ -3549,6 +3551,28 @@ describe("restart after a finished answer", () => {
     });
     expect((await resumeFrom(undefined)).outputRuns).toEqual([]);
     store.close();
+  });
+
+  it("numbers a recovered run that the answer store could not take", async () => {
+    const { answers, beginRun } = createTestAnswers();
+    const requestId = "github:restarted:unstored";
+    beginRun({ requestId });
+    const resumed = await resume({
+      requestId,
+      checkpoint: {
+        version: 1,
+        messages: [question],
+        publishedText: "",
+        retainedRequestDeliveries: [],
+      },
+      answers: {
+        beginRun: () =>
+          Result.err(new AnswerStoreFailed({ code: "SQLITE_FULL", message: "The disk is full" })),
+        numberUnstoredRun: (input) => answers.numberUnstoredRun(input),
+      },
+    });
+
+    expect(resumed.outputRuns).toEqual([2]);
   });
 
   it("leaves the output as it is when the checkpoint does not tell what was published", async () => {

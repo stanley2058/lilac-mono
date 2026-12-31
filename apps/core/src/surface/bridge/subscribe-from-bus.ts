@@ -1121,7 +1121,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const isLaterRunKnown = (run: number | undefined): boolean => {
       if (run === undefined) return false;
       const current = answerValueOr(params.answers?.get(requestId), null, logger, requestId);
-      return run < Math.max(current?.run ?? 0, relayedByRequestId.get(requestId)?.run ?? 0);
+      const relayedRun = relayedByRequestId.get(requestId)?.run ?? 0;
+      return run < Math.max(current?.run ?? 0, relayedRun, input.run ?? 0);
     };
     let streamShouldFinish = false;
     const createdOutputRefs: MsgRef[] = [];
