@@ -96,6 +96,7 @@ function terminalOutcomesMatch(
 
 function resolveRetainedDeliveriesForRecovery(input: {
   readonly head: AgentRunRecoveryHead;
+  readonly hasEnded: boolean;
   readonly ownerRequestId: string;
   readonly ownerSessionId: string;
   readonly ownerRaw: AgentRunnerRaw | undefined;
@@ -159,7 +160,7 @@ function resolveRetainedDeliveriesForRecovery(input: {
     if (retainedOwner.kind === "invalid") return null;
 
     if (retainedOwner.kind === "terminal") {
-      if (input.head.state !== "terminal") return null;
+      if (!input.hasEnded) return null;
       const terminalIdentityMatches =
         retainedOwner.requestDeliveryId === reference.requestDeliveryId &&
         retainedOwner.requestId === input.ownerRequestId;
@@ -243,7 +244,8 @@ export function joinAgentRunRecoveryHeads(input: {
     >({
       ok: (record) => {
         if (record.state === "terminal") {
-          if (head.state !== "terminal") {
+          // What the request had taken may still have to end, also when the journal does not know of its end.
+          if (head.state !== "terminal" && !head.checkpoint?.retainedRequestDeliveries.length) {
             return { kind: "discard", reason: "owner-terminal" };
           }
           return {
@@ -308,9 +310,10 @@ export function joinAgentRunRecoveryHeads(input: {
     if (ownership.kind === "terminal") {
       const terminalIdentityMatches = head.handle.requestId === ownership.requestId;
       const terminalStateMatches =
-        head.terminalOutcome !== undefined &&
-        terminalOutcomesMatch(head.terminalOutcome, ownership.outcome) &&
-        head.finalReplayDeadline === ownership.finalReplayDeadline;
+        head.state !== "terminal" ||
+        (head.terminalOutcome !== undefined &&
+          terminalOutcomesMatch(head.terminalOutcome, ownership.outcome) &&
+          head.finalReplayDeadline === ownership.finalReplayDeadline);
       if (!terminalIdentityMatches || !terminalStateMatches) {
         settleAgentRunRecoveryHeadCleanup({
           head,
@@ -338,8 +341,11 @@ export function joinAgentRunRecoveryHeads(input: {
       });
       continue;
     }
+    const hasEnded = head.state === "terminal" || ownership.kind === "terminal";
+    const { finalReplayDeadline } = ownership.kind === "terminal" ? ownership : head;
     const retainedReferences = resolveRetainedDeliveriesForRecovery({
       head,
+      hasEnded,
       ownerRequestId: ownership.requestId,
       ownerSessionId: ownership.kind === "terminal" ? head.handle.sessionId : ownership.sessionId,
       ownerRaw: ownership.kind === "terminal" ? undefined : ownership.raw,
@@ -359,7 +365,7 @@ export function joinAgentRunRecoveryHeads(input: {
       });
       continue;
     }
-    if (head.state === "active") {
+    if (!hasEnded) {
       const authorizedWorkflow =
         ownership.kind === "accepted" && ownership.workflowHint
           ? (input.workflowAuthority?.authorizeWorkflowRequest({
@@ -383,11 +389,9 @@ export function joinAgentRunRecoveryHeads(input: {
     for (const reference of retainedReferences) {
       retainedOwners.set(reference.requestDeliveryId, {
         ownerRunId: head.handle.runId,
-        ownerState: head.state,
+        ownerState: hasEnded ? "terminal" : head.state,
         outcome: reference.outcome,
-        ...(head.finalReplayDeadline === undefined
-          ? {}
-          : { finalReplayDeadline: head.finalReplayDeadline }),
+        ...(finalReplayDeadline === undefined ? {} : { finalReplayDeadline }),
       });
     }
   }
@@ -406,13 +410,13 @@ export function removeFullyReconciledAgentRunTerminalHeads(input: {
 }): readonly string[] {
   const removedRunIds: string[] = [];
   for (const [runId, head] of input.heads) {
-    if (head.state !== "terminal" || !head.terminalOutcome) continue;
-    const terminalOutcome = head.terminalOutcome;
+    const { terminalOutcome } = head;
     const ownerIsTerminal = input.requestDeliveryStore.load(runId).match({
       ok: (record) =>
         record.state === "terminal" &&
-        terminalOutcomesMatch(record.outcome, terminalOutcome) &&
-        record.finalReplayDeadline === head.finalReplayDeadline,
+        (terminalOutcome === undefined ||
+          (terminalOutcomesMatch(record.outcome, terminalOutcome) &&
+            record.finalReplayDeadline === head.finalReplayDeadline)),
       err: () => false,
     });
     if (!ownerIsTerminal) continue;

@@ -1071,6 +1071,50 @@ describe("agent run hard-crash recovery", () => {
     },
   );
 
+  it("a start ends what a request had taken when the journal does not know of its end", async () => {
+    const first = await fixture();
+    const owner = acceptWork(first.store, { label: "unmarked-owner" }, 1);
+    const steer = acceptWork(
+      first.store,
+      {
+        label: "unmarked-steer",
+        requestId: owner.requestId,
+        sessionId: owner.work.sessionId,
+        queue: "steer",
+        raw: { requiresActive: true },
+      },
+      2,
+    );
+    checkpoint(
+      first.journal,
+      owner,
+      [{ role: "user", content: "unmarked-owner with unmarked-steer" }],
+      [{ requestDeliveryId: steer.requestDeliveryId, outcome: { kind: "completed" } }],
+    );
+    // A stop follows the first write of the end, for example of a run that was cancelled in the queue.
+    first.store
+      .terminalize({
+        requestDeliveryId: owner.requestDeliveryId,
+        outcome: { kind: "cancelled", code: "cancelled-while-queued" },
+        terminalAt: 3,
+        transportCommitRequired: false,
+      })
+      .unwrap();
+    first.journal.close();
+    first.store.close();
+
+    const run = await reconstruct({ dbPath: first.dbPath, blobStore: first.blobStore });
+    await run.runner.waitForIdle();
+    expect(run.prompts.size).toBe(0);
+    expect(run.store.load(steer.requestDeliveryId).unwrap()).toMatchObject({
+      state: "terminal",
+      outcome: { kind: "completed" },
+    });
+    expect(run.journal.loadRecoveryHeads().unwrap().heads).toEqual([]);
+    await closeRecovered(run);
+    await resultValue(first.blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+  });
+
   it.each(["completed", "failed"] as const)(
     "persists the inherited compaction summary when a recovered native run ends %s",
     async (outcome) => {

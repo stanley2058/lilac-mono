@@ -151,15 +151,19 @@ export function loadUnheldRunRecovery(
 > {
   const { journal } = input;
   if (!journal) return Result.ok({ journal, join: emptyAgentRunRecoveryJoin() });
+  const hasEndedInStore = (requestDeliveryId: string): boolean =>
+    input.requestDeliveryStore
+      .load(requestDeliveryId)
+      .match({ ok: (record) => record.state === "terminal", err: () => false });
   return Result.gen(function* () {
     const { heads } = yield* journal.loadRecoveryHeads();
     const concerned = heads.filter(
       ({ handle, checkpoint, state }) =>
         unheld.has(handle.runId) ||
-        (state === "terminal" &&
-          checkpoint?.retainedRequestDeliveries.some(({ requestDeliveryId }) =>
-            unheld.has(requestDeliveryId),
-          )),
+        (checkpoint?.retainedRequestDeliveries.some(({ requestDeliveryId }) =>
+          unheld.has(requestDeliveryId),
+        ) &&
+          (state === "terminal" || hasEndedInStore(handle.runId))),
     );
     const requestDeliveryStore = yield* loadRecoveryOwners(concerned, input.requestDeliveryStore);
     return Result.ok({
