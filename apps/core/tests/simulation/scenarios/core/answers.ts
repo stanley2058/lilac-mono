@@ -88,6 +88,7 @@ function missingOf(state: CoreState, request: Request): string | undefined {
         .some(
           ({ requestId: taker }) =>
             isUnread(state, taker) ||
+            state.damaged.has(taker) ||
             requests.some((other) => other.requestId === taker && state.mayFail(other)) ||
             state.cancelled.has(taker) ||
             endsOf(taker).some((end) => end === "cancelled" || end === "failed"),
