@@ -183,7 +183,7 @@ export class Generation {
    */
   cutOff(service: string, ms: number, patienceMs: number): void {
     const { now } = this.simulation;
-    this.simulation.disturb(ms);
+    this.simulation.disturb(ms, service);
     this.#outages.set(service, {
       until: now + ms,
       givesUpAt: ms > patienceMs ? now + patienceMs : Number.POSITIVE_INFINITY,
@@ -396,7 +396,7 @@ export class Generation {
     const { describe = JSON.stringify, resend = false } = options;
     const id = simulation.uniqueId(`${this.id}>${link}.${operation}`);
     const fate = simulation.choose(`net:${id}`, fatesOf(resend));
-    if (fate !== "ok") simulation.disturb(0);
+    if (fate !== "ok") simulation.disturb(0, link);
     const waiting = Promise.withResolvers<T>();
     let open = true;
     /** Counts the connections that the command has used. What an earlier one carries is gone. */
@@ -540,7 +540,7 @@ export class Generation {
     id: string,
     delay: number,
   ): { at: number; priority: number; channel: string } {
-    if (delay > 0) this.simulation.disturb(delay);
+    if (delay > 0) this.simulation.disturb(delay, name.slice(0, -1));
     const previous = this.channels.get(name);
     const open = Math.max(
       this.#stalledUntil[name.endsWith(">") ? ">" : "<"],

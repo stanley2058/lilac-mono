@@ -62,6 +62,8 @@ export class Simulation {
   now = 0;
   /** When the last fault that was injected has passed. */
   disturbedUntil = Number.NEGATIVE_INFINITY;
+  /** The same by connection. A fault that is not limited to one has an empty name. */
+  readonly #disturbed = new Map<string, number>();
   readonly trace: string[] = [];
   readonly points: DecisionPoint[] = [];
   readonly taken: Record<string, DecisionValue> = {};
@@ -177,9 +179,17 @@ export class Simulation {
     return value;
   }
 
-  /** A fault begins now and lasts for `ms`. */
-  disturb(ms: number): void {
-    this.disturbedUntil = Math.max(this.disturbedUntil, this.now + ms);
+  /** A fault begins now and lasts for `ms`. Name the connection when it holds up nothing else. */
+  disturb(ms: number, connection = ""): void {
+    const until = this.now + ms;
+    this.disturbedUntil = Math.max(this.disturbedUntil, until);
+    this.#disturbed.set(connection, Math.max(this.#disturbed.get(connection) ?? until, until));
+  }
+
+  /** Until when a fault can have held up what goes over this connection. */
+  disturbedUntilOn(connection: string): number {
+    const ends = ["", connection].map((name) => this.#disturbed.get(name));
+    return Math.max(...ends.map((until) => until ?? Number.NEGATIVE_INFINITY));
   }
 
   uniqueId(base: string): string {

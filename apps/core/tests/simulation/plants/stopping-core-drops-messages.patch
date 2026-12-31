@@ -1,0 +1,27 @@
+scenario: core
+cases: 200
+Core takes no new message from the first moment of an orderly stop, although Redis is there. The log says so, but no fault
+excuses it. `work-settles-in-one-life` or `undisturbed-core-reports-nothing` must notice.
+
+diff --git a/apps/core/src/runtime/request-pipeline-stop.ts b/apps/core/src/runtime/request-pipeline-stop.ts
+index 1fdcd1d20..8568bcb2e 100644
+--- a/apps/core/src/runtime/request-pipeline-stop.ts
++++ b/apps/core/src/runtime/request-pipeline-stop.ts
+@@ -113,5 +113,5 @@ function schedulePublicationRetriesEnd(input: StopInput): { readonly endNow: ()
+   const hasWork = input.pass === "full" && input.wasFullyStarted;
+   const producersLeaveMs = Math.max(0, deadlineOf(input, "producers") - Date.now());
+-  const delayMs = hasWork ? producersLeaveMs * PUBLICATION_RETRY_SHARE : 0;
++  const delayMs = 0;
+   const timer = setTimeout(input.endPublicationRetries, delayMs);
+   return {
+diff --git a/packages/event-bus/repeat-publications.ts b/packages/event-bus/repeat-publications.ts
+index 700c0c0a4..352c94d37 100644
+--- a/packages/event-bus/repeat-publications.ts
++++ b/packages/event-bus/repeat-publications.ts
+@@ -47,4 +47,6 @@ export function repeatPublications(bus: LilacBus, signal: AbortSignal): LilacBus
+         });
+       if (topic === null) return publish();
++      if (signal.aborted && type === lilacEventTypes.EvtAdapterMessageCreated)
++        throw new Error("Core takes no more messages");
+       if (topic !== ALWAYS_IN_LINE && !lines.has(topic)) {
+         const published = await publish();

@@ -24,10 +24,16 @@ export type Arrival = {
   givenUpBy?: Generation;
 };
 
+/** What the adapter logs of an event that the bus did not take. */
+const UNPUBLISHED = "Discord event was dropped";
+
+/** The connection over which Core publishes. */
+const PUBLISHER = "redis";
+
 /** What Core logs when it stops and nothing keeps a message for the next life. */
 const LOGS_OF_LOSS: ReadonlySet<string> = new Set([
   "disconnecting before every Discord event was published",
-  "Discord event was dropped",
+  UNPUBLISHED,
   "Discord callback failed",
   "router stopped without a request for waiting messages",
 ]);
@@ -48,7 +54,7 @@ export function receptionOf({ chat, core }: CoreState): Reception {
 
 /** Follows each message through Redis to the router, so that a lost one is excused only by what has lost it. */
 export function receptionChecks(state: CoreState): Check {
-  const { redis, chat, arrivals, logs } = state;
+  const { simulation, redis, chat, arrivals, logs } = state;
   const names = new Map<string, string>();
   const handlers = new Map<string, Generation>();
   const log = new TopicLog(redis, TOPIC, ROUTER);
@@ -56,11 +62,13 @@ export function receptionChecks(state: CoreState): Check {
 
   const noteGivenUp = ({ generation, message, context }: LogEntry): void => {
     if (!LOGS_OF_LOSS.has(message) || !state.stopping.has(generation)) return;
+    const troubledUntil =
+      message === UNPUBLISHED ? simulation.disturbedUntilOn(PUBLISHER) : state.troubledUntil;
     const ids = Array.isArray(context.messageIds) ? context.messageIds : [context.messageId];
     for (const name of ids.map((id) => chat.named(String(id)))) {
       const written = [...state.messages.values()].find(({ id }) => id === name);
       // Without a fault, a stop has the time that it needs.
-      if (!written || state.troubledUntil < written.writtenAt) continue;
+      if (!written || troubledUntil < written.writtenAt) continue;
       arrivals.set(name, { ...arrivals.get(name), givenUpBy: generation });
     }
   };
