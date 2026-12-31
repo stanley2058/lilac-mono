@@ -33,10 +33,15 @@ export function opensTurn(entry: PendingInput): boolean {
   return entry.restored?.opensTurn ?? !!entry.optimisticSlotIds;
 }
 
+/** What a try that did not reach Core leaves of the entry. An earlier one can have reached it. */
+export function notSent(entry: PendingInput, error: string): Partial<PendingInput> {
+  return { state: entry.state === "uncertain" ? "uncertain" : "rejected", error };
+}
+
 /** An unconfirmed send repeats its payload, which has the IDs of its files. */
 export function canRetryInput(entry: PendingInput): boolean {
-  if (entry.state === "uncertain") return true;
-  return entry.state === "rejected" && !entry.filesLost;
+  if (entry.state === "uncertain" && entry.input) return true;
+  return (entry.state === "uncertain" || entry.state === "rejected") && !entry.filesLost;
 }
 
 /** Whether the message stays on screen until its turn reaches the timeline. */
@@ -68,10 +73,7 @@ export async function deliverPendingInput(
   editable: boolean,
 ): Promise<CommandOutcome | undefined> {
   if (!editable) {
-    void update({
-      state: entry.state === "uncertain" ? "uncertain" : "rejected",
-      error: "You no longer have permission to send to this conversation.",
-    });
+    void update(notSent(entry, "You no longer have permission to send to this conversation."));
     return;
   }
   if (entry.state !== "preparing" || entry.error !== undefined)

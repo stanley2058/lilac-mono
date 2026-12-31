@@ -94,7 +94,13 @@ import {
   referencedAttachment,
 } from "../attachment-reference";
 import { inputDeliveryOptions } from "../input-mode";
-import { canRetryInput, deliverPendingInput, opensTurn, type PendingInput } from "../pending-input";
+import {
+  canRetryInput,
+  deliverPendingInput,
+  notSent,
+  opensTurn,
+  type PendingInput,
+} from "../pending-input";
 import { pendingTurnSlot } from "../pending-message";
 import { Button } from "./ui/button";
 import { ConversationStatus } from "./ConversationStatus";
@@ -589,25 +595,22 @@ export const Chat = memo(function Chat(props: ChatProps) {
       loadComposerEditor(),
     ]);
     if (currentId.current === threadId && !canEdit.current) {
-      void setPending(entry.commandId, {
-        state: "rejected",
-        error: "You no longer have permission to send to this conversation.",
-      });
+      void setPending(
+        entry.commandId,
+        notSent(entry, "You no longer have permission to send to this conversation."),
+      );
       return;
     }
     if (ids.some((id) => !id)) {
-      void setPending(entry.commandId, {
-        state: "rejected",
-        error: "A file could not be prepared. Retry this message to retry its upload.",
-      });
+      void setPending(
+        entry.commandId,
+        notSent(entry, "A file could not be prepared. Retry this message to retry its upload."),
+      );
       return;
     }
     const checkpoint = store.checkpoint;
     if (!checkpoint) {
-      void setPending(entry.commandId, {
-        state: "rejected",
-        error: "Connect to this thread before sending",
-      });
+      void setPending(entry.commandId, notSent(entry, "Connect to this thread before sending"));
       return;
     }
     if (
@@ -617,10 +620,10 @@ export const Chat = memo(function Chat(props: ChatProps) {
           !canUseStagedUpload(attachmentStaging(item), threadId, checkpoint.historyGeneration),
       )
     ) {
-      void setPending(entry.commandId, {
-        state: "rejected",
-        error: "Reattach or remove the missing files before sending.",
-      });
+      void setPending(
+        entry.commandId,
+        notSent(entry, "Reattach or remove the missing files before sending."),
+      );
       return;
     }
     const questionReply = entry.submission.questionReply;

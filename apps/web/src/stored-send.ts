@@ -100,9 +100,14 @@ export function storedSend(
   };
 }
 
-function unsentError(send: StoredSend): string {
-  if (send.filesLost) return LOST_FILES_ERROR;
-  return send.error ?? UNSENT_ERROR;
+/** Without a refusal, nothing here shows whether Core has the send. The browser can miss what went out. */
+function restoredState(send: StoredSend): Pick<PendingInput, "state" | "error"> {
+  const isRefused = !send.input && (!!send.error || !!send.creation);
+  const reason = send.error ?? (isRefused ? UNSENT_ERROR : UNCERTAIN_SEND_ERROR);
+  return {
+    state: isRefused ? "rejected" : "uncertain",
+    error: send.filesLost && !send.input ? LOST_FILES_ERROR : reason,
+  };
 }
 
 export function restoredInput(send: StoredSend): PendingInput {
@@ -125,9 +130,8 @@ export function restoredInput(send: StoredSend): PendingInput {
     restored: { opensTurn: send.opensTurn },
     filesLost: send.filesLost,
     questionClosed: send.questionClosed,
-    ...(send.input
-      ? { input: send.input, state: "uncertain", error: UNCERTAIN_SEND_ERROR }
-      : { state: "rejected", error: unsentError(send) }),
+    input: send.input,
+    ...restoredState(send),
   };
 }
 

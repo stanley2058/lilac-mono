@@ -252,7 +252,7 @@ export class NativePage {
   async #prepare(threadId: string, entry: PendingEntry): Promise<NativeInput | undefined> {
     const { client, native, isBusy } = this.input;
     const refuse = (error: string): undefined =>
-      void this.#patch(threadId, entry.commandId, { state: "rejected", error });
+      void this.#patch(threadId, entry.commandId, native.pendingInput.notSent(entry, error));
     const { attachments } = entry.submission;
     const ids = await this.files.resolve(threadId, attachments);
     if ("error" in ids) return refuse(ids.error);

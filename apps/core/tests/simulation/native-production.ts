@@ -243,6 +243,7 @@ export type NativeProduction = {
   readonly pendingInput: {
     readonly UNSENT_ERROR: string;
     canRetryInput(entry: PendingEntry): boolean;
+    notSent(entry: PendingEntry, error: string): Partial<PendingEntry>;
     deliverPendingInput(
       entry: PendingEntry,
       prepare: () => Promise<NativeInput | undefined>,

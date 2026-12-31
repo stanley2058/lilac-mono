@@ -7,6 +7,7 @@ import {
   canRetryInput,
   deliverPendingInput,
   LOST_FILES_ERROR,
+  UNCERTAIN_SEND_ERROR,
   patchPendingInputs,
   type PendingInput,
 } from "../src/pending-input";
@@ -161,20 +162,29 @@ describe("a page that ends during a send", () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 
-  test("before the payload was ready, the send was not made", async () => {
+  test("before the payload was stored, may have made the send, and a retry prepares it again", async () => {
     const first = tabs.open();
     void page(first.cache).add(entry());
     first.close();
     const [restored] = await restore(tabs.open().cache);
     expect(restored?.threadId).toBe("thread");
-    expect(restoredInput(restored!.send)).toMatchObject({
+    const waiting = restoredInput(restored!.send);
+    expect(waiting).toMatchObject({
       commandId: "command",
       text: "Hello",
-      state: "rejected",
-      error: "This message was not sent.",
+      state: "uncertain",
+      error: UNCERTAIN_SEND_ERROR,
       submission: { skillIds: ["skill"], mode: "steer", modelId: "openai/gpt-5.1" },
       restored: { opensTurn: true },
     });
+    expect(waiting.input).toBeUndefined();
+    expect(canRetryInput(waiting)).toBe(true);
+    const sent: NativeInput[] = [];
+    await page(tabs.open().cache).deliver(waiting, async (input) => {
+      sent.push(input);
+      return { kind: "uncertain", commandId: "command" };
+    });
+    expect(sent).toEqual([payload]);
   });
 
   test("without a receipt, a retry repeats the exact payload and then clears the entry", async () => {
@@ -334,7 +344,7 @@ describe("files", () => {
 
   test("a send that lost its file cannot go out without it", () => {
     const restored = restoredInput(storedSend(withFile("uploading"), []));
-    expect(restored).toMatchObject({ state: "rejected", error: LOST_FILES_ERROR });
+    expect(restored).toMatchObject({ state: "uncertain", error: LOST_FILES_ERROR });
     expect(canRetryInput(restored)).toBe(false);
   });
 
@@ -360,7 +370,7 @@ test("a conversation that was not created keeps its command and then moves to it
     title: "Hello",
     autoTitle: true,
     modelId: "openai/gpt-5.1",
-    entry: { commandId: "command", text: "Hello" },
+    entry: { commandId: "command", text: "Hello", state: "rejected" },
   });
   await second.cache.updateSend(scope, "created", storedSend(entry(), []), "draft:one");
   second.close();
