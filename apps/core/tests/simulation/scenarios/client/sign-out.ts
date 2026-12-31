@@ -361,8 +361,7 @@ export class SignOuts {
   stuck(session: ClientSession): void {
     const { simulation } = this.scene;
     const { running } = this.#browsers.get(browserOf(session.name))!;
-    if (running > 0 || KNOWN_FAULTS.has("closed-page-leaves-a-sign-out-open"))
-      return session.generation.note("loads the page again");
+    if (running > 0) return session.generation.note("loads the page again");
     simulation.violation({
       invariant: "a-sign-out-ends",
       operation: "sign-out",

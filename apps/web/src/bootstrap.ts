@@ -76,6 +76,10 @@ function requestError(error: unknown): WebState {
   };
 }
 
+/** For how long another page can stay silent about the sign-out that it began. It may be gone. */
+const SIGN_OUT_LIMIT_MS = 30_000;
+const SIGN_OUT_UNFINISHED = "Could not finish signing out. Retry before leaving this device.";
+
 const sessionNoticeSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ending"), id: z.string().min(1).max(128) }),
   z.strictObject({
@@ -103,6 +107,7 @@ export class WebSessionController {
   private epoch = 0;
   private disposed = false;
   private readonly pendingSignouts = new Set<string>();
+  private readonly signoutLimits = new Map<string, ReturnType<typeof setTimeout>>();
   private logoutFailed = false;
   private logoutTask: Promise<void> | undefined;
   private active: NativeClient | undefined;
@@ -137,13 +142,36 @@ export class WebSessionController {
   private readonly receiveSessionEvent = (event: MessageEvent<unknown>): void => {
     const notice = decodeSessionNotice(event.data);
     if (!notice) return;
-    if (notice.kind === "ending") this.pendingSignouts.add(notice.id);
+    if (notice.kind === "ending") {
+      this.settleSignout(notice.id);
+      this.pendingSignouts.add(notice.id);
+      this.signoutLimits.set(
+        notice.id,
+        setTimeout(() => this.giveUpSignout(notice.id), SIGN_OUT_LIMIT_MS),
+      );
+    }
     if (notice.kind === "ended") {
-      if (notice.id) this.pendingSignouts.delete(notice.id);
+      if (notice.id) this.settleSignout(notice.id);
       this.logoutFailed = notice.failed ?? false;
     }
     void this.clearSession(false);
   };
+  private settleSignout(id: string): void {
+    this.pendingSignouts.delete(id);
+    clearTimeout(this.signoutLimits.get(id));
+    this.signoutLimits.delete(id);
+  }
+  /** The user can then sign out here. The notice has removed everything, and a new page may have begun since. */
+  private giveUpSignout(id: string): void {
+    this.settleSignout(id);
+    this.logoutFailed = true;
+    this.set({
+      kind: "login",
+      signingOut: this.pendingSignouts.size > 0,
+      logoutFailed: true,
+      message: SIGN_OUT_UNFINISHED,
+    });
+  }
   getSnapshot = (): WebState => this.state;
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -360,9 +388,7 @@ export class WebSessionController {
       kind: "login",
       signingOut: this.pendingSignouts.size > 0,
       logoutFailed: this.logoutFailed,
-      ...(this.logoutFailed
-        ? { message: "Could not finish signing out. Retry before leaving this device." }
-        : {}),
+      ...(this.logoutFailed ? { message: SIGN_OUT_UNFINISHED } : {}),
     });
     if (broadcast) this.broadcast({ kind: "ended" });
     const saves = [...this.saves];
@@ -397,6 +423,7 @@ export class WebSessionController {
     const active = this.active;
     this.active = undefined;
     this.channel?.removeEventListener("message", this.receiveSessionEvent);
+    for (const id of [...this.signoutLimits.keys()]) this.settleSignout(id);
     await active?.dispose();
     await this.cleanup;
     await Promise.all(this.saves);

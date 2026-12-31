@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { ORPCError } from "@orpc/client";
 import { Result } from "better-result";
 import { createNativeHttpRPC, type CacheScope } from "@stanley2058/lilac-client";
@@ -261,6 +261,55 @@ describe("WebSessionController", () => {
     await b.controller.dispose();
     expect(b.controller.getSnapshot().kind).toBe("login");
     expect(await b.cache.readLatestBootstrap()).toBeUndefined();
+  });
+
+  test("a sign-out whose page is gone can be repeated here", async () => {
+    const name = `lilac-test-${crypto.randomUUID()}`;
+    const other = new BroadcastChannel(name);
+    cleanup.push(() => other.close());
+    const { controller } = setup({ channel: new BroadcastChannel(name) });
+    await controller.start();
+    const states = () => {
+      const changed = Promise.withResolvers<void>();
+      cleanup.push(controller.subscribe(() => changed.resolve()));
+      return changed.promise;
+    };
+    jest.useFakeTimers();
+    cleanup.push(() => void jest.useRealTimers());
+    const begun = states();
+    other.postMessage({ kind: "ending", id: "gone" });
+    await begun;
+    jest.advanceTimersByTime(29_000);
+    expect(controller.getSnapshot()).toMatchObject({ signingOut: true, logoutFailed: false });
+    jest.advanceTimersByTime(1_000);
+    expect(controller.getSnapshot()).toMatchObject({
+      kind: "login",
+      signingOut: false,
+      logoutFailed: true,
+      message: expect.stringContaining("Could not finish signing out"),
+    });
+    await controller.logout();
+    expect(controller.getSnapshot()).toMatchObject({ signingOut: false, logoutFailed: false });
+  });
+
+  test("a sign-out that ends in time is not given up later", async () => {
+    const name = `lilac-test-${crypto.randomUUID()}`;
+    const other = new BroadcastChannel(name);
+    cleanup.push(() => other.close());
+    const { controller } = setup({ channel: new BroadcastChannel(name) });
+    await controller.start();
+    jest.useFakeTimers();
+    cleanup.push(() => void jest.useRealTimers());
+    const ended = Promise.withResolvers<void>();
+    let changes = 0;
+    controller.subscribe(() => {
+      if (++changes === 2) ended.resolve();
+    });
+    other.postMessage({ kind: "ending", id: "slow" });
+    other.postMessage({ kind: "ended", id: "slow" });
+    await ended.promise;
+    jest.advanceTimersByTime(60_000);
+    expect(controller.getSnapshot()).toMatchObject({ signingOut: false, logoutFailed: false });
   });
 
   test("synchronous socket failure starts the HTTP fallback", async () => {
