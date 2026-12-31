@@ -14,6 +14,7 @@ import { Result } from "better-result";
 import { SnowflakeUtil } from "discord.js";
 import { SurfaceAdapterStub } from "../../surface-contracts/tests/helpers/surface-adapter-stub";
 import { TemporaryTranscriptStore } from "../../transcript/tests/helpers/migrated-transcript-db";
+import { requestFinder } from "../src/discord-request-router/publish";
 import { composeRecentChannelMessages, composeRequestMessages } from "../src/request-composition";
 
 const CHANNEL = "channel";
@@ -153,6 +154,8 @@ describe("each message is in a prompt once", () => {
       requests?: Record<number, number>;
       /** The requests that messages came too late for, by the minute of the messages. */
       missed?: Record<number, number>;
+      /** The minutes of the messages that no run has taken in. */
+      unread?: readonly number[];
     } = {},
   ): Promise<string[]> {
     const prompt = (await composeAll(messages, options)).messages;
@@ -170,6 +173,17 @@ describe("each message is in a prompt once", () => {
     options: NonNullable<Parameters<typeof compose>[1]> = {},
   ) {
     const newest = messages.at(-1)!;
+    const findMessage: Parameters<typeof requestFinder>[0]["findMessage"] = ({ messageId }) => {
+      const requestId = requestOf(options.requests, messageId);
+      if (requestId === null) return Result.ok(null);
+      return Result.ok({
+        kind: "request",
+        requestDeliveryId: `delivery of ${messageId}`,
+        requestId,
+        hasEnded: false,
+        isUnread: options.unread?.some((minute) => idAt(minute) === messageId) ?? false,
+      });
+    };
     const shared = {
       platform: "discord",
       botUserId: "bot",
@@ -177,7 +191,7 @@ describe("each message is in a prompt once", () => {
       transcriptStore: transcripts,
       currentMessageIds: [newest.ref.messageId],
       ...(options.ended === undefined ? {} : { endedRequestId: requestAt(options.ended) }),
-      findRequestId: (messageId: string) => requestOf(options.requests, messageId),
+      findRequestId: requestFinder({ findMessage }, CHANNEL).findRequestId,
       findMissedRequestId: (messageId: string) => requestOf(options.missed, messageId),
     } as const;
     const adapter = new ChannelAdapter(messages);
@@ -411,6 +425,15 @@ describe("each message is in a prompt once", () => {
     it("has that message while its request still waits", async () => {
       expect(
         await compose([...chat, said(7, "ask-newest")], { requests: { 2: 2, 3: 3, 4: 2 } }),
+      ).toEqual([...summarized, "ask-third", "ask-newest"]);
+    });
+
+    it("has that message when it waited for the run, which never took it in", async () => {
+      expect(
+        await compose([...chat, said(7, "ask-newest")], {
+          requests: { 2: 2, 3: 2, 4: 2 },
+          unread: [3],
+        }),
       ).toEqual([...summarized, "ask-third", "ask-newest"]);
     });
 

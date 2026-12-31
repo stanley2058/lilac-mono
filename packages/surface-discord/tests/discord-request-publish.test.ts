@@ -56,6 +56,7 @@ describe("requestFinder", () => {
             requestDeliveryId: "delivery",
             requestId: "asked-again",
             hasEnded: false,
+            isUnread: false,
             missedRequestId,
           }),
       },
@@ -63,6 +64,18 @@ describe("requestFinder", () => {
     );
     expect(finder.findRequestId("message")).toBe("asked-again");
     expect(finder.findMissedRequestId("message")).toBe("ended");
+  });
+
+  it("finds no request that has a message which no run took in", () => {
+    const waiting = {
+      kind: "request",
+      requestDeliveryId: "delivery",
+      requestId: "summarized",
+      hasEnded: false,
+      isUnread: true,
+    } as const;
+    const finder = requestFinder({ findMessage: () => Result.ok(waiting) }, "channel");
+    expect(finder.findRequestId("message")).toBeNull();
   });
 });
 

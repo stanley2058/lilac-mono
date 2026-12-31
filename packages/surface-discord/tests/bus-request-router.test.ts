@@ -4771,7 +4771,13 @@ function deliveryThatFailsAfterStoring(
       );
       if (!answer) return Result.ok(null);
       const { requestDeliveryId, requestId } = answer;
-      return Result.ok({ kind: "request", requestDeliveryId, requestId, hasEnded: false });
+      return Result.ok({
+        kind: "request",
+        requestDeliveryId,
+        requestId,
+        hasEnded: false,
+        isUnread: true,
+      });
     },
     prepareAndPublish: async (input) => {
       const outcome = await store.prepareAndPublish(input);
@@ -5029,7 +5035,8 @@ describe("a message whose event is handled twice", () => {
       messages,
       requestDelivery: withMessages({
         prepareAndPublish: async () => Result.ok(undefined),
-        findMessage: () => Result.ok({ kind: "request", ...waiting, hasEnded }),
+        findMessage: () =>
+          Result.ok({ kind: "request", ...waiting, hasEnded, isUnread: !hasEnded }),
       }),
     });
     const cancelled = () => router.cancelMessage({ channelId: "chan", messageId: "m2" }).unwrap();
@@ -5456,6 +5463,7 @@ describe("an input that its request never read", () => {
                   requestDeliveryId: messageId,
                   requestId: `discord:chan:${messageId === "m2" ? "m2" : "m1"}`,
                   hasEnded: messageId !== "m2",
+                  isUnread: messageId === "m2",
                 },
           ),
       },

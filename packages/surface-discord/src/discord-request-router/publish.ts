@@ -188,7 +188,9 @@ export function requestFinder(
       err: () => undefined,
     });
   return {
-    findRequestId: (messageId) => find(messageId, ({ requestId }) => requestId),
+    // The summary of a run lacks a message that waited for the run and never reached it.
+    findRequestId: (messageId) =>
+      find(messageId, ({ requestId, isUnread }) => (isUnread ? undefined : requestId)),
     findMissedRequestId: (messageId) =>
       find(messageId, ({ missedRequestId }) => {
         const parsed = missedRequestId === undefined ? null : parseRequestId(missedRequestId);

@@ -95,6 +95,8 @@ export type RequestDeliveryInputMessage =
       readonly requestDeliveryId: string;
       readonly requestId: string;
       readonly hasEnded: boolean;
+      /** Whether no run of the request has the message, because it still waits or ended before one took it. */
+      readonly isUnread: boolean;
       /** The message was for this request before, but came too late for it. */
       readonly missedRequestId?: string;
     }

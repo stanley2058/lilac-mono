@@ -1516,6 +1516,7 @@ describe("durable request delivery", () => {
       requestDeliveryId,
       requestId,
       hasEnded: false,
+      isUnread: true,
     });
     expect(store.findInputMessage("m3").unwrap()).toEqual({ kind: "withdrawn" });
     expect(store.findInputMessage("m4").unwrap()).toBeNull();
@@ -1532,6 +1533,38 @@ describe("durable request delivery", () => {
     (await delivery.maintain({ now: 4 + REQUEST_DELIVERY_RECEIPT_RETENTION_MS })).unwrap();
     expect(store.findInputMessage("m1").unwrap()).toBeNull();
     expect(store.findInputMessage("m3").unwrap()).toBeNull();
+    await close(store, blobs);
+  });
+
+  test.each([
+    ["was answered", { kind: "completed", code: "active-input-applied" }, false],
+    ["was in a run that failed", { kind: "failed" }, false],
+    ["joined a run that failed", { kind: "failed", code: "coalesced-into-active-run" }, false],
+    ["had a damaged record", { kind: "failed", code: "record-damaged" }, true],
+    ["was cancelled before its run", { kind: "cancelled", code: "cancelled-while-queued" }, true],
+    ["came too late for its run", { kind: "abandoned", code: "target-ended" }, true],
+  ] as const)("knows whether a run has a message that %s", async (_, outcome, isUnread) => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const requestDeliveryId = crypto.randomUUID();
+    store
+      .prepare({
+        requestDeliveryId,
+        requestId: "request",
+        envelope: envelope({ requestDeliveryId, requestId: "request" }),
+        inputHandles: [],
+        inputMessageKeys: ["m1"],
+        createdAt: 1,
+      })
+      .unwrap();
+    store.recordPublication({ requestDeliveryId, streamId: "1-0", recordedAt: 2 }).unwrap();
+    await coordinator({ store, blobStore: blobs }).terminalize({
+      requestDeliveryId,
+      outcome,
+      transportCommitRequired: false,
+    });
+
+    expect(store.findInputMessage("m1").unwrap()).toMatchObject({ hasEnded: true, isUnread });
     await close(store, blobs);
   });
 

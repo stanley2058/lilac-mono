@@ -23,7 +23,13 @@ export function withMessages(port: TestRequestDelivery): DiscordRequestDeliveryP
       const published = await port.prepareAndPublish(request);
       if (published.unwrapOr("already-handled") === "already-handled") return published;
       for (const key of inputMessageKeys)
-        known.set(key, { kind: "request", requestDeliveryId, requestId, hasEnded: false });
+        known.set(key, {
+          kind: "request",
+          requestDeliveryId,
+          requestId,
+          hasEnded: false,
+          isUnread: true,
+        });
       return published;
     },
   };

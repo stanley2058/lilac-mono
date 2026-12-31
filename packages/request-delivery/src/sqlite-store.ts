@@ -70,6 +70,8 @@ type RequestInputMessageRow = {
   request_delivery_id: string | null;
   request_id: string | null;
   state: string | null;
+  outcome_kind: string | null;
+  outcome_code: string | null;
 };
 
 export type RequestDeliveryCodecs<TEnvelope, TWork, TOutputMetadata> = {
@@ -291,6 +293,13 @@ function decodeRequestDeliveryTerminalOutcome(
 const terminalOutcomeCodec: RequestDeliveryValueCodec<RequestDeliveryTerminalOutcome> = {
   decode: decodeRequestDeliveryTerminalOutcome,
 };
+
+/** A run that fails or is cancelled gives its input no code, except to what joined it. */
+function isUnreadInput({ state, outcome_kind, outcome_code }: RequestInputMessageRow): boolean {
+  if (state !== "terminal") return state === "prepared";
+  if (outcome_kind === "completed" || outcome_code === null) return false;
+  return outcome_code !== "coalesced-into-active-run";
+}
 
 function requiredString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
@@ -545,6 +554,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
           requestDeliveryId: row.request_delivery_id,
           requestId: row.request_id,
           hasEnded: row.state === "terminal",
+          isUnread: isUnreadInput(row),
           ...(missedRequestId === null ? {} : { missedRequestId }),
         });
       },
@@ -570,7 +580,9 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
   #selectInputMessage(messageKey: string): RequestInputMessageRow | null {
     return this.#database
       .query<RequestInputMessageRow, [string]>(
-        `SELECT message.request_delivery_id, record.request_id, record.state
+        `SELECT message.request_delivery_id, record.request_id, record.state,
+           json_extract(record.terminal_outcome_json, '$.kind') AS outcome_kind,
+           json_extract(record.terminal_outcome_json, '$.code') AS outcome_code
          FROM request_delivery_input_messages AS message
          LEFT JOIN request_delivery_records AS record
            ON record.request_delivery_id = message.request_delivery_id
