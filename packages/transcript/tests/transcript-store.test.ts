@@ -1733,6 +1733,29 @@ describe("SqliteTranscriptStore", () => {
     expect(ids()).toEqual(["answer"]);
   });
 
+  it("keeps the time of a result that a repeated run stores again", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const saveAt = (at: number, text: string, extra: Parameters<typeof saveTranscript>[4] = {}) => {
+      setSystemTime(at);
+      saveTranscript(store, "request", "chan", assistantReply(text), {
+        finalText: "Cancelled.",
+        promptComposedTs: 500,
+        ...extra,
+      }).unwrap();
+      setSystemTime();
+      return store.getRequestTranscript({ requestId: "request" }).unwrap()?.updatedTs;
+    };
+
+    expect(saveAt(1_000, "answer")).toBe(1_000);
+    expect(saveAt(2_000, "answer")).toBe(1_000);
+    expect(saveAt(3_000, "longer answer")).toBe(3_000);
+    expect(saveAt(4_000, "longer answer", { finalText: "Done." })).toBe(4_000);
+    expect(saveAt(5_000, "longer answer", { finalText: "Done.", promptComposedTs: 4_500 })).toBe(
+      5_000,
+    );
+  });
+
   it("keeps when a prompt was put together, also in a file from before the column", async () => {
     await using temp = await temporaryTranscripts();
     const created = temp.openStore();

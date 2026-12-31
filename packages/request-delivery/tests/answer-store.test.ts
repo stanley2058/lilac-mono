@@ -159,6 +159,18 @@ describe("an answer on its way to a surface", () => {
     ]);
   });
 
+  test("keeps when it began while a later run goes on with it", () => {
+    const { answers, beginRun } = createTestAnswers();
+    const startedAt = () => answers.get("request").unwrap()?.startedAt;
+    beginRun({ delivery: "one", now: 1 });
+
+    beginRun({ delivery: "one", now: 5 });
+    expect(startedAt()).toBe(1);
+
+    beginRun({ delivery: "two", now: 7 });
+    expect(startedAt()).toBe(7);
+  });
+
   test("begins an answer without the messages of the one before", () => {
     const { answers, beginRun } = createTestAnswers();
     beginRun({ delivery: "one" });

@@ -526,6 +526,12 @@ describe("each message is in a prompt once", () => {
       expect(await compose(above)).toEqual([...summarized, "ask-newest"]);
     });
 
+    it("does not repeat that answer when a run that a crash repeated has stored it again", async () => {
+      saveBoth({ storedAt: 3, answeredAt: 3 }, 4);
+      save({ request: 1, storedAt: 4.5, messages: [answer("say-first")] });
+      expect(await compose(above)).toEqual([...summarized, "ask-newest"]);
+    });
+
     it("takes the answer as summarized when an older version stored no time", async () => {
       saveBoth({ storedAt: 3, answeredAt: 3 });
       expect(await compose(above)).toEqual([...summarized, "ask-newest"]);

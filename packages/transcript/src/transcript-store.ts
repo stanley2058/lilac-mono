@@ -1256,7 +1256,14 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         ON CONFLICT(request_id) DO UPDATE SET
           session_id=excluded.session_id,
           request_client=excluded.request_client,
-          updated_ts=excluded.updated_ts,
+          -- A run that a crash repeats can store its result again. That does not make the result newer than a prompt
+          -- that already has it.
+          updated_ts=CASE
+            WHEN transcript_digest IS excluded.transcript_digest
+              AND final_text IS excluded.final_text
+              AND prompt_composed_ts IS excluded.prompt_composed_ts
+            THEN updated_ts ELSE excluded.updated_ts
+          END,
           model_label=excluded.model_label,
           final_text=excluded.final_text,
           messages_json=excluded.messages_json,

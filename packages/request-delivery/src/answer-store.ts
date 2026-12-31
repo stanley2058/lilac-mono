@@ -56,7 +56,7 @@ export type StoredAnswer = AnswerRun & {
   readonly cancelled: boolean;
   /** Whether the delivery with the latest run has ended with an answer. */
   readonly completed: boolean;
-  /** When the latest run began. */
+  /** When the first run of the answer began. */
   readonly startedAt: number;
 };
 
@@ -137,7 +137,9 @@ export class SqliteAnswerStore {
          ) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (request_id) DO UPDATE SET
            request_delivery_id = excluded.request_delivery_id, run = excluded.run,
-           first_run = excluded.first_run, started_at = excluded.started_at, cancelled = 0`,
+           first_run = excluded.first_run,
+           started_at = iif(first_run = excluded.first_run, started_at, excluded.started_at),
+           cancelled = 0`,
         [
           input.requestId,
           input.platform,
