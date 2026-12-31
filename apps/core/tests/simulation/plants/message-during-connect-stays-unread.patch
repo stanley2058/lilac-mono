@@ -1,0 +1,18 @@
+scenario: core
+cases: 200
+The first session of a life does not ask for what was written while Core connected. Core says that it reads such a message,
+so `work-settles-in-one-life` must notice that it is in no request.
+
+diff --git a/packages/surface-discord/src/discord-adapter.ts b/packages/surface-discord/src/discord-adapter.ts
+--- a/packages/surface-discord/src/discord-adapter.ts
++++ b/packages/surface-discord/src/discord-adapter.ts
+@@ -4059,8 +4059,9 @@
+ 
+   /** A new session tells nothing of what happened before it, and neither does a guild that is back. */
+   private async receiveMissed(client: Client, heardUntil: number, guild?: Guild): Promise<void> {
+     const cfg = this.cfg;
+     if (!cfg) return;
++    if (heardUntil === this.connectStartedAt) return;
+     const since = Math.max(this.connectStartedAt, heardUntil - MISSED_MESSAGES.overlapMs);
+     if (!guild) await this.fetchDirectChannels(client, cfg);
+     const channels = this.channelsWithMessages(guild ?? client, cfg).filter(

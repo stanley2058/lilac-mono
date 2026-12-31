@@ -103,10 +103,8 @@ function isLostByRedis({ redis }: CoreState, entry: string): boolean {
 
 /** Whether no life of Core could read a message that no session told of. */
 function isOutOfReach({ chat, logs }: CoreState, message: Message): boolean {
-  const { id, core, channel, writtenAt } = message;
-  // A new life does not ask for what is older than itself.
-  if (!core?.alive || writtenAt < (chat.connectedAt.get(core) ?? Number.POSITIVE_INFINITY))
-    return true;
+  const { id, core, channel, writtenAt, sentAt } = message;
+  if (!core?.alive || sentAt < (chat.readsSince.get(core) ?? Number.NEGATIVE_INFINITY)) return true;
   if (chat.server.get(id)?.deleted) return true;
   return logs.some(
     (entry) =>

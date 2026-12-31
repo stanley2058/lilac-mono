@@ -848,6 +848,9 @@ export class DiscordAdapter
     this.connectStartedAt = Date.now();
     this.heardUntil = this.connectStartedAt;
     this.heardBeforeSession = this.connectStartedAt;
+    this.logger.info("connecting, older Discord messages stay unread", {
+      since: this.connectStartedAt,
+    });
     this.entityMapper = createDiscordEntityMapper({ cfg, store: this.store });
 
     this.logger.debug("discord store initialized", { dbPath });

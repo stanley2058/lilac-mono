@@ -117,6 +117,20 @@ test.each([
   ]);
 });
 
+test("a message that is older than the connection of Core stays unread, as its log says", async () => {
+  const history = await play(
+    /^core#1 logs connecting|^user writes message-1|^channel-1\/message-1 /u,
+    {
+      others: { users: "anytime" },
+      decisions: { "cpu:core#1@core starts (1)": 900, "gap:message-1": 3_000 },
+    },
+  );
+  expect(history).toEqual([
+    "core#1 logs connecting, older Discord messages stay unread",
+    "user writes message-1",
+  ]);
+});
+
 test("a signal before Core is ready ends its start in order", async () => {
   const history = await play(LIFE, {
     others: { stops: "anytime" },

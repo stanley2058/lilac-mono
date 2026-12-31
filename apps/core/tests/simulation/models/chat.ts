@@ -33,6 +33,7 @@ export const BOT = "lilac";
 export const USER = "user";
 const CANCEL_COMMAND = "Cancel Request";
 const TOKEN_ENV = "LILAC_SIMULATED_DISCORD_TOKEN";
+const LOG_OF_START = "connecting, older Discord messages stay unread";
 
 /**
  * How Core shows an answer. "default" is what an installation without settings has: the final message alone, and
@@ -67,8 +68,8 @@ export class SimulatedChat {
   readonly output: ChatOutput;
   /** The requests with an answer that Discord refused to take, in part or as a whole. */
   readonly harmed = new Set<string>();
-  /** When each life of Core began to connect. It reads nothing that is older. */
-  readonly connectedAt = new Map<Generation, number>();
+  /** Since when each life of Core reads messages, by the wall clock. It says so once, before it connects. */
+  readonly readsSince = new Map<Generation, number>();
   /** By the message, the request that Core wrote it for. */
   readonly #requests = new Map<string, string>();
   /** The messages that Core sent beside its answers. */
@@ -377,12 +378,12 @@ export function createChatAdapter(input: {
       generation.note(`logs ${chat.named(message)}`);
       input.keepLog?.({ generation, level, message, context });
     };
-  Reflect.set(adapter, "logger", { debug() {}, info() {}, warn: log("warn"), error: log("error") });
-  const connect = adapter.connect.bind(adapter);
-  adapter.connect = () => {
-    chat.connectedAt.set(generation, generation.simulation.now);
-    return connect();
+  const info = (message: string, { since }: { since?: number } = {}): void => {
+    if (message !== LOG_OF_START || chat.readsSince.has(generation)) return;
+    generation.note(`logs ${message}`);
+    chat.readsSince.set(generation, since!);
   };
+  Reflect.set(adapter, "logger", { debug() {}, info, warn: log("warn"), error: log("error") });
   // `disconnect` closes it in an orderly stop.
   generation.onEnd(() => (Reflect.get(adapter, "store") as { close(): void } | null)?.close());
   recordOutputs(adapter, chat);
