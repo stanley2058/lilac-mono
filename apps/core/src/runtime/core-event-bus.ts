@@ -243,14 +243,19 @@ async function captureCoreWorkspacePreparation(
 
 async function captureCoreRedisConnection(
   redis: Redis,
+  stopSignal: AbortSignal | undefined,
 ): Promise<ResultType<void, CoreEventBusSetupFailed>> {
+  const giveUp = () => redis.disconnect();
+  stopSignal?.addEventListener("abort", giveUp);
   const captured = await Result.tryPromise({
     try: async () => {
+      if (stopSignal?.aborted) giveUp();
       await redis.ping();
       return Result.ok(undefined);
     },
     catch: captureError,
   });
+  stopSignal?.removeEventListener("abort", giveUp);
 
   if (captured.isErr()) {
     const cause = captured.error.cause;
@@ -416,6 +421,8 @@ export async function setupCoreEventBusResources(params: {
   readonly reportFatalError: (error: Error) => void;
   readonly postCommitObserver?: CreateLilacBusOptions["postCommitObserver"];
   readonly settleDeadLetter?: CoreDeadLetterSettlement;
+  /** Ends the wait for a Redis that does not answer. */
+  readonly stopSignal?: AbortSignal;
   readonly dependencies?: {
     readonly captureRedisConstruction?: typeof captureCoreRedisConstruction;
     readonly loadDeadLetterKey?: (options: {
@@ -473,7 +480,7 @@ export async function setupCoreEventBusResources(params: {
         }
         const deadLetterKey = deadLetterKeyResultWithCleanup.value;
 
-        const redisConnected = await captureCoreRedisConnection(ownedRedis);
+        const redisConnected = await captureCoreRedisConnection(ownedRedis, params.stopSignal);
         const connectionResult = await setupWithCleanup(redisConnected, ownedRedis);
         if (connectionResult.isErr()) return Result.err(connectionResult.error);
 

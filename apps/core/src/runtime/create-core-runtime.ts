@@ -331,6 +331,8 @@ export type CoreRuntimeOptions = {
   logLevel?: LogLevel;
   onUnhealthy?: (snapshot: ToolServerHealthSnapshot) => void | Promise<void>;
   reportFatalError: (error: Error) => void;
+  /** Ends a creation that waits, so that it fails and closes what it has opened. */
+  stopSignal?: AbortSignal;
 };
 
 function rebuildDiscordConversationThreads(
@@ -865,6 +867,7 @@ export async function createCoreRuntime(
         record.source.topic === "evt.adapter"
           ? discordEventDeadLetters.settle(record)
           : requestDeadLetters.settle(record),
+      ...(opts.stopSignal ? { stopSignal: opts.stopSignal } : {}),
     });
   }
   if (eventBusSetup.kind === "panic") {
@@ -2127,9 +2130,11 @@ export async function createCoreRuntime(
     }
     const capturedResult = outcome.result;
     if (capturedResult.isErr()) {
-      logger.error("Core runtime start failed", {
-        ...formatTaggedErrorForLog(capturedResult.error),
-      });
+      if (started) {
+        logger.error("Core runtime start failed", {
+          ...formatTaggedErrorForLog(capturedResult.error),
+        });
+      }
       await stop();
     }
     return outcome;

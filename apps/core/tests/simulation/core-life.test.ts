@@ -49,13 +49,14 @@ test("a stop while a tool runs lets the run go on in the next life", async () =>
   ]);
 });
 
-test("a signal before Core is ready ends it at once", async () => {
+test("a signal before Core is ready ends its start in order", async () => {
   const history = await play(LIFE, {
     others: { stops: "anytime" },
     decisions: { "stop:core@core#1>redis/11.xgroup-create(cmd.request) executed": 1_000 },
   });
   expect(history).toEqual([
-    "core#1 exits: SIGTERM before it has started",
+    "core#1 receives SIGTERM",
+    "core#1 exits: with 0",
     "core#2 ready",
     `core#2 ${READS} 0 tool results`,
     EFFECT,

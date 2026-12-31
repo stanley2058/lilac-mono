@@ -13,7 +13,7 @@ export const STOPS: Domain = ["no", RESTART_MS, 0, 29_400, 61_000];
 /** With more of them, Core only ever starts. */
 const MOST_STOPS = 4;
 
-/** What a life of Core goes through. Only a Core that is `ready` takes a signal. */
+/** What a life of Core goes through. */
 export type Moment = "starting" | "ready" | "stopping" | "ended";
 
 /** What a case notes of the lives of its Core. */
@@ -36,6 +36,8 @@ type Life = {
   readonly generation: Generation;
   readonly handlers: ReturnType<CoreProduction["process"]["handlers"]["createProcessHandlers"]>;
   core: SimulatedCore | undefined;
+  /** Settles when Core exists, or when it could not be created. */
+  readonly creation: PromiseWithResolvers<void>;
   hasExited: boolean;
   isStopped: boolean;
 };
@@ -89,16 +91,11 @@ export class CoreLife {
     this.terminate(Number(downMs));
   }
 
-  /** SIGTERM. main.ts listens for it only once Core has started. Until then it ends the process at once. */
+  /** SIGTERM. main.ts listens for it from the first moment on. */
   terminate(downMs = RESTART_MS): void {
     const life = this.#life;
     if (!life?.generation.alive) return;
     this.#downMs = downMs;
-    if (this.state.live?.generation !== life.generation) {
-      this.process.exit("SIGTERM before it has started", downMs);
-      this.input.onMoment("ended");
-      return;
-    }
     life.generation.note("receives SIGTERM");
     life.generation.task("signal", () => life.handlers.handleSignal("SIGTERM"));
   }
@@ -144,6 +141,7 @@ export class CoreLife {
     const life: Life = {
       generation,
       core: undefined,
+      creation: Promise.withResolvers<void>(),
       hasExited: false,
       isStopped: false,
       handlers: input.production.process.handlers.createProcessHandlers({
@@ -168,13 +166,17 @@ export class CoreLife {
     try {
       const core = await this.input.start(generation, (created) => {
         life.core = created;
+        life.creation.resolve();
       });
       if (this.state.stopping.has(generation)) return;
       this.state.live = core;
       generation.note("ready");
     } catch (error) {
+      life.creation.resolve();
       if (error instanceof SimulationStopped) throw error;
       this.#requireNoPanic(generation, error);
+      // The stop that has ended this start also ends the process.
+      if (this.state.stopping.has(generation)) return;
       this.#exit(life, error instanceof Error ? error.message : String(error));
       return;
     }
@@ -183,11 +185,12 @@ export class CoreLife {
 
   async #stop(life: Life, fatalError?: Error, hardDeadlineAtMs?: number): Promise<void> {
     const { state } = this;
-    const { generation, core } = life;
+    const { generation } = life;
     state.stopping.set(generation, { at: state.simulation.now, isOrderly: !fatalError });
     generation.isGivingUp = fatalError !== undefined;
     this.input.onMoment("stopping");
-    await core?.stop(fatalError, hardDeadlineAtMs);
+    await life.creation.promise;
+    await life.core?.stop(fatalError, hardDeadlineAtMs);
     life.isStopped = true;
     if (fatalError) return;
     state.stopped.add(generation);
