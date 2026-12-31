@@ -589,6 +589,29 @@ describe.concurrent("the messages of a Discord answer", () => {
     expect(texts).toEqual([]);
   });
 
+  it.each(["inline", "preview"] as const)(
+    "takes the Cancel button off what an ended start left when the rest is lost: %s",
+    async (outputMode) => {
+      const { output, restart, shown, operations, failures, recheckDelayMs } = answer(outputMode);
+      await show(output(), text("Half an answer"));
+      const left = shown();
+      restart();
+      failures.editFailure = { status: 503 };
+      (await output().abort("failed")).unwrap();
+      expect(recheckDelayMs()).not.toBeNull();
+
+      restart();
+      failures.editFailure = undefined;
+      const before = operations.length;
+      (await output().abort("failed")).unwrap();
+      expect(operations.slice(before)).toMatchObject([
+        { messageId: "m_1", options: { components: [] } },
+      ]);
+      expect(shown()).toEqual(left);
+      expect(recheckDelayMs()).toBeNull();
+    },
+  );
+
   it("comes back for an edit that Discord can still apply later", async () => {
     const { output, failures, recheckDelayMs } = answer("inline");
     const out = output();

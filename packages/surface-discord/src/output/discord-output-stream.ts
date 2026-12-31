@@ -2439,6 +2439,17 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     if (edited.kind === "failed") this.messages.recheckIn(0);
   }
 
+  /** The message of an earlier start keeps its text, because the rest is lost. Resolves to false to try again. */
+  private async endLeftMessage(): Promise<boolean> {
+    const ref = this.messages.find(this.livePart(0))?.ref;
+    if (!ref) return true;
+    const fetched = await captureDiscordCall(() => this.retryFinal(() => this.fetchPosted(ref)));
+    const message = fetched.unwrapOr(undefined);
+    if (!message) return message === null;
+    const edited = await this.editShown(message, { components: [] });
+    return edited.kind !== "failed";
+  }
+
   /** During `finish`, this ends the wait for another attempt. A finished output stays as it is. */
   async abort(_reason?: string): Promise<SurfaceOperationResult<void>> {
     this.finalRetries.cancel();
@@ -2530,6 +2541,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       const edited = await this.editShown(this.firstMsg, { components: [] });
       isShown &&= edited.kind !== "failed";
     }
+    if (reason === "failed" && !this.firstMsg) isShown &&= await this.endLeftMessage();
     if (isMovedPreview) return;
     if (!isShown) this.messages.recheckIn(0);
 
