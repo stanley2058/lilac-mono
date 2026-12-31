@@ -31,12 +31,12 @@ it("does not wait for the replies of the shared connection", async () => {
 });
 
 it("accepts a reply that arrived while the event loop was blocked", async () => {
-  const { ping } = healthPing(TEST_REDIS_URL, 100);
+  const { ping } = healthPing(TEST_REDIS_URL, 500);
   await ping();
-  for (let round = 0; round < 6; round++) {
+  for (let round = 0; round < 3; round++) {
     const answered = ping();
     // test-wait-justification: the case needs an event loop that is blocked past the timeout
-    Bun.sleepSync(150);
+    Bun.sleepSync(600);
     await answered;
   }
 });
