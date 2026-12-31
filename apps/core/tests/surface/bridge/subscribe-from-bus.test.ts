@@ -1432,6 +1432,40 @@ describe("bridgeBusToAdapter", () => {
       },
     );
 
+    it.each<{ state: string; settled: boolean; answers: string[] }>([
+      { state: "settled", settled: true, answers: [] },
+      { state: "not settled", settled: false, answers: ["Done."] },
+    ])(
+      "waits for the store when an old reply event comes and its answer is $state",
+      async (row) => {
+        const answer = await startStoredAnswer(`discord:chan:old_event_${row.settled}`);
+        const { run } = answer;
+        if (row.settled)
+          await answer.publishOutput(EvtAgentOutputResponseText, { run, finalText: "Done." });
+        await answer.bridge.stop();
+        if (!row.settled) await answer.publishUnread("Done.");
+        answer.endRequest();
+        expect(answer.settledRun()).toBe(row.settled ? 1 : 0);
+
+        jest.useFakeTimers({ now: Date.now() + 1_000 });
+        const failed = spyOn(answer.answers, "get").mockImplementation(() =>
+          Result.err(new AnswerStoreFailed({ code: "SQLITE_IOERR_READ", message: "disk" })),
+        );
+        const restarted = new FakeAdapter();
+        const restartedBridge = await answer.startBridge(restarted);
+        await answer.redeliverRequestEvent(0);
+        expect(restarted.starts).toEqual([]);
+
+        failed.mockRestore();
+        jest.advanceTimersByTime(60_000);
+        jest.useRealTimers();
+        if (!row.settled) await restarted.untilFinished();
+        await restartedBridge.stop();
+        expect(finishedAnswers(restarted)).toEqual(row.answers);
+        expect(restarted.starts).toHaveLength(row.answers.length);
+      },
+    );
+
     it("repeats the moves of an earlier start where they were", async () => {
       const answer = await startStoredAnswer("discord:chan:moved");
       const { run, publishOutput, publishReanchor } = answer;

@@ -479,6 +479,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   // A request has one relay, also when its reply event is repeated or a later run goes on with its answer.
   const relayedByRequestId = new Map<string, { at: number; run: number | undefined }>();
   const startingRelays = new Map<string, Promise<void>>();
+  const startedAt = Date.now();
   const readUnsettled = params.answers?.listUnsettled(platform);
   const isUnsettledUnread = readUnsettled?.match({ ok: () => false, err: () => true }) ?? false;
   const unsettled = answerValueOr(readUnsettled, [], logger);
@@ -808,7 +809,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const { run, firstRun } = msg.data;
       const relayed = relayedByRequestId.get(requestId);
       const isRepeated = relayed && (run === undefined || run <= (relayed.run ?? 0));
-      const answer = answerValueOr(params.answers?.get(requestId), null, logger);
+      const answer = answerValueOr(params.answers?.get(requestId), undefined, logger, requestId);
       const isSettled = run !== undefined && run <= (answer?.settledRun ?? 0);
       if (isSettled || (relayed && (isRepeated || activeRelays.has(requestId)))) {
         if (relayed && !isRepeated) relayed.run = run;
@@ -820,6 +821,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           reason: "already_relayed",
           messageType: msg.type,
         });
+        return Result.ok(undefined);
+      }
+      // The surface can already show the end of this answer. No later start would then remove a preview beside it.
+      const isFromEarlierStart = msg.ts < startedAt;
+      if (params.answers && answer === undefined && run !== undefined && isFromEarlierStart) {
+        scheduleContinuation(requestId);
         return Result.ok(undefined);
       }
       using _starting = markStarting(requestId);
