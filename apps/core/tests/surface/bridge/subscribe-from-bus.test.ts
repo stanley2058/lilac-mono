@@ -358,9 +358,16 @@ async function startRelay(
   const raw = createInMemoryRawBus(onDelivery, undefined, failStartForTopic);
   const requestEventDeliveries: Array<() => Promise<unknown>> = [];
   let handleRequestEvent: Parameters<RawBus["subscribe"]>[2] | undefined;
+  let isOutputForgotten = false;
+  const isForgotten = (topic: string) => isOutputForgotten && topic.startsWith("out.req.");
   const bus = createLilacBus({
     ...raw,
+    fetch: async (topic, opts) =>
+      isForgotten(topic) ? { messages: [] } : await raw.fetch(topic, opts),
     subscribe: (topic, opts, handler) => {
+      if (isForgotten(topic)) {
+        return raw.subscribe(topic, { ...opts, mode: "tail", offset: { type: "now" } }, handler);
+      }
       if (topic !== "evt.request") return raw.subscribe(topic, opts, handler);
       handleRequestEvent = handler;
       return raw.subscribe(topic, opts, (message, context) => {
@@ -392,6 +399,10 @@ async function startRelay(
     publishOutput,
     publishReply: (data: LilacDataForType<typeof lilacEventTypes.EvtRequestReply> = {}) =>
       bus.publish(lilacEventTypes.EvtRequestReply, data, { headers }),
+    /** As Redis does a day after the last output. */
+    forgetOutput: () => {
+      isOutputForgotten = true;
+    },
     /** Starts the bridge of a restarted Core, which gets the events that are delivered from now on. */
     startBridge,
     /** Delivers a recorded evt.request event again, as after a lost acknowledgement. */
@@ -1211,6 +1222,58 @@ describe("bridgeBusToAdapter", () => {
       await answer.bridge.stop();
       expect(answer.settledRun()).toBe(0);
     });
+
+    it.each(["completed", "cancelled"])(
+      "repeats a %s answer that it comes back to after its output has expired",
+      async (outcome) => {
+        const requestId = "discord:chan:expired";
+        const blobStore = await defaultBlobStore();
+        const answer = await startStoredAnswer(requestId, { blobStore });
+        const { adapter, answers, run, publishOutput } = answer;
+        const blob = await uploadTestBlob(new TextEncoder().encode("file"));
+        await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Above." });
+        await answer.publishReanchor();
+        await publishOutput(EvtAgentOutputDeltaText, { run, delta: " Below." });
+        await publishOutput(EvtAgentOutputResponseBinary, {
+          blob,
+          mimeType: "text/plain",
+          filename: "file.txt",
+        });
+        const cancels = outcome === "cancelled";
+        if (cancels) answers.cancel(requestId).unwrap();
+        answer.endRequest();
+        jest.useFakeTimers();
+        // An edit of the answer can still arrive.
+        adapter.lastStart!.opts!.messages!.recheckIn(0);
+        await publishOutput(EvtAgentOutputResponseText, { run, finalText: "Above. Below." });
+        const shown = adapter.streams.map(({ parts }) =>
+          // A cancelled answer ends with what it has.
+          parts.filter(({ type }) => !cancels || type !== "text.set"),
+        );
+        expect(shown).toHaveLength(2);
+
+        answer.forgetOutput();
+        using _expired = spyOn(blobStore, "open").mockImplementation(async () => {
+          throw new Error("The blob is gone");
+        });
+        const continued = Promise.withResolvers<void>();
+        const startOutput = adapter.startOutput.bind(adapter);
+        using _started = spyOn(adapter, "startOutput").mockImplementation(async (...input) => {
+          const started = await startOutput(...input);
+          if (adapter.streams.length === 4) adapter.stream!.onEnd = continued.resolve;
+          return started;
+        });
+        jest.advanceTimersByTime(60_000);
+        jest.useRealTimers();
+        await continued.promise;
+        await answer.bridge.stop();
+
+        expect(adapter.streams.slice(2).map(({ parts }) => parts)).toEqual(shown);
+        expect(adapter.streams[3]!.aborted).toBe(cancels ? "cancel" : undefined);
+        expect(adapter.sentTexts).toEqual([]);
+        expect(answer.settledRun()).toBe(1);
+      },
+    );
 
     it("ends an answer whose output stopped before the end of its run", async () => {
       jest.useFakeTimers();

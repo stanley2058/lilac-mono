@@ -11,6 +11,7 @@ import {
   lilacEventTypes,
   outReqTopic,
   type Cursor,
+  type DecodedLilacMessageForTopic,
   type DeliveryDisposition,
   type EventDeliveryDoneError,
   type EventDeliveryStopFailed,
@@ -242,6 +243,26 @@ const LATE_WRITE_LIMIT_MS = 75_000;
 const FAILURE_PART = "failure";
 const OUTPUT_SCAN_BATCH = 1_000;
 const FAILED_OUTPUT_NOTICE = "This answer could not be posted in full. Ask me to send it again.";
+
+type OutputEvent = {
+  readonly msg: DecodedLilacMessageForTopic<ReturnType<typeof outReqTopic>>;
+  readonly cursor: Cursor;
+};
+
+/** The output of an answer as a relay has read it. */
+type ReadOutput = {
+  readonly start: Cursor | undefined;
+  readonly events: OutputEvent[];
+  /** By the ID of their blobs. */
+  readonly files: Map<string, SurfaceAttachment>;
+};
+
+function endOfReadOutput({ start, events }: ReadOutput) {
+  const finalRuns = events.flatMap(({ msg }) =>
+    msg.type === lilacEventTypes.EvtAgentOutputResponseText ? [msg.data.run ?? 0] : [],
+  );
+  return { start, last: events.at(-1)?.cursor ?? null, finalRun: Math.max(0, ...finalRuns) };
+}
 
 type ResultSubscription = {
   readonly done: Promise<ResultType<void, EventDeliveryDoneError>>;
@@ -491,6 +512,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   const wasBegunBefore = (requestId: string): boolean =>
     isUnsettledUnread || unsettledIds.has(requestId);
   const continuationTimers = new Map<string, () => void>();
+  /**
+   * For the answers that the relay comes back to. The output and its files expire after a day, and a computer can sleep
+   * for longer than that.
+   */
+  const readOutputs = new Map<string, ReadOutput>();
 
   const pruneTerminalLifecycleCache = (nowMs: number) => {
     for (const [rid, terminal] of terminalLifecycleByRequestId) {
@@ -1004,6 +1030,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       readonly endsAfter: Cursor | null | undefined;
       readonly attempt: number;
     };
+    /** What an earlier relay has read, once the output itself has expired. */
+    expired?: ReadOutput;
   };
 
   /**
@@ -1089,6 +1117,16 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
     const relayStartedAt = Date.now();
     const requestStartedAtMs = Math.max(0, input.requestStartedAtMs ?? relayStartedAt);
+
+    const readSoFar: ReadOutput = input.expired ?? {
+      start: input.outputStart,
+      events: [],
+      files: new Map(),
+    };
+    const comeBack = (attempt = 0, minDelayMs = 0): void => {
+      readOutputs.set(requestId, readSoFar);
+      scheduleContinuation(requestId, attempt, minDelayMs);
+    };
 
     const sessionRef: SessionRef = policy.refs.createSessionRef(sessionId);
     const baseReplyTo = input.initialReplyTo;
@@ -1536,7 +1574,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           });
           // The run can have ended without the output that ends the answer.
           const goOnLater = async () => {
-            if (openStore()) scheduleContinuation(requestId);
+            if (openStore()) comeBack();
           };
           void superviseBusToAdapterCleanup([() => abortOutput, () => stopRelay, goOnLater]);
         };
@@ -1811,11 +1849,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       if (!isLinked) messages.recheckIn(0);
       const recheckDelayMs = isRefused && isLinked ? null : messages.recheckDelayMs();
       if (recheckDelayMs !== null) {
-        scheduleContinuation(requestId, (input.ended?.attempt ?? 0) + 1, recheckDelayMs);
+        comeBack((input.ended?.attempt ?? 0) + 1, recheckDelayMs);
         return;
       }
       const shownRun = Math.max(outputRun ?? 0, run ?? 0);
       answerValueOr(store.settle({ requestId, run: shownRun }), undefined, logger, requestId);
+      readOutputs.delete(requestId);
     };
 
     const endAnswer = async () => {
@@ -1928,8 +1967,17 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       });
     };
 
-    const readFile = (file: (typeof unreadFiles)[number]) =>
-      materializeSurfaceOutputAttachment({ blobStore: params.blobStore, ...file });
+    const readFile = async (
+      file: (typeof unreadFiles)[number],
+    ): ReturnType<typeof materializeSurfaceOutputAttachment> => {
+      const known = readSoFar.files.get(file.blob.objectId);
+      if (known) return Result.ok(known);
+      const materialized = await materializeSurfaceOutputAttachment({
+        blobStore: params.blobStore,
+        ...file,
+      });
+      return materialized.tap((attachment) => readSoFar.files.set(file.blob.objectId, attachment));
+    };
 
     /** Returns the part that shows the file, or null if the answer has to say that the file is missing. */
     const recordFile = (
@@ -1990,10 +2038,27 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       });
     };
 
+    const readOutput = async (
+      options: Parameters<typeof bus.subscribeTopic>[1],
+      handle: (
+        msg: OutputEvent["msg"],
+        context: Pick<OutputEvent, "cursor">,
+      ) => Promise<ResultType<void, OutReqDeliveryError>>,
+      deliveryPolicy: typeof applyOutReqDeliveryPolicy,
+    ) => {
+      const topic = outReqTopic(requestId);
+      const subscribed = await bus.subscribeTopic(topic, options, handle, deliveryPolicy);
+      if (subscribed.isErr()) return subscribed;
+      for (const { msg, cursor } of input.expired?.events ?? []) {
+        const handled = await handle(msg, { cursor });
+        if (handled.isErr()) break;
+      }
+      return subscribed;
+    };
+
     const subStart = Date.now();
     await repeatMoves((afterCursor) => afterCursor === null);
-    const outputStarted = await bus.subscribeTopic(
-      outReqTopic(requestId),
+    const outputStarted = await readOutput(
       {
         mode: "tail",
         offset: input.outputStart
@@ -2011,6 +2076,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           return correlationError();
         }
         if (stopped) return Result.ok(undefined);
+        if (!input.expired) readSoFar.events.push({ msg: outMsg, cursor });
         const eventRun = "run" in outMsg.data ? outMsg.data.run : undefined;
         // Output of an ended run can reach the bus after that of its successor.
         const isLate = eventRun !== undefined && eventRun < (outputRun ?? input.firstRun ?? 0);
@@ -2616,14 +2682,19 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   async function continueAnswer(requestId: string, attempt: number): Promise<void> {
     if (ingressStopped || activeRelays.has(requestId) || startingRelays.has(requestId)) return;
     const answer = findUnsettledAnswer(requestId);
-    if (answer === null) return;
+    if (answer === null) {
+      readOutputs.delete(requestId);
+      return;
+    }
     if (!answer?.ended) return scheduleContinuation(requestId, attempt + 1);
     const { sessionId, run, firstRun, cancelled } = answer;
     using _starting = markStarting(requestId);
     const continued = await captureBusToAdapterEffect("continue-answer", async () => {
-      const output = adaptToolResultToHost(
+      const found = adaptToolResultToHost(
         await findRunOutputStart(requestId, { replyTs: 0, firstRun }),
       );
+      const expired = found.last === null ? readOutputs.get(requestId) : undefined;
+      const output = expired ? endOfReadOutput(expired) : found;
       const target = policy.refs.resolveInitialReplyTarget({ requestId, sessionId });
       const relayInput: RelayInput = {
         requestId,
@@ -2643,6 +2714,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           endsAfter: output.finalRun >= run ? undefined : output.last,
           attempt,
         },
+        expired,
       };
       adaptToolResultToHost(await launchRelay(relayInput, undefined));
     });
