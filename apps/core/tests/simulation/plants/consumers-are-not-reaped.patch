@@ -1,13 +1,25 @@
 scenario: delivery
 cases: 20
-Maintenance forgets the registration of a consumer that has ended, but leaves its name in the group.
-`leftovers` must notice.
+Maintenance forgets the registration of a consumer that has ended, but leaves its name in the group, and it does not
+remove the names without a registration either. `leftovers` must notice.
 
 diff --git a/packages/event-bus/redis-streams-bus.ts b/packages/event-bus/redis-streams-bus.ts
-index f8664771..bd5a2311 100644
+index bedd92241..a5917290f 100644
 --- a/packages/event-bus/redis-streams-bus.ts
 +++ b/packages/event-bus/redis-streams-bus.ts
-@@ -990,3 +990,2 @@ for i = 1, #page[2], 2 do
+@@ -1007,7 +1007,6 @@ for i = 1, #page[2], 2 do
+     elseif exists then
+       local pending = redis.call('XPENDING', KEYS[3], group, '-', '+', 1, identity[2])
        if #pending == 0 then
 -        redis.call('XGROUP', 'DELCONSUMER', KEYS[3], group, identity[2])
          removable = true
+       end
+     end
+@@ -1027,7 +1026,6 @@ for _, group in ipairs(groups) do
+   for _, consumer in ipairs(consumers) do
+     local idle = consumer[4] == 0 and consumer[6] >= tonumber(ARGV[3])
+     if idle and not registered[consumer[2]] then
+-      redis.call('XGROUP', 'DELCONSUMER', KEYS[3], ARGV[2], consumer[2])
+     end
+   end
+ end
