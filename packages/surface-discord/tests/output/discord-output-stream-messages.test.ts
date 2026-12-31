@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import type { SurfaceOutputPart } from "@stanley2058/lilac-surface-contracts/adapter";
 import { AnswerMessages } from "@stanley2058/lilac-surface-contracts/answer-messages";
 import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
@@ -476,5 +476,23 @@ describe.concurrent("the messages of a Discord answer", () => {
     expect(operations.map(({ options }) => contentFromOptions(options)).join()).not.toContain(
       "empty_string",
     );
+  });
+});
+
+describe("a creation that Discord does not answer for minutes", () => {
+  afterEach(() => setSystemTime());
+
+  it.each(["inline", "preview"] as const)("leaves one message in %s mode", async (outputMode) => {
+    const { output, shown, createdMessageIds } = answer(outputMode, {
+      onLateRepeat: () => setSystemTime(Date.now() + 11 * 60_000),
+    });
+    const out = output();
+    await show(out, text("Half"));
+    expect(createdMessageIds).toHaveLength(2);
+
+    await show(out, text("Done."));
+    (await out.finish()).unwrap();
+
+    expect(shown()).toEqual(["Done."]);
   });
 });

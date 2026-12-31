@@ -18,6 +18,8 @@ export function createFakeDiscordClient(opts?: {
   failSendAt?: number;
   /** Discord stores the message of this attempt, but its answer does not arrive. */
   loseSendAnswerAt?: number;
+  /** Runs before the client repeats its first creation, whose nonce Discord has forgotten by then. */
+  onLateRepeat?: () => void;
   failReplyAt?: number;
   onReply?: (attempt: number) => void;
   replyFailure?: unknown;
@@ -223,6 +225,10 @@ export function createFakeDiscordClient(opts?: {
       const { nonce } = options as { nonce?: string };
       const message = messagesByNonce.get(nonce) ?? createMessage({ operation: "send", options });
       if (nonce) messagesByNonce.set(nonce, message);
+      if (sendAttempts.length === 1 && opts?.onLateRepeat) {
+        opts.onLateRepeat();
+        return createMessage({ operation: "send", options });
+      }
       if (sendAttempts.length === opts?.loseSendAnswerAt) {
         throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
       }

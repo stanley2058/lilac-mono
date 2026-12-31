@@ -886,7 +886,9 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   private renderedTextCachePhase: DiscordMarkdownMathRenderPhase | null = null;
   private renderedTextCacheOutput = "";
 
-  private readonly earlier = new EarlierMessages((options) => this.readChannel(options));
+  private earlier = new EarlierMessages((options) => this.readChannel(options));
+  /** Set when one creation can have given two messages. */
+  private hasDoubled = false;
 
   constructor(
     private readonly deps: {
@@ -1210,7 +1212,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
   /** Deletes the live messages that no record has: one with a Cancel button, or one that shows the end of the answer. */
   private async discardUnrecordedLiveMessages(): Promise<void> {
-    if (!this.deps.opts?.mayBePosted) return;
+    if (!this.deps.opts?.mayBePosted && !this.hasDoubled) return;
     while (true) {
       const found = (await this.findUnrecordedLiveMessage()) ?? (await this.findUnrecordedEnd());
       if (!found) return;
@@ -1393,7 +1395,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     create: (once: DiscordCreateOptions) => Promise<Message>,
     options: Pick<MessageCreateOptions, "flags"> = {},
   ): Promise<Message> {
-    const { key } = this.messages.claim(part);
+    const claimed = this.messages.claim(part);
+    const { key } = claimed;
     const sent = await captureDiscordCall(() =>
       create({ nonce: key, enforceNonce: true, ...options }),
     );
@@ -1402,6 +1405,11 @@ export class DiscordOutputStream implements SurfaceOutputStream {
         if (!isUncertainFailure(error)) this.messages.removed(key);
       }),
     );
+    // discord.js repeats a request without an answer for so long that its last attempt can give a second message.
+    if (hasForgottenNonce(claimed)) {
+      this.hasDoubled = true;
+      this.earlier = new EarlierMessages((options) => this.readChannel(options));
+    }
     this.messages.created(key, asDiscordMsgRef(this.deps.sessionRef.channelId, message.id));
     this.noteShown(message);
     return message;
@@ -2315,6 +2323,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       await this.attachPendingAttachmentsToFinalMessage(replyTo);
     }
 
+    await this.displayBestEffort(() => this.discardUnrecordedLiveMessages());
     this.messages.discard(({ part }) => !this.isPartOfAnswer(part!));
     await this.removeDiscarded();
 
