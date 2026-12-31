@@ -55,7 +55,8 @@ function turnsOf(active: readonly string[]): readonly string[] {
 
 /**
  * Work happens in rounds. What a round runs depends only on the campaign's seed and on what the rounds
- * before it found, so the number of workers changes the speed and nothing else.
+ * before it found, so the number of workers changes the speed and nothing else. The exception is the round
+ * during which the time ends: only the cases that finished count, and the others never run.
  */
 export class Campaign {
   constructor(
@@ -88,12 +89,12 @@ export class Campaign {
   }
 
   async run(limits: CampaignLimits, stopping: AbortSignal): Promise<string> {
-    const deadline = hostNow() + limits.durationMs;
+    const timeIsOver = AbortSignal.timeout(limits.durationMs);
     for (;;) {
       const active = this.settings.scenarios.filter((name) => !this.state.halted[name]);
       if (active.length === 0) return "every scenario is halted";
       if (stopping.aborted) return "it was asked to stop";
-      if (hostNow() >= deadline) return "its time is over";
+      if (timeIsOver.aborted) return "its time is over";
       const left = limits.cases - this.state.nextIndex;
       if (left <= 0) return "every case has run";
       if ((await this.store.bytes()) > limits.bytes) return "its disk budget is used";
@@ -102,7 +103,7 @@ export class Campaign {
       const planned = Array.from({ length: count }, (_, offset) =>
         this.#plan(this.state.nextIndex + offset, active, turns),
       );
-      await this.#round(planned, CASES_PER_BATCH);
+      await this.#round(planned, CASES_PER_BATCH, timeIsOver);
       this.state.nextIndex += count;
       await this.store.save(this.state);
       this.#progress();
@@ -164,14 +165,18 @@ export class Campaign {
     );
   }
 
-  async #round(planned: readonly Job[], perBatch: number): Promise<void> {
+  async #round(planned: readonly Job[], perBatch: number, timeIsOver?: AbortSignal): Promise<void> {
     const startedAt = hostNow();
     const batches = Array.from({ length: Math.ceil(planned.length / perBatch) }, (_, batch) =>
       planned.slice(batch * perBatch, (batch + 1) * perBatch),
     );
-    const outcomes = await this.pool.run(batches);
+    const outcomes = await this.pool.run(batches, timeIsOver);
     const failures: Failure[] = [];
-    for (const job of planned) failures.push(...this.#account(job, outcomes.get(job.index)!));
+    for (const job of planned) {
+      const outcome = outcomes.get(job.index);
+      if (outcome) failures.push(...this.#account(job, outcome));
+      else if (!timeIsOver?.aborted) throw new Error(`Job ${job.index} has no outcome`);
+    }
     await this.#group(failures);
     for (const [name, corpus] of this.#corpora) this.state.corpora[name] = corpus.save();
     this.state.totals.rounds += 1;

@@ -33,14 +33,20 @@ export class WorkerPool implements Disposable {
     this.#workers = Array.from({ length: size }, () => undefined);
   }
 
-  async run(batches: readonly (readonly Job[])[]): Promise<Map<number, JobOutcome>> {
+  /** Jobs that have not finished when the time is over get no outcome. */
+  async run(
+    batches: readonly (readonly Job[])[],
+    timeIsOver?: AbortSignal,
+  ): Promise<Map<number, JobOutcome>> {
     const outcomes = new Map<number, JobOutcome>();
     const queue = [...batches];
     await Promise.all(
       this.#workers.map(async (_, slot) => {
         for (let batch = queue.shift(); batch; batch = queue.shift()) {
           let rest: readonly Job[] = batch;
-          while (rest.length > 0) rest = await this.#runBatch(slot, rest, outcomes);
+          while (rest.length > 0) {
+            rest = await this.#runBatch(slot, rest, outcomes, timeIsOver);
+          }
         }
       }),
     );
@@ -52,9 +58,12 @@ export class WorkerPool implements Disposable {
     slot: number,
     jobs: readonly Job[],
     outcomes: Map<number, JobOutcome>,
+    timeIsOver?: AbortSignal,
   ): Promise<readonly Job[]> {
+    if (timeIsOver?.aborted) return [];
     const worker = this.#worker(slot);
     await Promise.race([worker.ready, worker.child.exited]);
+    if (timeIsOver?.aborted) return [];
     const reports = new Map<number, CaseReport[]>();
     const finished = Promise.withResolvers<string | undefined>();
     let current = jobs[0]!.index;
@@ -79,9 +88,16 @@ export class WorkerPool implements Disposable {
       if (message.index === jobs.at(-1)!.index) finished.resolve(undefined);
     };
     void worker.child.exited.then((code) => finished.resolve(`its process ended with ${code}`));
+    const stop = (): void => finished.resolve(undefined);
+    timeIsOver?.addEventListener("abort", stop);
     if (isRunning(worker)) sendJobs(worker, jobs);
     const failure = await finished.promise;
+    timeIsOver?.removeEventListener("abort", stop);
     clearTimeout(watchdog);
+    if (failure === undefined && !outcomes.has(jobs.at(-1)!.index)) {
+      this.#retire(slot);
+      return [];
+    }
     worker.batches += 1;
     if (failure === undefined) {
       if (worker.batches >= BATCHES_PER_WORKER) this.#retire(slot);
