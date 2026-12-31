@@ -144,8 +144,7 @@ export class AuthoritativeHistory {
   threads: ReadonlyMap<string, StoredThread> = new Map();
   readonly #changes = new Map<string, readonly number[]>();
   inputs: readonly StoredInput[] = [];
-  /** The conversations and the turns that a known fault keeps from their end. Nobody waits for them. */
-  readonly blocked = new Set<string>();
+  /** The turns whose end Redis has lost. Nobody waits for them. */
   readonly endless = new Set<string>();
   /** Stays empty unless the case has files. */
   uploads: ReadonlyMap<string, StoredUpload> = new Map();
@@ -177,7 +176,7 @@ export class AuthoritativeHistory {
   get pendingInputs(): readonly StoredInput[] {
     return this.inputs.filter((input) => {
       const { deleted, historyGeneration } = this.thread(input.threadId);
-      if (deleted || this.blocked.has(input.threadId)) return false;
+      if (deleted) return false;
       return isUnfinished(input) && input.historyGeneration === historyGeneration;
     });
   }
@@ -195,7 +194,7 @@ export class AuthoritativeHistory {
   /** The turns that have no end yet, in every conversation that is left. */
   get openTurns(): ReadonlyArray<{ readonly threadId: string; readonly turn: HistoryTurn }> {
     return [...this.threads.values()]
-      .filter(({ id, deleted }) => !deleted && !this.blocked.has(id))
+      .filter(({ deleted }) => !deleted)
       .flatMap(({ id }) =>
         this.latest(id)
           .turns.filter((turn) => isOpen(turn) && !this.endless.has(turn.id))
@@ -203,7 +202,7 @@ export class AuthoritativeHistory {
       );
   }
 
-  /** Whether the conversation has a turn that a known fault keeps open. It seems to be at work then. */
+  /** Whether the conversation has a turn whose end Redis has lost. It seems to be at work then. */
   hasEndlessTurn(threadId: string): boolean {
     return this.latest(threadId).turns.some((turn) => isOpen(turn) && this.endless.has(turn.id));
   }

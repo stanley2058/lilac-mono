@@ -76,8 +76,6 @@ export class RequestChecks implements Check {
     for (const input of history.inputs) {
       const request = state.requests.get(input.deliveryId);
       if (!request?.outcome || history.thread(input.threadId).deleted) continue;
-      // Nobody waits for a conversation that a known fault holds up, so that can still be at work.
-      if (history.blocked.has(input.threadId)) continue;
       const { kind } = request.outcome;
       const found = this.#stateOf(input);
       if (found === undefined || this.#expected(input, request).includes(found)) continue;
@@ -121,7 +119,7 @@ export class RequestChecks implements Check {
     return isStopped ? ["admitted", "canceled"] : ["admitted"];
   }
 
-  /** Nothing for a message whose turn a rewind has taken away, or a known fault keeps from its end. */
+  /** Nothing for a message whose turn a rewind has taken away, or whose end Redis has lost. */
   #stateOf({ turnId, threadId, mode, state }: StoredInput): string | undefined {
     const { history } = this.state;
     if (turnId === undefined) return state;

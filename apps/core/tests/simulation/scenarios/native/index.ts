@@ -211,7 +211,6 @@ export const native: Scenario = {
     const checks = nativeChecks(state, answers, {
       extra,
       hasOutages: parameters.redis === "outages",
-      restart: () => process.restart(),
     });
     let doneAt: number | undefined;
 

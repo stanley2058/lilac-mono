@@ -11,7 +11,7 @@ import { namesIn } from "../../models/language-model";
 import { texts } from "../../models/model-prompt";
 import { NO_REPLY } from "../../models/model-speech";
 import type { AnswerSource, WrittenAnswer } from "../../models/native-ledger";
-import { hasLostOutput } from "./known-faults";
+import { hasLostOutput } from "./losses";
 import type { NativeState, Request } from "./state";
 
 const STATES: Readonly<Record<string, WrittenAnswer["state"]>> = {
@@ -72,7 +72,7 @@ export class AgentAnswers implements AnswerSource {
   }
 
   get open(): readonly string[] {
-    return this.state.waiting.map((request) => this.state.nameOf(request));
+    return this.state.open.map((request) => this.state.nameOf(request));
   }
 
   written(requestId: string): WrittenAnswer | undefined {

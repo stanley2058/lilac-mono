@@ -13,7 +13,6 @@ import { StoredRows } from "../../models/sqlite-rows";
 import { DATABASES } from "../../native-production";
 import type { LifeState } from "../core/life";
 import type { JobState, Outcome } from "../core/state";
-import { JOINED } from "./known-faults";
 
 type Row = {
   readonly id: string;
@@ -27,6 +26,8 @@ type Row = {
 type StoredEnvelope = { readonly json: CorePreparedRequestEnvelope };
 
 const OUTPUT = "evt.native.output";
+/** The outcome of a message whose run has begun with a steer. */
+const JOINED = "coalesced-into-active-run";
 
 /** One request that Core has stored, from its first record to its end. */
 export type Request = {
@@ -95,12 +96,6 @@ export class NativeState implements LifeState, JobState {
   /** The requests that have no end yet. */
   get open(): readonly Request[] {
     return [...this.requests.values()].filter(({ state }) => state !== "terminal");
-  }
-
-  /** Those of them that something will still end. */
-  get waiting(): readonly Request[] {
-    const { blocked } = this.history;
-    return this.open.filter((request) => !blocked.has(this.inputOf(request)?.threadId ?? ""));
   }
 
   get isBusy(): boolean {

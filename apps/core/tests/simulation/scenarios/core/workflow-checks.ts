@@ -1,4 +1,4 @@
-import { hasLostItsStorage, isSaidTwice } from "./known-faults";
+import { hasLostItsStorage, isSaidTwice } from "./losses";
 import type { Check, CoreState, RunRow } from "./state";
 
 const ACTIVE: ReadonlySet<string> = new Set(["queued", "running", "waiting", "blocked", "paused"]);

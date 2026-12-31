@@ -177,7 +177,7 @@ export class Closing {
     const { history } = scene;
     const kept = history.order.find((id) => {
       const { kind, deleted } = history.thread(id);
-      return kind !== "dm" && !deleted && !history.blocked.has(id);
+      return kind !== "dm" && !deleted;
     });
     if (!kept) {
       const [session] = scene.live;

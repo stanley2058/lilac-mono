@@ -23,9 +23,6 @@ export function settlingChecks(
     readonly unfinished: () => readonly string[];
     /** When somebody last asked for something. */
     readonly askedAt: () => number;
-    readonly restart: () => void;
-    /** Whether a known fault of this scenario keeps the work until the next start. */
-    readonly isKept?: () => boolean;
   },
 ): Check {
   const { simulation, model } = state;
@@ -48,7 +45,6 @@ export function settlingChecks(
       const quietSince = Math.max(since, disturbedUntil, model.busyUntil, input.askedAt());
       if (first === undefined || !state.live?.generation.alive) return;
       if (simulation.now <= quietSince + settlesWithin(state)) return;
-      if (input.isKept?.()) return input.restart();
       simulation.violation({
         invariant: "work-settles-in-one-life",
         operation: first.replace(/\d+/gu, "N").replaceAll(/channel-N\/message-N\s?/gu, "M "),

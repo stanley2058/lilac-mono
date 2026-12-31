@@ -9,7 +9,7 @@ import type { Check } from "../core/state";
 import { stepChecks } from "../core/step-checks";
 import type { AgentAnswers } from "./answers";
 import type { Extra } from "./extras";
-import { noteEndless } from "./known-faults";
+import { noteEndless } from "./losses";
 import { PromptChecks } from "./prompt-checks";
 import { RequestChecks } from "./request-checks";
 import type { NativeState } from "./state";
@@ -20,7 +20,7 @@ function unfinishedIn(state: NativeState): readonly string[] {
   const { history } = state;
   return [
     ...new Set([
-      ...state.waiting.map((request) => state.nameOf(request)),
+      ...state.open.map((request) => state.nameOf(request)),
       ...history.pendingInputs.map(({ text }) => text),
       ...history.openTurns
         .filter(({ threadId }) => !history.thread(threadId).deleted)
@@ -38,7 +38,6 @@ export function nativeChecks(
   input: {
     readonly extra: Extra;
     readonly hasOutages: boolean;
-    readonly restart: () => void;
   },
 ): Check & { afterFaults(): void; unfinished(): readonly string[] } {
   const { simulation } = state;
@@ -60,7 +59,6 @@ export function nativeChecks(
   const settling = settlingChecks(state, {
     unfinished: () => known,
     askedAt: () => askedAt,
-    restart: input.restart,
   });
   const checks = [
     hangs,

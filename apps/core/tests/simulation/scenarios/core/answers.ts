@@ -1,5 +1,5 @@
 import { namesIn } from "../../models/language-model";
-import { isUnread } from "./known-faults";
+import { isUnread } from "./losses";
 import { isDropped } from "./reception";
 import type { Check, CoreState, Request } from "./state";
 

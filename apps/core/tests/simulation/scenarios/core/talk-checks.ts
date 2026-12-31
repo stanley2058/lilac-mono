@@ -2,7 +2,6 @@ import { MODELS } from "../../models/core-settings";
 import { isInFull } from "../../models/model-summaries";
 import type { ModelCall } from "../../models/language-model";
 import { isToldLost, owesAnswer } from "./answers";
-import { KNOWN_FAULTS } from "./known-faults";
 import type { Check, CoreState, Request } from "./state";
 import type { Talk } from "./talk";
 
@@ -78,7 +77,6 @@ export function talkChecks(state: CoreState, talk: Talk): Check {
         isWaiting && request.inputs.includes(`${channel}/${message}`) && at < request.recordedAt,
     );
     if (!cancel || !cancel.core.alive || simulation.disturbedUntil >= cancel.at) return;
-    if (KNOWN_FAULTS.has("cancel-misses-waiting-message")) return;
     complain(
       "cancelled-message-gets-no-request",
       request.queue,

@@ -403,9 +403,6 @@ The simulator starts and stops Core with `request-pipeline-start.ts` and `reques
 It leaves out GitHub, plugins, MCP, the search and summary workers, the native output of subagents, title generation, and
 the rendering of the web client.
 
-The scenarios excuse the product faults in their `KNOWN_FAULTS`, because they would hide others. Remove an entry with its fix. To see
-such a fault again, remove its entry and replay a case that has it.
-
 To triage a campaign:
 
 1. Run `fuzz:report`. Each finding has an ID, a cause to look for, its steps and two replay commands.

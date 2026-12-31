@@ -4,7 +4,7 @@ import { isOpen } from "../workflow/tables";
 import { StepFailed, type Plan } from "../workflow/plans";
 import { unfinished as isActive, type TriggerRules } from "../workflow/schedule";
 import { Deadlines, mustHaveStopped } from "./deadline";
-import { hasLostItsStorage } from "./known-faults";
+import { hasLostItsStorage } from "./losses";
 import { isFromTool, type RunUsers } from "./run-users";
 import { isLeftByItsModel, type Check, type CoreState } from "./state";
 import {

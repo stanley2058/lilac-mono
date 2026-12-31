@@ -60,7 +60,7 @@ function isLostByRedis({ redis }: CoreState, entry: string): boolean {
   return !redis.streams.get(TOPIC)?.some(({ id }) => String(id) === entry);
 }
 
-/** Whether a known fault, a crash or an absence that the owner accepts has lost a message that no request has. */
+/** Whether a crash, a loss of Redis or an absence that the owner accepts has lost a message that no request has. */
 export function isDropped(state: CoreState, message: Message): boolean {
   const { id, reception } = message;
   const { chat, stopping, stopped } = state;

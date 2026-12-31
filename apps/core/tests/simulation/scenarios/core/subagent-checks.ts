@@ -3,7 +3,7 @@ import type { Order, SubagentModel, SubagentPrompt } from "../../models/subagent
 import type { Generation } from "../../engine/simulation";
 import type { WorkflowTables } from "../workflow/tables";
 import { Deadlines, mustHaveStopped } from "./deadline";
-import { hasLostItsStorage } from "./known-faults";
+import { hasLostItsStorage } from "./losses";
 import { isLeftByItsModel, type Check, type CoreState, type Request } from "./state";
 import { isOver, SubagentRows, type SubagentRow } from "./subagent-rows";
 

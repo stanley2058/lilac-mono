@@ -249,7 +249,6 @@ export class MessageFate {
   #checkEnd(sent: Sent, input: StoredInput): void {
     if (input.state === "canceled") return;
     if (input.state === "failed" && this.sharing?.isOrphaned(input)) return;
-    if (isUnfinished(input) && this.history.blocked.has(input.threadId)) return;
     if (isUnfinished(input)) return this.#violation("a-message-ends", sent, `is ${input.state}`);
     if (input.state === "failed" && this.answers.hasFailedUnstored?.(input.deliveryId)) return;
     if (input.state === "failed" && this.#hasLostItsFile(input)) return;

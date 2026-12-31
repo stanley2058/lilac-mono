@@ -1,13 +1,5 @@
-import type { Generation } from "../../engine/simulation";
 import { leftovers } from "../../models/redis-leftovers";
-import type { SubagentPrompt } from "../../models/subagents";
-import type { CoreState, JobState } from "./state";
-
-/**
- * Faults of the product that are not fixed. They end so many cases that they would hide others, so a case
- * excuses them. Remove one here with its fix.
- */
-export const KNOWN_FAULTS: ReadonlySet<string> = new Set([]);
+import type { CoreState } from "./state";
 
 /** What Core has left in Redis for good. Whether it trims the topics is a matter of the `delivery` scenario. */
 export function leftInRedis(state: CoreState): readonly string[] {

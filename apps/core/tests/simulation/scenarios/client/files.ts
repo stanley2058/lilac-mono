@@ -5,7 +5,6 @@ import { fileName } from "../../models/native-files";
 import type { StoredUpload } from "../../models/native-history";
 import type { WebDraft } from "../../native-production";
 import type { Attachment, UploadReference } from "../../web-production";
-import { KNOWN_FAULTS } from "./known-faults";
 import { viewOf, type Scene } from "./scene";
 
 /** `NATIVE_UPLOAD_STAGING_MS`: how long Core keeps a file that no message has. */
@@ -191,7 +190,6 @@ export class FileChecks {
   #isTriedAgain(file: Attachment): boolean {
     const { native, simulation } = this.scene;
     if (file.error !== native.web.http.UPLOAD_ALREADY_ACTIVE_ERROR) return false;
-    if (KNOWN_FAULTS.has("file-waits-for-another-reconnect")) return false;
     const since = this.#waiting.get(file.key) ?? simulation.now;
     this.#waiting.set(file.key, since);
     if (simulation.now - since < PATIENCE_MS) return true;

@@ -28,7 +28,7 @@ import { extendCore } from "./core/extensions";
 import { EXTRAS, extraWork } from "./core/extra-work";
 import { SimulatedGate } from "./core/gate";
 import { heartbeatChecks, isHeartbeat } from "./core/heartbeat-checks";
-import { leftInRedis } from "./core/known-faults";
+import { leftInRedis } from "./core/losses";
 import { leftovers } from "./core/leftover-checks";
 import { CoreLife } from "./core/life";
 import { ENDS_WITHIN_MS, lifeChecks } from "./core/life-checks";
@@ -354,7 +354,6 @@ export const core: Scenario = {
     const settling = settlingChecks(state, {
       unfinished: () => unfinished((requestId) => !isHeartbeat(requestId)),
       askedAt: () => users.askedAt,
-      restart: () => process.restart(),
     });
 
     const life = new CoreLife(state, {

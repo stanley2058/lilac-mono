@@ -1,5 +1,5 @@
 import { cancelButtonOf, isUnfinished } from "../../models/discord/view";
-import { isUnread } from "./known-faults";
+import { isUnread } from "./losses";
 import type { CoreState, Request } from "./state";
 
 const FROZEN = "as a preview";

@@ -3,7 +3,7 @@ import type { ModelCall } from "../../models/language-model";
 import { namesIn } from "../../models/language-model";
 import type { StoredInput } from "../../models/native-history";
 import type { Check } from "../core/state";
-import { hasLostOutput } from "./known-faults";
+import { hasLostOutput } from "./losses";
 import type { NativeState, Request } from "./state";
 
 /** What the conversation had when a request was made of it. */

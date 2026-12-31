@@ -11,7 +11,7 @@ const MOST_JUMPS = 2;
 const IDLE_DAYS: Domain = [0, 1, 8, 40];
 /** Maintenance runs once a minute. */
 const MAINTAINED_AFTER_MS = 130_000;
-/** Some work never ends because of a known fault. The next message then follows without the days before it. */
+/** For work that takes longer, the next message follows without the days before it. */
 const PATIENCE_MS = 5 * MINUTE_MS;
 
 /**
