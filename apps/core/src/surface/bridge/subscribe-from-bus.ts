@@ -832,7 +832,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       using _starting = markStarting(requestId);
       const outputStart = await findRunOutputStart(requestId, { replyTs: msg.ts, firstRun });
       if (outputStart.isErr()) return Result.err(outputStart.error);
-      const { start } = outputStart.value;
+      const { start, hasUnnumberedOutput } = outputStart.value;
 
       if (requestClient === "discord") {
         recordRequestLatencyStage(requestId, "replyPublishedAt", msg.ts);
@@ -900,6 +900,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         idleTimeoutMs,
         initialReplyTo: initialReplyTarget.kind === "target" ? initialReplyTarget.ref : undefined,
         outputStart: start,
+        hasUnnumberedOutput,
         run,
         firstRun,
       };
@@ -985,6 +986,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
      * run, which a restart can still resume.
      */
     outputStart?: Cursor;
+    /** Whether the output has some of a run whose number could not be stored. */
+    hasUnnumberedOutput: boolean;
     run: number | undefined;
     /** The run that began this answer. Output of the ones before it belongs to an earlier answer. */
     firstRun: number | undefined;
@@ -999,7 +1002,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
   /**
    * Finds the last text of the answer before this one. Without run numbers, that is the last one from
-   * before the reply event.
+   * before the reply event. A run whose number could not be stored has none, and the numbered run after
+   * it repeats its work, so its last text ends nothing.
    */
   async function findRunOutputStart(
     requestId: string,
@@ -1011,6 +1015,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         /** Undefined when the output has an entry that cannot be read. */
         readonly last: Cursor | null | undefined;
         readonly finalRun: number;
+        readonly hasUnnumberedOutput: boolean;
       },
       EvtRequestRelayStartFailed
     >
@@ -1018,6 +1023,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     let outputStart: Cursor | undefined;
     let last: Cursor | null = null;
     let finalRun = 0;
+    let newestRun = 0;
+    let hasUnnumberedOutput = false;
+    let unnumberedFinal: Cursor | undefined;
     let cursor: Cursor | undefined;
     while (true) {
       const fetched = await bus.fetchTopic(outReqTopic(requestId), {
@@ -1027,7 +1035,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       if (fetched.isErr()) {
         // The relay's own subscription skips an invalid entry, so it must not hold the answer back.
         if (EventFetchContractInvalid.is(fetched.error)) {
-          return Result.ok({ start: outputStart, last: undefined, finalRun });
+          return Result.ok({ start: outputStart, last: undefined, finalRun, hasUnnumberedOutput });
         }
         return Result.err(
           new EvtRequestRelayStartFailed({
@@ -1038,16 +1046,32 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       }
       const { messages, next } = fetched.value;
       last = messages.at(-1)?.cursor ?? last;
-      const finals = messages.filter(({ msg }) => {
-        if (msg.type !== lilacEventTypes.EvtAgentOutputResponseText) return false;
+      for (const { msg, cursor: at } of messages) {
+        // These two can lack the number of a run that has one.
+        if (msg.type === lilacEventTypes.EvtAgentOutputActivity) continue;
+        if (msg.type === lilacEventTypes.EvtAgentOutputResponseBinary) continue;
         const { run } = msg.data;
-        finalRun = Math.max(finalRun, run ?? 0);
-        if (run === undefined || firstRun === undefined) return msg.ts < replyTs;
-        return run < firstRun;
-      });
-      outputStart = finals.at(-1)?.cursor ?? outputStart;
+        const isFinal = msg.type === lilacEventTypes.EvtAgentOutputResponseText;
+        if (run === undefined) {
+          hasUnnumberedOutput = true;
+          if (!isFinal) continue;
+          unnumberedFinal = at;
+          if (msg.ts < replyTs) outputStart = at;
+          continue;
+        }
+        // Late output of an older run repeats nothing.
+        if (run > newestRun) {
+          newestRun = run;
+          outputStart = unnumberedFinal ?? outputStart;
+          unnumberedFinal = undefined;
+        }
+        if (!isFinal) continue;
+        finalRun = Math.max(finalRun, run);
+        const isEarlier = firstRun === undefined ? msg.ts < replyTs : run < firstRun;
+        if (isEarlier) outputStart = at;
+      }
       if (messages.length < OUTPUT_SCAN_BATCH || !next || next === cursor) {
-        return Result.ok({ start: outputStart, last, finalRun });
+        return Result.ok({ start: outputStart, last, finalRun, hasUnnumberedOutput });
       }
       cursor = next;
     }
@@ -1119,6 +1143,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const mayBePosted =
       params.answers !== undefined &&
       (isUnstored ||
+        input.hasUnnumberedOutput ||
         isUnread ||
         goesOn ||
         stored?.ended === true ||
@@ -2545,6 +2570,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         idleTimeoutMs,
         initialReplyTo: target.kind === "target" ? target.ref : undefined,
         outputStart: output.start,
+        hasUnnumberedOutput: output.hasUnnumberedOutput,
         run,
         firstRun,
         ended: {

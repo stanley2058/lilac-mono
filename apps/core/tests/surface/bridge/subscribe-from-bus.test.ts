@@ -1189,6 +1189,69 @@ describe("bridgeBusToAdapter", () => {
       expect(answers.listUnsettled("discord").unwrap()).toEqual([]);
     });
 
+    describe("after a run whose number the store had refused", () => {
+      async function startRepeatedRun(requestId: string) {
+        const { answers, beginRun, setDelivery } = createTestAnswers();
+        setDelivery(requestId, "accepted");
+        const relay = await startRelay(requestId, { answers });
+        await relay.bridge.stop();
+        const publishUnread = (data: { readonly run?: number; readonly finalText: string }) =>
+          relay.bus.publish(EvtAgentOutputResponseText, data, {
+            headers: discordHeaders(requestId),
+          });
+        await publishUnread({ finalText: "Error: The disk is full" });
+        const begin = () => beginRun({ requestId, sessionId });
+        return { ...relay, answers, publishUnread, setDelivery, begin };
+      }
+
+      it("tells the output that an earlier relay can have posted a message", async () => {
+        const { publishReply, startBridge, begin } = await startRepeatedRun(
+          "discord:chan:repeated_reply",
+        );
+        const restarted = new FakeAdapter();
+        const restartedBridge = await startBridge(restarted);
+        await publishReply(begin());
+
+        expect(restarted.lastStart?.opts?.mayBePosted).toBe(true);
+        expect(finishedAnswers(restarted)).toEqual([]);
+        await restartedBridge.stop();
+      });
+
+      it("ends the answer with the text of the numbered run", async () => {
+        const requestId = "discord:chan:repeated_end";
+        const { answers, publishUnread, setDelivery, startBridge, begin } =
+          await startRepeatedRun(requestId);
+        const { run } = begin();
+        await publishUnread({ run, finalText: "Done." });
+        setDelivery(requestId, "terminal", "completed");
+
+        const restarted = new FakeAdapter();
+        const restartedBridge = await startBridge(restarted);
+        await restarted.untilFinished();
+        await restartedBridge.stop();
+
+        expect(finishedAnswers(restarted)).toEqual(["Done."]);
+        expect(answers.listUnsettled("discord").unwrap()).toEqual([]);
+      });
+    });
+
+    it("keeps the end of an unnumbered run when late output of an older run follows", async () => {
+      const answer = await startStoredAnswer("discord:chan:late_older_output");
+      const { adapter, bridge, bus, run, publishOutput } = answer;
+      const headers = discordHeaders("discord:chan:late_older_output");
+      await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Half" });
+      expect(finishedAnswers(adapter)).toEqual([]);
+      await bridge.stop();
+      await bus.publish(EvtAgentOutputResponseText, { finalText: "Done." }, { headers });
+      await bus.publish(EvtAgentOutputDeltaText, { run, delta: " late" }, { headers });
+
+      const { restarted, restartedBridge } = await answer.restartEnded();
+      await restarted.untilFinished();
+      await restartedBridge.stop();
+
+      expect(finishedAnswers(restarted)).toEqual(["Done."]);
+    });
+
     it("tells the output when an earlier relay can have posted the answer", async () => {
       const isInDoubt = (adapter: FakeAdapter) => adapter.starts.at(-1)!.opts?.mayBePosted;
       const { answers, beginRun, setDelivery } = createTestAnswers();
