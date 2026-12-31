@@ -32,7 +32,8 @@ export function requestChecks(state: CoreState): Check {
     const start = data.corePrimaryLineage?.currentCanonicalStart ?? 0;
     const answered = state.records
       .read<{ key: string }>(
-        `SELECT message_key AS key FROM request_delivery_input_messages WHERE request_delivery_id = ?`,
+        // Core writes the message that it answers first, and then those that waited before it. A key ends with the time.
+        `SELECT message_key AS key FROM request_delivery_input_messages WHERE request_delivery_id = ? ORDER BY key`,
         row.id,
       )
       .map(({ key }) => {
