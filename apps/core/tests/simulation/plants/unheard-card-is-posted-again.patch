@@ -1,5 +1,5 @@
 scenario: core
-cases: 2000
+cases: 300
 Core does not look for the card of a run that an earlier start can have posted, when Discord has forgotten its nonce.
 The invariant run-has-one-card must notice.
 

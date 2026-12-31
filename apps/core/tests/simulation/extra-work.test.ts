@@ -11,7 +11,7 @@ const TOOL = { "wants:message-1": 1 };
 const USES = "uses:channel-1/message-1/tool-1/1";
 /** What the traces of these cases have to say, without the rest. */
 const TOLD =
-  /^\d+ (?:core#\d+ (?:crashes|tells)|job-1 (?:runs|ends|is)|question-1 is|user (?:answers|presses) .*(?:: | on )|run is|channel-1\/message-1 ended|chat has .* for message-1)/u;
+  /^\d+ (?:core#\d+ (?:crashes|tells)|job-1 (?:runs|ends|is)|question-1 is|user (?:answers|presses) .*(?:: | on )|run is|channel-1\/message-1 ended|chat has .* for message-1|the host of Core)/u;
 
 type Story = {
   readonly what: string;
@@ -142,6 +142,19 @@ test.each<Story>([
       "4000 run is queued by Resume",
       "4000 run is running",
       "12250 run is succeeded",
+    ],
+  },
+  {
+    what: "Core comes back to a card that it never heard of, long after",
+    extra: "cards",
+    decisions: { "away:card(reply-2)": 660_000 },
+    history: [
+      "0 run is queued",
+      "0 run is running",
+      `0 ${ENDED}`,
+      `0 ${SHOWN}`,
+      "250 the host of Core goes away before Core hears of reply-2",
+      "660280 run is succeeded",
     ],
   },
 ])("$what", async (story) => {

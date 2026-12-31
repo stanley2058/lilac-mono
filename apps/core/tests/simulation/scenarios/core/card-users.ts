@@ -1,4 +1,5 @@
 import type { Domain } from "../../engine/decisions";
+import type { SimulatedProcess } from "../../engine/process";
 import type { ChatAnswer } from "../../models/chat";
 import type { CoreState } from "./state";
 import { GAPS, type Users } from "./users";
@@ -23,6 +24,8 @@ const WHILE_PAUSED: Domain = [
   "Resume and Cancel",
   "Cancel",
 ];
+/** Longer than Discord remembers that it has already posted a message which Core sends again. */
+const AWAY: Domain = [0, 11 * 60_000];
 /** A user who sees that nothing has happened tries again. */
 const AGAIN_MS = 20_000;
 const TRIES = 6;
@@ -41,6 +44,7 @@ export type Press = {
 /** The people who control the workflow run of a case over its card. They see only what the chat shows. */
 export class CardUsers {
   readonly presses: Press[] = [];
+  readonly #posted = new Set<string>();
   /** What the cards offered when somebody last looked. */
   #offered = "";
   #looks = 0;
@@ -53,6 +57,19 @@ export class CardUsers {
 
   get cards(): readonly ChatAnswer[] {
     return this.state.chat.answers.filter(({ text }) => text.startsWith(HEADING));
+  }
+
+  /** The host of Core can go away after Discord has posted a card, and before Core hears which message it is. */
+  disturb(core: SimulatedProcess): void {
+    const { chat, simulation } = this.state;
+    const card = this.cards.find(({ id }) => !this.#posted.has(id));
+    if (!card) return;
+    this.#posted.add(card.id);
+    if (chat.server.get(card.id)!.isKnown) return;
+    const away = Number(simulation.choose(`away:card(${card.id})`, AWAY));
+    if (away === 0) return;
+    simulation.note(`the host of Core goes away before Core hears of ${card.id}`);
+    core.restart(away);
   }
 
   /** From now on nobody leaves a run paused. */

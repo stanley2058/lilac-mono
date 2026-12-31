@@ -143,6 +143,7 @@ export const core: Scenario = {
     question: [0.5],
     answers: [0.5, 0.9],
     presses: [0.6, 0.9],
+    away: [0, 0.5],
     old: [0.8],
     talk: [0.8],
     place: [0.3],
@@ -482,7 +483,13 @@ export const core: Scenario = {
 
     return {
       processes: [process],
-      services: [life, calendar, redisFaults, ...(editor ? [editor] : [])],
+      services: [
+        life,
+        calendar,
+        redisFaults,
+        { disturbAround: () => extra.disturb(process) },
+        ...(editor ? [editor] : []),
+      ],
       get submitted() {
         return users.done && talk.done && runs >= planned;
       },

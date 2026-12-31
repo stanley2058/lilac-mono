@@ -1,4 +1,5 @@
 import type { WorkflowRun } from "@stanley2058/lilac-workflow/workflow-domain";
+import type { SimulatedProcess } from "../../engine/process";
 import type { ExtendCore } from "../../models/core-extension";
 import { REQUEST_DB } from "../../models/core";
 import { loadJobs, SimulatedJobs } from "../../models/jobs";
@@ -38,6 +39,8 @@ export type ExtraWork = {
   prepareRun(run: WorkflowRun): WorkflowRun;
   /** What Core still has to do for it, without what lies in the hands of users. */
   unfinished(): readonly string[];
+  /** What can happen to Core because of it. Asked after every event. */
+  disturb(core: SimulatedProcess): void;
   /** The case comes to its end. Users keep nothing waiting any more. */
   afterFaults(): void;
   close(): void;
@@ -49,6 +52,7 @@ export const NO_EXTRA: ExtraWork = {
   needsRun: false,
   prepareRun: (run) => run,
   unfinished: () => [],
+  disturb() {},
   afterFaults() {},
   close() {},
 };
@@ -105,6 +109,7 @@ async function cardWork(
     needsRun: true,
     prepareRun: (run) => runWithCard(run, state.chat, "channel-1"),
     unfinished: () => check.unfinished(),
+    disturb: (core) => people.disturb(core),
     afterFaults: () => people.hurry(),
   };
 }
