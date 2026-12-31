@@ -5,7 +5,10 @@ diff --git a/packages/event-bus/redis-streams-bus.ts b/packages/event-bus/redis-
 index f8664771..26efe629 100644
 --- a/packages/event-bus/redis-streams-bus.ts
 +++ b/packages/event-bus/redis-streams-bus.ts
-@@ -2139,2 +2139,3 @@ export class RedisStreamsBus implements RawBus {
+@@ -2273,5 +2273,6 @@ export class RedisStreamsBus implements RawBus {
+       const handleManagedEntry = async (
+         entry: RedisReadEntry,
+         lease: ManagedLease,
        ): Promise<EntryHandlingResult> => {
 +        if (lease.leaseDeadline <= Date.now()) return { status: "advance" };
          const scope = startLeaseHeartbeat(entry.id, lease);
