@@ -29,6 +29,7 @@ import { EXTRAS, extraWork } from "./core/extra-work";
 import { SimulatedGate } from "./core/gate";
 import { heartbeatChecks, isHeartbeat } from "./core/heartbeat-checks";
 import { leftInRedis } from "./core/losses";
+import { keepChecks } from "./core/keep-checks";
 import { leftovers } from "./core/leftover-checks";
 import { CoreLife } from "./core/life";
 import { ENDS_WITHIN_MS, lifeChecks } from "./core/life-checks";
@@ -304,6 +305,7 @@ export const core: Scenario = {
       cancelChecks(state),
       stepChecks(state),
       answerChecks(state),
+      keepChecks(state),
       logChecks(state),
       contextChecks(state),
       ...extra.checks,

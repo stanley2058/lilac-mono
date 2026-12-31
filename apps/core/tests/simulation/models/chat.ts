@@ -50,6 +50,8 @@ export type ChatMessage = {
   readonly text: string;
   /** Whether a user can take it for an answer that is done. */
   readonly complete: boolean;
+  /** Whether it is a preview, or what stays of one. */
+  readonly preview: boolean;
   /** The request that its Cancel button ends, while it has one. */
   readonly cancels: string | undefined;
   /** What else it offers: answers to a question, or control over a workflow run. */
@@ -212,6 +214,12 @@ export class SimulatedChat {
       .map((message) => ({ ...message, requestId: this.#requests.get(message.id) }));
   }
 
+  /** What a message of the bot has said last, also when it is deleted. */
+  saidBy(id: string): ChatAnswer | undefined {
+    const message = this.server.get(id);
+    return message && { ...this.#show(message), requestId: this.#requests.get(id) };
+  }
+
   /** Core has learned that a message exists that it wrote for a request. */
   assign(id: string, requestId: string): void {
     this.#requests.set(id, requestId);
@@ -266,6 +274,7 @@ export class SimulatedChat {
       replyTo: message.replyTo,
       text: textOf(message),
       complete: message.own && !button && !isUnfinished(message) && !isPreview(message),
+      preview: isPreview(message),
       cancels: button && this.named(requestOf(button)),
       offers: actionButtonsOf(message),
     };

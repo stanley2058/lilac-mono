@@ -1,0 +1,18 @@
+scenario: core
+cases: 600
+A repeated run deletes the reply of the run before, and then posts its own. The invariant core-keeps-the-answer must
+notice.
+
+diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
+index 6d750787b..dd88654f6 100644
+--- a/packages/surface-discord/src/output/discord-output-stream.ts
++++ b/packages/surface-discord/src/output/discord-output-stream.ts
+@@ -2361,6 +2361,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+     if (this.isPreviewMode() || hasOnlyFiles) {
+       // The preview stays until the final reply lands, so a failed reply never leaves the
+       // channel without any visible output.
++      this.messages.discard(() => true);
++      await this.removeDiscarded(true);
+       const [finalReplySettled] = await Promise.allSettled([this.postPreviewModeReply()]);
+       if (finalReplySettled.status === "rejected") {
+         if (finalReplySettled.reason instanceof Error) throw finalReplySettled.reason;

@@ -95,6 +95,8 @@ export class DiscordRest {
   readonly outdated = new Set<string>();
   /** The messages that are as they were before the latest change that Core wanted. */
   readonly unchanged = new Set<string>();
+  /** The messages that Core has deleted, by their names. */
+  readonly deleted: string[] = [];
   /** The life of Core that wrote a message, by the name of the message. */
   readonly writers = new Map<string, Generation>();
   /** By message, the number of the latest edit that it has had. */
@@ -318,8 +320,11 @@ export class DiscordRest {
       }
       case "PATCH channels/:id/messages/:id":
         return server.edit(message, body as Partial<RESTPostAPIChannelMessageJSONBody>, files);
-      case "DELETE channels/:id/messages/:id":
-        return server.delete(message);
+      case "DELETE channels/:id/messages/:id": {
+        const reply = server.delete(message);
+        if (reply.status < 300) this.deleted.push(server.named(message));
+        return reply;
+      }
     }
     if (method === "POST" && parts[0] === "interactions")
       return server.interactions.answer(id, body);
