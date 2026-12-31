@@ -17,10 +17,13 @@ describe("isEventBusUnavailable", () => {
     const outages = [
       gaveUp,
       new Error("Connection is closed."),
+      new Error("Command aborted due to connection close"),
       Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:6379"), { code: "ECONNREFUSED" }),
       new Error("LOADING Redis is loading the dataset in memory"),
       new Error("OOM command not allowed when used memory > 'maxmemory'."),
-      new Error("MISCONF Redis is configured to save RDB snapshots, but it cannot persist on disk."),
+      new Error(
+        "MISCONF Redis is configured to save RDB snapshots, but it cannot persist on disk.",
+      ),
     ];
     for (const cause of outages) expect(isEventBusUnavailable(publishFailure(cause))).toBe(true);
   });

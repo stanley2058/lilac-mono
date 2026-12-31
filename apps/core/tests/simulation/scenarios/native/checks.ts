@@ -9,7 +9,7 @@ import type { Check } from "../core/state";
 import { stepChecks } from "../core/step-checks";
 import type { AgentAnswers } from "./answers";
 import type { Extra } from "./extras";
-import { keepsAnError, noteEndless } from "./known-faults";
+import { noteEndless } from "./known-faults";
 import { PromptChecks } from "./prompt-checks";
 import { RequestChecks } from "./request-checks";
 import type { NativeState } from "./state";
@@ -61,7 +61,6 @@ export function nativeChecks(
     unfinished: () => known,
     askedAt: () => askedAt,
     restart: input.restart,
-    isKept: () => keepsAnError(state),
   });
   const checks = [
     hangs,

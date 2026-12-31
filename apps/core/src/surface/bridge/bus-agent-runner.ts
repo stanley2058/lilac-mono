@@ -869,7 +869,6 @@ const TERMINAL_CLEANUP_SHUTDOWN_WAIT_MS = 4_000;
 const SHUTDOWN_ABORT_GRACE_MS = 500;
 const COMPACTED_TOOL_CALL_SESSION_LIMIT = 1_000;
 const LIVE_PARENT_RECONCILE_MS = 1_000;
-const NOTICE_RETRY_MS = 1_000;
 const STORAGE_RETRY_LIMIT_MS = 15_000;
 const NATIVE_REJECTION = { kind: "cancelled", code: "native-admission-rejected" } as const;
 const SUBAGENT_RESULT_MATERIALIZATION_ATTEMPTS = 3;
@@ -3631,8 +3630,6 @@ export async function startBusAgentRunner(params: {
         (error) => (TranscriptStoreSqliteDriverFailure.is(error) ? 0 : null),
       );
     let auxiliaryOutputTail = Promise.resolve();
-    /** Set when the bus did not take the terminal lifecycle. The final text does not wait for it. */
-    let republishTerminalLifecycle: (() => Promise<void>) | null = null;
     const publishCurrentLifecycle = async (input: {
       state: RequestLifecycleState;
       detail?: string;
@@ -3692,9 +3689,9 @@ export async function startBusAgentRunner(params: {
       );
       const publishError = published.match({ ok: () => null, err: (error) => error });
       if (!publishError) return;
-      republishTerminalLifecycle = publish;
+      // The final text does not depend on it.
       logger.error(
-        "failed to publish the end of a request before its final text",
+        "failed to publish the end of a request",
         formatBridgeTaggedErrorForLog(publishError, {
           requestId: headers.request_id,
           sessionId: headers.session_id,
@@ -4062,7 +4059,7 @@ export async function startBusAgentRunner(params: {
     let terminalMarkerOperation: Promise<void> | null = null;
     let terminalSurfaceWriteAttempted = false;
     let terminalSurfaceWriteInitiated = false;
-    let finishedAnswerUnsent = false;
+    let hasFinishedAnswer = next.recovery?.finishedReply !== undefined;
     let nativeTerminalPublished = nativeOutput === undefined;
     const publishNativeTerminal = async (kind: typeof requestTerminalKind): Promise<boolean> => {
       if (!nativeOutput || nativeTerminalPublished) return true;
@@ -4128,28 +4125,6 @@ export async function startBusAgentRunner(params: {
       requestTerminalKind = terminalKind;
       markActiveRunTerminal();
       await terminalMarkerOperation;
-      await publishRefusedTerminalLifecycle();
-    };
-    const publishRefusedTerminalLifecycle = async (): Promise<void> => {
-      const publishEnd = republishTerminalLifecycle;
-      if (!publishEnd) return;
-      const republished = await captureBusAgentRunnerOperation(
-        "terminal lifecycle republication",
-        publishEnd,
-      );
-      republished.match({
-        ok: () => undefined,
-        err: (error) => {
-          logger.error(
-            "failed to publish the end of a request",
-            formatBridgeTaggedErrorForLog(error, {
-              requestId: headers.request_id,
-              sessionId: headers.session_id,
-            }),
-          );
-          void ignoreDetachedFailure(repeatUnsentEnd(publishEnd));
-        },
-      });
     };
     const leaveAccepted = (failure: BusAgentRunnerOperationFailed) => {
       shouldTerminalizeRequest = false;
@@ -5934,6 +5909,14 @@ export async function startBusAgentRunner(params: {
             : undefined;
           let currentTextPhase: ReturnType<typeof openAIMessagePhase>;
           let retainedTextPhase: ReturnType<typeof openAIMessagePhase> = recoveredPhase;
+          const publishTextReset = (text: string): void => {
+            void publishAuxiliaryOutput("failed to take back text of an answer", () =>
+              outputPublisher.publishTextReset({
+                text,
+                ...(retainedTextPhase === undefined ? {} : { phase: retainedTextPhase }),
+              }),
+            );
+          };
           const publishSkipPreviewReset = () => {
             if (next.requestClient !== "discord") return;
             return outputPublisher.publishTextReset({
@@ -6216,13 +6199,11 @@ export async function startBusAgentRunner(params: {
                     turnPartialTextStartIndex,
                   );
                 }
-                void outputPublisher.publishTextReset({
-                  text:
-                    state.activeRun?.requestId === next.requestId
-                      ? state.activeRun.partialText
-                      : finalText,
-                  ...(retainedTextPhase === undefined ? {} : { phase: retainedTextPhase }),
-                });
+                publishTextReset(
+                  state.activeRun?.requestId === next.requestId
+                    ? state.activeRun.partialText
+                    : finalText,
+                );
                 pendingSilentTurnStartIndex =
                   agent.state.messages.length - event.newMessages.length;
               } else if (bufferNoReplyTurnText && pendingNoReplyTurnText.length > 0) {
@@ -6344,10 +6325,7 @@ export async function startBusAgentRunner(params: {
               turnPartialTextStartIndex = stablePartialText.length;
 
               if (event.type === "messages_reset") {
-                void outputPublisher.publishTextReset({
-                  text: stablePartialText,
-                  ...(retainedTextPhase === undefined ? {} : { phase: retainedTextPhase }),
-                });
+                publishTextReset(stablePartialText);
               }
 
               if (retryAttemptHadReasoning) {
@@ -7446,33 +7424,22 @@ export async function startBusAgentRunner(params: {
               : undefined,
           });
 
-          const publishAnswer = () =>
-            publishTerminalResponseText(
-              {
-                finalText,
-                delivery,
-                statsForNerdsLine,
-                usage: runStats.totalUsage
-                  ? {
-                      inputTokens: runStats.totalUsage.inputTokens ?? 0,
-                      outputTokens: runStats.totalUsage.outputTokens ?? 0,
-                      totalTokens: runStats.totalUsage.totalTokens ?? 0,
-                    }
-                  : undefined,
-              },
-              isCancelled ? "cancelled" : "completed",
-            );
-          const answered = await captureBusAgentRunnerOperation(
-            "final answer publication",
-            publishAnswer,
+          hasFinishedAnswer = true;
+          await publishTerminalResponseText(
+            {
+              finalText,
+              delivery,
+              statsForNerdsLine,
+              usage: runStats.totalUsage
+                ? {
+                    inputTokens: runStats.totalUsage.inputTokens ?? 0,
+                    outputTokens: runStats.totalUsage.outputTokens ?? 0,
+                    totalTokens: runStats.totalUsage.totalTokens ?? 0,
+                  }
+                : undefined,
+            },
+            isCancelled ? "cancelled" : "completed",
           );
-          if (answered.isErr()) {
-            if (!answered.error.outputTransportFailed)
-              return signalBusAgentRunnerHostFailure(answered.error);
-            finishedAnswerUnsent = true;
-            await publishAnswer();
-            finishedAnswerUnsent = false;
-          }
           emitTelemetryAgentRun({
             status: isCancelled ? "cancelled" : "resolved",
             durationMs: Date.now() - runStartedAt,
@@ -7524,8 +7491,12 @@ export async function startBusAgentRunner(params: {
           preserveWorkflowClaim = true;
         }
         const failure = runResult.error;
+        // The bus repeats what Redis does not take until Core stops.
+        const isUntoldByStop =
+          failure.failureKind === "event-bus-unavailable" && !hasFinishedAnswer;
         const isBrokenOffByStop =
           failure.failureKind === "shutdown-draining" ||
+          isUntoldByStop ||
           (shutdownAbortRequestIds.has(headers.request_id) &&
             failure.failureKind !== "pre-agent-cancelled");
         const failedCoreNamedRuntime = getCoreNamedClaudeRuntime();
@@ -7613,10 +7584,10 @@ export async function startBusAgentRunner(params: {
 
         if (resultUnstored) return leaveAccepted(failure);
 
-        const storedAnswerUnsent =
-          recoveredReply !== undefined && failure.failureKind === "event-bus-unavailable";
-        if (finishedAnswerUnsent || storedAnswerUnsent) {
-          if (!terminalSurfaceWriteAttempted) shouldTerminalizeRequest = false;
+        const isAnswerUnsent =
+          failure.failureKind === "event-bus-unavailable" || failure.outputTransportFailed;
+        if (hasFinishedAnswer && isAnswerUnsent) {
+          shouldTerminalizeRequest = false;
           logger.error(
             "finished answer waits until its request is taken up again",
             formatBridgeTaggedErrorForLog(failure, {
@@ -7624,7 +7595,6 @@ export async function startBusAgentRunner(params: {
               sessionId: headers.session_id,
             }),
           );
-          await publishRefusedTerminalLifecycle();
           return { status: "return", value: undefined } as const;
         }
 
@@ -8261,36 +8231,6 @@ export async function startBusAgentRunner(params: {
     );
   }
 
-  /** The runner reads no other request meanwhile, so an error that would come back each time ends this. */
-  async function repeatUnsentNotice(
-    announce: () => Promise<ResultType<void, BusAgentRunnerOperationFailed>>,
-  ): Promise<ResultType<void, BusAgentRunnerOperationFailed>> {
-    for (;;) {
-      const announced = await announce();
-      const unsent = announced.match({
-        ok: () => false,
-        err: ({ failureKind }) => failureKind === "event-bus-unavailable",
-      });
-      if (!unsent || draining) return announced;
-      await Bun.sleep(NOTICE_RETRY_MS);
-      if (draining) return announced;
-    }
-  }
-
-  /** The router holds back replies to a request until it reads of the end. */
-  async function repeatUnsentEnd(publish: () => Promise<void>): Promise<void> {
-    while (!draining && !stopped) {
-      await Bun.sleep(NOTICE_RETRY_MS);
-      if (draining || stopped) return;
-      const published = await captureBusAgentRunnerOperation(
-        "terminal lifecycle repetition",
-        publish,
-        reportFatalPanic,
-      );
-      if (published.match({ ok: () => true, err: () => false })) return;
-    }
-  }
-
   /** Ends a request that intake could not take in and that the bus will not deliver again. */
   async function endFailedIntake(
     msg: CmdRequestMessage,
@@ -8331,17 +8271,22 @@ export async function startBusAgentRunner(params: {
         }),
       );
     }
-    const announce = () =>
-      captureBusAgentRunnerOperation("request intake failure notice", () =>
-        announceFailedIntake(msg, headers, kind),
-      );
-    const announced = await (options?.lastDelivery ? repeatUnsentNotice(announce) : announce());
+    const announced = await captureBusAgentRunnerOperation("request intake failure notice", () =>
+      announceFailedIntake(msg, headers, kind),
+    );
     const announceError = announced.match({ ok: () => null, err: (failure) => failure });
     if (announceError) {
       logger.error(
         "request intake failure notice failed",
         formatBridgeTaggedErrorForLog(announceError, context),
       );
+      if (announceError.failureKind === "event-bus-unavailable") {
+        return Result.err(
+          new BusAgentRunnerRecoveryStopped({
+            message: "Core stopped before it could tell of a failed request",
+          }),
+        );
+      }
       if (!options?.lastDelivery || draining) return Result.err(error);
     }
 
@@ -8599,26 +8544,24 @@ export async function startBusAgentRunner(params: {
           )
         : null;
     if (nativeError) return false;
-    const announced = await repeatUnsentNotice(() =>
-      captureBusAgentRunnerOperation("accepted request failure notice", () =>
-        publishLifecycle({
-          bus,
-          headers: {
-            request_id: requestId,
-            session_id: sessionId,
-            request_client: entry.requestClient,
-          },
-          state: "failed",
-          detail: "stored request messages could not be loaded",
-        }),
-      ),
+    const announced = await captureBusAgentRunnerOperation("accepted request failure notice", () =>
+      publishLifecycle({
+        bus,
+        headers: {
+          request_id: requestId,
+          session_id: sessionId,
+          request_client: entry.requestClient,
+        },
+        state: "failed",
+        detail: "stored request messages could not be loaded",
+      }),
     );
     if (announced.isErr()) {
       logger.error(
         "accepted request failure notice failed",
         formatBridgeTaggedErrorForLog(announced.error, context),
       );
-      if (draining) return false;
+      if (draining || announced.error.failureKind === "event-bus-unavailable") return false;
     }
     releaseControlOwners([entry]);
     await requestEnds.end(

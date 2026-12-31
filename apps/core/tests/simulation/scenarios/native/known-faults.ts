@@ -24,21 +24,7 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A starting Core sends what waits before its runner subscribes. When Redis has lost the subscription of the earlier
   // Core, the new one begins after that request. Nobody ever hears of it, and its conversation waits for its end.
   "request-before-the-subscription-is-missed",
-  // Redis refuses the text of an error once. Core publishes the end of a finished answer again, but not that of a run that
-  // has failed. The turn shows the error, but its request stays open until the next start, and later messages wait.
-  "refused-error-waits-for-a-start",
-  // Core can end when an answer is out, but not in the checkpoint of its run yet. The next one repeats the run. When
-  // Redis then refuses an event of it, the run fails, and the transcript has no answer. The user still sees the whole
-  // one, but no later prompt has it.
-  "failed-repetition-forgets-the-answer",
 ]);
-
-/** Whether a later Core has repeated this run and failed. */
-export function hasFailedAgain(state: NativeState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("failed-repetition-forgets-the-answer")) return false;
-  const owner = state.ownerOf(requestId);
-  return owner?.outcome?.kind === "failed" && owner.recorder !== owner.endedBy;
-}
 
 /** Whether Redis has lost something that the runner had published for this run. */
 export function hasLostOutput(state: NativeState, requestId: string): boolean {
@@ -64,17 +50,6 @@ export function hasSaidMoreInALaterLife(calls: readonly ModelCall[]): boolean {
   if (!before?.complete || before.answer === undefined || !last) return false;
   if (before.generation === last.generation) return false;
   return last.texts.flatMap(eventsIn).length > before.texts.flatMap(eventsIn).length;
-}
-
-/** Whether a run has failed for its user, and its request has not. */
-export function keepsAnError(state: NativeState): boolean {
-  if (!KNOWN_FAULTS.has("refused-error-waits-for-a-start")) return false;
-  return state.waiting.some((request) => {
-    const input = state.inputOf(request);
-    if (!input?.turnId) return false;
-    const { turns } = state.history.latest(input.threadId);
-    return turns.find(({ id }) => id === input.turnId)?.state === "failed";
-  });
 }
 
 /** Notes what will never end, so that nobody waits for it. */

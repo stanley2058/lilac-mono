@@ -18,6 +18,8 @@ import {
 export type CoreRuntimeStopPass = "none" | "full" | "residual-router";
 
 const PUBLICATION_RETRY_STOP_DEADLINE_MS = 1_000;
+/** How much of the time of the producers Core still sends events again. The rest is for what their failure leaves to do. */
+const PUBLICATION_RETRY_SHARE = 0.75;
 
 export function selectCoreRuntimeStopPass(params: {
   readonly fullCleanupPending: boolean;
@@ -84,6 +86,8 @@ type StopInput = {
   readonly cleanup: CoreRuntimeCleanupSupervisor;
   /** Gives up the blob store of this process, so that no later start or maintenance uses it. */
   readonly takeBlobStore?: () => BlobStore | null;
+  /** From now on, an event that Redis does not take is a failure of its producer. */
+  readonly endPublicationRetries: () => void;
   readonly releases: RequestPipelineReleases;
   readonly reportFatalError: (error: Panic) => void;
 };
@@ -102,6 +106,20 @@ async function closeBlobStore(input: StopInput, owned: BlobStore | null): Promis
       err: (error) => cleanup.record("blobStore.close", error),
     });
   });
+}
+
+/** A part that waits for Redis must hear in time that it has to leave its event to the next start. */
+function schedulePublicationRetriesEnd(input: StopInput): { readonly endNow: () => void } {
+  const hasWork = input.pass === "full" && input.wasFullyStarted;
+  const producersLeaveMs = Math.max(0, deadlineOf(input, "producers") - Date.now());
+  const delayMs = hasWork ? producersLeaveMs * PUBLICATION_RETRY_SHARE : 0;
+  const timer = setTimeout(input.endPublicationRetries, delayMs);
+  return {
+    endNow() {
+      clearTimeout(timer);
+      input.endPublicationRetries();
+    },
+  };
 }
 
 async function stopRouterIngress({ pipeline, cleanup }: StopInput): Promise<void> {
@@ -383,6 +401,7 @@ export async function stopRequestPipeline(input: StopInput): Promise<void> {
 
 async function stopParts(input: StopInput): Promise<void> {
   const { pipeline, pass, cleanup } = input;
+  const publicationRetries = schedulePublicationRetriesEnd(input);
   // A job that ignores the first signal needs time of its own, so it gets that one now.
   void pipeline.jobs?.close();
   cleanup.allowUntil(deadlineOf(input, "start"));
@@ -393,6 +412,7 @@ async function stopParts(input: StopInput): Promise<void> {
   await cleanup.run("native.ingress.stop", async () => pipeline.native?.stopIngress());
   const blobStore = pass === "full" ? (input.takeBlobStore?.() ?? null) : null;
   await drain(input);
+  publicationRetries.endNow();
   const registry = pipeline.surfaces;
   cleanup.allowUntil(deadlineOf(input, "outputs"));
   if (pass === "full") await stopExecutionAndOutputs(input);

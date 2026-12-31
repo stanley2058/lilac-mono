@@ -36,8 +36,6 @@ export interface World {
    * that reach new ones, so they must have no text and no number of the case.
    */
   features?(): readonly string[];
-  /** Takes the error of a promise that nobody awaits, when the system itself deals with it. */
-  takeRejection?(error: unknown): boolean;
   close(): void;
 }
 
@@ -126,7 +124,6 @@ export async function runCase(input: {
     if (isOver) return;
     if (reason instanceof ProgramRejection) return reason.endProgram();
     if (world.processes.some(({ generation }) => generation?.isExiting)) return;
-    if (world.takeRejection?.(reason)) return;
     // The host does not say whose promise it was.
     const failed = [...generations(world)].find((life) => life.failedStatements.length > 0);
     if (failed) failed.uncaught("what nobody catches", reason);

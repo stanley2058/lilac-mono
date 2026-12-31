@@ -9,7 +9,7 @@ import { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { Result } from "better-result";
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,7 +19,11 @@ import {
   type CoreRuntimeCleanupSupervisor,
 } from "../../src/runtime/core-runtime-cleanup";
 import { startRequestDeliveryMaintenance } from "../../src/runtime/request-delivery-maintenance";
-import { createRequestPipeline, type RequestPipeline } from "../../src/runtime/request-pipeline";
+import {
+  createRequestPipeline,
+  STOP_LEAVES_MS,
+  type RequestPipeline,
+} from "../../src/runtime/request-pipeline";
 import {
   startRequestPipeline,
   type RequestPipelineParts,
@@ -243,13 +247,21 @@ function recordingCleanup(labels: string[]): CoreRuntimeCleanupSupervisor {
   };
 }
 
-function stop(pipeline: RequestPipeline, labels: string[], wasFullyStarted: boolean) {
+const STOP_DEADLINE_MS = 5_000;
+
+function stop(
+  pipeline: RequestPipeline,
+  labels: string[],
+  wasFullyStarted: boolean,
+  endPublicationRetries = (): void => undefined,
+) {
   return stopRequestPipeline({
     pipeline,
     pass: "full",
     wasFullyStarted,
-    hardDeadlineAtMs: Date.now() + 5_000,
+    hardDeadlineAtMs: Date.now() + STOP_DEADLINE_MS,
     cleanup: recordingCleanup(labels),
+    endPublicationRetries,
     releases: { "bus.close": async () => undefined },
     reportFatalError: (error) => {
       throw error;
@@ -382,6 +394,25 @@ describe("request pipeline", () => {
     expect(pipeline.fullCleanupPending).toBe(false);
   });
 
+  it("ends the retries of publications in time for a run that waits for one", async () => {
+    const pipeline = createRequestPipeline();
+    const parts = await everyPart([], pipeline);
+    expect((await startRequestPipeline(pipeline, parts)).isOk()).toBe(true);
+    const ended = Promise.withResolvers<void>();
+    pipeline.agentRunner!.beginDrain = () => ended.promise;
+    const labels: string[] = [];
+    jest.useFakeTimers();
+    try {
+      const stopping = stop(pipeline, labels, true, () => ended.resolve());
+      while (labels.at(-1) !== "graceful.agentRunner.beginDrain") await Promise.resolve();
+      jest.advanceTimersByTime(STOP_DEADLINE_MS - STOP_LEAVES_MS.producers - 1);
+      await stopping;
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(labels).toContain("bus.close");
+  });
+
   it("stops what has started when a part fails, without a drain", async () => {
     const calls: string[] = [];
     const pipeline = createRequestPipeline();
@@ -394,7 +425,9 @@ describe("request pipeline", () => {
     await expect(started).rejects.toBe(failure);
 
     const labels: string[] = [];
-    await stop(pipeline, labels, false);
+    const ended = Promise.withResolvers<void>();
+    await stop(pipeline, labels, false, ended.resolve);
+    await ended.promise;
     expect(labels).toEqual([
       "scheduleService.stop",
       "native.ingress.stop",
@@ -439,6 +472,7 @@ describe("a stop of the request pipeline", () => {
       // Each phase is over at once.
       hardDeadlineAtMs: Date.now(),
       cleanup,
+      endPublicationRetries: () => undefined,
       releases: {
         "bus.close": () => never,
         "transcriptStore.close": async () => void closed.push("transcripts"),

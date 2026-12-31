@@ -116,7 +116,8 @@ export function isDropped(state: CoreState, message: Message): boolean {
   if (!core && !message.core?.alive) return true;
   if (!core)
     return KNOWN_FAULTS.has("message-in-lost-session-is-dropped") && chat.gateway.hasLost(id);
-  if (chat.unheard.has(id)) return KNOWN_FAULTS.has("unpublished-event-is-dropped");
+  // A Core that stops while Redis is gone says in its log what it could not publish.
+  if (chat.unheard.has(id) && stopping.has(core)) return true;
   const { entry, isEarly, handledBy } = state.arrivals.get(id) ?? {};
   if (entry === undefined) {
     // Only the memory of Core had it.

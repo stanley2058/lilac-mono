@@ -4,12 +4,12 @@ An orderly stop closes the bus before it drains, so the end of a run and its las
 `recovery` must notice an answer that stays incomplete after the next start.
 
 diff --git a/apps/core/src/runtime/request-pipeline-stop.ts b/apps/core/src/runtime/request-pipeline-stop.ts
-index 456822402..dcf672fc0 100644
+index b48c717dc..646cbbece 100644
 --- a/apps/core/src/runtime/request-pipeline-stop.ts
 +++ b/apps/core/src/runtime/request-pipeline-stop.ts
-@@ -393,4 +393,5 @@ async function stopParts(input: StopInput): Promise<void> {
+@@ -412,4 +412,5 @@ async function stopParts(input: StopInput): Promise<void> {
    await cleanup.run("native.ingress.stop", async () => pipeline.native?.stopIngress());
    const blobStore = pass === "full" ? (input.takeBlobStore?.() ?? null) : null;
 +  await cleanup.run("bus.close", input.releases["bus.close"]);
    await drain(input);
-   const registry = pipeline.surfaces;
+   publicationRetries.endNow();

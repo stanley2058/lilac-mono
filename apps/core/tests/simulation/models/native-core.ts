@@ -131,7 +131,9 @@ async function startCore(
   });
   let runtime: NativeRuntime | undefined;
   const log = (message: string): void => generation.note(`logs ${message}`);
-  const lilacBus = eventBus.createLilacBus(
+  const ended = new AbortController();
+  generation.onEnd(() => ended.abort());
+  const transportBus = eventBus.createLilacBus(
     connection.bus,
     native.bus.createCoreEventBusDeliveryOptions({
       redis: connection.redis,
@@ -141,6 +143,7 @@ async function startCore(
       reportFatalError: fatal,
     }),
   );
+  const lilacBus = eventBus.repeatPublications(transportBus, ended.signal);
   const transcript = new transcripts.SqliteTranscriptStore(
     path.join(directory, DATABASES.transcripts),
   );

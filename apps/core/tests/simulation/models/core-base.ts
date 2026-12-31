@@ -127,7 +127,9 @@ export function openCoreBase(input: {
     }),
   );
   const publisher = delivery.createLilacBusRequestDeliveryPublisher(transportBus);
-  const bus = delivery.createDurableCoreRequestBus({ transportBus, coordinator, publisher });
+  const engineBus = delivery.createDurableCoreRequestBus({ transportBus, coordinator, publisher });
+  const repeats = new AbortController();
+  const bus = eventBus.repeatPublications(engineBus, repeats.signal);
 
   let stopping = false;
   let isFullyStarted = false;
@@ -202,6 +204,7 @@ export function openCoreBase(input: {
           hardDeadlineAtMs ?? Date.now() + order.pipeline.DEFAULT_HARD_SHUTDOWN_DEADLINE_MS,
         cleanup,
         releases: released,
+        endPublicationRetries: () => repeats.abort(),
         reportFatalError: fatal,
       });
       for (const { label } of cleanup.failures) generation.note(`could not stop ${label}`);
@@ -217,6 +220,8 @@ export function openCoreBase(input: {
     publisher,
     redis: connection.redis,
     bus,
+    /** The engine repeats its own publications. */
+    engineBus,
     /** By the ID of a publication, what the trace calls its request. */
     publications,
     parts,

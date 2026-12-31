@@ -316,6 +316,7 @@ export async function startSimulatedCore(input: {
     createEngine: () =>
       new workflow.engine.WorkflowEngine({
         ...own,
+        bus: base.engineBus,
         dataDir: directory,
         blobStore,
         subscriptionId: "engine",

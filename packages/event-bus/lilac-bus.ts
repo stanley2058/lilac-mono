@@ -118,7 +118,7 @@ function requireRequestId(
   return Result.ok(requestId);
 }
 
-function getTopicForType<TType extends LilacEventType>(
+export function getTopicForType<TType extends LilacEventType>(
   type: TType,
   headers: LilacEnvelopeHeaders | undefined,
 ): ResultType<LilacTopicForType<TType>, EventPublishContractInvalid> {

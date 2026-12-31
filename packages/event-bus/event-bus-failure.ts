@@ -31,6 +31,7 @@ const CONNECTION_ERROR_CODES = new Set([
 ]);
 /** What ioredis gives a command that it could not send or that got no answer. */
 const CONNECTION_ERROR_MESSAGES = new Set([
+  "Command aborted due to connection close",
   "Command timed out",
   "Connection is closed.",
   "Stream isn't writeable and enableOfflineQueue options is false",

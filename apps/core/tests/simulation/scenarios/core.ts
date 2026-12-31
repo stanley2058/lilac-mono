@@ -28,7 +28,7 @@ import { extendCore } from "./core/extensions";
 import { EXTRAS, extraWork } from "./core/extra-work";
 import { SimulatedGate } from "./core/gate";
 import { heartbeatChecks, isHeartbeat } from "./core/heartbeat-checks";
-import { isFailedTextReset, leftInRedis } from "./core/known-faults";
+import { leftInRedis } from "./core/known-faults";
 import { leftovers } from "./core/leftover-checks";
 import { CoreLife } from "./core/life";
 import { ENDS_WITHIN_MS, lifeChecks } from "./core/life-checks";
@@ -511,13 +511,6 @@ export const core: Scenario = {
       probe() {
         probing = true;
         users.send(total + 2, { act: "mention", tools: 1 });
-      },
-      takeRejection(error) {
-        if (!isFailedTextReset(error)) return false;
-        const generation = state.core;
-        if (generation?.alive)
-          generation.task("rejection", async () => life.fatal(generation, error));
-        return true;
       },
       close() {
         state.close();

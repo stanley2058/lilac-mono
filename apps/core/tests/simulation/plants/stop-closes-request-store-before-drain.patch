@@ -6,12 +6,12 @@ The next start goes on with such a run, so nobody loses anything. What is left i
 which a campaign reports as a defect.
 
 diff --git a/apps/core/src/runtime/request-pipeline-stop.ts b/apps/core/src/runtime/request-pipeline-stop.ts
-index 456822402..a637e7860 100644
+index b48c717dc..a80c34a82 100644
 --- a/apps/core/src/runtime/request-pipeline-stop.ts
 +++ b/apps/core/src/runtime/request-pipeline-stop.ts
-@@ -393,4 +393,5 @@ async function stopParts(input: StopInput): Promise<void> {
+@@ -412,4 +412,5 @@ async function stopParts(input: StopInput): Promise<void> {
    await cleanup.run("native.ingress.stop", async () => pipeline.native?.stopIngress());
    const blobStore = pass === "full" ? (input.takeBlobStore?.() ?? null) : null;
 +  await cleanup.run("requestDeliveryStore.close", input.releases["requestDeliveryStore.close"]);
    await drain(input);
-   const registry = pipeline.surfaces;
+   publicationRetries.endNow();

@@ -5,7 +5,6 @@ import type { StoredInput } from "../../models/native-history";
 import { hasCutHistory } from "../core/model-faults";
 import type { Check } from "../core/state";
 import {
-  hasFailedAgain,
   hasLostOutput,
   isForgottenSteer,
   withoutUnshownText,
@@ -118,7 +117,6 @@ export class PromptChecks implements Check {
       if (!call.inputs.includes(name))
         this.#violation("prompt-has-the-conversation", call, `lacks ${name}`);
       if (call.isCompacted || call.isShortened || hasLostOutput(this.state, requestId)) continue;
-      if (hasFailedAgain(this.state, requestId)) continue;
       if (this.answers.saidIn(requestId, answer).some((text) => said.includes(text))) continue;
       this.#violation("prompt-has-the-conversation", call, `lacks the answer to ${name}`);
     }

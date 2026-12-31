@@ -15,6 +15,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
   createLilacBus,
+  repeatPublications,
   EventDeliveryTransportFailed,
   EventPublishTransportFailed,
   type EventDeliveryDoneError,
@@ -1505,7 +1506,7 @@ describe("storage errors at intake", () => {
     const storage = failingDelivery(() => true);
     const bus = createLilacBus(createInMemoryRawBus());
     await using harness = await startScriptedRunner({
-      bus,
+      bus: repeatPublications(bus, new AbortController().signal),
       requestDelivery: storage.requestDelivery,
       doStream: async () => level1TextStep("must not run"),
     });
@@ -1529,6 +1530,30 @@ describe("storage errors at intake", () => {
     if (published) await lifecycle.terminal;
     expect(lifecycle.states.at(-1)).toBe(published);
     expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+  });
+
+  it("leaves a dead-lettered request to the next start when Core stops during an outage", async () => {
+    const storage = failingDelivery(() => true);
+    const publications = new AbortController();
+    const raw = createInMemoryRawBus({
+      onPublish: () => {
+        publications.abort();
+        throw new Error("Connection is closed.");
+      },
+    });
+    await using harness = await startScriptedRunner({
+      bus: repeatPublications(createLilacBus(raw), publications.signal),
+      requestDelivery: storage.requestDelivery,
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const ended = await harness.runner.endDeadLetteredRequest(
+      deadLetteredRecord("discord:dead-lettered-stop:input", "dead-lettered-stop"),
+      "1-0",
+    );
+    expect(ended.match({ ok: () => null, err: ({ _tag }) => _tag })).toBe(
+      "BusAgentRunnerRecoveryStopped",
+    );
+    expect(storage.outcomes).toEqual([]);
   });
 
   it("reports the end of its request subscription as fatal, but not its own stop", async () => {

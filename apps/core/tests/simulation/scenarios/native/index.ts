@@ -28,7 +28,6 @@ import { PageChecks } from "../client/pages";
 import { Returning } from "../client/returning";
 import { Scene } from "../client/scene";
 import { Workload } from "../client/workload";
-import { isFailedTextReset } from "../core/known-faults";
 import { CoreLife } from "../core/life";
 import { AgentAnswers } from "./answers";
 import { nativeChecks } from "./checks";
@@ -245,13 +244,6 @@ export const native: Scenario = {
         return isStuck && !closing.active ? [] : waiting;
       },
       probe: () => closing.probe(),
-      takeRejection(error) {
-        if (!isFailedTextReset(error)) return false;
-        const generation = state.core;
-        if (generation?.alive)
-          generation.task("rejection", async () => life.fatal(generation, error));
-        return true;
-      },
       close() {
         people.close();
         extra.close();

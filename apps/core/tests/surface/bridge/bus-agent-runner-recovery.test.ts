@@ -12,6 +12,7 @@ import path from "node:path";
 import {
   buildCoreLineageManifestV2,
   createLilacBus,
+  repeatPublications,
   lilacEventTypes,
   outReqTopic,
   type StoredMessageV1,
@@ -834,7 +835,7 @@ describe("durable accepted runner recovery", () => {
     }
   });
 
-  it("keeps recovery ownership when both terminal surface publications fail", async () => {
+  it("keeps recovery ownership when the terminal surface publication fails", async () => {
     let terminalSurfaceAttempts = 0;
     const terminalSurfaceFailed = Promise.withResolvers<void>();
     const liveParentClosed = Promise.withResolvers<void>();
@@ -845,7 +846,7 @@ describe("durable accepted runner recovery", () => {
       onPublish: (eventType) => {
         if (eventType !== lilacEventTypes.EvtAgentOutputResponseText) return;
         terminalSurfaceAttempts += 1;
-        if (terminalSurfaceAttempts === 2) terminalSurfaceFailed.resolve(undefined);
+        terminalSurfaceFailed.resolve(undefined);
         throw new Error("injected terminal surface publication failure");
       },
     });
@@ -938,7 +939,7 @@ describe("durable accepted runner recovery", () => {
       await expect(lifecycle.terminal).resolves.toBe("resolved");
       await runner.waitForIdle();
 
-      expect(terminalSurfaceAttempts).toBe(2);
+      expect(terminalSurfaceAttempts).toBe(1);
       expect(terminalMarks).toBe(0);
       expect(reconciliations).toBe(0);
       expect(store.load(requestDeliveryId).unwrap().state).toBe("accepted");
@@ -947,24 +948,33 @@ describe("durable accepted runner recovery", () => {
     }
   });
 
-  describe("when the bus refuses events at the end of a finished answer", () => {
+  describe("when the bus refuses events of a run", () => {
+    type PublishedEvent = { type: string; state?: string; finalText?: string };
+    const outage = () => new Error("Connection is closed.");
+    const refusal = () => new Error("WRONGTYPE Operation against a key");
+
     async function answerWhile(
-      refuses: (event: { state?: string; finalText?: string }) => boolean,
-      options: { readonly untilEnd?: boolean } = {},
+      refuse: (event: PublishedEvent, stop: () => void) => Error | undefined,
+      answer = () => level1TextStep("the answer"),
     ) {
-      const events: Array<{ state?: string; finalText?: string }> = [];
+      const events: PublishedEvent[] = [];
       const attempted: string[] = [];
-      const ended = Promise.withResolvers<void>();
-      const bus = createLilacBus(
-        createInMemoryRawBus({
-          onPublish: (_type, data) => {
-            const event = data as { state?: string; finalText?: string };
-            if (event.finalText !== undefined) attempted.push(event.finalText);
-            if (refuses(event)) throw new Error("injected publication failure");
-            events.push(event);
-            if (event.state === "resolved") ended.resolve(undefined);
-          },
-        }),
+      const taken = Promise.withResolvers<void>();
+      const publications = new AbortController();
+      const bus = repeatPublications(
+        createLilacBus(
+          createInMemoryRawBus({
+            onPublish: (type, data) => {
+              const event = { ...(data as object), type } as PublishedEvent;
+              if (event.state === "running") taken.resolve();
+              if (event.finalText !== undefined) attempted.push(event.finalText);
+              const failure = refuse(event, () => publications.abort());
+              if (failure) throw failure;
+              events.push(event);
+            },
+          }),
+        ),
+        publications.signal,
       );
       using delivery = openRequestDelivery();
       const requestDeliveryId = crypto.randomUUID();
@@ -974,22 +984,18 @@ describe("durable accepted runner recovery", () => {
         requestDeliveryId,
         messages: [{ role: "user", content: "question" }],
       });
-      const modelCalled = Promise.withResolvers<void>();
       await using harness = await startScriptedRunner({
         bus,
         requestDelivery: delivery.requestDelivery,
         reportFatalPanic: () => undefined,
-        doStream: async () => {
-          modelCalled.resolve(undefined);
-          return level1TextStep("the answer");
-        },
+        doStream: async () => answer(),
       });
       await harness.publish({ ...request, requestDeliveryId, text: "question" });
-      await modelCalled.promise;
+      await taken.promise;
       await harness.runner.waitForIdle();
-      if (options.untilEnd) await ended.promise;
       return {
         attempted,
+        published: events.map(({ type }) => type),
         finalTexts: events.flatMap(({ finalText }) => (finalText === undefined ? [] : [finalText])),
         ends: events.flatMap(({ state }) =>
           state === "resolved" || state === "failed" || state === "cancelled" ? [state] : [],
@@ -998,71 +1004,93 @@ describe("durable accepted runner recovery", () => {
       };
     }
 
-    const once = <T>(matches: (event: T) => boolean) => {
-      let refused = false;
-      return (event: T) => {
-        if (refused || !matches(event)) return false;
-        refused = true;
-        return true;
-      };
+    const times = (count: number, matches: (event: PublishedEvent) => boolean) => {
+      let left = count;
+      return (event: PublishedEvent) => (matches(event) && left-- > 0 ? outage() : undefined);
     };
+    const isEnd = ({ state }: PublishedEvent) => state === "resolved" || state === "failed";
+    const isFinalText = ({ finalText }: PublishedEvent) => finalText !== undefined;
 
-    it("sends the answer and then the end that was refused", async () => {
-      expect(await answerWhile(once(({ state }) => state === "resolved"))).toMatchObject({
+    it.each([
+      { name: "its end", matches: isEnd },
+      { name: "its answer", matches: isFinalText },
+      {
+        name: "the start of its reply",
+        matches: ({ type }: PublishedEvent) => type === lilacEventTypes.EvtRequestReply,
+      },
+      {
+        name: "its start",
+        matches: ({ state }: PublishedEvent) => state === "running",
+      },
+    ])("sends $name again until Redis takes it", async ({ matches }) => {
+      expect(await answerWhile(times(2, matches))).toMatchObject({
+        published: expect.arrayContaining([lilacEventTypes.EvtRequestReply]),
         finalTexts: ["the answer"],
         ends: ["resolved"],
         delivery: "terminal",
       });
     });
 
+    it("sends the error of a failed run again until Redis takes it", async () => {
+      const failing = (): never => {
+        throw new Error("synthetic model failure");
+      };
+      const sent = await answerWhile(
+        times(3, (event) => isEnd(event) || isFinalText(event)),
+        failing,
+      );
+      expect(sent.finalTexts).toEqual([expect.stringContaining("synthetic model failure")]);
+      expect(sent).toMatchObject({ ends: ["failed"], delivery: "terminal" });
+    });
+
+    it("ends a run whose text cannot be taken back", async () => {
+      let resets = 0;
+      const refuses = ({ type }: PublishedEvent) => {
+        if (type !== lilacEventTypes.EvtAgentOutputTextReset) return undefined;
+        resets += 1;
+        return refusal();
+      };
+      expect(await answerWhile(refuses, () => level1TextStep("NO_REPLY"))).toMatchObject({
+        ends: ["resolved"],
+        delivery: "terminal",
+      });
+      expect(resets).toBeGreaterThan(0);
+    });
+
     it("sends the answer when no end can be sent", async () => {
-      const refusesEnds = ({ state }: { state?: string }) =>
-        state === "resolved" || state === "failed";
-      expect(await answerWhile(refusesEnds)).toMatchObject({
+      expect(await answerWhile((event) => (isEnd(event) ? refusal() : undefined))).toMatchObject({
         finalTexts: ["the answer"],
         ends: [],
         delivery: "terminal",
       });
     });
 
-    it("sends the end later when the bus takes it again", async () => {
-      let refusals = 2;
-      const refusesTwice = ({ state }: { state?: string }) =>
-        state === "resolved" && refusals-- > 0;
-      expect(await answerWhile(refusesTwice, { untilEnd: true })).toMatchObject({
-        finalTexts: ["the answer"],
-        ends: ["resolved"],
-        delivery: "terminal",
-      });
-    });
-
-    it("sends the answer again and not an error when it was refused", async () => {
-      expect(await answerWhile(once(({ finalText }) => finalText !== undefined))).toMatchObject({
-        finalTexts: ["the answer"],
-        ends: ["resolved"],
-        delivery: "terminal",
-      });
-    });
-
     it("keeps the request for the next start when the answer cannot be sent", async () => {
-      expect(await answerWhile(({ finalText }) => finalText !== undefined)).toMatchObject({
-        attempted: ["the answer", "the answer"],
+      const refuses = (event: PublishedEvent) => (isFinalText(event) ? refusal() : undefined);
+      expect(await answerWhile(refuses)).toMatchObject({
+        attempted: ["the answer"],
         finalTexts: [],
         delivery: "accepted",
       });
     });
 
-    it("sends the refused end when the answer cannot be sent", async () => {
-      let refusals = 3;
-      const refusesUntilTheBusIsBack = ({ state, finalText }: Partial<Record<string, string>>) =>
-        (state === "resolved" || finalText !== undefined) && refusals-- > 0;
-      expect(await answerWhile(refusesUntilTheBusIsBack)).toMatchObject({
-        attempted: ["the answer", "the answer"],
-        finalTexts: [],
-        ends: ["resolved"],
-        delivery: "accepted",
-      });
-    });
+    it.each([
+      { name: "answer", matches: isFinalText },
+      {
+        name: "first event",
+        matches: ({ state }: PublishedEvent) => state === "running",
+      },
+    ])(
+      "keeps the request for the next start when Core stops before its $name is sent",
+      async ({ matches }) => {
+        const sent = await answerWhile((event, stop) => {
+          if (!matches(event)) return undefined;
+          stop();
+          return outage();
+        });
+        expect(sent).toMatchObject({ finalTexts: [], delivery: "accepted" });
+      },
+    );
   });
 
   describe("when a checkpoint that holds a steer cannot be loaded", () => {

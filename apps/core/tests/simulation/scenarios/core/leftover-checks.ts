@@ -7,7 +7,6 @@ import {
   isCancelledInTheQueue,
   isLeftByCancel,
   isOutdated,
-  isUnannounced,
   isUnread,
   KNOWN_FAULTS,
   losesItsStart,
@@ -73,18 +72,11 @@ function isExcused(state: CoreState, id: string): boolean {
   if (lookOf(state, id) === "unfinished" && isLeftByCancel(state, requestId)) return true;
   if (lookOf(state, id) === FROZEN && chat.rest.unchanged.has(id))
     return KNOWN_FAULTS.has("ended-preview-stays");
-  if (isOrphan && hasFailedUnannounced(state, requestId)) return true;
   if (isOrphan && isPassedOver(state, id, requestId)) return true;
   if (isOrphan && isCancelledInTheQueue(state, requestId)) return true;
   if (!KNOWN_FAULTS.has("answer-of-ended-core-stays-open")) return false;
   if (isOrphan && isBegunTooLate(state, requestId, state.relayed.get(requestId))) return true;
   return isCutOff(state, requestId) || isBegunTooLate(state, requestId, writer);
-}
-
-function hasFailedUnannounced(state: CoreState, requestId: string): boolean {
-  return [...state.requests.values()].some(
-    (request) => request.requestId === requestId && isUnannounced(state, request),
-  );
 }
 
 /** Whether a message has joined the request, or has at least moved its answer. */

@@ -10,7 +10,6 @@ import {
   isInUnmadeRequest,
   isOutdated,
   isTakenButCutOff,
-  isUnannounced,
   isUnread,
   losesItsLastEdit,
   losesItsStart,
@@ -153,7 +152,7 @@ export function owesAnswer(state: CoreState, request: Request): boolean {
   if (inputs.length === 0 || !outcome || outcome.kind === "cancelled") return false;
   if (state.cancelled.has(requestId) || state.chat.harmed.has(requestId)) return false;
   if (isUnread(state, requestId) || isOutdated(state, requestId)) return false;
-  if (isCancelledEarly(state, requestId) || isUnannounced(state, request)) return false;
+  if (isCancelledEarly(state, requestId)) return false;
   if (isUnfinished(state, requestId)) return false;
   if (isLostWithCore(state, request) || ranAgain(state, request)) return false;
   if (isInUnmadeRequest(state, request)) return false;

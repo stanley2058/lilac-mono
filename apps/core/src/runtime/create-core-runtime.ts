@@ -51,7 +51,7 @@ import { watch, type FSWatcher } from "node:fs";
 import fs from "node:fs/promises";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
-import { lilacEventTypes } from "@stanley2058/lilac-event-bus";
+import { lilacEventTypes, repeatPublications } from "@stanley2058/lilac-event-bus";
 
 import { DiscordAdapter } from "@stanley2058/lilac-surface-discord/discord-adapter";
 import { createDiscordResourceOriginAdapter } from "@stanley2058/lilac-surface-discord/discord-resource-origin";
@@ -532,6 +532,7 @@ export async function createCoreRuntime(
   };
   syncTelemetryConfig(initialCoreConfig);
   const pipeline = createRequestPipeline();
+  const publications = new AbortController();
   let nativeInstallation: NativeInstallation | null = null;
   let nativeConversationPlanner: ConversationThreadToolService | undefined;
   let activeTranscriptRetention = initialCoreConfig.agent.transcriptRetention;
@@ -1266,11 +1267,13 @@ export async function createCoreRuntime(
             );
           }
           const requestDeliveryPublisher = createLilacBusRequestDeliveryPublisher(bus);
-          const durableBus = createDurableCoreRequestBus({
+          // Its publications end with their run, so it repeats them itself.
+          const engineBus = createDurableCoreRequestBus({
             transportBus: bus,
             coordinator: requestDeliveryCoordinator,
             publisher: requestDeliveryPublisher,
           });
+          const durableBus = repeatPublications(engineBus, publications.signal);
           const discordRequestDelivery: DiscordRequestDeliveryPort = {
             async prepareAndPublish(input) {
               return (
@@ -2031,7 +2034,7 @@ export async function createCoreRuntime(
             },
             createEngine: () =>
               new WorkflowEngine({
-                bus: durableBus,
+                bus: engineBus,
                 store: activeDurableWorkflowStore,
                 dataDir: env.dataDir,
                 blobStore: activeBlobStore,
@@ -2160,6 +2163,7 @@ export async function createCoreRuntime(
         return owned;
       },
       reportFatalError,
+      endPublicationRetries: () => publications.abort(),
       releases: {
         "redisHealthPing.close": async () => redisHealthPing.close(),
         "bus.close": async () => {

@@ -62,8 +62,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // and posts the whole answer twice. The same happens a minute after a crash, when Core had not acknowledged that event.
   // When Core still knows the message of the answer, it writes the answer into that again, so only a file is there twice.
   "late-event-doubles-answer",
-  // An event that the adapter cannot publish, because Redis is gone for longer than its client waits, is only logged.
-  "unpublished-event-is-dropped",
   // A run that goes on after a crash stores only what it did since then, unless Core still knows where the input of
   // the run ended. Later prompts then have its answer without the tools that ran before the crash. Core does not know it
   // after a compaction either, so they lack the summary too.
@@ -92,9 +90,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // the user gets a second message that says "<empty_string>", or none, and the first one never becomes a finished
   // answer. In a silent preview, nobody is notified of it.
   "steered-answer-ends-empty",
-  // A runner tries twice to publish an answer that it has finished. If Redis takes neither, the answer stays in the
-  // store, and its user waits until Core starts again for another reason.
-  "finished-answer-waits-for-a-start",
   // A run starts with the ends of jobs that no run has marked as told. The history that it got can have one already,
   // from a run that was cancelled or cut off while a model read it. The runner compares with an empty history.
   "unread-job-news-comes-again",
@@ -102,9 +97,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // message gets that turn in addition to the history of the chat, so its prompt has the earlier work twice. If Core
   // then goes on with it after a restart, it refuses the repeated tool calls and the request fails.
   "woken-run-repeats-the-history",
-  // Nobody awaits the event that takes back text of an answer, for a reply that is skipped or a model that is asked
-  // again. When Redis is gone for longer than its client waits, the error ends Core.
-  "failed-text-reset-ends-core",
   // A resume tells the engine to send the prompt of the agent again when no runner holds the request at that moment.
   // After a restart the runner goes on with the request by itself. The engine then refuses its result, and the run
   // waits until its agent has been idle for ten minutes. A clock that jumps an hour ahead has the same effect, because
@@ -162,9 +154,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // Redis stores the file of an answer twice when its reply is lost and the client sends the entry again. The answer
   // then has the file twice.
   "file-is-sent-twice",
-  // Redis is gone or full when a run begins, so the event is lost that starts the reply. The run fails and publishes its
-  // error, but nothing reads it, so its user never hears of it. What an earlier life has shown of the answer stays.
-  "failed-run-is-not-announced",
   // A message that joins a request keeps its own identity, which is not the one that the ID of the request names. A
   // Core that starts takes this for a forged one, so a run that begins with such a message is restricted: its agent
   // cannot read or change files, and its commands run in the sandbox. The cancel of a request does the same to it when
@@ -266,18 +255,6 @@ export function isTakenUnheard({ logs }: CoreState, writtenAt: number): boolean 
   return logs.some(({ message, at }) => message === LOOK_FAILED && at >= writtenAt);
 }
 
-/** Whether Core has stored an answer that it finished, and only its next start publishes it. */
-export function keepsAnAnswer({ records }: RunState): boolean {
-  if (!KNOWN_FAULTS.has("finished-answer-waits-for-a-start")) return false;
-  const finished = records.read(
-    `SELECT 1 FROM agent_run_wal_heads AS head
-     JOIN agent_run_wal_events AS event ON event.request_delivery_id = head.request_delivery_id
-       AND event.sequence = head.checkpoint_sequence
-     WHERE head.state = 'active' AND event.payload_json LIKE '%"finishedReply":%'`,
-  );
-  return finished.length > 0;
-}
-
 /** Whether the router has dropped the message for a request that it only believes to exist. */
 export function isInUnmadeRequest(
   { requests, unclearRepeats }: CoreState,
@@ -316,12 +293,6 @@ export function isCancelledInTheQueue({ requests }: CoreState, requestId: string
       request.queue === "prompt" &&
       request.outcome?.code === "cancelled-while-queued",
   );
-}
-
-/** Whether Core could not publish that text of an answer is taken back. Bun ends a process that leaves an error alone. */
-export function isFailedTextReset(error: unknown): boolean {
-  if (!KNOWN_FAULTS.has("failed-text-reset-ends-core") || !(error instanceof Error)) return false;
-  return error.name === "AgentOutputPublishFailed" && Reflect.get(error, "label") === "text reset";
 }
 
 /** What Core has left in Redis for good. Whether it trims the topics is a matter of the `delivery` scenario. */
@@ -572,19 +543,6 @@ export function canCancelAt(state: CoreState, name: string, requestId: string): 
       request.names.has(name) &&
       (request.queue === "prompt" || isInTheQueue),
   );
-}
-
-/** Whether the run could not say that its reply begins, so that nothing shows how it ended. */
-export function isUnannounced(state: CoreState, { id, requestId, outcome, writer }: Request) {
-  if (!KNOWN_FAULTS.has("failed-run-is-not-announced") || outcome?.kind !== "failed") return false;
-  const { answers, rest } = state.chat;
-  const isShown = answers.some(
-    (answer) => answer.requestId === requestId && rest.writers.get(answer.id) === writer,
-  );
-  if (isShown) return false;
-  return state
-    .outputsOf(requestId)
-    .some((output) => output.id === id && output.text === "Error: Event publish failed");
 }
 
 /** Whether Discord has not taken the last text of a part of the answer, before the rest of it moved below a message. */
