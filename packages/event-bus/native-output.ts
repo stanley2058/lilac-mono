@@ -80,6 +80,8 @@ export const nativeOutputEventSchema = z.strictObject({
   generation: position,
   requestId: id,
   attemptId: id,
+  /** Counts the starts of the output for a request. Events of older versions do not have it. */
+  run: z.number().int().positive().optional(),
   sequence: z.number().int().positive(),
   ordinal: z.number().int().positive(),
   eventId: id,

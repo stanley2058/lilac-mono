@@ -4,7 +4,6 @@ import {
   isUnfinished,
   type AuthoritativeHistory,
   type HistoryTurn,
-  type Receipt,
   type StoredInput,
 } from "../../models/native-history";
 import type { AnswerSource } from "../../models/native-ledger";
@@ -215,8 +214,6 @@ export class MessageFate {
         this.answers.agreesWith?.(input.requestId, turn) ??
         (turn.state === "canceled" ? isPrefix() : written.text === turn.answer);
       if (matches) continue;
-      if (hasOldOutput(input, history) && KNOWN_FAULTS.has("old-output-stays-in-the-answer"))
-        continue;
       simulation.violation({
         invariant: "an-answer-is-stored-as-written",
         operation: `${turn.state} turn`,
@@ -284,21 +281,6 @@ export class MessageFate {
   #violation(invariant: string, { name, mode }: Sent, what: string): void {
     this.simulation.violation({ invariant, operation: mode, detail: `${name} ${what}` });
   }
-}
-
-/** Whether Core took output of an earlier start before the two newest starts had any. */
-function hasOldOutput(input: StoredInput, history: AuthoritativeHistory): boolean {
-  const seen = new Set<string>();
-  let previous: Receipt | undefined;
-  for (const receipt of history.receipts(input.requestId)) {
-    const { attemptId, sequence } = receipt;
-    if (attemptId === input.attemptId || attemptId === input.previousAttemptId) return false;
-    const follows = !previous || sequence === 1 || sequence === previous.sequence + 1;
-    if (attemptId !== previous?.attemptId && (seen.has(attemptId) || !follows)) return true;
-    seen.add(attemptId);
-    previous = receipt;
-  }
-  return false;
 }
 
 function brief(text: string): string {

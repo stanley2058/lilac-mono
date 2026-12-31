@@ -62,6 +62,7 @@ export function createNativeOutputPublisher(options: {
   readonly generation: number;
   readonly requestId: string;
   readonly attemptId: string;
+  readonly run?: number;
   readonly mode: "paragraph" | "complete";
   readonly publish: NativeOutputSink;
   readonly now?: () => number;
@@ -89,6 +90,7 @@ export function createNativeOutputPublisher(options: {
       generation: options.generation,
       requestId: options.requestId,
       attemptId,
+      ...(options.run === undefined ? {} : { run: options.run }),
       sequence,
       ordinal,
       eventId: nativeOutputEventId(options.requestId, attemptId, sequence),

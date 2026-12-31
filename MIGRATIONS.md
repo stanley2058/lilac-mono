@@ -401,6 +401,13 @@ Stored native turns can record an optional `segments` list on their private outp
 turns decode unchanged. Older strict decoders reject the field, so restore a pre-upgrade native database
 to roll back.
 
+### Run numbers in native output
+
+Native output events have an optional `run`, and stored native inputs and agent streams the optional
+`outputRun` and `projectedRun`. With them, Core keeps output of an ended run that arrives late out of the
+answer. Events and records without them read as before. Older strict decoders reject the fields, so restore a
+pre-upgrade native database to roll back.
+
 ### Schedules
 
 Agents on native and Discord can load `schedule`, which runs them again in the same conversation. Core creates

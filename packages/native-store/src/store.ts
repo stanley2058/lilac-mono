@@ -96,6 +96,7 @@ type OutputAttempt = {
   attemptId: string;
   /** The attempt that a reset replaces. */
   previousAttemptId?: string;
+  run?: number;
 };
 type OutputConversation = NativeThreadRecord | NativeAgentStreamRecord;
 type ReplayConversation = Pick<
@@ -916,6 +917,7 @@ export class NativeStore {
           requestId,
           attemptId: randomUUID(),
           previousAttemptId: conversation.attemptId,
+          outputRun: (conversation.outputRun ?? 0) + 1,
         };
         this.writeRecord(next.id, { kind: "agent-stream", value: next }, next.parentThreadId);
         return Result.ok({
@@ -925,6 +927,7 @@ export class NativeStore {
           generation: next.historyGeneration,
           attemptId: next.attemptId,
           previousAttemptId: next.previousAttemptId,
+          run: next.outputRun,
         });
       }, this),
     );
@@ -3751,6 +3754,7 @@ export class NativeStore {
     generation: number;
     attemptId: string;
     previousAttemptId?: string;
+    run: number;
   }> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
@@ -3766,9 +3770,13 @@ export class NativeStore {
         )
           return Result.err(nativeFailure("stale", "Output attempt belongs to discarded history"));
         const attemptId = randomUUID();
+        const run = (input.outputRun ?? 0) + 1;
         this.writeRecord(
           input.id,
-          { kind: "input", value: { ...input, attemptId, previousAttemptId: input.attemptId } },
+          {
+            kind: "input",
+            value: { ...input, attemptId, previousAttemptId: input.attemptId, outputRun: run },
+          },
           thread.id,
           input.position,
         );
@@ -3778,6 +3786,7 @@ export class NativeStore {
           generation: thread.historyGeneration,
           attemptId,
           previousAttemptId: input.attemptId,
+          run,
         });
       }, this),
     );
@@ -3805,15 +3814,15 @@ export class NativeStore {
   ): NativeStoreResult<{ relink: boolean }> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
-        const thread = yield* this.getOutputConversation(threadId);
+        const conversation = yield* this.getOutputConversation(threadId);
         const record = yield* this.readRecord("turn", turnId);
         // A rewind deletes the turns that it discards. A turn that it keeps can still have output on its way.
-        const discarded = !record && thread.historyGeneration !== historyGeneration;
-        if (thread.deleted || discarded)
+        const discarded = !record && conversation.historyGeneration !== historyGeneration;
+        if (conversation.deleted || discarded)
           return Result.err(nativeFailure("stale", "Output belongs to discarded history"));
         if (this.db.query("SELECT 1 FROM native_projection_receipts WHERE event_id=?").get(eventId))
           return Result.ok({ relink: true });
-        if (output && (yield* this.isSupersededOutput(thread, output)))
+        if (output && (yield* this.isSupersededOutput(conversation, output)))
           return Result.ok({ relink: false });
         if (record?.kind !== "turn")
           return Result.err(nativeFailure("not-found", "Output turn is unavailable"));
@@ -3824,6 +3833,7 @@ export class NativeStore {
           .get(turnId);
         if (owner?.thread_id !== threadId)
           return Result.err(nativeFailure("forbidden", "Turn belongs to another thread"));
+        const thread = output ? yield* this.recordProjectedRun(conversation, output) : conversation;
         const projected = yield* transform(record.value, record.projection);
         if (projected.slot.turnId !== turnId || projected.slot.position !== record.value.position)
           return Result.err(nativeFailure("invalid", "Projection cannot change turn identity"));
@@ -3895,9 +3905,28 @@ export class NativeStore {
     );
   }
 
+  private recordProjectedRun(
+    conversation: OutputConversation,
+    { requestId, run }: OutputAttempt,
+  ): NativeStoreResult<OutputConversation> {
+    if (run === undefined) return Result.ok(conversation);
+    if ("parentThreadId" in conversation) return Result.ok({ ...conversation, projectedRun: run });
+    return this.getInputByRequestId(requestId).map((input) => {
+      if (!input || input.projectedRun === run) return conversation;
+      this.writeRecord(
+        input.id,
+        { kind: "input", value: { ...input, projectedRun: run } },
+        conversation.id,
+        input.position,
+      );
+      return conversation;
+    });
+  }
+
   /**
    * A crashed Core can leave output on its way to the bus, which then arrives after that of its
-   * successor. The first receipts of two attempts show which one was projected first.
+   * successor. The run number tells them apart. For events without one, the first receipts of two
+   * attempts show which one was projected first.
    */
   private isSupersededOutput(
     conversation: OutputConversation,
@@ -3909,6 +3938,7 @@ export class NativeStore {
           ? conversation
           : yield* this.getInputByRequestId(output.requestId);
       if (!current?.attemptId || current.requestId !== output.requestId) return Result.ok(false);
+      if (output.run !== undefined) return Result.ok(output.run < (current.projectedRun ?? 0));
       if (current.attemptId === output.attemptId) return Result.ok(false);
       const newest =
         this.outputStartedAt(output.requestId, current.attemptId) ??
@@ -5306,6 +5336,7 @@ export class NativeStore {
               state: "canceled",
               attemptId: undefined,
               previousAttemptId: undefined,
+              projectedRun: undefined,
             },
           },
           thread.id,

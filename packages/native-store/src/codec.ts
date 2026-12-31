@@ -96,6 +96,9 @@ export const nativeInputRecordSchema = z.strictObject({
   canonicalHistoryStartRequestId: id.optional(),
   attemptId: id.optional(),
   previousAttemptId: id.optional(),
+  /** Number of starts of the output, and the newest of them that the turn has output of. */
+  outputRun: revision.optional(),
+  projectedRun: revision.optional(),
   resolvedModelRequest: workflowResolvedModelRequestSchema.optional(),
   pinnedToolMode: z.enum(["restricted", "full"]).optional(),
   scheduledRun: scheduledRunCardSchema.optional(),
@@ -152,6 +155,9 @@ export const nativeAgentStreamRecordSchema = z.strictObject({
   turnId: id,
   attemptId: id.optional(),
   previousAttemptId: id.optional(),
+  /** Number of starts of the output, and the newest of them that the turn has output of. */
+  outputRun: revision.optional(),
+  projectedRun: revision.optional(),
   historyGeneration: revision,
   revision,
   updatedAt: revision,

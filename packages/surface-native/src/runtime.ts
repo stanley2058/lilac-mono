@@ -691,6 +691,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
               {
                 requestId: message.data.requestId,
                 attemptId: message.data.attemptId,
+                run: message.data.run,
                 ...(message.data.payload.type === "reset"
                   ? { previousAttemptId: message.data.payload.previousAttemptId }
                   : {}),

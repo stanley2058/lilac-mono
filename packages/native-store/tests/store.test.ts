@@ -131,6 +131,37 @@ describe("native store authority and admission", () => {
     apply().unwrap();
     expect(store.getThreadRecord(thread.id).unwrap().revision).toBe(before + 1);
   });
+  test("late output of an earlier run stays out, also before the newer runs have any", () => {
+    const { store } = fixture();
+    const thread = store.createThread("alice", { commandId: "new" }).unwrap();
+    const receipt = store.acceptInput("alice", prompt(thread.id, "send")).unwrap();
+    const { requestId } = store.prepareInput(receipt.inputId).unwrap()!;
+    store.settleInput(receipt.inputId, "admitted").unwrap();
+    const begin = () => store.beginOutputAttempt(requestId).unwrap();
+    const project = (attempt: ReturnType<typeof begin>, eventId: string) => {
+      const revision = () => store.getThreadRecord(thread.id).unwrap().revision;
+      const before = revision();
+      store
+        .projectTurn(
+          thread.id,
+          0,
+          eventId,
+          attempt.turnId,
+          (slot) => Result.ok({ slot, changes: [] }),
+          { requestId, attemptId: attempt.attemptId, run: attempt.run },
+        )
+        .unwrap();
+      return revision() > before;
+    };
+    const ended = begin();
+    const successor = begin();
+    // Both have started, but the bus has no output of them yet.
+    const [, newest] = [begin(), begin()];
+    expect(project(successor, "successor")).toBe(true);
+    expect(project(ended, "late")).toBe(false);
+    expect(project(newest, "newest")).toBe(true);
+    expect(project(successor, "late-successor")).toBe(false);
+  });
   test("rewind removes suffix, preserves prefix canonical pointer, fences late output", () => {
     const { store } = fixture();
     const thread = store.createThread("alice", { commandId: "new" }).unwrap();

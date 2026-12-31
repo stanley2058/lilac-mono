@@ -63,9 +63,6 @@ export type StoredInput = {
   readonly turnId?: string;
   readonly state: "uploading" | "queued" | "admitted" | "target-ended" | "canceled" | "failed";
   readonly completedAt?: number;
-  /** The newest start of the output for this request, and the one before it. */
-  readonly attemptId?: string;
-  readonly previousAttemptId?: string;
 };
 
 /** A file that a user sends to a conversation. */
@@ -79,9 +76,6 @@ export type StoredUpload = {
   readonly published: boolean;
   readonly createdAt: number;
 };
-
-/** A piece of output that Core took into the history. A start of the output counts its pieces from 1. */
-export type Receipt = { readonly attemptId: string; readonly sequence: number };
 
 const UNFINISHED: ReadonlySet<StoredInput["state"]> = new Set(["uploading", "queued", "admitted"]);
 
@@ -246,19 +240,6 @@ export class AuthoritativeHistory {
       )
       .all(userId);
     return new Set(rows.map(({ thread_id: threadId }) => threadId));
-  }
-
-  /** The output of one request, in the order in which Core took it. */
-  receipts(requestId: string): readonly Receipt[] {
-    return this.database
-      .query<{ event_id: string }, [string]>(
-        "SELECT event_id FROM native_projection_receipts WHERE instr(event_id,?)=1 ORDER BY rowid",
-      )
-      .all(`[${JSON.stringify(requestId)},`)
-      .map(({ event_id: id }) => {
-        const [, attemptId, sequence] = JSON.parse(id) as [string, string, number];
-        return { attemptId, sequence };
-      });
   }
 
   #records<T>(kind: "thread" | "input" | "upload"): T[] {
