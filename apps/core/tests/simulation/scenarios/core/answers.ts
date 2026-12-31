@@ -113,17 +113,18 @@ export function missingOf(state: CoreState, request: Request): string | undefine
       requests.filter((other) => other.requestId === id).map((other) => other.outcome?.kind);
     // The request that has taken what it asks for has failed, and tells of that itself.
     if (endsOf(requestId).includes("failed")) return undefined;
-    if (outcome!.code === "intake-failed" && hasOwnNotice(state, request)) return undefined;
+    // Whoever has the message last tells its user, also of a stored request that is damaged.
+    const isTold = (taker: Request): boolean =>
+      taker.outcome?.code === "intake-failed" && hasOwnNotice(state, taker);
+    const isExcused = (taker: string): boolean =>
+      isUnread(state, taker) ||
+      state.damaged.has(taker) ||
+      state.chat.harmed.has(taker) ||
+      requests.some((other) => other.requestId === taker && state.mayFail(other)) ||
+      state.cancelled.has(taker) ||
+      endsOf(taker).some((end) => end === "cancelled" || end === "failed");
     const isOver = (name: string): boolean =>
-      takersOf(requests, name).some(
-        ({ requestId: taker }) =>
-          isUnread(state, taker) ||
-          state.damaged.has(taker) ||
-          state.chat.harmed.has(taker) ||
-          requests.some((other) => other.requestId === taker && state.mayFail(other)) ||
-          state.cancelled.has(taker) ||
-          endsOf(taker).some((end) => end === "cancelled" || end === "failed"),
-      );
+      takersOf(requests, name).some((taker) => isTold(taker) || isExcused(taker.requestId));
     const isDeleted = (name: string): boolean =>
       state.chat.server.get(name.slice(name.indexOf("/") + 1))?.deleted === true;
     const unanswered = inputs.find(

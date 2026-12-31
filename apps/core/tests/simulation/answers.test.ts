@@ -23,7 +23,7 @@ const second = request("second", 3, 6, { inputs: [NAME], queue: "followUp" });
 const promptAt = (recordedAt: number, outcome: Outcome) =>
   request("taker", recordedAt, 9, { queue: "prompt", outcome });
 
-const missing = (late: Request, taker: Request) =>
+const missing = (late: Request, taker: Request, notice = "") =>
   missingOf(
     {
       requests: new Map([first, second, taker].map((other) => [other.id, other])),
@@ -33,7 +33,13 @@ const missing = (late: Request, taker: Request) =>
       unreadable: new Set(),
       lostOutputs: new Set(),
       mayFail: () => false,
-      chat: { answers: [], harmed: new Set(), server: new Map(), repliesTo: () => [] },
+      chat: {
+        answers: [],
+        harmed: new Set(),
+        server: new Map(),
+        repliesTo: () => [],
+        finishedFor: (id: string) => (id === "discord:channel-1:message-1" ? notice : ""),
+      },
     } as unknown as CoreState,
     late,
   );
@@ -50,6 +56,18 @@ describe("missingOf", () => {
     expect(missing(first, promptAt(5, { kind: "completed" }))).toBe(owed);
     expect(missing(second, promptAt(5, { kind: "completed" }))).toBe(owed);
     expect(missing(first, promptAt(7, { kind: "cancelled" }))).toBe(owed);
+  });
+
+  it("takes the notice that a damaged request could not be read for the end of the ones before it", () => {
+    const outcome = { kind: "abandoned", code: "intake-failed" };
+    const damaged = request("taker", 6, 9, { inputs: [NAME], queue: "followUp", outcome });
+    const notice = "Error: I could not process your message. Please send it again.";
+    expect(missing(first, damaged, notice)).toBeUndefined();
+    expect(missing(damaged, damaged, notice)).toBeUndefined();
+    expect(missing(first, damaged)).toBe(`${NAME} has no complete answer`);
+    expect(missing(first, promptAt(5, { kind: "completed" }), notice)).toBe(
+      `${NAME} has no complete answer`,
+    );
   });
 });
 
