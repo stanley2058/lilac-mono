@@ -3,12 +3,13 @@ cases: 300
 A prompt has three messages of the channel in the place of eight. The invariant context-is-complete must notice.
 
 diff --git a/packages/surface-discord/src/discord-request-router/publish.ts b/packages/surface-discord/src/discord-request-router/publish.ts
+index fc3bb6282..24744bc55 100644
 --- a/packages/surface-discord/src/discord-request-router/publish.ts
 +++ b/packages/surface-discord/src/discord-request-router/publish.ts
-@@ -357,5 +357,5 @@
-     botName: params.cfg.surface.discord.botName,
-     botMentionNames: params.input.botMentionNames,
--    limit: 8,
-+    limit: 3,
-     transcriptStore: params.transcriptStore,
-     blobStore: params.blobStore,
+@@ -51,5 +51,5 @@ import {
+ } from "@stanley2058/lilac-request-delivery/request-blob-handles";
+ 
+-const RECENT_CHANNEL_MESSAGES = 8;
++const RECENT_CHANNEL_MESSAGES = 3;
+ 
+ type CoreRequestDeliveryStore = SqliteRequestDeliveryStore<
