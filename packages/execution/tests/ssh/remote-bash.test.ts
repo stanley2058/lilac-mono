@@ -45,6 +45,14 @@ function untilExists(file: string): Promise<void> {
   return promise.finally(() => watcher.close());
 }
 
+/** The supervisor of a command removes its files a moment after it has reported the end. */
+function untilGone(file: string): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const watcher = watch(path.dirname(file), () => !existsSync(file) && resolve());
+  if (!existsSync(file)) resolve();
+  return promise.finally(() => watcher.close());
+}
+
 describe("bash on an SSH host", () => {
   it(
     "says which call runs the command and keeps Core's credentials",
@@ -106,7 +114,7 @@ describe("bash on an SSH host", () => {
       expect(shown).not.toContain("hunter2");
       expect(Number(size)).toBe("hunter2-hunter2".length);
       expect(copy).not.toBe(file);
-      expect(existsSync(copy!)).toBeFalse();
+      await untilGone(copy!);
     },
     TEST_TIMEOUT_MS,
   );

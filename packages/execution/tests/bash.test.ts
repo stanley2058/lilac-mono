@@ -352,13 +352,13 @@ rmdir "$media_dir"`,
     // test-wait-justification: verifies the explicit wall deadline while raw output remains active
     const res = await executeBash({
       command: "while true; do printf tick; sleep 0.01; done",
-      timeoutMs: 50,
+      timeoutMs: 1_000,
     });
 
     expect(res.executionError).toBeDefined();
     expect(res.executionError?.type).toBe("timeout");
     if (res.executionError?.type === "timeout") {
-      expect(res.executionError.timeoutMs).toBe(50);
+      expect(res.executionError.timeoutMs).toBe(1_000);
       expect(res.executionError.timeoutKind).toBe("wall_clock");
       expect(res.executionError.signal.length).toBeGreaterThan(0);
     }
