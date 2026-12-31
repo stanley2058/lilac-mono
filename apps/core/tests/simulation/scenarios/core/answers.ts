@@ -8,7 +8,6 @@ import {
   losesItsLastEdit,
   losesItsStart,
 } from "./known-faults";
-import { hasRetriedText } from "./model-faults";
 import { isDropped } from "./reception";
 import type { Check, CoreState, Request } from "./state";
 
@@ -231,7 +230,6 @@ export function answerChecks(state: CoreState): Check {
           continue;
         // The end of a long one is in the next message.
         if (hasFailed(state, requestId) && isFromModel(state, said)) continue;
-        if (hasRetriedText(state, requestId, said)) continue;
         simulation.violation({
           invariant: "answer-is-exact",
           operation: "chat",

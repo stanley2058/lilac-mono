@@ -1,5 +1,4 @@
 import { hasLostItsStorage, hasOtherModel, isSaidTwice, waitsInVain } from "./known-faults";
-import { staysAfterARetry } from "./model-faults";
 import type { Check, CoreState, RunRow } from "./state";
 
 const ACTIVE: ReadonlySet<string> = new Set(["queued", "running", "waiting", "blocked", "paused"]);
@@ -10,9 +9,7 @@ const ACTIVE: ReadonlySet<string> = new Set(["queued", "running", "waiting", "bl
  */
 function withoutCutOff({ model, requests }: CoreState, result: string): string {
   return model.calls
-    .filter(
-      (call) => !call.complete && call.heard !== "" && (!call.trouble || staysAfterARetry(call)),
-    )
+    .filter((call) => !call.complete && call.heard !== "" && !call.trouble)
     .filter(({ deliveryId }) => requests.get(deliveryId)?.inputs.length === 0)
     .reduce(
       (rest, { heard }) => rest.replace(JSON.stringify(`${heard}\n\n`).slice(1, -1), ""),

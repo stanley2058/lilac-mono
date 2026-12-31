@@ -6418,9 +6418,7 @@ export async function startBusAgentRunner(params: {
               turnTextStartIndex = stableFinalText.length;
               turnPartialTextStartIndex = stablePartialText.length;
 
-              if (event.type === "messages_reset") {
-                publishTextReset(stablePartialText);
-              }
+              publishTextReset(stablePartialText);
 
               if (retryAttemptHadReasoning) {
                 resetReasoningChunks(reasoningChunkState);

@@ -20,7 +20,7 @@ import {
 } from "@stanley2058/lilac-event-bus";
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { APICallError, jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
-import { MockLanguageModelV4 } from "ai/test";
+import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { Result } from "better-result";
 import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
@@ -52,6 +52,20 @@ import { useTestBlobStore } from "./bus-agent-runner-test-support";
 import { projectAssistantTextHistory } from "@stanley2058/lilac-transcript/assistant-text-history";
 
 useTestBlobStore();
+
+/** A model that loses its connection after its first words. */
+function brokenTextStep(text: string) {
+  const error = Object.assign(new Error("connection reset"), { code: "ECONNRESET" });
+  return {
+    stream: simulateReadableStream({
+      chunks: [
+        { type: "text-start" as const, id: "text" },
+        { type: "text-delta" as const, id: "text", delta: text },
+        { type: "error" as const, error },
+      ],
+    }),
+  };
+}
 
 function skipReplyPluginManager() {
   const toolset = level1TestToolset();
@@ -214,6 +228,53 @@ describe("startBusAgentRunner production path", () => {
       await harness.close();
       (await blobStore.close({ deadlineAtMs: Date.now() + 1_000 })).unwrap();
     }
+  });
+
+  it("takes back the text of a model that breaks off before it asks again", async () => {
+    const config = parseCoreConfigV2ToUniversal({});
+    config.models.main = { model: "openai/primary" };
+    config.models.capability = FICTIONAL_OPENAI_MODELS;
+    config.agent.retry = { enabled: true, maxRetries: 1, baseDelayMs: 0, maxDelayMs: 0 };
+    let calls = 0;
+    await using harness = await startScriptedRunner({
+      config,
+      createAgent: (options) =>
+        new AiSdkPiAgent({
+          ...options,
+          model: new MockLanguageModelV4({
+            modelId: "primary",
+            doStream: async () =>
+              ++calls === 1 ? brokenTextStep("Half an") : level1TextStep("Done."),
+          }),
+        }),
+    });
+    const requestId = "github:retried-text:request";
+    const lifecycle = await harness.observe(requestId);
+    const shown = Promise.withResolvers<{ streamed: string; finalText: string }>();
+    let streamed = "";
+    const subscription = (
+      await harness.bus.subscribeTopic(
+        outReqTopic(requestId),
+        { mode: "tail", offset: { type: "begin" } },
+        async (message) => {
+          if (message.type === lilacEventTypes.EvtAgentOutputDeltaText)
+            streamed += message.data.delta;
+          if (message.type === lilacEventTypes.EvtAgentOutputTextReset)
+            streamed = message.data.text;
+          if (message.type === lilacEventTypes.EvtAgentOutputResponseText)
+            shown.resolve({ streamed, finalText: message.data.finalText });
+          return Result.ok(undefined);
+        },
+        () => "dead-letter",
+      )
+    ).unwrap();
+
+    await harness.publish({ requestId, sessionId: "retried-text", text: "answer me" });
+
+    await expect(lifecycle.terminal).resolves.toBe("resolved");
+    expect(calls).toBe(2);
+    expect(await shown.promise).toEqual({ streamed: "Done.", finalText: "Done." });
+    (await subscription.stop()).unwrap();
   });
 
   it("publishes OpenAI phases and honors a final-answer NO_REPLY", async () => {

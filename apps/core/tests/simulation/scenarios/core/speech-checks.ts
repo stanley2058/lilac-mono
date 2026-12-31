@@ -1,6 +1,5 @@
 import type { ModelCall } from "../../models/language-model";
 import { NO_REPLY } from "../../models/model-speech";
-import { staysAfterARetry } from "./model-faults";
 import type { RetryChecks } from "./retry-checks";
 import type { Check, CoreState, Request } from "./state";
 
@@ -54,9 +53,7 @@ export class SpeechChecks implements Check {
     // A life can also end while it waits to ask again.
     const isLast = (call: ModelCall): boolean =>
       earlier.findLast(({ generation }) => generation === call.generation) === call;
-    return earlier
-      .filter((call) => !call.trouble || isLast(call) || staysAfterARetry(call))
-      .map(({ heard }) => heard);
+    return earlier.filter((call) => !call.trouble || isLast(call)).map(({ heard }) => heard);
   }
 
   #requireSpeech(request: Request, text: string): void {

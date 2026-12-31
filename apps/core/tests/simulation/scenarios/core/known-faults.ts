@@ -69,10 +69,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // relay then waits for the reader of this output. So it never ends, takes no further cancel, and holds up the next
   // stop of Core until its forced exit.
   "cancel-waits-for-its-output",
-  // A model breaks off in its answer and Core asks again, but nothing takes back the text that the chat has already.
-  // The new text is put behind it. The last text of the run is shorter than both, so the relay takes it for the rest of
-  // an answer that goes on after a restart, and leaves the doubled one in the chat.
-  "retried-text-stays",
   // The engine takes an agent for lost whose runner has shown no life for a minute, as after a restart, and sends its
   // prompt as a new delivery. The runner has already gone on with the first one, so the second joins that run, and the
   // agent has its task twice. The engine refuses its result, which is that of the first delivery, and waits for another
