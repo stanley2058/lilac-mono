@@ -1925,10 +1925,11 @@ export class RedisStreamsBus implements RawBus {
         if (signal.aborted) return outcome;
       }
     };
-    /** Whether a stop has cut the command short. It disconnects the client on purpose. */
+    /** Whether a stop has cut the command short. It ends the client, which does not make a failure lasting here. */
     const isEndOfDelivery = (failure: RedisStreamsFailure): boolean =>
       abortController.signal.aborted &&
-      (isClosedRedisConnectionFailure(failure) || isTemporary(failure));
+      failure.kind === "failure" &&
+      (isClosedRedisConnectionFailure(failure) || isRedisUnavailable(failure.restoreCause()));
 
     type ActiveAttempt = { shutdown(): void };
     let activeAttempt: ActiveAttempt | null = null;

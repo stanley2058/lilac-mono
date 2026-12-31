@@ -30,7 +30,13 @@ function gaveUp(): Error {
 type Command = (...args: unknown[]) => Promise<unknown>;
 
 /** `onCommand` sees each command of a subscription first, and may answer it with a failure. */
-function fixture(onCommand: (name: string, args: readonly unknown[]) => Error | undefined) {
+function fixture(
+  onCommand: (
+    name: string,
+    args: readonly unknown[],
+    client: Redis,
+  ) => Error | Promise<Error> | undefined,
+) {
   const redis = new Redis(TEST_REDIS_URL);
   const keyPrefix = `test:lilac-event-bus:subscription-outage:${crypto.randomUUID()}`;
   const duplicate = redis.duplicate.bind(redis);
@@ -42,9 +48,10 @@ function fixture(onCommand: (name: string, args: readonly unknown[]) => Error | 
     );
     for (const name of ["xread", "xreadgroup", "eval"]) {
       const run = (Reflect.get(client, name) as Command).bind(client);
-      Reflect.set(client, name, (...args: unknown[]) => {
-        const failure = onCommand(name, args);
-        return failure ? Promise.reject(failure) : run(...args);
+      Reflect.set(client, name, async (...args: unknown[]) => {
+        const failure = await onCommand(name, args, client);
+        if (failure) throw failure;
+        return run(...args);
       });
     }
     return client;
@@ -191,6 +198,23 @@ describe("a subscription in an outage of Redis", () => {
     });
     const subscription = (await raw.subscribe("topic", WORK, reader().handle)).unwrap();
     await away.promise;
+    expect((await subscription.stop()).status).toBe("ok");
+    expect((await subscription.done).status).toBe("ok");
+  });
+
+  test("stops without a failure when Redis refuses a command that the stop has overtaken", async () => {
+    const asked = Promise.withResolvers<void>();
+    const { raw } = fixture((name, args, client) => {
+      if (name !== "eval" || args[0] !== CLAIM_RECOVERABLE_SCRIPT) return;
+      const ended = Promise.withResolvers<Error>();
+      client.once("end", () =>
+        ended.resolve(new ReplyError("OOM command not allowed when used memory > 'maxmemory'.")),
+      );
+      asked.resolve();
+      return ended.promise;
+    });
+    const subscription = (await raw.subscribe("topic", WORK, reader().handle)).unwrap();
+    await asked.promise;
     expect((await subscription.stop()).status).toBe("ok");
     expect((await subscription.done).status).toBe("ok");
   });
