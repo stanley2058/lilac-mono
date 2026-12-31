@@ -51,6 +51,18 @@ function bound(text: string, end: "lower" | "upper"): Bound {
   return { id: parseStreamId(exclusive ? text.slice(1) : text, missing), exclusive };
 }
 
+/** The place of the first entry for which `isPast` holds, when it holds for all that follow. */
+function firstPast(entries: readonly StreamEntry[], isPast: (id: StreamId) => boolean): number {
+  let from = 0;
+  let to = entries.length;
+  while (from < to) {
+    const middle = (from + to) >>> 1;
+    if (isPast(parseStreamId(entries[middle]!.id))) to = middle;
+    else from = middle + 1;
+  }
+  return from;
+}
+
 function within(id: string, lower: Bound, upper: Bound): boolean {
   const at = parseStreamId(id);
   const above = compareStreamIds(at, lower.id);
@@ -101,24 +113,30 @@ export class SimulatedStream {
   range(start: string, end: string, count = Number.POSITIVE_INFINITY): StreamEntry[] {
     const lower = bound(start, "lower");
     const upper = bound(end, "upper");
-    return this.entries.filter((entry) => within(entry.id, lower, upper)).slice(0, count);
+    const from = firstPast(this.entries, (id) => {
+      const above = compareStreamIds(id, lower.id);
+      return lower.exclusive ? above > 0 : above >= 0;
+    });
+    const to = firstPast(this.entries, (id) => {
+      const below = compareStreamIds(id, upper.id);
+      return upper.exclusive ? below >= 0 : below > 0;
+    });
+    return this.entries.slice(from, Math.min(Math.max(from, to), from + count));
   }
 
   /** The offset "$" means the last id that the stream has given out, also when that entry is gone. */
   after(offset: string, count: number): StreamEntry[] {
     const from = offset === "$" ? this.lastId : parseStreamId(offset);
-    const at = this.entries.findIndex(
-      (entry) => compareStreamIds(parseStreamId(entry.id), from) > 0,
-    );
-    return at < 0 ? [] : this.entries.slice(at, at + count);
+    const at = firstPast(this.entries, (id) => compareStreamIds(id, from) > 0);
+    return this.entries.slice(at, at + count);
   }
 
   trimBefore(minimum: string): number {
     const first = parseStreamId(minimum);
-    const kept = this.entries.findIndex(
-      (entry) => compareStreamIds(parseStreamId(entry.id), first) >= 0,
-    );
-    return this.entries.splice(0, kept < 0 ? this.entries.length : kept).length;
+    return this.entries.splice(
+      0,
+      firstPast(this.entries, (id) => compareStreamIds(id, first) >= 0),
+    ).length;
   }
 
   createGroup(name: string, start: string): void {
