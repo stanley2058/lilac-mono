@@ -1,0 +1,14 @@
+scenario: workflow
+cases: 150
+What an agent says does not start its idle timeout again. `active-agent-is-not-idle` must notice the interrupt.
+
+diff --git a/packages/workflow/src/workflow-engine.ts b/packages/workflow/src/workflow-engine.ts
+index a25ce7e..f709947 100644
+--- a/packages/workflow/src/workflow-engine.ts
++++ b/packages/workflow/src/workflow-engine.ts
+@@ -2284,5 +2284,4 @@ export class WorkflowEngine {
+     const recordActivity = (): void => {
+       started = true;
+-      if (!idleTimedOut) armIdle();
+     };
+     const handleOutputMessage = async (

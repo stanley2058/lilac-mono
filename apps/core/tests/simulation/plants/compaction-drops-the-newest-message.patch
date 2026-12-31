@@ -1,0 +1,15 @@
+scenario: core
+cases: 1000
+A compaction keeps the newest message only in its summary.
+`prompt-has-its-request` must notice.
+
+diff --git a/packages/agent/auto-compaction.ts b/packages/agent/auto-compaction.ts
+index 8d101883..ed4280c2 100644
+--- a/packages/agent/auto-compaction.ts
++++ b/packages/agent/auto-compaction.ts
+@@ -1665,5 +1665,4 @@ async function compactCanonicalMessages(options: {
+     const canonicalPrefix = options.canonicalMessages.slice(0, suffixStart);
+     const canonicalSuffix = [
+-      ...inputBeforeSuffix.map((index) => options.canonicalMessages[index]!),
+       ...options.canonicalMessages.slice(suffixStart),
+     ];

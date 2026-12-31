@@ -1,0 +1,15 @@
+scenario: workflow
+cases: 100
+The store keeps the error of an agent as its answer. `step-ends-as-its-agent` must notice it.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809..5f4c727 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -2245,5 +2245,5 @@ export class DurableWorkflowStore {
+           input.operationId,
+           input.dispatchEpoch,
+-          input.state,
++          input.state === "failed" ? "resolved" : input.state,
+           input.detail ?? null,
+           output === null ? null : JSON.stringify(output),

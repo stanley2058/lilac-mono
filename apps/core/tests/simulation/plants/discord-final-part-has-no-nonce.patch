@@ -1,0 +1,21 @@
+scenario: chat
+cases: 300
+A part of the final answer goes out without a nonce, so it is there twice when only the reply to the request was
+lost. The invariant answer-is-whole must notice.
+
+diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
+index 92de3779..5d4b0afd 100644
+--- a/packages/surface-discord/src/output/discord-output-stream.ts
++++ b/packages/surface-discord/src/output/discord-output-stream.ts
+@@ -1177,9 +1177,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+     create: (once: DiscordCreateOptions) => Promise<Message>,
+   ): Promise<Message> {
+-    const once: DiscordCreateOptions = {
+-      nonce: newDiscordNonce(),
+-      enforceNonce: true,
++    const once = {
+       ...(this.isSilentReply ? { flags: MessageFlags.SuppressNotifications } : {}),
+-    };
++    } as DiscordCreateOptions;
+     return await this.retryFinal(() => create(once));
+   }

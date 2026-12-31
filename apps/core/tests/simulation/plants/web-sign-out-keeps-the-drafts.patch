@@ -1,0 +1,14 @@
+scenario: client
+cases: 600
+A sign-out removes the conversations from the browser, but not the drafts. `nothing-stays-after-a-sign-out` must notice.
+
+diff --git a/apps/web/src/cache.ts b/apps/web/src/cache.ts
+index c7239889..0e9470b3 100644
+--- a/apps/web/src/cache.ts
++++ b/apps/web/src/cache.ts
+@@ -830,5 +830,4 @@ export class WebNativeCache implements NativeCache {
+       await deleteIndex(tx.objectStore("threads"), "scope", anyProjection(scope));
+       await deleteIndex(tx.objectStore("slots"), "scope", anyProjection(scope));
+-      await deleteIndex(tx.objectStore("drafts"), "scope", key);
+       await assertCommitted(done);
+     });

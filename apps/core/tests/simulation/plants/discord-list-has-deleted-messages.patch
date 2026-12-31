@@ -1,0 +1,37 @@
+scenario: core
+cases: 200
+The adapter still lists the messages that somebody has deleted. The invariant prompt-has-nothing-deleted must notice.
+
+diff --git a/packages/surface-discord/src/discord-adapter.ts b/packages/surface-discord/src/discord-adapter.ts
+index 1dda1de..6612689 100644
+--- a/packages/surface-discord/src/discord-adapter.ts
++++ b/packages/surface-discord/src/discord-adapter.ts
+@@ -1691,5 +1691,5 @@ export class DiscordAdapter
+     const msg = fetched.value;
+ 
+-    if (!msg) return Result.ok(null);
++    if (!msg) return Result.ok((this as any).seen?.get(discordRef.messageId) ?? null);
+ 
+     return this.toSurfaceMessageFromDiscordMessageResult("read-message", msg);
+@@ -1723,5 +1723,14 @@ export class DiscordAdapter
+       projected.push(result.value);
+     }
+-    return Result.ok(projected);
++    const seen: SurfaceMessage[] = [...((this as any).seen?.values() ?? [])];
++    const older = seen.filter(
++      ({ ref, session }) =>
++        session.channelId === discordRef.channelId &&
++        BigInt(ref.messageId) < BigInt(opts?.beforeMessageId ?? 0) &&
++        !projected.some((message) => message.ref.messageId === ref.messageId),
++    );
++    projected.push(...older);
++    projected.sort((a, b) => b.ts - a.ts);
++    return Result.ok(projected.slice(0, limit));
+   }
+ 
+@@ -4093,4 +4102,5 @@ export class DiscordAdapter
+     };
+ 
++    ((this as any).seen ??= new Map()).set(msg.id, surfaceMsg);
+     this.emit({
+       type: "adapter.message.created",

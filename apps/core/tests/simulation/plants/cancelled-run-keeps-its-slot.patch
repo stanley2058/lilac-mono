@@ -1,0 +1,15 @@
+scenario: workflow
+cases: 300
+The slot of a cancelled run is never free again. `run-slots` must notice a start that is refused without a reason.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809..27ca6a0 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -819,5 +819,5 @@ export class DurableWorkflowStore {
+       .query<{ count: number }, []>(
+         `SELECT COUNT(*) AS count FROM workflow_runs
+-         WHERE state NOT IN ('succeeded', 'failed', 'cancelled')`,
++         WHERE state NOT IN ('succeeded', 'failed')`,
+       )
+       .get();

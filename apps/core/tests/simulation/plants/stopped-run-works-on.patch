@@ -1,0 +1,27 @@
+scenario: workers
+cases: 600
+The agents of a run that is cancelled or paused never hear of it, and do not notice that they have lost their claim.
+`stopped-run-is-silent` or `ended-run-leaves-no-request` must notice them.
+
+diff --git a/packages/workflow/src/workflow-run-cancel.ts b/packages/workflow/src/workflow-run-cancel.ts
+index 860f9313..783f6ad1 100644
+--- a/packages/workflow/src/workflow-run-cancel.ts
++++ b/packages/workflow/src/workflow-run-cancel.ts
+@@ -28,5 +28,5 @@ export async function sendPendingCancellations(
+   for (const intent of store.pendingCancellations()) {
+     // The run can resume while an earlier cancel is being sent.
+-    if (!store.hasPendingCancellation(intent.deliveryId)) continue;
++    if (intent) continue;
+     const published = await bus.publish(
+       lilacEventTypes.CmdRequestMessage,
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 618ea36..c7bbad6 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -4158,5 +4158,5 @@ export async function startBusAgentRunner(params: {
+                 Date.now(),
+               );
+-              if (refreshed === false) {
++              if (refreshed === false && !workflowPolicy) {
+                 activeAgent?.abort();
+                 rejectPreAgentCancellation?.(new PreAgentRunCancelledError());

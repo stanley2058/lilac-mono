@@ -1,0 +1,14 @@
+scenario: client
+cases: 300
+The text of a step that the agent repeats stays in the answer. `an-answer-is-stored-as-written` must notice.
+
+diff --git a/packages/surface-native/src/output-projection.ts b/packages/surface-native/src/output-projection.ts
+index f8026ad..7967fe9 100644
+--- a/packages/surface-native/src/output-projection.ts
++++ b/packages/surface-native/src/output-projection.ts
+@@ -283,4 +283,5 @@ function resetAttempt(
+     message.id.startsWith(selectedPrefix) &&
+     (!payload.textOnly || message.parts.some((part) => part.type === "text"));
++  if (payload.stepId !== undefined) return { slot, changes: [] };
+   const removed = slot.messages.filter(matches);
+   return {

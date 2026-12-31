@@ -1,0 +1,16 @@
+scenario: core
+cases: 300
+A divider does not end the context of an active channel. The invariant divider-ends-the-context must notice.
+
+diff --git a/packages/surface-discord/src/request-composition.ts b/packages/surface-discord/src/request-composition.ts
+index 1aed9d2..93d8548 100644
+--- a/packages/surface-discord/src/request-composition.ts
++++ b/packages/surface-discord/src/request-composition.ts
+@@ -1403,6 +1403,5 @@ function applyDiscordSessionDividerCutoff(params: {
+   }
+ 
+-  if (lastDividerIndex < 0) return [...listOldestToNewest];
+-  return listOldestToNewest.slice(lastDividerIndex + 1);
++  return [...listOldestToNewest];
+ }
+ 

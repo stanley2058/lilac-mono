@@ -1,0 +1,13 @@
+scenario: delivery
+cases: 20
+Maintenance forgets the registration of a consumer that has ended, but leaves its name in the group.
+`leftovers` must notice.
+
+diff --git a/packages/event-bus/redis-streams-bus.ts b/packages/event-bus/redis-streams-bus.ts
+index f8664771..bd5a2311 100644
+--- a/packages/event-bus/redis-streams-bus.ts
++++ b/packages/event-bus/redis-streams-bus.ts
+@@ -990,3 +990,2 @@ for i = 1, #page[2], 2 do
+       if #pending == 0 then
+-        redis.call('XGROUP', 'DELCONSUMER', KEYS[3], group, identity[2])
+         removable = true

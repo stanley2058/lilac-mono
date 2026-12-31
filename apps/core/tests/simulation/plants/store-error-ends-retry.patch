@@ -1,0 +1,16 @@
+scenario: publication
+cases: 1000
+One failed read of the database ends the retry of publications for good. Only a fault of SQLite shows it.
+diff --git a/packages/request-delivery/src/publication-retry.ts b/packages/request-delivery/src/publication-retry.ts
+index ea317cdd..e7639347 100644
+--- a/packages/request-delivery/src/publication-retry.ts
++++ b/packages/request-delivery/src/publication-retry.ts
+@@ -67,4 +67,6 @@ export function startRequestPublicationRetry(input: {
+       ok: report,
+-      err: (error) =>
+-        input.logger.error("Request publication retry failed", formatTaggedErrorForLog(error)),
++      err: (error) => {
++        stopping.abort();
++        input.logger.error("Request publication retry failed", formatTaggedErrorForLog(error));
++      },
+     });

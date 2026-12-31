@@ -1,0 +1,14 @@
+scenario: client
+cases: 30
+The native output drops each paragraph that begins an answer's second part. `an-answer-is-stored-as-written` must notice.
+
+diff --git a/packages/surface-native/src/output.ts b/packages/surface-native/src/output.ts
+index b335f22..7166810 100644
+--- a/packages/surface-native/src/output.ts
++++ b/packages/surface-native/src/output.ts
+@@ -189,4 +189,5 @@ export function createNativeOutputPublisher(options: {
+ 
+   function textDelta(partId: string, delta: string): void {
++    if (delta.startsWith("Part 2")) return;
+     if (settled) return;
+     const part = parts.find((entry) => entry.partId === partId);

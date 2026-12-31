@@ -1,0 +1,13 @@
+scenario: delivery
+cases: 20
+An output stream gets no expiry, so each request leaves one behind. `leftovers` or `output-streams-expire`
+must notice.
+
+diff --git a/packages/event-bus/redis-streams-bus.ts b/packages/event-bus/redis-streams-bus.ts
+index f8664771..5305fa7f 100644
+--- a/packages/event-bus/redis-streams-bus.ts
++++ b/packages/event-bus/redis-streams-bus.ts
+@@ -144,3 +144,2 @@ const XADD_WITH_EXPIRY_SCRIPT = `
+ local id = redis.call("XADD", KEYS[1], unpack(ARGV, 2))
+-redis.call("EXPIRE", KEYS[1], ARGV[1])
+ local server_time = redis.call("TIME")

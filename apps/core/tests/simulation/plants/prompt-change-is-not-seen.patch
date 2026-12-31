@@ -1,0 +1,15 @@
+scenario: core
+cases: 1000
+The loader of the configuration does not look at the files of the prompt, so only the watcher brings a change.
+`run-follows-settings` can notice a request that comes before the watcher.
+
+diff --git a/packages/utils/core-config.ts b/packages/utils/core-config.ts
+index 504d8c24..5b154a57 100644
+--- a/packages/utils/core-config.ts
++++ b/packages/utils/core-config.ts
+@@ -270,4 +270,3 @@ export async function getCoreConfig(options?: { forceReload?: boolean }): Promis
+         configFileFingerprint(inspected.value.stat) === cachedFingerprint &&
+-        cachedPromptFingerprint !== null &&
+-        inspected.value.promptSig.fingerprint === cachedPromptFingerprint;
++        cachedPromptFingerprint !== null;
+       if (cacheMatches) return cached;

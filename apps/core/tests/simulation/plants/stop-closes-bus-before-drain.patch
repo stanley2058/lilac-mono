@@ -1,0 +1,15 @@
+scenario: core
+cases: 1000
+An orderly stop closes the bus before it drains, so the end of a run and its last output can no longer be sent.
+`recovery` must notice an answer that stays incomplete after the next start.
+
+diff --git a/apps/core/src/runtime/request-pipeline-stop.ts b/apps/core/src/runtime/request-pipeline-stop.ts
+index 51f26b11..6534cc52 100644
+--- a/apps/core/src/runtime/request-pipeline-stop.ts
++++ b/apps/core/src/runtime/request-pipeline-stop.ts
+@@ -418,4 +418,5 @@ export async function stopRequestPipeline(input: StopInput): Promise<void> {
+   await cleanup.run("native.ingress.stop", async () => pipeline.native?.stopIngress());
+   const blobStoreClose = scheduleBlobStoreClose(input);
++  await cleanup.run("bus.close", input.releases["bus.close"]);
+   await drain(input);
+   const registry = pipeline.surfaces;

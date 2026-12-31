@@ -1,0 +1,17 @@
+scenario: client
+cases: 60
+A tab takes over the messages of another tab that is still open. `one-tab-shows-a-message` must notice.
+
+diff --git a/apps/web/src/cache.ts b/apps/web/src/cache.ts
+index c723988..7f7ab82 100644
+--- a/apps/web/src/cache.ts
++++ b/apps/web/src/cache.ts
+@@ -1245,6 +1245,6 @@ export class WebNativeCache implements NativeCache {
+         try: () =>
+           locks.request(owner, options, async (lock) => {
+-            if (lock) await adopt(owner);
+-            return !!lock;
++            await adopt(owner);
++            return true;
+           }),
+         catch: () => undefined,

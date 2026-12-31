@@ -1,0 +1,19 @@
+scenario: workflow
+cases: 200
+The stores run what belongs together as statements of their own. Only a crash between two of them shows it.
+diff --git a/packages/utils/persistence.ts b/packages/utils/persistence.ts
+index fd4ed5f0..4533fc8c 100644
+--- a/packages/utils/persistence.ts
++++ b/packages/utils/persistence.ts
+@@ -109,4 +109,3 @@ export function runBunSqliteTransaction<T, TOperationError, TDriverError extends
+     try: () => ({
+-      value: database
+-        .transaction((): T => {
++      value: ((run: () => T) => ({ immediate: run }))((): T => {
+           const result = operation();
+@@ -119,4 +118,3 @@ export function runBunSqliteTransaction<T, TOperationError, TDriverError extends
+           return result.value;
+-        })
+-        .immediate(),
++        }).immediate(),
+     }),

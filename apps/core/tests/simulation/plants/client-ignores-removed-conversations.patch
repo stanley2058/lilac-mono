@@ -1,0 +1,14 @@
+scenario: client
+cases: 400
+A client does not take a deleted conversation from its list. `recovery` must notice that the list still has the conversation.
+
+diff --git a/packages/client/src/client.ts b/packages/client/src/client.ts
+index 8e99caa..b9f7fe4 100644
+--- a/packages/client/src/client.ts
++++ b/packages/client/src/client.ts
+@@ -802,5 +802,4 @@ export class NativeClient {
+         return;
+       case "removed":
+-        await this.revoke(event.threadId);
+         return;
+       case "resync":

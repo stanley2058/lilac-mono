@@ -1,0 +1,16 @@
+scenario: core
+cases: 1000
+The watchdog of a run waits a hundred times as long as the configuration says.
+`hang-ends-in-time` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 618ea360..71b7f48a 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -3656,5 +3656,5 @@ export async function startBusAgentRunner(params: {
+       runProfile === "primary"
+         ? createAgentRunIdleWatchdog({
+-            idleTimeoutMs: cfg.agent.idleTimeoutMs,
++            idleTimeoutMs: cfg.agent.idleTimeoutMs * 100,
+             onTimeout: (error) => {
+               logger.warn(

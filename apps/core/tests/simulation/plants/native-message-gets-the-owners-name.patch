@@ -1,0 +1,15 @@
+scenario: client
+cases: 300
+The message of a second user shows the owner of the conversation as its author. `a-message-has-its-author` must notice.
+
+diff --git a/packages/native-store/src/store.ts b/packages/native-store/src/store.ts
+index d65b8eab..4fde73fd 100644
+--- a/packages/native-store/src/store.ts
++++ b/packages/native-store/src/store.ts
+@@ -2292,5 +2292,5 @@ export class NativeStore {
+       metadata: {
+         ...(fromService ? { phase: "final" as const } : {}),
+-        authorId: input.authorId,
++        authorId: fromService ? input.authorId : thread.starterId,
+         createdAt: input.createdAt,
+         inputId: input.id,

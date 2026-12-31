@@ -1,0 +1,15 @@
+scenario: native
+cases: 300
+A message that a tool has held back is posted before its request ends. `a-post-is-stored-once` must notice.
+
+diff --git a/packages/surface-native/src/deferred-sends.ts b/packages/surface-native/src/deferred-sends.ts
+index bcf7664..be89555 100644
+--- a/packages/surface-native/src/deferred-sends.ts
++++ b/packages/surface-native/src/deferred-sends.ts
+@@ -46,5 +46,5 @@ export function reconcileNativeDeferredSends(
+         nativeFailure("sqlite", "Deferred send origin could not be read"),
+       );
+-      if (state === "owned" || state === "missing") continue;
++      if (state === "missing") continue;
+       yield* store.settleSurfaceSends(group.requestId);
+     }

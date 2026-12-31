@@ -1,0 +1,16 @@
+scenario: workflow
+cases: 50
+A new Core leaves the claims of the ended one, so its runs wait until each claim looks abandoned.
+`run-continues-after-restart` must notice it.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809..42a8889 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -381,5 +381,5 @@ export class DurableWorkflowStore {
+   releaseClaimsOfEndedProcess(): void {
+     runWorkflowTransactionForStoreHost(this.db, () => {
+-      this.db.run(`UPDATE workflow_runs SET claimed_at = 0 WHERE state = 'running'`);
++      
+       this.db.run(`UPDATE workflow_waits SET claimed_at = 0 WHERE state = 'claimed'`);
+       this.db.run(

@@ -1,0 +1,17 @@
+scenario: core
+cases: 300
+A cancel is recorded as applied, but the run goes on. The invariant cancelled-request-stops must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 0211339..b1d497f 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -2225,4 +2225,8 @@ export async function startBusAgentRunner(params: {
+             };
+ 
++            if (requestControl.cancel) {
++              await terminalizeProjectedDelivery("completed", "active-cancel-applied");
++              return;
++            }
+             if (requestControl.cancel && requestControl.cancelQueued) {
+               const matchedEntries: Enqueued[] = [];

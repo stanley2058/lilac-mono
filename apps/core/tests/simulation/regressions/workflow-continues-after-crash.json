@@ -1,0 +1,21 @@
+{
+  "simulator": 2,
+  "scenario": "workflow",
+  "parameters": {
+    "plan": "agent",
+    "start": "user",
+    "shutdown": "kill",
+    "shutdownAfter": 200,
+    "redis": "blips"
+  },
+  "decisions": {},
+  "observed": {
+    "revision": "febd594720e0efa98cf379bac5bdeeb103467e8a",
+    "violation": {
+      "invariant": "run-continues-after-restart",
+      "operation": "tryClaimRun",
+      "detail": "run-8 has no engine 10000 ms after Core was ready"
+    },
+    "traceHash": "7e5327bfa142123e"
+  }
+}

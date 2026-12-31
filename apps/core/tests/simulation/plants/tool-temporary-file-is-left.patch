@@ -1,0 +1,16 @@
+scenario: tools
+cases: 200
+The file with a long output is not removed.
+`no-temporary-file-is-left` must find it at the next call of the model.
+
+diff --git a/packages/execution/src/bash-impl.ts b/packages/execution/src/bash-impl.ts
+index 133a10a5..96e08428 100644
+--- a/packages/execution/src/bash-impl.ts
++++ b/packages/execution/src/bash-impl.ts
+@@ -204,5 +204,5 @@ export interface BashSpillFileOperations {
+ 
+ const DEFAULT_SPILL_FILE_OPERATIONS: BashSpillFileOperations = {
+-  remove: (target) => fs.rm(target, { force: true }),
++  remove: () => Promise.resolve(),
+ };
+ 

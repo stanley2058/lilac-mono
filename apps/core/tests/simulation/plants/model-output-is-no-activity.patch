@@ -1,0 +1,16 @@
+scenario: core
+cases: 1000
+Only tools count as activity of a run, so a model that is slow but says something is stopped as idle.
+`only-a-silent-run-is-idle` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 618ea360..6cec85bd 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -3719,5 +3719,5 @@ export async function startBusAgentRunner(params: {
+     const markRunActivity = (source: "model" | "tool" | "subagent") => {
+       publishAgentActivity(source);
+-      runIdleWatchdog?.reset();
++      if (source !== "model") runIdleWatchdog?.reset();
+     };
+ 

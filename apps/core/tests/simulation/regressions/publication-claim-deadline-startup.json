@@ -1,0 +1,22 @@
+{
+  "simulator": 2,
+  "scenario": "publication",
+  "parameters": {
+    "requests": 1,
+    "claimWait": "startup",
+    "recovery": "restart"
+  },
+  "decisions": {
+    "crash:core@core#1>redis.claim(request-1) executed": 100,
+    "reply:core#2>redis.claim(request-1)~2": 61000
+  },
+  "observed": {
+    "revision": "9f5b7fe60ddc3f07ba3efd18d80333b5c040807e",
+    "violation": {
+      "invariant": "claim-wait-final-attempt",
+      "operation": "recoverPreparedPublications",
+      "detail": "Recovery gave up on request-1 at 61600 without trying again after its claim expired at 30000. The wait ended at 35100."
+    },
+    "traceHash": "490d4d6372b99fdb"
+  }
+}

@@ -1,0 +1,15 @@
+scenario: client
+cases: 60
+A page that cannot reach Core when it starts asks its user to sign in. `a-page-is-not-signed-out-without-a-reason` must notice.
+
+diff --git a/apps/web/src/bootstrap.ts b/apps/web/src/bootstrap.ts
+index 5cfa17f6..bdbbffe9 100644
+--- a/apps/web/src/bootstrap.ts
++++ b/apps/web/src/bootstrap.ts
+@@ -72,5 +72,5 @@ function requestError(error: unknown): WebState {
+   }
+   return {
+-    kind: "offline",
++    kind: "login",
+     message: "Could not connect to Lilac. Your drafts are saved on this device.",
+   };

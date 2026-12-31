@@ -1,0 +1,19 @@
+scenario: tools
+cases: 200
+The file that an agent attaches to its reply never reaches the chat.
+The case must not settle while the reply lacks it.
+
+diff --git a/apps/core/src/surface/bridge/subscribe-from-bus.ts b/apps/core/src/surface/bridge/subscribe-from-bus.ts
+index f79bb231..daeb1477 100644
+--- a/apps/core/src/surface/bridge/subscribe-from-bus.ts
++++ b/apps/core/src/surface/bridge/subscribe-from-bus.ts
+@@ -1732,8 +1732,5 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
+                   return { status: "return", value: undefined } as const;
+                 }
+-                part = {
+-                  type: "attachment.add",
+-                  attachment: materialized.value,
+-                };
++                part = null;
+                 break;
+               }

@@ -1,0 +1,19 @@
+scenario: workflow
+cases: 50
+The steps of a cancelled run stay open. `ended-run-has-no-open-step` must notice it.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809..9ee049f 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -1549,10 +1549,4 @@ export class DurableWorkflowStore {
+     if (!run || ["succeeded", "failed", "cancelled"].includes(run.state)) return run;
+     const detail = boundWorkflowText(input.detail);
+-    this.db.run(
+-      `UPDATE workflow_operations SET state = 'cancelled', error = ?, terminal_at = ?,
+-       claimed_by = NULL, claimed_at = NULL, updated_at = ?
+-       WHERE run_id = ? AND state IN ('queued', 'dispatched', 'running', 'blocked')`,
+-      [detail, input.now, input.now, input.runId],
+-    );
+     this.db.run(
+       `UPDATE workflow_waits SET state = 'cancelled', claimed_by = NULL, claimed_at = NULL,

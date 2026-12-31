@@ -1,5 +1,6 @@
 [test]
 preload = [
+  "./tests/simulation/models/discord/host-modules.ts",
   "../../__tests__/test-data-dir-preload.ts",
   "../../__tests__/freeze-committed-messages-preload.ts",
   "../../__tests__/ignore-personal-skills-preload.ts",

@@ -1,0 +1,15 @@
+scenario: workflow
+cases: 500
+A character that arrives in two parts turns into two wrong ones. `run-does-not-fail` or `run-result` must notice it.
+
+diff --git a/packages/workflow/src/workflow-sandbox.ts b/packages/workflow/src/workflow-sandbox.ts
+index ab064e1..956ad0d 100644
+--- a/packages/workflow/src/workflow-sandbox.ts
++++ b/packages/workflow/src/workflow-sandbox.ts
+@@ -317,5 +317,5 @@ export function startWorkflowSandbox(input: {
+ 
+     for await (const chunk of subprocess.stdout) {
+-      buffered += decoder.decode(chunk, { stream: true });
++      buffered += decoder.decode(chunk);
+ 
+       while (true) {

@@ -1,0 +1,16 @@
+scenario: core
+cases: 1000
+A compaction puts its summary before the whole conversation and not in the place of its older part.
+`history-is-compacted-once` must notice.
+
+diff --git a/packages/agent/auto-compaction.ts b/packages/agent/auto-compaction.ts
+index 8d101883..db834a66 100644
+--- a/packages/agent/auto-compaction.ts
++++ b/packages/agent/auto-compaction.ts
+@@ -1756,5 +1756,5 @@ async function compactCanonicalMessages(options: {
+     if (estimate <= options.budget.inputBudget) {
+       return Result.ok({
+-        canonicalMessages: [summaryMessage, ...cloneMessages(canonicalSuffix)],
++        canonicalMessages: [summaryMessage, ...cloneMessages(options.canonicalMessages)],
+         preparedMessages,
+         summary,

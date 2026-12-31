@@ -1,0 +1,13 @@
+scenario: workflow
+cases: 1000
+The engine takes two looks at the clock in one turn for the same time. Only a turn that takes time shows it.
+diff --git a/packages/workflow/src/workflow-engine.ts b/packages/workflow/src/workflow-engine.ts
+index a25ce7e3..c9b708f5 100644
+--- a/packages/workflow/src/workflow-engine.ts
++++ b/packages/workflow/src/workflow-engine.ts
+@@ -1342,2 +1342,5 @@ export class WorkflowEngine {
+       }
++      if (this.now() !== wait.createdAt) {
++        return Result.err(workflowExecutionFailure("Workflow wait belongs to another call"));
++      }
+       if (!this.input.store.createOperationAndWait(operation, wait, this.workerId)) {

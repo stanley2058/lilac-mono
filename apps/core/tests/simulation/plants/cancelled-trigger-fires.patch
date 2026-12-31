@@ -1,0 +1,39 @@
+scenario: workflow
+cases: 200
+A cancelled trigger keeps its next time and fires. `ended-trigger-does-not-fire` must notice it.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809..5cbd556 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -3299,5 +3299,5 @@ export class DurableWorkflowStore {
+       .run(
+         input.to,
+-        input.nextFireAt === undefined ? current.nextFireAt : input.nextFireAt,
++        current.nextFireAt,
+         input.lastFireAt === undefined ? current.lastFireAt : input.lastFireAt,
+         input.lastRunId === undefined ? current.lastRunId : input.lastRunId,
+@@ -3318,5 +3318,5 @@ export class DurableWorkflowStore {
+       .query(
+         `UPDATE workflow_triggers SET claimed_by = ?, claimed_at = ?, updated_at = ?
+-         WHERE trigger_id = ? AND state = 'active' AND next_fire_at IS NOT NULL AND next_fire_at <= ?
++         WHERE trigger_id = ? AND next_fire_at IS NOT NULL AND next_fire_at <= ?
+            AND (claimed_at IS NULL OR claimed_at <= ?)`,
+       )
+@@ -3366,5 +3366,4 @@ export class DurableWorkflowStore {
+       if (
+         !trigger ||
+-        trigger.state !== "active" ||
+         trigger.claimedBy !== input.claimerId ||
+         trigger.nextFireAt !== input.expectedFireAt ||
+diff --git a/packages/workflow/src/workflow-trigger-scheduler.ts b/packages/workflow/src/workflow-trigger-scheduler.ts
+index 80ba7da..68c398b 100644
+--- a/packages/workflow/src/workflow-trigger-scheduler.ts
++++ b/packages/workflow/src/workflow-trigger-scheduler.ts
+@@ -102,5 +102,5 @@ export class WorkflowTriggerScheduler {
+     this.reconcileTimestampCompletion(now);
+     const dueTriggers = adaptToolResultToHost(
+-      this.input.store.listTriggers({ state: "active", dueBefore: now }),
++      this.input.store.listTriggers({ dueBefore: now }),
+     );
+     for (const trigger of dueTriggers) {

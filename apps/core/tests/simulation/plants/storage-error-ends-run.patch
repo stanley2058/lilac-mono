@@ -1,0 +1,28 @@
+scenario: workflow
+cases: 2000
+One failed request to the blob storage ends a workflow run as failed, instead of being tried again.
+diff --git a/packages/workflow/src/workflow-engine.ts b/packages/workflow/src/workflow-engine.ts
+index a25ce7e3..1e4da6b2 100644
+--- a/packages/workflow/src/workflow-engine.ts
++++ b/packages/workflow/src/workflow-engine.ts
+@@ -2769,12 +2769,10 @@ export class WorkflowEngine {
+       if (finalState === "succeeded" && resultBytes > WORKFLOW_INLINE_VALUE_BYTES) {
+-        resultArtifact = yield* Result.await(
+-          writeWorkflowValueArtifact({
+-            blobStore: this.input.blobStore,
+-            workflowStore: this.input.store,
+-            value: finalResult,
+-            maxBytes: revision.limits.maxResultBytes,
+-          }).then((persisted) =>
+-            persisted.mapError((error) => workflowExecutionFailure(error.message)),
+-          ),
+-        );
++        const persisted = await writeWorkflowValueArtifact({
++          blobStore: this.input.blobStore,
++          workflowStore: this.input.store,
++          value: finalResult,
++          maxBytes: revision.limits.maxResultBytes,
++        });
++        resultArtifact = persisted.match({ ok: (reference) => reference, err: () => null });
++        if (resultArtifact === null) [finalState, finalResult] = ["failed", null];
+       }

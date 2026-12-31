@@ -1,0 +1,16 @@
+scenario: tools
+cases: 600
+An edit whose runner ends before it answers is reported as failed, although the file can have it.
+`failed-change-leaves-nothing` must notice.
+
+diff --git a/packages/fs/src/fs-impl.ts b/packages/fs/src/fs-impl.ts
+index 583412ac..aa20c38d 100644
+--- a/packages/fs/src/fs-impl.ts
++++ b/packages/fs/src/fs-impl.ts
+@@ -149,5 +149,5 @@ function unknownFailure(resolvedPath: string, message: string) {
+ 
+ function describeChangeFailure(failure: RunnerFailure): string {
+-  if (!mayHaveChanged(failure)) return failure.message;
++  if (failure.message) return failure.message;
+   return `The runner failed during the change: ${failure.message}. The change may or may not have been made. Read the file again.`;
+ }

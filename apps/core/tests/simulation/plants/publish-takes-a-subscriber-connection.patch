@@ -1,0 +1,14 @@
+scenario: delivery
+cases: 20
+Publishing needs a connection of the pool for subscriptions, so it fails when they have taken all.
+`publishing-makes-progress` must notice.
+
+diff --git a/packages/event-bus/redis-streams-bus.ts b/packages/event-bus/redis-streams-bus.ts
+index f8664771..0702bfbe 100644
+--- a/packages/event-bus/redis-streams-bus.ts
++++ b/packages/event-bus/redis-streams-bus.ts
+@@ -1206,2 +1206,4 @@ export class RedisStreamsBus implements RawBus {
+     if (this.isOutputTopic(opts.topic)) {
++      const lease = (await this.subPool.acquire()).unwrap();
++      await lease.release();
+       published = await this.redis.eval(

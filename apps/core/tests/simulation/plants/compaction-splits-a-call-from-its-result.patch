@@ -1,0 +1,15 @@
+scenario: core
+cases: 1000
+What a compaction keeps can begin with the result of a call that only the summary has.
+`prompt-is-valid` must notice.
+
+diff --git a/packages/agent/auto-compaction.ts b/packages/agent/auto-compaction.ts
+index 8d101883..88ba1537 100644
+--- a/packages/agent/auto-compaction.ts
++++ b/packages/agent/auto-compaction.ts
+@@ -1595,4 +1595,5 @@ async function chooseCompactionBoundary(params: {
+     let boundary = tailStart;
+     while (params.verbatimInput.has(boundary - 1)) boundary -= 1;
++    if (params.canonicalMessages[boundary + 1]?.role === "tool") return boundary + 1;
+     if (boundary > 0 || !params.forceCompaction) return boundary;
+     if (tailStart === params.canonicalMessages.length) return boundary;

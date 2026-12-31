@@ -1,0 +1,14 @@
+scenario: workflow
+cases: 100
+The options of an agent call do not reach the agent. `agent-gets-its-options` must notice it.
+
+diff --git a/packages/workflow/src/workflow-engine.ts b/packages/workflow/src/workflow-engine.ts
+index a25ce7e..26348cd 100644
+--- a/packages/workflow/src/workflow-engine.ts
++++ b/packages/workflow/src/workflow-engine.ts
+@@ -1681,5 +1681,4 @@ export class WorkflowEngine {
+           model: model ?? null,
+           reasoning: reasoning ?? null,
+-          ...(providerOptions ? { options: providerOptions } : {}),
+           resolvedModelRequest: concreteSelection.request,
+           cwd: agentCwd,

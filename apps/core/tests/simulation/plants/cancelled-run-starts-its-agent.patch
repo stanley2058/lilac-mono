@@ -1,0 +1,26 @@
+scenario: workflow
+cases: 150
+The runner may still begin an agent whose run was cancelled. `ended-run-starts-no-agent` must notice it.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809..73d097c 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -1561,9 +1561,4 @@ export class DurableWorkflowStore {
+       [input.now, input.now, input.runId],
+     );
+-    this.db.run(
+-      `UPDATE workflow_request_dispatches SET active = 0, owner_id = NULL,
+-       owner_heartbeat_at = NULL, updated_at = ? WHERE run_id = ? AND active = 1`,
+-      [input.now, input.runId],
+-    );
+     const changed = this.db
+       .query(
+@@ -2181,7 +2176,5 @@ export class DurableWorkflowStore {
+       if (
+         !operation ||
+-        run.state !== "running" ||
+         operation.requestId !== input.requestId ||
+-        !["dispatched", "running"].includes(operation.state) ||
+         row.dispatchEpoch !== policy.dispatchEpoch ||
+         !this.matchesWorkflowRequestPolicyIdentity({

@@ -1,0 +1,14 @@
+scenario: core
+cases: 1000
+Core forgets the transcript of a conversation after half a day instead of 30. `context-is-complete` must notice
+that a later prompt lacks the work of an earlier one.
+
+diff --git a/packages/utils/core-config/types.ts b/packages/utils/core-config/types.ts
+index e6580f60..57b070fa 100644
+--- a/packages/utils/core-config/types.ts
++++ b/packages/utils/core-config/types.ts
+@@ -25,3 +25,3 @@ export type RetentionLimit =
+ 
+-export const DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
++export const DEFAULT_TRANSCRIPT_RETENTION_MAX_AGE_MS = 0.5 * 24 * 60 * 60 * 1000;
+ export const DEFAULT_TRANSCRIPT_RETENTION_MAX_REQUESTS = 10_000;

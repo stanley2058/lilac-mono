@@ -1,0 +1,19 @@
+scenario: core
+cases: 1000
+The model reads the error of a tool as its result.
+`prompt-is-valid` must notice.
+
+diff --git a/packages/agent/agent-tool-host.ts b/packages/agent/agent-tool-host.ts
+index 8f84c6af..26f7c905 100644
+--- a/packages/agent/agent-tool-host.ts
++++ b/packages/agent/agent-tool-host.ts
+@@ -275,5 +275,8 @@ export class AgentToolHost<TOOLS extends ToolSet> {
+         toolCallId: call.toolCallId,
+         toolName: call.toolName,
+-        output: outcome.toolOutput,
++        output:
++          outcome.toolOutput.type === "error-text"
++            ? { type: "text", value: outcome.toolOutput.value }
++            : outcome.toolOutput,
+       };
+       return projectResult?.(part, outcome) ?? part;

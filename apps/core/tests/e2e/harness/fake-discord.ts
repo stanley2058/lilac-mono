@@ -1,29 +1,30 @@
 import type { ServerWebSocket } from "bun";
 import {
-  ChannelType,
   GatewayDispatchEvents,
   GatewayOpcodes,
   MessageType,
   SnowflakeUtil,
   type APIChannel,
   type APIEmbed,
-  type APIGuildMember,
   type APIMessage,
-  type APIRole,
   type APITextChannel,
   type APIUser,
   type ApplicationFlags,
-  type GuildMemberFlags,
-  type GuildSystemChannelFlags,
-  type RoleFlags,
   type GatewayGuildCreateDispatchData,
-  type GatewayMessageCreateDispatchData,
   type GatewayMessageDeleteDispatchData,
   type GatewayMessageUpdateDispatchData,
   type GatewayReadyDispatchData,
   type RESTGetAPIGatewayBotResult,
   type RESTPostAPIChannelMessageJSONBody,
 } from "discord.js";
+import {
+  gatewayMessage,
+  guildCreate,
+  member,
+  messageLimitViolation,
+  textChannel,
+  user,
+} from "../../helpers/discord-payloads";
 import { withinRedisDeadline } from "../../../../../packages/event-bus/tests/helpers/isolated-redis";
 
 /**
@@ -31,21 +32,9 @@ import { withinRedisDeadline } from "../../../../../packages/event-bus/tests/hel
  * the bot's own writes back over the gateway like Discord does.
  */
 
-export const DISCORD_TOKEN = "e2e.discord.bot-token";
+export { DISCORD_LIMITS } from "../../helpers/discord-payloads";
 
-/** Discord's documented message limits that the fake enforces with a 400 like the real API. */
-export const DISCORD_LIMITS = {
-  content: 2000,
-  embeds: 10,
-  embedTitle: 256,
-  embedDescription: 4096,
-  embedFields: 25,
-  embedFieldName: 256,
-  embedFieldValue: 1024,
-  embedFooter: 2048,
-  embedAuthor: 256,
-  embedTotal: 6000,
-} as const;
+export const DISCORD_TOKEN = "e2e.discord.bot-token";
 
 export type DiscordCall = {
   method: string;
@@ -63,80 +52,6 @@ type Socket = ServerWebSocket<{ id: number }>;
 
 const snowflake = (ageMs = 0) =>
   SnowflakeUtil.generate({ timestamp: Date.now() - ageMs }).toString();
-
-function user(id: string, username: string, bot = false): APIUser {
-  return {
-    id,
-    username,
-    discriminator: "0",
-    global_name: username,
-    avatar: null,
-    ...(bot ? { bot: true } : {}),
-  };
-}
-
-function textChannel(id: string, guildId: string, name: string): APITextChannel {
-  return {
-    id,
-    type: ChannelType.GuildText,
-    guild_id: guildId,
-    name,
-    position: 0,
-    permission_overwrites: [],
-    parent_id: null,
-    nsfw: false,
-    topic: null,
-    last_message_id: null,
-    rate_limit_per_user: 0,
-  };
-}
-
-function member(account: APIUser): APIGuildMember {
-  return {
-    user: account,
-    roles: [],
-    joined_at: new Date(0).toISOString(),
-    deaf: false,
-    mute: false,
-    flags: 0 as GuildMemberFlags,
-    nick: null,
-    avatar: null,
-    banner: null,
-    premium_since: null,
-    pending: false,
-    communication_disabled_until: null,
-  };
-}
-
-export function messageLimitViolation(body: Partial<RESTPostAPIChannelMessageJSONBody>) {
-  if (typeof body.content === "string" && body.content.length > DISCORD_LIMITS.content)
-    return `content length ${body.content.length} > ${DISCORD_LIMITS.content}`;
-  const embeds = (body.embeds ?? []) as APIEmbed[];
-  if (embeds.length > DISCORD_LIMITS.embeds) return `${embeds.length} embeds`;
-  let total = 0;
-  for (const embed of embeds) {
-    const checks: [string, string | undefined, number][] = [
-      ["title", embed.title, DISCORD_LIMITS.embedTitle],
-      ["description", embed.description, DISCORD_LIMITS.embedDescription],
-      ["footer", embed.footer?.text, DISCORD_LIMITS.embedFooter],
-      ["author", embed.author?.name, DISCORD_LIMITS.embedAuthor],
-    ];
-    for (const field of embed.fields ?? []) {
-      checks.push(["field name", field.name, DISCORD_LIMITS.embedFieldName]);
-      checks.push(["field value", field.value, DISCORD_LIMITS.embedFieldValue]);
-    }
-    if ((embed.fields?.length ?? 0) > DISCORD_LIMITS.embedFields)
-      return `${embed.fields!.length} embed fields`;
-    for (const [name, value, limit] of checks) {
-      const length = value?.length ?? 0;
-      if (length > limit) return `embed ${name} length ${length} > ${limit}`;
-      total += length;
-    }
-  }
-  if (total > DISCORD_LIMITS.embedTotal)
-    return `embed total length ${total} > ${DISCORD_LIMITS.embedTotal}`;
-  return undefined;
-}
 
 function discordError(status: number, code: number, message: string): Response {
   return Response.json({ message, code }, { status });
@@ -282,7 +197,7 @@ export class FakeDiscord {
       url,
       proxy_url: url,
     }));
-    this.dispatch(GatewayDispatchEvents.MessageCreate, this.gatewayMessage(message));
+    this.dispatch(GatewayDispatchEvents.MessageCreate, gatewayMessage(message, this.guildId));
     return message;
   }
 
@@ -385,75 +300,14 @@ export class FakeDiscord {
     this.notify();
   }
 
-  private everyoneRole(): APIRole {
-    return {
-      id: this.guildId,
-      name: "@everyone",
-      color: 0,
-      colors: { primary_color: 0, secondary_color: null, tertiary_color: null },
-      hoist: false,
-      icon: null,
-      unicode_emoji: null,
-      position: 0,
-      // Administrator, so permission checks in discord.js never block the bot.
-      permissions: "8",
-      managed: false,
-      mentionable: false,
-      flags: 0 as RoleFlags,
-    };
-  }
-
   private guildCreate(): GatewayGuildCreateDispatchData {
-    return {
+    return guildCreate({
       id: this.guildId,
       name: "E2E Guild",
-      icon: null,
-      splash: null,
-      discovery_splash: null,
-      banner: null,
-      description: null,
-      owner_id: this.human.id,
-      afk_channel_id: null,
-      afk_timeout: 60,
-      verification_level: 0,
-      default_message_notifications: 0,
-      explicit_content_filter: 0,
-      roles: [this.everyoneRole()],
-      emojis: [],
-      stickers: [],
-      features: [],
-      mfa_level: 0,
-      application_id: null,
-      system_channel_id: null,
-      system_channel_flags: 0 as GuildSystemChannelFlags,
-      rules_channel_id: null,
-      max_members: 100,
-      vanity_url_code: null,
-      premium_tier: 0,
-      preferred_locale: "en-US" as GatewayGuildCreateDispatchData["preferred_locale"],
-      public_updates_channel_id: null,
-      nsfw_level: 0,
-      premium_progress_bar_enabled: false,
-      safety_alerts_channel_id: null,
-      hub_type: null,
-      incidents_data: null,
-      joined_at: new Date(0).toISOString(),
-      large: false,
-      member_count: 2,
-      members: [member(this.bot), member(this.human)],
+      owner: this.human,
+      accounts: [this.bot, this.human],
       channels: this.allChannels,
-      threads: [],
-      presences: [],
-      voice_states: [],
-      stage_instances: [],
-      guild_scheduled_events: [],
-      soundboard_sounds: [],
-    };
-  }
-
-  private gatewayMessage(message: APIMessage): GatewayMessageCreateDispatchData {
-    const { user: _user, ...authorMember } = member(message.author);
-    return { ...message, guild_id: this.guildId, member: authorMember };
+    });
   }
 
   private storeMessage(input: {
@@ -713,7 +567,7 @@ export class FakeDiscord {
         : {}),
     });
     if (once) this.nonces.set(once, message.id);
-    this.dispatch(GatewayDispatchEvents.MessageCreate, this.gatewayMessage(message));
+    this.dispatch(GatewayDispatchEvents.MessageCreate, gatewayMessage(message, this.guildId));
     return Response.json(message);
   }
 
@@ -734,7 +588,7 @@ export class FakeDiscord {
       edited_timestamp: new Date().toISOString(),
     };
     this.messages.set(id, next);
-    const update: GatewayMessageUpdateDispatchData = this.gatewayMessage(next);
+    const update: GatewayMessageUpdateDispatchData = gatewayMessage(next, this.guildId);
     this.dispatch(GatewayDispatchEvents.MessageUpdate, update);
     return Response.json(next);
   }

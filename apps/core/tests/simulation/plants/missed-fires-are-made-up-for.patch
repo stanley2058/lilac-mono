@@ -1,0 +1,15 @@
+scenario: workflow
+cases: 100
+A cron trigger that skips missed fires makes up for them. `trigger-fires-on-time` must notice the next time.
+
+diff --git a/packages/workflow/src/workflow-trigger-scheduler.ts b/packages/workflow/src/workflow-trigger-scheduler.ts
+index 80ba7da..3866c85 100644
+--- a/packages/workflow/src/workflow-trigger-scheduler.ts
++++ b/packages/workflow/src/workflow-trigger-scheduler.ts
+@@ -160,5 +160,5 @@ export class WorkflowTriggerScheduler {
+           tz: trigger.definition.timezone ?? undefined,
+         },
+-        (trigger.schedulingPolicy.skipMissed ? now : fireAt) + 1,
++        fireAt + 1,
+       );
+       nextFireAt = computed.unwrapOr(null);

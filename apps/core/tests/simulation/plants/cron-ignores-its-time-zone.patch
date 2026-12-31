@@ -1,0 +1,14 @@
+scenario: workflow
+cases: 100
+A cron trigger computes its next time in UTC. `trigger-fires-on-time` must notice it.
+
+diff --git a/packages/workflow/src/workflow-trigger-scheduler.ts b/packages/workflow/src/workflow-trigger-scheduler.ts
+index 80ba7da..8d094ce 100644
+--- a/packages/workflow/src/workflow-trigger-scheduler.ts
++++ b/packages/workflow/src/workflow-trigger-scheduler.ts
+@@ -158,5 +158,4 @@ export class WorkflowTriggerScheduler {
+         {
+           expr: trigger.definition.expression,
+-          tz: trigger.definition.timezone ?? undefined,
+         },
+         (trigger.schedulingPolicy.skipMissed ? now : fireAt) + 1,

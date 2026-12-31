@@ -1,0 +1,16 @@
+scenario: core
+cases: 100
+The router handles the message too that a workflow has taken as its reply. The invariant message-has-one-owner must
+notice.
+
+diff --git a/packages/surface-discord/src/discord-request-router.ts b/packages/surface-discord/src/discord-request-router.ts
+index d9b456c..4aa1a56 100644
+--- a/packages/surface-discord/src/discord-request-router.ts
++++ b/packages/surface-discord/src/discord-request-router.ts
+@@ -1405,5 +1405,5 @@ export async function startDiscordRequestRouter(
+ 
+           const suppression = await evaluateAdapterSuppression(msg.data);
+-          if (suppression.suppress) {
++          if (suppression.suppress && !msg.data.userId) {
+             logger.info("router suppressed adapter message", {
+               sessionId: msg.data.channelId,

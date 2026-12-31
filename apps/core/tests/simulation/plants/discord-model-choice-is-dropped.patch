@@ -1,0 +1,15 @@
+scenario: core
+cases: 200
+The router forgets the model that a message asks for. The invariant model-is-as-asked must notice.
+
+diff --git a/packages/surface-discord/src/discord-request-router.ts b/packages/surface-discord/src/discord-request-router.ts
+index d9b456c..d62f76e 100644
+--- a/packages/surface-discord/src/discord-request-router.ts
++++ b/packages/surface-discord/src/discord-request-router.ts
+@@ -1450,5 +1450,5 @@ export async function startDiscordRequestRouter(
+           );
+           const modelOverride =
+-            requestModelOverride ?? flags.sessionModelOverride ?? configuredSessionModelOverride;
++            flags.sessionModelOverride ?? configuredSessionModelOverride;
+           const sessionConfigId = isDm
+             ? sessionId

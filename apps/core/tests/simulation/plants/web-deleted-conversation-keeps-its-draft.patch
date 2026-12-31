@@ -1,0 +1,14 @@
+scenario: client
+cases: 1600
+The browser keeps the draft of a conversation that was deleted. `recovery` must notice that the browser still has the conversation.
+
+diff --git a/apps/web/src/cache.ts b/apps/web/src/cache.ts
+index c723988..4a06519 100644
+--- a/apps/web/src/cache.ts
++++ b/apps/web/src/cache.ts
+@@ -780,5 +780,4 @@ export class WebNativeCache implements NativeCache {
+         }
+         const drafts = tx.objectStore("drafts");
+-        drafts.delete(key);
+         drafts.delete(IDBKeyRange.bound(questionPrefix, `${questionPrefix}\uffff`));
+         const stored = await idbRequest(drafts.index("scope").getAllKeys(cacheScopeKey(scope)));

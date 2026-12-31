@@ -1,0 +1,16 @@
+scenario: native
+cases: 600
+A Core that starts in the middle of a rewind finishes it, but leaves the jobs of the discarded turns.
+`a-rewind-takes-its-jobs` must notice.
+
+diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
+index 5d411d3..7ef038b 100644
+--- a/packages/surface-native/src/execution.ts
++++ b/packages/surface-native/src/execution.ts
+@@ -1024,5 +1024,5 @@ export function createNativeExecution(options: {
+       for (const thread of pending) {
+         if (runner) yield* Result.await(runner.cancelNativeSession(nativeSessionId(thread.id)));
+-        const stopped = await stopDiscardedJobs(thread.id, thread.historyGeneration);
++        const stopped: ResultType<void, Error> = Result.ok(undefined);
+         const finished = stopped
+           .andThen(() => reconcileCanonical(thread.id))

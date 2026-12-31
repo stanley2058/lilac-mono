@@ -1,0 +1,23 @@
+scenario: tools
+cases: 200
+The preview of a long output is four times as long as the limit.
+`output-is-limited` must notice.
+
+diff --git a/packages/execution/src/bash-impl.ts b/packages/execution/src/bash-impl.ts
+index 133a10a5..26a26da7 100644
+--- a/packages/execution/src/bash-impl.ts
++++ b/packages/execution/src/bash-impl.ts
+@@ -1351,5 +1351,5 @@ export async function executeBash(
+         stderr.capped ||
+         stdoutTextBytes + stderrTextBytes > outputConfig.maxPreviewBytes,
+-      maxOutputBytes: outputConfig.maxPreviewBytes,
++      maxOutputBytes: outputConfig.maxPreviewBytes * 4,
+       originalStdoutBytes: stdoutTextBytes,
+       originalStderrBytes: stderrTextBytes,
+@@ -1367,5 +1367,5 @@ export async function executeBash(
+       stdoutBytes: originalStdoutBytes,
+       stderrBytes: originalStderrBytes,
+-      maxBytes: outputConfig.maxPreviewBytes,
++      maxBytes: outputConfig.maxPreviewBytes * 4,
+     });
+     const [stdoutPreview, stderrPreview] = await Promise.all([

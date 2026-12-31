@@ -1,0 +1,20 @@
+scenario: client
+cases: 400
+Core stores a message without the files that are still on their way. `a-message-has-its-files` must notice.
+
+diff --git a/packages/native-store/src/store.ts b/packages/native-store/src/store.ts
+index d65b8eab..0b10ba78 100644
+--- a/packages/native-store/src/store.ts
++++ b/packages/native-store/src/store.ts
+@@ -2551,7 +2551,8 @@ export class NativeStore {
+         }
+         if (input.state === "admitted") return Result.ok(input);
+-        const uploads = yield* Result.all(input.attachmentIds.map((id) => this.getUpload(id)));
+-        if (uploads.some((upload) => upload.state !== "ready" || !upload.resourceUri))
+-          return Result.ok(null);
++        const uploads = (yield* Result.all(
++          input.attachmentIds.map((id) => this.getUpload(id)),
++        )).filter((upload) => upload.state === "ready" && upload.resourceUri);
++        input = { ...input, attachmentIds: uploads.map(({ id }) => id) };
+         const pending = this.pendingInputOrder(thread.id);
+         if (

@@ -1,0 +1,22 @@
+scenario: client
+cases: 60
+The messages that wait for the agent run from the last to the first. `messages-keep-their-order` must notice.
+
+diff --git a/packages/native-store/src/store.ts b/packages/native-store/src/store.ts
+index 3521eee..90709a7 100644
+--- a/packages/native-store/src/store.ts
++++ b/packages/native-store/src/store.ts
+@@ -2248,5 +2248,5 @@ export class NativeStore {
+     return nativeStoreTransaction(this.db, () =>
+       this.readableRows(
+-        `${sql}${threadId ? " AND thread_id=?" : ""} ORDER BY position,id`,
++        `${sql}${threadId ? " AND thread_id=?" : ""} ORDER BY position DESC,id`,
+         threadId ? [threadId] : [],
+       ).map((records) =>
+@@ -2557,5 +2557,5 @@ export class NativeStore {
+         if (
+           input.mode !== "steer" &&
+-          pending.some((item) => item.opensTurn && item.position < input.position)
++          pending.some((item) => item.opensTurn && item.position > input.position)
+         )
+           return Result.ok(null);

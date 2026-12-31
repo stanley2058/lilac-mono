@@ -1,0 +1,24 @@
+scenario: chat
+cases: 300
+An answer that is shown inline keeps its Cancel button when it is done. The invariant ended-output-is-tidy must
+notice.
+
+diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
+index 92de3779..79b26803 100644
+--- a/packages/surface-discord/src/output/discord-output-stream.ts
++++ b/packages/surface-discord/src/output/discord-output-stream.ts
+@@ -1408,5 +1408,5 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+       },
+       getFirstMessageEditExtras: (isStreaming) => ({
+-        components: isStreaming ? buildCancelComponents(true) : [],
++        components: buildCancelComponents(true),
+       }),
+     });
+@@ -1982,7 +1982,4 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+     }
+ 
+-    if (this.firstMsg && this.cancelCustomId) {
+-      await safeEdit(this.firstMsg, { components: [] });
+-    }
+     await this.removeUnfetchedCancelButton();
+ 

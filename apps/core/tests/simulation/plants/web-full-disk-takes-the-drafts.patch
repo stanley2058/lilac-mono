@@ -1,0 +1,17 @@
+scenario: client
+cases: 600
+A page that finds a full disk also deletes the drafts to make room. `a-written-text-is-not-lost` must notice.
+
+diff --git a/apps/web/src/cache.ts b/apps/web/src/cache.ts
+index c723988..cd8b34f 100644
+--- a/apps/web/src/cache.ts
++++ b/apps/web/src/cache.ts
+@@ -479,6 +479,7 @@ export class WebNativeCache implements NativeCache {
+     this.disabled = true;
+     await this.run(async (db) => {
+-      const tx = this.writeCopies(db, ["threads", "slots"]);
++      const tx = this.writeCopies(db, ["threads", "slots", "drafts"]);
+       const done = completed(tx);
++      tx.objectStore("drafts").clear();
+       tx.objectStore("threads").clear();
+       tx.objectStore("slots").clear();

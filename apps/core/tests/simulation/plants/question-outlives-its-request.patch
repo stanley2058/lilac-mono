@@ -1,0 +1,23 @@
+scenario: core
+cases: 3000
+A request that ends leaves the question open that it does not wait for. The invariant question-ends-with-its-request
+must notice.
+
+diff --git a/packages/request-delivery/src/question-service.ts b/packages/request-delivery/src/question-service.ts
+index 6aa88f8a..d083a1cd 100644
+--- a/packages/request-delivery/src/question-service.ts
++++ b/packages/request-delivery/src/question-service.ts
+@@ -248,5 +248,5 @@ export class QuestionService {
+   async cancelRequest(requestId: string): Promise<void> {
+     for (const [id, pending] of this.#waiters) {
+-      if (pending.requestId !== requestId) continue;
++      if (pending.requestId !== requestId || Date.now() > 0) continue;
+       await this.queueTerminalOperation(id, pending, () =>
+         this.cancelPendingQuestion(id, pending.resolve),
+@@ -397,5 +397,5 @@ export class QuestionService {
+     const abort = () => {
+       const waiter = this.#waiters.get(questionCallId);
+-      if (!waiter || waiter.terminalOperation) return;
++      if (!waiter || waiter.terminalOperation || mode === "deferred") return;
+       this.clearQuestionTimeout(questionCallId);
+       const operation = this.queueTerminalOperation(questionCallId, waiter, () =>

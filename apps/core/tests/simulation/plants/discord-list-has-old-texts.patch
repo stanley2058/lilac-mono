@@ -1,0 +1,23 @@
+scenario: core
+cases: 150
+The adapter lists messages with the text that they had when somebody wrote them. The invariant prompt-has-the-latest
+must notice.
+
+diff --git a/packages/surface-discord/src/discord-adapter.ts b/packages/surface-discord/src/discord-adapter.ts
+index 1dda1de..71f4e72 100644
+--- a/packages/surface-discord/src/discord-adapter.ts
++++ b/packages/surface-discord/src/discord-adapter.ts
+@@ -3789,5 +3789,6 @@ export class DiscordAdapter
+     this.upsertMessageRelationFromDiscordMessage(msg);
+ 
+-    // Do not cache message bodies.
++    const seen = (this as any).seen?.get(msg.id);
++    if (seen) return Result.ok(seen);
+     store.upsertSession({
+       channelId,
+@@ -4093,4 +4094,5 @@ export class DiscordAdapter
+     };
+ 
++    ((this as any).seen ??= new Map()).set(msg.id, surfaceMsg);
+     this.emit({
+       type: "adapter.message.created",

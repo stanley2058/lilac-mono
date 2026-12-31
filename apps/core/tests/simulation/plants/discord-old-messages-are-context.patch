@@ -1,0 +1,15 @@
+scenario: core
+cases: 400
+Messages of any age are context. The invariant context-is-recent must notice.
+
+diff --git a/packages/surface-discord/src/request-composition.ts b/packages/surface-discord/src/request-composition.ts
+index 1aed9d2..88e9917 100644
+--- a/packages/surface-discord/src/request-composition.ts
++++ b/packages/surface-discord/src/request-composition.ts
+@@ -1237,5 +1237,5 @@ async function listRecentMessagesEndingAt(params: {
+ const ACTIVE_BURST_HISTORY_CAP = 200;
+ const ACTIVE_BURST_HISTORY_TARGETS = [16, 48, 112, ACTIVE_BURST_HISTORY_CAP] as const;
+-const ACTIVE_MAX_AGE_MS = 3 * 60 * 60 * 1000;
++const ACTIVE_MAX_AGE_MS = 300 * 60 * 60 * 1000;
+ const ACTIVE_MAX_GAP_MS = 2 * 60 * 60 * 1000;
+ 

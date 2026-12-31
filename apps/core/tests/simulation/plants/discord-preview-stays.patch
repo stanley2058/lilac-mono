@@ -1,0 +1,14 @@
+scenario: chat
+cases: 300
+The preview stays in the channel beside the final answer. The invariant ended-output-is-tidy must notice.
+
+diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
+index 92de3779..eead8f60 100644
+--- a/packages/surface-discord/src/output/discord-output-stream.ts
++++ b/packages/surface-discord/src/output/discord-output-stream.ts
+@@ -1978,5 +1978,4 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+         });
+       }
+-      await this.deleteTransientPreviewMessages();
+       return await this.completeFinalReply(finalReplySettled.value);
+     }

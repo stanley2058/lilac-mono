@@ -1,0 +1,44 @@
+scenario: workflow
+cases: 100
+A Core that crashed after an agent had stored its answer starts the agent again.
+`step-is-not-repeated` must notice it.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809..11fe4d6 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -2163,13 +2163,5 @@ export class DurableWorkflowStore {
+         `SELECT * FROM workflow_request_dispatches
+           WHERE request_id = ? AND session_id = ? AND platform = ?
+-             AND active = 1
+-            AND NOT EXISTS (
+-              SELECT 1 FROM workflow_request_terminal_receipts receipt
+-              WHERE receipt.request_id = workflow_request_dispatches.request_id OR (
+-                receipt.run_id = workflow_request_dispatches.run_id
+-                AND receipt.operation_id = workflow_request_dispatches.operation_id
+-                AND receipt.dispatch_epoch = workflow_request_dispatches.dispatch_epoch
+-              )
+-            )`,
++`,
+       ).get(input.requestId, input.sessionId, input.platform);
+       if (!raw) return null;
+@@ -2183,5 +2175,4 @@ export class DurableWorkflowStore {
+         run.state !== "running" ||
+         operation.requestId !== input.requestId ||
+-        !["dispatched", "running"].includes(operation.state) ||
+         row.dispatchEpoch !== policy.dispatchEpoch ||
+         !this.matchesWorkflowRequestPolicyIdentity({
+@@ -2425,13 +2416,4 @@ export class DurableWorkflowStore {
+            SET owner_id = ?, owner_heartbeat_at = ?, updated_at = ?
+            WHERE request_id = ? AND dispatch_epoch = ?
+-              AND active = 1
+-              AND NOT EXISTS (
+-                SELECT 1 FROM workflow_request_terminal_receipts receipt
+-                WHERE receipt.request_id = workflow_request_dispatches.request_id OR (
+-                  receipt.run_id = workflow_request_dispatches.run_id
+-                  AND receipt.operation_id = workflow_request_dispatches.operation_id
+-                  AND receipt.dispatch_epoch = workflow_request_dispatches.dispatch_epoch
+-                )
+-              )
+                AND (owner_id IS NULL OR owner_id = ? OR owner_heartbeat_at <= ?)`,
+         )

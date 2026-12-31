@@ -1,0 +1,15 @@
+scenario: client
+cases: 90
+A page that gave up without a network does not connect when the network returns. `recovery` must notice that the page is not online.
+
+diff --git a/apps/web/src/connection-lifecycle.ts b/apps/web/src/connection-lifecycle.ts
+index 627ee50..bddad1a 100644
+--- a/apps/web/src/connection-lifecycle.ts
++++ b/apps/web/src/connection-lifecycle.ts
+@@ -47,5 +47,5 @@ export function watchConnectionLifecycle(
+   };
+   const online = () => {
+-    if (page.visibilityState === "visible") client.reconnect();
++    if (page.visibilityState === "visible" && hidden) client.reconnect();
+   };
+   const focus = () => {

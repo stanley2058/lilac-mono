@@ -1,0 +1,21 @@
+{
+  "simulator": 2,
+  "scenario": "workflow",
+  "parameters": {
+    "plan": "nap",
+    "start": "user",
+    "shutdown": "stop",
+    "shutdownAfter": 200,
+    "redis": "blips"
+  },
+  "decisions": {},
+  "observed": {
+    "revision": "1c1dce3b03084f5f94f5b2374ec26b0db63528de",
+    "violation": {
+      "invariant": "run-continues-after-restart",
+      "operation": "tryClaimRun",
+      "detail": "run-8 has no engine 10000 ms after Core was ready"
+    },
+    "traceHash": "718f99ecab6c8"
+  }
+}

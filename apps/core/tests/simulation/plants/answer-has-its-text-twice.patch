@@ -1,0 +1,15 @@
+scenario: core
+cases: 100
+The chat gets the final text of an answer twice in a row. The invariant answer-is-exact must notice.
+
+diff --git a/apps/core/src/surface/bridge/subscribe-from-bus.ts b/apps/core/src/surface/bridge/subscribe-from-bus.ts
+index f79bb23..9eb1fe1 100644
+--- a/apps/core/src/surface/bridge/subscribe-from-bus.ts
++++ b/apps/core/src/surface/bridge/subscribe-from-bus.ts
+@@ -1897,5 +1897,5 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
+                 const pushedFinal = await pushOutputPart({
+                   type: "text.set",
+-                  text: streamFinalText,
++                  text: streamFinalText + streamFinalText,
+                   phase: relayStream.textPhase,
+                   ...(finalSegments === undefined ? {} : { finalSegments }),

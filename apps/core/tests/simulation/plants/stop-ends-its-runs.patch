@@ -1,0 +1,13 @@
+scenario: core
+cases: 300
+A stopping Core ends a run that takes too long as if somebody had cancelled it, instead of leaving it to the next
+start. A message without an answer must be noticed.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 02113395..84b20ab3 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -2786,3 +2786,2 @@ export async function startBusAgentRunner(params: {
+       if (!state.running || !state.activeRun) continue;
+-      shutdownAbortRequestIds.add(state.activeRun.requestId);
+       state.agent?.abort();

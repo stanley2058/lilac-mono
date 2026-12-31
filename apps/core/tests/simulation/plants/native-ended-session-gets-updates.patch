@@ -1,0 +1,32 @@
+scenario: client
+cases: 300
+A socket gets updates after its session ended on another device. `an-ended-session-gets-nothing` must notice.
+
+diff --git a/packages/surface-native/src/gateway.ts b/packages/surface-native/src/gateway.ts
+index 89228c0f..2c1e3205 100644
+--- a/packages/surface-native/src/gateway.ts
++++ b/packages/surface-native/src/gateway.ts
+@@ -408,5 +408,5 @@ export function createNativeGateway(options: NativeGatewayOptions) {
+ 
+   function closeSession(sessionId: string, except?: AbortController): void {
+-    closeConnections((principal) => principal.sessionId === sessionId, except);
++    if (except) closeConnections((principal) => principal.sessionId === sessionId, except);
+   }
+ 
+@@ -811,5 +811,5 @@ export function createNativeGateway(options: NativeGatewayOptions) {
+                     .checkSession(socket.data.context.principal)
+                     .match({ ok: () => true, err: () => false });
+-                  if (!active) {
++                  if (!active && socket.data.ending) {
+                     if (socket.data.ending && !isLogoutReceipt(message)) return 0;
+                     if (!socket.data.ending) {
+diff --git a/packages/surface-native/src/rpc-services.ts b/packages/surface-native/src/rpc-services.ts
+index 6b1704c7..a379d3e1 100644
+--- a/packages/surface-native/src/rpc-services.ts
++++ b/packages/surface-native/src/rpc-services.ts
+@@ -472,5 +472,4 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
+       const update = streamValue(
+         Result.gen(function* () {
+-          yield* auth.checkSession(principal);
+           const snapshot = yield* store.getThreadUpdate(
+             principal.userId,

@@ -1,0 +1,15 @@
+scenario: workers
+cases: 200
+A reply ends the wait of one run only, although another waits in the same channel. `wait-ends-with-its-reply` must
+notice the one that goes on waiting.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809d..be510101 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -3063,4 +3063,5 @@ export class DurableWorkflowStore {
+           );
+           resolvedWaits.push(wait);
++          break;
+         }
+         const consumer = resolvedWaits[0];

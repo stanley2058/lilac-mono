@@ -1,0 +1,16 @@
+scenario: core
+cases: 1000
+A run fails when its first model has failed too often, although the configuration has a second one.
+`request-does-not-fail` must notice.
+
+diff --git a/packages/agent/transient-model-retry.ts b/packages/agent/transient-model-retry.ts
+index d52a8076..2c472a16 100644
+--- a/packages/agent/transient-model-retry.ts
++++ b/packages/agent/transient-model-retry.ts
+@@ -259,5 +259,5 @@ export function createTransientModelRetryController(params: {
+           ...extractAiErrorLogDetails(error),
+         });
+-        return advanceModel ? await advance(advanceModel) : "fail";
++        return "fail";
+       }
+ 

@@ -1,0 +1,15 @@
+scenario: native
+cases: 100
+The model gets the newest turn of the conversation and none of those before it. `prompt-has-the-conversation` must notice.
+
+diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
+index 5d411d3..975d96f 100644
+--- a/packages/surface-native/src/execution.ts
++++ b/packages/surface-native/src/execution.ts
+@@ -445,5 +445,5 @@ export function createNativeExecution(options: {
+         turns.push({ requestId: turn.requestId, messages: snapshot.messages });
+         turn =
+-          turn.position === start.position
++          turn.position >= start.position
+             ? null
+             : yield* store.selectCanonicalInput(input.threadId, { before: turn.position });

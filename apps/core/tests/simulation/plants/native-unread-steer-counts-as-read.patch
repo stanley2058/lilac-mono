@@ -1,0 +1,15 @@
+scenario: native
+cases: 300
+A message that comes too late for its run ends as if the agent had read it. `completed-input-was-read` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 618ea36..b96222a 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -2213,5 +2213,5 @@ export async function startBusAgentRunner(params: {
+                   reason: "requires_active_different_request_id",
+                 });
+-                await terminalizeProjectedDelivery("abandoned", "active-request-mismatch");
++                await terminalizeProjectedDelivery("completed", "active-request-mismatch");
+                 return;
+               }

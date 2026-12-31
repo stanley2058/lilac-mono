@@ -1,0 +1,123 @@
+import { expect, test } from "bun:test";
+import { RecordedChooser } from "../../engine/decisions";
+import { Simulation } from "../../engine/simulation";
+import { DiscordServer, type Reply } from "./server";
+import { answerTo, isUnfinished, leftoversFor, leftoversIn } from "./view";
+
+const CHANNEL = "channel-1";
+const SUPPRESSED = 1 << 12;
+const CANCEL = [
+  { type: 1, components: [{ type: 2, style: 4, custom_id: "lilac_cancel:v2:1:m:2" }] },
+];
+
+function open() {
+  const limits = { events: 1_000, eventsPerInstant: 1_000, virtualMs: 60 * 60_000 };
+  const simulation = new Simulation(new RecordedChooser({}), limits);
+  const server = new DiscordServer(simulation, {
+    botName: "lilac",
+    channels: [CHANNEL],
+    users: ["user", "other"],
+    direct: false,
+  });
+  const channel = server.idOf(CHANNEL);
+  const say = (name: string, text = name) =>
+    server.write({ name, channel: CHANNEL, text, user: "user" });
+  const answer = (body: object): Reply => server.create(channel, body, []);
+  const after = async (ms: number): Promise<void> => {
+    simulation.schedule({ id: "later", at: simulation.now + ms, owner: undefined, run() {} });
+    await simulation.step([]);
+  };
+  return { server, channel, say, answer, after };
+}
+
+const reference = (id: string) => ({ message_reference: { message_id: id } });
+const codeOf = ({ status, body }: Reply) => [status, (body as { code?: number } | undefined)?.code];
+
+test("IDs grow with time and are never the same", async () => {
+  const { server, say, after } = open();
+  const first = say("message-1");
+  const second = say("message-2");
+  await after(5_000);
+  const third = say("message-3");
+  expect(BigInt(second.id)).toBeGreaterThan(BigInt(first.id));
+  expect((BigInt(third.id) >> 22n) - (BigInt(first.id) >> 22n)).toBe(5_000n);
+  expect(server.named(`discord:${server.idOf(CHANNEL)}:${third.id}`)).toBe(
+    "discord:channel-1:message-3",
+  );
+});
+
+test("a page has the newest messages first, and at most 100", () => {
+  const { server, channel, say } = open();
+  for (let index = 1; index <= 120; index += 1) say(`message-${index}`);
+  server.delete(server.idOf("message-118"));
+  const names = (page: object): readonly string[] =>
+    (server.page(channel, page).body as ReadonlyArray<{ id: string }>).map(({ id }) =>
+      server.named(id).replace("message-", ""),
+    );
+  expect(names({ limit: 3 })).toEqual(["120", "119", "117"]);
+  expect(names({})).toHaveLength(50);
+  expect(names({ limit: 2, before: server.idOf("message-4") })).toEqual(["3", "2"]);
+  expect(names({ limit: 2, after: server.idOf("message-4") })).toEqual(["6", "5"]);
+  expect(names({ limit: 4, around: server.idOf("message-4") })).toEqual(["6", "5", "4", "3", "2"]);
+  expect(codeOf(server.page(channel, { limit: 101 }))).toEqual([400, 50_035]);
+  expect(codeOf(server.page(server.guildId, {}))).toEqual([404, 10_003]);
+});
+
+test("a nonce that must be unique brings back the first message for some minutes", async () => {
+  const { server, answer, after } = open();
+  const body = { content: "once", nonce: "1", enforce_nonce: true };
+  const idOf = ({ body: sent }: Reply) => (sent as { id: string }).id;
+  const first = idOf(answer(body));
+  expect(idOf(answer(body))).toBe(first);
+  server.delete(first);
+  expect(idOf(answer(body))).toBe(first);
+  expect(idOf(answer({ ...body, enforce_nonce: false }))).not.toBe(first);
+  await after(10 * 60_000);
+  expect(idOf(answer(body))).not.toBe(first);
+});
+
+test("Discord refuses what is too long, empty, or about a message that is gone", () => {
+  const { server, say, answer } = open();
+  expect(codeOf(answer({ content: "x".repeat(2_001) }))).toEqual([400, 50_035]);
+  expect(codeOf(answer({ embeds: [{ description: "x".repeat(4_097) }] }))).toEqual([400, 50_035]);
+  expect(codeOf(answer({ content: "" }))).toEqual([400, 50_006]);
+  const { id } = say("message-1");
+  server.delete(id);
+  expect(codeOf(server.edit(id, { content: "late" }))).toEqual([404, 10_008]);
+  expect(codeOf(server.delete(id))).toEqual([404, 10_008]);
+  expect(codeOf(answer({ content: "late", ...reference(id) }))).toEqual([400, 50_035]);
+});
+
+test("a user sees the parts of an answer as one text, and a preview only while there is nothing else", () => {
+  const { server, say, answer } = open();
+  const { id } = say("message-1");
+  const preview = {
+    embeds: [{ description: "one ⚪", color: 0xffff00 }],
+    components: CANCEL,
+    flags: SUPPRESSED,
+    ...reference(id),
+  };
+  answer(preview);
+  const early = answerTo(server, "message-1");
+  expect(early).toMatchObject({ text: "one", unfinished: true });
+  expect(early.cancelButton).toBeDefined();
+
+  const first = answer({ content: "one", ...reference(id) });
+  answer({ content: "two", ...reference((first.body as { id: string }).id) });
+  answer({ content: "three" });
+  say("message-2");
+  expect(answerTo(server, "message-1")).toMatchObject({
+    text: "one\ntwo\nthree",
+    unfinished: false,
+  });
+  expect(answerTo(server, "message-2").parts).toEqual([]);
+
+  const left = () => leftoversFor(server, "message-1").map(({ name }) => name);
+  expect(left()).toEqual(["reply-1"]);
+  server.edit(server.idOf("reply-1"), { embeds: [{ description: "one" }], components: [] });
+  expect(isUnfinished(server.get("reply-1")!)).toBe(false);
+  expect(left()).toEqual(["reply-1"]);
+  expect(leftoversIn(server, CHANNEL).map(({ name }) => name)).toEqual(["reply-1"]);
+  server.delete(server.idOf("reply-1"));
+  expect(left()).toEqual([]);
+});

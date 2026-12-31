@@ -1,0 +1,15 @@
+scenario: core
+cases: 100
+Core takes the press of the button that resumes a run, but the run stays paused. The invariant press-acts must
+notice.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -3729,5 +3729,5 @@
+           case "resume":
+             nextState = "queued";
+-            valid = run.state === "paused";
++            valid = false;
+             break;
+         }

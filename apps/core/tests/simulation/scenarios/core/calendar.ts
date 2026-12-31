@@ -1,0 +1,93 @@
+import type { Domain } from "../../engine/decisions";
+import { isUnfinished } from "../../models/discord/view";
+import type { CoreState } from "./state";
+
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+/** Somebody sets the clock of the host, or it follows a time server after a long drift. */
+const JUMPS: Domain = [0, MINUTE_MS, -MINUTE_MS, 60 * MINUTE_MS];
+const MOST_JUMPS = 2;
+/** Around the seven days for which Core keeps the receipt of a request. */
+const IDLE_DAYS: Domain = [0, 1, 8, 40];
+/** Maintenance runs once a minute. */
+const MAINTAINED_AFTER_MS = 130_000;
+/** Some work never ends because of a known fault. The next message then follows without the days before it. */
+const PATIENCE_MS = 5 * MINUTE_MS;
+
+/**
+ * The clocks of a case. The one of the host, which Core and Redis share, can jump. And between two messages days can
+ * pass in which nobody writes. They pass at once, as for a computer that sleeps: its timers wait, and its clock goes on.
+ */
+export class Calendar {
+  #jumps = 0;
+  #idle:
+    | {
+        readonly message: string;
+        readonly days: number;
+        readonly since: number;
+        readonly resume: () => void;
+      }
+    | undefined;
+
+  constructor(
+    private readonly state: CoreState,
+    private readonly isSettled: () => boolean,
+  ) {}
+
+  /** The scenario asks this after each event, as it asks for crashes. */
+  disturbAround(event: string): void {
+    const { simulation, parameters } = this.state;
+    if (parameters.clock !== "jumps" || this.#jumps === MOST_JUMPS) return;
+    const jump = Number(simulation.choose(`jump:core@${event}`, JUMPS));
+    if (jump === 0) return;
+    this.#jumps += 1;
+    // What waits for a time of the clock waits longer after a jump back.
+    simulation.disturb(Math.max(0, -jump));
+    for (const host of ["core", "redis"]) simulation.setClock(host, jump);
+  }
+
+  /** Calls `resume` before a message is written, possibly many days after all work has ended. */
+  before(message: string, resume: () => void): void {
+    const { simulation, parameters } = this.state;
+    const days =
+      parameters.clock === "days" ? Number(simulation.choose(`idle:${message}`, IDLE_DAYS)) : 0;
+    if (days === 0) return resume();
+    this.#idle = { message, days, since: simulation.now, resume };
+  }
+
+  /** Redis delivers such a message or request again. After days, Core would not know that it has answered it. */
+  get #isUnacknowledged(): boolean {
+    const { redis } = this.state;
+    return ["evt.adapter", "cmd.request"]
+      .map((topic) => redis.keyspace.stream(redis.streamKey(topic)))
+      .flatMap((stream) => [...(stream?.groups.values() ?? [])])
+      .some(({ pending }) => pending.length > 0);
+  }
+
+  /** Redis keeps the output of a run for a day, so the relay must have read it by then. */
+  get #isRelaying(): boolean {
+    const { chat } = this.state;
+    return chat.answers.some(
+      ({ id }) => isUnfinished(chat.server.get(id)!) && chat.rest.writers.get(id)?.alive,
+    );
+  }
+
+  check(): void {
+    const { simulation } = this.state;
+    const idle = this.#idle;
+    if (!idle) return;
+    const isOver = simulation.now - idle.since > PATIENCE_MS;
+    if (!isOver && (!this.isSettled() || this.#isUnacknowledged || this.#isRelaying)) return;
+    this.#idle = undefined;
+    if (isOver) return idle.resume();
+    this.state.keepOutputs();
+    simulation.suspend(idle.days * DAY_MS);
+    const at = simulation.now + MAINTAINED_AFTER_MS;
+    simulation.schedule({
+      id: `users come back for ${idle.message}`,
+      at,
+      owner: undefined,
+      run: idle.resume,
+    });
+  }
+}

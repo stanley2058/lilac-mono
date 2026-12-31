@@ -1,0 +1,17 @@
+scenario: core
+cases: 100
+A starting Core throws away the stored steps of every run and repeats their tools. The invariant stored-step-runs-once must notice.
+
+diff --git a/apps/core/src/runtime/agent-run-startup.ts b/apps/core/src/runtime/agent-run-startup.ts
+index e3be938..12570aa 100644
+--- a/apps/core/src/runtime/agent-run-startup.ts
++++ b/apps/core/src/runtime/agent-run-startup.ts
+@@ -134,5 +134,7 @@ export function loadAgentRunStartupRecovery(input: {
+ }): AgentRunStartupRecovery {
+   if (!input.journal) return { journal: null, join: emptyAgentRunRecoveryJoin() };
+-  const { journal, heads } = loadHeads(input.journal, input.logger);
++  const { journal, heads: found } = loadHeads(input.journal, input.logger);
++  for (const head of found) journal?.resetRun(head.handle.runId);
++  const heads: typeof found = [];
+   if (!journal) return { journal: null, join: emptyAgentRunRecoveryJoin() };
+ 

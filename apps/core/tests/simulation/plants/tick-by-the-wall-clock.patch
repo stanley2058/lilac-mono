@@ -1,0 +1,16 @@
+scenario: workflow
+cases: 1000
+The workflow engine looks for work when the wall clock says so, and stands still for an hour after that clock was set back by one.
+diff --git a/packages/workflow/src/workflow-engine.ts b/packages/workflow/src/workflow-engine.ts
+index a25ce7e3..fbee9bcf 100644
+--- a/packages/workflow/src/workflow-engine.ts
++++ b/packages/workflow/src/workflow-engine.ts
+@@ -759,4 +759,7 @@ export class WorkflowEngine {
+ 
++  private nextTickAt = 0;
++
+   private async tick(): Promise<void> {
+-    if (this.stopping) return;
++    if (this.stopping || this.now() < this.nextTickAt) return;
++    this.nextTickAt = this.now() + 100;
+     await this.drainCancellations();

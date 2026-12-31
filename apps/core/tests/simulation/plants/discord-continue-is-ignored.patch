@@ -1,0 +1,16 @@
+scenario: core
+cases: 300
+The directive !continue brings no more messages than a prompt has without it. The invariant context-is-complete must
+notice.
+
+diff --git a/packages/surface-discord/src/request-composition.ts b/packages/surface-discord/src/request-composition.ts
+index 1aed9d2..6331cf6 100644
+--- a/packages/surface-discord/src/request-composition.ts
++++ b/packages/surface-discord/src/request-composition.ts
+@@ -1102,5 +1102,5 @@ function findVisibleContinueDirectives(input: {
+       botNames: input.botMentionNames,
+     });
+-    if (count === undefined) continue;
++    if (count === undefined || count > 8) continue;
+ 
+     const messageAbsoluteIndex = input.selectedStartIndex + i;

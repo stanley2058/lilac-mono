@@ -1,0 +1,12 @@
+scenario: core
+cases: 1000
+A fatal error of a part of Core is logged, and Core goes on without that part. `deaf-core-ends` must notice.
+
+diff --git a/apps/core/src/runtime/process-handlers.ts b/apps/core/src/runtime/process-handlers.ts
+index c8e032c3..7e7d1166 100644
+--- a/apps/core/src/runtime/process-handlers.ts
++++ b/apps/core/src/runtime/process-handlers.ts
+@@ -113,2 +113,3 @@ export function createProcessHandlers(params: ProcessHandlerParams): ProcessHand
+ 
++    if (trigger === "fatalReporter") return;
+     fatalShutdownStarted = true;

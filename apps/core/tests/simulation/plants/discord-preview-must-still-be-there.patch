@@ -1,0 +1,16 @@
+scenario: chat
+cases: 300
+An answer fails to end when its preview is already gone, as after the reply to its deletion was lost. The
+invariant steady-write must notice.
+
+diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
+index 92de3779..49431227 100644
+--- a/packages/surface-discord/src/output/discord-output-stream.ts
++++ b/packages/surface-discord/src/output/discord-output-stream.ts
+@@ -1012,5 +1012,5 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+     const msg = await this.fetchMessageRef(ref);
+     if (!msg) return;
+-    await callOr(() => msg.delete(), null);
++    await msg.delete();
+   }
+ 

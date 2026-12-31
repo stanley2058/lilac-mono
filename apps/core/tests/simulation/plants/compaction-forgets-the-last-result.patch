@@ -1,0 +1,16 @@
+scenario: core
+cases: 1000
+The summary of a compaction leaves out the last message that it stands for.
+`prompt-keeps-its-results` must notice.
+
+diff --git a/packages/agent/auto-compaction.ts b/packages/agent/auto-compaction.ts
+index 8d101883..48cc4d4a 100644
+--- a/packages/agent/auto-compaction.ts
++++ b/packages/agent/auto-compaction.ts
+@@ -1669,5 +1669,5 @@ async function compactCanonicalMessages(options: {
+     ];
+     const transformedPrefix = repairTranscriptForCompaction(
+-      await options.prepareFullModelView(canonicalPrefix, {
++      await options.prepareFullModelView(canonicalPrefix.slice(0, -1), {
+         ...options.context,
+         canonicalStartIndex: 0,

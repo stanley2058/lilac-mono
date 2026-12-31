@@ -1,0 +1,37 @@
+scenario: core
+cases: 300
+A button of a workflow card works each time that somebody presses it. The invariant press-acts-once must notice.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -3661,8 +3661,4 @@
+         if (decodedAction.isErr()) return Result.err(decodedAction.error);
+         const action = decodedAction.value.value;
+-        if (action.consumedAt !== null)
+-          return Result.ok<ApplyWorkflowSurfaceActionResult>({ status: "consumed" });
+-        if (action.expiresAt <= input.now)
+-          return Result.ok<ApplyWorkflowSurfaceActionResult>({ status: "expired" });
+         const expected = action.expectedMessageRef;
+         if (
+@@ -3783,5 +3779,5 @@
+           .query(
+             `UPDATE workflow_surface_actions SET consumed_at = ?, consumed_by_platform = ?,
+-           consumed_by_user_id = ? WHERE action_id = ? AND consumed_at IS NULL`,
++           consumed_by_user_id = ? WHERE action_id = ?`,
+           )
+           .run(input.now, input.platform, input.userId, action.actionId);
+@@ -3812,5 +3808,5 @@
+         const updatedRun = decodedUpdatedRun.value.value;
+         const runEventInserted = this.insertActionOutboxEntry({
+-          outboxId: `${action.actionId}:run:${run.runId}`,
++          outboxId: `${action.actionId}:run:${run.runId}:${input.now}`,
+           actionId: action.actionId,
+           runId: run.runId,
+@@ -3834,5 +3830,5 @@
+         }
+         const progressEventInserted = this.insertActionOutboxEntry({
+-          outboxId: `${action.actionId}:progress:${run.runId}`,
++          outboxId: `${action.actionId}:progress:${run.runId}:${input.now}`,
+           actionId: action.actionId,
+           runId: run.runId,

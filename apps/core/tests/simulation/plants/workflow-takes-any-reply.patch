@@ -1,0 +1,15 @@
+scenario: core
+cases: 3000
+A workflow takes the message of a stranger as the reply that it waits for. The invariant wait-ends-with-its-reply must
+notice.
+
+diff --git a/packages/workflow/src/workflow-waits.ts b/packages/workflow/src/workflow-waits.ts
+index d12f9cd..f506470 100644
+--- a/packages/workflow/src/workflow-waits.ts
++++ b/packages/workflow/src/workflow-waits.ts
+@@ -43,5 +43,4 @@ export function matchWorkflowReplyWait(
+   if (event.platform !== wait.match.platform || event.channelId !== wait.match.channelId)
+     return null;
+-  if (wait.match.fromUserId && event.userId !== wait.match.fromUserId) return null;
+   if (wait.match.messageId && replyToMessageId(event) !== wait.match.messageId) return null;
+   return {

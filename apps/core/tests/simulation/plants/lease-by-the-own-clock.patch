@@ -1,0 +1,11 @@
+scenario: delivery
+cases: 4000
+Core compares the end of a lease, which is a time of Redis, with its own clock, and drops all work once that clock is ahead.
+diff --git a/packages/event-bus/redis-streams-bus.ts b/packages/event-bus/redis-streams-bus.ts
+index f8664771..26efe629 100644
+--- a/packages/event-bus/redis-streams-bus.ts
++++ b/packages/event-bus/redis-streams-bus.ts
+@@ -2139,2 +2139,3 @@ export class RedisStreamsBus implements RawBus {
+       ): Promise<EntryHandlingResult> => {
++        if (lease.leaseDeadline <= Date.now()) return { status: "advance" };
+         const scope = startLeaseHeartbeat(entry.id, lease);

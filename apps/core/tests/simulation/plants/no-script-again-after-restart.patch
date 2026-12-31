@@ -1,0 +1,13 @@
+scenario: delivery
+cases: 300
+Managed delivery does not send a script again that Redis has forgotten in a restart. `subscription-lives`
+must notice.
+
+diff --git a/packages/event-bus/redis-managed-delivery.ts b/packages/event-bus/redis-managed-delivery.ts
+index 4a742a98..700efef8 100644
+--- a/packages/event-bus/redis-managed-delivery.ts
++++ b/packages/event-bus/redis-managed-delivery.ts
+@@ -394,3 +394,2 @@ export class RedisManagedDelivery {
+     if (!(cause instanceof Error) || !(cause instanceof ReplyError)) return cached;
+-    if (cause.message.startsWith("NOSCRIPT ")) return this.redis.eval(script, keyCount, ...args);
+     const unavailable =

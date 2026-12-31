@@ -1,0 +1,12 @@
+scenario: workflow
+cases: 400
+A cron trigger fires for every time that it missed, which are thousands after a computer has slept for days. Such a case runs into the limit of its events, which takes a minute.
+diff --git a/packages/workflow/src/workflow-trigger-scheduler.ts b/packages/workflow/src/workflow-trigger-scheduler.ts
+index 80ba7dad..3866c856 100644
+--- a/packages/workflow/src/workflow-trigger-scheduler.ts
++++ b/packages/workflow/src/workflow-trigger-scheduler.ts
+@@ -161,3 +161,3 @@ export class WorkflowTriggerScheduler {
+         },
+-        (trigger.schedulingPolicy.skipMissed ? now : fireAt) + 1,
++        fireAt + 1,
+       );

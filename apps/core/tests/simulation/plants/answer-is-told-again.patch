@@ -1,0 +1,24 @@
+scenario: core
+cases: 350
+A run that goes on after a restart forgets which answers it has given to the model. The invariant
+answer-comes-once must notice.
+
+diff --git a/packages/request-delivery/src/question-continuation.ts b/packages/request-delivery/src/question-continuation.ts
+--- a/packages/request-delivery/src/question-continuation.ts
++++ b/packages/request-delivery/src/question-continuation.ts
+@@ -9,6 +9,6 @@
+ 
+   constructor(consumed: readonly string[] = []) {
+-    this.delivered = new Set(consumed);
+-    this.consumed = new Set(consumed);
++    this.delivered = new Set();
++    this.consumed = new Set();
+   }
+ 
+@@ -40,6 +40,4 @@
+         )
+       ) {
+-        this.delivered.add(call.questionCallId);
+-        this.consumed.add(call.questionCallId);
+       }
+     }

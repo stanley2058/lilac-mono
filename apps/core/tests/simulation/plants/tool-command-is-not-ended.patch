@@ -1,0 +1,20 @@
+scenario: tools
+cases: 200
+A command that exceeds its time, or whose run is cancelled, counts as ended, but nobody ends it.
+`command-ends-at-its-limit` or `command-ends-with-its-run` must find it running.
+
+diff --git a/packages/execution/src/command-target.ts b/packages/execution/src/command-target.ts
+index bdbc5eb1..773dafb7 100644
+--- a/packages/execution/src/command-target.ts
++++ b/packages/execution/src/command-target.ts
+@@ -53,9 +53,5 @@ export type CommandHandle = Pick<
+  */
+ export function stopCommand(command: CommandHandle, onKilled: () => void): void {
+-  command.terminate();
+-  const timer = setTimeout(() => {
+-    killCommand(command);
+-    onKilled();
+-  }, HARD_KILL_DELAY_MS);
++  const timer = setTimeout(onKilled, HARD_KILL_DELAY_MS);
+   timer.unref?.();
+ }

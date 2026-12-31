@@ -1,0 +1,15 @@
+scenario: workers
+cases: 150
+The runner does not note that a parent has heard of its child. `report-comes-once` or the end of the request must show
+it.
+
+diff --git a/packages/workflow/src/workflow-live-parent-bridge.ts b/packages/workflow/src/workflow-live-parent-bridge.ts
+index 599d12e5..97ba5356 100644
+--- a/packages/workflow/src/workflow-live-parent-bridge.ts
++++ b/packages/workflow/src/workflow-live-parent-bridge.ts
+@@ -598,5 +598,4 @@ export class WorkflowLiveParentBridge {
+         const now = this.now();
+         for (const runId of runIds) {
+-          this.input.store.markLiveParentCompletionDelivered(runId, now);
+           await this.stopChildActivityForRun(runId);
+         }

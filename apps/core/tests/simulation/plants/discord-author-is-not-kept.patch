@@ -1,0 +1,15 @@
+scenario: core
+cases: 20
+A prompt has the ID of an author in the place of the name. The invariant prompt-names-the-author must notice.
+
+diff --git a/packages/surface-discord/src/request-composition/normalization.ts b/packages/surface-discord/src/request-composition/normalization.ts
+index 0d6931b..3b1aa59 100644
+--- a/packages/surface-discord/src/request-composition/normalization.ts
++++ b/packages/surface-discord/src/request-composition/normalization.ts
+@@ -114,5 +114,5 @@ export function formatDiscordAttributionHeader(params: {
+       : {
+           user_id: params.authorId,
+-          user_name: params.authorName || `user_${params.authorId}`,
++          user_name: `user_${params.authorId}`,
+         }),
+     ...(params.userAlias ? { user_alias: params.userAlias } : {}),

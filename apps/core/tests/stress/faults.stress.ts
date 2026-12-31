@@ -127,6 +127,39 @@ test("a large provider error", async () => {
   check(id, findings);
 });
 
+test("the reply to the claim on a Discord request is lost", async () => {
+  const id = "lost-claim-reply";
+  const findings = await withDiscord(id, {}, async (lane, discord, findings) => {
+    const { core } = lane;
+    const tag = core.model.script(id, () => ({ text: "Here is the answer." }));
+    const channelId = discord.channel("main");
+    // The harness answers for the model once a case has failed, so the text does not count.
+    const answered = () => discord.botMessages(channelId).some(({ embeds }) => !embeds.length);
+    const observed = await lane.observe({
+      id,
+      payloadBytes: 0,
+      action: async (report) => {
+        // Every reply is still on its way when the claim shows in Redis, so the cut loses the one to it.
+        core.redisProxy.delayReplies(500);
+        discord.userMessage({ channelId, content: `${tag} hello`, mentionBot: true });
+        const claims = () => core.redis.keys("lilac:event-bus:v2:request-publication-claim:*");
+        if (!(await poll(async () => (await claims()).length > 0, 20_000)))
+          throw new Error("Core did not claim the publication of the request");
+        core.redisProxy.disconnect();
+        core.redisProxy.delayReplies(0);
+        core.redisProxy.reconnect();
+        // Longer than the claim lasts, after which another attempt can succeed.
+        if (await poll(answered, 45_000)) return true;
+        report("LOSS", `no answer in 45 s, and ${core.unfinishedRequests()} unfinished requests`);
+        return false;
+      },
+    });
+    findings.push(...observed.findings);
+    if (!(await poll(answered, 30_000))) throw new Error("A restart did not recover the request");
+  });
+  check(id, findings);
+});
+
 test("Discord refuses connections while two sessions work", async () => {
   const id = "discord-outage";
   const channels = ["main", "other"];

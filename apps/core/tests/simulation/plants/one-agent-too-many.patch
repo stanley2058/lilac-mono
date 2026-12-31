@@ -1,0 +1,15 @@
+scenario: workflow
+cases: 100
+A run starts one agent more than its limit allows. `agents-at-once` must notice it.
+
+diff --git a/packages/workflow/src/workflow-semaphore.ts b/packages/workflow/src/workflow-semaphore.ts
+index 423e701..06d7ba6 100644
+--- a/packages/workflow/src/workflow-semaphore.ts
++++ b/packages/workflow/src/workflow-semaphore.ts
+@@ -6,5 +6,5 @@ export class Semaphore {
+ 
+   async use<T>(fn: () => Promise<T>): Promise<T> {
+-    if (this.active < this.limit) this.active += 1;
++    if (this.active <= this.limit) this.active += 1;
+     else await new Promise<void>((resolve) => this.waiters.push(resolve));
+     return await fn().finally(() => {

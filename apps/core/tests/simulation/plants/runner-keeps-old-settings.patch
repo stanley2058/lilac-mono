@@ -1,0 +1,13 @@
+scenario: core
+cases: 300
+The runner reads its configuration only when it starts. `run-follows-settings` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 02113395..05b3732a 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -1365,3 +1365,3 @@ export async function startBusAgentRunner(params: {
+   async function reloadCoreConfigIfNeeded(): Promise<void> {
+-    if (params.config) return;
++    if (params.config || cfg) return;
+ 

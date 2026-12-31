@@ -1,0 +1,16 @@
+scenario: workers
+cases: 60
+A request ends although a child of it still works. `report-reaches-its-parent` or `subagent-ends-with-its-parent` must
+notice it.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 618ea360..a0b968d4 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -6918,5 +6918,5 @@ export async function startBusAgentRunner(params: {
+               continue;
+             }
+-            if (!deferredWaitState?.hasOutstandingRuns || !liveParentSession) {
++            if (deferredWaitState || !liveParentSession) {
+               // A control applied while the checks above awaited may have started another turn.
+               if (agent.state.isStreaming) continue;

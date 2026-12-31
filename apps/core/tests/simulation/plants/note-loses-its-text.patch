@@ -1,0 +1,15 @@
+scenario: workers
+cases: 400
+A message that joins a child at work arrives without its text. `note-reaches-its-subagent` must notice it.
+
+diff --git a/apps/core/src/tools/orchestrate.ts b/apps/core/src/tools/orchestrate.ts
+index 6947b241..e3244e05 100644
+--- a/apps/core/src/tools/orchestrate.ts
++++ b/apps/core/src/tools/orchestrate.ts
+@@ -219,5 +219,5 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
+               requestDeliveryId: crypto.randomUUID(),
+               queue: "steer",
+-              messages: [{ role: "user", content: input.message }],
++              messages: [{ role: "user", content: "" }],
+               raw: {
+                 requiresActive: true,

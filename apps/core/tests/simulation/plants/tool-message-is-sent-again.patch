@@ -1,0 +1,15 @@
+scenario: tools
+cases: 200
+The tool server sends each message of an agent twice.
+`message-is-sent-once` or `sent-message-is-there` must notice.
+
+diff --git a/apps/core/src/tool-server/tools/surface.ts b/apps/core/src/tool-server/tools/surface.ts
+index 7c820224..7862531a 100644
+--- a/apps/core/src/tool-server/tools/surface.ts
++++ b/apps/core/src/tool-server/tools/surface.ts
+@@ -1846,4 +1846,5 @@ export class Surface extends DefinedServerTool {
+       const content = { text: input.text, style: input.style, attachments };
+       const adapter = target.resolved.adapter;
++      await adapter.sendMsg(target.sessionRef, content, sendOpts);
+       const sent = yield* surfaceOperationResult(
+         adapter.sendToolMsg

@@ -1,0 +1,16 @@
+scenario: workflow
+cases: 50
+After a restart no step is found again, so each agent of the run works a second time. `agents-at-once`,
+`run-does-not-fail` or `reply-counts` must notice it.
+
+diff --git a/packages/workflow/src/workflow-engine.ts b/packages/workflow/src/workflow-engine.ts
+index a25ce7e..9664a5c 100644
+--- a/packages/workflow/src/workflow-engine.ts
++++ b/packages/workflow/src/workflow-engine.ts
+@@ -1082,5 +1082,5 @@ export class WorkflowEngine {
+       );
+     }
+-    const id = operationId(call.path);
++    const id = operationId(`${call.path}/${this.workerId}`);
+     const parentOperationId = call.parentPath ? operationId(call.parentPath) : null;
+     const decodedCallResult = decodeWorkflowCallInput({

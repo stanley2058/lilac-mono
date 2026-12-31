@@ -1,0 +1,14 @@
+scenario: workers
+cases: 60
+Each fire of a trigger makes a second run. `fire-makes-one-run` must notice it with the real runner too.
+
+diff --git a/packages/workflow/src/workflow-trigger-scheduler.ts b/packages/workflow/src/workflow-trigger-scheduler.ts
+index 80ba7dad..f4645cc7 100644
+--- a/packages/workflow/src/workflow-trigger-scheduler.ts
++++ b/packages/workflow/src/workflow-trigger-scheduler.ts
+@@ -208,4 +208,5 @@ export class WorkflowTriggerScheduler {
+     const firedRun = firedTriggerRun(fired);
+     if (!firedRun) return;
++    this.input.store.createInvocation({ revision, run: { ...run, runId: `${runId}x` } });
+     if (firedRun.progressTarget && this.input.progressCards) {
+       const [created] = await Promise.allSettled([

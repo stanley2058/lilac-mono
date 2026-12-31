@@ -1,0 +1,14 @@
+scenario: core
+cases: 60
+The end of a job counts as told before a model has read it. The invariant job-news-reaches-a-model must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -5437,5 +5437,5 @@
+               events: await jobs.pendingEvents(next.sessionId),
+             });
+-            jobs.acknowledgeEvents(plan.consumedJobIds);
++            jobs.acknowledgeEvents((await jobs.pendingEvents(next.sessionId)).map(({ job }) => job.jobId));
+             return { append: plan.append, forceNextTurn: plan.forceNextTurn };
+           };

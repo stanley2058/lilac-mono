@@ -1,0 +1,22 @@
+scenario: workflow
+cases: 100
+The idempotency key of a new trigger is ignored. `one-trigger-per-request` must notice the second one.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809..595097e 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -3172,5 +3172,5 @@ export class DurableWorkflowStore {
+            WHERE idempotency_key = ?`,
+         )
+-        .get(input.idempotency.key);
++        .get(`${input.idempotency.key}x`);
+       if (receipt) {
+         if (receipt.fingerprint_sha256 !== input.idempotency.fingerprintSha256) {
+@@ -3203,5 +3203,5 @@ export class DurableWorkflowStore {
+       }
+       this.db.run(
+-        `INSERT INTO workflow_trigger_invocation_receipts (
++        `INSERT OR IGNORE INTO workflow_trigger_invocation_receipts (
+            idempotency_key, trigger_id, fingerprint_sha256, created_at
+          ) VALUES (?, ?, ?, ?)`,

@@ -1,0 +1,15 @@
+scenario: client
+cases: 600
+Core takes a provider that does not answer for one that refuses the user. `a-session-ends-for-a-reason` must notice.
+
+diff --git a/packages/surface-native/src/auth-session.ts b/packages/surface-native/src/auth-session.ts
+index 90c32fe7..f726a0f5 100644
+--- a/packages/surface-native/src/auth-session.ts
++++ b/packages/surface-native/src/auth-session.ts
+@@ -161,5 +161,5 @@ export function createNativeSessionAuthenticator(
+     const unconfirmed = Math.min(row.expires_at, time + HOUR);
+     if (time < (retryAt.get(row.provider_user_id) ?? 0)) return Result.ok(unconfirmed);
+-    const active = (await providerCheck(row.provider_user_id)).unwrapOr(undefined);
++    const active = (await providerCheck(row.provider_user_id)).unwrapOr(false);
+     if (active === undefined) {
+       retryAt.set(row.provider_user_id, time + PROVIDER_RETRY);

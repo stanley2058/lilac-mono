@@ -1,0 +1,15 @@
+scenario: client
+cases: 240
+Retention deletes conversations after half of the configured time. `only-a-user-deletes-a-conversation` must notice.
+
+diff --git a/packages/surface-native/src/runtime.ts b/packages/surface-native/src/runtime.ts
+index 2e7ff5b..7903985 100644
+--- a/packages/surface-native/src/runtime.ts
++++ b/packages/surface-native/src/runtime.ts
+@@ -975,5 +975,5 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
+       const maxAge = (yield* store.getDeployment()).settings.storageRetentionMaxAgeMs;
+       if (maxAge !== null) {
+-        const expired = yield* store.listExpiredThreadIds(Date.now() - maxAge, 10);
++        const expired = yield* store.listExpiredThreadIds(Date.now() - maxAge / 2, 10);
+         for (const threadId of expired)
+           yield* Result.await(

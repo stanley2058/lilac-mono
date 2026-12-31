@@ -1,0 +1,15 @@
+scenario: workflow
+cases: 150
+A start gets a slot when all are taken. `run-slots` must notice it.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809..7f62400 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -895,5 +895,5 @@ export class DurableWorkflowStore {
+         > => {
+           const activeRuns = this.countActiveRuns();
+-          if (activeRuns >= maxActiveRuns) {
++          if (activeRuns > maxActiveRuns) {
+             return Result.ok<CreateWorkflowInvocationResult>({
+               status: "rejected_capacity",

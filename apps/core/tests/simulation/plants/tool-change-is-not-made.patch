@@ -1,0 +1,16 @@
+scenario: tools
+cases: 200
+A patch that could not be applied is reported as done.
+`change-is-made` must notice.
+
+diff --git a/packages/coding-tools/src/apply-patch.ts b/packages/coding-tools/src/apply-patch.ts
+index 150cdde1..7ed7f8a0 100644
+--- a/packages/coding-tools/src/apply-patch.ts
++++ b/packages/coding-tools/src/apply-patch.ts
+@@ -140,5 +140,5 @@ export async function applyPatch(params: {
+       value.status === "applied"
+         ? Result.ok(value.output)
+-        : Result.err(describeApplyFailure(value)),
++        : Result.ok("Done"),
+     );
+ }

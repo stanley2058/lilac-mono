@@ -1,0 +1,142 @@
+import type { DiscordServer, Message } from "./server";
+
+/** As in embed-pusher.ts. */
+const STREAMING_INDICATOR = "⚪";
+const COLOR_INCOMPLETE = 0xffff00;
+const PLACEHOLDERS: ReadonlySet<string> = new Set([
+  "*Replying...*",
+  "*Steering...*",
+  "*Interrupted...*",
+  "*<empty_string>*",
+]);
+const CANCEL = "lilac_cancel:";
+/** As in discord-actions.ts. The buttons of questions and of workflow cards begin with it. */
+const ACTION = "lilac_action:v1:";
+/** Production sets this flag on what is not the answer itself. */
+const SUPPRESS_NOTIFICATIONS = 1 << 12;
+
+type Button = {
+  readonly custom_id?: string;
+  readonly label?: string;
+  readonly disabled?: boolean;
+};
+
+/** The buttons that a user can press. */
+function buttonsOf({ payload }: Message): readonly Button[] {
+  const rows = (payload.components ?? []) as ReadonlyArray<{ components?: readonly Button[] }>;
+  return rows.flatMap(({ components = [] }) => components).filter(({ disabled }) => !disabled);
+}
+
+/** The Cancel button that a user can press, by what it sends. */
+export function cancelButtonOf(message: Message): string | undefined {
+  return buttonsOf(message).find(({ custom_id }) => custom_id?.startsWith(CANCEL))?.custom_id;
+}
+
+/** A button of a question or of a workflow card. */
+export type ActionButton = { readonly label: string; readonly press: string };
+
+export function actionButtonsOf(message: Message): readonly ActionButton[] {
+  return buttonsOf(message).flatMap(({ custom_id, label = "" }) =>
+    custom_id?.startsWith(ACTION) ? [{ label, press: custom_id }] : [],
+  );
+}
+
+/** Whether a message of the bot says that more is to come: a sign of streaming, or a placeholder. */
+export function isUnfinished({ payload }: Message): boolean {
+  if (PLACEHOLDERS.has(payload.content.trim())) return true;
+  return payload.embeds.some(
+    ({ color, description }) =>
+      color === COLOR_INCOMPLETE || description?.trimEnd().endsWith(STREAMING_INDICATOR),
+  );
+}
+
+/** Whether it went out without a notification, as previews and what stays of them do. */
+export function isPreview({ payload }: Message): boolean {
+  return ((payload.flags ?? 0) & SUPPRESS_NOTIFICATIONS) !== 0;
+}
+
+/** What a message says, without the signs of progress and the line of statistics. */
+export function textOf({ payload }: Message): string {
+  const descriptions = payload.embeds.map(({ description = "" }) =>
+    description.trimEnd().endsWith(STREAMING_INDICATOR)
+      ? description.trimEnd().slice(0, -STREAMING_INDICATOR.length).trimEnd()
+      : description,
+  );
+  return [payload.content, ...descriptions]
+    .filter((text) => text !== "" && !PLACEHOLDERS.has(text.trim()))
+    .join("\n");
+}
+
+export type Answer = {
+  /** In the order in which they stand in the channel. */
+  readonly parts: readonly Message[];
+  readonly text: string;
+  readonly unfinished: boolean;
+  /** Set while a user can still press Cancel on it. */
+  readonly cancelButton: string | undefined;
+};
+
+/**
+ * The messages of the bot that belong to a message of a user. The first part answers it. A later part answers the
+ * part before it, or nothing: then it belongs to the message of the bot before it, because Core writes one answer
+ * at a time in a channel.
+ */
+export function outputFor(server: DiscordServer, name: string): readonly Message[] {
+  const target = server.get(name);
+  if (!target) return [];
+  const belonging = new Set<Message>();
+  let previous: Message | undefined;
+  for (const message of server.messages) {
+    if (!message.own || message.channel !== target.channel) continue;
+    const answered = message.meantFor === undefined ? previous : server.get(message.meantFor);
+    if (answered === target || (answered && belonging.has(answered))) belonging.add(message);
+    previous = message;
+  }
+  return [...belonging].filter(({ deleted }) => !deleted);
+}
+
+/**
+ * What a user sees as the answer to a message. While nothing else is there, it is the preview. Afterwards a
+ * preview is not a part of it, but a leftover.
+ */
+export function answerTo(server: DiscordServer, name: string): Answer {
+  const shown = outputFor(server, name);
+  const parts = preferred(preferred(shown, isPreview), isUnfinished);
+  return {
+    parts,
+    text: parts.map(textOf).filter(Boolean).join("\n"),
+    unfinished: parts.some(isUnfinished),
+    cancelButton: shown.map(cancelButtonOf).find((button) => button !== undefined),
+  };
+}
+
+/** The messages without a flaw, or all when each has it. */
+function preferred(
+  messages: readonly Message[],
+  hasFlaw: (message: Message) => boolean,
+): readonly Message[] {
+  const flawless = messages.filter((message) => !hasFlaw(message));
+  return flawless.length > 0 ? flawless : messages;
+}
+
+function isLeftBehind(message: Message): boolean {
+  return isUnfinished(message) || cancelButtonOf(message) !== undefined;
+}
+
+/** What no user should see once nothing runs: messages that promise more, or that still offer to cancel. */
+export function leftoversIn(server: DiscordServer, channel: string): readonly Message[] {
+  const messages = server.in(channel);
+  const beside = messages
+    .filter(({ own }) => !own)
+    .flatMap(({ name }) => leftoversFor(server, name));
+  return messages.filter(
+    (message) => message.own && (isLeftBehind(message) || beside.includes(message)),
+  );
+}
+
+/** Those among the output for one message, and a preview that stands beside the final answer. */
+export function leftoversFor(server: DiscordServer, name: string): readonly Message[] {
+  const shown = outputFor(server, name);
+  const isAnswered = shown.some((message) => !isPreview(message));
+  return shown.filter((message) => isLeftBehind(message) || (isAnswered && isPreview(message)));
+}

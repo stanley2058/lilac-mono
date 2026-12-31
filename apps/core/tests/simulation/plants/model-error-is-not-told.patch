@@ -1,0 +1,16 @@
+scenario: core
+cases: 1000
+A run that fails does not say what the provider said.
+`failure-says-why` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 618ea360..d9bcc69f 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -7655,5 +7655,5 @@ export async function startBusAgentRunner(params: {
+         });
+         await publishTerminalResponseText({
+-          finalText: `Error: ${msg}`,
++          finalText: "Error: The request failed",
+         });
+ 

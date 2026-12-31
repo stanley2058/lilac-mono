@@ -1,0 +1,15 @@
+scenario: core
+cases: 600
+No prompt has the emojis on a message. The invariant prompt-has-the-latest must notice.
+
+diff --git a/packages/surface-discord/src/request-composition.ts b/packages/surface-discord/src/request-composition.ts
+index 1aed9d2..a9a6433 100644
+--- a/packages/surface-discord/src/request-composition.ts
++++ b/packages/surface-discord/src/request-composition.ts
+@@ -1540,5 +1540,5 @@ async function readReactions(input: { adapter: SurfaceAdapter; refs: readonly Ms
+   for (const { messageId, reactions } of rows) {
+     reactions.match({
+-      ok: (value) => void reactionsByMessageId.set(messageId, value),
++      ok: () => undefined,
+       err: (error) => {
+         if (surfaceRetryAfterMs(error) !== null) unreadMessageIds.add(messageId);

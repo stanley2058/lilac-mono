@@ -1,0 +1,15 @@
+scenario: workers
+cases: 60
+A trigger starts its run although all slots are taken. `run-slots` or `fire-makes-one-run` must notice it.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809d..713ca913 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -3382,5 +3382,5 @@ export class DurableWorkflowStore {
+       const activeRuns = this.countActiveRuns();
+       const overlaps = trigger.schedulingPolicy.overlap === "coalesce" && activeTriggerRuns > 0;
+-      if (overlaps || activeRuns >= maxActiveRuns) {
++      if (overlaps) {
+         const retryAt =
+           trigger.definition.kind === "timestamp" && input.nextFireAt === null

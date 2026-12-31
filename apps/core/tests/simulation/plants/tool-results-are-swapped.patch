@@ -1,0 +1,16 @@
+scenario: tools
+cases: 200
+Calls that run at the same time get their results in the order in which they end.
+`result-follows-its-call` must notice.
+
+diff --git a/packages/agent/agent-tool-host.ts b/packages/agent/agent-tool-host.ts
+index 8f84c6af..02829341 100644
+--- a/packages/agent/agent-tool-host.ts
++++ b/packages/agent/agent-tool-host.ts
+@@ -329,5 +329,5 @@ export class AgentToolHost<TOOLS extends ToolSet> {
+               return;
+             }
+-            settledParts[index] = projectPart(call, outcome.value);
++            settledParts[settledParts.filter(Boolean).length] = projectPart(call, outcome.value);
+             checkpointCompletedOutcomes();
+             appendReadyOutcomes();

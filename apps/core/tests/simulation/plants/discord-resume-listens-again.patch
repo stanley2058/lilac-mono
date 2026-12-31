@@ -1,0 +1,17 @@
+scenario: chat
+cases: 600
+Every resumed session of the gateway adds one more listener for new messages. The invariant message-is-heard-once
+must notice.
+
+diff --git a/packages/surface-discord/src/discord-adapter.ts b/packages/surface-discord/src/discord-adapter.ts
+index 1dda1deb..d8f6f6bd 100644
+--- a/packages/surface-discord/src/discord-adapter.ts
++++ b/packages/surface-discord/src/discord-adapter.ts
+@@ -964,4 +964,7 @@ export class DiscordAdapter
+     client.on("shardResume", () => {
+       this.noteGatewayEvent("shardResume");
++      client.on("messageCreate", (msg) => {
++        this.superviseDiscordCallback("messageCreate", () => this.onMessageCreate(msg));
++      });
+       this.noteGatewayRestored();
+       this.healthState = {

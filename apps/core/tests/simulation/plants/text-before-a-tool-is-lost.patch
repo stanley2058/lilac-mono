@@ -1,0 +1,15 @@
+scenario: core
+cases: 1000
+What a model says before it calls a tool is not in the last text of the run.
+`answer-is-what-the-model-said` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 618ea360..f27daed8 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -6114,4 +6114,5 @@ export async function startBusAgentRunner(params: {
+                 publishPendingNoReplyOutputs();
+               }
++              if (event.finishReason === "tool-calls") finalText = stableFinalText;
+               if (!silentTurn) retainedTextPhase = currentTextPhase ?? retainedTextPhase;
+               const nativeFinishReason =

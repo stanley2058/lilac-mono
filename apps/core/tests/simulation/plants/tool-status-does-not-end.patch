@@ -1,0 +1,16 @@
+scenario: tools
+cases: 200
+The reply goes on showing a tool that has failed as running.
+`tool-status-ends` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 02113395..fbe82316 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -6279,5 +6279,5 @@ export async function startBusAgentRunner(params: {
+                 outputPublisher.publishToolCall({
+                   toolCallId: event.toolCallId,
+-                  status: "end",
++                  status: ok ? "end" : "update",
+                   display: `${event.toolName}${formatToolArgsForDisplayWithSpecs(event.toolName, undefined, activeBinding.toolset.specs, undefined, event)}`,
+                   ok,

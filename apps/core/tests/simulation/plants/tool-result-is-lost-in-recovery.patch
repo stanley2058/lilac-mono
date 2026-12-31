@@ -1,0 +1,15 @@
+scenario: tools
+cases: 200
+A call that a crash cut off stays without a result.
+`result-follows-its-call`, or the model of the provider, must notice.
+
+diff --git a/packages/agent/recovery-checkpoint.ts b/packages/agent/recovery-checkpoint.ts
+index a6d47ed8..8adc6cf9 100644
+--- a/packages/agent/recovery-checkpoint.ts
++++ b/packages/agent/recovery-checkpoint.ts
+@@ -100,4 +100,4 @@ export function buildSafeRecoveryCheckpoint(
+   }
+ 
+-  return [...base, ...syntheticToolMessages];
++  return [...base, ...syntheticToolMessages.slice(1)];
+ }

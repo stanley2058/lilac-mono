@@ -1,0 +1,15 @@
+scenario: client
+cases: 1500
+A stored draft has no references to its uploaded files. `a-draft-keeps-its-files` must notice when the user opens the page again.
+
+diff --git a/apps/web/src/cache.ts b/apps/web/src/cache.ts
+index c7239889..e72dfd45 100644
+--- a/apps/web/src/cache.ts
++++ b/apps/web/src/cache.ts
+@@ -909,5 +909,5 @@ export class WebNativeCache implements NativeCache {
+       ...(draft.title === undefined ? {} : { title: draft.title.slice(0, 512) }),
+       ...(draft.modelId === undefined ? {} : { modelId: draft.modelId }),
+-      ...(draft.attachmentReferences?.length
++      ...(draft.attachmentReferences?.length && !draft.text
+         ? { attachmentReferences: [...draft.attachmentReferences] }
+         : {}),

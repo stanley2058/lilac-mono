@@ -1,0 +1,133 @@
+import type { Domain } from "../../engine/decisions";
+import type { ChatAnswer } from "../../models/chat";
+import type { CoreState } from "./state";
+import { GAPS, type Users } from "./users";
+
+const HEADING = "## simulated\n";
+/**
+ * What a user does when a card begins to offer to pause its run, and when it begins to offer to resume it. A cancel
+ * ends the run, so it comes less often.
+ */
+const WHILE_ACTIVE: Domain = [
+  "nothing",
+  "Pause",
+  "Pause twice",
+  "Pause",
+  "Pause and Cancel",
+  "Cancel",
+];
+const WHILE_PAUSED: Domain = [
+  "Resume",
+  "Resume twice",
+  "Resume twice",
+  "Resume and Cancel",
+  "Cancel",
+];
+/** A user who sees that nothing has happened tries again. */
+const AGAIN_MS = 20_000;
+const TRIES = 6;
+
+/** One press of a button on a card. */
+export type Press = {
+  readonly kind: string;
+  /** What the button sends. It is good for one press. */
+  readonly token: string;
+  readonly at: number;
+  /** The name of the interaction. */
+  readonly id: string;
+  readonly card: string;
+};
+
+/** The people who control the workflow run of a case over its card. They see only what the chat shows. */
+export class CardUsers {
+  readonly presses: Press[] = [];
+  /** What the cards offered when somebody last looked. */
+  #offered = "";
+  #looks = 0;
+  #isHurried = false;
+
+  constructor(
+    private readonly state: CoreState,
+    private readonly users: Users,
+  ) {}
+
+  get cards(): readonly ChatAnswer[] {
+    return this.state.chat.answers.filter(({ text }) => text.startsWith(HEADING));
+  }
+
+  /** From now on nobody leaves a run paused. */
+  hurry(): void {
+    this.#isHurried = true;
+    this.#offered = "";
+  }
+
+  /** Looks whether a card offers something new. */
+  look(): void {
+    const offered = this.cards.flatMap(({ offers }) => offers.map(({ label }) => label)).join(" ");
+    if (offered === this.#offered) return;
+    this.#offered = offered;
+    if (offered === "") return;
+    this.#looks += 1;
+    const isPaused = offered.includes("Resume");
+    const { simulation } = this.state;
+    // Core asks its user to end a run that it cannot go on with.
+    if (offered === "Cancel") {
+      this.#later("ends the run", 0, () => this.#press(["Cancel"]));
+      return;
+    }
+    if (this.#isHurried) {
+      if (isPaused) this.#later("resumes the run", 0, () => this.#press(["Resume"]));
+      return;
+    }
+    this.#pressOld(offered);
+    const domain = isPaused ? WHILE_PAUSED : WHILE_ACTIVE;
+    const act = String(simulation.choose(`presses:${this.#looks}`, domain));
+    if (act === "nothing") return;
+    const gap = Number(simulation.choose(`gap:presses(${this.#looks})`, GAPS));
+    const [first = "", second] = act.split(/ and | /u);
+    const labels = second === undefined ? [first] : [first, second === "twice" ? first : second];
+    this.#later(`presses ${act}`, gap, () => this.#press(labels));
+  }
+
+  /** An app that has not heard of the last changes can still show a button that has gone. */
+  #pressOld(offered: string): void {
+    const last = this.presses.findLast(({ kind }) => offered.includes(kind));
+    const key = `old:presses(${this.#looks})`;
+    if (!last || this.state.simulation.choose(key, ["gone", "shown"]) === "gone") return;
+    this.#later(`presses the old ${last.kind}`, 100, () => this.#send(last));
+  }
+
+  #later(name: string, delay: number, act: () => void): void {
+    this.users.act(this.state.simulation.uniqueId(name), delay, act);
+  }
+
+  #send({ kind, token, card }: Pick<Press, "kind" | "token" | "card">): void {
+    const { chat, simulation } = this.state;
+    const id = chat.press(card, token);
+    this.presses.push({ kind, token, card, id, at: simulation.now });
+    simulation.note(`user presses ${kind} on ${card}`);
+  }
+
+  /** Presses what a card offers at this moment, and again when it has offered nothing else since then. */
+  #press(labels: readonly string[], tries = TRIES): void {
+    const cards = this.cards.filter(({ offers }) =>
+      offers.some(({ label }) => label === labels[0]),
+    );
+    // A user who sees several cards tries them all.
+    const card = cards.at(-1 - (tries % Math.max(1, cards.length)));
+    const pressed = labels.flatMap((kind) => {
+      const button = card?.offers.find(({ label }) => label === kind);
+      if (!card || !button) return [];
+      this.#send({ kind, token: button.press, card: card.id });
+      return [kind];
+    });
+    if (pressed.length === 0 || tries === 1) return;
+    const looks = this.#looks;
+    // A user does not give up before Core is back.
+    const { now, disturbedUntil } = this.state.simulation;
+    const left = now < disturbedUntil ? tries : tries - 1;
+    this.#later("looks at the card", AGAIN_MS, () => {
+      if (this.#looks === looks) this.#press(labels, left);
+    });
+  }
+}

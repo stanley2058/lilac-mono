@@ -1,0 +1,15 @@
+scenario: workflow
+cases: 50
+A pause ends the run. `only-users-cancel` or `ended-run-has-no-open-step` must notice it.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809..2244340 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -1584,5 +1584,5 @@ export class DurableWorkflowStore {
+       const changed = this.db
+         .query(
+-          `UPDATE workflow_runs SET state = 'paused', terminal_detail = ?, claimed_by = NULL,
++          `UPDATE workflow_runs SET state = 'cancelled', terminal_detail = ?, claimed_by = NULL,
+            claimed_at = NULL, updated_at = ? WHERE run_id = ? AND state = ?`,
+         )

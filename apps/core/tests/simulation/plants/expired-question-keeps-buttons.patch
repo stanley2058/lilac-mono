@@ -1,0 +1,16 @@
+scenario: core
+cases: 300
+The card of a question that nobody answered in time still offers its answers. The invariant
+ended-question-offers-nothing must notice.
+
+diff --git a/packages/request-delivery/src/question-service.ts b/packages/request-delivery/src/question-service.ts
+--- a/packages/request-delivery/src/question-service.ts
++++ b/packages/request-delivery/src/question-service.ts
+@@ -689,6 +689,5 @@
+   ): Promise<void> {
+     const call = this.input.store.getById(questionCallId).unwrapOr(null);
+-    if (!call) return;
+-    if (!call.messageId) return;
++    if (!call?.messageId || state === "expired") return;
+     const resolved = this.input.surfaces.resolve(call.platform);
+     if (!resolved) return;

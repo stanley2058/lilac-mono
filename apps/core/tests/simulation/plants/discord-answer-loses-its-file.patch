@@ -1,0 +1,14 @@
+scenario: core
+cases: 1000
+A file that the agent sends does not reach the chat. The invariant work-settles-in-one-life must notice.
+
+diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
+index 92de377..e501f80 100644
+--- a/packages/surface-discord/src/output/discord-output-stream.ts
++++ b/packages/surface-discord/src/output/discord-output-stream.ts
+@@ -1510,5 +1510,4 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+       case "attachment.add": {
+         // Buffer during stream; attach at terminal phase so files land on final message.
+-        this.pendingAttachments.push(part.attachment);
+         return "visible";
+       }

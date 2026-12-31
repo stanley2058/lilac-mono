@@ -1,0 +1,12 @@
+scenario: delivery
+cases: 20
+Settled entries stay in their stream for ever. `leftovers` must notice at the end of a case.
+
+diff --git a/packages/event-bus/redis-streams-bus.ts b/packages/event-bus/redis-streams-bus.ts
+index f8664771..0d85f40f 100644
+--- a/packages/event-bus/redis-streams-bus.ts
++++ b/packages/event-bus/redis-streams-bus.ts
+@@ -1112,2 +1112,3 @@ export class RedisStreamsBus implements RawBus {
+   private startAcknowledgedTrim(topic: Topic, streamKey: string): void {
++    if (streamKey.length > 0) return;
+     const activeTrim = this.captureAcknowledgedTrim(topic, streamKey);

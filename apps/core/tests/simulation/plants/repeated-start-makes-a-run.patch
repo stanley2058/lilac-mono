@@ -1,0 +1,22 @@
+scenario: workflow
+cases: 50
+The idempotency key of a start is ignored. `start-makes-one-run` must notice the second run.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809..dce64bd 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -936,5 +936,5 @@ export class DurableWorkflowStore {
+           if (input.idempotency) {
+             this.db.run(
+-              `INSERT INTO workflow_invocation_receipts (
++              `INSERT OR IGNORE INTO workflow_invocation_receipts (
+              idempotency_key, run_id, fingerprint_sha256, created_at
+            ) VALUES (?, ?, ?, ?)`,
+@@ -962,5 +962,5 @@ export class DurableWorkflowStore {
+           )
+           .get(idempotency.key);
+-        if (!receipt) return acceptNewInvocation();
++        if (receipt === receipt) return acceptNewInvocation();
+         if (receipt.fingerprint_sha256 !== idempotency.fingerprintSha256) {
+           return Result.err(

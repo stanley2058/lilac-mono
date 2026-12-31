@@ -1,0 +1,15 @@
+scenario: client
+cases: 30
+A page does not open its database again after the browser closed it. `a-working-browser-keeps-its-copies` must notice.
+
+diff --git a/apps/web/src/cache.ts b/apps/web/src/cache.ts
+index c723988..839b6e6 100644
+--- a/apps/web/src/cache.ts
++++ b/apps/web/src/cache.ts
+@@ -447,5 +447,5 @@ export class WebNativeCache implements NativeCache {
+     });
+     if (result.isErr()) {
+-      if (!result.error.closed || reopened) return { failed: true };
++      if (reopened || result.error.closed) return { failed: true };
+       // Browsers close idle connections on their own, for example to free storage.
+       if (this.database === db) this.close();

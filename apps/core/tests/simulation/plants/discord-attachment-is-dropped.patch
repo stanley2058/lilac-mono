@@ -1,0 +1,15 @@
+scenario: core
+cases: 100
+The prompt has a message without its file. The invariant file-reaches-the-model must notice.
+
+diff --git a/packages/surface-discord/src/request-composition.ts b/packages/surface-discord/src/request-composition.ts
+index 1aed9d2..c5f36f9 100644
+--- a/packages/surface-discord/src/request-composition.ts
++++ b/packages/surface-discord/src/request-composition.ts
+@@ -498,5 +498,5 @@ async function registerDiscordResourceParts(input: {
+   resourceRegistry?: ResourceRegistry;
+ }): Promise<ResultType<StoredResourcePartV1[], ResourceRegistrationError>> {
+-  if (input.attachments.length === 0) return Result.ok([]);
++  if (input.attachments.length >= 0) return Result.ok([]);
+   if (!input.resourceRegistry) {
+     return Result.err(

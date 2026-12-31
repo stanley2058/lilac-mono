@@ -1,0 +1,25 @@
+scenario: workflow
+cases: 50
+Core reads the file of a definition only once, so a start after an edit gets the old source.
+`run-keeps-its-version` must notice it.
+
+diff --git a/packages/workflow/src/workflow-definition-store.ts b/packages/workflow/src/workflow-definition-store.ts
+index a8c6103..6dcd253 100644
+--- a/packages/workflow/src/workflow-definition-store.ts
++++ b/packages/workflow/src/workflow-definition-store.ts
+@@ -256,4 +256,6 @@ async function commitDefinitionSource(input: {
+ }
+ 
++const READ_FILES = new Map<string, string>();
++
+ export class WorkflowDefinitionStore {
+   readonly canonicalWorkspaceRoot: string;
+@@ -391,5 +393,7 @@ export class WorkflowDefinitionStore {
+       const fileResult = await readBoundedRegularFile(location.candidate, "get");
+       if (fileResult.isErr()) return Result.err(fileResult.error);
+-      const { source, canonicalPath } = fileResult.value;
++      const { canonicalPath } = fileResult.value;
++      const source = READ_FILES.get(canonicalPath) ?? fileResult.value.source;
++      READ_FILES.set(canonicalPath, source);
+       if (!isContained(root, canonicalPath) || path.dirname(canonicalPath) !== root) {
+         return Result.err(

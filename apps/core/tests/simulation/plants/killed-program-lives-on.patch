@@ -1,0 +1,16 @@
+scenario: workflow
+cases: 50
+A program that ignores SIGTERM is never killed. `ended-run-has-no-program` must notice it.
+
+diff --git a/packages/workflow/src/workflow-sandbox.ts b/packages/workflow/src/workflow-sandbox.ts
+index ab064e1..c89050d 100644
+--- a/packages/workflow/src/workflow-sandbox.ts
++++ b/packages/workflow/src/workflow-sandbox.ts
+@@ -204,6 +204,5 @@ export function startWorkflowSandbox(input: {
+     });
+     if (
+-      !(await signalAndWait("SIGTERM", TERMINATION_GRACE_MS)) &&
+-      !(await signalAndWait("SIGKILL", KILL_EXIT_TIMEOUT_MS))
++      !(await signalAndWait("SIGTERM", TERMINATION_GRACE_MS))
+     ) {
+       failures.push(

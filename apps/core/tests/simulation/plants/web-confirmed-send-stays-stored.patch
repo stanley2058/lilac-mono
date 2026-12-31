@@ -1,0 +1,16 @@
+scenario: client
+cases: 60
+A message that Core confirmed stays in the browser. `recovery` must notice that the message is still in the browser.
+
+diff --git a/apps/web/src/stored-send.ts b/apps/web/src/stored-send.ts
+index f2bf5da..4a7a054 100644
+--- a/apps/web/src/stored-send.ts
++++ b/apps/web/src/stored-send.ts
+@@ -170,4 +170,6 @@ export function storePendingChange(
+   }
+   const kept = new Set(after.map((entry) => entry.commandId));
+-  for (const id of previous.keys()) if (!kept.has(id)) void cache.deleteSend?.(scope, threadId, id);
++  if (kept.size > 0)
++    for (const id of previous.keys())
++      if (!kept.has(id)) void cache.deleteSend?.(scope, threadId, id);
+ }

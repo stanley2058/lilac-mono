@@ -1,0 +1,40 @@
+scenario: workflow
+cases: 50
+A cancelled run fails once its program has ended. `run-end-is-final` must notice it.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809..859d16e 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -1449,5 +1449,5 @@ export class DurableWorkflowStore {
+       }
+       const run = adaptToolResultToHost(this.getRun(input.runId));
+-      if (!run || run.state !== input.from || run.claimedBy !== input.ownerId) return false;
++      if (!run || (run.state === input.from && run.claimedBy !== input.ownerId)) return false;
+       const detail = boundWorkflowText(input.detail);
+       const activeCount = this.db
+@@ -1480,5 +1480,5 @@ export class DurableWorkflowStore {
+           `UPDATE workflow_runs SET state = ?, terminal_detail = ?, result_json = ?,
+            result_artifact_id = ?, terminal_at = ?, updated_at = ?
+-           WHERE run_id = ? AND state = 'running' AND claimed_by = ?`,
++           WHERE run_id = ? AND (state = 'cancelled' OR claimed_by = ?)`,
+         )
+         .run(
+diff --git a/packages/workflow/src/workflow-engine.ts b/packages/workflow/src/workflow-engine.ts
+index a25ce7e..b747339 100644
+--- a/packages/workflow/src/workflow-engine.ts
++++ b/packages/workflow/src/workflow-engine.ts
+@@ -1018,5 +1018,5 @@ export class WorkflowEngine {
+       const currentResult = this.input.store.getRun(run.runId);
+       const current = adaptToolResultToHost(currentResult);
+-      if (!current || current.state === "cancelled" || current.state === "paused") return;
++      if (!current || current.state === "paused") return;
+       signalWorkflowExecutionFailureToHost(await this.finishRun(run, "failed", null, detail));
+     };
+@@ -2740,5 +2740,5 @@ export class WorkflowEngine {
+         .getRun(original.runId)
+         .mapError((error) => workflowExecutionFailure(error.message));
+-      if (!current || current.state !== "running" || current.claimedBy !== this.workerId) {
++      if (!current || (current.state === "running" && current.claimedBy !== this.workerId)) {
+         return Result.ok(undefined);
+       }

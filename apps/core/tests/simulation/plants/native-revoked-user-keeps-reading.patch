@@ -1,0 +1,21 @@
+scenario: client
+cases: 400
+A user who has the conversation open keeps getting its updates after the owner shut it. `nobody-reads-without-access` must notice.
+
+diff --git a/packages/native-store/src/store.ts b/packages/native-store/src/store.ts
+index d65b8eab..e1eb1d83 100644
+--- a/packages/native-store/src/store.ts
++++ b/packages/native-store/src/store.ts
+@@ -1043,9 +1043,11 @@ export class NativeStore {
+         .get(threadId, actorId)?.grant_mode;
+       const capabilities = nativeThreadCapabilities(user, thread, grant);
+-      if (!capabilities.read || (edit && !capabilities.edit))
++      if ((!capabilities.read && !this.readers.has(`${actorId} ${threadId}`)) || (edit && !capabilities.edit))
+         return Result.err(nativeFailure("forbidden", "Thread access is denied"));
++      if (capabilities.read) this.readers.add(`${actorId} ${threadId}`);
+       return Result.ok({ user, thread, capabilities });
+     }, this);
+   }
++  private readonly readers = new Set<string>();
+ 
+   private displayTurn(threadId: string, reuse: boolean): DisplayTurn {

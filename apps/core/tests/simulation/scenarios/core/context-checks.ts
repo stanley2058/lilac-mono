@@ -1,0 +1,197 @@
+import { TRANSCRIPT_DB } from "../../models/core";
+import { BOT } from "../../models/chat";
+import type { ModelCall } from "../../models/language-model";
+import { isLostWithCore } from "./answers";
+import { mentionsBesideAReply } from "./blocks";
+import { isEarlyWork, joinedAnEndedOne, KNOWN_FAULTS, ranAgain } from "./known-faults";
+import { hasCutHistory } from "./model-faults";
+import type { Check, CoreState, Request } from "./state";
+
+/** By default, Core forgets the work of a request after this time. Its answer stays in the chat. */
+export const WORK_IS_KEPT_MS = 30 * 24 * 60 * 60_000;
+
+/** A prompt has what the conversation before it says. */
+export function contextChecks(state: CoreState): Check {
+  const { simulation, model, chat } = state;
+  let checked = 0;
+
+  /** Since when Core knows that the chat has the whole answer. */
+  const shownAt = new Map<string, number>();
+
+  /** The first request of the run. The router has put the conversation before it into it. */
+  const firstOf = (call: ModelCall): Request | undefined => {
+    const own = state.requests.get(call.deliveryId)?.requestId;
+    return [...state.requests.values()].find(({ requestId }) => requestId === own);
+  };
+  const composedAt = (call: ModelCall): number => firstOf(call)?.recordedAt ?? 0;
+
+  /** Whether the request had ended, with a whole answer in the chat, before the one of this call was made. */
+  const isShown = (request: Request, call: ModelCall): boolean =>
+    request.outcome?.kind === "completed" &&
+    !request.outcome.code &&
+    request.endedAt! < composedAt(call) &&
+    !isLostWithCore(state, request) &&
+    !ranAgain(state, request) &&
+    chat.answers.some(
+      ({ id, requestId }) => requestId === request.requestId && shownAt.get(id)! < composedAt(call),
+    );
+
+  /**
+   * Whether this run has answered the request itself. It does when its first message is older in the chat than the
+   * answer that the request got.
+   */
+  const isAnsweredHere = (request: Request, call: ModelCall): boolean => {
+    const first = firstOf(call);
+    return model.calls.some(
+      (earlier) =>
+        earlier.answer !== undefined &&
+        earlier !== call &&
+        first !== request &&
+        firstOf(earlier) === first &&
+        request.inputs.some((name) => earlier.inputs.includes(name) && !earlier.answered.has(name)),
+    );
+  };
+
+  const isForgotten = (request: Request): boolean =>
+    KNOWN_FAULTS.has("message-of-lost-answer-is-forgotten") && isLostWithCore(state, request);
+
+  /** Whether the database refused to store which request the answer in the chat belongs to. */
+  const isUnlinked = ({ writer }: Request): boolean =>
+    writer?.failedStatements.some((label) => label.startsWith(TRANSCRIPT_DB)) === true;
+
+  /** An answer comes with the tool results that led to it. */
+  const requireWork = (call: ModelCall): void => {
+    if (hasCutHistory(call)) return;
+    for (const request of state.requests.values()) {
+      // The history that a prompt has can begin in the middle of a request.
+      if (!request.inputs.every((name) => call.inputs.includes(name))) continue;
+      if (!isShown(request, call) || isUnlinked(request)) continue;
+      if (simulation.wallNow - request.endedOn! > WORK_IS_KEPT_MS) continue;
+      const last = model.calls.findLast(
+        ({ deliveryId, complete, answer }) => deliveryId === request.id && complete && answer,
+      );
+      // A later answer can name the same messages, and others after them.
+      if (!last || !call.answers.some((text) => `${text}\n`.includes(`${last.answer}\n`))) continue;
+      const missing = last.results
+        .filter((result) => request.inputs.some((name) => result.startsWith(`${name}/`)))
+        .find((result) => !call.results.includes(result));
+      if (missing === undefined || isEarlyWork(state, last!, missing)) continue;
+      if (isAnsweredHere(request, call)) continue;
+      // The answer of a later request can name the message too, after it has done the same work again.
+      const step = missing.slice(0, missing.lastIndexOf("/") + 1);
+      if (call.results.some((result) => result.startsWith(step))) continue;
+      simulation.violation({
+        invariant: "context-is-complete",
+        operation: "work",
+        detail: `A prompt for ${call.inputs.join(" ")} has the answer to ${request.inputs.join(" ")}, but not ${missing}`,
+      });
+    }
+  };
+
+  /** A reply comes with the answer that it is about, and with what led to that. */
+  const requireConversation = (call: ModelCall): void => {
+    if (hasCutHistory(call)) return;
+    if (joinedAnEndedOne(state, call.deliveryId)) return;
+    const newest = call.inputs.at(-1);
+    const message = [...state.messages.values()].find(({ name }) => name === newest);
+    const answer = chat.answers.find(({ id }) => id === message?.replyTo);
+    if (!message || !answer?.requestId) return;
+    const missing = [...state.requests.values()]
+      .filter(({ requestId }) => requestId === answer.requestId)
+      .filter((request) => isShown(request, call))
+      .flatMap(({ inputs }) => inputs)
+      .filter((name) => name === `${message.channel}/${answer.replyTo}`)
+      .find((name) => !call.inputs.includes(name) || !call.answered.has(name));
+    if (missing === undefined) return;
+    simulation.violation({
+      invariant: "context-is-complete",
+      operation: "conversation",
+      detail: `${newest} is a reply to the answer to ${missing}, which its prompt does not have: ${call.inputs.join(" ")}`,
+    });
+  };
+
+  /**
+   * Where all messages are for the bot, a prompt has every one between its first and the one that it is for, if its
+   * request had ended by then. A reply has only what it is about.
+   */
+  const requireNoGap = (call: ModelCall): void => {
+    if (hasCutHistory(call)) return;
+    const request = firstOf(call);
+    if (state.parameters.mode === "mention" || !request?.inputs.length) return;
+    // Among many messages, the part of the channel that a prompt has can begin in the middle of a request. prompt-checks.ts
+    // looks at that part.
+    if (state.parameters.talk === "lively") return;
+    if (joinedAnEndedOne(state, call.deliveryId)) return;
+    if (mentionsBesideAReply(state, request.inputs.at(-1)!)) return;
+    const known = [...state.messages.values()].filter(({ channel }) => channel === request.channel);
+    // So has what a user writes next to a reply, also when Core has lost the request of the reply.
+    const isAsked = (name: string): boolean =>
+      request.inputs.includes(name) ||
+      ![...state.requests.values()].some(({ inputs }) => inputs.includes(name));
+    if (known.some(({ name, replyTo }) => replyTo && call.inputs.includes(name) && isAsked(name)))
+      return;
+    const isSettled = (name: string): boolean =>
+      [...state.requests.values()].some(
+        (earlier) =>
+          earlier.inputs.includes(name) &&
+          earlier.outcome?.kind === "completed" &&
+          !earlier.outcome.code &&
+          earlier.endedAt! < composedAt(call) &&
+          !isForgotten(earlier),
+      );
+    // The history is cut by its own order, where a message that Core has handled late comes after younger ones.
+    const oldest = call.inputs[0]!;
+    const isCutOff = (name: string): boolean =>
+      model.calls.some(({ inputs }) => {
+        const at = inputs.indexOf(name);
+        return at >= 0 && at < inputs.indexOf(oldest);
+      });
+    // Core joins what a user writes in a row, and a shortened prompt has only the beginning of that.
+    const isJoined = (name: string): boolean => {
+      if (!call.isShortened) return false;
+      const shown = chat.list(request.channel);
+      const at = shown.findIndex(({ id }) => name === `${request.channel}/${id}`);
+      const answer = shown.findLastIndex(({ author }, index) => index < at && author === BOT);
+      return shown
+        .slice(answer + 1, at)
+        .some(({ id }) => call.inputs.includes(`${request.channel}/${id}`));
+    };
+    // A message that joined a running request comes with the answer to that, also when its time is long past.
+    const beganItsRun = (name: string): boolean => {
+      const own = [...state.requests.values()].find(({ inputs }) => inputs.includes(name));
+      const begin = [...state.requests.values()].find(
+        ({ requestId }) => requestId === own?.requestId,
+      );
+      return begin?.inputs.includes(name) ?? false;
+    };
+    const first = known.findIndex(({ name }) => call.inputs.includes(name) && beganItsRun(name));
+    const last = known.findLastIndex(({ name }) => request.inputs.includes(name));
+    const between = known.slice(first, last);
+    const gap = between.find(
+      ({ name }) =>
+        !call.inputs.includes(name) && isSettled(name) && !isCutOff(name) && !isJoined(name),
+    );
+    if (!gap) return;
+    simulation.violation({
+      invariant: "context-is-complete",
+      operation: "gap",
+      detail: `A prompt has ${call.inputs.join(" ")}, but not ${gap.name}`,
+    });
+  };
+
+  return {
+    check() {
+      for (const { id, complete } of chat.answers) {
+        if (!complete || shownAt.has(id)) continue;
+        // Core learns of it only when nothing holds up the reply of the chat.
+        if (simulation.now > simulation.disturbedUntil) shownAt.set(id, simulation.now);
+      }
+      for (const call of model.calls.slice(checked)) {
+        checked += 1;
+        requireWork(call);
+        requireConversation(call);
+        requireNoGap(call);
+      }
+    },
+  };
+}

@@ -1,0 +1,31 @@
+scenario: client
+cases: 600
+The store answers a client that was away too long with the changes that are left, as if they were all. `one-checkpoint-has-one-content` must notice.
+
+diff --git a/packages/native-store/src/store.ts b/packages/native-store/src/store.ts
+index 3521eee..e8c4369 100644
+--- a/packages/native-store/src/store.ts
++++ b/packages/native-store/src/store.ts
+@@ -2111,5 +2111,5 @@ export class NativeStore {
+         checkpoint.historyGeneration === thread.historyGeneration &&
+         checkpoint.projectionRevision < thread.revision &&
+-        thread.revision - checkpoint.projectionRevision <= 64
++        thread.revision > 0
+       ) {
+         const rows = this.db
+@@ -2119,8 +2119,4 @@ export class NativeStore {
+           .all(thread.id, checkpoint.projectionRevision);
+         if (
+-          rows.length > 0 &&
+-          rows.length <= 64 &&
+-          rows[0]?.revision === checkpoint.projectionRevision + 1 &&
+-          rows.at(-1)?.revision === thread.revision &&
+           rows.every((row) => row.kind !== "reset")
+         ) {
+@@ -2132,5 +2128,5 @@ export class NativeStore {
+             record.value.kind === "replay" ? record.value.value.changes.map(wireChange) : [],
+           );
+-          if (decoded !== null && changes.length <= 128 && jsonBytes(changes) < WINDOW_BYTES)
++          if (decoded !== null && jsonBytes(changes) < WINDOW_BYTES)
+             return Result.ok({
+               reply: {

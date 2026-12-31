@@ -1,0 +1,16 @@
+scenario: native
+cases: 300
+A message for a run that has ended before the agent read it ends there, and does not become a message of its own.
+`an-ended-steer-was-read` must notice.
+
+diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
+index 5d411d3..82e2fea 100644
+--- a/packages/surface-native/src/execution.ts
++++ b/packages/surface-native/src/execution.ts
+@@ -769,5 +769,5 @@ export function createNativeExecution(options: {
+           // A steer the runner abandoned missed its run and is admitted below as a follow-up.
+           const requeued =
+-            state === "abandoned" ? yield* store.requeueMissedSteer(listed.id, "any") : null;
++            state === "missing" ? yield* store.requeueMissedSteer(listed.id, "any") : null;
+           if (requeued) candidate = requeued;
+           // A steer that can no longer be requeued, such as after a rewind, ends as target-ended.

@@ -1,0 +1,16 @@
+scenario: native
+cases: 600
+A question that waits for its user stays open when its run ends without an answer. `a-question-ends-with-its-run` must
+notice.
+
+diff --git a/packages/surface-native/src/questions.ts b/packages/surface-native/src/questions.ts
+index 9ceaa64..a14040c 100644
+--- a/packages/surface-native/src/questions.ts
++++ b/packages/surface-native/src/questions.ts
+@@ -92,5 +92,5 @@ export class NativeQuestions {
+ 
+   recover() {
+-    return this.store.closeAbandonedPrompts();
++    return Result.ok(undefined);
+   }
+ 

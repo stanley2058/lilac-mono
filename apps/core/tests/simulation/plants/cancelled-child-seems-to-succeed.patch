@@ -1,0 +1,15 @@
+scenario: workers
+cases: 150
+A parent reads that its cancelled child has succeeded. `report-is-true` must notice it.
+
+diff --git a/packages/workflow/src/workflow-live-parent-bridge.ts b/packages/workflow/src/workflow-live-parent-bridge.ts
+index 599d12e5..74a51106 100644
+--- a/packages/workflow/src/workflow-live-parent-bridge.ts
++++ b/packages/workflow/src/workflow-live-parent-bridge.ts
+@@ -235,5 +235,5 @@ function toCompletionStatus(
+       return "resolved";
+     case "cancelled":
+-      return "cancelled";
++      return "resolved";
+     case "queued":
+     case "running":

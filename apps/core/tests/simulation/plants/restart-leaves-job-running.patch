@@ -1,0 +1,14 @@
+scenario: core
+cases: 500
+A starting Core reports the jobs of the one before as lost, but does not end their processes. The invariant
+job-leaves-no-process must notice.
+
+diff --git a/packages/execution/src/jobs/job-service.ts b/packages/execution/src/jobs/job-service.ts
+--- a/packages/execution/src/jobs/job-service.ts
++++ b/packages/execution/src/jobs/job-service.ts
+@@ -313,5 +313,4 @@
+         job.processStartTicks !== null &&
+         readProcessStartTicks(job.pid) === job.processStartTicks;
+-      if (identified && job.pid !== null) signalProcessGroup(job.pid, "SIGKILL");
+       logger.warn("job lost after restart", { ...jobLogFields(job), killed: identified });
+       this.#store

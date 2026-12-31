@@ -1,0 +1,15 @@
+scenario: core
+cases: 1000
+The last text of a run also has what a model said before its answer broke off.
+`answer-is-what-the-model-said` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 618ea360..a1106515 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -6212,5 +6212,4 @@ export async function startBusAgentRunner(params: {
+               assistantTextPartBoundaryState.pendingRecoveryTextBoundary =
+                 event.type === "turn_retry" ? event.hadPartialOutput : true;
+-              finalText = stableFinalText;
+               if (state.activeRun?.requestId === next.requestId) {
+                 state.activeRun.partialText = stablePartialText;

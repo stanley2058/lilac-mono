@@ -1,0 +1,16 @@
+scenario: tools
+cases: 200
+The artifact of a long output has only its beginning.
+`result-is-of-its-call` must notice when the model reads its end.
+
+diff --git a/packages/execution/src/bash-impl.ts b/packages/execution/src/bash-impl.ts
+index 133a10a5..dc319dbf 100644
+--- a/packages/execution/src/bash-impl.ts
++++ b/packages/execution/src/bash-impl.ts
+@@ -470,5 +470,5 @@ function createBashArtifactSource(params: {
+   const sanitized = (text: string, overflowPath: string | undefined) =>
+     sanitizeBashStream(
+-      overflowPath ? createReadStream(overflowPath) : [Buffer.from(text)],
++      overflowPath ? [Buffer.from(text)] : [Buffer.from(text)],
+       params.literalSecrets,
+     );

@@ -137,9 +137,10 @@ describe("reused results", () => {
   });
 
   test("follow relative imports and fixtures read from another workspace", () => {
-    // Core tests import packages/client by relative path and read the runner's seccomp profile.
+    // Core tests import packages/client by relative path, read the runner's seccomp profile, and
+    // simulate the web client.
     expect([...inputs.get("apps/core")!]).toEqual(
-      expect.arrayContaining(["packages/client", "packages/computer-use-runner"]),
+      expect.arrayContaining(["packages/client", "packages/computer-use-runner", "apps/web"]),
     );
     // A utils test imports `../../agent/...`, which names no workspace root.
     expect(inputs.get("packages/utils")).toContain("packages/agent");
@@ -153,7 +154,7 @@ describe("reused results", () => {
   });
 
   test("ignore paths into ignored build output", () => {
-    // Core serves `apps/web/dist`, which is built output rather than a gate input.
-    expect(inputs.get("apps/core")).not.toContain("apps/web");
+    // The native surface serves `apps/web/dist`, which is built output rather than a gate input.
+    expect(inputs.get("packages/surface-native")).not.toContain("apps/web");
   });
 });

@@ -1,0 +1,16 @@
+scenario: tools
+cases: 300
+A change of a file is sent again when the runner ends before it answers.
+`change-is-made-once` must notice the second one.
+
+diff --git a/apps/remote-runner/client/connection.ts b/apps/remote-runner/client/connection.ts
+index 4ac51e27..fa303574 100644
+--- a/apps/remote-runner/client/connection.ts
++++ b/apps/remote-runner/client/connection.ts
+@@ -55,5 +55,5 @@ export class RunnerConnection {
+   ): Promise<ResultType<RunnerReply<T>, RunnerFailure>> {
+     // Input can be read only once, and a write may have happened already.
+-    const canRepeat = options.effect === "read" && options.input === undefined;
++    const canRepeat = options.input === undefined;
+     const reply = await this.#use({ signal: options.signal, canRepeat }, (session) =>
+       session.call(request, options),

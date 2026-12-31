@@ -1,0 +1,14 @@
+scenario: delivery
+cases: 60
+A consumer does not renew its lease, so a handler that runs for longer than one gets company.
+`one-handler-at-a-time` or `no-needless-redelivery` must notice.
+
+diff --git a/packages/event-bus/redis-streams-bus.ts b/packages/event-bus/redis-streams-bus.ts
+index f8664771..0219fbf4 100644
+--- a/packages/event-bus/redis-streams-bus.ts
++++ b/packages/event-bus/redis-streams-bus.ts
+@@ -1953,3 +1953,3 @@ export class RedisStreamsBus implements RawBus {
+         const schedule = (): void => {
+-          if (stopped) return;
++          if (stopped || MANAGED_REDIS_HEARTBEAT_MS > 0) return;
+           timer = setTimeout(() => {

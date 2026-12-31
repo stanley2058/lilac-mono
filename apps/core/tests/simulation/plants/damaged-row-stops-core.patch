@@ -1,0 +1,12 @@
+scenario: publication
+cases: 600
+Core throws on a stored request that it cannot read, instead of skipping it. Only damaged rows show it.
+diff --git a/packages/request-delivery/src/coordinator.ts b/packages/request-delivery/src/coordinator.ts
+index 4e74fb41..ce84a0f6 100644
+--- a/packages/request-delivery/src/coordinator.ts
++++ b/packages/request-delivery/src/coordinator.ts
+@@ -847,3 +847,3 @@ export class RequestDeliveryCoordinator<
+         });
+-        return undefined;
++        throw error;
+       },

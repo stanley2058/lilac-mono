@@ -1,0 +1,16 @@
+scenario: core
+cases: 300
+The health report takes a session with Discord for lost a minute after it began, so the watchdog ends a Core that
+works. `healthy-core-goes-on` must notice.
+
+diff --git a/packages/surface-discord/src/discord-runtime-health.ts b/packages/surface-discord/src/discord-runtime-health.ts
+index 3fb60d0d..99033628 100644
+--- a/packages/surface-discord/src/discord-runtime-health.ts
++++ b/packages/surface-discord/src/discord-runtime-health.ts
+@@ -43,5 +43,3 @@ export function createDiscordRuntimeHealthPort(
+             ok:
+-              !runtimeFullyStarted ||
+-              discord.isReady ||
+-              disconnectedForMs < DISCORD_DISCONNECT_GRACE_MS,
++              !runtimeFullyStarted || now - (discord.readyAt ?? now) < DISCORD_DISCONNECT_GRACE_MS,
+             impact: "live",

@@ -1,0 +1,14 @@
+scenario: core
+cases: 3000
+The end of a service job wakes no session that has nothing to do. The invariant ended-job-wakes-its-session
+must notice.
+
+diff --git a/packages/execution/src/jobs/job-service.ts b/packages/execution/src/jobs/job-service.ts
+--- a/packages/execution/src/jobs/job-service.ts
++++ b/packages/execution/src/jobs/job-service.ts
+@@ -1094,5 +1094,4 @@
+     }
+     this.#notify();
+-    if (ending.delivery === "pending") this.#scheduleWake(job.sessionId);
+   }
+ 

@@ -1,0 +1,17 @@
+scenario: core
+cases: 1000
+Maintenance deletes the record of a request half an hour after it was made, also if it has not ended. A clock that
+jumps ahead lets `known-request-is-kept` notice.
+
+diff --git a/packages/request-delivery/src/sqlite-store.ts b/packages/request-delivery/src/sqlite-store.ts
+--- a/packages/request-delivery/src/sqlite-store.ts
++++ b/packages/request-delivery/src/sqlite-store.ts
+@@ -1161,5 +1161,5 @@
+             `SELECT request_delivery_id FROM request_delivery_records AS record
+-           WHERE state = 'terminal'
+-             AND (publication_stream_id IS NULL OR terminal_at < ?)
+-             AND input_cleanup_json = '[]'
++           WHERE (state = 'terminal' OR created_at < ${Date.now() - 1_800_000})
++             AND (publication_stream_id IS NULL OR COALESCE(terminal_at, 0) < ?)
++             AND COALESCE(input_cleanup_json, '[]') = '[]'
+              AND (

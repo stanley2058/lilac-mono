@@ -1,0 +1,18 @@
+scenario: client
+cases: 30
+A message that is sent again gets a new command ID. `recovery` must notice, because the message never leaves the browser.
+
+diff --git a/apps/web/src/pending-input.ts b/apps/web/src/pending-input.ts
+index fd700b1..a08f9a7 100644
+--- a/apps/web/src/pending-input.ts
++++ b/apps/web/src/pending-input.ts
+@@ -64,5 +64,8 @@ export async function deliverPendingInput(
+   if (entry.state !== "preparing" || entry.error !== undefined)
+     update({ state: "preparing", error: undefined });
+-  const retained = entry.state === "uncertain" ? entry.input : undefined;
++  const retained =
++    entry.state === "uncertain" && entry.input
++      ? { ...entry.input, commandId: crypto.randomUUID() }
++      : undefined;
+   const input = retained ?? (await prepare());
+   if (!input) return;

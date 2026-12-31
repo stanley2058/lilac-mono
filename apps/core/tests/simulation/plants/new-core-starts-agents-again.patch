@@ -1,0 +1,16 @@
+scenario: workflow
+cases: 50
+A new engine dispatches each agent again, although the runner continues it. `step-ends-as-its-agent` must
+notice it.
+
+diff --git a/packages/workflow/src/workflow-engine.ts b/packages/workflow/src/workflow-engine.ts
+index a25ce7e..f1d77d7 100644
+--- a/packages/workflow/src/workflow-engine.ts
++++ b/packages/workflow/src/workflow-engine.ts
+@@ -1670,5 +1670,5 @@ export class WorkflowEngine {
+             break;
+         }
+-        const keepsDispatch = liveOwner || requestSent;
++        const keepsDispatch = false;
+         const dispatchEpoch = keepsDispatch
+           ? handoff.dispatchEpoch

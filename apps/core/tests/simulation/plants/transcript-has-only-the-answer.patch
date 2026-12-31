@@ -1,0 +1,15 @@
+scenario: core
+cases: 300
+The transcript of a request has only its last message. The invariant context-is-complete must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 0211339..fdebdbb 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -6792,5 +6792,5 @@ export async function startBusAgentRunner(params: {
+                   sessionId: headers.session_id,
+                   requestClient: headers.request_client,
+-                  messages: persistedMessages,
++                  messages: persistedMessages.slice(-1),
+                   finalText,
+                   modelLabel: resolvedModelLabel,

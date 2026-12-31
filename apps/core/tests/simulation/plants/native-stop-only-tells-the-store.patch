@@ -1,0 +1,15 @@
+scenario: native
+cases: 300
+A user stops a run. The store ends its message, but the runner goes on. `input-agrees-with-its-delivery` must notice.
+
+diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
+index 5d411d3..c5b2f3c 100644
+--- a/packages/surface-native/src/execution.ts
++++ b/packages/surface-native/src/execution.ts
+@@ -912,5 +912,5 @@ export function createNativeExecution(options: {
+       yield* store.cancelRun(actorId, threadId, runId);
+       cancelingThreads.set(threadId, (cancelingThreads.get(threadId) ?? 0) + 1);
+-      const canceled = await runner.cancelNativeSession(nativeSessionId(threadId));
++      const canceled: ResultType<void, Error> = Result.ok(undefined);
+       const remaining = (cancelingThreads.get(threadId) ?? 1) - 1;
+       if (remaining) cancelingThreads.set(threadId, remaining);

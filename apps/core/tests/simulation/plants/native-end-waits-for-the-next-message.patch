@@ -1,0 +1,29 @@
+scenario: native
+cases: 400
+A run ends with an error when Core cannot publish the next message of its conversation, and its session then never ends.
+`work-settles` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 618ea36..575d45f 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -8038,6 +8038,6 @@ export async function startBusAgentRunner(params: {
+         );
+         const settlementError = settled?.match({ ok: () => null, err: (error) => error });
+-        // Throwing here would leave the session running for good.
+         if (settlementError) {
++          throw settlementError;
+           logger.error(
+             "native request settlement failed",
+diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
+index 5d411d3..fb772f7 100644
+--- a/packages/surface-native/src/execution.ts
++++ b/packages/surface-native/src/execution.ts
+@@ -886,6 +886,5 @@ export function createNativeExecution(options: {
+       yield* completeInput(input, outcome);
+       activeCompactions.delete(input.requestId);
+-      await admitNext(native.threadId);
+-      return Result.ok(undefined);
++      return kick(native.threadId);
+     });
+   }

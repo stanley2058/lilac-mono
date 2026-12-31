@@ -1,0 +1,16 @@
+scenario: core
+cases: 300
+The heartbeat plans no second wake. `recovery` must notice that no second heartbeat has run.
+
+diff --git a/apps/core/src/heartbeat/heartbeat-service.ts b/apps/core/src/heartbeat/heartbeat-service.ts
+--- a/apps/core/src/heartbeat/heartbeat-service.ts
++++ b/apps/core/src/heartbeat/heartbeat-service.ts
+@@ -247,3 +247,2 @@
+         scheduledWakeAtMs = null;
+-        ensureScheduledWake(callbackNowMs);
+         const isDue = delayMs <= MAX_TIMER_DELAY_MS || callbackNowMs >= nextWakeAtMs;
+@@ -320,4 +319,2 @@
+ 
+-      ensureScheduledWake(now());
+-
+       const heartbeat = cfg.surface.heartbeat;

@@ -1,0 +1,89 @@
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { RecordedChooser, type Decisions } from "./engine/decisions";
+import { runCase } from "./engine/run-case";
+import { loadProduction } from "./production";
+import { scenarioNamed } from "./scenarios";
+
+const production = await loadProduction();
+const MESSAGE = "channel-1/message-1";
+const READS = `model reads ${MESSAGE} and`;
+const EFFECT = `${MESSAGE}/tool-1 has its effect`;
+const TOOL_RUNS = `core#1>tool.${MESSAGE}/tool-1/1 executed`;
+
+/** One request that uses a tool once. Returns the lines of the trace that match, in order. */
+async function play(
+  pattern: RegExp,
+  { decisions, others }: { readonly decisions: Decisions; readonly others: object },
+): Promise<readonly string[]> {
+  const scenario = scenarioNamed("core");
+  const chooser = new RecordedChooser({ "tools:message-1": 1, ...decisions });
+  const parameters = { ...scenario.exhaustive[0]!, ...others };
+  const run = await runCase({ scenario, production, parameters, chooser, sharedHost: true });
+  expect(run.outcome).toEqual({ kind: "passed" });
+  expect(Object.keys(decisions).filter((key) => !(key in run.decisions))).toEqual([]);
+  return run.trace.map((line) => line.replace(/^\d+ /u, "").trim()).filter((l) => pattern.test(l));
+}
+
+const LIFE =
+  /^core#[12] (?:ready|receives|exits|crashes|watchdog|model reads channel-1\/message-1 )|^channel-1\/message-1/u;
+
+/** A case with a whole Core takes seconds on a busy machine. */
+setDefaultTimeout(30_000);
+
+test("a stop while a tool runs lets the run go on in the next life", async () => {
+  const history = await play(LIFE, {
+    others: { stops: "anytime" },
+    decisions: { [`stop:core@${TOOL_RUNS}`]: 1_000, [`time:core#1>${MESSAGE}/tool-1/1`]: 20_000 },
+  });
+  expect(history).toEqual([
+    "core#1 ready",
+    `core#1 ${READS} 0 tool results`,
+    EFFECT,
+    "core#1 receives SIGTERM",
+    "core#1 exits: with 0",
+    "core#2 ready",
+    `core#2 ${READS} 0 tool results and 1 interrupted`,
+    EFFECT,
+    `core#2 ${READS} 1 tool results and 1 interrupted`,
+    `${MESSAGE} ended: completed`,
+  ]);
+});
+
+test("a signal before Core is ready ends it at once", async () => {
+  const history = await play(LIFE, {
+    others: { stops: "anytime" },
+    decisions: { "stop:core@core#1>redis/11.xgroup-create(cmd.request) executed": 1_000 },
+  });
+  expect(history).toEqual([
+    "core#1 exits: SIGTERM before it has started",
+    "core#2 ready",
+    `core#2 ${READS} 0 tool results`,
+    EFFECT,
+    `core#2 ${READS} 1 tool results`,
+    `${MESSAGE} ended: completed`,
+  ]);
+});
+
+test("the watchdog ends a Core that hears nothing of Redis", async () => {
+  const history = await play(LIFE, {
+    others: { watchdog: "on" },
+    decisions: { [`stall:core@${TOOL_RUNS}`]: "<35000" },
+  });
+  expect(history).toContain("core#1 watchdog detected redis.ping");
+  expect(history).toContain("core#1 exits: with 1, before it has stopped");
+  expect(history.at(-1)).toBe(`${MESSAGE} ended: completed`);
+}, 30_000);
+
+test("settings change and days pass between two messages", async () => {
+  const history = await play(/^settings change|^core#1 model reads|^everything/u, {
+    others: { settings: "edited", messages: 2, clock: "days" },
+    decisions: { [`settings:core@${TOOL_RUNS}`]: "model", "idle:message-2": 8 },
+  });
+  expect(history.slice(0, 5)).toEqual([
+    `core#1 ${READS} 0 tool results`,
+    'settings change: model to {"model":"openai/other-1","instruction":"","routing":"mention"}',
+    `core#1 ${READS} 1 tool results`,
+    "everything is suspended for 691200000 ms",
+    "core#1 model reads channel-1/message-2 and 0 tool results",
+  ]);
+});

@@ -1,0 +1,15 @@
+scenario: workers
+cases: 100
+A resume is confirmed, but the run stays paused. `work-settles-in-one-life` or the end of the case must notice it.
+
+diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
+index 761d809d..17e1b65f 100644
+--- a/packages/workflow/src/durable-workflow-store.ts
++++ b/packages/workflow/src/durable-workflow-store.ts
+@@ -1393,5 +1393,5 @@ export class DurableWorkflowStore {
+           this.db
+             .query(
+-              `UPDATE workflow_runs SET state = 'queued', terminal_detail = ?, updated_at = ?
++              `UPDATE workflow_runs SET state = 'paused', terminal_detail = ?, updated_at = ?
+                WHERE run_id = ? AND state = 'paused'`,
+             )

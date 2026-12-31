@@ -1,0 +1,14 @@
+scenario: client
+cases: 600
+A page that ends does not write the draft that still waits. `recovery` must notice that the browser lost the draft.
+
+diff --git a/apps/web/src/cache.ts b/apps/web/src/cache.ts
+index c723988..f795b09 100644
+--- a/apps/web/src/cache.ts
++++ b/apps/web/src/cache.ts
+@@ -950,4 +950,5 @@ export class WebNativeCache implements NativeCache {
+    */
+   private flushDraftsBeforeHide(): void {
++    if (this.database) return;
+     const db = this.database;
+     if (!db) {
