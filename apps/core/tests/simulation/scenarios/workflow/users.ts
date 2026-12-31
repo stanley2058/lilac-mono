@@ -317,10 +317,11 @@ export class Users {
     const { simulation } = this.input;
     const origin = `trigger-${index}`;
     this.pending.add(origin);
-    const ask = (core: Core): Promise<string> => this.#schedule(core, origin, plan);
+    const ask = (core: Core) => this.#schedule(core, origin, plan);
     this.does(`creates ${origin}`, delay, async (core) => {
       const triggerId = await ask(core);
       this.pending.delete(origin);
+      if (triggerId === undefined) return;
       const cancel = simulation.choose(
         simulation.uniqueId(`cancel:${origin}`),
         TRIGGER_CANCELLATIONS,
@@ -337,7 +338,11 @@ export class Users {
     );
   }
 
-  async #schedule(core: Core, origin: string, plan: Scheduling["plan"]): Promise<string> {
+  async #schedule(
+    core: Core,
+    origin: string,
+    plan: Scheduling["plan"],
+  ): Promise<string | undefined> {
     const known = this.input.triggers().find((trigger) => trigger.origin === origin);
     // After an edit, the same request asks for another trigger, so a user looks before they repeat it. That holds too
     // when the edit came while Core read the definition for the first one.
@@ -348,12 +353,21 @@ export class Users {
     const answer = await this.#reading(core, origin, () =>
       this.#call(core, "workflow.trigger.create", input, origin),
     );
-    if ("refusal" in answer)
+    if ("refusal" in answer) {
+      // Core can end or lose its storage before it has stored the trigger. When its time has passed by the next
+      // attempt, the user has to hear that it will not fire.
+      const isTooLate = schedule.kind === "timestamp" && schedule.at <= Date.now();
+      const isStored = this.input.triggers().some((trigger) => trigger.origin === origin);
+      if (isTooLate && !isStored) {
+        core.generation.note(`${origin} is refused: ${answer.refusal.message}`);
+        return undefined;
+      }
       return this.input.simulation.violation({
         invariant: "one-trigger-per-request",
         operation: "workflow.trigger.create",
         detail: `${origin} is refused: ${answer.refusal.message}`,
       });
+    }
     return (answer.value.trigger as { triggerId: string }).triggerId;
   }
 
