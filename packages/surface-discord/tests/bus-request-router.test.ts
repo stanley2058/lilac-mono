@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import { TemporaryTranscriptStore } from "../../transcript/tests/helpers/migrated-transcript-db";
 import {
@@ -32,7 +35,10 @@ import {
 import { parseCoreConfigV1ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
 import { Logger } from "@stanley2058/simple-module-logger";
 import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
-import { RequestDeliveryConflict } from "@stanley2058/lilac-request-delivery";
+import {
+  createCoreRequestDelivery,
+  RequestDeliveryConflict,
+} from "@stanley2058/lilac-request-delivery";
 import { projectAuthenticatedRequest } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { resolveAuthenticatedRequestSafetyMode } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 
@@ -61,6 +67,7 @@ import {
 } from "../src/discord-request-router/dead-letters";
 import * as requestPublish from "../src/discord-request-router/publish";
 import {
+  createDiscordRequestDelivery,
   DiscordRequestDeliveryFailed,
   publishSingleMessage,
 } from "../src/discord-request-router/publish";
@@ -4622,7 +4629,9 @@ describe("messages that wait for their debounce", () => {
   });
 
   describe("while the prompt of a mention is made that can take them", () => {
-    async function composing() {
+    async function composing(
+      options: Pick<Parameters<typeof startRouting>[0], "requestDelivery"> = {},
+    ) {
       const entered = Promise.withResolvers<void>();
       const resumed = Promise.withResolvers<void>();
       const messages = [
@@ -4640,6 +4649,7 @@ describe("messages that wait for their debounce", () => {
         messages,
         adapter,
         config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+        ...options,
       });
       await routing.publishMessage("m1");
       const mentioned = routing.publishMessage("m2", { mentionsBot: true });
@@ -4668,6 +4678,48 @@ describe("messages that wait for their debounce", () => {
       await mentioned;
       await stopped;
       await events.stop();
+    });
+
+    it("stay in the request that a stop has stored for them without Redis", async () => {
+      const directory = await mkdtemp(path.join(tmpdir(), "router-stop-"));
+      const { coordinator, store } = createCoreRequestDelivery({
+        dbPath: path.join(directory, "request-delivery.db"),
+        blobStore: await getTestBlobStore(),
+      });
+      const isAway = async () => Result.err(new Error("Redis is down"));
+      const delivery = createDiscordRequestDelivery({
+        store,
+        coordinator,
+        publisher: {
+          acquire: isAway,
+          publish: isAway,
+          confirm: isAway,
+          abandon: isAway,
+          classifyFailure: () => ({ certainty: "ambiguous", code: "transport" }),
+        },
+      });
+      const stored = Promise.withResolvers<void>();
+      const { raw, router, mentioned, resume } = await composing({
+        requestDelivery: {
+          ...delivery,
+          prepareAndPublish: (request) =>
+            delivery.prepareAndPublish(request).finally(() => stored.resolve()),
+        },
+      });
+      raw.failPublicationsTo("evt.adapter", new Error("Redis is down"));
+
+      const stopped = router.stop();
+      await stored.promise;
+      resume();
+      await mentioned;
+      await stopped;
+
+      const requestOf = (messageId: string) =>
+        delivery.findMessage({ channelId: "chan", messageId }).unwrap();
+      expect(requestOf("m1")).toMatchObject({ requestId: "queued:discord:chan:m2" });
+      expect(requestOf("m2")).toMatchObject({ requestId: "discord:chan:m2" });
+      store.close();
+      await rm(directory, { recursive: true });
     });
 
     it("can be cancelled", async () => {

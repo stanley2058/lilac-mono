@@ -464,10 +464,12 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
           });
         }
         const keys = input.inputMessageKeys ?? [];
-        const answered = keys.filter((key) => !this.#isWithdrawn(key));
+        const answered = keys.filter((key) => this.#needsRequest(key, input.takesOver));
         if (keys.length > 0 && answered.length === 0) {
           return Result.err(
-            new RequestDeliveryConflict({ message: "The messages of the request were withdrawn" }),
+            new RequestDeliveryConflict({
+              message: "The messages of the request were withdrawn, or wait for another request",
+            }),
           );
         }
         this.#database.run(
@@ -606,12 +608,16 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     return row?.request_id ?? null;
   }
 
-  #isWithdrawn(messageKey: string): boolean {
+  /** Two producers can compose a request for the same message at once, and only one of them answers it. */
+  #needsRequest(messageKey: string, takesOver: RequestDeliveryTakeover | undefined): boolean {
     const row = this.#selectInputMessage(messageKey);
-    return row !== null && row.request_delivery_id === null;
+    if (!row) return true;
+    if (row.request_delivery_id === null) return false;
+    const isWaiting = row.state === "prepared" || row.state === "accepted";
+    return !isWaiting || row.request_delivery_id === takesOver?.requestDeliveryId;
   }
 
-  /** Until the receipts expire, `prepare` refuses a request that only answers withdrawn messages. */
+  /** Until the receipts expire, `prepare` gives the message no request. */
   withdrawInputMessage(input: {
     readonly messageKey: string;
     readonly withdrawnAt: number;

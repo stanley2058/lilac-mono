@@ -1592,6 +1592,43 @@ describe("durable request delivery", () => {
     await close(store, blobs);
   });
 
+  test("gives a message no second request while its first one is open", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const prepare = (requestId: string, inputMessageKeys: readonly string[]) => {
+      const requestDeliveryId = crypto.randomUUID();
+      return store
+        .prepare({
+          requestDeliveryId,
+          requestId,
+          envelope: envelope({ requestDeliveryId, requestId }),
+          inputHandles: [],
+          inputMessageKeys,
+          createdAt: 2,
+        })
+        .map(() => requestDeliveryId);
+    };
+    const requestOf = (messageKey: string) => store.findInputMessage(messageKey).unwrap();
+    const first = prepare("single", ["m1"]).unwrap();
+
+    prepare("mention", ["m2", "m1"]).unwrap();
+    expect(requestOf("m1")).toMatchObject({ requestId: "single" });
+    expect(requestOf("m2")).toMatchObject({ requestId: "mention" });
+    const refused = prepare("batch", ["m1", "m2"]);
+    expect(refused.match({ ok: () => null, err: ({ _tag }) => _tag })).toBe(
+      "RequestDeliveryConflict",
+    );
+
+    await coordinator({ store, blobStore: blobs }).terminalize({
+      requestDeliveryId: first,
+      outcome: { kind: "cancelled" },
+      transportCommitRequired: false,
+    });
+    prepare("again", ["m1"]).unwrap();
+    expect(requestOf("m1")).toMatchObject({ requestId: "again" });
+    await close(store, blobs);
+  });
+
   test("publishes nothing when an ended request is sent again after maintenance", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();
