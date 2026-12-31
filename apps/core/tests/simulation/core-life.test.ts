@@ -141,6 +141,24 @@ test("a message that is older than the connection of Core stays unread, as its l
   ]);
 });
 
+test("nobody answers what the gate refuses while the router stops", async () => {
+  const history = await play(/^gate |^core#1 (?:receives|routes|exits|model)/u, {
+    others: { stops: "anytime", mode: "active", gate: "on", users: "anytime" },
+    decisions: {
+      "act:message-1": "plain",
+      "gap:message-1": 200,
+      "gate:core#1>gate/channel-1/message-1": "refuse",
+      "stop:core@core#1/interval(250)~6": 1_000,
+    },
+  });
+  expect(history).toEqual([
+    "core#1 receives SIGTERM",
+    "gate refuses channel-1/message-1",
+    "core#1 routes a batch: skip, active_batch_gate:refuse",
+    "core#1 exits: with 0",
+  ]);
+});
+
 test("a signal before Core is ready ends its start in order", async () => {
   const history = await play(LIFE, {
     others: { stops: "anytime" },

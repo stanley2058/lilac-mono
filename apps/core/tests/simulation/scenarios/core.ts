@@ -379,7 +379,7 @@ export const core: Scenario = {
           redis,
           redisOutages: parameters.redis === "outages",
           chat,
-          ...(parameters.gate === "on" ? { gate: gate.decide } : {}),
+          ...(parameters.gate === "on" ? { gate: gate.decide, onGateObeyed: gate.obeyed } : {}),
           settings: state.settings ?? configure(first),
           extend: async (context) =>
             extendCore(state, life, await extra.extendCore(context), context),

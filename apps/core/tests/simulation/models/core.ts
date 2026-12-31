@@ -72,6 +72,8 @@ export async function startSimulatedCore(input: {
     input: GateInput,
     isStopping: () => boolean,
   ) => ReturnType<Gate>;
+  /** The router drops what the gate has refused. */
+  readonly onGateObeyed?: (sessionId: string) => void;
 }): Promise<SimulatedCore> {
   const { generation, production, core, workflow, directory, blobStore, fatal, model } = input;
   const { Result } = production;
@@ -142,6 +144,7 @@ export async function startSimulatedCore(input: {
     if (message !== "router.route.decision") return;
     const { messageId = "a batch", decision: chosen, reason } = context ?? {};
     generation.note(`routes ${input.chat.named(String(messageId))}: ${chosen}, ${reason}`);
+    if (String(reason).endsWith("_gate:refuse")) input.onGateObeyed?.(String(context?.sessionId));
   };
   const routerLogger = { ...logger, info: decision, debug: decision } as unknown as Logger;
   const chatSurface = core.discord.createDiscordSurfaceRuntimeDescriptor({

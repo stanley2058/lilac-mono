@@ -25,6 +25,8 @@ export class SimulatedGate implements Check {
   readonly #checked = new Set<string>();
   /** The life of Core for which the gate has refused a message. */
   readonly #refusedIn = new Map<string, Generation>();
+  /** What the gate has refused while the router stops, by session, until the router says that it obeys. */
+  readonly #refusedAtStop = new Map<string, readonly string[]>();
   /** How often the gate has failed for a message in the newest life of Core. */
   readonly #failures = new Map<string, Failures>();
 
@@ -32,7 +34,7 @@ export class SimulatedGate implements Check {
 
   readonly decide = async (
     generation: Generation,
-    { messages, context }: GateInput,
+    { sessionId, messages, context }: GateInput,
     isStopping: () => boolean,
   ): Promise<{ forward: boolean; reason: string }> => {
     const { simulation, refused } = this.state;
@@ -48,9 +50,10 @@ export class SimulatedGate implements Check {
     const isReply = context?.mode === "direct-reply-mention-disambiguation";
     const isForwarded = verdict === "forward" || (verdict === "error" && isReply);
     simulation.note(`gate ${verdict}s ${names.join(" ")}`);
+    if (verdict === "refuse" && isStopping()) this.#refusedAtStop.set(sessionId, names);
     for (const name of names) {
       if (isForwarded) refused.delete(name);
-      // A stopping router forwards what the gate still thinks about, unless the gate fails.
+      // A stopping router can have forwarded what the gate still thought about, unless the gate fails.
       const isPassed = isForwarded || (isStopping() && verdict !== "error");
       if (isPassed || this.#hasRequest(name)) continue;
       const left = verdict === "error" ? this.#timeLeft(generation, name) : -Infinity;
@@ -62,6 +65,12 @@ export class SimulatedGate implements Check {
     }
     if (verdict === "error") throw new Error("The gate has no answer");
     return { forward: isForwarded, reason: verdict };
+  };
+
+  /** A router that stops obeys a gate that is quick enough. */
+  readonly obeyed = (sessionId: string): void => {
+    for (const name of this.#refusedAtStop.get(sessionId) ?? []) this.state.refused.add(name);
+    this.#refusedAtStop.delete(sessionId);
   };
 
   /** Counts another failure. The router asks again unless its next attempt comes later than its limit allows. */
