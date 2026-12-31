@@ -59,7 +59,6 @@ export class NativeState implements LifeState, JobState {
   live: SimulatedCore | undefined;
   readonly stopping: LifeState["stopping"] = new Map();
   readonly stopped = new Set<Generation>();
-  readonly drained = new Set<Generation>();
   readonly cutOff = new Map<Generation, number>();
   readonly hung = new Set<Generation>();
   readonly unhealthy: LifeState["unhealthy"] = [];

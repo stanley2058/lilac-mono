@@ -1,6 +1,7 @@
 import type { AdapterPlatform } from "@stanley2058/lilac-event-bus";
 import { TaggedError, type Result as ResultType } from "better-result";
 
+import type { AnswerMessages } from "./answer-messages";
 import type {
   ContentOpts,
   LimitOpts,
@@ -174,6 +175,8 @@ export type SurfaceMergeBlockPlanOptions = {
 };
 
 export interface SurfaceOutputStream {
+  /** Whether `finish` posts the whole answer in messages of its own, so that nothing shown before it stays. */
+  readonly postsWholeText?: boolean;
   push(part: SurfaceOutputPart): Promise<SurfaceOperationResult<SurfaceOutputPartDisposition>>;
   finish(): Promise<SurfaceOperationResult<SurfaceOutputResult>>;
   abort(reason?: string): Promise<SurfaceOperationResult<void>>;
@@ -183,6 +186,12 @@ export type StartOutputOpts = {
   replyTo?: MsgRef;
   /** Existing output message to edit when reconnecting a recovered stream. */
   resumeAt?: MsgRef;
+  /** The messages of the whole answer. The output goes on with those it finds there. */
+  messages?: AnswerMessages;
+  /** Counts how often the answer has moved to another message to reply to. */
+  lane?: number;
+  /** Shows nothing before the end that would go again at once. */
+  withoutPreview?: boolean;
   /** Disables mentions and the reply ping. */
   silent?: boolean;
   sessionMode?: "mention" | "active";

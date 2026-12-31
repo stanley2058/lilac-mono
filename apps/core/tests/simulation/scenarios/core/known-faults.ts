@@ -8,67 +8,11 @@ import type { CoreState, JobState } from "./state";
  * excuses them. Remove one here with its fix.
  */
 export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // Core ends after the runner has finished an answer and before the chat has it. The chat never gets it, and the next
-  // prompts have neither that answer nor the message that it was for.
-  "message-of-lost-answer-is-forgotten",
-  // Redis replies to the relay after the lease of the event that starts an answer. The relay has the event twice then,
-  // and posts the whole answer twice. The same happens a minute after a crash, when Core had not acknowledged that event.
-  // When Core still knows the message of the answer, it writes the answer into that again, so only a file is there twice.
-  "late-event-doubles-answer",
-  // An edit that Discord takes only after its client has given up waiting and sent others puts the older text back. The
-  // relay does not look at the message again.
-  "late-edit-replaces-answer",
-  // A steer ends an answer with what is there and begins another message for the rest. When the model says nothing more,
-  // the user gets a second message that says "<empty_string>", or none, and the first one never becomes a finished
-  // answer. In a silent preview, nobody is notified of it.
-  "steered-answer-ends-empty",
   // A resume tells the engine to send the prompt of the agent again when no runner holds the request at that moment.
   // After a restart the runner goes on with the request by itself. The engine then refuses its result, and the run
   // waits until its agent has been idle for ten minutes. A clock that jumps an hour ahead has the same effect, because
   // the engine then takes the runner for gone.
   "resumed-run-loses-its-result",
-  // Core ends after Discord has created a message and before Core hears of it. No later Core knows that message, so it
-  // stays: unfinished, and with a Cancel button that does nothing. The next life of Core writes a new one.
-  "message-of-ended-core-stays",
-  // Discord has created the first message of an answer, but each of its replies comes after Core has stopped waiting for
-  // it. Core gives up on that message and writes the answer in a new one, so the first one keeps its Cancel button.
-  "unheard-message-stays",
-  // Core ends after the runner has finished an answer and before the relay has written its end. The next life does
-  // not go on with a request that has ended, so the message keeps its sign of streaming and its Cancel button. The end can
-  // also be older: when a stop comes between it and the answer, the next life begins that, and ends before it has the end.
-  "answer-of-ended-core-stays-open",
-  // The next life of Core makes the last message of an answer its preview again, with a Cancel button, and ends too. The
-  // one after it begins with a new message, and this one stays as it is.
-  "first-message-keeps-its-button",
-  // The same message moves the answer after a part of the text is there. The final messages have only the rest. What came
-  // before stays in the preview above, which nobody is notified of and which shows only the end of a long text.
-  "moved-answer-loses-its-start",
-  // An answer that moves below a message that joined it has no text yet, and only shows what its agent does. What stays
-  // above says for ever that the agent is at work.
-  "moved-status-stays",
-  // When an answer moves below a message that joined it, or ends with a cancel, one edit takes its Cancel button away.
-  // Discord does not take that edit, and Core does not try again. What that edit would have added to the text is lost.
-  "moved-answer-keeps-its-button",
-  // A restart puts a run back into the queue. When a user cancels it there, nothing in Core follows its answer yet, so
-  // the message that an earlier life of Core has begun stays as it is, with a Cancel button that does nothing.
-  "queued-cancel-leaves-its-answer",
-  // A preview shows another text than the one that a cancel replaces with "Cancelled.". When the agent has taken back
-  // what it had said, the preview has no text, so Core changes nothing. The old text stays, with its sign of streaming.
-  "cancel-leaves-withdrawn-text",
-  // Discord does not delete the preview of an answer that has ended, and Core does not try again.
-  "ended-preview-stays",
-  // A crash or a stop cuts off a tool. The next Core tells the model so, but nobody else: the output of the request has the
-  // start of the call and never its end, so the reply shows the tool as running until the answer replaces it. The same
-  // happens when Redis does not take the end of a call, which Core only logs.
-  "interrupted-tool-seems-to-run",
-  // An agent can attach a file, say that it does not answer, and go on because another message came or a subagent that
-  // it waited for has ended. The preview is discarded for that, and with it the file, though the tool has told the agent
-  // that the reply has it.
-  "skipped-answer-drops-its-file",
-  // The relay ends the answer of a cancelled request in the chat. Output that comes meanwhile waits for that, and the
-  // relay then waits for the reader of this output. So it never ends, takes no further cancel, and holds up the next
-  // stop of Core until its forced exit.
-  "cancel-waits-for-its-output",
   // The engine takes an agent for lost whose runner has shown no life for a minute, as after a restart, and sends its
   // prompt as a new delivery. The runner has already gone on with the first one, so the second joins that run, and the
   // agent has its task twice. The engine refuses its result, which is that of the first delivery, and waits for another
@@ -82,159 +26,20 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // changed, Core asks for the new model, refuses its own request because it is not the old one, and the run fails.
   "changed-model-fails-a-repeated-agent",
 ]);
-/** Core shows the end of a long answer after this, until the messages with all of it are there. */
-export const CUT = /^\.\.\./u;
-
-/** The events that change what is shown of an answer while it is written. */
-const TEXT_EVENTS: ReadonlySet<string> = new Set([
-  "evt.agent.output.delta.text",
-  "evt.agent.output.text.reset",
-]);
-
-/** Whether a cancel has left what the agent had said and then taken back. */
-export function isLeftByCancel(state: CoreState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("cancel-leaves-withdrawn-text")) return false;
-  if (state.parameters.output !== "preview" || !state.cancelled.has(requestId)) return false;
-  const last = state
-    .outputEvents(requestId)
-    .findLast(({ fields }) => TEXT_EVENTS.has(fields.type ?? ""));
-  return last?.fields.type === "evt.agent.output.text.reset";
-}
-
-/** Whether a user has cancelled the request before a restarted Core went on with it. */
-export function isCancelledInTheQueue({ requests }: CoreState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("queued-cancel-leaves-its-answer")) return false;
-  return [...requests.values()].some(
-    (request) =>
-      request.requestId === requestId &&
-      request.queue === "prompt" &&
-      request.outcome?.code === "cancelled-while-queued",
-  );
-}
 
 /** What Core has left in Redis for good. Whether it trims the topics is a matter of the `delivery` scenario. */
 export function leftInRedis(state: CoreState): readonly string[] {
   const open = state.rows().filter((row) => row.state === "prepared");
-  const left = leftovers(state.redis, {
+  return leftovers(state.redis, {
     keptTopics: "all",
     // A reply that comes after its claim leaves the receipt of a request that the runner has taken.
     keepsReceipt: (id) => !open.some((row) => row.id === id),
   });
-  const core = state.core;
-  if (!core || !isHeldUpByCancel(state, core)) return left;
-  return left.filter((text) => !/ is pending in \S+:relay:cmd_request$/u.test(text));
-}
-
-/** Whether the relay of this life of Core can wait for ever for the output of a request that somebody cancelled. */
-export function isHeldUpByCancel(state: CoreState, core: Generation): boolean {
-  if (!KNOWN_FAULTS.has("cancel-waits-for-its-output")) return false;
-  // Redis can deliver the cancel again to a later life of Core.
-  const isTakenHere = (cancelled: string): boolean =>
-    [...state.requests.values()].some(
-      ({ requestId, queue, endedAt }) =>
-        requestId === cancelled && queue === "interrupt" && (endedAt ?? 0) >= core.startedAt,
-    );
-  return [...state.cancelled].some(
-    ([requestId, cancel]) =>
-      (cancel.core === core || isTakenHere(requestId)) && state.outputsOf(requestId).length > 0,
-  );
 }
 
 /** Whether a Redis without `appendfsync always` has lost some of what the runner has published for the request. */
 export function isUnread(state: CoreState, requestId: string): boolean {
   return state.lostOutputs.has(requestId);
-}
-
-/** Whether two readers of the output have each posted the answer. */
-export function isDoubled({ chat }: CoreState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("late-event-doubles-answer")) return false;
-  const texts = chat.answers
-    .filter((answer) => answer.requestId === requestId && answer.complete && answer.text !== "")
-    .map(({ text }) => text);
-  return new Set(texts).size < texts.length;
-}
-
-/** Whether an ended life of Core has left the file in a message that no later one knows of. */
-export function isInUnknownMessage({ chat }: CoreState, channel: string, file: string): boolean {
-  if (!KNOWN_FAULTS.has("message-of-ended-core-stays")) return false;
-  return chat
-    .answersIn(channel)
-    .filter(({ id, requestId }) => requestId === undefined && !chat.rest.writers.get(id)?.alive)
-    .some(({ id }) =>
-      chat.server.get(id)!.payload.attachments.some(({ filename }) => filename === file),
-    );
-}
-
-/** Whether a later life of Core has gone on with an answer from its first word, and has added the file to it once more. */
-export function isAttachedAgain(state: CoreState, channel: string, file: string): boolean {
-  const { chat, requests } = state;
-  if (!KNOWN_FAULTS.has("late-event-doubles-answer")) return false;
-  const answers = chat.answersIn(channel);
-  return [...requests.values()].some(({ requestId, writer }) => {
-    const parts = answers.filter((answer) => answer.requestId === requestId);
-    const writers = [writer, ...parts.map(({ id }) => chat.rest.writers.get(id))];
-    if (writers.every((other) => !other || other.alive)) return false;
-    const attached = parts
-      .flatMap(({ id }) => chat.server.get(id)!.payload.attachments)
-      .filter(({ filename }) => filename === file);
-    return attached.length > Math.max(1, state.sentCount(requestId, file));
-  });
-}
-
-/** Whether a delayed edit has put an older text in the place of an answer to the request. */
-export function isOutdated({ chat }: CoreState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("late-edit-replaces-answer")) return false;
-  return chat.answers.some(
-    (answer) => answer.requestId === requestId && chat.rest.outdated.has(answer.id),
-  );
-}
-
-function showsTheEndOf(answer: string, preview: string): boolean {
-  return CUT.test(preview) && answer.trimEnd().endsWith(preview.replace(CUT, "").trimEnd());
-}
-
-/** Whether the chat has the whole answer in a message that a steer has ended, and an empty one or nothing after it. */
-export function endsEmpty(state: CoreState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("steered-answer-ends-empty")) return false;
-  const own = state.chat.answers.filter((answer) => answer.requestId === requestId);
-  const output = state.outputsOf(requestId).at(-1);
-  const last = own.at(-1);
-  // An agent that decides not to answer says nothing at all.
-  if (!last || !output?.text) return false;
-  const isEnded = !last.complete && last.cancels === undefined;
-  if (last.text !== "" && !isEnded) return false;
-  // What stays of a long answer is a preview, which shows the end only.
-  const isCut = KNOWN_FAULTS.has("moved-answer-loses-its-start");
-  if (isCut && own.some(({ text }) => showsTheEndOf(output.text, text))) return true;
-  return output.text.split("\n\n").every((part) => own.some(({ text }) => text.includes(part)));
-}
-
-/** Whether Discord has not taken the last text of a part of the answer, before the rest of it moved below a message. */
-export function losesItsLastEdit({ chat }: CoreState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("moved-answer-keeps-its-button")) return false;
-  const parts = chat.answers.filter((answer) => answer.requestId === requestId);
-  return parts.slice(0, -1).some(({ id }) => chat.rest.unchanged.has(id));
-}
-
-/** Whether the final messages of an answer begin where a preview above them ends. */
-export function losesItsStart(state: CoreState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("moved-answer-loses-its-start")) return false;
-  const parts = state.chat.answers.filter((answer) => answer.requestId === requestId);
-  const outputs = state.outputsOf(requestId).map(({ text }) => text);
-  return parts.some(({ text: preview }, index) => {
-    const shown = preview.replace(CUT, "").trimEnd();
-    if (shown === "") return false;
-    // A last text that replaces what the preview had, such as an error, loses as much of its own.
-    const rests = outputs.map((output) =>
-      output.slice(Math.max(output.indexOf(shown), 0) + shown.length).trimStart(),
-    );
-    // The answer can move more than once.
-    return parts
-      .slice(index + 1)
-      .some(
-        ({ text }) => text.trim() !== "" && rests.some((rest) => rest.startsWith(text.trimStart())),
-      );
-  });
 }
 
 /** Whether a run has failed because somebody has changed the model of its agents. */
@@ -326,46 +131,3 @@ export function isSaidTwice(state: CoreState, result: string, expected: string):
   return once === expected;
 }
 
-/** Whether a crash cut the call off. A Core that stops in order says so itself. */
-export function wasCutOff({ model }: CoreState, callId: string): boolean {
-  if (!KNOWN_FAULTS.has("interrupted-tool-seems-to-run")) return false;
-  const asked = model.calls[Number.parseInt(callId.slice(callId.lastIndexOf("/") + 1)) - 1];
-  return asked !== undefined && !asked.generation.alive;
-}
-
-/** Whether Core could not publish something of the request, which can be that a tool has ended. */
-export function hasUnsentEnd({ simulation }: CoreState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("interrupted-tool-seems-to-run")) return false;
-  return simulation.unsentCalls.some((call) =>
-    call.includes(`publish-output(out.req.${requestId})`),
-  );
-}
-
-/** Whether the agent has put its answer off, to wait for its subagents. */
-export function isDroppedByWait({ waiting }: CoreState, requestId: string): boolean {
-  return KNOWN_FAULTS.has("skipped-answer-drops-its-file") && waiting.has(requestId);
-}
-
-/** Whether the run has decided not to answer after it had sent the file, so that the relay threw both away. */
-export function isDroppedBySilence(state: CoreState, requestId: string, file: string): boolean {
-  if (!KNOWN_FAULTS.has("skipped-answer-drops-its-file")) return false;
-  const events = state.outputEvents(requestId).map(({ fields }) => fields);
-  const sentAt = events.findLastIndex(
-    ({ type, data }) => type === "evt.agent.output.response.binary" && data!.includes(file),
-  );
-  return events
-    .slice(sentAt + 1)
-    .some(
-      ({ type, data }) =>
-        type === "evt.agent.output.text.reset" && data!.includes('"discardPreview":true'),
-    );
-}
-
-/** Whether the agent decided in the same request not to answer. */
-export function isDroppedWithSkip({ requests, unanswered }: CoreState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("skipped-answer-drops-its-file")) return false;
-  return [...requests.values()].some(
-    (request) =>
-      request.requestId === requestId && request.inputs.some((name) => unanswered.has(name)),
-  );
-}

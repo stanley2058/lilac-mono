@@ -14,10 +14,31 @@ export type AnswerRun = {
   readonly firstRun: number;
 };
 
+/** A message that steered the run, so that the rest of the answer replies to it. */
+export type AnswerMove = {
+  readonly replyTo: string | null;
+  /** The output event after which the answer moved, or null when it moved before the first one. */
+  readonly afterCursor: string | null;
+};
+
+export type StoredAnswerMessage = {
+  readonly key: string;
+  readonly part: string | null;
+  readonly createdAt: number;
+  readonly messageId: string | null;
+};
+
 export type StoredAnswer = AnswerRun & {
   readonly requestId: string;
   readonly platform: string;
   readonly sessionId: string;
+  /** The last run whose answer the surface shows as it ended. */
+  readonly settledRun: number;
+  readonly moves: readonly AnswerMove[];
+  readonly messages: readonly StoredAnswerMessage[];
+  /** Whether no run is going to write more of it. */
+  readonly ended: boolean;
+  readonly cancelled: boolean;
 };
 
 type AnswerRow = {
@@ -27,6 +48,8 @@ type AnswerRow = {
   request_delivery_id: string | null;
   run: number;
   first_run: number;
+  settled_run: number;
+  cancelled: number;
 };
 
 function transaction<T, TError extends Error>(
@@ -44,7 +67,10 @@ function transaction<T, TError extends Error>(
   });
 }
 
-/** Which runs a request had, so that a surface can tell whose output it reads. */
+/**
+ * The answers on their way to a surface: which run writes them, which messages they have, and whether the surface
+ * shows their end.
+ */
 export class SqliteAnswerStore {
   readonly #database: Database;
 
@@ -59,8 +85,25 @@ export class SqliteAnswerStore {
         request_delivery_id TEXT,
         run INTEGER NOT NULL,
         first_run INTEGER NOT NULL,
-        started_at INTEGER NOT NULL
+        started_at INTEGER NOT NULL,
+        settled_run INTEGER NOT NULL DEFAULT 0,
+        cancelled INTEGER NOT NULL DEFAULT 0
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS answer_moves (
+        request_id TEXT NOT NULL,
+        lane INTEGER NOT NULL,
+        reply_to TEXT,
+        after_cursor TEXT,
+        PRIMARY KEY (request_id, lane)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS answer_messages (
+        key TEXT PRIMARY KEY NOT NULL,
+        request_id TEXT NOT NULL,
+        part TEXT,
+        message_id TEXT,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS answer_messages_request_idx ON answer_messages(request_id);
     `);
   }
 
@@ -86,9 +129,10 @@ export class SqliteAnswerStore {
          ) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (request_id) DO UPDATE SET
            request_delivery_id = excluded.request_delivery_id, run = excluded.run,
-           first_run = excluded.first_run, started_at = excluded.started_at`,
+           first_run = excluded.first_run, started_at = excluded.started_at, cancelled = 0`,
         [input.requestId, input.platform, input.sessionId, deliveryId, run, firstRun, input.now],
       );
+      if (firstRun === run) this.#forgetMessages(input.requestId);
       return Result.ok({ run, firstRun });
     });
   }
@@ -96,35 +140,149 @@ export class SqliteAnswerStore {
   get(requestId: string): ResultType<StoredAnswer | null, AnswerStoreFailed> {
     return transaction(this.#database, "get", () => {
       const row = this.#select(requestId);
-      if (!row) return Result.ok(null);
-      return Result.ok({
-        requestId: row.request_id,
-        platform: row.platform,
-        sessionId: row.session_id,
-        run: row.run,
-        firstRun: row.first_run,
-      });
+      return Result.ok(row && this.#read(row));
     });
   }
 
-  /** Keeps the runs of a request that has not ended. */
-  deleteExpired(input: { readonly startedBefore: number }): ResultType<number, AnswerStoreFailed> {
-    return transaction(this.#database, "delete-expired", () =>
+  /** The answers whose end the surface may not show. */
+  listUnsettled(platform: string): ResultType<readonly StoredAnswer[], AnswerStoreFailed> {
+    return transaction(this.#database, "list-unsettled", () =>
       Result.ok(
-        this.#database.run(
-          `DELETE FROM answer_runs WHERE request_id IN (
-             SELECT request_id FROM answer_runs AS answer
-             WHERE started_at < ? AND NOT EXISTS (
-               SELECT 1 FROM request_delivery_records AS record
-               WHERE record.request_id = answer.request_id
-                 AND record.state IN ('prepared', 'accepted')
-             )
-             ORDER BY started_at, request_id LIMIT 1000
-           )`,
-          [input.startedBefore],
-        ).changes,
+        this.#database
+          .query<AnswerRow, [string]>(
+            "SELECT * FROM answer_runs WHERE platform = ? AND settled_run < run ORDER BY started_at",
+          )
+          .all(platform)
+          .map((row) => this.#read(row)),
       ),
     );
+  }
+
+  /** Records that the surface shows the end of a run, unless a later one has begun. */
+  settle(input: {
+    readonly requestId: string;
+    readonly run: number;
+  }): ResultType<void, AnswerStoreFailed> {
+    return transaction(this.#database, "settle", () => {
+      const { changes } = this.#database.run(
+        "UPDATE answer_runs SET settled_run = run WHERE request_id = ? AND run = ?",
+        [input.requestId, input.run],
+      );
+      if (changes > 0) this.#forgetMessages(input.requestId);
+      return Result.ok(undefined);
+    });
+  }
+
+  /** A user has cancelled the request, so the answer ends with what it has. */
+  cancel(requestId: string): ResultType<void, AnswerStoreFailed> {
+    return transaction(this.#database, "cancel", () => {
+      this.#database.run("UPDATE answer_runs SET cancelled = 1 WHERE request_id = ?", [requestId]);
+      return Result.ok(undefined);
+    });
+  }
+
+  recordMove(
+    input: AnswerMove & { readonly requestId: string; readonly lane: number },
+  ): ResultType<void, AnswerStoreFailed> {
+    return transaction(this.#database, "record-move", () => {
+      this.#database.run(
+        `INSERT OR REPLACE INTO answer_moves (request_id, lane, reply_to, after_cursor)
+         VALUES (?, ?, ?, ?)`,
+        [input.requestId, input.lane, input.replyTo, input.afterCursor],
+      );
+      return Result.ok(undefined);
+    });
+  }
+
+  saveMessage(
+    requestId: string,
+    { key, part, messageId, createdAt }: StoredAnswerMessage,
+  ): ResultType<void, AnswerStoreFailed> {
+    return transaction(this.#database, "save-message", () => {
+      this.#database.run(
+        `INSERT INTO answer_messages (key, request_id, part, message_id, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (key) DO UPDATE SET part = excluded.part, message_id = excluded.message_id`,
+        [key, requestId, part, messageId, createdAt],
+      );
+      return Result.ok(undefined);
+    });
+  }
+
+  removeMessage(key: string): ResultType<void, AnswerStoreFailed> {
+    return transaction(this.#database, "remove-message", () => {
+      this.#database.run("DELETE FROM answer_messages WHERE key = ?", [key]);
+      return Result.ok(undefined);
+    });
+  }
+
+  /** Keeps the answer of a request that has not ended. */
+  deleteExpired(input: { readonly startedBefore: number }): ResultType<number, AnswerStoreFailed> {
+    return transaction(this.#database, "delete-expired", () => {
+      const expired = this.#database
+        .query<AnswerRow, [number]>(
+          "SELECT * FROM answer_runs WHERE started_at < ? ORDER BY started_at, request_id LIMIT 1000",
+        )
+        .all(input.startedBefore)
+        .filter((row) => this.#hasEnded(row.request_id));
+      for (const { request_id: requestId } of expired) {
+        this.#forgetMessages(requestId);
+        this.#database.run("DELETE FROM answer_runs WHERE request_id = ?", [requestId]);
+      }
+      return Result.ok(expired.length);
+    });
+  }
+
+  #forgetMessages(requestId: string): void {
+    this.#database.run("DELETE FROM answer_moves WHERE request_id = ?", [requestId]);
+    this.#database.run("DELETE FROM answer_messages WHERE request_id = ?", [requestId]);
+  }
+
+  #hasEnded(requestId: string): boolean {
+    const open = this.#database
+      .query<{ request_id: string }, [string]>(
+        `SELECT request_id FROM request_delivery_records
+         WHERE request_id = ? AND state IN ('prepared', 'accepted') LIMIT 1`,
+      )
+      .get(requestId);
+    return open === null;
+  }
+
+  #wasCancelled({ request_id: requestId, cancelled }: AnswerRow): boolean {
+    if (cancelled) return true;
+    const last = this.#database
+      .query<{ kind: string | null }, [string]>(
+        `SELECT json_extract(terminal_outcome_json, '$.kind') AS kind FROM request_delivery_records
+         WHERE request_id = ? AND state = 'terminal' ORDER BY terminal_at DESC LIMIT 1`,
+      )
+      .get(requestId);
+    return last?.kind === "cancelled";
+  }
+
+  #read(row: AnswerRow): StoredAnswer {
+    const requestId = row.request_id;
+    return {
+      requestId,
+      platform: row.platform,
+      sessionId: row.session_id,
+      run: row.run,
+      firstRun: row.first_run,
+      settledRun: row.settled_run,
+      moves: this.#database
+        .query<AnswerMove, [string]>(
+          `SELECT reply_to AS replyTo, after_cursor AS afterCursor FROM answer_moves
+           WHERE request_id = ? ORDER BY lane`,
+        )
+        .all(requestId),
+      messages: this.#database
+        .query<StoredAnswerMessage, [string]>(
+          `SELECT key, part, created_at AS createdAt, message_id AS messageId FROM answer_messages
+           WHERE request_id = ? ORDER BY created_at, rowid`,
+        )
+        .all(requestId),
+      ended: this.#hasEnded(requestId),
+      cancelled: this.#wasCancelled(row),
+    };
   }
 
   #select(requestId: string): AnswerRow | null {

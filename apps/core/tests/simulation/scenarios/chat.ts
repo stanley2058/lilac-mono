@@ -1,4 +1,5 @@
 import type { SurfaceOutputPart } from "@stanley2058/lilac-surface-contracts/adapter";
+import type { AnswerMessages } from "@stanley2058/lilac-surface-contracts/answer-messages";
 import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import type { DecisionValue, Domain } from "../engine/decisions";
@@ -26,15 +27,12 @@ const WORDS: Domain = [5, 200, 700, 1_500];
 const ACTS: Domain = ["none", "cancel", "delete-output", "delete-question", "edit-question"];
 const ACT_DELAYS: Domain = [0, 100, 2_000, 95_000];
 const PARTS = 4;
+/** As in relay-answer.ts and subscribe-from-bus.ts. */
+const LATE_WRITES_MS = 75_000;
+const RECHECK_MS = 5_000;
+const ATTEMPTS = 10;
 /** See `KNOWN_FAULTS` in core.ts. */
 const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // Core ends after Discord has created a message and before Core hears of it. No later Core knows that message, so
-  // it stays: a preview with its sign of streaming and its Cancel button, or a part between those of the new answer.
-  "message-of-ended-core-stays",
-  // An answer that is shown "inline" can fill more than one message, and the first one has the Cancel button. The
-  // relay of the next Core goes on with the last of them, so the button of the first one stays. So does a preview when
-  // Core ends between the final answer and the end of its preview.
-  "first-message-keeps-its-button",
   // The first message of a channel that a Core hears lets the search index read the channel again, which empties the
   // cache of discord.js. When Discord repeats the event of that message, Core takes it for a new one.
   "repeated-first-event-is-heard-again",
@@ -45,12 +43,10 @@ type Answer = {
   readonly id: string;
   readonly words: number;
   state: "asked" | "running" | "finished" | "cancelled" | "failed";
-  /** What a new life of Core can know of the output, as the transcript store does. */
-  readonly posted: MsgRef[];
+  /** What a new life of Core knows of the output, as the answer store does. */
+  messages: AnswerMessages;
   cancel: (() => void) | undefined;
   isCancelled: boolean;
-  /** The messages that an interrupted attempt has left behind the one with which the next one went on. */
-  readonly passedOver: Set<string>;
   /** A user has deleted a message that was the answer, and not a preview of it. */
   isDamaged: boolean;
   writers: Set<Generation>;
@@ -75,8 +71,8 @@ function partsOf(answer: Answer): readonly SurfaceOutputPart[] {
 
 /**
  * The Discord side of Core alone: the adapter, its output stream and its stores, against the simulated Discord. In
- * the place of the router, the model and the relay is a program that answers each message with a known text and,
- * as the relay does, turns the last message of an interrupted answer into the preview of the next attempt.
+ * the place of the router, the model and the relay is a program that answers each message with a known text and, as
+ * the relay does, goes on with the messages of an interrupted answer, and comes back until all of them are right.
  */
 export const chatScenario: Scenario = {
   name: "chat",
@@ -140,23 +136,12 @@ export const chatScenario: Scenario = {
     const violation = (invariant: string, operation: string, detail: string): never =>
       simulation.violation({ invariant, operation, detail });
 
-    const isExcused = ({ passedOver, writers }: Answer, id: string): boolean => {
-      if (KNOWN_FAULTS.has("first-message-keeps-its-button") && passedOver.has(id)) return true;
-      return (
-        KNOWN_FAULTS.has("message-of-ended-core-stays") &&
-        writers.size > 1 &&
-        !chat.server.get(id)!.isKnown
-      );
-    };
     const requireText = (answer: Answer): void => {
       if (answer.isDamaged) return;
       const wanted = wordsOf(answer);
-      const parts = chat.answerTo(answer.id).parts.filter(({ name }) => !isExcused(answer, name));
-      const text = parts.map(textOf).join("\n");
+      const text = chat.answerTo(answer.id).parts.map(textOf).join("\n");
       const shown = text.match(/message-\d+\.\d+/gu) ?? [];
-      // An interrupted attempt can have left its first parts. What the last one wrote is whole.
-      const last = answer.writers.size > 1 ? shown.slice(-wanted.length) : shown;
-      if (last.join(" ") === wanted.join(" ")) return;
+      if (shown.join(" ") === wanted.join(" ")) return;
       violation(
         "answer-is-whole",
         String(parameters.output),
@@ -164,7 +149,7 @@ export const chatScenario: Scenario = {
       );
     };
     const requireTidy = (answer: Answer, end: string): void => {
-      const left = chat.leftoversFor(answer.id).filter((id) => !isExcused(answer, id));
+      const left = chat.leftoversFor(answer.id);
       if (left.length === 0) return;
       violation(
         "ended-output-is-tidy",
@@ -173,51 +158,67 @@ export const chatScenario: Scenario = {
       );
     };
 
-    const write = async (
+    /** Writes the answer once, and tells how that ended. A repetition brings its messages to the known end. */
+    const writeOnce = async (
       generation: Generation,
       { adapter }: ConnectedChat,
+      answer: Answer,
+      isRepetition: boolean,
+    ): Promise<"finished" | "cancelled" | "failed"> => {
+      const cancelled = Promise.withResolvers<"cancelled">();
+      answer.cancel = () => cancelled.resolve("cancelled");
+      if (answer.isCancelled && !isRepetition) answer.cancel();
+      const started = await adapter.startOutput(session, {
+        replyTo: refOf(answer.id),
+        requestId: `discord:${session.channelId}:${refOf(answer.id).messageId}`,
+        messages: answer.messages,
+        withoutPreview: isRepetition,
+      });
+      if (started.isErr()) throw started.error;
+      const output = started.value;
+      const cancel = async (): Promise<"cancelled"> => {
+        const aborted = await output.abort("cancel");
+        if (isSteady && aborted.isErr()) violation("steady-write", "cancel", aborted.error.message);
+        return "cancelled";
+      };
+      for (const [index, part] of partsOf(answer).entries()) {
+        const key = `part:${generation.id}/${answer.id}/${index + 1}`;
+        const wait = isRepetition ? undefined : Bun.sleep(Number(simulation.choose(key, PAUSES)));
+        if ((await Promise.race([wait, cancelled.promise])) === "cancelled") return await cancel();
+        const pushed = await output.push(part);
+        if (pushed.isErr()) violation("push-does-not-fail", part.type, pushed.error.message);
+      }
+      if (answer.isCancelled) return await cancel();
+      const finished = await output.finish();
+      if (finished.isOk()) return "finished";
+      if (isSteady) violation("steady-write", "finish", finished.error.message);
+      await output.abort("failed");
+      return "failed";
+    };
+    const write = async (
+      generation: Generation,
+      connected: ConnectedChat,
       answer: Answer,
     ): Promise<void> => {
       answer.state = "running";
       answer.writers.add(generation);
-      const cancelled = Promise.withResolvers<"cancelled">();
-      answer.cancel = () => cancelled.resolve("cancelled");
-      if (answer.isCancelled) answer.cancel();
-      const resumeAt = answer.posted.at(-1);
-      for (const { messageId } of answer.posted) answer.passedOver.add(chat.named(messageId));
-      if (resumeAt) answer.passedOver.delete(chat.named(resumeAt.messageId));
-      const started = await adapter.startOutput(session, {
-        replyTo: refOf(answer.id),
-        requestId: `discord:${session.channelId}:${refOf(answer.id).messageId}`,
-        ...(resumeAt ? { resumeAt } : {}),
-        onMessageCreated: (ref) => void answer.posted.push(ref),
-      });
-      if (started.isErr()) throw started.error;
-      const output = started.value;
-      for (const [index, part] of partsOf(answer).entries()) {
-        const key = `part:${generation.id}/${answer.id}/${index + 1}`;
-        const wait = Bun.sleep(Number(simulation.choose(key, PAUSES)));
-        if ((await Promise.race([wait, cancelled.promise])) === "cancelled") {
-          const aborted = await output.abort("cancel");
-          answer.state = "cancelled";
-          if (isSteady && aborted.isErr())
-            violation("steady-write", "cancel", aborted.error.message);
-          if (isSteady) requireTidy(answer, "cancel");
-          return;
-        }
-        const pushed = await output.push(part);
-        if (pushed.isErr()) violation("push-does-not-fail", part.type, pushed.error.message);
-      }
-      const finished = await output.finish();
-      if (finished.isErr()) {
-        if (isSteady) violation("steady-write", "finish", finished.error.message);
-        await output.abort("failed");
-        answer.state = "failed";
-        return;
-      }
-      answer.state = "finished";
-      requireText(answer);
-      if (isSteady) requireTidy(answer, "finish");
+      const isTakenOver = answer.messages.list().length > 0;
+      const lateWritesUntil = isTakenOver ? simulation.now + LATE_WRITES_MS : 0;
+      let attempt = 0;
+      let end: "finished" | "cancelled" | "failed";
+      let recheckMs: number | null;
+      do {
+        answer.messages = new modules.answers.AnswerMessages(answer.messages.list());
+        end = await writeOnce(generation, connected, answer, attempt > 0);
+        if (lateWritesUntil > simulation.now)
+          answer.messages.recheckIn(lateWritesUntil - simulation.now);
+        recheckMs = answer.messages.recheckDelayMs();
+        attempt += 1;
+        if (recheckMs !== null) await Bun.sleep(Math.max(recheckMs, RECHECK_MS));
+      } while (recheckMs !== null && attempt < ATTEMPTS);
+      answer.state = end;
+      if (end === "finished") requireText(answer);
+      if (recheckMs === null) requireTidy(answer, end);
     };
 
     const hear = (generation: Generation, connected: ConnectedChat, event: AdapterEvent): void => {
@@ -299,8 +300,7 @@ export const chatScenario: Scenario = {
             id,
             words: Number(simulation.choose(`words:${id}`, WORDS)),
             state: "asked",
-            posted: [],
-            passedOver: new Set(),
+            messages: new modules.answers.AnswerMessages(),
             cancel: undefined,
             isCancelled: false,
             isDamaged: false,

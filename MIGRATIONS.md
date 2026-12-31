@@ -419,6 +419,16 @@ before.
 Older builds ignore the table but reject the new event fields. To roll back, first let the running requests end.
 An older build moves the events that it had not read to the dead letters.
 
+### Stored messages and end of an answer
+
+`answer_runs` also stores whether the surface shows the end of an answer (`settled_run`) and whether a user has
+cancelled it. The new tables `answer_moves` and `answer_messages` store where a steer moved the answer and which
+messages it has. After a start, the relay finishes the answers that have no such end. The rows go away when the
+answer has settled.
+
+Requests from before the upgrade have no rows, so the relay does not go on with their answers. Older builds ignore
+the tables.
+
 ### Schedules
 
 Agents on native and Discord can load `schedule`, which runs them again in the same conversation. Core creates

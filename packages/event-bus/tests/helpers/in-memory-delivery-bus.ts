@@ -30,6 +30,7 @@ type InMemoryDeliverySubscription = {
   readonly handler: RawDeliveryHandler;
   readonly stopping: AbortController;
   readonly done: PromiseWithResolvers<ResultType<void, EventDeliveryDoneError>>;
+  readonly deliveries: Set<Promise<unknown>>;
 };
 
 function createDeliveryContext(
@@ -81,6 +82,17 @@ export function createInMemoryDeliveryBus(
   const deliverySubs = new Set<InMemoryDeliverySubscription>();
 
   const deliver = async (
+    subscription: InMemoryDeliverySubscription,
+    message: Message<unknown>,
+  ): Promise<RawDeliveryAction> => {
+    const delivery = deliverUntilHandled(subscription, message);
+    subscription.deliveries.add(delivery);
+    const action = await delivery;
+    subscription.deliveries.delete(delivery);
+    return action;
+  };
+
+  const deliverUntilHandled = async (
     subscription: InMemoryDeliverySubscription,
     message: Message<unknown>,
   ): Promise<RawDeliveryAction> => {
@@ -204,7 +216,14 @@ export function createInMemoryDeliveryBus(
         );
       }
       const done = Promise.withResolvers<ResultType<void, EventDeliveryDoneError>>();
-      const subscription = { topic, opts, handler, done, stopping: new AbortController() };
+      const subscription = {
+        topic,
+        opts,
+        handler,
+        done,
+        stopping: new AbortController(),
+        deliveries: new Set<Promise<unknown>>(),
+      };
       deliverySubs.add(subscription);
 
       if (opts.mode === "tail") {
@@ -228,6 +247,8 @@ export function createInMemoryDeliveryBus(
         stop: async () => {
           deliverySubs.delete(subscription);
           subscription.stopping.abort();
+          // As with Redis, a subscription ends after the handler that runs.
+          await Promise.allSettled(subscription.deliveries);
           done.resolve(Result.ok(undefined));
           return Result.ok(undefined);
         },

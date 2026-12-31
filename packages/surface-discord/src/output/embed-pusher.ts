@@ -137,9 +137,13 @@ function addStreamingIndicator(chunk: string): string {
 
 type EmbedPusherParams = {
   createFirst: (emb: EmbedBuilder) => Promise<ResultType<Message, Error>>;
-  createReply: (parent: Message, emb: EmbedBuilder) => Promise<ResultType<Message, Error>>;
+  createReply: (
+    parent: Message,
+    emb: EmbedBuilder,
+    index: number,
+  ) => Promise<ResultType<Message, Error>>;
   /** True when the next create can return the message of an earlier attempt, with its content. */
-  repeatsCreate?: () => boolean;
+  repeatsCreate?: (index: number) => boolean;
   getContent: (isStreaming: boolean) => string;
   getProgressTitle?: () => string | null;
   getReasoningValue?: () => string | null;
@@ -161,10 +165,12 @@ type EmbedPusherResult = ResultType<{ lastMsg: Message }, EmbedPusherError>;
 
 export type EmbedPusher = {
   run(): Promise<EmbedPusherResult>;
-  /** Tries once more to show the finished content after `run` has failed. */
-  settle(): Promise<void>;
-  /** Removes the streaming indicator from what is shown, and adds nothing. */
-  freeze(): Promise<void>;
+  /** Tries once more to show the finished content after `run` has failed, and tells whether it is shown. */
+  settle(): Promise<boolean>;
+  /** Removes the streaming indicator from what is shown, adds nothing, and tells whether it is gone. */
+  freeze(): Promise<boolean>;
+  /** How many messages the content takes. The ones after them show content that was withdrawn. */
+  shownMessages(): number;
 };
 
 export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
@@ -174,6 +180,7 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
   });
 
   const chunkMessages: Message[] = [];
+  let shownMessages = 0;
 
   const sentDescriptions: string[] = [];
   const sentColors: number[] = [];
@@ -206,13 +213,18 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
     const actionsLines = params.getActionsLines();
     const statsLine = params.getStatsLine?.() ?? null;
 
-    // Allow progress / stats to render before any text is produced.
+    // Allow progress / stats to render before any text is produced, and after all of it was withdrawn.
     if (
       displayChunks.length === 0 &&
-      (!!progressTitle || !!reasoningValue || actionsLines.length > 0 || !!statsLine)
+      (chunkMessages.length > 0 ||
+        !!progressTitle ||
+        !!reasoningValue ||
+        actionsLines.length > 0 ||
+        !!statsLine)
     ) {
       displayChunks = [""];
     }
+    shownMessages = displayChunks.length;
 
     if (displayChunks.length === 0) return Result.ok(false);
 
@@ -262,11 +274,11 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
         didUpdate = true;
       };
       const createChunkMessage = async (): Promise<ResultType<void, DiscordEmbedSyncFailed>> => {
-        const repeated = params.repeatsCreate?.() ?? false;
+        const repeated = params.repeatsCreate?.(i) ?? false;
         const created =
           i === 0
             ? await params.createFirst(emb)
-            : await params.createReply(chunkMessages[i - 1]!, emb);
+            : await params.createReply(chunkMessages[i - 1]!, emb, i);
         return created
           .map((msg) => {
             chunkMessages[i] = msg;
@@ -384,16 +396,20 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
       });
     },
     settle: async () => {
-      if (chunkMessages.length > 0) await syncToDiscord(params.getContent(false));
+      if (chunkMessages.length === 0) return true;
+      const synced = await syncToDiscord(params.getContent(false));
+      return synced.match({ ok: () => true, err: () => false });
     },
     freeze: async () => {
       const index = sentColors.indexOf(EMBED_COLOR_INCOMPLETE);
       const message = chunkMessages[index];
-      if (!message) return;
+      if (!message) return true;
       const description = sentDescriptions[index]!.slice(0, -STREAMING_INDICATOR.length);
-      await params.editMessage(message, {
+      const edited = await params.editMessage(message, {
         embeds: [buildEmbed({ description, color: EMBED_COLOR_COMPLETE, isStreaming: false })],
       });
+      return edited.kind !== "failed";
     },
+    shownMessages: () => shownMessages,
   };
 }

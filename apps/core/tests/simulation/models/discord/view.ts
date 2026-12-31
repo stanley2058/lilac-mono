@@ -15,6 +15,9 @@ const ACTION = "lilac_action:v1:";
 /** Production sets this flag on what is not the answer itself. */
 const SUPPRESS_NOTIFICATIONS = 1 << 12;
 
+/** What a message says that ends the context of a conversation. */
+export const DIVIDER = "[LILAC_SESSION_DIVIDER]";
+
 type Button = {
   readonly custom_id?: string;
   readonly label?: string;
@@ -76,23 +79,38 @@ export type Answer = {
   readonly cancelButton: string | undefined;
 };
 
+/** The request that a message of the bot is for, by its name, where that is known. */
+type RequestOf = (name: string) => string | undefined;
+
 /**
  * The messages of the bot that belong to a message of a user. The first part answers it. A later part answers the
  * part before it, or nothing: then it belongs to the message of the bot before it, because Core writes one answer
- * at a time in a channel.
+ * at a time in a channel, unless both are known to be for different requests. A divider also answers nothing, but
+ * belongs to no answer.
  */
-export function outputFor(server: DiscordServer, name: string): readonly Message[] {
+export function outputFor(
+  server: DiscordServer,
+  name: string,
+  requestOf: RequestOf = () => undefined,
+): readonly Message[] {
   const target = server.get(name);
   if (!target) return [];
   const belonging = new Set<Message>();
   let previous: Message | undefined;
   for (const message of server.messages) {
     if (!message.own || message.channel !== target.channel) continue;
-    const answered = message.meantFor === undefined ? previous : server.get(message.meantFor);
-    if (answered === target || (answered && belonging.has(answered))) belonging.add(message);
+    const before = previous && isForAnother(previous, message, requestOf) ? undefined : previous;
+    const answered = message.meantFor === undefined ? before : server.get(message.meantFor);
+    const isPart = answered === target || (answered !== undefined && belonging.has(answered));
+    if (isPart && !message.payload.content.includes(DIVIDER)) belonging.add(message);
     previous = message;
   }
   return [...belonging].filter(({ deleted }) => !deleted);
+}
+
+function isForAnother(before: Message, message: Message, requestOf: RequestOf): boolean {
+  const [one, other] = [requestOf(before.name), requestOf(message.name)];
+  return one !== undefined && other !== undefined && one !== other;
 }
 
 /**
@@ -124,19 +142,27 @@ function isLeftBehind(message: Message): boolean {
 }
 
 /** What no user should see once nothing runs: messages that promise more, or that still offer to cancel. */
-export function leftoversIn(server: DiscordServer, channel: string): readonly Message[] {
+export function leftoversIn(
+  server: DiscordServer,
+  channel: string,
+  requestOf?: RequestOf,
+): readonly Message[] {
   const messages = server.in(channel);
   const beside = messages
     .filter(({ own }) => !own)
-    .flatMap(({ name }) => leftoversFor(server, name));
+    .flatMap(({ name }) => leftoversFor(server, name, requestOf));
   return messages.filter(
     (message) => message.own && (isLeftBehind(message) || beside.includes(message)),
   );
 }
 
 /** Those among the output for one message, and a preview that stands beside the final answer. */
-export function leftoversFor(server: DiscordServer, name: string): readonly Message[] {
-  const shown = outputFor(server, name);
+export function leftoversFor(
+  server: DiscordServer,
+  name: string,
+  requestOf?: RequestOf,
+): readonly Message[] {
+  const shown = outputFor(server, name, requestOf);
   const isAnswered = shown.some((message) => !isPreview(message));
   return shown.filter((message) => isLeftBehind(message) || (isAnswered && isPreview(message)));
 }

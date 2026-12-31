@@ -187,6 +187,7 @@ function guardOutputStream(
   stream: SurfaceOutputStream,
 ): SurfaceOutputStream {
   const guarded: SurfaceOutputStream = {
+    postsWholeText: stream.postsWholeText,
     push: async (part) => {
       const pushed = await stream.push(part);
       requireOperationResult(

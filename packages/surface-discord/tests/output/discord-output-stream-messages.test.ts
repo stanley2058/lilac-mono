@@ -1,0 +1,227 @@
+import { describe, expect, it } from "bun:test";
+import type { SurfaceOutputPart } from "@stanley2058/lilac-surface-contracts/adapter";
+import { AnswerMessages } from "@stanley2058/lilac-surface-contracts/answer-messages";
+import { instantClock } from "../../../utils/tests/instant-clock";
+import type { DiscordOutputStream } from "../../src/output/discord-output-stream";
+import {
+  contentFromOptions,
+  createFakeDiscordClient,
+  createTestOutput,
+  embedDescriptionsFromOptions,
+  makeAttachment,
+  uploadedFileNames,
+} from "./discord-output-stream-fixture";
+
+type Failures = Parameters<typeof createFakeDiscordClient>[0];
+
+/** Outputs of one answer. Each is what a start of Core, or a message that steers the run, begins. */
+function answer(outputMode: "inline" | "preview", failures: NonNullable<Failures> = {}) {
+  const discord = createFakeDiscordClient(failures);
+  let messages = new AnswerMessages();
+  const output = (lane = 0) =>
+    createTestOutput(discord.client, {
+      outputMode,
+      outputPreviewModeFinalStyle: "plain",
+      retryClock: instantClock(),
+      opts: { messages, lane, requestId: "discord:chan:request" },
+    });
+  const shown = () =>
+    discord.createdMessageIds
+      .filter((id) => !discord.deletedMessageIds.includes(id))
+      .map((id) => {
+        const { options } = discord.operations.findLast(
+          (operation) =>
+            operation.messageId === id &&
+            (contentFromOptions(operation.options) !== undefined ||
+              embedDescriptionsFromOptions(operation.options).length > 0),
+        )!;
+        return contentFromOptions(options) ?? embedDescriptionsFromOptions(options).join("");
+      });
+  return {
+    ...discord,
+    failures,
+    output,
+    shown,
+    recheckDelayMs: () => messages.recheckDelayMs(),
+    /** Leaves what a later start of Core finds in the store. */
+    restart: () => {
+      messages = new AnswerMessages(messages.list());
+    },
+  };
+}
+
+const text = (value: string): SurfaceOutputPart => ({ type: "text.set", text: value });
+
+async function show(out: DiscordOutputStream, ...parts: readonly SurfaceOutputPart[]) {
+  for (const part of parts) (await out.push(part)).unwrap();
+}
+
+describe.concurrent("the messages of a Discord answer", () => {
+  it("replaces every preview of an ended start with the answer", async () => {
+    const { output, restart, shown, recheckDelayMs } = answer("preview");
+    const first = output(0);
+    await show(first, text("Half"));
+    (await first.abort("reanchor")).unwrap();
+    await show(output(1), text("Half an"));
+    expect(shown()).toHaveLength(2);
+
+    restart();
+    const last = output(1);
+    await show(last, text("Half an answer."));
+    (await last.finish()).unwrap();
+
+    expect(shown()).toEqual(["Half an answer."]);
+    expect(recheckDelayMs()).toBeNull();
+  });
+
+  it("goes on with inline text above and below a steer, and removes what is too much", async () => {
+    const { output, restart, shown, recheckDelayMs } = answer("inline");
+    const above = output(0);
+    await show(above, text("Above."));
+    (await above.abort("reanchor")).unwrap();
+    await show(output(1), text(`${"word ".repeat(1_500)}end`));
+
+    restart();
+    const aboveAgain = output(0);
+    await show(aboveAgain, text("Above."));
+    (await aboveAgain.abort("reanchor")).unwrap();
+    const last = output(1);
+    await show(last, text("Below."));
+    (await last.finish()).unwrap();
+
+    expect(shown()).toEqual(["Above.", "Below."]);
+    expect(recheckDelayMs()).toBeNull();
+  });
+
+  it("removes the messages that a shorter inline text no longer needs", async () => {
+    const { output, shown, createdMessageIds } = answer("inline");
+    const out = output();
+    await show(out, text("word ".repeat(1_500)));
+    expect(createdMessageIds.length).toBeGreaterThan(1);
+
+    await show(out, text("Done."));
+    (await out.finish()).unwrap();
+
+    expect(shown()).toEqual(["Done."]);
+  });
+
+  it("posts only the parts of a long answer that Discord does not have yet", async () => {
+    const { output, restart, shown, createdMessageIds, failures } = answer("preview");
+    const long = `${"first ".repeat(300)}\n\n${"second ".repeat(280)}`;
+    failures.failReplyAt = 1;
+    failures.replyFailure = Object.assign(new Error("refused"), { status: 403, code: 50_013 });
+    const broken = output();
+    await show(broken, text(long));
+    expect((await broken.finish()).isErr()).toBe(true);
+    const [, firstPart] = createdMessageIds;
+
+    restart();
+    const last = output();
+    await show(last, text(long));
+    const { created } = (await last.finish()).unwrap();
+
+    expect(created[0]!.messageId).toBe(firstPart!);
+    expect(shown()).toHaveLength(2);
+    expect(shown().join("\n\n").replaceAll(/\s+/gu, " ").trim()).toBe(
+      long.replaceAll(/\s+/gu, " ").trim(),
+    );
+  });
+
+  it("finds a message whose creation no start has heard of, and removes it", async () => {
+    const { output, restart, shown, sendAttempts, createdMessageIds } = answer("preview", {
+      loseSendAnswerAt: 1,
+    });
+    await show(output(), text("Half"));
+    expect(createdMessageIds).toHaveLength(1);
+
+    restart();
+    const last = output();
+    await show(last, text("Done."));
+    (await last.finish()).unwrap();
+
+    const noncesOf = (attempts: readonly unknown[]) =>
+      attempts.map((options) => (options as { nonce?: string }).nonce);
+    expect(new Set(noncesOf(sendAttempts)).size).toBeLessThan(sendAttempts.length);
+    expect(shown()).toEqual(["Done."]);
+  });
+
+  it("comes back for a preview that Discord did not delete", async () => {
+    const { output, restart, shown, messageFetchFailures, recheckDelayMs } = (() => {
+      const messageFetchFailures: Error[] = [];
+      return { messageFetchFailures, ...answer("preview", { messageFetchFailures }) };
+    })();
+    const out = output();
+    await show(out, text("Done."));
+    for (let attempt = 0; attempt < 20; attempt += 1)
+      messageFetchFailures.push(Object.assign(new Error("Unavailable"), { status: 503 }));
+    (await out.finish()).unwrap();
+    expect(shown()).toHaveLength(2);
+    expect(recheckDelayMs()).not.toBeNull();
+
+    messageFetchFailures.length = 0;
+    restart();
+    const again = output();
+    await show(again, text("Done."));
+    (await again.finish()).unwrap();
+
+    expect(shown()).toEqual(["Done."]);
+    expect(recheckDelayMs()).toBeNull();
+  });
+
+  it("comes back for an edit that Discord can still apply later", async () => {
+    const { output, failures, recheckDelayMs } = answer("inline");
+    const out = output();
+    await show(out, text("Half"));
+    failures.editFailure = { code: "ECONNRESET" };
+    await show(out, text("Half an"));
+    (await out.abort("reanchor")).unwrap();
+
+    failures.editFailure = undefined;
+    const below = output(1);
+    await show(below, text("answer."));
+    (await below.finish()).unwrap();
+
+    expect(recheckDelayMs()).toBeGreaterThan(60_000);
+  });
+
+  it("replaces a preview whose text the run has taken back when a user cancels", async () => {
+    const { output, shown } = answer("preview");
+    const out = output();
+    await show(out, text("Taken back."), text(""));
+
+    (await out.abort("cancel")).unwrap();
+
+    expect(shown()).toEqual(["Cancelled."]);
+  });
+
+  it("leaves one preview, with all of the text, when a steered run is cancelled or fails", async () => {
+    for (const reason of ["cancel", "failed"]) {
+      const { output, shown } = answer("preview");
+      const above = output(0);
+      await show(above, text("Half"));
+      (await above.abort("reanchor")).unwrap();
+      const below = output(1);
+      await show(below, text("Half an answer"));
+
+      (await below.abort(reason)).unwrap();
+
+      expect(shown()).toHaveLength(1);
+      expect(shown()[0]).toStartWith("Half an answer");
+    }
+  });
+
+  it("posts a file alone when the run has nothing to say", async () => {
+    const { output, operations } = answer("preview");
+    const out = output();
+    await show(out, { type: "attachment.add", attachment: makeAttachment(1) }, text(""));
+
+    (await out.finish()).unwrap();
+
+    expect(operations.flatMap(({ options }) => uploadedFileNames(options))).toEqual([
+      "image-1.png",
+    ]);
+    expect(operations.map(({ options }) => contentFromOptions(options)).join()).not.toContain(
+      "empty_string",
+    );
+  });
+});

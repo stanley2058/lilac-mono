@@ -1,11 +1,11 @@
 import { BOT } from "../../models/chat";
+import { DIVIDER } from "../../models/discord/view";
 import { namesIn } from "../../models/language-model";
 import { mentionsBesideAReply } from "./blocks";
 import type { Check, CoreState, Message, Request } from "./state";
 import type { Fate, Talk, Version } from "./talk";
 
 const HEADER = /<LILAC_META:v1>(\{.*?\})<\/LILAC_META:v1>/gu;
-const DIVIDER = "[LILAC_SESSION_DIVIDER]";
 /** What a message says from its name on. In front of it stand mentions and directives, which a prompt can leave out. */
 const SAYING = /channel-\d+\/message-\d+(?:(?! <LILAC)[^\n])*/u;
 /** Core has heard of a change after this long when nothing disturbs it. */

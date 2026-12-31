@@ -1,10 +1,6 @@
 import type { Domain } from "../../engine/decisions";
 import { SimulatedProcess, type Outages } from "../../engine/process";
 import { SimulationStopped, type Generation } from "../../engine/simulation";
-import {
-  DEFAULT_HARD_SHUTDOWN_DEADLINE_MS,
-  STOP_LEAVES_MS,
-} from "../../../../src/runtime/request-pipeline";
 import type { SimulatedCore } from "../../models/core";
 import { createLogs } from "../../models/logs";
 import type { CoreProduction } from "../../production";
@@ -30,7 +26,6 @@ export type LifeState = Pick<
   | "live"
   | "stopping"
   | "stopped"
-  | "drained"
   | "cutOff"
   | "hung"
   | "unhealthy"
@@ -189,17 +184,13 @@ export class CoreLife {
   async #stop(life: Life, fatalError?: Error, hardDeadlineAtMs?: number): Promise<void> {
     const { state } = this;
     const { generation, core } = life;
-    const startedAt = state.simulation.now;
-    state.stopping.set(generation, { at: startedAt, isOrderly: !fatalError });
+    state.stopping.set(generation, { at: state.simulation.now, isOrderly: !fatalError });
     generation.isGivingUp = fatalError !== undefined;
     this.input.onMoment("stopping");
     await core?.stop(fatalError, hardDeadlineAtMs);
     life.isStopped = true;
     if (fatalError) return;
     state.stopped.add(generation);
-    // A stop that runs out of time can cut off the last write of an answer, as a crash can.
-    const drainMs = DEFAULT_HARD_SHUTDOWN_DEADLINE_MS - STOP_LEAVES_MS.drain;
-    if (state.simulation.now - startedAt < drainMs) state.drained.add(generation);
   }
 
   #exit(life: Life, reason: string): void {

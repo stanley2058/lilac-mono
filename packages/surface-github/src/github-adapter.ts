@@ -520,7 +520,7 @@ export class GithubAdapter implements SurfaceAdapter {
             ),
           resolveWebBaseUrl: () => this.resolveWebBaseUrl(),
         },
-        opts?.replyTo ? { replyTo: opts.replyTo } : undefined,
+        { replyTo: opts?.replyTo, messages: opts?.messages },
       ),
     );
   }

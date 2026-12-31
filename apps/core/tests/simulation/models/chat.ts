@@ -227,25 +227,16 @@ export class SimulatedChat {
 
   /** The files that the bot has sent, by their names. */
   filesIn(channel: string): readonly string[] {
-    return this.#filesOf(this.server.in(channel));
-  }
-
-  /** The same without those in previews of a Core that has ended. The next one writes the answer again below them. */
-  lastFilesIn(channel: string): readonly string[] {
-    const isAbandoned = (message: Message): boolean =>
-      isPreview(message) && this.rest.writers.get(message.name)?.alive === false;
-    return this.#filesOf(this.server.in(channel).filter((message) => !isAbandoned(message)));
-  }
-
-  #filesOf(messages: readonly Message[]): readonly string[] {
-    return messages
+    return this.server
+      .in(channel)
       .filter(({ own }) => own)
       .flatMap(({ payload }) => payload.attachments.map(({ filename }) => filename));
   }
 
   /** Messages that still promise more, or that still offer to cancel. */
   leftoversIn(channel: string): readonly string[] {
-    return leftoversIn(this.server, channel).map(({ name }) => name);
+    const requestOf = (name: string): string | undefined => this.#requests.get(name);
+    return leftoversIn(this.server, channel, requestOf).map(({ name }) => name);
   }
 
   /** Those among all that the bot shows for one message. */
@@ -328,6 +319,7 @@ function recordOutputs(adapter: DiscordAdapter, chat: SimulatedChat): void {
           return done;
         };
       return {
+        postsWholeText: stream.postsWholeText,
         push: watched(stream.push.bind(stream)),
         finish: watched(stream.finish.bind(stream)),
         abort: watched(stream.abort.bind(stream)),

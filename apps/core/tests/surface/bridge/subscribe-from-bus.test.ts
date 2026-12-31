@@ -1,7 +1,8 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { Panic, Result } from "better-result";
 import { Logger } from "@stanley2058/simple-module-logger";
 
+import { createTestAnswers } from "../../../../../packages/request-delivery/tests/helpers/answer-store";
 import { TemporaryTranscriptStore } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import {
   adaptSurfaceOperationToRelay,
@@ -65,6 +66,8 @@ import {
 } from "../../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 
 class FakeOutputStream {
+  /** Set for an output like a Discord preview, whose end posts all of the text. */
+  public postsWholeText = false;
   public readonly parts: SurfaceOutputPart[] = [];
   public readonly hydratedParts: SurfaceOutputPart[] = [];
   public finished = false;
@@ -75,6 +78,8 @@ class FakeOutputStream {
   /** Holds `finish` back, as a stream does while it waits for another attempt. */
   public waitToFinish: (() => Promise<void>) | null = null;
   public onAbort: (() => void) | null = null;
+  public waitToAbort: (() => Promise<void>) | null = null;
+  public onEnd: (() => void) | null = null;
   public finishResult: SurfaceOutputResult | null = null;
   private created = false;
 
@@ -139,6 +144,7 @@ class FakeOutputStream {
       );
     }
     this.finished = true;
+    this.onEnd?.();
     if (this.finishResult) return Result.ok(this.finishResult);
     const last: MsgRef = { platform: "discord", channelId: "chan", messageId: "m_out" };
     return Result.ok({ created: [last], last });
@@ -157,8 +163,10 @@ class FakeOutputStream {
         }),
       );
     }
+    if (this.waitToAbort) await this.waitToAbort();
     this.aborted = reason;
     this.onAbort?.();
+    if (reason !== "reanchor") this.onEnd?.();
     return Result.ok(undefined);
   }
 }
@@ -174,8 +182,15 @@ class FakeAdapter extends SurfaceAdapterTestBase {
   public sentTexts: Array<string | undefined> = [];
   public terminalPartTypes = new Set<SurfaceOutputPart["type"]>();
   public failNextStart = false;
+  public postsWholeText = false;
   public nextStreamPushFailure: Error | null = null;
   private nextOutputMessageId = 1;
+  private readonly ended = Promise.withResolvers<void>();
+
+  /** Resolves when an output has posted the answer or given it up. */
+  untilFinished(): Promise<void> {
+    return this.ended.promise;
+  }
 
   async connect(): Promise<void> {
     throw new Error("not implemented");
@@ -216,6 +231,8 @@ class FakeAdapter extends SurfaceAdapterTestBase {
       sessionRef.platform,
       this.terminalPartTypes,
     );
+    s.postsWholeText = this.postsWholeText;
+    s.onEnd = () => this.ended.resolve();
     this.stream = s;
     this.streams.push(s);
     s.nextPushFailure = this.nextStreamPushFailure;
@@ -1044,6 +1061,221 @@ describe("bridgeBusToAdapter", () => {
     });
   });
 
+  describe("an answer whose messages and end are stored", () => {
+    const { EvtAgentOutputDeltaText, EvtAgentOutputResponseBinary, EvtAgentOutputResponseText } =
+      lilacEventTypes;
+    const sessionId = "chan";
+    afterEach(() => jest.useRealTimers());
+
+    async function startStoredAnswer(
+      requestId: string,
+      { postsWholeText = false }: { postsWholeText?: boolean } = {},
+    ) {
+      const { answers, beginRun, setDelivery } = createTestAnswers();
+      const begin = () => beginRun({ requestId, sessionId, delivery: "one" });
+      const { run, firstRun } = begin();
+      setDelivery(requestId, "accepted");
+      const adapter = new FakeAdapter();
+      adapter.postsWholeText = postsWholeText;
+      const relay = await startRelay(requestId, { answers, adapter });
+      await relay.publishReply({ run, firstRun });
+      return {
+        ...relay,
+        begin,
+        run,
+        settledRun: () => answers.get(requestId).unwrap()?.settledRun,
+        endRequest: () => setDelivery(requestId, "terminal", "completed"),
+        /** Starts the bridge of a Core that comes after the request has ended. */
+        restartEnded: async (outcome = "completed") => {
+          setDelivery(requestId, "terminal", outcome);
+          const restarted = new FakeAdapter();
+          restarted.postsWholeText = postsWholeText;
+          return { restarted, restartedBridge: await relay.startBridge(restarted) };
+        },
+        /** Text of the run, with full headers, as the runner publishes it while no relay reads. */
+        publishUnread: (finalText: string) =>
+          relay.bus.publish(
+            EvtAgentOutputResponseText,
+            { run, finalText },
+            { headers: discordHeaders(requestId) },
+          ),
+      };
+    }
+
+    it("posts all of a steered answer under the steer when the output shows a preview", async () => {
+      const { adapter, bridge, run, publishOutput, publishReanchor } = await startStoredAnswer(
+        "discord:chan:steered_preview",
+        { postsWholeText: true },
+      );
+      await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Before" });
+      await publishOutput(EvtAgentOutputResponseBinary, {
+        blob: await uploadTestBlob(new TextEncoder().encode("file")),
+        mimeType: "text/plain",
+        filename: "file.txt",
+      });
+      await publishReanchor();
+      await publishOutput(EvtAgentOutputDeltaText, { run, delta: " and after" });
+      await publishOutput(EvtAgentOutputResponseText, { run, finalText: "Before and after" });
+
+      expect(adapter.streams).toHaveLength(2);
+      expect(adapter.streams[0]!.aborted).toBe("reanchor");
+      expect(adapter.deletedMsgs).toEqual([]);
+      expect(adapter.streams[1]!.parts[0]).toMatchObject({ type: "text.set", text: "Before" });
+      expect(adapter.streams[1]!.parts.map(({ type }) => type)).toContain("attachment.add");
+      expect(finishedAnswers(adapter)).toEqual(["Before and after"]);
+      await bridge.stop();
+    });
+
+    it("posts the end that a crash has left, once", async () => {
+      const answer = await startStoredAnswer("discord:chan:unsettled");
+      await answer.bridge.stop();
+      await answer.publishUnread("Done.");
+      expect(answer.settledRun()).toBe(0);
+
+      const { restarted, restartedBridge } = await answer.restartEnded();
+      await restarted.untilFinished();
+      await restartedBridge.stop();
+
+      expect(finishedAnswers(restarted)).toEqual(["Done."]);
+      expect(restarted.starts[0]!.opts?.withoutPreview).toBe(true);
+      expect(answer.settledRun()).toBe(1);
+
+      const { restarted: later, restartedBridge: laterBridge } = await answer.restartEnded();
+      await answer.redeliverRequestEvent(0);
+      expect(later.starts).toEqual([]);
+      await laterBridge.stop();
+    });
+
+    it("posts the end that a crash has left when a late cancel holds the request open", async () => {
+      const answer = await startStoredAnswer("discord:chan:held_open");
+      await answer.bridge.stop();
+      await answer.publishUnread("Done.");
+      jest.useFakeTimers();
+      const restarted = new FakeAdapter();
+      const restartedBridge = await answer.startBridge(restarted);
+      expect(restarted.starts).toEqual([]);
+
+      answer.endRequest();
+      jest.advanceTimersByTime(60_000);
+      jest.useRealTimers();
+      await restarted.untilFinished();
+
+      expect(finishedAnswers(restarted)).toEqual(["Done."]);
+      await restartedBridge.stop();
+    });
+
+    it("repeats the moves of an earlier start where they were", async () => {
+      const answer = await startStoredAnswer("discord:chan:moved");
+      const { run, publishOutput, publishReanchor } = answer;
+      await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Above." });
+      await publishReanchor();
+      await answer.bridge.stop();
+      await answer.publishUnread("Above.Below.");
+
+      const { restarted, restartedBridge } = await answer.restartEnded();
+      await restarted.untilFinished();
+
+      expect(restarted.starts.map(({ opts }) => opts?.lane)).toEqual([0, 1]);
+      expect(restarted.streams[0]!.aborted).toBe("reanchor");
+      expect(finishedAnswers(restarted)).toEqual(["Below."]);
+      await restartedBridge.stop();
+    });
+
+    it("ends an answer that a user has cancelled as a cancel", async () => {
+      const answer = await startStoredAnswer("discord:chan:cancelled_unseen");
+      await answer.bridge.stop();
+      await answer.publishUnread("Done.");
+
+      const { restarted, restartedBridge } = await answer.restartEnded("cancelled");
+      await restarted.untilFinished();
+
+      expect(restarted.stream?.aborted).toBe("cancel");
+      await restartedBridge.stop();
+      expect(finishedAnswers(restarted)).toEqual([]);
+      expect(answer.settledRun()).toBe(1);
+    });
+
+    it("ends the tools of a run when the next one goes on with its answer", async () => {
+      const answer = await startStoredAnswer("discord:chan:open_tool");
+      const { adapter, bridge, publishOutput, publishReply } = answer;
+      await publishOutput(lilacEventTypes.EvtAgentOutputToolCall, {
+        run: 1,
+        toolCallId: "tool",
+        status: "start",
+        display: "bash ls",
+      });
+
+      await publishReply(answer.begin());
+      await publishOutput(EvtAgentOutputDeltaText, { run: 2, delta: "On" });
+
+      const updates = adapter.stream!.parts.flatMap((part) =>
+        part.type === "tool.status" ? [part.update] : [],
+      );
+      expect(updates.at(-1)).toMatchObject({ toolCallId: "tool", status: "end", ok: false });
+      await bridge.stop();
+    });
+
+    it("posts the files of a run that decides not to answer", async () => {
+      const answer = await startStoredAnswer("discord:chan:silent_file");
+      const { adapter, bridge, run, publishOutput } = answer;
+      await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Let me see." });
+      await publishOutput(EvtAgentOutputResponseBinary, {
+        blob: await uploadTestBlob(new TextEncoder().encode("file")),
+        mimeType: "text/plain",
+        filename: "file.txt",
+      });
+
+      await publishOutput(EvtAgentOutputResponseText, { run, finalText: "", delivery: "skip" });
+
+      expect(adapter.streams[0]!.aborted).toBe("skip");
+      expect(adapter.stream!.parts.filter(({ type }) => type === "attachment.add")).toHaveLength(1);
+      expect(finishedAnswers(adapter)).toEqual([""]);
+      await bridge.stop();
+    });
+
+    it("corrects the text above a steer when the run has changed it since", async () => {
+      const answer = await startStoredAnswer("discord:chan:corrected");
+      const { adapter, bridge, run, publishOutput, publishReanchor } = answer;
+      await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Above." });
+      await publishReanchor();
+      await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Below." });
+
+      await publishOutput(EvtAgentOutputResponseText, { run, finalText: "ABOVE.Below." });
+
+      const correction = adapter.streams[2]!;
+      expect(adapter.starts[2]!.opts?.lane).toBe(0);
+      expect(correction.parts).toEqual([{ type: "text.set", text: "ABOVE." }]);
+      expect(correction.aborted).toBe("reanchor");
+      expect(finishedAnswers(adapter)).toEqual(["Below."]);
+      await bridge.stop();
+    });
+
+    it("takes a cancel while the output of the request waits for the answer", async () => {
+      const requestId = "discord:chan:cancel_with_output";
+      const answer = await startStoredAnswer(requestId);
+      const { adapter, bridge, bus, run, publishOutput } = answer;
+      const pushed = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      adapter.stream!.waitToAbort = async () => {
+        pushed.resolve();
+        await release.promise;
+      };
+
+      const cancelled = bus.publish(
+        lilacEventTypes.CmdRequestMessage,
+        interruptRequest({ cancel: true }),
+        { headers: discordHeaders(requestId) },
+      );
+      await pushed.promise;
+      const written = publishOutput(EvtAgentOutputDeltaText, { run, delta: "more" });
+      release.resolve();
+
+      await Promise.all([cancelled, written]);
+      expect(adapter.stream!.aborted).toBe("cancel");
+      await bridge.stop();
+    });
+  });
+
   describe("runs with a number", () => {
     const { EvtAgentOutputDeltaText, EvtAgentOutputResponseText } = lilacEventTypes;
 
@@ -1066,15 +1298,12 @@ describe("bridgeBusToAdapter", () => {
     });
 
     it("does not end the answer with the text of a run that a later one repeats", async () => {
-      const { adapter, bridge, publishReply, publishOutput } = await startRelay(
-        "discord:chan:repeated",
-        {
-          answers: {
-            get: (requestId) =>
-              Result.ok({ requestId, platform: "discord", sessionId: "chan", run: 2, firstRun: 1 }),
-          },
-        },
-      );
+      const requestId = "discord:chan:repeated";
+      const { answers, beginRun } = createTestAnswers();
+      for (const delivery of ["one", "one"]) beginRun({ requestId, sessionId: "chan", delivery });
+      const { adapter, bridge, publishReply, publishOutput } = await startRelay(requestId, {
+        answers,
+      });
 
       await publishReply({ run: 1, firstRun: 1 });
       await publishOutput(EvtAgentOutputResponseText, { run: 1, finalText: "First try" });
@@ -1417,8 +1646,8 @@ describe("bridgeBusToAdapter", () => {
         error: undefined,
       },
     });
-    expect(stream2.parts.at(-1)).toEqual({ type: "text.set", text: "" });
-    expect(stream2.parts.some((p) => p.type === "text.set" && p.text === "a")).toBe(false);
+    expect(stream2.parts.some((part) => part.type === "text.set")).toBe(false);
+    expect(stream2.aborted).toBe("skip");
 
     await bridge.stop();
   });

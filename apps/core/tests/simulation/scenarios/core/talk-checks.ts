@@ -2,14 +2,7 @@ import { MODELS } from "../../models/core-settings";
 import { isInFull } from "../../models/model-summaries";
 import type { ModelCall } from "../../models/language-model";
 import { owesAnswer } from "./answers";
-import {
-  isAttachedAgain,
-  isDoubled,
-  isDroppedBySilence,
-  isDroppedByWait,
-  isInUnknownMessage,
-  KNOWN_FAULTS,
-} from "./known-faults";
+import { KNOWN_FAULTS } from "./known-faults";
 import type { Check, CoreState, Request } from "./state";
 import type { Talk } from "./talk";
 
@@ -116,17 +109,6 @@ function sentTo(state: CoreState, channel: string, file: string): number {
   return [...ids].reduce((total, id) => total + state.sentCount(id, file), 0);
 }
 
-/** Whether an agent has sent the file in a reply that it then put off or took back. */
-function isSentInVain(state: CoreState, channel: string, file: string): boolean {
-  return [...state.requests.values()].some(
-    (request) =>
-      request.channel === channel &&
-      (isDroppedByWait(state, request.requestId) ||
-        isDroppedBySilence(state, request.requestId, file)) &&
-      state.sentCount(request.requestId, file) > 0,
-  );
-}
-
 /** The files that a request has sent and that its answer does not have, or has too often. */
 export function missingFiles(state: CoreState, talk: Talk): readonly string[] {
   const { requests, model } = state;
@@ -135,7 +117,7 @@ export function missingFiles(state: CoreState, talk: Talk): readonly string[] {
     if (!owesAnswer(state, request) || request.outcome!.code) return [];
     return request.inputs.flatMap((name) => {
       const file = talk.wanted.get(name);
-      if (file === undefined || isSentInVain(state, request.channel, file)) return [];
+      if (file === undefined) return [];
       const times = model.sentFiles.filter((other) => other === file).length;
       return faultOfFile({ state, channel: request.channel, file, times }).map(
         (fault) => `${name} ${fault}`,
@@ -157,13 +139,8 @@ export function faultOfFile({
   readonly times: number;
 }): readonly string[] {
   const { chat } = state;
-  const count = chat.lastFilesIn(channel).filter((other) => other === file).length;
-  if (times > 0 && !chat.filesIn(channel).includes(file)) return ["has no file in its answer"];
-  const isPostedTwice = chat
-    .answersIn(channel)
-    .some(({ requestId }) => requestId !== undefined && isDoubled(state, requestId));
-  const isKeptByACrash =
-    isAttachedAgain(state, channel, file) || isInUnknownMessage(state, channel, file);
+  const count = chat.filesIn(channel).filter((other) => other === file).length;
+  if (times > 0 && count === 0) return ["has no file in its answer"];
   const sent = Math.max(times, sentTo(state, channel, file));
-  return count > sent && !isPostedTwice && !isKeptByACrash ? [`has its file ${count} times`] : [];
+  return count > sent ? [`has its file ${count} times`] : [];
 }

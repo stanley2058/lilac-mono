@@ -29,7 +29,11 @@ import type {
   StartOutputOpts,
   TypingIndicatorSubscription,
 } from "@stanley2058/lilac-surface-contracts/adapter";
-import type { MsgRef, SessionRef } from "@stanley2058/lilac-surface-contracts/types";
+import type {
+  MsgRef,
+  SessionRef,
+  SurfaceAttachment,
+} from "@stanley2058/lilac-surface-contracts/types";
 import type {
   RegisteredSurfacePlatform,
   SurfaceIngressAcknowledgementCleanupFailed,
@@ -45,7 +49,6 @@ import { resolveReplyDeliveryFromFinalText } from "@stanley2058/lilac-surface-co
 import { withBlankLineBetweenTextParts } from "@stanley2058/lilac-transcript/assistant-text-history";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
-import type { SqliteAnswerStore } from "@stanley2058/lilac-request-delivery/answer-store";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { formatBridgeTaggedErrorForLog } from "@stanley2058/lilac-surface-contracts/bridge-log";
 import {
@@ -57,6 +60,17 @@ import {
   finishDiscordMessageLatencyTrace,
   recordRequestLatencyStage,
 } from "@stanley2058/lilac-surface-contracts/request-latency-trace";
+import {
+  answerValueOr,
+  changedLanes,
+  CONTINUE_ATTEMPTS,
+  continueDelayMs,
+  openAnswerMessages,
+  withAddedText,
+  type EndedLane,
+  type RelayAnswerStore,
+} from "./relay-answer";
+import type { StoredAnswer } from "@stanley2058/lilac-request-delivery/answer-store";
 import {
   materializeSurfaceOutputAttachment,
   type SurfaceOutputBlobMaterializationFailed,
@@ -185,6 +199,7 @@ type BusToAdapterEffect =
   | "cancel-active-relay"
   | "cleanup-skipped-output"
   | "clear-ingress-acknowledgement"
+  | "continue-answer"
   | "delete-transcript-checkpoint"
   | "finish-output"
   | "link-transcript"
@@ -219,6 +234,9 @@ function applyOutReqDeliveryPolicy(error: OutReqDeliveryError): DeliveryDisposit
 }
 
 const RELAY_START_RETRY_MS = 500;
+/** For how long a surface can still apply a write of a process that has ended. */
+const LATE_WRITE_LIMIT_MS = 75_000;
+const FAILURE_PART = "failure";
 const OUTPUT_SCAN_BATCH = 1_000;
 const FAILED_OUTPUT_NOTICE = "This answer could not be posted in full. Ask me to send it again.";
 
@@ -428,7 +446,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   idleTimeoutMs?: number;
   scheduleIdleTimeout?: (callback: () => void, delayMs: number) => () => void;
   transcriptStore?: TranscriptStore;
-  answers?: Pick<SqliteAnswerStore, "get">;
+  answers?: RelayAnswerStore;
   reportFatalError: (error: Error) => void;
 }) {
   const logger = createLogger({
@@ -456,6 +474,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   const TERMINAL_LIFECYCLE_TTL_MS = 5 * 60 * 1000;
   // A request has one relay, also when its reply event is repeated or a later run goes on with its answer.
   const relayedByRequestId = new Map<string, { at: number; run: number | undefined }>();
+  const startingRelays = new Set<string>();
+  const continuationTimers = new Map<string, () => void>();
 
   const pruneTerminalLifecycleCache = (nowMs: number) => {
     for (const [rid, terminal] of terminalLifecycleByRequestId) {
@@ -527,6 +547,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       }
 
       const relay = activeRelays.get(requestId);
+      if (relay && relay.sessionId !== sessionId) return correlationError();
+      answerValueOr(params.answers?.cancel(requestId), undefined, logger, requestId);
       if (!relay) {
         logger.debug("relay.event.ignored", {
           requestId,
@@ -537,7 +559,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         });
         return Result.ok(undefined);
       }
-      if (relay.sessionId !== sessionId) return correlationError();
 
       const cancelled = await captureBusToAdapterEffect("cancel-active-relay", () =>
         relay.cancel(),
@@ -763,6 +784,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             }
             terminalLifecycleByRequestId.delete(requestId);
           }
+          // A request can end in the queue after an earlier start of Core has begun its answer.
+          if (!relay && findUnsettledAnswer(requestId)) scheduleContinuation(requestId);
         }
 
         return Result.ok(undefined);
@@ -771,8 +794,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const { run, firstRun } = msg.data;
       const relayed = relayedByRequestId.get(requestId);
       const isRepeated = relayed && (run === undefined || run <= (relayed.run ?? 0));
-      if (relayed && (isRepeated || activeRelay)) {
-        if (!isRepeated) relayed.run = run;
+      const isSettled =
+        run !== undefined &&
+        run <= (answerValueOr(params.answers?.get(requestId), null, logger)?.settledRun ?? 0);
+      if (isSettled || (relayed && (isRepeated || activeRelay))) {
+        if (relayed && !isRepeated) relayed.run = run;
         logger.debug("relay.event.ignored", {
           requestId,
           sessionId,
@@ -785,6 +811,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       }
       const outputStart = await findRunOutputStart(requestId, { replyTs: msg.ts, firstRun });
       if (outputStart.isErr()) return Result.err(outputStart.error);
+      const { start } = outputStart.value;
 
       if (requestClient === "discord") {
         recordRequestLatencyStage(requestId, "replyPublishedAt", msg.ts);
@@ -851,21 +878,17 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         requestClient,
         idleTimeoutMs,
         initialReplyTo: initialReplyTarget.kind === "target" ? initialReplyTarget.ref : undefined,
-        outputStart: outputStart.value,
+        outputStart: start,
         run,
         firstRun,
       };
 
-      const relayStarted = await startRelayWhenConnected(
+      const relayStarted = await launchRelay(
         relayInput,
         ctx.mode === "tail" ? undefined : ctx.signal,
       );
       if (relayStarted.isErr()) return Result.err(relayStarted.error);
-
       const relay = relayStarted.value;
-      // Its output can already be complete, so it may end while it starts.
-      if (!relay.hasEnded()) activeRelays.set(requestId, relay);
-      relayedByRequestId.set(requestId, { at: Date.now(), run });
 
       if (terminalLifecycleByRequestId.has(requestId)) {
         const stoppedTyping = await captureBusToAdapterEffect("stop-typing", () =>
@@ -910,6 +933,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   const stopIngress = async () => {
     if (ingressStopped) return;
     ingressStopped = true;
+    for (const cancel of continuationTimers.values()) cancel();
+    continuationTimers.clear();
     await superviseBusToAdapterCleanup([
       () => stopResultSubscription(sub),
       () => stopResultSubscription(cmdSurfaceSub),
@@ -942,6 +967,13 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     run: number | undefined;
     /** The run that began this answer. Output of the ones before it belongs to an earlier answer. */
     firstRun: number | undefined;
+    /** Set when no run writes more of the answer, and only its end is missing. */
+    ended?: {
+      readonly cancelled: boolean;
+      /** The last output event, unless the last text ends the answer. */
+      readonly endsAfter: Cursor | null | undefined;
+      readonly attempt: number;
+    };
   };
 
   /**
@@ -951,8 +983,20 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   async function findRunOutputStart(
     requestId: string,
     { replyTs, firstRun }: { readonly replyTs: number; readonly firstRun: number | undefined },
-  ): Promise<ResultType<Cursor | undefined, EvtRequestRelayStartFailed>> {
+  ): Promise<
+    ResultType<
+      {
+        readonly start: Cursor | undefined;
+        /** Undefined when the output has an entry that cannot be read. */
+        readonly last: Cursor | null | undefined;
+        readonly finalRun: number;
+      },
+      EvtRequestRelayStartFailed
+    >
+  > {
     let outputStart: Cursor | undefined;
+    let last: Cursor | null = null;
+    let finalRun = 0;
     let cursor: Cursor | undefined;
     while (true) {
       const fetched = await bus.fetchTopic(outReqTopic(requestId), {
@@ -961,7 +1005,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       });
       if (fetched.isErr()) {
         // The relay's own subscription skips an invalid entry, so it must not hold the answer back.
-        if (EventFetchContractInvalid.is(fetched.error)) return Result.ok(outputStart);
+        if (EventFetchContractInvalid.is(fetched.error)) {
+          return Result.ok({ start: outputStart, last: undefined, finalRun });
+        }
         return Result.err(
           new EvtRequestRelayStartFailed({
             cause: fetched.error,
@@ -970,15 +1016,17 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         );
       }
       const { messages, next } = fetched.value;
+      last = messages.at(-1)?.cursor ?? last;
       const finals = messages.filter(({ msg }) => {
         if (msg.type !== lilacEventTypes.EvtAgentOutputResponseText) return false;
         const { run } = msg.data;
+        finalRun = Math.max(finalRun, run ?? 0);
         if (run === undefined || firstRun === undefined) return msg.ts < replyTs;
         return run < firstRun;
       });
       outputStart = finals.at(-1)?.cursor ?? outputStart;
       if (messages.length < OUTPUT_SCAN_BATCH || !next || next === cursor) {
-        return Result.ok(outputStart);
+        return Result.ok({ start: outputStart, last, finalRun });
       }
       cursor = next;
     }
@@ -1032,7 +1080,43 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       return refs;
     };
     // Only the first run takes its messages over. A late reply event of it must not edit a later answer.
-    let recoveredOutputRefs = input.outputStart ? [] : resolveRecoveredOutputRefs();
+    const store = input.run === undefined ? undefined : params.answers;
+    const stored = answerValueOr(store?.get(requestId), null, logger, requestId);
+    const unlinkOutputRef = (ref: MsgRef): void => {
+      const unlinked = params.transcriptStore?.unlinkSurfaceMessage?.({
+        platform: ref.platform,
+        channelId: ref.channelId,
+        messageId: ref.messageId,
+      });
+      if (!unlinked?.isErr()) return;
+      logger.warn("failed to unlink discarded surface output", {
+        requestId,
+        sessionId,
+        messageId: ref.messageId,
+        ...formatTaggedErrorForLog(unlinked.error),
+      });
+    };
+    const messages = openAnswerMessages({
+      store,
+      stored,
+      requestId,
+      toRef: (messageId) => ({ ...sessionRef, messageId }) as MsgRef,
+      onRemoved: unlinkOutputRef,
+      logger,
+    });
+    /** A write of the process before this one can still arrive, and change a message that stays. */
+    const lateWritesUntil =
+      messages.list().length > 0 && !input.ended?.attempt
+        ? relayStartedAt + LATE_WRITE_LIMIT_MS
+        : 0;
+    let lane = 0;
+    const pendingMoves = [...(stored?.moves ?? [])];
+    let lastCursor: Cursor | null = null;
+    let endedLanes: readonly EndedLane[] = [];
+    /** The files that wait for the end of the answer, because an output that is given up loses its own. */
+    let files: SurfaceAttachment[] = [];
+    let recoveredOutputRefs =
+      input.outputStart || messages.list().length > 0 ? [] : resolveRecoveredOutputRefs();
     const recoveredOutputRef = recoveredOutputRefs.at(-1);
 
     let relayStream = createRelayStreamState();
@@ -1040,17 +1124,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     let outputRun: number | undefined;
     const isLaterRunKnown = (run: number | undefined): boolean => {
       if (run === undefined) return false;
-      const stored = params.answers?.get(requestId).match({
-        ok: (answer) => answer?.run,
-        err: (error) => {
-          logger.warn(
-            "failed to read the newest run of an answer",
-            formatBridgeTaggedErrorForLog(error, { requestId, sessionId }),
-          );
-          return undefined;
-        },
-      });
-      return run < Math.max(stored ?? 0, relayedByRequestId.get(requestId)?.run ?? 0);
+      const current = answerValueOr(params.answers?.get(requestId), null, logger, requestId);
+      return run < Math.max(current?.run ?? 0, relayedByRequestId.get(requestId)?.run ?? 0);
     };
     let streamShouldFinish = false;
     const createdOutputRefs: MsgRef[] = [];
@@ -1152,12 +1227,16 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       overrideReplyTo: MsgRef | undefined,
       token: number,
       resumeAt?: MsgRef,
+      ofLane = lane,
     ): StartOutputOpts => {
       const startOpts: StartOutputOpts = {
         replyTo: overrideReplyTo,
         ...(resumeAt ? { resumeAt } : {}),
         requestId,
         requestStartedAtMs,
+        messages,
+        lane: ofLane,
+        withoutPreview: input.ended !== undefined || pendingMoves.length > 0,
         onMessageCreated: publishCreatedForToken(token),
       };
       if (input.routerSessionMode) {
@@ -1181,6 +1260,56 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       }
     };
 
+    const pushToOutput = async (part: SurfaceOutputPart): Promise<void> => {
+      recordOutputPartDisposition(
+        adaptSurfaceOperationToRelay("push-output", await out.push(part)),
+      );
+    };
+
+    /** Gives a new output what the one before it had. */
+    const repeatOutput = async (): Promise<void> => {
+      const { visibleTextAcc: text, textPhase: phase, commentaryText } = relayStream;
+      if (out.postsWholeText && text) {
+        if (phase === "final_answer" && commentaryText)
+          await pushToOutput({ type: "text.set", text: commentaryText, phase: "commentary" });
+        await pushToOutput({ type: "text.set", text, phase });
+      }
+      if (typeof relayStream.reasoningStartedAtMs === "number") {
+        await pushToOutput({
+          type: "reasoning.status",
+          update: {
+            startedAtMs: relayStream.reasoningStartedAtMs,
+            detailText: relayStream.reasoningDetailText,
+          },
+        });
+      }
+      for (const update of relayStream.toolStatusById.values())
+        await pushToOutput({ type: "tool.status", update });
+      for (const attachment of files) await pushToOutput({ type: "attachment.add", attachment });
+    };
+
+    /** An inline output leaves its text above the steering message, and the next one shows only the rest. */
+    const splitText = (): void => {
+      const start = relayStream.streamTextPrefixChars;
+      const end = Math.max(0, relayStream.totalTextChars - relayStream.pendingNoReplyPrefix.length);
+      const text = relayStream.fullText.slice(start, end);
+      endedLanes = [...endedLanes, { lane, replyTo: currentReplyTo, start, end, text }];
+      files = [];
+      relayStream = {
+        ...relayStream,
+        streamTextPrefixChars: end,
+        streamPhaseBoundaryPrefixChars: 0,
+        streamPhaseBoundaryOffsetChars: 0,
+        streamPhaseBoundaryPrefix: undefined,
+        awaitingFinalPhaseBoundaryPrefix: false,
+        textPhase: undefined,
+        commentaryText: "",
+        finalAnswerText: "",
+        phaseSegmentsValid: true,
+        visibleTextAcc: "",
+      };
+    };
+
     const switchOutputLane = async (
       nextReplyTo: MsgRef | undefined,
       abortReason: "reanchor" | "reanchor_interrupt",
@@ -1197,50 +1326,52 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         },
       });
 
+      if (!out.postsWholeText) splitText();
+      lane += 1;
       currentReplyTo = nextReplyTo;
-      relayStream = {
-        ...relayStream,
-        streamTextPrefixChars: Math.max(
-          0,
-          relayStream.totalTextChars - relayStream.pendingNoReplyPrefix.length,
-        ),
-        streamPhaseBoundaryPrefixChars: 0,
-        streamPhaseBoundaryOffsetChars: 0,
-        streamPhaseBoundaryPrefix: undefined,
-        awaitingFinalPhaseBoundaryPrefix: false,
-        textPhase: undefined,
-        commentaryText: "",
-        finalAnswerText: "",
-        phaseSegmentsValid: true,
-        visibleTextAcc: "",
-      };
       streamShouldFinish = false;
       out = adaptSurfaceOperationToRelay(
         "start-output",
         await adapter.startOutput(sessionRef, buildStartOpts(nextReplyTo, streamToken)),
       );
+      await repeatOutput();
+    };
 
-      if (typeof relayStream.reasoningStartedAtMs === "number") {
-        recordOutputPartDisposition(
-          adaptSurfaceOperationToRelay(
-            "push-output",
-            await out.push({
-              type: "reasoning.status",
-              update: {
-                startedAtMs: relayStream.reasoningStartedAtMs,
-                detailText: relayStream.reasoningDetailText,
-              },
-            }),
-          ),
-        );
+    /** Repeats the moves of an earlier start of Core that come after the output so far. */
+    const repeatMoves = async (isDue: (afterCursor: string | null) => boolean): Promise<void> => {
+      while (pendingMoves[0] && isDue(pendingMoves[0].afterCursor)) {
+        const { replyTo } = pendingMoves.shift()!;
+        const ref =
+          replyTo === null ? undefined : ({ ...sessionRef, messageId: replyTo } as MsgRef);
+        await switchOutputLane(ref, "reanchor");
       }
-      for (const update of relayStream.toolStatusById.values()) {
-        recordOutputPartDisposition(
-          adaptSurfaceOperationToRelay(
-            "push-output",
-            await out.push({ type: "tool.status", update }),
-          ),
-        );
+    };
+
+    /** Corrects the inline text above the steering messages when the run has changed it since. */
+    const correctEndedLanes = async (fullText: string): Promise<void> => {
+      for (const changed of changedLanes(endedLanes, fullText)) {
+        await runBusToAdapterBestEffort({
+          operation: "abort-output",
+          effect: async () => {
+            const stream = adaptSurfaceOperationToRelay(
+              "start-output",
+              await adapter.startOutput(
+                sessionRef,
+                buildStartOpts(changed.replyTo, streamToken - 1, undefined, changed.lane),
+              ),
+            );
+            const text = changed.text;
+            adaptSurfaceOperationToRelay(
+              "push-output",
+              await stream.push({ type: "text.set", text }),
+            );
+            adaptSurfaceOperationToRelay("abort-output", await stream.abort("reanchor"));
+          },
+          logger,
+          logLevel: "warn",
+          logMessage: "failed to correct an earlier part of an answer",
+          context: { requestId, sessionId },
+        });
       }
     };
 
@@ -1297,7 +1428,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
     let outputSub: ResultSubscription | null = null;
     let firstOutLogged = false;
-    let handlingOutputEvent = false;
 
     const cleanupSkippedOutput = async (refs: readonly MsgRef[]) => {
       const cleanup = policy.finalization?.cleanupSkippedOutput;
@@ -1305,7 +1435,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const deletions: Array<() => Promise<void>> = [];
       for (let i = refs.length - 1; i >= 0; i--) {
         const ref = refs[i];
-        if (!ref) continue;
+        if (!ref || messages.wasRemoved(ref)) continue;
         const decoded = policy.refs.decodeReanchorTarget({
           ref,
           expectedSessionId: sessionId,
@@ -1322,6 +1452,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             operation: "cleanup-skipped-output",
             effect: async () => {
               await cleanup({ ref: decoded.value });
+              messages.removedRef(ref);
               const unlinked = params.transcriptStore?.unlinkSurfaceMessage?.({
                 platform: ref.platform,
                 channelId: ref.channelId,
@@ -1367,7 +1498,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       return parents.reverse();
     };
 
+    /** Makes the output delete what it shows of this lane when it is aborted. */
+    const discardLane = () =>
+      messages.discard(({ part }) => out.postsWholeText || part!.split(":")[1] === String(lane));
+
     const discardCurrentPreview = async () => {
+      discardLane();
       adaptSurfaceOperationToRelay("abort-output", await out.abort("skip"));
       await cleanupSkippedOutput([...(await recoveredPreviewParents()), ...activeOutputRefs]);
       recoveredOutputRefs = [];
@@ -1390,6 +1526,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         "start-output",
         await adapter.startOutput(sessionRef, buildStartOpts(currentReplyTo, ++streamToken)),
       );
+      for (const attachment of files) await pushToOutput({ type: "attachment.add", attachment });
     };
 
     const unlinkDiscardedFinishedOutputRefs = async (
@@ -1497,6 +1634,16 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       });
     };
 
+    let outputStopped = Promise.resolve();
+    const stopOutputSubscription = () => {
+      const subToStop = outputSub;
+      if (!subToStop) return;
+      outputStopped = runBusToAdapterBestEffort({
+        operation: "stop-output-subscription",
+        effect: () => stopResultSubscription(subToStop),
+      });
+    };
+    /** Does not wait for the subscription, because its handler can wait for the caller. */
     const relayStop = async () => {
       if (stopped) return;
       stopped = true;
@@ -1506,26 +1653,78 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       cancelTimeout?.();
       cancelTimeout = null;
 
-      const subToStop = outputSub;
-      if (!subToStop) {
-        await stopTyping();
-      } else if (handlingOutputEvent) {
-        const stopOutputSubscription = () => stopResultSubscription(subToStop);
-        void runBusToAdapterBestEffort({
-          operation: "stop-output-subscription",
-          effect: stopOutputSubscription,
-        });
-        await stopTyping();
-      } else {
-        await superviseBusToAdapterCleanup([
-          stopTyping,
-          () =>
-            runBusToAdapterBestEffort({
-              operation: "stop-output-subscription",
-              effect: () => stopResultSubscription(subToStop),
-            }),
-        ]);
+      stopOutputSubscription();
+      await stopTyping();
+    };
+
+    /** Records that the surface shows the end of the answer, or comes back to it later. */
+    const settleAnswer = async () => {
+      if (!store) return;
+      const now = Date.now();
+      const keepsEditedMessages = !out.postsWholeText && messages.list().length > 0;
+      if (keepsEditedMessages && lateWritesUntil > now) messages.recheckIn(lateWritesUntil - now);
+      const recheckDelayMs = messages.recheckDelayMs();
+      if (recheckDelayMs !== null) {
+        scheduleContinuation(requestId, (input.ended?.attempt ?? 0) + 1, recheckDelayMs);
+        return;
       }
+      const run = Math.max(outputRun ?? 0, input.run ?? 0);
+      answerValueOr(store.settle({ requestId, run }), undefined, logger, requestId);
+    };
+
+    const endAnswer = async () => {
+      await relayStop();
+      await settleAnswer();
+    };
+
+    const abortForCancel = () =>
+      runBusToAdapterBestEffort({
+        operation: "abort-output",
+        effect: async () => {
+          adaptSurfaceOperationToRelay("abort-output", await out.abort("cancel"));
+        },
+        logger,
+        logLevel: "error",
+        logMessage: "failed to abort output stream on cancel",
+        context: { requestId },
+      });
+
+    /** The run is over, and nothing in its output ends the answer. */
+    const endWithoutFinalText = async () => {
+      if (stopped) return;
+      await repeatMoves(() => true);
+      if (!input.ended?.cancelled) return giveUpOutput();
+      await superviseBusToAdapterCleanup([abortForCancel, endAnswer]);
+    };
+
+    const finishOutputEvent = async (cursor: Cursor) => {
+      if (stopped) return;
+      lastCursor = cursor;
+      await repeatMoves((afterCursor) => afterCursor === cursor);
+      if (input.ended?.endsAfter === cursor) await endWithoutFinalText();
+    };
+
+    /** A tool that ran when Core ended never tells its end. */
+    const endOpenTools = async () => {
+      const open = [...relayStream.toolStatusById.values()].filter(
+        ({ status }) => status !== "end",
+      );
+      for (const update of open) {
+        const ended = { ...update, status: "end", ok: false } as const;
+        const toolStatusById = new Map(relayStream.toolStatusById).set(ended.toolCallId, ended);
+        relayStream = { ...relayStream, toolStatusById };
+        await pushToOutput({ type: "tool.status", update: ended });
+      }
+    };
+
+    /** Takes back all that the answer has shown, and leaves only its files to post. */
+    const withdrawText = async () => {
+      messages.discard(() => true);
+      const refs = [...createdOutputRefs];
+      endedLanes = [];
+      relayStream = { ...createRelayStreamState(), toolStatusById: new Map() };
+      await discardCurrentPreview();
+      await cleanupSkippedOutput(refs);
     };
 
     const giveUpOutput = async () => {
@@ -1541,20 +1740,22 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           runBusToAdapterBestEffort({
             operation: "send-failure-notice",
             effect: async () => {
+              if (messages.find(FAILURE_PART)) return;
               const notice = await adapter.sendMsg(sessionRef, {
                 text: FAILED_OUTPUT_NOTICE,
                 style: "plain",
               });
-              publishCreatedForToken(streamToken)(
-                adaptSurfaceOperationToRelay("send-failure-notice", notice),
-              );
+              if (notice.isErr()) messages.recheckIn(0);
+              const ref = adaptSurfaceOperationToRelay("send-failure-notice", notice);
+              messages.adopt(FAILURE_PART, ref);
+              publishCreatedForToken(streamToken)(ref);
             },
             logger,
             logLevel: "warn",
             logMessage: "failed to tell the user about incomplete output",
             context: { requestId, sessionId },
           }),
-        relayStop,
+        endAnswer,
         clearIngressAcknowledgement,
       ]);
     };
@@ -1596,6 +1797,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     };
 
     const subStart = Date.now();
+    await repeatMoves((afterCursor) => afterCursor === null);
     const outputStarted = await bus.subscribeTopic(
       outReqTopic(requestId),
       {
@@ -1605,7 +1807,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           : { type: "begin" },
         batch: { maxWaitMs: 250 },
       },
-      async (outMsg): Promise<ResultType<void, OutReqDeliveryError>> => {
+      async (outMsg, { cursor }): Promise<ResultType<void, OutReqDeliveryError>> => {
         if (
           outMsg.headers?.request_id !== requestId ||
           outMsg.headers?.session_id !== sessionId ||
@@ -1616,13 +1818,16 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         if (stopped) return Result.ok(undefined);
         const eventRun = "run" in outMsg.data ? outMsg.data.run : undefined;
         // Output of an ended run can reach the bus after that of its successor.
-        if (eventRun !== undefined && eventRun < (outputRun ?? input.firstRun ?? 0)) {
+        const isLate = eventRun !== undefined && eventRun < (outputRun ?? input.firstRun ?? 0);
+        const isLaterRun = outputRun !== undefined && (eventRun ?? 0) > outputRun;
+        if (!isLate) outputRun = eventRun ?? outputRun;
+        // The run ended before its end was stored, so a later one repeats or goes on with the answer.
+        const isRepeatedLater =
+          outMsg.type === lilacEventTypes.EvtAgentOutputResponseText && isLaterRunKnown(outputRun);
+        if (isLate || isRepeatedLater) {
+          await enqueue(() => finishOutputEvent(cursor));
           return Result.ok(undefined);
         }
-        outputRun = eventRun ?? outputRun;
-        // The run ended before its end was stored, so a later one repeats or goes on with the answer.
-        const isFinal = outMsg.type === lilacEventTypes.EvtAgentOutputResponseText;
-        if (isFinal && isLaterRunKnown(outputRun)) return Result.ok(undefined);
         await startTyping();
 
         if (env.perf.log && !firstOutLogged) {
@@ -1662,9 +1867,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             return;
           }
 
-          handlingOutputEvent = true;
+          lastCursor = cursor;
           const outcome = await (async () => {
             let part: SurfaceOutputPart | null = null;
+            if (isLaterRun) await endOpenTools();
 
             switch (outMsg.type) {
               case lilacEventTypes.EvtAgentOutputActivity:
@@ -1720,6 +1926,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   return { status: "return", value: undefined } as const;
                 }
                 addedFiles.add(outMsg.data.blob.objectId);
+                files = [...files, materialized.value];
                 part = {
                   type: "attachment.add",
                   attachment: materialized.value,
@@ -1728,10 +1935,19 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
               }
 
               case lilacEventTypes.EvtAgentOutputResponseText: {
+                await repeatMoves(() => true);
+                if (input.ended?.cancelled && !outMsg.data.adds) {
+                  await endWithoutFinalText();
+                  return { status: "return", value: undefined } as const;
+                }
                 const delivery =
                   outMsg.data.delivery ?? resolveReplyDeliveryFromFinalText(outMsg.data.finalText);
+                const postsOnlyFiles =
+                  delivery === "skip" && platform === "discord" && files.length > 0;
+                if (postsOnlyFiles) await withdrawText();
 
-                if (delivery === "skip") {
+                if (delivery === "skip" && !postsOnlyFiles) {
+                  messages.discard(() => true);
                   await superviseBusToAdapterCleanup([
                     () =>
                       runBusToAdapterBestEffort({
@@ -1742,7 +1958,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                       }),
                     () => cleanupSkippedOutput(createdOutputRefs),
                     deleteUnlinkedCheckpointCandidate,
-                    relayStop,
+                    endAnswer,
                     clearIngressAcknowledgement,
                   ]);
 
@@ -1775,17 +1991,18 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                           );
                         },
                       }),
-                    relayStop,
+                    endAnswer,
                     clearIngressAcknowledgement,
                   ]);
                   return { status: "return", value: undefined } as const;
                 }
 
                 const statsLineRaw = outMsg.data.statsForNerdsLine;
-                const statsLine = typeof statsLineRaw === "string" ? statsLineRaw.trim() : "";
+                const statsLine =
+                  typeof statsLineRaw === "string" && !postsOnlyFiles ? statsLineRaw.trim() : "";
 
                 const previousVisibleText = relayStream.visibleTextAcc;
-                const finalText = outMsg.data.finalText;
+                const finalText = postsOnlyFiles ? "" : outMsg.data.finalText;
                 const clampedStreamPrefixChars = Math.max(
                   0,
                   Math.min(relayStream.streamTextPrefixChars, finalText.length),
@@ -1809,10 +2026,20 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                 // On recovery resumes, the agent may emit only the continuation suffix instead of
                 // the full final text.
                 if (isContinuationOnlyFinal) {
-                  streamFinalText = mergeContinuationText(previousVisibleText, streamFinalText);
+                  streamFinalText =
+                    outputRun === undefined
+                      ? mergeContinuationText(previousVisibleText, streamFinalText)
+                      : withAddedText(previousVisibleText, streamFinalText);
                 }
+                await correctEndedLanes(isContinuationOnlyFinal ? relayStream.fullText : finalText);
 
-                if (streamFinalText.length === 0 && !streamShouldFinish) {
+                // The lanes above have all of the text, whatever else the last one has shown.
+                const hasNothingLeft = endedLanes.length > 0 && files.length === 0;
+                if (
+                  streamFinalText.trim().length === 0 &&
+                  (hasNothingLeft || !streamShouldFinish)
+                ) {
+                  discardLane();
                   await superviseBusToAdapterCleanup([
                     () =>
                       runBusToAdapterBestEffort({
@@ -1824,7 +2051,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                     () => cleanupSkippedOutput(activeOutputRefs),
                     () => linkOutputRefs(endedLaneOutputRefs),
                     deleteUnlinkedCheckpointCandidate,
-                    relayStop,
+                    endAnswer,
                     clearIngressAcknowledgement,
                   ]);
 
@@ -1907,7 +2134,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                 await superviseBusToAdapterCleanup([
                   () => unlinkDiscardedFinishedOutputRefs(res),
                   () => linkOutputRefs(res.created, res.last),
-                  relayStop,
+                  endAnswer,
                   clearIngressAcknowledgement,
                 ]);
 
@@ -1933,16 +2160,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             }
 
             return { status: "continue" } as const;
-          })()
-            .then(async (settled) => {
-              // Before the flag changes, because relayStop would then wait for this handler.
-              if (processingError && !cancelled) await giveUpOutput();
-              return settled;
-            })
-            .finally(() => {
-              handlingOutputEvent = false;
-            });
+          })();
+          if (processingError && !cancelled) await giveUpOutput();
           if (outcome.status === "return") return outcome.value;
+          await finishOutputEvent(cursor);
         });
 
         if (processingError) return Result.err(processingError);
@@ -1952,7 +2173,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     );
     outputSub = adaptToolResultToHost(outputStarted);
     startupResources.subscription = outputSub;
+    // Output that was already complete can end the relay before it knows its subscription.
+    if (stopped) stopOutputSubscription();
     if (!stopped) bumpTimeout();
+    if (input.ended?.endsAfter === null) await enqueue(endWithoutFinalText);
     observeSubscriptionDone(outputSub, outReqTopic(requestId), logger);
 
     if (env.perf.log) {
@@ -1979,7 +2203,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     }
 
     async function startTyping(): Promise<void> {
-      if (typing || typingAttempted) return;
+      if (typing || typingAttempted || input.ended || stopped) return;
       typingAttempted = true;
       recordRequestLatencyStage(requestId, "typingRequestedAt");
       const captured = await captureBusToAdapterEffect("start-typing", () =>
@@ -2025,36 +2249,38 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       });
     }
     await startTyping();
+    if (stopped) await stopTyping();
 
     return {
       sessionId,
       stopTyping,
-      stop: relayStop,
+      stop: async () => {
+        await relayStop();
+        await outputStopped;
+      },
       hasEnded: () => stopped,
       cancel: async () => {
         cancelled = true;
-        const abortOutput = () =>
-          runBusToAdapterBestEffort({
-            operation: "abort-output",
-            effect: async () => {
-              adaptSurfaceOperationToRelay("abort-output", await out.abort("cancel"));
-            },
-            logger,
-            logLevel: "error",
-            logMessage: "failed to abort output stream on cancel",
-            context: { requestId },
-          });
         // An output that waits to repeat a write holds the queue until it is aborted.
-        const aborted = finishing ? abortOutput() : null;
+        const aborted = finishing ? abortForCancel() : null;
         await enqueue(async () => {
           if (stopped) return;
-          await superviseBusToAdapterCleanup([() => aborted ?? abortOutput(), relayStop]);
+          await superviseBusToAdapterCleanup([() => aborted ?? abortForCancel(), endAnswer]);
         });
+        await outputStopped;
       },
       reanchor: async (reanchorInput) => {
         await enqueue(async () => {
           if (stopped) return;
+          await repeatMoves(() => true);
           const nextReplyTo = reanchorInput.inheritReplyTo ? currentReplyTo : reanchorInput.replyTo;
+          const move = {
+            requestId,
+            lane: lane + 1,
+            replyTo: nextReplyTo?.messageId ?? null,
+            afterCursor: lastCursor,
+          };
+          answerValueOr(store?.recordMove(move), undefined, logger, requestId);
           await switchOutputLane(
             nextReplyTo,
             reanchorInput.mode === "interrupt" ? "reanchor_interrupt" : "reanchor",
@@ -2118,6 +2344,86 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     }
   }
 
+  /** Its output can already be complete, so the relay may end while it starts. */
+  async function launchRelay(
+    input: RelayInput,
+    signal: AbortSignal | undefined,
+  ): ReturnType<typeof startRelay> {
+    const { requestId, run } = input;
+    using cleanup = new DisposableStack();
+    startingRelays.add(requestId);
+    cleanup.defer(() => startingRelays.delete(requestId));
+    const started = await startRelayWhenConnected(input, signal);
+    return started.map((relay) => {
+      if (!relay.hasEnded()) activeRelays.set(requestId, relay);
+      relayedByRequestId.set(requestId, { at: Date.now(), run });
+      return relay;
+    });
+  }
+
+  function findUnsettledAnswer(requestId: string): StoredAnswer | null {
+    const answer = answerValueOr(params.answers?.get(requestId), null, logger, requestId);
+    return answer && answer.settledRun < answer.run ? answer : null;
+  }
+
+  function scheduleContinuation(requestId: string, attempt = 0, minDelayMs = 0): void {
+    if (ingressStopped || attempt >= CONTINUE_ATTEMPTS) return;
+    continuationTimers.get(requestId)?.();
+    const delayMs = Math.max(minDelayMs, continueDelayMs(attempt));
+    const timeout = setTimeout(() => {
+      continuationTimers.delete(requestId);
+      void continueAnswer(requestId, attempt);
+    }, delayMs);
+    timeout.unref();
+    continuationTimers.set(requestId, () => clearTimeout(timeout));
+  }
+
+  /** Brings the surface to the end of an answer that no run writes any more. */
+  async function continueAnswer(requestId: string, attempt: number): Promise<void> {
+    if (ingressStopped || activeRelays.has(requestId) || startingRelays.has(requestId)) return;
+    const answer = findUnsettledAnswer(requestId);
+    if (!answer) return;
+    if (!answer.ended) return scheduleContinuation(requestId, attempt + 1);
+    const { sessionId, run, firstRun, cancelled } = answer;
+    const continued = await captureBusToAdapterEffect("continue-answer", async () => {
+      const output = adaptToolResultToHost(
+        await findRunOutputStart(requestId, { replyTs: 0, firstRun }),
+      );
+      const target = policy.refs.resolveInitialReplyTarget({ requestId, sessionId });
+      const relayInput: RelayInput = {
+        requestId,
+        sessionId,
+        adapter,
+        bus,
+        platform,
+        requestClient: platform,
+        idleTimeoutMs,
+        initialReplyTo: target.kind === "target" ? target.ref : undefined,
+        outputStart: output.start,
+        run,
+        firstRun,
+        ended: {
+          cancelled,
+          endsAfter: output.finalRun >= run ? undefined : output.last,
+          attempt,
+        },
+      };
+      adaptToolResultToHost(await launchRelay(relayInput, undefined));
+    });
+    if (continued.isErr()) {
+      logger.warn(
+        "failed to go on with an answer",
+        formatBridgeTaggedErrorForLog(continued.error, {
+          requestId,
+          sessionId,
+          attempt,
+          causeErrorMessage: continued.error.causeErrorMessage,
+        }),
+      );
+      scheduleContinuation(requestId, attempt + 1);
+    }
+  }
+
   /** Waits for a connection, because agents can hold all of them for longer than a delivery is retried. */
   async function startRelayWhenConnected(
     input: Parameters<typeof startRelay>[0],
@@ -2139,6 +2445,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     }
     return started;
   }
+
+  // A run that has not ended starts again and gets a relay. A late cancel of an ended one starts nothing.
+  const unsettled = answerValueOr(params.answers?.listUnsettled(platform), [], logger);
+  void Promise.all(unsettled.map(({ requestId }) => continueAnswer(requestId, 0)));
 
   const handle = {
     platform,

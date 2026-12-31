@@ -1,6 +1,5 @@
 import { DEFAULT_EXIT_TIMEOUT_MS } from "../../../../src/runtime/process-handlers";
 import type { Generation } from "../../engine/simulation";
-import { isHeldUpByCancel } from "./known-faults";
 import type { LifeState } from "./life";
 import type { Check, CoreState } from "./state";
 
@@ -19,10 +18,7 @@ export type LifeCheck = Check & {
 };
 
 /** A Core that was asked to stop does so in time, unless a fault can hold it up. */
-export function stopChecks(
-  state: LifeState,
-  isExcused: (generation: Generation) => boolean = () => false,
-): Check {
+export function stopChecks(state: LifeState): Check {
   const { simulation, stopping, cutOff } = state;
   const judged = new Set<Generation>();
 
@@ -31,8 +27,7 @@ export function stopChecks(
     if (!generation.alive) judged.add(generation);
     // A fault during the stop, or one that Core still suffers from, can hold it up until its forced exit.
     const troubledUntil = cutOff.get(generation) ?? state.troubledUntil;
-    const isHeldUp =
-      troubledUntil + ENDS_WITHIN_MS >= at || state.hung.has(generation) || isExcused(generation);
+    const isHeldUp = troubledUntil + ENDS_WITHIN_MS >= at || state.hung.has(generation);
     if (cutOff.has(generation) && !isHeldUp) {
       judged.add(generation);
       simulation.violation({
@@ -60,7 +55,7 @@ export function stopChecks(
 /** Core ends when it is asked to or when it cannot go on, and only then. */
 export function lifeChecks(state: CoreState): LifeCheck {
   const { simulation, chat, parameters, stopping, ended, unhealthy } = state;
-  const stops = stopChecks(state, (generation) => isHeldUpByCancel(state, generation));
+  const stops = stopChecks(state);
   let watched = 0;
   /** When the present Core last lacked a session with Discord. A new one has none. */
   let withoutSession = 0;

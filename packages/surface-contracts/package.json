@@ -5,6 +5,7 @@
   "license": "MIT",
   "exports": {
     "./adapter": "./src/adapter.ts",
+    "./answer-messages": "./src/answer-messages.ts",
     "./authenticated-request": "./src/authenticated-request.ts",
     "./bridge-log": "./src/bridge-log.ts",
     "./builtin-surface-protocols": "./src/builtin-surface-protocols.ts",

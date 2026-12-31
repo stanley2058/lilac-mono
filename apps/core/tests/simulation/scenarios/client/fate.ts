@@ -7,7 +7,6 @@ import {
   type StoredInput,
 } from "../../models/native-history";
 import type { AnswerSource } from "../../models/native-ledger";
-import { KNOWN_FAULTS } from "./known-faults";
 import type { Interruption, Sent, UserRecord } from "./record";
 import type { Sharing } from "./sharing";
 

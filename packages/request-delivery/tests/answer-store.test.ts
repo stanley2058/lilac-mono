@@ -1,36 +1,10 @@
-import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
-import { SqliteAnswerStore } from "../src";
-
-function createAnswers() {
-  const database = new Database(":memory:");
-  database.run(`
-    CREATE TABLE request_delivery_records (request_id TEXT NOT NULL, state TEXT NOT NULL) STRICT;
-  `);
-  const answers = new SqliteAnswerStore(database);
-  const beginRun = (input: {
-    requestId?: string;
-    delivery?: string;
-    recovers?: boolean;
-    now?: number;
-  }) =>
-    answers
-      .beginRun({
-        requestId: input.requestId ?? "request",
-        platform: "discord",
-        sessionId: "channel",
-        requestDeliveryId: input.delivery,
-        recovers: input.recovers ?? false,
-        now: input.now ?? 1,
-      })
-      .unwrap();
-  return { database, answers, beginRun };
-}
+import { createTestAnswers } from "./helpers/answer-store";
 
 describe("the runs of an answer", () => {
   test("a repeated or recovered run goes on with the answer, another delivery begins one", () => {
-    const { answers, beginRun } = createAnswers();
+    const { answers, beginRun } = createTestAnswers();
 
     expect(beginRun({ delivery: "one" })).toEqual({ run: 1, firstRun: 1 });
     expect(beginRun({ delivery: "one" })).toEqual({ run: 2, firstRun: 1 });
@@ -43,17 +17,84 @@ describe("the runs of an answer", () => {
   });
 
   test("keeps the runs of a request that has not ended", () => {
-    const { database, answers, beginRun } = createAnswers();
+    const { answers, beginRun, setDelivery } = createTestAnswers();
     for (const requestId of ["ended", "open"]) beginRun({ requestId, now: 1 });
     beginRun({ requestId: "new", now: 5 });
-    database.run(
-      "INSERT INTO request_delivery_records VALUES ('ended', 'terminal'), ('open', 'accepted')",
-    );
+    setDelivery("ended", "terminal");
+    setDelivery("open", "accepted");
 
     expect(answers.deleteExpired({ startedBefore: 5 }).unwrap()).toBe(1);
 
     expect(answers.get("ended").unwrap()).toBeNull();
     expect(answers.get("open").unwrap()).not.toBeNull();
     expect(answers.get("new").unwrap()).not.toBeNull();
+  });
+});
+
+describe("an answer on its way to a surface", () => {
+  const messageOf = (key: string, messageId: string | null = null) => ({
+    key,
+    part: "final:0",
+    messageId,
+    createdAt: 1,
+  });
+
+  test("keeps its messages and moves until the surface shows the end of its latest run", () => {
+    const { answers, beginRun } = createTestAnswers();
+    beginRun({ delivery: "one" });
+    answers.saveMessage("request", messageOf("first")).unwrap();
+    answers.saveMessage("request", messageOf("first", "m_1")).unwrap();
+    answers.saveMessage("request", messageOf("second")).unwrap();
+    answers.removeMessage("second").unwrap();
+    answers
+      .recordMove({ requestId: "request", lane: 1, replyTo: "steer", afterCursor: "1-0" })
+      .unwrap();
+    beginRun({ delivery: "one" });
+
+    answers.settle({ requestId: "request", run: 1 }).unwrap();
+    expect(answers.listUnsettled("discord").unwrap()).toMatchObject([
+      {
+        requestId: "request",
+        settledRun: 0,
+        messages: [messageOf("first", "m_1")],
+        moves: [{ replyTo: "steer", afterCursor: "1-0" }],
+      },
+    ]);
+    expect(answers.listUnsettled("github").unwrap()).toEqual([]);
+
+    answers.settle({ requestId: "request", run: 2 }).unwrap();
+    expect(answers.listUnsettled("discord").unwrap()).toEqual([]);
+    expect(answers.get("request").unwrap()).toMatchObject({
+      settledRun: 2,
+      messages: [],
+      moves: [],
+    });
+  });
+
+  test("begins an answer without the messages of the one before", () => {
+    const { answers, beginRun } = createTestAnswers();
+    beginRun({ delivery: "one" });
+    answers.saveMessage("request", messageOf("first", "m_1")).unwrap();
+
+    beginRun({ delivery: "two" });
+
+    expect(answers.get("request").unwrap()?.messages).toEqual([]);
+  });
+
+  test("tells whether a run still writes it, and whether a user has cancelled it", () => {
+    const { answers, beginRun, setDelivery } = createTestAnswers();
+    for (const requestId of ["open", "resolved", "cancelled", "pressed"]) beginRun({ requestId });
+    setDelivery("open", "accepted");
+    setDelivery("resolved", "terminal", "completed");
+    setDelivery("cancelled", "terminal", "cancelled");
+    answers.cancel("pressed").unwrap();
+    const read = (requestId: string) => answers.get(requestId).unwrap();
+
+    expect(read("open")).toMatchObject({ ended: false, cancelled: false });
+    expect(read("resolved")).toMatchObject({ ended: true, cancelled: false });
+    expect(read("cancelled")).toMatchObject({ ended: true, cancelled: true });
+    expect(read("pressed")).toMatchObject({ cancelled: true });
+    beginRun({ requestId: "pressed" });
+    expect(read("pressed")).toMatchObject({ cancelled: false });
   });
 });

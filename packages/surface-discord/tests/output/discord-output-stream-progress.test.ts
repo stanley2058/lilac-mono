@@ -477,14 +477,8 @@ describe.concurrent("Discord initial output", () => {
         requestId: "discord:chan:request",
         resumeAt: { platform: "discord", channelId: "chan", messageId: "m_1" },
       });
-      const operationsBeforeRecovery = discord.operations.length;
       await recovered.push({ type: "text.delta", delta: "after " });
-      const lastRecoveredEdit = () =>
-        discord.operations
-          .slice(operationsBeforeRecovery)
-          .filter((operation) => operation.messageId === "m_1")
-          .at(-1);
-      return { ...discord, recovered, lastRecoveredEdit };
+      return { ...discord, recovered };
     }
 
     it("is edited once Discord serves it again", async () => {
@@ -514,10 +508,10 @@ describe.concurrent("Discord initial output", () => {
       expect(deletedMessageIds).toEqual(["m_2", "m_1"]);
     });
 
-    it("loses its Cancel button when an inline run ends in a new message", async () => {
+    it("is deleted when an inline run ends in a new message", async () => {
       const push = 1;
       const attemptsUntilTheRetryLimit = 12;
-      const { recovered, createdMessageIds, lastRecoveredEdit } = await recoverDuringOutage({
+      const { recovered, createdMessageIds, deletedMessageIds } = await recoverDuringOutage({
         outputMode: "inline",
         failedFetches: push + attemptsUntilTheRetryLimit,
       });
@@ -526,7 +520,7 @@ describe.concurrent("Discord initial output", () => {
 
       expect(last).toMatchObject({ messageId: "m_2" });
       expect(createdMessageIds).toEqual(["m_1", "m_2"]);
-      expect(lastRecoveredEdit()?.options).toEqual({ components: [] });
+      expect(deletedMessageIds).toEqual(["m_1"]);
     });
 
     it.each([
@@ -539,10 +533,10 @@ describe.concurrent("Discord initial output", () => {
     ] as const)(
       "is replaced by a message with the buffered output on $reason in $outputMode mode",
       async ({ outputMode, reason }) => {
-        const pushes = 2;
+        const push = 1;
         const abort = 1;
-        const { recovered, createdMessageIds, operations, lastRecoveredEdit } =
-          await recoverDuringOutage({ outputMode, failedFetches: pushes + abort });
+        const { recovered, createdMessageIds, deletedMessageIds, operations } =
+          await recoverDuringOutage({ outputMode, failedFetches: push + abort });
         await recovered.push({ type: "attachment.add", attachment: makeAttachment(1) });
         await recovered.push({ type: "text.delta", delta: "recovery" });
 
@@ -553,8 +547,12 @@ describe.concurrent("Discord initial output", () => {
         expect(
           shown.flatMap((operation) => embedDescriptionsFromOptions(operation.options)).join("\n"),
         ).toContain("after recovery");
-        expect(allUploadedFileNames(shown)).toEqual(reason === "failed" ? [] : ["image-1.png"]);
-        expect(lastRecoveredEdit()?.options).toEqual({ components: [] });
+        // The answer below the steering message has the file, and its end deletes the previews.
+        const isPreviewAboveASteer = outputMode === "preview" && reason === "reanchor";
+        expect(allUploadedFileNames(shown)).toEqual(
+          reason === "failed" || isPreviewAboveASteer ? [] : ["image-1.png"],
+        );
+        expect(deletedMessageIds).toEqual(isPreviewAboveASteer ? [] : ["m_1"]);
       },
     );
   });
@@ -966,7 +964,7 @@ describe.concurrent("output operation failures", () => {
 
   it("ends the retries of the final reply on a cancel", async () => {
     const waiting = Promise.withResolvers<void>();
-    const { client, sendAttempts } = createFakeDiscordClient({ failSendAt: 2 });
+    const { client, sendAttempts, deletedMessageIds } = createFakeDiscordClient({ failSendAt: 2 });
     const out = createTestOutput(client, {
       retryClock: {
         now: () => 0,
@@ -985,7 +983,9 @@ describe.concurrent("output operation failures", () => {
     expect((await out.abort("cancel")).status).toBe("ok");
 
     expect((await finished).status).toBe("error");
-    expect(sendAttempts).toHaveLength(2);
+    // The third one repeats the second with its nonce, to find and delete what Discord may have of it.
+    expect(sendAttempts).toHaveLength(3);
+    expect(deletedMessageIds).toHaveLength(1);
   });
 
   it("changes nothing when a cancel arrives after the final reply", async () => {

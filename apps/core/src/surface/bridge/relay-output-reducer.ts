@@ -14,6 +14,8 @@ import { isPossibleNoReplyPrefix } from "@stanley2058/lilac-surface-contracts/re
 
 export type RelayStreamState = {
   readonly totalTextChars: number;
+  /** All that the run has said, also what an earlier part of an inline answer shows. */
+  readonly fullText: string;
   readonly lastTextSeq: number | undefined;
   readonly streamTextPrefixChars: number;
   readonly streamPhaseBoundaryPrefixChars: number;
@@ -49,6 +51,7 @@ export type RelayStreamEvent = Extract<
 export function createRelayStreamState(): RelayStreamState {
   return {
     totalTextChars: 0,
+    fullText: "",
     lastTextSeq: undefined,
     streamTextPrefixChars: 0,
     streamPhaseBoundaryPrefixChars: 0,
@@ -117,6 +120,7 @@ export function reduceRelayStreamEvent(
 ): { readonly state: RelayStreamState; readonly part: SurfaceOutputPart | null } {
   let {
     totalTextChars,
+    fullText,
     lastTextSeq,
     streamTextPrefixChars,
     streamPhaseBoundaryPrefixChars,
@@ -204,6 +208,7 @@ export function reduceRelayStreamEvent(
       if (incomingPhase === "final_answer") finalAnswerText += phasedDelta;
       textPhase = incomingPhase ?? textPhase;
       totalTextChars += outMsg.data.delta.length;
+      fullText += outMsg.data.delta;
 
       if (!bufferNoReplyPrefix) {
         part = { type: "text.delta", delta: visibleDelta, phase: incomingPhase };
@@ -232,6 +237,7 @@ export function reduceRelayStreamEvent(
       streamTextPrefixChars = Math.min(streamTextPrefixChars, outMsg.data.text.length);
       const laneText = outMsg.data.text.slice(streamTextPrefixChars);
       totalTextChars = outMsg.data.text.length;
+      fullText = outMsg.data.text;
       visibleTextAcc = laneText;
       pendingNoReplyPrefix = "";
       bufferNoReplyPrefix = true;
@@ -297,6 +303,7 @@ export function reduceRelayStreamEvent(
   return {
     state: {
       totalTextChars,
+      fullText,
       lastTextSeq,
       streamTextPrefixChars,
       streamPhaseBoundaryPrefixChars,

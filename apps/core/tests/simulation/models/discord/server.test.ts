@@ -105,6 +105,7 @@ test("a user sees the parts of an answer as one text, and a preview only while t
   const first = answer({ content: "one", ...reference(id) });
   answer({ content: "two", ...reference((first.body as { id: string }).id) });
   answer({ content: "three" });
+  answer({ content: "[LILAC_SESSION_DIVIDER] (by user)" });
   say("message-2");
   expect(answerTo(server, "message-1")).toMatchObject({
     text: "one\ntwo\nthree",
@@ -119,5 +120,26 @@ test("a user sees the parts of an answer as one text, and a preview only while t
   expect(left()).toEqual(["reply-1"]);
   expect(leftoversIn(server, CHANNEL).map(({ name }) => name)).toEqual(["reply-1"]);
   server.delete(server.idOf("reply-1"));
+  expect(left()).toEqual([]);
+});
+
+test("a message below the cancelled answer to another request is not a part of it", () => {
+  const { server, channel, say, answer } = open();
+  const { id } = say("message-1");
+  answer({
+    content: "Cancelled.",
+    flags: SUPPRESSED,
+    message_reference: { message_id: id, channel_id: channel },
+  });
+  say("message-2");
+  answer({ content: "two" });
+  const requests = new Map([["reply-1", "message-1"]]);
+  const left = () =>
+    leftoversIn(server, CHANNEL, (name) => requests.get(name)).map(({ name }) => name);
+
+  expect(left()).toEqual(["reply-1"]);
+  requests.set("reply-2", "message-1");
+  expect(left()).toEqual(["reply-1"]);
+  requests.set("reply-2", "message-2");
   expect(left()).toEqual([]);
 });

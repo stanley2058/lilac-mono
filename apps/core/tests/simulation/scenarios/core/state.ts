@@ -148,12 +148,8 @@ export class CoreState {
   readonly lostOutputs = new Set<string>();
   /** The entries that Redis no longer delivers. */
   readonly interrupted = new Set<string>();
-  /** By request, the life of Core whose relay has begun to bring its newest answer to the chat. */
-  readonly relayed = new Map<string, Generation>();
   /** The requests whose answers Core has moved below another message, or is about to. */
   readonly moved = new Set<string>();
-  /** By answer in the chat, the life of Core that began it. */
-  readonly posters = new Map<string, Generation>();
   /** By message, how far it has come. */
   readonly arrivals = new Map<string, Arrival>();
   /** The blob storage, once the case has one. */
@@ -172,9 +168,8 @@ export class CoreState {
   live: SimulatedCore | undefined;
   /** The lives of Core that began to stop, and whether somebody asked for it or an error did. */
   readonly stopping = new Map<Generation, { readonly at: number; readonly isOrderly: boolean }>();
-  /** Those that stopped in order, and those of them that had time to finish what they were writing. */
+  /** Those that stopped in order. */
   readonly stopped = new Set<Generation>();
-  readonly drained = new Set<Generation>();
   /** Those that ran out of time while they stopped, and until when something had troubled them. */
   readonly cutOff = new Map<Generation, number>();
   /** Those that wait for an answer of the blob storage that never comes. */

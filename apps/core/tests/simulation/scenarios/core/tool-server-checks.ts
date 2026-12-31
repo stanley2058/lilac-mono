@@ -3,7 +3,6 @@ import type { ToolClient } from "../../models/runner/tool-client";
 import { attachedName, noteOf } from "../../models/tools/plan";
 import type { PromptedCall } from "../../models/tools/prompt";
 import { owesAnswer } from "./answers";
-import { isDroppedWithSkip } from "./known-faults";
 import type { Check, CoreState } from "./state";
 import { faultOfFile } from "./talk-checks";
 
@@ -48,7 +47,7 @@ export function toolServerChecks(
     const requestId = chat.named(requestOf.get(id)!);
     const runs = [...requests.values()].filter((request) => request.requestId === requestId);
     const isOwed = runs.some((run) => owesAnswer(state, run) && !run.outcome!.code);
-    if (!isOwed || isDroppedWithSkip(state, requestId)) return [];
+    if (!isOwed) return [];
     const { channel } = runs[0]!;
     return faultOfFile({ state, channel, file: attachedName(id), times: 1 });
   };

@@ -97,6 +97,7 @@ export type CoreProduction = {
   readonly liveParents: typeof import("@stanley2058/lilac-workflow/workflow-live-parent-bridge");
   readonly surfaces: typeof import("@stanley2058/lilac-surface-contracts/runtime-descriptor");
   readonly guard: typeof import("@stanley2058/lilac-surface-contracts/produced-ref-guard");
+  readonly answers: typeof import("@stanley2058/lilac-surface-contracts/answer-messages");
   readonly discord: typeof import("@stanley2058/lilac-surface-discord/discord-runtime-descriptor");
   readonly adapter: typeof import("@stanley2058/lilac-surface-discord/discord-adapter");
   readonly indexer: typeof import("@stanley2058/lilac-surface-discord/discord-search-indexer");
@@ -133,6 +134,7 @@ export async function loadCoreProduction({ root }: Production): Promise<CoreProd
     liveParents: await dependency("@stanley2058/lilac-workflow/workflow-live-parent-bridge"),
     surfaces: await dependency("@stanley2058/lilac-surface-contracts/runtime-descriptor"),
     guard: await dependency("@stanley2058/lilac-surface-contracts/produced-ref-guard"),
+    answers: await dependency("@stanley2058/lilac-surface-contracts/answer-messages"),
     discord: await dependency("@stanley2058/lilac-surface-discord/discord-runtime-descriptor"),
     adapter: await dependency("@stanley2058/lilac-surface-discord/discord-adapter"),
     indexer: await dependency("@stanley2058/lilac-surface-discord/discord-search-indexer"),

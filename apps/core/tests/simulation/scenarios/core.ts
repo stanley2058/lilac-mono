@@ -19,7 +19,7 @@ import { redisOutages } from "../models/redis-client";
 import { RedisFaults, type RedisFaultOptions } from "../models/redis-faults";
 import { loadWorkflowSandbox } from "../models/workflow-sandbox";
 import { loadCoreProduction, loadWorkflowProduction } from "../production";
-import { answerChecks, isOwed, missingReplies, unrouted } from "./core/answers";
+import { answerChecks, doubledAnswers, isOwed, missingReplies, unrouted } from "./core/answers";
 import { cancelChecks } from "./core/cancel-checks";
 import { Calendar } from "./core/calendar";
 import { conductChecks, conductFor } from "./core/conduct";
@@ -34,7 +34,7 @@ import { CoreLife } from "./core/life";
 import { ENDS_WITHIN_MS, lifeChecks } from "./core/life-checks";
 import { logChecks } from "./core/log-checks";
 import { modelChecks } from "./core/model-checks";
-import { moveChecks, relayChecks } from "./core/moves";
+import { moveChecks } from "./core/moves";
 import { receptionChecks } from "./core/reception";
 import { replyChecks } from "./core/reply-checks";
 import { requestChecks } from "./core/request-checks";
@@ -299,7 +299,6 @@ export const core: Scenario = {
       ...conductChecks(state),
       receptionChecks(state),
       moveChecks(state),
-      relayChecks(state),
       requestChecks(state),
       modelChecks(state),
       cancelChecks(state),
@@ -333,6 +332,7 @@ export const core: Scenario = {
         ...extra.unfinished(),
         ...missingFiles(state, talk),
         ...leftovers(state),
+        ...doubledAnswers(state),
       ];
       owedAt = at;
       return owed;

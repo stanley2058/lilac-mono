@@ -6,7 +6,6 @@ import { EFFECT } from "../../models/tools/plan";
 import type { PromptedCall } from "../../models/tools/prompt";
 import type { AskedCall } from "../../models/tools/steps";
 import { linesOf, LOG, madeIn, notedIn } from "../../models/tools/workspace";
-import { hasUnsentEnd, wasCutOff } from "./known-faults";
 import type { Check, CoreState } from "./state";
 import { artifactsIn, judge, type Artifacts } from "./tool-results";
 
@@ -18,7 +17,7 @@ const LONGEST_RESULT = 48 * 1024;
  */
 const COMMAND_ENDS_MS = 45_000;
 
-type ToolStatus = { readonly toolCallId: string; readonly status: string };
+type ToolStatus = { readonly toolCallId: string; readonly status: string; readonly run?: number };
 type Started = StartedCommand & { readonly startedAt: number };
 
 function callOf(script: string): string {
@@ -179,7 +178,10 @@ export function toolChecks(
     }
   };
 
-  /** A reply shows a tool as running from its start in the output of the request until its end there. */
+  /**
+   * A reply shows a tool as running from its start in the output of the request until its end there. The first event of
+   * a later run ends the tools of the one before.
+   */
   const requireToolEnds = (): void => {
     for (const { id, requestId, outcome } of state.requests.values()) {
       if (outcome?.kind !== "completed" || ended.has(id)) continue;
@@ -190,14 +192,25 @@ export function toolChecks(
       );
       if (isGoingOn) continue;
       const running = new Set<string>();
+      let newest = 0;
       for (const { fields } of state.outputEvents(requestId)) {
-        if (fields.type !== "evt.agent.output.toolcall") continue;
-        const { toolCallId, status } = (JSON.parse(fields.data!) as { json: ToolStatus }).json;
+        const {
+          run = 0,
+          toolCallId,
+          status,
+        } = (JSON.parse(fields.data!) as { json: ToolStatus }).json;
+        if (run > newest) running.clear();
+        newest = Math.max(newest, run);
+        if (fields.type !== "evt.agent.output.toolcall" || run < newest) continue;
         if (status === "end") running.delete(toolCallId);
         else running.add(toolCallId);
       }
-      const unended = [...running].find((callId) => !wasCutOff(state, callId));
-      if (unended === undefined || hasUnsentEnd(state, requestId)) continue;
+      const [unended] = running;
+      // Without Redis nothing can say that a tool has ended. The last text replaces what the reply shows of it.
+      const isUnsent = simulation.unsentCalls.some((call) =>
+        call.includes(`publish-output(out.req.${requestId})`),
+      );
+      if (unended === undefined || isUnsent) continue;
       violate(
         "tool-status-ends",
         "finish-output",

@@ -1,9 +1,7 @@
 import { TRANSCRIPT_DB } from "../../models/core";
 
 import type { ModelCall } from "../../models/language-model";
-import { isLostWithCore } from "./answers";
 import { mentionsBesideAReply } from "./blocks";
-import { KNOWN_FAULTS } from "./known-faults";
 import type { Check, CoreState, Request } from "./state";
 
 /** By default, Core forgets the work of a request after this time. Its answer stays in the chat. */
@@ -29,7 +27,6 @@ export function contextChecks(state: CoreState): Check {
     request.outcome?.kind === "completed" &&
     !request.outcome.code &&
     request.endedAt! < composedAt(call) &&
-    !isLostWithCore(state, request) &&
     chat.answers.some(
       ({ id, requestId }) => requestId === request.requestId && shownAt.get(id)! < composedAt(call),
     );
@@ -49,9 +46,6 @@ export function contextChecks(state: CoreState): Check {
         request.inputs.some((name) => earlier.inputs.includes(name) && !earlier.answered.has(name)),
     );
   };
-
-  const isForgotten = (request: Request): boolean =>
-    KNOWN_FAULTS.has("message-of-lost-answer-is-forgotten") && isLostWithCore(state, request);
 
   /** Whether the database refused to store which request the answer in the chat belongs to. */
   const isUnlinked = ({ writer }: Request): boolean =>
@@ -129,8 +123,7 @@ export function contextChecks(state: CoreState): Check {
           earlier.inputs.includes(name) &&
           earlier.outcome?.kind === "completed" &&
           !earlier.outcome.code &&
-          earlier.endedAt! < composedAt(call) &&
-          !isForgotten(earlier),
+          earlier.endedAt! < composedAt(call),
       );
     // The history is cut by its own order, where a message that Core has handled late comes after younger ones.
     const oldest = call.inputs[0]!;

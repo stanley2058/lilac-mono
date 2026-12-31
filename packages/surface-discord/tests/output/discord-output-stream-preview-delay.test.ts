@@ -7,7 +7,6 @@ import {
   contentFromOptions,
   createFakeDiscordClient,
   embedDescriptionsFromOptions,
-  hasFiles,
   makeAttachment,
   createTestOutput,
 } from "./discord-output-stream-fixture";
@@ -197,7 +196,7 @@ describe.concurrent("preview delay", () => {
     ["a part", 2, ["Done."]],
   ])("shows a cancel after %s of the final reply was posted", async (_name, failSendAt, posted) => {
     const waiting = Promise.withResolvers<void>();
-    const { out, push, operations } = delayedOutput(
+    const { out, push, operations, deletedMessageIds } = delayedOutput(
       {
         retryClock: {
           now: () => 0,
@@ -223,8 +222,12 @@ describe.concurrent("preview delay", () => {
     const descriptions = operations.flatMap((op) => embedDescriptionsFromOptions(op.options));
     expect(descriptions.at(-1)).toBe("Cancelled.");
     expect(descriptions.join()).not.toContain("Done.");
-    const replies = operations.flatMap((op) => contentFromOptions(op.options) ?? []);
-    expect(replies.map((text) => text.slice(0, 5))).toEqual(posted);
+    // The part that failed is sent again with its nonce, to find and delete what Discord may have of it.
+    const replies = operations.filter(
+      ({ messageId, options }) =>
+        contentFromOptions(options) && !deletedMessageIds.includes(messageId),
+    );
+    expect(replies.map(({ options }) => contentFromOptions(options)!.slice(0, 5))).toEqual(posted);
   });
 
   it.each(["reanchor", "reanchor_interrupt"])(
@@ -240,33 +243,16 @@ describe.concurrent("preview delay", () => {
     },
   );
 
-  it("keeps text and attachments on a reanchor before the preview is due", async () => {
-    const withText = delayedOutput(
-      { retryClock: { now: () => 0, sleep: async () => {} } },
-      { failSendAt: 1 },
-    );
-    await withText.push(commentary);
-    await withText.push({
-      type: "text.delta",
-      delta: ` ${"word ".repeat(600)}Half an`,
-      phase: "final_answer",
-    });
-    await withText.push({ type: "attachment.add", attachment: makeAttachment(2) });
-    await withText.out.abort("reanchor");
-    const withFile = delayedOutput();
-    await withFile.push({ type: "attachment.add", attachment: makeAttachment(1) });
-    await withFile.out.abort("reanchor");
+  it("leaves text and attachments to the answer below a steer before the preview is due", async () => {
+    const { out, push, operations } = delayedOutput();
+    await push(commentary);
+    await push({ type: "text.delta", delta: " Half an", phase: "final_answer" });
+    await push({ type: "attachment.add", attachment: makeAttachment(2) });
 
-    const texts = withText.operations.map((op) => contentFromOptions(op.options) ?? "");
-    expect(texts).toHaveLength(2);
-    expect(texts[0]).toStartWith("Looking into it. word");
-    expect(texts[1]).toEndWith("Half an");
-    expect(withText.operations.map((op) => hasFiles(op.options))).toEqual([false, true]);
-    expect(withText.operations.map((op) => flagsOf(op.options))).toEqual([
-      MessageFlags.SuppressNotifications,
-      MessageFlags.SuppressNotifications,
-    ]);
-    expect(withFile.operations.some((op) => hasFiles(op.options))).toBe(true);
+    (await out.abort("reanchor")).unwrap();
+
+    expect(out.postsWholeText).toBe(true);
+    expect(operations).toEqual([]);
   });
 
   it("posts nothing after a skipped or failed run", async () => {
