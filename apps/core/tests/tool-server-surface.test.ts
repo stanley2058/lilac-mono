@@ -1,4 +1,5 @@
 import { toReplyChainMessage } from "@stanley2058/lilac-surface-discord/request-composition/reply-chain";
+import type { Database } from "bun:sqlite";
 import { describe, expect, it, spyOn } from "bun:test";
 import { Panic, Result } from "better-result";
 import type { ServerToolResult } from "@stanley2058/lilac-plugin-runtime";
@@ -2038,6 +2039,24 @@ describe("tool-server surface", () => {
 
       const newestOnly = await tool.call("surface.activities.recentAgentWrites", { limit: 1 });
       expect(newestOnly).toEqual(out);
+    } finally {
+      transcriptStore.close();
+    }
+  });
+
+  it("returns a failure when recent agent writes cannot be read", async () => {
+    const transcriptStore = new SqliteTranscriptStore(":memory:");
+    const { db } = transcriptStore as unknown as { db: Database };
+    db.run("ALTER TABLE surface_message_to_request RENAME TO unreadable");
+    const tool = new Surface({
+      adapter: new FakeAdapter([], {}),
+      config: discordConfig(["c1"]),
+      transcriptStore,
+    });
+    try {
+      await expect(tool.call("surface.activities.recentAgentWrites", {})).rejects.toThrow(
+        "Recent messages could not be read",
+      );
     } finally {
       transcriptStore.close();
     }

@@ -1729,6 +1729,25 @@ describe("SqliteTranscriptStore", () => {
     });
   });
 
+  it("returns the failure of an owned blob that cannot be read", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    temp.runRaw("PRAGMA foreign_keys = OFF");
+    temp.runRaw("ALTER TABLE core_owned_blobs RENAME TO unreadable");
+    const blob = durableBlob("unread", "unread");
+    const read = Result.gen(function* () {
+      return Result.ok(yield* store.readCoreOwnedBlob(blob.objectId));
+    });
+    const failure = {
+      status: "error",
+      error: { _tag: "TranscriptStoreSqliteDriverFailure" },
+    };
+    expect(read).toMatchObject(failure);
+    expect(
+      store.putCoreOwnedBlob({ blob, mediaType: "text/plain", filename: "unread.txt" }),
+    ).toMatchObject(failure);
+  });
+
   it("keeps the first admitted surface projection and its owned blob immutable", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();
@@ -2260,6 +2279,17 @@ describe("SqliteTranscriptStore", () => {
         })
         .unwrap(),
     ).toBe("transformed-request-lineage");
+    temp.runRaw("ALTER TABLE surface_message_to_request RENAME TO unreadable");
+    expect(
+      store.validateCorePrimaryLineageReferences({
+        manifest: manifestFor([atom], transformedMetadataMessages, [requestAlias]),
+        ...sessionScope,
+      }),
+    ).toMatchObject({
+      status: "error",
+      error: { _tag: "TranscriptStoreSqliteDriverFailure" },
+    });
+    temp.runRaw("ALTER TABLE unreadable RENAME TO surface_message_to_request");
     const constrained = temp.openRaw();
     constrained.run("PRAGMA foreign_keys = ON");
     expect(() =>

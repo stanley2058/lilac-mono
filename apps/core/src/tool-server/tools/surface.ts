@@ -1,6 +1,7 @@
 import { isMarkedGithubAgentComment } from "@stanley2058/lilac-surface-github/github-comment-marker";
 import type { DiscordSearchService } from "@stanley2058/lilac-discord-store/discord-search-store";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { readBunSqlite } from "@stanley2058/lilac-utils/persistence";
 import { z } from "zod";
 import fs from "node:fs/promises";
 import { basename } from "node:path";
@@ -1426,11 +1427,16 @@ export class Surface extends DefinedServerTool {
       const pageSize = Math.min(200, Math.max(targetLimit, 20));
 
       while (out.length < targetLimit) {
-        const rows = listRecentAgentWrites.call(transcriptStore, {
-          limit: pageSize,
-          offset,
-          client: input.client,
-        });
+        const read = readBunSqlite(() =>
+          listRecentAgentWrites.call(transcriptStore, {
+            limit: pageSize,
+            offset,
+            client: input.client,
+          }),
+        );
+        if (read.isErr())
+          return Result.err(surfaceFailure("unavailable", "Recent messages could not be read"));
+        const rows = read.value;
         if (rows.length === 0) break;
 
         offset += rows.length;

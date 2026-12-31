@@ -1880,7 +1880,11 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     return Result.gen(function* (this: SqliteTranscriptStore) {
       const input = inputValue;
       const ownerId = input.blob.objectId;
-      if (this.isCoreOwnedBlobDeletionClaimed(ownerId)) {
+      const isClaimed = () =>
+        this.readFromSqlite("read-core-owned-blob-claim", () =>
+          this.isCoreOwnedBlobDeletionClaimed(ownerId),
+        );
+      if (yield* isClaimed()) {
         return Result.err(
           new CoreOwnedBlobIntegrityError(`Owned blob '${ownerId}' is pending deletion`),
         );
@@ -1913,7 +1917,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         ),
       );
       const stored = yield* this.readCoreOwnedBlob(ownerId);
-      if (this.isCoreOwnedBlobDeletionClaimed(ownerId)) {
+      if (yield* isClaimed()) {
         return Result.err(
           new CoreOwnedBlobIntegrityError(`Owned blob '${ownerId}' is pending deletion`),
         );
@@ -2775,12 +2779,14 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           projectionFormatVersion: CORE_SURFACE_PROJECTION_FORMAT_VERSION,
         });
         if (!projection) return Result.ok(true);
-        const mapping = this.db
-          .query<{ request_id: string }, [string, string, string]>(
-            `SELECT request_id FROM surface_message_to_request
+        const mapping = yield* this.readFromSqlite("read-request-alias", () =>
+          this.db
+            .query<{ request_id: string }, [string, string, string]>(
+              `SELECT request_id FROM surface_message_to_request
                  WHERE platform = ? AND channel_id = ? AND message_id = ?`,
-          )
-          .get(alias.requestClient, alias.sessionId, alias.messageId);
+            )
+            .get(alias.requestClient, alias.sessionId, alias.messageId),
+        );
         if (mapping?.request_id !== requestId) return Result.ok(true);
       }
       return Result.ok(false);
@@ -2866,13 +2872,15 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
             if (transcript.contextMeta?.type !== "compaction") {
               return Result.ok("stale-checkpoint-lineage");
             }
-            const linkedOutput = this.db
-              .query(
-                `SELECT 1 FROM surface_message_to_request
+            const linkedOutput = yield* this.readFromSqlite("read-checkpoint-output", () =>
+              this.db
+                .query(
+                  `SELECT 1 FROM surface_message_to_request
                WHERE request_id = ? AND platform = ? AND channel_id = ? AND deleted_ts IS NULL
                LIMIT 1`,
-              )
-              .get(atom.requestId, input.requestClient, input.sessionId);
+                )
+                .get(atom.requestId, input.requestClient, input.sessionId),
+            );
             if (!linkedOutput) return Result.ok("stale-checkpoint-lineage");
           }
         }
@@ -2966,12 +2974,17 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
 
   readCoreOwnedBlob(
     ownerId: string,
-  ): ResultType<CoreOwnedBlob | null, CoreOwnedBlobIntegrityError> {
-    const row = this.db
-      .query<CoreOwnedBlobRow, [string]>("SELECT * FROM core_owned_blobs WHERE owner_id = ?")
-      .get(ownerId);
-    if (!row) return Result.ok(null);
-    return decodeCoreOwnedBlobRow(row);
+  ): ResultType<
+    CoreOwnedBlob | null,
+    CoreOwnedBlobIntegrityError | TranscriptStoreSqliteDriverFailure
+  > {
+    const row = this.readFromSqlite("read-core-owned-blob", () =>
+      this.db
+        .query<CoreOwnedBlobRow, [string]>("SELECT * FROM core_owned_blobs WHERE owner_id = ?")
+        .get(ownerId),
+    );
+    if (row.isErr()) return Result.err(row.error);
+    return row.value ? decodeCoreOwnedBlobRow(row.value) : Result.ok(null);
   }
 
   private isCoreOwnedBlobDeletionClaimed(ownerId: string): boolean {
