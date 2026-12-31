@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { type ModelMessage } from "ai";
+import { type ModelMessage, type ToolSet } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { applyToRunningAgent } from "../../../src/surface/bridge/bus-agent-runner/controls";
@@ -24,6 +24,42 @@ function countingAgent() {
   });
   return { agent, calls };
 }
+
+/** An agent whose model says nothing until it is told to stop. */
+function workingAgent() {
+  const asked = Promise.withResolvers<AbortSignal>();
+  const agent = new AiSdkPiAgent({
+    system: "test",
+    tools: {},
+    model: new MockLanguageModelV4({
+      modelId: "controls",
+      doStream: async ({ abortSignal }) => {
+        const stopped = Promise.withResolvers<never>();
+        abortSignal!.addEventListener("abort", () => stopped.reject(abortSignal!.reason));
+        asked.resolve(abortSignal!);
+        return await stopped.promise;
+      },
+    }),
+  });
+  return { agent, asked: asked.promise };
+}
+
+/** Applies the controls of one session, each after those before it, as the runner does. */
+function sessionControls(agent: AiSdkPiAgent<ToolSet>, activeRun: SessionQueue["activeRun"]) {
+  let settled = Promise.resolve();
+  const order = (operation: () => Promise<void>): void => {
+    settled = settled.then(operation).catch(() => undefined);
+  };
+  const apply = (entry: Enqueued) =>
+    applyToRunningAgent(agent, entry, new Set(), activeRun, () => undefined, order, {
+      isCurrent: () => true,
+      acceptsInput: () => true,
+      dropEnded: async () => undefined,
+    });
+  return { apply, settled: () => settled };
+}
+
+const CANCEL = { ...controlEntry("interrupt", ""), raw: { cancel: true } } as Enqueued;
 
 function controlEntry(queue: Enqueued["queue"], text: string): Enqueued {
   return {
@@ -193,5 +229,56 @@ describe("applyToRunningAgent", () => {
     expect(retained).toEqual(["prompted", "queued"]);
     expect(calls.count).toBeGreaterThan(0);
     expect(agent.state.messages.filter(({ role }) => role === "user")).toHaveLength(2);
+  });
+
+  it("lets later controls through while the turn of an idle interrupt goes on", async () => {
+    const { agent, asked } = workingAgent();
+    const controls = sessionControls(agent, fakeActiveRun(null));
+    await controls.apply(controlEntry("interrupt", "do this"));
+    await asked;
+    await controls.settled();
+
+    expect(agent.state.isStreaming).toBe(true);
+    agent.cancel();
+    await agent.waitForIdle();
+  });
+
+  it("stops the agent at a cancel while an earlier control still settles", async () => {
+    const { agent, asked } = workingAgent();
+    const activeRun = fakeActiveRun(null);
+    const running = agent.prompt("work");
+    const signal = await asked;
+    const earlier = Promise.withResolvers<void>();
+    await applyToRunningAgent(
+      agent,
+      CANCEL,
+      new Set(),
+      activeRun,
+      () => undefined,
+      (operation) => void earlier.promise.then(operation),
+      { isCurrent: () => true, acceptsInput: () => true, dropEnded: async () => undefined },
+    );
+
+    expect(signal.aborted).toBe(true);
+    await running;
+    earlier.resolve();
+  });
+
+  it("stops the agent at a cancel when its children cannot be ended", async () => {
+    const { agent, asked } = workingAgent();
+    const activeRun = Object.assign(fakeActiveRun(null)!, {
+      liveParent: {
+        snapshot: () => ({ hasPendingCompletions: false }),
+        cancelAll: async () => Promise.reject(new Error("the store is full")),
+      },
+    });
+    const controls = sessionControls(agent, activeRun);
+    const running = agent.prompt("work");
+    const signal = await asked;
+    await controls.apply(CANCEL);
+    await controls.settled();
+
+    expect(signal.aborted).toBe(true);
+    await running;
   });
 });

@@ -7,12 +7,13 @@ diff --git a/apps/core/src/surface/bridge/bus-agent-runner/controls.ts b/apps/co
 index e00aa02e0..2caa8f876 100644
 --- a/apps/core/src/surface/bridge/bus-agent-runner/controls.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner/controls.ts
-@@ -75,5 +75,4 @@ export async function applyToRunningAgent(
-     cancelledByRequestId.add(entry.requestId);
+@@ -121,5 +121,5 @@
+     notifyWaiters?.();
      settle(async () => {
--      await liveParent?.cancelAll("parent request aborted");
-       // A running command can still become an await job, so the stop and the abort must not be apart.
-       const jobsStopped = activeRun?.stopAwaitJobs?.();
+-      await Promise.all([liveParent?.cancelAll("parent request aborted"), jobsStopped]);
++      await jobsStopped;
+     });
+   };
 diff --git a/packages/workflow/src/workflow-live-parent-bridge.ts b/packages/workflow/src/workflow-live-parent-bridge.ts
 index 044c637c1..a96fd8ed2 100644
 --- a/packages/workflow/src/workflow-live-parent-bridge.ts

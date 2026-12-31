@@ -115,13 +115,13 @@ async function applyInTurn(
     if (activeRun) activeRun.acceptsInput = false;
     activeRun?.cancelled.resolve("cancelled");
     cancelledByRequestId.add(entry.requestId);
+    // Neither an earlier control nor a failure to end the children may keep the agent at work.
+    // A running command can still become an await job, so the stop and the abort must not be apart.
+    const jobsStopped = activeRun?.stopAwaitJobs?.();
+    agent.cancel();
+    notifyWaiters?.();
     settle(async () => {
-      await liveParent?.cancelAll("parent request aborted");
-      // A running command can still become an await job, so the stop and the abort must not be apart.
-      const jobsStopped = activeRun?.stopAwaitJobs?.();
-      agent.cancel();
-      await jobsStopped;
-      notifyWaiters?.();
+      await Promise.all([liveParent?.cancelAll("parent request aborted"), jobsStopped]);
     });
   };
 
@@ -191,10 +191,8 @@ async function applyInTurn(
             retainAppliedControl({ kind: "queued", inputId: agent.steer(merged) });
             return interruptForSteer();
           }
-          retainAppliedControl({ kind: "prompted" });
-          activeRun?.nativeOutput?.input(userInputText(entry.messages));
-          await agent.interrupt(merged);
-          notifyWaiters?.();
+          // Not awaited, because the later controls must not wait until its whole turn ends.
+          promptWhileIdle();
         });
         return "applied";
       }

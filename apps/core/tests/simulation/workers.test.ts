@@ -97,7 +97,7 @@ test.each<Story>([
     decisions: { "wants:message-1": 1, [USES]: "deferred", "quit:child-1": 10 },
     history: [
       "10 child-1 ended: cancelled parent request aborted",
-      "250 channel-1/message-1 ended: cancelled",
+      "10 channel-1/message-1 ended: cancelled",
     ],
   },
 ])("$what", async ({ extra, decisions, history }) => {
