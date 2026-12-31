@@ -17,6 +17,8 @@ const FAILED: ReadonlySet<string> = new Set([
 /** As in request-composition.ts: how much of a channel a prompt has by itself. */
 const MOST_MESSAGES = 8;
 const MAX_AGE_MS = 3 * 60 * 60_000;
+/** As in discord-request-router.ts: what a prompt says that the router had to make without the channel. */
+const WITHOUT_CHANNEL = "System notice: The messages before this one could not be read.";
 
 /** A message of a user as a prompt shows it. */
 type Quoted = {
@@ -234,9 +236,12 @@ export function promptChecks(state: CoreState, talk: Talk): Check {
         break;
       from = index;
     }
-    // Core reads the channel from Discord for each prompt, so no fault since then excuses a missing message.
+    // Core reads the channel from Discord for each prompt, so no fault since then excuses a missing message. Only when
+    // a fault keeps Core from that does it make a prompt without the channel, and says so there.
     const missing = expected.slice(from).find(({ name }) => !request.names.has(name));
     if (!missing) return;
+    const saysSo = request.texts.some((text) => text.includes(WITHOUT_CHANNEL));
+    if (saysSo && !isHeard(missing.writtenAt)) return;
     complain(
       "context-is-complete",
       own === undefined ? "latest" : "continue",
