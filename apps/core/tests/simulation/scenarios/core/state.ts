@@ -59,7 +59,12 @@ export type Message = {
 };
 
 /** The last text that the runner has published for a request. The relay shows it in the chat. */
-export type Output = { readonly id: string; readonly text: string; readonly at: number };
+export type Output = {
+  /** The delivery whose run has published it. Nothing for a request that intake could not take in. */
+  readonly id: string | undefined;
+  readonly text: string;
+  readonly at: number;
+};
 
 /** What the router made of messages. */
 export type Request = {
@@ -328,7 +333,7 @@ export class CoreState {
     const { fields } = entry;
     const output = {
       id: (JSON.parse(fields.headers!) as { json: Record<string, string> }).json
-        .request_delivery_id!,
+        .request_delivery_id,
       text: (JSON.parse(fields.data!) as { json: { finalText: string } }).json.finalText,
       at: Number(fields.ts),
     };

@@ -1,0 +1,18 @@
+scenario: core
+cases: 1000
+A request that Core cannot take in fails without a word, because nothing tells the relay to begin an answer.
+`work-settles-in-one-life` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 46e53891f..6c6136b20 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -8586,8 +8586,6 @@ export async function startBusAgentRunner(params: {
+           error: INTAKE_FAILED_TEXT,
+         });
+       case "request": {
+-        const replied = await bus.publish(lilacEventTypes.EvtRequestReply, {}, { headers });
+-        unwrapOrSignalHostFailure(replied);
+         await recordUnclaimedWorkflowEnd(
+           {
+             requestId: headers.request_id,

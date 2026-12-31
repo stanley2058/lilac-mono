@@ -10,6 +10,9 @@ const CANCELLED = /(?:^|\n\n)Cancelled\.$/u;
 /** The relay ends an answer with this for each file that it could not get. */
 const MISSING_FILE = /(?:^|\n\n?)Could not attach `([^`]+)`\.$/u;
 
+/** The end of a request whose record is damaged so much that it names no user. */
+const NAMES_NOBODY = "record-damaged";
+
 /** The text without what the relay says below it of files that are lost indeed. */
 export function withoutLostFiles(state: CoreState, requestId: string, text: string): string {
   const [notice, file] = MISSING_FILE.exec(text) ?? [];
@@ -72,15 +75,29 @@ function hasTakenOver({ queue, names, recordedAt }: Request, late: Request, name
   return recordedAt >= late.recordedAt && recordedAt <= late.endedAt!;
 }
 
+/** A request that Core gives up on without a run still has to say so in the chat. */
+function untoldFailureOf(state: CoreState, { id, requestId, inputs, outcome }: Request) {
+  // Nothing names the user of a record that cannot be read.
+  if (outcome!.code === NAMES_NOBODY) return undefined;
+  // Intake does not know the run of what it publishes.
+  const told = state
+    .outputsOf(requestId)
+    .filter((output) => (output.id ?? id) === id && output.text.startsWith("Error: "));
+  const shown = shownFor(state, requestId);
+  if (told.some(({ text }) => shown.includes(text))) return undefined;
+  return `${inputs.join(" ")} failed (${outcome!.code}), and nobody was told`;
+}
+
 /** What a request that has ended still owes to its user. */
 function missingOf(state: CoreState, request: Request): string | undefined {
   const { id, requestId, inputs, outcome } = request;
   const subject = inputs.join(" ");
+  if (outcome!.kind === "failed" && outcome!.code) return untoldFailureOf(state, request);
   if (outcome!.code) {
     const requests = [...state.requests.values()];
     const endsOf = (id: string): readonly (string | undefined)[] =>
       requests.filter((other) => other.requestId === id).map((other) => other.outcome?.kind);
-    // Another request has taken what it asks for, and can fail with it.
+    // The request that has taken what it asks for has failed, and tells of that itself.
     if (endsOf(requestId).includes("failed")) return undefined;
     const isOver = (name: string): boolean =>
       requests
