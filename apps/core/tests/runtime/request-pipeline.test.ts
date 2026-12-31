@@ -565,6 +565,7 @@ describe("request delivery maintenance", () => {
             });
           },
         },
+        recoverUnheldRuns: async () => undefined,
         logger: quiet,
         reportFatalError: (error) => {
           throw error;
