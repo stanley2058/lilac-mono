@@ -119,6 +119,7 @@ const startHeartbeat: Start = async (bus, reportFatalError) => {
       bus,
       subscriptionId: "heartbeat",
       config: parseCoreConfigV2ToUniversal({}),
+      hasUnfinishedRequest: () => Result.ok(true),
       reportFatalError,
     })
   ).unwrap();

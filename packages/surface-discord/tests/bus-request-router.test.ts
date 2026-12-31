@@ -4449,6 +4449,44 @@ describe("a message whose event is handled twice", () => {
     await stop();
   });
 
+  it.each([
+    ["its end never arrives", [["running", "discord:chan:m1"]], undefined],
+    [
+      "its start arrives after its end",
+      [
+        ["resolved", "discord:chan:m1"],
+        ["running", "discord:chan:m1"],
+      ],
+      undefined,
+    ],
+    [
+      "its start arrives while another one runs",
+      [
+        ["running", "batch"],
+        ["running", "discord:chan:m1"],
+      ],
+      "batch",
+    ],
+  ] as const)("adds nothing to an ended request when %s", async (_, events, running) => {
+    const ended = new Set<string>();
+    const { bus, received, router, publishMessage, stop } = await startRouting({
+      messages,
+      requestDelivery: withMessages({
+        prepareAndPublish: async ({ envelope }) => {
+          received.push(envelope);
+          return Result.ok(undefined);
+        },
+        hasUnfinishedRequest: (requestId) => Result.ok(!ended.has(requestId)),
+      }),
+    });
+    await publishMessage("m1", { mentionsBot: true });
+    ended.add("discord:chan:m1");
+    for (const [state, requestId] of events) await publishLifecycle(bus, state, requestId, "chan");
+
+    expect(router.activeRequest("chan")?.requestId).toBe(running);
+    await stop();
+  });
+
   it("joins a running request once", async () => {
     const delivery = rememberingDelivery();
     const { publishMessage, stop } = await startRouting({

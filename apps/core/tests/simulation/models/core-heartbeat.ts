@@ -17,6 +17,7 @@ export function heartbeatConfig(plan: HeartbeatPlan): object {
 export function createCoreHeartbeat({
   production: { process, order },
   bus,
+  requests,
   fixedConfig,
   fatal,
 }: Parameters<ExtendCore>[0]): CoreExtension {
@@ -27,6 +28,7 @@ export function createCoreHeartbeat({
           bus,
           subscriptionId: "heartbeat",
           initialExternalState,
+          hasUnfinishedRequest: (requestId) => requests.hasUnfinishedRequest(requestId),
           reportFatalError: fatal,
           ...(fixedConfig ? { config: fixedConfig } : {}),
         });

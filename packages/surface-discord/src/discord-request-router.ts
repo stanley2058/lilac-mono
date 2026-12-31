@@ -937,13 +937,23 @@ export async function startDiscordRequestRouter(
   const relayNoncesByRequestId = new Map<string, Set<string>>();
   // The mode each session was last routed under, so relay admission matches the router.
   const sessionModeBySession = new Map<string, SessionMode>();
+  /** Redis can deliver the start of a request again after its end, and can lose the end. */
+  function activeRequestIn(sessionId: string): ActiveSessionState | undefined {
+    const active = activeBySession.get(sessionId);
+    if (!active || active.publishing || mayRun(active.requestId)) return active;
+    activeBySession.delete(sessionId);
+    return undefined;
+  }
+  function mayRun(requestId: string): boolean {
+    return params.requestDelivery.hasUnfinishedRequest(requestId).unwrapOr(true);
+  }
   function relayAdmission(input: {
     readonly sessionId: string;
     readonly replyToMessageId?: string;
     readonly replyToBot: boolean;
     readonly steer?: boolean;
   }): DiscordRelayAdmission {
-    const active = activeBySession.get(input.sessionId);
+    const active = activeRequestIn(input.sessionId);
     if (!active) return { kind: "starts", queued: false };
     if (input.steer) return { kind: "joins", requestId: active.requestId };
     const joins = relayJoinsActiveRequest({
@@ -1276,7 +1286,7 @@ export async function startDiscordRequestRouter(
           );
         }
 
-        if (msg.data.state === "running") {
+        if (msg.data.state === "running" && mayRun(requestId)) {
           const current = activeBySession.get(sessionId);
           if (current?.requestId !== requestId) {
             activeBySession.set(sessionId, {
@@ -1551,7 +1561,7 @@ export async function startDiscordRequestRouter(
     });
     const gateEnabled = resolveSessionGateEnabled(cfg, sessionId, parentChannelId, flags.guildId);
 
-    const active = activeBySession.get(sessionId);
+    const active = activeRequestIn(sessionId);
     if (active?.requestId === latencyRequestId) return;
 
     const logRouteDecision = (input: {
@@ -1895,7 +1905,7 @@ export async function startDiscordRequestRouter(
     message: DiscordMessageKey,
   ): ResultType<DiscordCancelTarget, DiscordRequestDeliveryFailed> {
     const { channelId, messageId } = message;
-    const active = activeBySession.get(channelId);
+    const active = activeRequestIn(channelId);
     if (active?.activeOutputMessageIds.has(messageId))
       return Result.ok({ kind: "request", requestId: active.requestId });
     return params.requestDelivery.findMessage(message).andThen((known) => {
@@ -2018,7 +2028,7 @@ export async function startDiscordRequestRouter(
     const transformUserText = stripRoutingDirectives(message.text, botNames);
 
     await activeBySession.get(sessionId)?.publishing;
-    const active = activeBySession.get(sessionId);
+    const active = activeRequestIn(sessionId);
     // The router can still hold a request that has ended, because it reads of the end later.
     const isOpen =
       active !== undefined &&
@@ -2712,7 +2722,7 @@ export async function startDiscordRequestRouter(
       }),
     );
 
-    const active = activeBySession.get(sessionId);
+    const active = activeRequestIn(sessionId);
     if (active) return publishBatchBehindActiveRequest(active.requestId, b);
 
     const requestId = randomRequestId();
@@ -3204,7 +3214,7 @@ export async function startDiscordRequestRouter(
       done,
       publishJobWake,
       activeRequest: (sessionId) => {
-        const active = activeBySession.get(sessionId);
+        const active = activeRequestIn(sessionId);
         return active
           ? { requestId: active.requestId, outputMessageIds: [...active.activeOutputMessageIds] }
           : undefined;

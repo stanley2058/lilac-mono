@@ -136,6 +136,7 @@ export async function startHeartbeatServiceResult(params: {
   initialExternalState?: {
     activeRequestIds?: readonly string[];
   };
+  hasUnfinishedRequest: (requestId: string) => ResultType<boolean, Error>;
   now?: () => number;
   timers?: HeartbeatTimers;
   reportFatalError: (error: Error) => void;
@@ -307,6 +308,13 @@ export async function startHeartbeatServiceResult(params: {
     });
   }
 
+  /** Redis can deliver the start of a request again after its end, and can lose the end. */
+  function forgetEndedRequests(requestIds: Set<string>): void {
+    for (const requestId of requestIds) {
+      if (!params.hasUnfinishedRequest(requestId).unwrapOr(true)) requestIds.delete(requestId);
+    }
+  }
+
   async function tick(reason: HeartbeatWakeReason): Promise<void> {
     if (stopped) return;
     if (activeTick) {
@@ -325,6 +333,9 @@ export async function startHeartbeatServiceResult(params: {
         clearRetryTimer();
         return;
       }
+
+      forgetEndedRequests(outstandingHeartbeatRequestIds);
+      forgetEndedRequests(activeExternalRequestIds);
 
       if (outstandingHeartbeatRequestIds.size > 0) {
         scheduleRetry();

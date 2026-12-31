@@ -16,10 +16,7 @@ export function withMessages(port: TestRequestDelivery): DiscordRequestDeliveryP
       known.set(formatDiscordMessageRequestId(message), { kind: "withdrawn" });
       return Result.ok(undefined);
     },
-    hasUnfinishedRequest: (requestId) =>
-      Result.ok(
-        [...known.values()].some((one) => "requestId" in one && one.requestId === requestId),
-      ),
+    hasUnfinishedRequest: () => Result.ok(true),
     ...port,
     prepareAndPublish: async (request) => {
       const { requestDeliveryId, requestId, inputMessageKeys = [] } = request;

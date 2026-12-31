@@ -40,6 +40,7 @@ describe("heartbeat through the production Redis bus", () => {
       await startHeartbeatServiceResult({
         bus: fixture.bus,
         subscriptionId: "heartbeat",
+        hasUnfinishedRequest: () => Result.ok(true),
         config,
         now: () => now,
         reportFatalError: (error) => {
@@ -116,6 +117,7 @@ describe("heartbeat through the production Redis bus", () => {
       await startHeartbeatServiceResult({
         bus: fixture.bus,
         subscriptionId: "heartbeat",
+        hasUnfinishedRequest: () => Result.ok(true),
         config: parseCoreConfigV3ToUniversal({
           configVersion: 3,
           surface: { heartbeat: { enabled: true, quietAfterActivityMs: 1 } },

@@ -23,12 +23,17 @@ import {
 } from "../../../../packages/event-bus/tests/helpers/result-raw-bus";
 
 async function startHeartbeatService(
-  params: Omit<Parameters<typeof startHeartbeatServiceResult>[0], "reportFatalError">,
+  params: Omit<
+    Parameters<typeof startHeartbeatServiceResult>[0],
+    "reportFatalError" | "hasUnfinishedRequest"
+  > &
+    Partial<Pick<Parameters<typeof startHeartbeatServiceResult>[0], "hasUnfinishedRequest">>,
 ) {
   const started = await startHeartbeatServiceResult({
     reportFatalError: (error) => {
       throw error;
     },
+    hasUnfinishedRequest: () => Result.ok(true),
     ...params,
   });
   if (started.status === "error") {
@@ -549,6 +554,33 @@ describe("heartbeat service", () => {
 
     await stop();
   });
+
+  it.each(["discord-session", "__heartbeat__"])(
+    "does not wait for an ended request of %s whose start Redis delivers late",
+    async (sessionId) => {
+      const open = new Set(["late"]);
+      const { bus, requests, service, stop } = await startHeartbeatWithRequests({
+        now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
+        timers: createFakeTimers().timers,
+        hasUnfinishedRequest: (requestId) => Result.ok(open.has(requestId)),
+      });
+      await bus.publish(
+        lilacEventTypes.EvtRequestLifecycleChanged,
+        { state: "running", ts: 1 },
+        {
+          headers: { request_id: "late", session_id: sessionId, request_client: "discord" },
+        },
+      );
+      await service.tick("interval");
+      expect(requests).toHaveLength(0);
+
+      open.clear();
+      await service.tick("interval");
+      expect(requests).toHaveLength(1);
+
+      await stop();
+    },
+  );
 
   it("coalesces concurrent ticks into a single heartbeat request", async () => {
     const fakeTimers = createFakeTimers();

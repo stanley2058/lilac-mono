@@ -2059,6 +2059,8 @@ export async function createCoreRuntime(
                   bus: durableBus,
                   subscriptionId: subId(subscriptionPrefix, "heartbeat"),
                   initialExternalState,
+                  hasUnfinishedRequest: (requestId) =>
+                    requestDeliveryStore!.hasUnfinishedRequest(requestId),
                   reportFatalError,
                 })
               ).mapError((error) =>

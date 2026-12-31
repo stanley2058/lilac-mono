@@ -87,10 +87,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // it waited for has ended. The preview is discarded for that, and with it the file, though the tool has told the agent
   // that the reply has it.
   "skipped-answer-drops-its-file",
-  // When Core ends before it acknowledges that a request runs, Redis delivers that event again after the one of its end.
-  // The heartbeat then waits for this request, and does not run any more until Core starts again. The same happens when
-  // Redis loses the event of the end.
-  "late-event-silences-heartbeat",
   // The relay ends the answer of a cancelled request in the chat. Output that comes meanwhile waits for that, and the
   // relay then waits for the reader of this output. So it never ends, takes no further cancel, and holds up the next
   // stop of Core until its forced exit.
