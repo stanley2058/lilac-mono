@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 
 import {
   BlobAdapterFailure,
@@ -663,3 +663,108 @@ for (const maxListKeys of [1, 1_000]) {
     });
   });
 }
+
+describe("S3 storage that does not answer", () => {
+  const silence = <T>() => new Promise<T>(() => {});
+
+  class SilentS3Client extends FakeS3Client {
+    readonly aborted: string[] = [];
+    override exists = () => silence<boolean>();
+    override write = () => silence<number>();
+    override delete = () => silence<void>();
+    override list = () => silence<never>();
+    override readonly fetch = (_input: string | URL | Request, init?: RequestInit) => {
+      init?.signal?.addEventListener("abort", () => this.aborted.push(init.method ?? "GET"));
+      return silence<Response>();
+    };
+  }
+
+  /** Lets the time pass until the operation has ended, and says how much that took. */
+  async function ended<T>(start: () => Promise<T>): Promise<{ value: T; afterMs: number }> {
+    jest.useFakeTimers({ now: 0 });
+    try {
+      let value: { readonly value: T } | undefined;
+      void start().then((result) => {
+        value = { value: result };
+      });
+      while (Date.now() < 60 * 60_000) {
+        for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+        if (value) return { value: value.value, afterMs: Date.now() };
+        jest.advanceTimersByTime(1_000);
+      }
+      throw new Error("The operation goes on");
+    } finally {
+      jest.useRealTimers();
+    }
+  }
+
+  const key = "b1_00000000000000000000000000000001";
+  test.each<[string, number, (adapter: S3BlobBackend) => Promise<unknown>]>([
+    ["initialize", 30_000, (adapter) => adapter.initialize({ createIfMissing: true })],
+    ["readMetadata", 30_000, (adapter) => adapter.readMetadata(key)],
+    ["readReservation", 60_000, (adapter) => adapter.readReservation(key)],
+    ["createReservation", 60_000, (adapter) => adapter.createReservation(key, "{}")],
+    ["deleteKeys", 30_000, (adapter) => adapter.deleteKeys([key])],
+    ["openContent", 30_000, (adapter) => adapter.openContent(key)],
+    ["listExpiredReservationIds", 30_000, (adapter) => adapter.listExpiredReservationIds(1, 2)],
+  ])("%s fails after %d ms", async (_operation, limitMs, run) => {
+    const { value, afterMs } = await ended(() => run(backend(new SilentS3Client())));
+    expect(value).toMatchObject({ error: { _tag: "BlobAdapterFailure", kind: "timeout" } });
+    expect(afterMs).toBe(limitMs);
+  });
+
+  test("a request that is given up is aborted", async () => {
+    const client = new SilentS3Client();
+    await ended(() => backend(client).readReservation(key));
+    expect(client.aborted).toEqual(["GET", "GET", "GET", "GET"]);
+  });
+
+  test("an upload fails when the network takes nothing", async () => {
+    const client = new FakeS3Client();
+    client.flushSink = () => silence<number>();
+    const { value, afterMs } = await ended(async () => {
+      const sink = (await backend(client).openSink(key, "generation")).unwrap();
+      return sink.write(new Uint8Array(25 * MIB));
+    });
+    expect(value).toMatchObject({ error: { kind: "timeout" } });
+    expect(afterMs).toBe(5 * 60_000);
+  });
+
+  test("a read lasts as long as its content arrives, and fails when nothing more does", async () => {
+    let sent = 0;
+    let isCancelled = false;
+    const client = new FakeS3Client();
+    client.values.set(`tenant/blobs/${key}`, new Uint8Array(1));
+    const file = client.file.bind(client);
+    client.file = (name) => ({
+      ...file(name),
+      stream: () =>
+        new ReadableStream<Uint8Array>({
+          pull: async (controller) => {
+            sent += 1;
+            if (sent > 4) return silence<void>();
+            // test-wait-justification: runs on fake timers, which stand for a slow network
+            await new Promise((resolve) => setTimeout(resolve, 20_000));
+            controller.enqueue(new Uint8Array(1));
+          },
+          cancel: () => {
+            isCancelled = true;
+          },
+        }),
+    });
+    let received = 0;
+    const { value, afterMs } = await ended(async () => {
+      const stream = (await backend(client).openContent(key)).unwrap()!;
+      const reader = stream.getReader();
+      const readAll = async (): Promise<unknown> => {
+        while (!(await reader.read()).done) received += 1;
+        return "complete";
+      };
+      return readAll().catch((error: unknown) => error);
+    });
+    expect(value).toMatchObject({ message: "S3 request timed out" });
+    expect(received).toBe(4);
+    expect(afterMs).toBe(4 * 20_000 + 30_000);
+    expect(isCancelled).toBe(true);
+  });
+});

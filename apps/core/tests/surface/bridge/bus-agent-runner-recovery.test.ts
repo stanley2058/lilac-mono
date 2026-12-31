@@ -580,6 +580,7 @@ describe("durable accepted runner recovery", () => {
       await runner.waitForIdle();
       expect(store.load(controlDeliveryId).unwrap().state).toBe("terminal");
       expect(reconciledControlStates).toEqual(["terminal"]);
+      (await requestDelivery.maintain()).unwrap();
       expect((await TEST_BLOB_STORE.open(reference)).status).toBe("error");
     } finally {
       releaseFirst.resolve(undefined);

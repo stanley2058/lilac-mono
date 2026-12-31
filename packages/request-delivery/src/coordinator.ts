@@ -659,16 +659,8 @@ export class RequestDeliveryCoordinator<
         ? {}
         : { finalReplayDeadline: input.finalReplayDeadline }),
     });
-    return terminalized.match<
-      () => Promise<ResultType<RequestDeliveryTerminalizeResult, RequestDeliveryStoreError>>
-    >({
-      err: (error) => async () => Result.err(error),
-      ok: (value) => async () => {
-        this.#activity?.requestSettled(input.requestDeliveryId);
-        await this.#deleteInputTargets(value.record);
-        return Result.ok(value);
-      },
-    })();
+    // maintain() deletes the input files, so that storage which does not answer cannot hold up the session.
+    return terminalized.tap(() => this.#activity?.requestSettled(input.requestDeliveryId));
   }
 
   recoverPreparedPublications(

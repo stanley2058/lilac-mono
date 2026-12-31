@@ -4,6 +4,7 @@ import { Result, type Result as ResultType } from "better-result";
 
 import {
   captureAdapterOperation,
+  classifyAdapterCause,
   expiryIndexKey,
   LAYOUT_MARKER,
   metadataKey,
@@ -22,6 +23,9 @@ import { BlobAdapterFailure } from "./errors";
 const PART_BYTES = 5 * 1024 * 1024;
 const PARALLEL_PARTS = 5;
 const FLUSH_BYTES = PART_BYTES * PARALLEL_PARTS;
+const REQUEST_DEADLINE_MS = 30_000;
+/** Bun does not say how far an upload is, so this has to be enough for FLUSH_BYTES over a slow line. */
+const TRANSFER_DEADLINE_MS = 5 * 60_000;
 
 export type S3BackendOptions = {
   readonly bucket: string;
@@ -79,17 +83,14 @@ export class S3BlobBackend implements BlobBackend {
       operation: "initialize layout",
       run: async () => {
         const marker = this.#key("layout.json");
-        const exists = await this.#client.exists(marker);
+        const exists = await this.#exists(marker);
         if (!exists && input.createIfMissing) {
-          await this.#client.write(marker, LAYOUT_MARKER, {
-            acl: "private",
-            type: "application/json",
-          });
+          await this.#write(marker, LAYOUT_MARKER);
         }
         if (!exists && !input.createIfMissing) {
           signalBlobAdapterFailure("Blob storage layout marker is absent");
         }
-        const value = exists ? await this.#client.file(marker).text() : LAYOUT_MARKER;
+        const value = exists ? await this.#readText(marker) : LAYOUT_MARKER;
         if (value !== LAYOUT_MARKER) {
           signalBlobAdapterFailure("Unsupported blob storage layout marker");
         }
@@ -183,12 +184,12 @@ export class S3BlobBackend implements BlobBackend {
               adapter: this.kind,
               operation: "write upload content",
               run: async () => {
-                await writer.write(chunk);
+                await withDeadline(Promise.resolve(writer.write(chunk)), TRANSFER_DEADLINE_MS);
                 unflushedBytes += chunk.byteLength;
                 if (unflushedBytes < FLUSH_BYTES) return;
                 unflushedBytes = 0;
                 // write() accepts everything at once. Only flush() waits for the network.
-                await writer.flush();
+                await withDeadline(Promise.resolve(writer.flush()), TRANSFER_DEADLINE_MS);
               },
             }),
           finish: async () => {
@@ -197,7 +198,7 @@ export class S3BlobBackend implements BlobBackend {
               adapter: this.kind,
               operation: "finish upload content",
               run: async () => {
-                await writer.end();
+                await withDeadline(Promise.resolve(writer.end()), TRANSFER_DEADLINE_MS);
               },
             });
             const complete = finished.match({
@@ -214,13 +215,15 @@ export class S3BlobBackend implements BlobBackend {
               adapter: this.kind,
               operation: "abort temporary upload",
               run: async () => {
-                await writer.end(new Error("Blob upload interrupted"));
+                await withDeadline(
+                  Promise.resolve(writer.end(new Error("Blob upload interrupted"))),
+                );
               },
             });
             const removed = await captureAdapterOperation({
               adapter: this.kind,
               operation: "remove aborted temporary upload",
-              run: async () => this.#client.delete(key),
+              run: async () => this.#delete(key),
             });
             return ended.andThen(() => removed);
           },
@@ -250,10 +253,7 @@ export class S3BlobBackend implements BlobBackend {
       adapter: this.kind,
       operation: "commit upload metadata",
       run: async () => {
-        await this.#client.write(metadataPath, metadata, {
-          acl: "private",
-          type: "application/json",
-        });
+        await this.#write(metadataPath, metadata);
       },
     });
     const settled = await Promise.all([copiedOperation, metadataOperation]);
@@ -270,8 +270,7 @@ export class S3BlobBackend implements BlobBackend {
         adapter: this.kind,
         operation: "inspect ambiguous metadata write",
         run: async () =>
-          (await this.#client.exists(metadataPath)) &&
-          (await this.#client.file(metadataPath).text()) === metadata,
+          (await this.#exists(metadataPath)) && (await this.#readText(metadataPath)) === metadata,
       });
       const recovered = inspected.unwrapOr(false);
       if (!recovered) return Result.err(metadataWritten.error);
@@ -281,7 +280,7 @@ export class S3BlobBackend implements BlobBackend {
       adapter: this.kind,
       operation: "remove committed temporary upload",
       run: async () => {
-        await this.#client.delete(temporary);
+        await this.#delete(temporary);
       },
     });
   }
@@ -294,9 +293,9 @@ export class S3BlobBackend implements BlobBackend {
       adapter: this.kind,
       operation: "open blob content",
       run: async () => {
-        if (!(await this.#client.exists(key))) return null;
-        await this.#client.stat(key);
-        return this.#client.file(key).stream();
+        if (!(await this.#exists(key))) return null;
+        await withDeadline(this.#client.stat(key));
+        return withIdleLimit(this.#client.file(key).stream());
       },
     });
   }
@@ -307,8 +306,8 @@ export class S3BlobBackend implements BlobBackend {
       adapter: this.kind,
       operation: "read blob metadata",
       run: async () => {
-        if (!(await this.#client.exists(key))) return null;
-        return this.#client.file(key).text();
+        if (!(await this.#exists(key))) return null;
+        return this.#readText(key);
       },
     });
   }
@@ -321,8 +320,8 @@ export class S3BlobBackend implements BlobBackend {
         let deleted = 0;
         for (const key of keys) {
           const fullKey = this.#key(key);
-          if (await this.#client.exists(fullKey)) {
-            await this.#client.delete(fullKey);
+          if (await this.#exists(fullKey)) {
+            await this.#delete(fullKey);
             deleted += 1;
           }
         }
@@ -347,11 +346,13 @@ export class S3BlobBackend implements BlobBackend {
         const eligible: string[] = [];
         let startAfter = this.#expiryCursor;
         while (eligible.length <= pageLimit) {
-          const response = await this.#client.list({
-            prefix,
-            maxKeys: pageLimit + 1 - eligible.length,
-            startAfter,
-          });
+          const response = await withDeadline(
+            this.#client.list({
+              prefix,
+              maxKeys: pageLimit + 1 - eligible.length,
+              startAfter,
+            }),
+          );
           const contents = response.contents ?? [];
           if (contents.length === 0) break;
           let reachedFuture = false;
@@ -393,10 +394,7 @@ export class S3BlobBackend implements BlobBackend {
       adapter: this.kind,
       operation,
       run: async () => {
-        await this.#client.write(fullKey, serialized, {
-          acl: "private",
-          type: "application/json",
-        });
+        await this.#write(fullKey, serialized);
       },
     });
     if (written.isErr()) {
@@ -404,8 +402,7 @@ export class S3BlobBackend implements BlobBackend {
         adapter: this.kind,
         operation: `inspect ambiguous ${operation}`,
         run: async () =>
-          (await this.#client.exists(fullKey)) &&
-          (await this.#client.file(fullKey).text()) === serialized,
+          (await this.#exists(fullKey)) && (await this.#readText(fullKey)) === serialized,
       });
       return inspected.match<ResultType<void, BlobAdapterFailure>>({
         ok: (matches) => (matches ? Result.ok(undefined) : Result.err(written.error)),
@@ -425,7 +422,7 @@ export class S3BlobBackend implements BlobBackend {
       run: async () =>
         Promise.all(
           keys.map(async (key) => {
-            const response = await this.#fetch(
+            const response = await this.#send(
               this.#client.presign(this.#key(key), {
                 method: "GET",
                 expiresIn: 60,
@@ -433,7 +430,7 @@ export class S3BlobBackend implements BlobBackend {
             );
             if (response.status === 404) return null;
             if (!response.ok) signalBlobAdapterFailure(`S3 request returned ${response.status}`);
-            return response.text();
+            return response.text;
           }),
         ),
     });
@@ -487,15 +484,18 @@ export class S3BlobBackend implements BlobBackend {
     const serviceKey = hmacSha256(regionKey, "s3");
     const signingKey = hmacSha256(serviceKey, "aws4_request");
     const signature = createHmac("sha256", signingKey).update(stringToSign).digest("hex");
-    const response = await this.#fetch(destination, {
-      method: "PUT",
-      headers: {
-        authorization: `AWS4-HMAC-SHA256 Credential=${this.#accessKeyId}/${scope}, SignedHeaders=${signedHeaderNames}, Signature=${signature}`,
-        ...Object.fromEntries([...signedHeaders].filter(([name]) => name !== "host")),
+    const response = await this.#send(
+      destination,
+      {
+        method: "PUT",
+        headers: {
+          authorization: `AWS4-HMAC-SHA256 Credential=${this.#accessKeyId}/${scope}, SignedHeaders=${signedHeaderNames}, Signature=${signature}`,
+          ...Object.fromEntries([...signedHeaders].filter(([name]) => name !== "host")),
+        },
       },
-    });
-    const responseText = await response.text();
-    if (!response.ok || responseText.includes("<Error>")) {
+      TRANSFER_DEADLINE_MS,
+    );
+    if (!response.ok || response.text.includes("<Error>")) {
       signalBlobAdapterFailure(`S3 copy request returned ${response.status}`);
     }
   }
@@ -510,7 +510,7 @@ export class S3BlobBackend implements BlobBackend {
       adapter: this.kind,
       operation,
       run: async () => {
-        const response = await this.#fetch(
+        const response = await this.#send(
           this.#client.presign(fullKey, {
             method: "PUT",
             expiresIn: 60,
@@ -547,8 +547,7 @@ export class S3BlobBackend implements BlobBackend {
       adapter: this.kind,
       operation: `inspect ambiguous ${operation}`,
       run: async () =>
-        (await this.#client.exists(fullKey)) &&
-        (await this.#client.file(fullKey).text()) === serialized,
+        (await this.#exists(fullKey)) && (await this.#readText(fullKey)) === serialized,
     });
     return inspected.match<ResultType<boolean, BlobAdapterFailure>>({
       ok: (matches) =>
@@ -575,10 +574,10 @@ export class S3BlobBackend implements BlobBackend {
       adapter: this.kind,
       operation: "inspect ambiguous content write",
       run: async () => {
-        if (!(await this.#client.exists(key))) return false;
+        if (!(await this.#exists(key))) return false;
         const hash = createHash("sha256");
         let byteLength = 0;
-        for await (const chunk of this.#client.file(key).stream()) {
+        for await (const chunk of withIdleLimit(this.#client.file(key).stream())) {
           hash.update(chunk);
           byteLength += chunk.byteLength;
         }
@@ -587,9 +586,76 @@ export class S3BlobBackend implements BlobBackend {
     });
   }
 
+  #exists(key: string): Promise<boolean> {
+    return withDeadline(this.#client.exists(key));
+  }
+
+  #readText(key: string): Promise<string> {
+    return withDeadline(this.#client.file(key).text());
+  }
+
+  #delete(key: string): Promise<void> {
+    return withDeadline(this.#client.delete(key));
+  }
+
+  #write(key: string, value: string): Promise<number> {
+    return withDeadline(
+      this.#client.write(key, value, { acl: "private", type: "application/json" }),
+    );
+  }
+
+  async #send(
+    url: string | URL,
+    init: RequestInit = {},
+    deadlineMs = REQUEST_DEADLINE_MS,
+  ): Promise<{ readonly ok: boolean; readonly status: number; readonly text: string }> {
+    const abandoned = new AbortController();
+    const answered = this.#fetch(url, { ...init, signal: abandoned.signal }).then(
+      async (response) => ({
+        ok: response.ok,
+        status: response.status,
+        text: await response.text(),
+      }),
+    );
+    return await withDeadline(answered, deadlineMs, () => abandoned.abort());
+  }
+
   #key(key: string): string {
     return this.#prefix === "" ? key : `${this.#prefix}/${key}`;
   }
+}
+
+/** Bun waits for minutes when S3 does not answer. A request that is given up can still take effect. */
+async function withDeadline<T>(
+  request: Promise<T>,
+  deadlineMs = REQUEST_DEADLINE_MS,
+  giveUp?: () => void,
+): Promise<T> {
+  const silent = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    silent.reject(new Error("S3 request timed out"));
+    giveUp?.();
+  }, deadlineMs);
+  return await Promise.race([request, silent.promise]).finally(() => clearTimeout(timer));
+}
+
+/** Fails when the next part of the content does not arrive in time, however long the whole takes. */
+function withIdleLimit(content: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  const reader = content.getReader();
+  const cancel = (): void => {
+    void Result.tryPromise({ try: () => reader.cancel(), catch: classifyAdapterCause });
+  };
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const next = await withDeadline(reader.read(), REQUEST_DEADLINE_MS, cancel);
+        if (next.done) return controller.close();
+        controller.enqueue(next.value);
+      },
+      cancel,
+    },
+    { highWaterMark: 0 },
+  );
 }
 
 function normalizePrefix(prefix: string | undefined): string {

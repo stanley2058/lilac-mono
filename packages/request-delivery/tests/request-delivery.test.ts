@@ -1273,8 +1273,10 @@ describe("durable request delivery", () => {
     expect(terminal.state).toBe("terminal");
     if (terminal.state === "terminal") {
       expect(terminal.outcome.kind).toBe("upload-timeout");
-      expect(terminal.inputCleanupPending).toEqual([]);
+      expect(terminal.inputCleanupPending).toHaveLength(1);
     }
+    expect((await delivery.maintain()).unwrap()).toMatchObject({ inputObjectsDeleted: 1 });
+    expect(store.load(requestDeliveryId).unwrap()).toMatchObject({ inputCleanupPending: [] });
     expect(errors).toEqual([
       {
         message: "request canceled after input blob upload failed",
@@ -1288,6 +1290,31 @@ describe("durable request delivery", () => {
         },
       },
     ]);
+    store.close();
+  });
+
+  test("ends a request although its storage does not answer", async () => {
+    const store = createStore();
+    const requestDeliveryId = crypto.randomUUID();
+    const handle = { version: 1, objectId: "b1_33333333333333333333333333333333" } as const;
+    prepareRequest(store, {
+      requestDeliveryId,
+      requestId: "request-silent-storage",
+      handle,
+      inputHandles: [handle],
+    });
+    const delivery = coordinator({
+      store,
+      blobStore: {
+        resolve: async () => Result.err(new BlobResolveTimeout({ message: "controlled timeout" })),
+        delete: () => new Promise(() => {}),
+        open: () => new Promise(() => {}),
+      },
+      now: () => 2,
+    });
+    expect(await delivery.handleDelivery(requestDeliveryId)).toMatchObject({
+      reason: "terminalized",
+    });
     store.close();
   });
 
