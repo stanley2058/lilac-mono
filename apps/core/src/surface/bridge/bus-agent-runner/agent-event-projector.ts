@@ -21,6 +21,24 @@ export function createAssistantTextPartBoundaryState(
   };
 }
 
+/** The end of the published reply that no message has, because its turn was interrupted. */
+export function interruptedReplyText(
+  publishedText: string,
+  response: readonly ModelMessage[],
+): string {
+  const stored = response.flatMap(({ role, content }) => {
+    if (role !== "assistant") return [];
+    if (typeof content === "string") return [content];
+    return content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+  });
+  let end = 0;
+  for (const text of stored) {
+    const start = publishedText.indexOf(text, end);
+    if (start >= 0) end = start + text.length;
+  }
+  return publishedText.slice(end).trimStart();
+}
+
 export function markAssistantTextPartStarted(
   state: AssistantTextPartBoundaryState,
   partId: string,

@@ -66,7 +66,7 @@ export function nativeChecks(
     hangs,
     retries,
     new HistoryChecks(state),
-    new PromptChecks(state, answers, (call) => extra.hasNews(call)),
+    new PromptChecks(state, (call) => extra.hasNews(call)),
     stepChecks(state),
     stopChecks(state),
     undisturbedLogChecks(state, ({ message }) => message === FORCED_EXIT),

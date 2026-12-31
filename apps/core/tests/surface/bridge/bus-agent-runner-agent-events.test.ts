@@ -5,6 +5,7 @@ import {
   consumeReasoningChunkEvent,
   createReasoningChunkState,
   createAssistantTextPartBoundaryState,
+  interruptedReplyText,
   markAssistantTextPartEnded,
   markAssistantTextPartStarted,
   removeSilentAssistantTurnMessages,
@@ -410,5 +411,45 @@ describe("assistant text part boundary accumulation", () => {
 
     expect(streamed).toEqual(["...update the notes.", "\n", "\nWorks without the old patch..."]);
     expect(finalText).toBe("...update the notes.\n\nWorks without the old patch...");
+  });
+});
+
+describe("interruptedReplyText", () => {
+  const called = (text: string): ModelMessage => ({
+    role: "assistant",
+    content: [
+      { type: "text", text },
+      { type: "tool-call", toolCallId: text, toolName: "check", input: {} },
+    ],
+  });
+
+  it.each([
+    { name: "all of a first turn", stored: [], published: "I am loo", expected: "I am loo" },
+    {
+      name: "only what follows the finished turns",
+      stored: [called("Checking."), called("Checking.")],
+      published: "Checking.\n\nChecking.\n\nChecking.",
+      expected: "Checking.",
+    },
+    {
+      name: "a text with its last space",
+      stored: [called("Checking. ")],
+      published: "Checking. I am ",
+      expected: "I am ",
+    },
+    {
+      name: "nothing when each turn is stored",
+      stored: [called("Checking.\n")],
+      published: "Checking.\n",
+      expected: "",
+    },
+    {
+      name: "only the end when a compaction has replaced the first turns",
+      stored: [{ role: "user" as const, content: "Summary" }, called("Second.")],
+      published: "First.\n\nSecond.\n\nThi",
+      expected: "Thi",
+    },
+  ])("gives $name", ({ stored, published, expected }) => {
+    expect(interruptedReplyText(published, stored)).toBe(expected);
   });
 });

@@ -3,8 +3,7 @@ import type { ModelCall } from "../../models/language-model";
 import { namesIn } from "../../models/language-model";
 import type { StoredInput } from "../../models/native-history";
 import type { Check } from "../core/state";
-import { hasLostOutput, isForgottenSteer, withoutUnshownText } from "./known-faults";
-import type { AgentAnswers } from "./answers";
+import { hasLostOutput, isForgottenSteer } from "./known-faults";
 import type { NativeState, Request } from "./state";
 
 /** What the conversation had when a request was made of it. */
@@ -18,7 +17,6 @@ export class PromptChecks implements Check {
 
   constructor(
     private readonly state: NativeState,
-    private readonly answers: Pick<AgentAnswers, "saidIn">,
     /** Whether something besides a message can give the model a reason to speak. */
     private readonly hasNews: (call: ModelCall) => boolean,
   ) {}
@@ -111,7 +109,7 @@ export class PromptChecks implements Check {
       if (!call.inputs.includes(name))
         this.#violation("prompt-has-the-conversation", call, `lacks ${name}`);
       if (call.isCompacted || hasLostOutput(this.state, requestId)) continue;
-      if (this.answers.saidIn(requestId, answer).some((text) => said.includes(text))) continue;
+      if (said.includes(answer)) continue;
       this.#violation("prompt-has-the-conversation", call, `lacks the answer to ${name}`);
     }
   }

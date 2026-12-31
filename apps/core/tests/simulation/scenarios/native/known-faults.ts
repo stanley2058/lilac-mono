@@ -12,10 +12,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // When Redis gives Core the messages for a run before the message that the run began with, the agent gets them in that
   // order and answers all. The stored turn starts at its first message, so later prompts lack those before it.
   "steer-before-its-prompt-is-forgotten",
-  // A Core that stops in the middle of an answer keeps the text that it had. The next one tells the model that the user
-  // sees that text already and that it has to go on from there, but does not show the text to the model. The model
-  // begins again, and the answer has the same text twice.
-  "interrupted-text-is-not-in-the-prompt",
 ]);
 
 /** Whether a Redis without `appendfsync always` has lost something that the runner had published for this run. */
@@ -47,36 +43,6 @@ export function noteEndless(state: NativeState): void {
 
 /** The outcome of a message whose run has begun with a steer. */
 export const JOINED = "coalesced-into-active-run";
-const SEEN_ALREADY = "The user already sees what you wrote before the restart.";
-
-function sharedLength(text: string, other: string): number {
-  let length = 0;
-  while (length < text.length && text[length] === other[length]) length += 1;
-  return length;
-}
-
-/** An answer, and the same without beginnings that a restart has interrupted, if the model after it lacked them. */
-export function withoutUnshownText(
-  calls: readonly ModelCall[],
-  textBefore: (call: ModelCall) => string,
-  answer: string,
-): readonly string[] {
-  if (!KNOWN_FAULTS.has("interrupted-text-is-not-in-the-prompt")) return [answer];
-  if (!calls.some(({ texts }) => texts.some((text) => text.includes(SEEN_ALREADY))))
-    return [answer];
-  const versions = new Set([answer]);
-  calls.forEach((call, index) => {
-    const next = calls[index + 1];
-    if (call.complete || !next || next.generation === call.generation) return;
-    const before = textBefore(call);
-    for (const version of [...versions]) {
-      if (!version.startsWith(before)) continue;
-      const rest = version.slice(before.length);
-      versions.add(before + rest.slice(sharedLength(rest, call.heard)));
-    }
-  });
-  return [...versions];
-}
 
 function inputNamed({ history }: NativeState, name: string): StoredInput | undefined {
   return history.inputs.find(({ text }) => namesIn(text).includes(name));

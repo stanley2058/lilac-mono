@@ -3081,6 +3081,31 @@ describe("restart after a finished answer", () => {
     ]);
   });
 
+  it("shows the model the text that the restart interrupted, and stores it once", async () => {
+    const resumed = await resume({
+      requestId: "github:restarted:interrupted-text",
+      checkpoint: {
+        version: 1,
+        messages: [question, ...calledTool(said("Checking first."))],
+        publishedText: "Checking first.\n\nThe answer is",
+        response: { start: 1, compactionCount: 0 },
+        retainedRequestDeliveries: [],
+      },
+    });
+
+    expect(resumed.prompts).toHaveLength(1);
+    expect(resumed.prompts[0]?.split("Checking first.")).toHaveLength(2);
+    expect(resumed.prompts[0]?.split("The answer is")).toHaveLength(2);
+    expect(resumed.finalTexts).toEqual(["Checking first.\n\nThe answer is\n\nsecond answer"]);
+    expect(resumed.saved?.messages.map(({ role }) => role)).toEqual([
+      "assistant",
+      "tool",
+      "assistant",
+      "user",
+      "assistant",
+    ]);
+  });
+
   const finishedCheckpoint = (
     messages: StoredMessageV1[],
     finishedReply: NonNullable<AgentRunCheckpointV1["finishedReply"]>,

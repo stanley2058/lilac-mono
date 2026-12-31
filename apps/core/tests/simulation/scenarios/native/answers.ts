@@ -11,7 +11,7 @@ import { namesIn } from "../../models/language-model";
 import { texts } from "../../models/model-prompt";
 import { NO_REPLY } from "../../models/model-speech";
 import type { AnswerSource, WrittenAnswer } from "../../models/native-ledger";
-import { hasLostOutput, hasSaidMoreInALaterLife, withoutUnshownText } from "./known-faults";
+import { hasLostOutput, hasSaidMoreInALaterLife } from "./known-faults";
 import type { NativeState, Request } from "./state";
 
 const STATES: Readonly<Record<string, WrittenAnswer["state"]>> = {
@@ -102,23 +102,15 @@ export class AgentAnswers implements AnswerSource {
     return outcome?.kind === "failed";
   }
 
-  /** An answer that the user sees, and what the model said if a known fault has put more into it. */
-  saidIn(requestId: string, answer: string): readonly string[] {
-    const owner = this.state.ownerOf(requestId);
-    if (!owner) return [answer];
-    const textBefore = (call: ModelCall): string => this.#textBefore(call, owner);
-    return withoutUnshownText(this.callsOf(requestId), textBefore, answer);
-  }
-
   agreesWith(
     requestId: string,
     turn: { readonly state: string; readonly answer: string },
   ): boolean {
     if (hasLostOutput(this.state, requestId)) return true;
     const written = this.written(requestId)!;
-    const shown = this.saidIn(requestId, turn.answer);
-    const isBegun = ["", ...written.versions].some((version) =>
-      shown.some((text) => version.startsWith(text) || this.#isWhole(requestId, version, text)),
+    const isBegun = ["", ...written.versions].some(
+      (version) =>
+        version.startsWith(turn.answer) || this.#isWhole(requestId, version, turn.answer),
     );
     switch (turn.state) {
       case "canceled": {
@@ -132,7 +124,7 @@ export class AgentAnswers implements AnswerSource {
       default:
         // The end of an answer can come from a Core that is gone, while the next one still works on it again.
         return this.#lastVersions(requestId, written).some((text) =>
-          shown.some((answer) => this.#isWhole(requestId, text, answer)),
+          this.#isWhole(requestId, text, turn.answer),
         );
     }
   }

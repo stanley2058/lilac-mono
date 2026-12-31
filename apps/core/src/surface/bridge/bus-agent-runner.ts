@@ -331,6 +331,7 @@ import {
   consumeReasoningChunkEvent,
   createReasoningChunkState,
   createAssistantTextPartBoundaryState,
+  interruptedReplyText,
   markAssistantTextPartEnded,
   markAssistantTextPartStarted,
   removeSilentAssistantTurnMessages,
@@ -6712,9 +6713,19 @@ export async function startBusAgentRunner(params: {
             settledReplyStart = skippedReply
               ? skippedCheckpointResponseStart(checkpoint, next.requestClient)
               : recoveredReply?.start;
+            const interruptedText = interruptedReplyText(
+              next.recovery.partialText ?? "",
+              agent.state.messages.slice(recoveredResponseStart ?? 0),
+            );
             initialMessages =
               settledReplyStart === undefined
-                ? [buildResumePrompt(next.recovery.partialText), ...recoveredQueuedControls]
+                ? [
+                    ...(interruptedText
+                      ? [{ role: "assistant" as const, content: interruptedText }]
+                      : []),
+                    buildResumePrompt(next.recovery.partialText),
+                    ...recoveredQueuedControls,
+                  ]
                 : recoveredQueuedControls;
             responseStartIndex =
               recoveredResponseStart ??
