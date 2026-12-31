@@ -119,6 +119,8 @@ export type JobState = RunState &
     hasFailedWake?(job: string): boolean;
     /** Whether the message that a wake answers is gone. The web client deletes no single message. */
     isDeleted?(message: string): boolean;
+    /** The deliveries whose stored request is damaged. */
+    readonly unreadable?: ReadonlySet<string>;
   };
 
 /** Looks at the system after each event. */

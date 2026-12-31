@@ -14,6 +14,8 @@ const IS_KILLED_WITHIN_MS = 1_000;
 const WORTH_WAITING_MS = 40_000;
 /** When Core tries to wake a session, from 250 ms after the end of a job. As in job-domain.ts. */
 const WAKES_AFTER_MS = [250, 5_250, 35_250, 155_250, 755_250];
+/** No run ends after a damaged wake, so the next one comes only with a timer that Core has started before. */
+const TRY_AFTER_DAMAGE = 3;
 const ACTIVE: ReadonlySet<string> = new Set(["starting", "running"]);
 
 export type JobCheck = Check & { unfinished(): readonly string[]; close(): void };
@@ -222,18 +224,19 @@ export function jobChecks(
     }
   };
 
-  /** How many wakes have ended without telling of the job. Core waits longer after each of them. */
-  const countUntold = ({ id, wakeId }: JobRow): number => {
+  /** Which try is next after the wakes that have ended without telling of the job. Core waits longer each time. */
+  const nextTryOf = ({ id, wakeId }: JobRow): number => {
     const wakeIds = untold.get(id) ?? new Set<string>();
     untold.set(id, wakeIds);
     if (wakeId && requests.get(wakeId)?.outcome) wakeIds.add(wakeId);
-    return wakeIds.size;
+    const isDamaged = [...wakeIds].some((ended) => state.unreadable?.has(ended));
+    return Math.max(wakeIds.size, isDamaged ? TRY_AFTER_DAMAGE : 0);
   };
 
   /** An idle session hears of the end at once. Core tries again only later when a fault held up the wake. */
   const requireWake = (row: JobRow): void => {
     const since = Math.max(finished.get(row.id) ?? simulation.now, idleSince);
-    const next = Math.min(countUntold(row), WAKES_AFTER_MS.length - 1);
+    const next = Math.min(nextTryOf(row), WAKES_AFTER_MS.length - 1);
     const tries = WAKES_AFTER_MS.slice(next).map((delay) => since + delay);
     const nextTry = tries.find((at) => at > simulation.disturbedUntil) ?? Number.POSITIVE_INFINITY;
     wakes.require(
